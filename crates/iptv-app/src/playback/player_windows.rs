@@ -606,10 +606,11 @@ fn player_content(
         }
     });
     // The window the viewer is in, for the app-wide New window (`FOCUSED`):
-    // from the first focus the platform reports, then each change. A window
-    // opens focused, and its first state can arrive after this runs, which
-    // `on_focus_change` takes as its starting point rather than a change:
-    // the macOS File menu's New window then opened from the main window.
+    // from the first focus the platform reports, then each change. A new
+    // window has no state yet when this runs, and the first state the app
+    // sees can already be focused, which `on_focus_change` takes as its
+    // starting point rather than a change: the macOS File menu's New window
+    // then opened from the main window.
     let was_focused = std::cell::Cell::new(None);
     let focus_window = window.clone();
     effect(move || {

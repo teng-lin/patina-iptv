@@ -130,7 +130,7 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
     std::thread::spawn(move || drop(handoff)).join().unwrap();
     // Stopping the media, then closing the receiver application it launched
     // (#460). Wait for the last: asserting at Stop raced the application's
-    // close, which macOS often delivered first.
+    // close, which follows Stop and often landed before the assertion ran.
     timeout(Duration::from_secs(5), async {
         while !receiver.events().contains(&Event::AppStopped) {
             tokio::time::sleep(Duration::from_millis(1)).await;
