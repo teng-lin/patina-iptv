@@ -97,6 +97,16 @@ runs:
         if-no-files-found: error
         retention-days: ${{ inputs.share == 'true' && 7 || 30 }}
         overwrite: true
+    - name: Announce the staged CLI for trusted publication
+      if: >-
+        steps.stage.outcome == 'success' && github.repository == 'teng-lin/patina-iptv' &&
+        github.event_name == 'push' && github.ref == 'refs/heads/master'
+      continue-on-error: true
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ steps.stage.outputs.artifact-id }}
+        ARTIFACT_NAME: patina-nsh-cli-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.key }}
+      run: python3 tools/ci/nsh-cli-release.py announce "$ARTIFACT_ID" "$ARTIFACT_NAME"
     # Save now: a later app failure must not discard a successful tool build.
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.cache == 'true' && steps.prepared.outcome != 'success' && github.workflow != 'Release' && github.ref == 'refs/heads/master' && steps.release.outputs.restored != 'true' && steps.cli.outputs.cache-hit != 'true'

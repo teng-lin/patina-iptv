@@ -85,6 +85,17 @@ for the exact NSH CLI or cargo-about identity. It checks that the artifact
 came from a trusted master run and verifies the archive digest before use.
 A missing or invalid artifact triggers the locked source build.
 
+The pinned CI tools (the Linux x64 and macOS ARM64 NSH CLIs, Windows
+cargo-about and the NSH Android runtime for each ABI) are first restored from
+immutable prerelease GitHub releases named by their build key. On a master
+push, a job that has to build one uploads it as an artifact and records the
+artifact ID in a notice. When that Validation run finishes, **Publish pinned
+CI tools** publishes each artifact whose recording job succeeded, even if
+other lanes failed or the run was cancelled. It ignores artifacts from failed
+or unfinished jobs and runs from pull requests, forks or other events. It
+attests a checksum manifest and never replaces a published release: a key
+that is already published is verified and skipped.
+
 Master also refreshes the exact-key NSH runtime and Gradle dependency caches.
 Unsigned shipping builds use fresh app output directories and may restore
 the pinned tools and runtimes. Android candidates compile ARM64 and ARMv7 in

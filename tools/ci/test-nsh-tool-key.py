@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -338,35 +339,212 @@ class ReleaseTests(unittest.TestCase):
         self.assertLess(workflow.index("nsh-cli-release.py select"), workflow.index("uses: actions/download-artifact@"))
         self.assertLess(workflow.index("uses: actions/download-artifact@"), workflow.index("nsh-cli-release.py prepare"))
 
-    def select(self, listing, run=None):
+    def test_publisher_runs_after_any_finished_master_validation(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/nsh-cli-releases.yml").read_text()
+        condition = workflow.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertNotIn("conclusion == 'success'", condition)
+        listed = condition.split("contains(fromJSON('", 1)[1].split("')", 1)[0]
+        self.assertEqual(set(json.loads(listed)), releases.CONCLUSIONS)
+        for check in ("github.repository == 'teng-lin/patina-iptv'", "github.event.workflow_run.event == 'push'",
+                      "github.event.workflow_run.head_branch == 'master'",
+                      "github.event.workflow_run.head_repository.full_name == github.repository"):
+            self.assertIn(check, condition)
+        # Annotations name the staging jobs; nothing here writes the Actions cache.
+        self.assertIn("      checks: read\n", workflow)
+        self.assertNotIn("actions/cache", workflow)
+
+    def test_every_staging_upload_is_announced_only_when_it_succeeded(self):
+        root = Path(__file__).resolve().parents[2]
+        expected = {"nsh-cli": ["stage"], "android": ["stage-arm64-v8a", "stage-armeabi-v7a", "stage-x86_64"],
+                    "cargo-tool": ["staged"]}
+        for action, uploads in expected.items():
+            recipe = (root / f".github/actions/{action}/action.yml").read_text()
+            steps = recipe.split("\n    - ")
+            staging = [step for step in steps if "uses: actions/upload-artifact@" in step
+                       and re.search(r"name: patina-[a-z0-9_-]+?-release-", step)]
+            with self.subTest(action=action):
+                self.assertEqual([re.search(r"\n      id: (\S+)", step)[1] for step in staging], uploads)
+                announces = [step for step in steps if "nsh-cli-release.py announce" in step]
+                self.assertEqual(len(announces), 1)
+                announce = announces[0]
+                self.assertIn("continue-on-error: true", announce)
+                self.assertGreater(recipe.index(announce), max(recipe.index(step) for step in staging))
+                for upload in uploads:
+                    self.assertIn(f"steps.{upload}.outputs.artifact-id", announce)
+                    # A failed upload with continue-on-error must not be announced.
+                    self.assertIn(f"steps.{upload}.outcome == 'success'", announce)
+                if action == "nsh-cli":
+                    # The shared CLI is uploaded for every run; announce it only from master pushes.
+                    for check in ("github.repository == 'teng-lin/patina-iptv'", "github.event_name == 'push'",
+                                  "github.ref == 'refs/heads/master'"):
+                        self.assertIn(check, announce)
+
+    def trusted_run(self, **changes):
+        return {"id": 42, "event": "push", "status": "completed", "conclusion": "success", "head_branch": "master",
+                "path": ".github/workflows/validation.yml",
+                "head_repository": {"full_name": releases.REPOSITORY}, "head_sha": "b" * 40} | changes
+
+    def staging_job(self, job_id, *artifacts, conclusion="success", run_id=42, status="completed", title=None):
+        """A synthetic Validation job and the notices its announce step printed."""
+        job = [job_id, run_id, status, conclusion, f"https://api.github.com/repos/{releases.REPOSITORY}/check-runs/{job_id}"]
+        notices = [["notice", title or releases.STAGED_TITLE, f"artifact {artifact_id} {name}"] for artifact_id, name in artifacts]
+        return job, notices
+
+    def select(self, listing, run=None, jobs=()):
         event = self.root / "event.json"
-        run = run or {"id": 42, "event": "push", "conclusion": "success", "head_branch": "master",
-                      "path": ".github/workflows/validation.yml",
-                      "head_repository": {"full_name": releases.REPOSITORY}, "head_sha": "b" * 40}
-        event.write_text(json.dumps({"workflow_run": run}))
-        stdout = "".join(json.dumps(item) + "\n" for item in listing)
+        event.write_text(json.dumps({"workflow_run": run or self.trusted_run()}))
+        annotations = {job[0]: notices for job, notices in jobs}
+        calls = []
+
+        def command(args, **kwargs):
+            self.assertEqual(args[:3], ["gh", "api", "--paginate"])
+            endpoint = args[3]
+            calls.append(endpoint)
+            if endpoint.endswith("/artifacts?per_page=100"):
+                rows = [item if len(item) == 3 else [*item, 42] for item in listing]
+            elif "/jobs?filter=all&" in endpoint:
+                rows = [job for job, _ in jobs]
+            else:
+                job_id = int(endpoint.split("/check-runs/", 1)[1].split("/", 1)[0])
+                rows = annotations[job_id]
+            return subprocess.CompletedProcess(args, 0, stdout="".join(json.dumps(row) + "\n" for row in rows))
+
         with (patch.dict(os.environ, GITHUB_REPOSITORY=releases.REPOSITORY, GITHUB_REF="refs/heads/master",
                          GITHUB_EVENT_NAME="workflow_run", GITHUB_EVENT_PATH=str(event)),
-              patch.object(releases.subprocess, "run",
-                           return_value=subprocess.CompletedProcess([], 0, stdout=stdout)) as command):
-            return releases.select(self.root / "staging"), command
+              patch.object(releases.subprocess, "run", side_effect=command), redirect_stdout(io.StringIO())):
+            return releases.select(self.root / "staging"), calls
 
     def test_a_lone_staged_artifact_is_downloaded_into_its_named_directory(self):
         name = f"patina-cargo-about-release-Windows-X64-{self.key}"
-        (ids, path), command = self.select([[7, "release-candidate"], [8, name]])
+        (ids, path), calls = self.select([[7, "release-candidate"], [8, name]], jobs=[self.staging_job(301, (8, name))])
         self.assertEqual((ids, path), ("8", self.root / "staging" / name))
-        self.assertIn(f"repos/{releases.REPOSITORY}/actions/runs/42/artifacts?per_page=100", command.call_args.args[0])
+        self.assertIn(f"repos/{releases.REPOSITORY}/actions/runs/42/artifacts?per_page=100", calls)
+        self.assertIn(f"repos/{releases.REPOSITORY}/actions/runs/42/jobs?filter=all&per_page=100", calls)
+        self.assertIn(f"repos/{releases.REPOSITORY}/check-runs/301/annotations?per_page=100", calls)
 
     def test_several_staged_artifacts_use_their_own_directories_and_latest_copies(self):
         about = f"patina-cargo-about-release-Windows-X64-{self.key}"
         cli = f"patina-nsh-cli-release-{self.platform}-{self.key}"
-        (ids, path), _ = self.select([[9, about], [3, cli], [5, about], [4, f"patina-cargo-about-{self.key}"]])
+        jobs = [self.staging_job(301, (9, about), (5, about)), self.staging_job(302, (3, cli))]
+        (ids, path), _ = self.select([[9, about], [3, cli], [5, about], [4, f"patina-cargo-about-{self.key}"]], jobs=jobs)
         self.assertEqual((ids, path), ("9,3", self.root / "staging"))
         self.assertEqual(self.select([])[0], ("", self.root / "staging"))
 
+    def test_every_staged_tool_kind_is_selected_from_whichever_jobs_staged_it(self):
+        names = [f"patina-nsh-cli-release-Linux-X64-{self.key}", f"patina-nsh-cli-release-macOS-ARM64-{self.key}",
+                 f"patina-cargo-about-release-Windows-X64-{self.key}"]
+        names += [f"patina-nsh-android-{abi}-release-Linux-X64-{self.key}" for abi in ("arm64-v8a", "armeabi-v7a", "x86_64")]
+        listing = [[100 + index, name] for index, name in enumerate(names)]
+        # One job can stage several runtimes; each other tool has its own job.
+        jobs = [self.staging_job(300 + index, (100 + index, name)) for index, name in enumerate(names[:3])]
+        jobs.append(self.staging_job(310, *((100 + index, names[index]) for index in range(3, 6))))
+        (ids, _), _ = self.select(listing, jobs=jobs)
+        self.assertEqual(sorted(ids.split(",")), sorted(str(100 + index) for index in range(6)))
+        # A run that staged only the macOS CLI publishes only that.
+        (ids, path), _ = self.select(listing[1:2], jobs=jobs[1:2])
+        self.assertEqual((ids, path), ("101", self.root / "staging" / names[1]))
+
+    def test_a_failed_or_cancelled_run_publishes_what_its_succeeded_staging_jobs_staged(self):
+        cli = f"patina-nsh-cli-release-Linux-X64-{self.key}"
+        runtime = f"patina-nsh-android-x86_64-release-Linux-X64-{self.key}"
+        # The macOS package job failed in an unrelated later step.
+        jobs = [self.staging_job(301, (3, cli)), self.staging_job(302, (4, runtime)),
+                self.staging_job(303, conclusion="failure")]
+        for conclusion in ("success", "failure", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                (ids, path), _ = self.select([[3, cli], [4, runtime]], self.trusted_run(conclusion=conclusion), jobs)
+                self.assertEqual((ids, path), ("4,3", self.root / "staging"))
+
+    def test_artifacts_without_a_succeeded_staging_job_are_not_published(self):
+        cli = f"patina-nsh-cli-release-Linux-X64-{self.key}"
+        mac = f"patina-nsh-cli-release-macOS-ARM64-{self.key}"
+        cases = {
+            "failed staging job": [self.staging_job(301, (3, cli), conclusion="failure")],
+            "cancelled staging job": [self.staging_job(301, (3, cli), conclusion="cancelled")],
+            "unfinished staging job": [self.staging_job(301, (3, cli), status="in_progress", conclusion=None)],
+            "job from another run": [self.staging_job(301, (3, cli), run_id=41)],
+            "never announced": [self.staging_job(301)],
+            "announced a different artifact": [self.staging_job(301, (4, cli))],
+            "announced a different name": [self.staging_job(301, (3, mac))],
+            "other notice": [self.staging_job(301, (3, cli), title="Unrelated notice")],
+        }
+        for case, jobs in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.select([[3, cli]], jobs=jobs)[0], ("", self.root / "staging"))
+        # An overwritten copy from a re-run that failed replaces the announced one.
+        jobs = [self.staging_job(301, (3, cli)), self.staging_job(302, (5, cli), conclusion="failure")]
+        self.assertEqual(self.select([[5, cli]], jobs=jobs)[0], ("", self.root / "staging"))
+        # Artifacts of another run are never chosen, even if a job names them.
+        self.assertEqual(self.select([[3, cli, 41]], jobs=[self.staging_job(301, (3, cli))])[0], ("", self.root / "staging"))
+
+    def test_only_one_artifact_of_a_partially_staged_job_is_published(self):
+        arm64 = f"patina-nsh-android-arm64-v8a-release-Linux-X64-{self.key}"
+        armv7 = f"patina-nsh-android-armeabi-v7a-release-Linux-X64-{self.key}"
+        # The armeabi-v7a upload failed, so only arm64-v8a was announced; a
+        # leftover artifact with the other name stays unpublished.
+        (ids, path), _ = self.select([[3, arm64], [4, armv7]], jobs=[self.staging_job(301, (3, arm64))])
+        self.assertEqual((ids, path), ("3", self.root / "staging" / arm64))
+
+    def test_job_metadata_must_name_its_own_check_run(self):
+        cli = f"patina-nsh-cli-release-Linux-X64-{self.key}"
+        job, notices = self.staging_job(301, (3, cli))
+        job[4] = f"https://api.github.com/repos/fork/patina-iptv/check-runs/301"
+        with self.assertRaisesRegex(ValueError, "Invalid Validation job metadata"):
+            self.select([[3, cli]], jobs=[(job, notices)])
+
     def test_selection_requires_a_trusted_master_validation(self):
-        with self.assertRaises(ValueError):
-            self.select([], {"id": 42, "event": "pull_request"})
+        for incorrect in ({"event": "pull_request"}, {"event": "workflow_dispatch"}, {"event": "merge_group"},
+                          {"event": "schedule"}, {"head_branch": "feature"},
+                          {"head_repository": {"full_name": "fork/patina-iptv"}},
+                          {"path": ".github/workflows/other.yml"}, {"status": "in_progress"},
+                          {"conclusion": "startup_failure"}, {"conclusion": "action_required"},
+                          {"conclusion": "skipped"}, {"conclusion": None}, {"head_sha": "main"}):
+            with self.subTest(incorrect=incorrect):
+                with self.assertRaises(ValueError):
+                    self.select([], self.trusted_run(**incorrect))
+        trusted = {"GITHUB_REPOSITORY": releases.REPOSITORY, "GITHUB_REF": "refs/heads/master",
+                   "GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": str(self.root / "missing.json")}
+        for variable, value in (("GITHUB_REPOSITORY", "fork/patina-iptv"), ("GITHUB_REF", "refs/pull/1/merge"),
+                                ("GITHUB_EVENT_NAME", "pull_request_target")):
+            with self.subTest(variable=variable), patch.dict(os.environ, trusted | {variable: value}):
+                with self.assertRaisesRegex(ValueError, "trusted master Validation run"):
+                    releases.trusted_run()
+
+    def test_announce_prints_one_notice_per_uploaded_artifact(self):
+        cli = f"patina-nsh-cli-release-Linux-X64-{self.key}"
+        runtime = f"patina-nsh-android-x86_64-release-Linux-X64-{self.key}"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            releases.announce(["", f"patina-nsh-android-arm64-v8a-release-Linux-X64-{self.key}", "12", cli, "13", runtime])
+        self.assertEqual(output.getvalue().splitlines(), [
+            f"::notice title={releases.STAGED_TITLE}::artifact 12 {cli}",
+            f"::notice title={releases.STAGED_TITLE}::artifact 13 {runtime}"])
+        for pairs in (["12"], ["0", cli], ["x", cli], ["12", "release-candidate"], ["12", cli + " extra"]):
+            with self.subTest(pairs=pairs), redirect_stdout(io.StringIO()):
+                with self.assertRaises(ValueError):
+                    releases.announce(pairs)
+
+    def test_an_already_published_release_is_verified_and_skipped(self):
+        staging = self.root / "staging"
+        artifact = staging / f"patina-nsh-cli-release-{self.platform}-{self.key}"
+        artifact.mkdir(parents=True)
+        (artifact / "nsh").write_bytes(b"another build of the same key")
+        with (patch.object(releases, "trusted_commit", return_value="b" * 40),
+              patch.object(releases, "lookup", return_value=self.release),
+              patch.object(releases, "upstream_license") as license_fetch):
+            self.assertFalse(releases.prepare(staging))
+        license_fetch.assert_not_called()
+        self.assertFalse((artifact / releases.MANIFEST).exists())
+        # A second master run that staged the same key never replaces the release.
+        with (patch.object(releases, "lookup", return_value=self.release),
+              patch.object(releases, "gh") as command):
+            releases.publish(self.tag, self.root, "c" * 40)
+        command.assert_not_called()
+        # Published bytes that no longer match the immutable metadata are an error.
+        with patch.object(releases, "lookup", return_value={**self.release, "isImmutable": False}):
+            with self.assertRaises(ValueError):
+                releases.prepare(staging)
 
     def test_a_flattened_artifact_fails_instead_of_publishing_nothing(self):
         staging = self.root / "staging"
@@ -434,15 +612,16 @@ class ReleaseTests(unittest.TestCase):
         artifact.mkdir(parents=True)
         self.download(artifact)
         event = self.root / "event.json"
-        run = {"event": "push", "conclusion": "success", "head_branch": "master", "path": ".github/workflows/validation.yml",
+        run = {"event": "push", "status": "completed", "conclusion": "failure", "head_branch": "master",
+               "path": ".github/workflows/validation.yml",
                "head_repository": {"full_name": releases.REPOSITORY}, "head_sha": "b" * 40}
         with (patch.dict(os.environ, GITHUB_REPOSITORY=releases.REPOSITORY, GITHUB_REF="refs/heads/master",
                          GITHUB_EVENT_NAME="workflow_run", GITHUB_EVENT_PATH=str(event)),
               patch.object(releases, "publish") as publish,
               patch.object(releases, "lookup", return_value=None),
               patch.object(releases, "upstream_license", return_value=self.license.read_bytes()) as license_fetch):
-            for incorrect in ({"event": "pull_request"}, {"conclusion": "failure"}, {"conclusion": "cancelled"},
-                              {"head_repository": {"full_name": "fork/patina-iptv"}}):
+            for incorrect in ({"event": "pull_request"}, {"event": "workflow_dispatch"}, {"status": "in_progress"},
+                              {"conclusion": "startup_failure"}, {"head_repository": {"full_name": "fork/patina-iptv"}}):
                 event.write_text(json.dumps({"workflow_run": run | incorrect}))
                 with self.assertRaises(ValueError):
                     releases.publish_staged(staging)

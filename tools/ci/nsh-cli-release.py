@@ -26,6 +26,11 @@ LICENSE = "LICENSE-APACHE"
 ASSETS = {"nsh": ASSET_LIMIT, MANIFEST: 4096, LICENSE: 64 * 1024}
 RUNTIME = "runtime.tar.gz"
 FIELDS = "tagName,isDraft,isImmutable,isPrerelease,assets"
+# A master Validation run can stage tools and still fail or be cancelled in an
+# unrelated lane. Each artifact's own staging job must have succeeded.
+CONCLUSIONS = {"success", "failure", "cancelled"}
+STAGED_TITLE = "Staged CI tool for publication"
+STAGED_MESSAGE = re.compile(r"artifact ([1-9][0-9]*) (\S+)")
 
 
 def gh(*args):
@@ -157,7 +162,8 @@ def trusted_run():
         raise ValueError("CI tool publication requires a trusted master Validation run")
     run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
     if (run["event"] != "push" or run["head_branch"] != "master" or run["path"] != ".github/workflows/validation.yml"
-            or run["conclusion"] != "success" or run["head_repository"]["full_name"] != REPOSITORY
+            or run["status"] != "completed" or run["conclusion"] not in CONCLUSIONS
+            or run["head_repository"]["full_name"] != REPOSITORY
             or not re.fullmatch(r"[a-f0-9]{40}", run["head_sha"])):
         raise ValueError("CI tool publication requires a trusted master Validation run")
     return run
@@ -167,25 +173,69 @@ def trusted_commit():
     return trusted_run()["head_sha"]
 
 
+def announce(pairs):
+    """Record which job staged an artifact, so publication can require its success."""
+    if len(pairs) % 2:
+        raise ValueError("Expected artifact id and name pairs")
+    for artifact_id, name in zip(pairs[::2], pairs[1::2]):
+        if not artifact_id:
+            continue
+        if not re.fullmatch(r"[1-9][0-9]*", artifact_id) or not ARTIFACT.fullmatch(name):
+            raise ValueError("Invalid staged CI tool artifact")
+        print(f"::notice title={STAGED_TITLE}::artifact {artifact_id} {name}")
+
+
+def api_lines(endpoint, jq):
+    listing = subprocess.run(["gh", "api", "--paginate", endpoint, "--jq", jq],
+                             capture_output=True, text=True, timeout=90)
+    listing.check_returncode()
+    return [json.loads(line) for line in listing.stdout.splitlines()]
+
+
+def announced_by_successful_jobs(run_id):
+    """Map artifact ids to names announced by jobs of this run that succeeded.
+
+    Every attempt counts: a job carried over from an earlier attempt still
+    produced its artifact, and a re-run job that overwrote an artifact gave it
+    a new id that only its own announcement names.
+    """
+    announced = {}
+    jobs = api_lines(f"repos/{REPOSITORY}/actions/runs/{run_id}/jobs?filter=all&per_page=100",
+                     ".jobs[] | [.id, .run_id, .status, .conclusion, .check_run_url] | @json")
+    for job_id, job_run, status, conclusion, check_run_url in jobs:
+        if job_run != run_id or status != "completed" or conclusion != "success":
+            continue
+        if type(job_id) is not int or check_run_url != f"https://api.github.com/repos/{REPOSITORY}/check-runs/{job_id}":
+            raise ValueError("Invalid Validation job metadata")
+        for level, title, message in api_lines(f"repos/{REPOSITORY}/check-runs/{job_id}/annotations?per_page=100",
+                                               ".[] | [.annotation_level, .title, .message] | @json"):
+            match = STAGED_MESSAGE.fullmatch(message or "")
+            if level == "notice" and title == STAGED_TITLE and match and ARTIFACT.fullmatch(match[2]):
+                announced[int(match[1])] = match[2]
+    return announced
+
+
 def select(root):
     """Choose the staged artifacts and a destination that always names each one.
 
+    Only artifacts announced by a staging job that succeeded are chosen.
     download-artifact extracts a lone matched artifact straight into its path,
     which would drop the artifact name that carries the tool kind and build key.
     """
     run_id = trusted_run()["id"]
     if type(run_id) is not int:
         raise ValueError("Invalid Validation run id")
-    listing = subprocess.run(
-        ["gh", "api", "--paginate", f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts?per_page=100",
-         "--jq", ".artifacts[] | select(.expired | not) | [.id, .name] | @json"],
-        capture_output=True, text=True, timeout=90)
-    listing.check_returncode()
+    listing = api_lines(f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts?per_page=100",
+                        ".artifacts[] | select(.expired | not) | [.id, .name, .workflow_run.id] | @json")
+    candidates = [(artifact_id, name) for artifact_id, name, artifact_run in listing
+                  if type(artifact_id) is int and artifact_run == run_id and ARTIFACT.fullmatch(name)]
+    announced = announced_by_successful_jobs(run_id) if candidates else {}
     latest = {}
-    for line in listing.stdout.splitlines():
-        artifact_id, name = json.loads(line)
-        if type(artifact_id) is int and ARTIFACT.fullmatch(name):
-            latest[name] = max(artifact_id, latest.get(name, 0))
+    for artifact_id, name in candidates:
+        if announced.get(artifact_id) != name:
+            print(f"Not publishing {name} (artifact {artifact_id}): no successful job in this run staged it")
+            continue
+        latest[name] = max(artifact_id, latest.get(name, 0))
     if len(latest) == 1:
         root = root / next(iter(latest))
     return ",".join(str(artifact_id) for _, artifact_id in sorted(latest.items())), root
@@ -270,7 +320,11 @@ def main():
     download.add_argument("--kind", choices=KINDS, default='nsh-cli')
     for command in ("select", "prepare", "publish"):
         commands.add_parser(command).add_argument("root", type=Path)
+    commands.add_parser("announce").add_argument("pairs", nargs="*")
     options = parser.parse_args()
+    if options.command == "announce":
+        announce(options.pairs)
+        return
     if options.command == "select":
         ids, path = select(options.root)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

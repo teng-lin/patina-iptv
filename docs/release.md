@@ -537,6 +537,12 @@ and may save the much smaller finished-tool artifacts. This avoids duplicating
 gigabytes of Rust dependencies per PR and evicting the shared tool caches.
 Manual Package checks on master can still seed desktop preview packaging dependencies.
 
+Before any cache, CI restores these tools from immutable prerelease
+`ci-<tool>-<platform>-<key>` releases. **Publish pinned CI tools** creates
+them from master Validation runs, using only artifacts whose staging job
+succeeded, so an unrelated failed lane does not hold back a new NSH pin. It
+never replaces a published tool release ([CI tiers](ci.md)).
+
 After changing this pipeline, compare a cold run with a second run at the same
 NSH pin: the latter must skip both NSH build steps while still building the app,
 generating notices, linting, packaging and verifying signatures. Measure the

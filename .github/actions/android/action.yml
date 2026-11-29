@@ -102,6 +102,7 @@ runs:
         ABI: ${{ steps.durable.outputs.missing }}
       run: python3 tools/ci/nsh-android-bundle.py pack "$RUNTIME_PATH" "$ABI" "$RUNNER_TEMP/shared-nsh-runtime"
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      id: stage-arm64-v8a
       continue-on-error: true
       if: steps.stage.outcome == 'success' && contains(steps.durable.outputs.missing, 'arm64-v8a')
       with:
@@ -112,6 +113,7 @@ runs:
         retention-days: 7
         overwrite: true
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      id: stage-armeabi-v7a
       continue-on-error: true
       if: steps.stage.outcome == 'success' && contains(steps.durable.outputs.missing, 'armeabi-v7a')
       with:
@@ -122,6 +124,7 @@ runs:
         retention-days: 7
         overwrite: true
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      id: stage-x86_64
       continue-on-error: true
       if: steps.stage.outcome == 'success' && contains(steps.durable.outputs.missing, 'x86_64')
       with:
@@ -131,6 +134,20 @@ runs:
         compression-level: 0
         retention-days: 7
         overwrite: true
+    - name: Announce the staged runtimes for trusted publication
+      if: steps.stage.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        NAME: release-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.key }}
+        ARM64_ID: ${{ steps.stage-arm64-v8a.outcome == 'success' && steps.stage-arm64-v8a.outputs.artifact-id || '' }}
+        ARMV7_ID: ${{ steps.stage-armeabi-v7a.outcome == 'success' && steps.stage-armeabi-v7a.outputs.artifact-id || '' }}
+        X86_64_ID: ${{ steps.stage-x86_64.outcome == 'success' && steps.stage-x86_64.outputs.artifact-id || '' }}
+      run: >-
+        python3 tools/ci/nsh-cli-release.py announce
+        "$ARM64_ID" "patina-nsh-android-arm64-v8a-$NAME"
+        "$ARMV7_ID" "patina-nsh-android-armeabi-v7a-$NAME"
+        "$X86_64_ID" "patina-nsh-android-x86_64-$NAME"
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.cache != '' && github.workflow != 'Release' && github.ref == 'refs/heads/master' && steps.durable.outputs.missing != '' && steps.runtime.outputs.cache-hit != 'true'
       with:

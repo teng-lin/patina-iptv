@@ -10,16 +10,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    # A failed or cancelled run still publishes what its succeeded staging jobs
+    # announced; the selector skips every other artifact.
     if: >-
       github.repository == 'teng-lin/patina-iptv' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'master' &&
-      github.event.workflow_run.conclusion == 'success' &&
+      contains(fromJSON('["success", "failure", "cancelled"]'), github.event.workflow_run.conclusion) &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
       actions: read
+      checks: read
       attestations: write
       id-token: write
     steps:
@@ -28,7 +31,7 @@ jobs:
           persist-credentials: false
       # A lone matched artifact is extracted without its named directory, which
       # carries the tool kind and build key. Name the destination explicitly.
-      - name: Select staged tool builds
+      - name: Select tool builds staged by succeeded jobs
         id: staged
         env:
           GH_TOKEN: ${{ github.token }}
