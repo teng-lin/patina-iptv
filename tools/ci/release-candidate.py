@@ -5,6 +5,10 @@ GitHub's successful default-branch workflow identity is the trust boundary. A
 manifest from a PR, another workflow, another SHA, or another attempt cannot
 replace full candidate validation. Artifact expiry falls back to fresh checks;
 invalid evidence fails closed instead of silently rebuilding over it.
+
+A master candidate may take some test lanes' results (never artifacts) from a
+ready PR run of the identical tree. Its plan records that run; sealing,
+selection and promotion each re-qualify it against GitHub before trusting it.
 """
 import argparse
 import hashlib
@@ -98,13 +102,22 @@ def trusted(run, repository, sha):
             and run.get('head_repository', {}).get('full_name') == repository)
 
 
-def seal(directory, environment=os.environ, root=ROOT):
+def expected_plan(plan, repository, sha, root=ROOT, client=None):
+    """The full candidate plan, with reused PR lanes only after re-qualifying that run."""
+    reuse = plan.get('reused') if isinstance(plan, dict) else None
+    if reuse is not None:
+        reuse = validation.verify_reuse(reuse, repository, sha, client or validation.api)
+    return validation.select([], 'release', root, candidate_build=True, reuse=reuse)
+
+
+def seal(directory, environment=os.environ, root=ROOT, client=None):
     if environment.get('GITHUB_EVENT_NAME') != 'push' or environment.get('GITHUB_REF') != 'refs/heads/master':
         raise ValueError('only a master push can seal a candidate')
     plan = json.loads(environment['PLAN'])
     needs = json.loads(environment['NEEDS'])
-    if plan != validation.select([], 'release', root, candidate_build=True) or any(needs.get(job, {}).get('result') != 'success'
-                                                          for job in ('plan', 'validation', 'candidate')):
+    expected = expected_plan(plan, environment['GITHUB_REPOSITORY'], environment['GITHUB_SHA'], root, client)
+    if plan != expected or any(needs.get(job, {}).get('result') != 'success'
+                               for job in ('plan', 'validation', 'candidate')):
         raise ValueError('full candidate validation and unsigned packages must pass before sealing')
     manifest = {'schema': 1, 'repository': environment['GITHUB_REPOSITORY'], 'sha': environment['GITHUB_SHA'],
                 'run_id': int(environment['GITHUB_RUN_ID']), 'attempt': int(environment['GITHUB_RUN_ATTEMPT']),
@@ -115,13 +128,15 @@ def seal(directory, environment=os.environ, root=ROOT):
     return manifest
 
 
-def verify(directory, run, repository, sha, root=ROOT):
+def verify(directory, run, repository, sha, root=ROOT, client=None):
     if not trusted(run, repository, sha):
         raise ValueError('candidate did not come from successful exact-SHA master validation')
     manifest = json.loads((directory / 'manifest.json').read_text())
+    plan = manifest.get('plan')
     if (manifest.get('schema') != 1 or manifest.get('repository') != repository or manifest.get('sha') != sha
             or manifest.get('run_id') != run['id'] or manifest.get('attempt') != run['run_attempt']
-            or manifest.get('inputs') != identity(root) or manifest.get('build') != build_identity(root) or manifest.get('plan') != validation.select([], 'release', root, candidate_build=True)
+            or manifest.get('inputs') != identity(root) or manifest.get('build') != build_identity(root)
+            or not isinstance(plan, dict) or plan != expected_plan(plan, repository, sha, root, client)
             or manifest.get('checks') != {'plan': 'success', 'validation': 'success', 'candidate': 'success'}):
         raise ValueError('candidate manifest identity or checks do not match')
     if inventory(directory) != manifest.get('files'):
@@ -144,7 +159,19 @@ def tag_commit(tag, root=ROOT):
     return commit
 
 
-def promotion_inputs(repository, run_id, commit):
+def promotion_reuse(repository, commit, jobs, client=None):
+    """Lanes the master run skipped must be proven again by a qualifying ready PR run."""
+    missing = [lane for lane in validation.REUSABLE if not validation.covered(lane, jobs)]
+    if not missing:
+        return None
+    reuse = validation.find_reuse(commit, repository, client or validation.api)
+    if reuse is None or not set(missing) <= set(reuse['lanes']):
+        raise ValueError('master validation skipped ' + ', '.join(missing)
+                         + ' without a qualifying ready pull request run of the same tree')
+    return reuse
+
+
+def promotion_inputs(repository, run_id, commit, client=None):
     base = f'repos/{repository}/actions/runs/{run_id}'
     run = api(base)
     if str(run.get('id')) != run_id or not trusted(run, repository, commit):
@@ -153,6 +180,7 @@ def promotion_inputs(repository, run_id, commit):
     result = api(f'{base}/attempts/{attempt}/jobs?per_page=100')
     candidates = PROMOTION_JOBS | SPLIT_ANDROID_JOBS
     checks = {job['name']: job['conclusion'] for job in result['jobs'] if job['name'] in candidates}
+    reuse = promotion_reuse(repository, commit, result['jobs'], client)
     required = PROMOTION_JOBS
     if SPLIT_ANDROID_JOBS & checks.keys():
         required = (PROMOTION_JOBS - {LEGACY_ANDROID_JOB}) | SPLIT_ANDROID_JOBS
@@ -173,7 +201,7 @@ def promotion_inputs(repository, run_id, commit):
         artifacts[name] = {'id': artifact['id'], 'digest': artifact['digest']}
     if missing := REQUIRED - artifacts.keys():
         raise ValueError('the master run is missing unsigned artifacts: ' + ', '.join(sorted(missing)))
-    return attempt, checks, artifacts
+    return attempt, checks, artifacts, reuse
 
 
 def unpack_zip(archive, group):
@@ -197,7 +225,7 @@ def promote(directory, environment=os.environ, root=ROOT):
     commit = tag_commit(tag, root)
     publisher = environment['GITHUB_SHA']
     subprocess.run(['git', 'merge-base', '--is-ancestor', commit, publisher], cwd=root, check=True)
-    attempt, checks, artifacts = promotion_inputs(repository, run_id, commit)
+    attempt, checks, artifacts, reuse = promotion_inputs(repository, run_id, commit)
     with tempfile.TemporaryDirectory(prefix='patina-promotion-') as temporary:
         stage = Path(temporary)
         source_tree = stage / 'source'
@@ -207,7 +235,7 @@ def promote(directory, environment=os.environ, root=ROOT):
             release_plan.check_changelog(source_tree, f'refs/tags/{tag}')
             inputs = identity(source_tree)
             build = build_identity(source_tree)
-            plan = validation.select([], 'release', source_tree, candidate_build=True)
+            plan = validation.select([], 'release', source_tree, candidate_build=True, reuse=reuse)
         finally:
             subprocess.run(['git', 'worktree', 'remove', str(source_tree)],
                            cwd=root, stdout=sys.stderr, check=True)

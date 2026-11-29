@@ -38,6 +38,7 @@ jobs:
       host: ${{ steps.select.outputs.host }}
       macos_host: ${{ steps.select.outputs.macos_host }}
       macos_app: ${{ steps.select.outputs.macos_app }}
+      reused_lanes: ${{ steps.select.outputs.reused_lanes }}
       ios: ${{ steps.select.outputs.ios }}
       ios_on_host: ${{ steps.select.outputs.ios_on_host }}
       credentials: ${{ steps.select.outputs.credentials }}
@@ -69,6 +70,11 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft || false }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          # Kill switch (repository variable, off unless 'true'): a master candidate may
+          # take Linux/coverage/smoke/stress/credentials results from a passing ready PR
+          # run of the identical tree. Packages and the seal always run on this SHA.
+          REUSE_PR_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.tier != 'release' && vars.VALIDATION_REUSE_PR_RESULTS || '' }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 tools/ci/validation-plan.py plan >> "$GITHUB_OUTPUT"
       - name: Read the tool pins for shared CLI lookup
         if: >-
@@ -166,6 +172,7 @@ jobs:
       helpers-checked: true
       credentials: ${{ needs.plan.outputs.credentials_on_host == 'true' }}
       skip-macos: ${{ needs.plan.outputs.macos_host != 'host' }}
+      skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}
       macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && needs.plan.outputs.macos_host == 'host' }}
       ios: ${{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == 'host' }}
       tier: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'full' }}
@@ -292,6 +299,8 @@ jobs:
         env:
           PLAN: ${{ needs.plan.outputs.plan }}
           NEEDS: ${{ toJSON(needs) }}
+          # Re-qualifies any reused PR run before recording it (actions: read).
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/release-candidate.py seal target/candidate
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

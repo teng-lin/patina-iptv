@@ -290,9 +290,20 @@ class Candidate(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'bad manifest'):
                 self.candidate.select(self.directory, environment)
 
+    def master_lane_jobs(self):
+        """The release tier's reusable lanes as a master run without reuse reports them."""
+        validation = self.candidate.validation
+        names = ("host / host-tests (ubuntu-24.04, app)", "coverage / coverage", "stress / memory", "smoke / build",
+                 "smoke / streams", "smoke / smoke (tablet, google_apis, pixel_tablet)",
+                 "smoke / smoke (tv, android-tv, tv_1080p)")
+        return [*({"name": name, "conclusion": "success"} for name in names),
+                {"name": validation.LINUX_CORE_JOB, "conclusion": "success",
+                 "steps": [{"name": validation.CREDENTIALS_ON_HOST_STEP, "conclusion": "success"}]}]
+
     def test_promotion_reads_only_successful_exact_master_builds_and_their_artifacts(self):
         self.run["run_attempt"] = 3
-        jobs = {"jobs": [{"name": name, "conclusion": "success"} for name in self.candidate.PROMOTION_JOBS]}
+        jobs = {"jobs": [{"name": name, "conclusion": "success"} for name in self.candidate.PROMOTION_JOBS]
+                + self.master_lane_jobs()}
         artifacts = [{"name": name, "id": index, "expired": False, "digest": "sha256:" + "b" * 64,
                       "workflow_run": {"id": self.run["id"], "head_sha": self.run["head_sha"]}}
                      for index, name in enumerate(sorted(self.candidate.REQUIRED), 1)]
@@ -306,12 +317,14 @@ class Candidate(unittest.TestCase):
                 self.assertIn("/attempts/3/jobs?", api.call_args_list[1].args[0])
                 return result
 
-        attempt, checks, inventory = inspect(self.run, jobs, artifacts)
+        attempt, checks, inventory, reuse = inspect(self.run, jobs, artifacts)
         self.assertEqual(attempt, 3)
+        self.assertIsNone(reuse)
         self.assertEqual(checks, dict.fromkeys(self.candidate.PROMOTION_JOBS, "success"))
         self.assertEqual(set(inventory), self.candidate.REQUIRED)
         split = (self.candidate.PROMOTION_JOBS - {self.candidate.LEGACY_ANDROID_JOB}) | self.candidate.SPLIT_ANDROID_JOBS
-        split_jobs = {"jobs": [{"name": name, "conclusion": "success"} for name in sorted(split)]}
+        split_jobs = {"jobs": [{"name": name, "conclusion": "success"} for name in sorted(split)]
+                      + self.master_lane_jobs()}
         self.assertEqual(inspect(self.run, split_jobs, artifacts)[1], dict.fromkeys(split, "success"))
         split_jobs['jobs'] = [job for job in split_jobs['jobs'] if job['name'] != 'candidate / android-package']
         with self.assertRaisesRegex(ValueError, 'every unsigned package build'):
@@ -330,6 +343,68 @@ class Candidate(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 inspect(run, job_result, artifact_result)
+
+    def reuse_fixture(self):
+        fixtures = module("test-validation-plan")
+        github = fixtures.FakeGitHub(master_sha='a' * 40)
+        github.runs = [fixtures.pr_run(head_commit={'id': fixtures.HEAD_SHA, 'tree_id': fixtures.TREE})]
+        reuse = self.candidate.validation.find_reuse('a' * 40, 'synthetic/repo', github)
+        self.assertEqual(reuse['lanes'], ['host-linux', 'coverage', 'smoke'])
+        plan = self.candidate.validation.select([], 'release', self.root, candidate_build=True, reuse=reuse)
+        return fixtures, github, reuse, plan
+
+    def test_seal_records_reused_pr_lanes_only_after_requalifying_the_run(self):
+        fixtures, github, reuse, plan = self.reuse_fixture()
+        environment = {**self.environment, 'PLAN': json.dumps(plan)}
+        manifest = self.candidate.seal(self.directory, environment, self.root, github)
+        self.assertEqual(manifest['plan']['reused'], reuse)
+        # Artifacts stay bound to this SHA and run; only test lanes came from the PR run.
+        self.assertEqual((manifest['sha'], manifest['run_id']), ('a' * 40, 17))
+        self.assertEqual(set(manifest['files']), set(self.candidate.inventory(self.directory)))
+        self.assertEqual(self.candidate.verify(self.directory, self.run, 'synthetic/repo', 'a' * 40, self.root, github),
+                         manifest)
+        # The same record fails once GitHub no longer shows a qualifying run.
+        github.attempts[900, 1] = fixtures.pr_run(head_repository={'full_name': 'example/fork'})
+        with self.assertRaisesRegex(ValueError, 'no longer qualifies'):
+            self.candidate.verify(self.directory, self.run, 'synthetic/repo', 'a' * 40, self.root, github)
+        with self.assertRaisesRegex(ValueError, 'no longer qualifies'):
+            self.candidate.seal(self.directory, environment, self.root, github)
+        # A widened claim cannot be sealed: the PR run never passed stress.
+        widened = {**plan, 'reused': {**reuse, 'lanes': ['host-linux', 'coverage', 'smoke', 'stress']}, 'stress': False}
+        github = self.reuse_fixture()[1]
+        with self.assertRaises(ValueError):
+            self.candidate.seal(self.directory, {**environment, 'PLAN': json.dumps(widened)}, self.root, github)
+        # Lanes skipped without any reuse record never seal.
+        skipped = {**self.candidate.validation.select([], 'release', self.root, candidate_build=True), 'coverage': False}
+        with self.assertRaisesRegex(ValueError, 'must pass before sealing'):
+            self.candidate.seal(self.directory, {**environment, 'PLAN': json.dumps(skipped)}, self.root, github)
+
+    def test_promotion_requalifies_lanes_the_master_run_skipped(self):
+        fixtures, github, reuse, _ = self.reuse_fixture()
+        validation = self.candidate.validation
+        jobs = [job for job in self.master_lane_jobs()
+                if not job['name'].startswith(('host / host-tests (ubuntu', 'coverage /', 'smoke /'))]
+        jobs.append({'name': 'credentials / isolated-broker', 'conclusion': 'success'})
+        self.assertEqual(self.candidate.promotion_reuse('synthetic/repo', 'a' * 40, jobs, github), reuse)
+        for broken in ({'attempt': fixtures.pr_run(conclusion='failure')},
+                       {'comparison': {'status': 'diverged', 'behind_by': 3}}):
+            with self.subTest(broken=broken):
+                github = fixtures.FakeGitHub(master_sha='a' * 40)
+                if 'attempt' in broken:
+                    github.attempts[900, 1] = broken['attempt']
+                else:
+                    github.comparison = broken['comparison']
+                with self.assertRaisesRegex(ValueError, 'without a qualifying ready pull request run'):
+                    self.candidate.promotion_reuse('synthetic/repo', 'a' * 40, jobs, github)
+        # Stress was skipped on master too, but the PR run never ran it.
+        github = fixtures.FakeGitHub(master_sha='a' * 40)
+        partial = [job for job in jobs if job['name'] != 'stress / memory']
+        with self.assertRaisesRegex(ValueError, 'skipped host-linux, coverage, smoke, stress'):
+            self.candidate.promotion_reuse('synthetic/repo', 'a' * 40, partial, github)
+        # A master run that ran every lane needs no PR evidence and makes no API call.
+        github.fail = 'repos/'
+        self.assertIsNone(self.candidate.promotion_reuse('synthetic/repo', 'a' * 40, self.master_lane_jobs(), github))
+        self.assertEqual(validation.REUSABLE.keys(), {'host-linux', 'coverage', 'smoke', 'stress', 'credentials'})
 
     def test_seal_names_the_missing_android_artifact(self):
         android = self.directory / 'signing-input-android'

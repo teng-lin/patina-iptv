@@ -206,14 +206,44 @@ def fuzz_targets(paths, full=False, root=ROOT):
     return sorted(selected)
 
 
+WORKFLOW = ".github/workflows/validation.yml"
+# Lanes whose ready-PR run executes exactly the checks the release tier runs. A
+# master push whose tree a passing ready PR run already tested can take these
+# results from that run (VALIDATION_REUSE_PR_RESULTS). Every other lane always
+# runs on master: the full macOS and Windows suites (PRs run their native tier),
+# fuzz over every target, iOS, helpers, and the SHA-bound candidate packages and
+# seal. Linux PRs skip only the allocation modules, which the stress lane runs.
+REUSABLE = {
+    "host-linux": "host / host-tests (ubuntu-24.04, *",
+    "coverage": "coverage / *",
+    "smoke": "smoke / *",
+    "stress": "stress / *",
+    "credentials": "credentials / *",
+}
+REUSE_REQUIRED_JOBS = {
+    "host-linux": ("host / host-tests (ubuntu-24.04, core)", "host / host-tests (ubuntu-24.04, app)"),
+    "coverage": ("coverage / coverage",),
+    "smoke": ("smoke / build", "smoke / streams", "smoke / smoke (tablet, *", "smoke / smoke (tv, *"),
+    "stress": ("stress / memory",),
+    "credentials": ("credentials / isolated-broker",),
+}
+LINUX_CORE_JOB = "host / host-tests (ubuntu-24.04, core)"
+CREDENTIALS_ON_HOST_STEP = "Verify production key creation and reopen with disposable credentials"
+REUSE_FIELDS = {"run_id", "attempt", "head_sha", "tree", "lanes"}
+RECENT_PR_RUNS = 50
+
+
 # Heavy lanes a draft pull request defers until it is marked ready for review.
 # `macos_app` is the macOS application harness inside the macOS host checks.
 DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke", "macos_app")
 
 
-def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False):
+def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None):
     if tier not in ("pr", "full", "release"):
         raise ValueError(f"unknown validation tier: {tier}")
+    if reuse is not None and (tier != "release" or candidate_build is not True):
+        raise ValueError("only a master candidate can reuse pull request results")
+    reused = reused_lanes(reuse) if reuse is not None else []
     if type(draft) is not bool or (draft and tier != "pr"):
         raise ValueError("only pull request validation can be a draft")
     if type(candidate_build) is not bool or (candidate_build and tier != "release"):
@@ -286,11 +316,116 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False):
             result[lane] = False
     macos_package = any(entry["platform"] == "macos" for entry in result["package_matrix"]["include"])
     result["macos_host"] = ("packages" if macos_package else "host") if macos_host else "skip"
+    if reuse is not None:
+        # The macOS host suite still runs; Linux host parts are skipped by the host
+        # workflow, and the standalone credentials job runs unless it was reused.
+        result["reused"] = reuse
+        for lane in reused:
+            if lane in LANES:
+                result[lane] = False
     for lane in HOST_VERIFICATIONS:
         # A PR editing the standalone workflow must exercise that entry point.
-        has_host = macos_host if lane == "ios" else host
+        has_host = macos_host if lane == "ios" else host and "host-linux" not in reused
         result[f"{lane}_on_host"] = result[lane] and has_host and (tier != "pr" or lane not in requested)
     return result
+
+
+def reused_lanes(reuse):
+    """Validate the shape of a reuse record and return its lanes, in plan order."""
+    lanes = reuse.get("lanes") if isinstance(reuse, dict) else None
+    if (not isinstance(reuse, dict) or set(reuse) != REUSE_FIELDS
+            or type(reuse["run_id"]) is not int or reuse["run_id"] < 1
+            or type(reuse["attempt"]) is not int or reuse["attempt"] < 1
+            or not all(isinstance(reuse[name], str) and re.fullmatch(r"[0-9a-f]{40}", reuse[name])
+                       for name in ("head_sha", "tree"))
+            or not isinstance(lanes, list) or not lanes or lanes != [lane for lane in REUSABLE if lane in lanes]):
+        raise ValueError("invalid reused pull request evidence")
+    return lanes
+
+
+def covered(lane, jobs):
+    """Whether these jobs of one run attempt executed and passed this lane."""
+    matching = [job for job in jobs if fnmatch.fnmatchcase(job.get("name", ""), REUSABLE[lane])]
+    if lane == "credentials" and not matching:
+        # Collocated on the Linux core part when host checks also ran.
+        core = [job for job in jobs if job.get("name") == LINUX_CORE_JOB]
+        steps = [step.get("conclusion") for job in core for step in job.get("steps") or []
+                 if step.get("name") == CREDENTIALS_ON_HOST_STEP]
+        return len(core) == 1 and core[0].get("conclusion") == "success" and steps == ["success"]
+    return (bool(matching) and all(job.get("conclusion") == "success" for job in matching)
+            and all(any(fnmatch.fnmatchcase(job["name"], name) for job in matching)
+                    for name in REUSE_REQUIRED_JOBS[lane]))
+
+
+def api(path, paginate=False):
+    command = ["gh", "api", *(["--paginate", "--slurp"] if paginate else []), path]
+    return json.loads(subprocess.check_output(command, text=True, timeout=60))
+
+
+def run_jobs(repository, run_id, attempt, client):
+    pages = client(f"repos/{repository}/actions/runs/{int(run_id)}/attempts/{int(attempt)}/jobs?per_page=100",
+                   paginate=True)
+    jobs = [job for page in pages for job in page["jobs"]]
+    if not jobs:
+        raise ValueError(f"run {run_id} attempt {attempt} lists no jobs")
+    return jobs
+
+
+def reuse_record(run_id, attempt, repository, sha, client):
+    """The lanes one PR run attempt proves for master commit `sha`, or None.
+
+    The PR run tested its merge with the base of that time. When the pushed
+    commit's parent is an ancestor of the PR head, every earlier master tip is
+    too, so that merge's tree was the head's tree; the pushed tree must equal it.
+    A passing aggregate also proves the run was not a draft: drafts fail it.
+    """
+    commit = client(f"repos/{repository}/git/commits/{sha}")
+    tree, parents = commit["tree"]["sha"], [parent["sha"] for parent in commit["parents"]]
+    run = client(f"repos/{repository}/actions/runs/{int(run_id)}/attempts/{int(attempt)}")
+    head = run.get("head_commit") or {}
+    if not (parents and run.get("id") == run_id and run.get("run_attempt") == attempt
+            and run.get("event") == "pull_request" and run.get("path", "").partition("@")[0] == WORKFLOW
+            and (run.get("repository") or {}).get("full_name") == repository
+            and (run.get("head_repository") or {}).get("full_name") == repository
+            and run.get("status") == "completed" and run.get("conclusion") == "success"
+            and re.fullmatch(r"[0-9a-f]{40}", run.get("head_sha") or "")
+            and head.get("id") == run["head_sha"] and head.get("tree_id") == tree):
+        return None
+    comparison = client(f"repos/{repository}/compare/{parents[0]}...{run['head_sha']}?per_page=1")
+    if comparison.get("behind_by") != 0 or comparison.get("status") not in ("ahead", "identical"):
+        return None
+    jobs = run_jobs(repository, run_id, attempt, client)
+    conclusions = {}
+    for job in jobs:
+        conclusions.setdefault(job.get("name"), []).append(job.get("conclusion"))
+    if any(conclusions.get(name) != ["success"] for name in ("plan", "helpers", "validation")):
+        return None
+    lanes = [lane for lane in REUSABLE if covered(lane, jobs)]
+    if not lanes:
+        return None
+    return {"run_id": run_id, "attempt": attempt, "head_sha": run["head_sha"], "tree": tree, "lanes": lanes}
+
+
+def find_reuse(sha, repository, client=api):
+    """The newest ready PR run attempt that passed on this commit's tree, or None."""
+    tree = client(f"repos/{repository}/git/commits/{sha}")["tree"]["sha"]
+    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs"
+                  f"?event=pull_request&status=success&per_page={RECENT_PR_RUNS}")["workflow_runs"]
+    runs = [run for run in runs if (run.get("head_commit") or {}).get("tree_id") == tree]
+    for run in sorted(runs, key=lambda run: (run["created_at"], run["id"]), reverse=True):
+        if record := reuse_record(run["id"], run["run_attempt"], repository, sha, client):
+            return record
+    return None
+
+
+def verify_reuse(reuse, repository, sha, client=api):
+    """Re-qualify a recorded reuse against GitHub before trusting it."""
+    lanes = reused_lanes(reuse)
+    record = reuse_record(reuse["run_id"], reuse["attempt"], repository, sha, client)
+    if (record is None or record["head_sha"] != reuse["head_sha"] or record["tree"] != reuse["tree"]
+            or not set(lanes) <= set(record["lanes"])):
+        raise ValueError(f"reused pull request run {reuse['run_id']} no longer qualifies for {sha}")
+    return reuse
 
 
 def gate(plan, needs):
@@ -330,6 +465,16 @@ def gate(plan, needs):
         errors.append("macOS application harness selection is missing or invalid")
     elif macos_app and needs.get(macos_host, {}).get("outputs", {}).get(MACOS_APP_VERIFIED) != "true":
         errors.append("selected macOS application harness did not report success")
+    reused = []
+    if "reused" in plan:
+        try:
+            reused = reused_lanes(plan["reused"])
+        except ValueError as error:
+            errors.append(str(error))
+        if tier != "release" or candidate is not True:
+            errors.append("only a master candidate can reuse pull request results")
+        if any(plan.get(lane) is not False for lane in reused if lane in LANES):
+            errors.append("a reused lane is still selected")
     for lane in LANES:
         if (lane == "fuzz" and not isinstance(plan[lane], list)) or (lane != "fuzz" and type(plan[lane]) is not bool):
             errors.append(f"invalid selection for {lane}")
@@ -338,7 +483,8 @@ def gate(plan, needs):
         selected = bool(plan[lane])
         if lane in HOST_VERIFICATIONS:
             on_host = plan.get(f"{lane}_on_host")
-            has_host = macos_host in ("host", "packages") if lane == "ios" else plan["host"] is True
+            has_host = (macos_host in ("host", "packages") if lane == "ios"
+                        else plan["host"] is True and "host-linux" not in reused)
             eligible = selected and has_host
             if (type(on_host) is not bool or (on_host and not eligible)
                     or (tier != "pr" and on_host != eligible)):
@@ -354,6 +500,27 @@ def gate(plan, needs):
         elif not selected and result not in ("success", "skipped"):
             errors.append(f"unselected {lane}: unexpected {result or 'missing'}")
     return errors
+
+
+def lookup_reuse(environment, client=api):
+    """A master candidate's reusable PR evidence; any doubt or error runs every lane."""
+    if environment.get("REUSE_PR_RESULTS", "") != "true":
+        return None
+    try:
+        reuse = find_reuse(environment["HEAD_SHA"], environment["GITHUB_REPOSITORY"], client)
+        if reuse is not None:
+            reused_lanes(reuse)
+    except Exception as error:  # noqa: BLE001 - fail toward running tests, never toward skipping them
+        print(f"::warning::Not reusing pull request results; running every lane: {error}", file=sys.stderr)
+        reuse = None
+    report = (f"Reusing ready PR run {reuse['run_id']} attempt {reuse['attempt']} (head {reuse['head_sha']}, "
+              f"tree {reuse['tree']}) for: {', '.join(reuse['lanes'])}" if reuse
+              else "No ready PR run qualified for this tree; running every lane.")
+    print(report, file=sys.stderr)
+    if summary := environment.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(report + "\n")
+    return reuse
 
 
 def changed_paths(environment=os.environ):
@@ -386,8 +553,13 @@ def main():
     tier = os.environ.get("TIER", "") or ("full" if event in ("schedule", "workflow_dispatch") else "pr")
     paths = changed_paths() if tier == "pr" else []
     draft = event == "pull_request" and os.environ.get("DRAFT", "false") == "true"
-    plan = select(paths, tier, candidate_build=os.environ.get("CANDIDATE_BUILD", "false") == "true", draft=draft)
+    candidate_build = os.environ.get("CANDIDATE_BUILD", "false") == "true"
+    reuse = None
+    if event == "push" and tier == "release" and candidate_build:
+        reuse = lookup_reuse(os.environ)
+    plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse)
     print("plan=" + json.dumps(plan, separators=(",", ":")))
+    print("reused_lanes=" + json.dumps(reuse["lanes"] if reuse else []))
     for key, value in plan.items():
         print(f"{key}=" + (str(value).lower() if isinstance(value, bool) else json.dumps(value) if isinstance(value, (list, dict)) else value))
     return 0

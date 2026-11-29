@@ -212,6 +212,45 @@ class Workflows(unittest.TestCase):
                                  (event == 'push' and ref == 'refs/heads/master' and tier != 'release')
                                  or (event == 'workflow_dispatch' and tier == 'candidate'))
 
+    def test_pr_result_reuse_is_a_master_push_opt_in_that_keeps_macos_and_the_seal(self):
+        expressions = module('test-release-workflow')
+        workflow = (ROOT / '.github/workflows/validation.yml').read_text()
+        host = (ROOT / '.github/workflows/ci.yml').read_text()
+        switch = re.search(r'REUSE_PR_RESULTS: \$\{\{(.*?)\}\}', workflow)[1]
+        token = re.search(r'          GH_TOKEN: \$\{\{(.*?)\}\}\n        run: python3 tools/ci/validation-plan.py plan',
+                          workflow)[1]
+        for event, ref, tier, variable, expected in (
+                ('push', 'refs/heads/master', '', 'true', 'true'),
+                ('push', 'refs/heads/master', '', None, ''),
+                ('push', 'refs/heads/master', '', 'false', 'false'),
+                ('push', 'refs/heads/master', 'release', 'true', ''),
+                ('push', 'refs/tags/v9.8.7', '', 'true', ''),
+                ('pull_request', 'refs/pull/17/merge', '', 'true', ''),
+                ('schedule', 'refs/heads/master', '', 'true', ''),
+                ('workflow_dispatch', 'refs/heads/master', 'candidate', 'true', '')):
+            context = {'github': {'event_name': event, 'ref': ref, 'token': 'synthetic-token'},
+                       'inputs': {'tier': tier}, 'vars': {'VALIDATION_REUSE_PR_RESULTS': variable}}
+            with self.subTest(event=event, ref=ref, tier=tier, variable=variable):
+                self.assertEqual(expressions.evaluate(switch, context) or '', expected)
+                self.assertEqual(bool(expressions.evaluate(token, context)), event == 'push')
+        plan = module('validation-plan')
+        self.assertIn('reused_lanes: ${{ steps.select.outputs.reused_lanes }}', workflow)
+        self.assertIn("skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}",
+                      workflow)
+        self.assertIn('host-linux', plan.REUSABLE)
+        matrix = re.search(r'matrix: \$\{\{ fromJSON\((.*)\) \}\}', host)[1]
+        for skip_linux, skip_macos, expected in ((False, False, ['core', 'app', '']), (True, False, ['']),
+                                                 (False, True, ['core', 'app'])):
+            with self.subTest(skip_linux=skip_linux, skip_macos=skip_macos):
+                value = expressions.evaluate(matrix, {'inputs': {'skip-linux': skip_linux, 'skip-macos': skip_macos}})
+                self.assertEqual([entry['part'] for entry in json.loads(value)['include']], expected)
+        # The seal re-qualifies a reused run; packaging and sealing never depend on reuse.
+        seal = workflow.split('  seal-candidate:\n', 1)[1]
+        self.assertIn('GH_TOKEN: ${{ github.token }}', seal.split('release-candidate.py seal', 1)[0])
+        candidate = workflow.split('  candidate:\n', 1)[1].split('\n  seal-candidate:', 1)[0]
+        self.assertNotIn('reuse', candidate)
+        self.assertIn("needs.plan.outputs.candidate_build == 'true'", candidate)
+
     def test_delegated_helpers_retain_the_real_runner_lock_check(self):
         text = (ROOT / '.github/workflows/validation.yml').read_text()
         helpers = text.split('  helpers:\n', 1)[1].split('  host:\n', 1)[0]

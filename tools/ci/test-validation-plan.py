@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PR selection and aggregate failures use the same explicit validation plan."""
+from contextlib import redirect_stderr
 import importlib.util
+import io
 from pathlib import Path
 import re
 import tempfile
@@ -85,6 +87,233 @@ def markdown_includes(source):
             continue
         else:
             raise AssertionError(f"{source}: computed include path needs scanner support: {expression}")
+
+
+REPOSITORY = "synthetic/repo"
+MASTER_SHA, PARENT_SHA, HEAD_SHA, TREE = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+LINUX_CORE_STEPS = [{"name": "Validate the host tier", "conclusion": "success"},
+                    {"name": v.CREDENTIALS_ON_HOST_STEP, "conclusion": "skipped"}]
+
+
+def pr_run(identifier=900, attempt=1, **changes):
+    return {"id": identifier, "run_attempt": attempt, "event": "pull_request", "path": v.WORKFLOW,
+            "repository": {"full_name": REPOSITORY}, "head_repository": {"full_name": REPOSITORY},
+            "status": "completed", "conclusion": "success", "head_sha": HEAD_SHA,
+            "head_commit": {"id": HEAD_SHA, "tree_id": TREE},
+            "created_at": f"2026-11-29T17:{identifier % 60:02}:00Z", **changes}
+
+
+def pr_jobs():
+    """Jobs of a ready PR run like 46289135936: Rust app change, no stress or credentials inputs."""
+    names = ("plan", "helpers", "android / android-check", "host / host-tests (ubuntu-24.04, app)",
+             "host / host-tests (macos-15)", "windows / windows", "coverage / coverage", "smoke / build",
+             "smoke / streams", "smoke / smoke (tablet, google_apis, pixel_tablet)",
+             "smoke / smoke (tv, android-tv, tv_1080p)", "validation")
+    jobs = [{"name": name, "conclusion": "success"} for name in names]
+    jobs.append({"name": v.LINUX_CORE_JOB, "conclusion": "success", "steps": [dict(s) for s in LINUX_CORE_STEPS]})
+    jobs += [{"name": name, "conclusion": "skipped"}
+             for name in ("tools", "credentials", "ios", "fuzz", "stress", "packages", "windows-package",
+                          "candidate", "seal-candidate", "matrix.context")]
+    return jobs
+
+
+class FakeGitHub:
+    """Synthetic GitHub REST responses for reuse qualification; no network."""
+
+    def __init__(self, master_sha=MASTER_SHA):
+        self.master_sha = master_sha
+        self.commit = {"sha": master_sha, "tree": {"sha": TREE}, "parents": [{"sha": PARENT_SHA}]}
+        self.runs = [pr_run()]
+        self.attempts = {}
+        self.jobs = {}
+        self.comparison = {"status": "ahead", "ahead_by": 4, "behind_by": 0}
+        self.fail = None
+        self.calls = []
+
+    def __call__(self, path, paginate=False):
+        self.calls.append(path)
+        if self.fail and self.fail in path:
+            raise OSError("synthetic GitHub API failure")
+        prefix = f"repos/{REPOSITORY}/"
+        assert path.startswith(prefix), path
+        path = path[len(prefix):]
+        if path == f"git/commits/{self.master_sha}":
+            return self.commit
+        if path.startswith("actions/workflows/validation.yml/runs?"):
+            assert "event=pull_request" in path and "status=success" in path, path
+            return {"workflow_runs": [run for run in self.runs if run["conclusion"] == "success"]}
+        if path.startswith("compare/"):
+            assert path == f"compare/{PARENT_SHA}...{HEAD_SHA}?per_page=1", path
+            return self.comparison
+        match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)(/jobs\?per_page=100)?", path)
+        assert match, path
+        identifier, attempt = int(match[1]), int(match[2])
+        if match[3]:
+            assert paginate
+            return [{"jobs": self.jobs.get((identifier, attempt), pr_jobs())}]
+        if (identifier, attempt) in self.attempts:
+            return self.attempts[identifier, attempt]
+        for run in self.runs:
+            if (run["id"], run["run_attempt"]) == (identifier, attempt):
+                return run
+        raise OSError("synthetic HTTP 404")
+
+
+class PullRequestReuse(unittest.TestCase):
+    def setUp(self):
+        self.github = FakeGitHub()
+
+    def find(self):
+        return v.find_reuse(MASTER_SHA, REPOSITORY, self.github)
+
+    def test_identical_tree_reuses_exactly_the_lanes_the_ready_run_passed(self):
+        reuse = self.find()
+        # Like PR #489's run: Linux, coverage and smoke ran; stress, credentials and fuzz did not.
+        self.assertEqual(reuse, {"run_id": 900, "attempt": 1, "head_sha": HEAD_SHA, "tree": TREE,
+                                 "lanes": ["host-linux", "coverage", "smoke"]})
+        plan = v.select([], "release", candidate_build=True, reuse=reuse)
+        full = v.select([], "release", candidate_build=True)
+        self.assertEqual({k: x for k, x in plan.items() if k not in ("reused", "coverage", "smoke", "credentials_on_host")},
+                         {k: x for k, x in full.items() if k not in ("coverage", "smoke", "credentials_on_host")})
+        self.assertEqual((plan["coverage"], plan["smoke"], plan["stress"], plan["fuzz"]),
+                         (False, False, True, full["fuzz"]))
+        # macOS still runs its full suite (and iOS on it); credentials move to their own job.
+        self.assertEqual((plan["host"], plan["macos_host"], plan["ios_on_host"]), (True, "host", True))
+        self.assertEqual((plan["credentials"], plan["credentials_on_host"]), (True, False))
+        self.assertEqual(plan["candidate_build"], True)
+
+    def test_tree_mismatch_or_untested_merge_never_qualifies(self):
+        self.github.runs = [pr_run(head_commit={"id": HEAD_SHA, "tree_id": "5" * 40})]
+        self.assertIsNone(self.find())
+        self.assertFalse(any("/attempts/" in call for call in self.github.calls))
+        # The listing may agree while the attempt does not.
+        self.github = FakeGitHub()
+        self.github.attempts[900, 1] = pr_run(head_commit={"id": HEAD_SHA, "tree_id": "5" * 40})
+        self.assertIsNone(self.find())
+        # A head behind master's previous tip was tested merged with an older base.
+        for comparison in ({"status": "diverged", "behind_by": 1}, {"status": "behind", "behind_by": 2},
+                           {"status": "ahead"}):
+            with self.subTest(comparison=comparison):
+                self.github = FakeGitHub()
+                self.github.comparison = comparison
+                self.assertIsNone(self.find())
+        self.github = FakeGitHub()
+        self.github.commit = {**self.github.commit, "parents": []}
+        self.assertIsNone(self.find())
+
+    def test_draft_failed_gate_fork_or_other_workflow_never_qualifies(self):
+        def failed(name):
+            return [dict(job, conclusion="failure") if job["name"] == name else job for job in pr_jobs()]
+        cases = {
+            "draft run fails its own gate": {"attempt": pr_run(conclusion="failure"), "jobs": failed("validation")},
+            "failed gate despite a green run": {"jobs": failed("validation")},
+            "failed change detection": {"jobs": failed("plan")},
+            "missing helpers": {"jobs": [job for job in pr_jobs() if job["name"] != "helpers"]},
+            "fork head": {"attempt": pr_run(head_repository={"full_name": "example/fork"})},
+            "other repository": {"attempt": pr_run(repository={"full_name": "example/other"})},
+            "push event": {"attempt": pr_run(event="push")},
+            "other workflow": {"attempt": pr_run(path=".github/workflows/ci.yml")},
+            "still running": {"attempt": pr_run(status="in_progress", conclusion=None)},
+            "head commit mismatch": {"attempt": pr_run(head_commit={"id": "6" * 40, "tree_id": TREE})},
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.github = FakeGitHub()
+                if "attempt" in case:
+                    self.github.attempts[900, 1] = case["attempt"]
+                if "jobs" in case:
+                    self.github.jobs[900, 1] = case["jobs"]
+                self.assertIsNone(self.find())
+
+    def test_reruns_use_the_latest_attempt_and_its_own_job_evidence(self):
+        self.github.runs = [pr_run(attempt=2)]
+        self.github.attempts[900, 1] = pr_run(conclusion="failure")
+        reuse = self.find()
+        self.assertEqual((reuse["attempt"], reuse["lanes"]), (2, ["host-linux", "coverage", "smoke"]))
+        self.assertTrue(any(call.endswith("/attempts/2/jobs?per_page=100") for call in self.github.calls))
+        # A lane missing from that attempt's job list is not reused, the rest still is.
+        self.github.jobs[900, 2] = [job for job in pr_jobs() if job["name"] != "smoke / streams"]
+        self.assertEqual(self.find()["lanes"], ["host-linux", "coverage"])
+        self.github.jobs[900, 2] = [dict(job, conclusion="cancelled") if job["name"].startswith("smoke / smoke (tv")
+                                    else job for job in pr_jobs()]
+        self.assertEqual(self.find()["lanes"], ["host-linux", "coverage"])
+
+    def test_partial_lane_coverage_maps_jobs_the_way_the_plan_names_lanes(self):
+        jobs = [job for job in pr_jobs() if job["name"] not in ("stress", "coverage / coverage")]
+        jobs.append({"name": "stress / memory", "conclusion": "success"})
+        jobs.append({"name": "coverage", "conclusion": "skipped"})
+        core = next(job for job in jobs if job["name"] == v.LINUX_CORE_JOB)
+        core["steps"][1]["conclusion"] = "success"
+        self.github.jobs[900, 1] = jobs
+        self.assertEqual(self.find()["lanes"], ["host-linux", "smoke", "stress", "credentials"])
+        # Only the Linux app part passed: Linux is not reused, nor the credentials it carried.
+        self.github.jobs[900, 1] = [job for job in jobs if job["name"] != v.LINUX_CORE_JOB]
+        self.assertEqual(self.find()["lanes"], ["smoke", "stress"])
+        # The standalone credentials job counts too.
+        self.github.jobs[900, 1] = [*pr_jobs(), {"name": "credentials / isolated-broker", "conclusion": "success"}]
+        self.assertEqual(self.find()["lanes"], ["host-linux", "coverage", "smoke", "credentials"])
+        # A run that passed none of the reusable lanes yields no reuse at all.
+        self.github.jobs[900, 1] = [job for job in pr_jobs() if not job["name"].startswith(
+            ("host / host-tests (ubuntu", "coverage /", "smoke /"))]
+        self.assertIsNone(self.find())
+
+    def test_newest_qualifying_run_wins_and_older_ones_are_a_fallback(self):
+        self.github.runs = [pr_run(901), pr_run(902), pr_run(900)]
+        self.assertEqual(self.find()["run_id"], 902)
+        self.github.attempts[902, 1] = pr_run(902, head_repository={"full_name": "example/fork"})
+        self.assertEqual(self.find()["run_id"], 901)
+
+    def test_api_failure_or_disabled_switch_runs_every_lane(self):
+        environment = {"REUSE_PR_RESULTS": "true", "HEAD_SHA": MASTER_SHA, "GITHUB_REPOSITORY": REPOSITORY}
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertIsNotNone(v.lookup_reuse(environment, self.github))
+            for failure in ("git/commits/", "workflows/", "runs/900/attempts/1", "/jobs?", "compare/"):
+                with self.subTest(failure=failure):
+                    self.github.fail = failure
+                    self.assertIsNone(v.lookup_reuse(environment, self.github))
+            self.github.fail = None
+            for value in ("", "false", "1", "TRUE"):
+                with self.subTest(value=value):
+                    calls = len(self.github.calls)
+                    self.assertIsNone(v.lookup_reuse({**environment, "REUSE_PR_RESULTS": value}, self.github))
+                    self.assertEqual(len(self.github.calls), calls)
+        self.assertIn("::warning::Not reusing pull request results", stderr.getvalue())
+
+    def test_only_a_master_candidate_can_reuse_and_the_gate_checks_the_record(self):
+        reuse = self.find()
+        for tier, options in (("pr", {}), ("full", {}), ("release", {})):
+            with self.subTest(tier=tier), self.assertRaises(ValueError):
+                v.select([], tier, reuse=reuse, **options)
+        for bad in ({**reuse, "lanes": []}, {**reuse, "lanes": ["windows"]}, {**reuse, "lanes": ["smoke", "coverage"]},
+                    {**reuse, "run_id": "900"}, {**reuse, "tree": "short"}, {**reuse, "extra": 1}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                v.select([], "release", candidate_build=True, reuse=bad)
+        plan = v.select([], "release", candidate_build=True, reuse=reuse)
+        needs = Aggregate.successful_needs(plan)
+        self.assertEqual(needs["credentials"]["result"], "success")
+        self.assertEqual(v.gate(plan, needs), [])
+        needs["credentials"]["result"] = "skipped"
+        self.assertIn("selected credentials: skipped", v.gate(plan, needs))
+        needs = Aggregate.successful_needs(plan)
+        self.assertIn("only a master candidate can reuse pull request results",
+                      v.gate({**plan, "tier": "full", "candidate_build": False}, needs))
+        self.assertIn("a reused lane is still selected", v.gate({**plan, "coverage": True}, needs))
+        self.assertIn("invalid reused pull request evidence", v.gate({**plan, "reused": {**reuse, "lanes": ["x"]}}, needs))
+        # macOS evidence is still required with Linux reused.
+        needs["host"]["outputs"].pop("macos-host-verified")
+        self.assertIn("macOS host checks did not report success", v.gate(plan, needs))
+
+    def test_recorded_reuse_is_requalified_before_it_is_trusted(self):
+        reuse = self.find()
+        self.assertEqual(v.verify_reuse(reuse, REPOSITORY, MASTER_SHA, self.github), reuse)
+        for change in ({"head_sha": "7" * 40}, {"tree": "8" * 40}, {"attempt": 2},
+                       {"lanes": ["host-linux", "coverage", "smoke", "stress"]}):
+            with self.subTest(change=change), self.assertRaises((ValueError, OSError)):
+                v.verify_reuse({**reuse, **change}, REPOSITORY, MASTER_SHA, self.github)
+        self.github.attempts[900, 1] = pr_run(conclusion="failure")
+        with self.assertRaisesRegex(ValueError, "no longer qualifies"):
+            v.verify_reuse(reuse, REPOSITORY, MASTER_SHA, self.github)
 
 
 class EmbeddedMarkdownScanner(unittest.TestCase):

@@ -14,6 +14,10 @@ on:
       skip-macos:
         type: boolean
         default: false
+      skip-linux:
+        description: A ready PR run of this exact tree already passed the Linux parts (master candidates only)
+        type: boolean
+        default: false
       macos-app-tests:
         description: Also run the application harnesses in the macOS native (PR) tier
         type: boolean
@@ -60,7 +64,7 @@ jobs:
     name: host-tests (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.skip-macos && '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"}]}' || '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"},{"os":"macos-15","part":""}]}') }}
+      matrix: ${{ fromJSON(inputs.skip-linux && '{"include":[{"os":"macos-15","part":""}]}' || inputs.skip-macos && '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"}]}' || '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"},{"os":"macos-15","part":""}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     outputs:

@@ -22,6 +22,11 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | Fuzz | Affected targets, 30 seconds each; common dependency changes select all | All targets, 300 seconds each | All targets, 30 seconds each from the restored corpus (only nightly saves it) |
 | Allocation and large EPG/catalog budgets | Storage/import/EPG and their parser, schedule and model dependencies; small functional regressions stay in Linux tests | Full release-mode fixture, including ignored million-program EPG case | Full release-mode fixture |
 
+With the [reuse switch](#reusing-a-ready-prs-test-results-on-master) on, a
+master candidate whose tree a passing ready PR run already tested takes that
+run's Linux host, coverage, emulator smoke, stress and credential results
+instead of repeating them; every other master column above still runs.
+
 Ordinary PR correctness tests still cover the whole Linux workspace. Only the
 three allocation-measurement modules are deferred to the explicit stress lane;
 functional streaming, import, encryption, cancellation and storage tests stay in
@@ -194,7 +199,9 @@ Master pushes run the complete `release` validation tier alongside
 [Unsigned candidate packages](../.github/workflows/unsigned-candidate.yml). This
 replaces master's selective preview installer jobs; it does not add another copy
 of packaging. Every candidate has coverage, all native host suites, both emulator
-forms, stress, fuzz, iOS adapter compilation and production credential checks.
+forms, stress, fuzz, iOS adapter compilation and production credential checks,
+some of which may be [reused test results](#reusing-a-ready-prs-test-results-on-master)
+from a ready PR run of the identical tree.
 Unsigned builds check ARM APK/AAB contents, installer integrity and startup, native
 sources and SBOMs without release credentials. PRs retain selective desktop
 installer checks, ARM source compilation and a single x86_64 debug APK shared by
@@ -202,7 +209,8 @@ the tablet/TV emulators. ARM debug APK packaging is manual only; no debug AAB is
 built. Gradle unit tests and lint run in the smoke and unsigned-release builds.
 
 The final master job seals a 30-day `release-candidate` artifact: exact source SHA,
-workflow run and attempt, full validation plan and successful aggregate/build
+workflow run and attempt, full validation plan (including any reused PR run:
+its id, attempt, head SHA, tree and lanes) and successful aggregate/build
 checks, source and runner locks, NSH/compiler/recipe input hashes, build profile
 and ABI selection, and SHA-256 of every unsigned input, SBOM and source archive.
 Desktop build-environment inventories retain the actual compiler/tool and system
@@ -215,7 +223,10 @@ repository at the **identical commit SHA**. It rechecks manifest identities,
 mandatory artifact groups, file inventory and all digests before uploading the
 same bytes into the release's isolated signing jobs. PR artifacts, another SHA
 (including a squash-equivalent source tree), a failed run or an earlier attempt
-cannot qualify. Full candidate tests and unsigned compilation are skipped only
+cannot qualify. Test results are the one exception, never artifacts: a sealed
+plan may name lanes satisfied by a ready PR run of the identical tree, and
+selection and promotion accept them only after re-qualifying that run against
+GitHub (below). Full candidate tests and unsigned compilation are skipped only
 after this verification succeeds. Without a candidate, unsigned builds can run
 concurrently with full checks; signing waits for both. Master sealing likewise
 waits for validation and unsigned packaging, so a failed check cannot authorize
@@ -239,6 +250,47 @@ On a master candidate with a failed validation or package job, the seal job
 reports the failed gate before downloading artifacts. Re-running failed jobs
 retries the seal after the gate passes and reuses successful package jobs in the
 same run.
+
+### Reusing a ready PR's test results on master
+
+A squash or merge of an up-to-date PR produces a master commit whose tree is the
+PR head's tree (PR #489's head `51e5a83e` and master `0d1c1b82` share tree
+`79c5dad6`), so the master push would repeat tests on identical sources. Set the
+repository variable `VALIDATION_REUSE_PR_RESULTS` to `true` to let the master
+push plan reuse them; unset or any other value runs every lane (the default).
+
+The plan looks among the 50 newest successful `pull_request` Validation runs for
+one that qualifies, newest first. A run qualifies only if it is this repository's
+`validation.yml`, its head is a branch of this repository (never a fork), its
+latest attempt concluded success with `plan`, `helpers` and the `validation`
+aggregate successful (a draft run always fails its aggregate), its head commit's
+tree equals the pushed commit's tree, and the pushed commit's parent is an
+ancestor of the PR head. GitHub tests a PR merged with the base of that time;
+because master only moves forward, that base was an ancestor of the head too, so
+the tested tree is the head's tree. An identical tree also means an identical
+workflow, planner and tier contract.
+
+Only lanes whose PR run executes exactly the release tier's checks can be
+reused, and only when that attempt shows them executed and passed: the Linux host
+parts (`host / host-tests (ubuntu-24.04, core|app)`; PRs skip only the allocation
+modules, which the stress lane runs), `coverage`, `smoke` (build, streams, tablet
+and TV), `stress`, and production credentials (standalone, or the step on the
+Linux core part). The macOS and Windows full host suites (PRs run their native
+tiers), fuzz over every target, iOS, helpers, the unsigned candidate packages and
+`seal-candidate` always run on the master SHA. With Linux reused, credentials run
+in their own job unless they were reused too, and the macOS host still reports
+its evidence to the aggregate.
+
+Any doubt runs every lane: no qualifying run, an API error, an incomplete job list
+or an unexpected record. The plan step writes what it reused, or why not, to its
+summary. The seal re-qualifies the recorded run before binding it into the
+manifest; release selection does again before trusting a sealed candidate, and
+promotion requires that every lane the master run skipped is covered by a run
+that qualifies at promotion time. The plan job reads runs, jobs, commits and
+comparisons with the workflow's existing `contents: read` and `actions: read`.
+Reused lanes do not refresh the caches they save on master (the Linux host Cargo
+cache, Android smoke dependencies and fixtures); the nightly run and any push
+without reuse still do, and the cache pruner never removes a family's newest entry.
 
 Release and master share the unsigned package recipe. The release retains signing, final artifact smoke,
 attestation and publication. Failed stages can be rerun without rebuilding passed
