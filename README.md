@@ -17,19 +17,22 @@ Inspired by TiviMate’s TV guide experience, Patina is an independent
 project with its own design, code and artwork, and no affiliation with
 TiviMate.
 
-![The TV guide on Android TV, with the playing channel in the preview](docs/screenshots/tv-guide.png)
+![The TV guide on Linux: the playing channel in the preview, its program description beside it, and the channel rows on a timeline below](docs/screenshots/guide.webp)
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/tv-groups.png" alt="The menu and channel groups beside the guide"></td>
-    <td><img src="docs/screenshots/tv-playback.png" alt="Full-screen playback with the program card"></td>
+    <td><img src="docs/screenshots/play-bar.webp" alt="Full-screen playback with the play bar: sound and picture on the left, playback in the middle, the program and the ways to watch on the right"></td>
+    <td><img src="docs/screenshots/channel-list.webp" alt="The channel list over full-screen video, with the program on air under each channel"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Full screen with the <a href="#the-play-bar">play bar</a></sub></td>
+    <td align="center"><sub>The channel list over the video</sub></td>
   </tr>
 </table>
 
-![The guide on an Android tablet, with a live channel in the preview](docs/screenshots/tablet-guide.png)
-
-<sub>All screenshots use the repository's synthetic playlist, guide and
-test streams.</sub>
+<sub>Screenshots: Patina 0.1.14 on Linux with a real playlist. Channel
+names, logos and programs belong to their owners, who have no affiliation
+with Patina.</sub>
 
 Patina provides no channels or content. You add the playlist or account
 your IPTV provider gave you.
@@ -50,9 +53,12 @@ custom groups and history.
 - **Guide:** XMLTV EPG (plain or gzip) with automatic channel matching,
   per-channel guide choice, catch-up playback where the provider offers it.
 - **Watching:** guide over live video, channel list beside the video,
-  multiview (up to four tiles on desktop, two on Android),
-  picture-in-picture on the desktops and Android phones and tablets, track
-  and picture-size choice.
+  multiview (up to four tiles on desktop, two on Android tablets and iPad),
+  picture in picture on the desktops, Android phones and tablets and iPad,
+  several player windows on the desktops, track and picture-size choice.
+- **Casting:** send the channel to a Chromecast or Google TV from Android,
+  Linux, macOS and Windows, and to AirPlay receivers from all of them and
+  the iPad. **Play here** brings the channel back to your device.
 - **Library:** favorites, custom groups, reordering, hiding, history and
   channel/program search.
 - **Movies and series:** browse provider catalogs by playlist and category,
@@ -76,6 +82,98 @@ custom groups and history.
   the default transport. Desktop and Android support whole-app backup and
   restore with a `.patinabackup` file. Backups keep the TV guide's setup and
   the app downloads the guide programs again after a restore.
+
+## The play bar
+
+Move the mouse over full-screen video, or tap it, and the play bar appears
+along the bottom. It hides after three seconds without use, but stays while
+the pointer rests on it or a menu it opened is open. A TV remote reaches the
+same controls with OK or Menu.
+
+![The play bar's buttons, numbered from left to right](docs/screenshots/play-bar-controls.webp)
+
+The top line names the channel and program, marks **LIVE**, shows the
+picture's resolution and frame rate, and names the next program. The buttons
+sit in three groups: sound, picture and browsing at the left edge, playback in
+the middle, and the program and the ways to watch it at the right edge.
+
+| # | Button | What it does |
+| --- | --- | --- |
+| 1 | **Mute** and volume | Click the speaker to mute; drag the slider to set the volume (computers only). |
+| 2 | **Display** | The picture size: Normal, Zoom, Zoom wide films, Stretch to fill, Smaller, 4:3, 16:9 or 2.35:1, for this channel or every channel. |
+| 3 | **Subtitles and tracks** | Choose the audio language and the subtitles. |
+| 4 | **Channel list** | The channels of the playing group over the video. Pick one without leaving full screen. |
+| 5 | **TV guide** | Back to the guide. The channel keeps playing in the preview. |
+| 6, 8 | **Previous** and **Next channel** | Ch− and Ch+ through the list on screen. |
+| 7 | **Play or pause** | Pause and resume. |
+| 9 | **Favorite** | Add the channel to Favorites, or remove it. The star fills in for a favorite. |
+| 10 | **Program details** | The program's description, times and what follows. |
+| 11 | **Record** | Record the program on air. The button turns red; press it again to stop. |
+| 12 | **Multiview** | Watch several channels at once. |
+| 13 | **New window** | Another Patina window, on its own guide (Linux, macOS, Windows). |
+| 14 | **Picture in picture** | Keep watching in a small window while you do something else. |
+| 15 | **Cast to TV** | Play the channel on a Chromecast, Google TV or AirPlay receiver. |
+| 16 | **Full screen** | The window fills the screen, and back. |
+
+Some buttons appear only when they apply:
+
+- **Rewind**, **Fast-forward** and a timeline join the playback buttons for a
+  replay, a recording, a movie or an episode.
+- **AirPlay** opens the system's AirPlay menu on macOS (beside **Cast to TV**)
+  and on the iPad (in its place).
+- **Listen to this** in multiview chooses which screen you hear.
+- **More** holds the buttons a narrow window has no room for. A wider window
+  shows them all.
+
+Each device shows only what it can do: the volume slider, **New window** and
+**Full screen** are on computers only, and a TV leaves out picture in picture.
+
+## Controls
+
+Patina works the same way whichever input you use: choose a channel once to
+preview it, and choose it again to watch it full screen. Every shortcut has a
+visible way to do the same thing, and **Back** always returns to where you
+were. Mod is Ctrl on Linux and Windows and Cmd on macOS. A remote's D-pad
+works the same as the arrow keys.
+
+### In the guide
+
+| What | Keyboard | Mouse | Touch | Remote (D-pad) |
+| --- | --- | --- | --- | --- |
+| Move between channels | ↑ ↓ | Scroll the wheel | Drag up or down | ↑ ↓ |
+| Move through time | ← →; Shift+← → an hour, Mod+← → a day; Home for now | Shift+wheel or swipe sideways | Drag sideways | ← → |
+| A page of channels | `=` `-`, Page Up and Page Down | — | — | Ch+ Ch− |
+| The groups column | Tab (Shift+Tab to leave) | Click a group | Tap a group | ← past the first program |
+| Preview a channel; again to watch it full screen | Enter | Click | Tap | OK |
+| Menu of a channel, program or group | M or Shift+F10 | Right-click | Long press | Menu, or hold OK |
+| Search | `/` or Mod+F | Search in the side menu | Search in the side menu | Search key |
+
+### While watching
+
+| What | Keyboard | Mouse | Touch | Remote (D-pad) |
+| --- | --- | --- | --- | --- |
+| Show the controls | Enter or M | Move the mouse | Tap the video | OK or Menu |
+| Play or pause | Space | ⏯ in the play bar | ⏯ in the play bar | Play/Pause |
+| Next or previous channel | ↑ ↓, or `=` `-` | ⏭ ⏮ in the play bar | Swipe up or down, or ⏭ ⏮ | ↑ ↓ or Ch+ Ch− |
+| The channel you watched before | P | — | — | → (hold for recently watched) |
+| A channel by number | 0–9 | — | — | Number keys |
+| Channel list | ← | Channel list button | Channel list button | ← (hold to show it beside the video) |
+| Program information | I | Program details button | Program details button | Info |
+| The guide | G (O shows it over the video) | TV guide button | TV guide button | Guide |
+| Rewind or fast-forward a replay or video on demand | `[` `]` | Click the timeline | Tap the timeline | ← → or ⏪ ⏩ |
+| Back to live from a replay | N | — | — | ⏭ |
+| Volume and mute | Mod+↑ ↓, Ctrl+M | Volume slider, speaker | The device's volume buttons; the speaker mutes | The TV's volume |
+| Full screen | F11 (Ctrl+Cmd+F on macOS); F fills Patina's window | Double-click the video, or the Full screen button | — | — |
+| New window | Mod+N | New window button | — | — |
+| Record | — | Record button | Under More on Android phones and tablets | Record |
+| Favorite | — | ☆ in the play bar | ☆ in the play bar | Red |
+| Back; stop | Escape or Backspace | ‹ at the top left | Back gesture, or ‹ | Back (hold to stop) |
+
+On a remote, hold a key for its second action. Settings → **Remote control**
+(**Keyboard** on a computer) lets you change the keys. The
+[interaction guide](docs/interaction.md) covers every surface in detail,
+including the [desktop keyboard](docs/interaction.md#desktop-keyboard) and
+[touch gestures](docs/interaction.md#touch-gestures-in-the-guide).
 
 ## Install
 
@@ -423,24 +521,6 @@ catalog and are excluded from portable and OS backups. Catalog restore drops
 the backup's recording jobs and history (including schedules an earlier
 version kept) and keeps this device's recordings, so their media in that
 directory stays playable.
-
-## Keyboard
-
-| Remote | Keyboard |
-| --- | --- |
-| D-pad, OK | Arrows, Enter |
-| Back | Escape |
-| Menu | `m` |
-| Channel up / down | `=` / `-` (a page in the guide) |
-| Play / pause | Space |
-| Info, Guide | `i`, `g` |
-| Previous channel | `p` |
-| Rewind / fast-forward (catch-up) | `[`, `]` |
-| Search | `/` or Ctrl+F (Cmd+F) |
-| Volume, mute | Ctrl+Up / Ctrl+Down (Cmd on macOS), Ctrl+M |
-| Full screen | F11 (Ctrl+Cmd+F on macOS) or double-click the video |
-
-The [desktop keyboard reference](docs/interaction.md#desktop-keyboard) lists every shortcut.
 
 ## Development
 
