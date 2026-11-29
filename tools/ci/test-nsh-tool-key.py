@@ -489,7 +489,7 @@ class ReleaseTests(unittest.TestCase):
     def test_job_metadata_must_name_its_own_check_run(self):
         cli = f"patina-nsh-cli-release-Linux-X64-{self.key}"
         job, notices = self.staging_job(301, (3, cli))
-        job[4] = f"https://api.github.com/repos/fork/patina-iptv/check-runs/301"
+        job[4] = "https://api.github.com/repos/fork/patina-iptv/check-runs/301"
         with self.assertRaisesRegex(ValueError, "Invalid Validation job metadata"):
             self.select([[3, cli]], jobs=[(job, notices)])
 
