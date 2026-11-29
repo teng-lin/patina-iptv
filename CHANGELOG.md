@@ -7,6 +7,13 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Record** pressed in the last seconds of a program, or at the end of an
+  hour on a channel without guide data, now records instead of ending at
+  once as a missed recording with nothing captured. When the program has
+  less than a minute left, Record captures the next hour.
+
 ## [0.1.14] - 2026-11-29
 
 ### Added
