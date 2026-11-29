@@ -12,7 +12,7 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | iOS device/simulator adapters | Compile shared production Rust/iOS input changes with verified MPVKit | Compile | Compile |
 | Production Linux credential broker | Credential/storage/build changes, isolated DBus and disposable keyring | Full | Full |
 | Portable crates and the Tizen core (`iptv-web`) built for wasm | Once, on Linux | Once, on Linux | Once, on Linux |
-| macOS/Windows | Compile all test targets, native player tests, Windows chrome and application tests, production app build | Full host suites | Full host suites |
+| macOS/Windows | Compile all test targets, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
 | Linux GTK PiP/context-loss and correlated first-render journeys | Ordinary host checks; no dependency on coverage | Full | Full |
 | Reader/writer/analysis independence gates | Exact isolated gates on Linux | Exact gates on every host | Exact gates on every host |
 | Android compile | Both ARM ABIs for production Rust/dependency/Android changes | Both ARM ABIs | Shipping package jobs compile both |
@@ -31,7 +31,15 @@ the ordinary suite. The stress lane uses the existing `memory` executable and
 The PR native tier checks every test target, executes the native player suite
 and Windows chrome tests, and builds the production app without test-support.
 On Windows it also runs the application integration harness, so a failure that
-only Windows shows is caught before merge.
+only Windows shows is caught before merge. A ready PR that changes
+`crates/iptv-app`, `crates/iptv-player-mpv`, `crates/iptv-cast`,
+`crates/iptv-runtime`, a build input (manifests, `Cargo.lock`, `nsh.rev`,
+`vendor/nsh-tv`) or the CI plan and workflows runs the same application
+harnesses on macOS (`check-plan.py --app-tests`, about 15 minutes), on whichever
+runner holds the macOS host checks; the aggregate requires its
+`macos-app-verified` evidence. macOS-only paths, such as the File menu and
+`host::MACOS` branches, run nowhere else (#466 reached master untested). A draft
+defers it as `macos_app`; documentation-only and other-host changes skip it.
 Nightly and release tiers also execute shared suites on macOS and Windows,
 covering filesystem, process and platform behavior beyond Linux. wasm output
 and ordinary doctests are checked once on Linux rather than on three hosts.
@@ -209,8 +217,8 @@ including optional iOS packaging. Publication still attests the final signed
 bytes under the release workflow/tag/SHA and verifies public bytes afterwards.
 
 PR validation cancels older runs of that PR. A draft PR runs only the fast lanes;
-its packaging, Windows installer, coverage and emulator smoke lanes wait until it
-is marked ready for review, which starts a complete run. Open a PR as a draft
+its packaging, Windows installer, coverage, emulator smoke and macOS application
+harness lanes wait until it is marked ready for review, which starts a complete run. Open a PR as a draft
 while pushing fixups. A draft run always fails its gate, naming the lanes it
 deferred, so its result never satisfies the required checks for that commit.
 Master validation lets a running candidate finish and keeps only the newest
@@ -258,8 +266,9 @@ problem with the published bytes.
 bash tools/check.sh
 # PR correctness tier: allocation measurements run through the selected stress lane.
 bash tools/check.sh pr
-# Inspect exact commands without compiling.
+# Inspect exact commands without compiling (--app-tests: a ready PR reaching macOS app paths).
 python3 tools/ci/check-plan.py list --tier native --host macos --json
+python3 tools/ci/check-plan.py list --tier native --host macos --app-tests --json
 # Nightly/release allocation fixtures, including the ignored large EPG case.
 bash tools/ci/import-stress.sh
 ```

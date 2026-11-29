@@ -157,6 +157,26 @@ class Workflows(unittest.TestCase):
         self.assertLess(packages.index("bash tools/ci/smoke-macos-dmg.sh"), packages.index("        id: macos-host"))
         self.assertLess(step.index("--skip-app-build"), step.index("verified=true"))
 
+    def test_selected_macos_app_harness_reports_from_the_runner_that_ran_it(self):
+        validation = (ROOT / ".github/workflows/validation.yml").read_text()
+        host = (ROOT / ".github/workflows/ci.yml").read_text()
+        packages = (ROOT / ".github/workflows/package-check.yml").read_text()
+        self.assertIn("macos_app: ${{ steps.select.outputs.macos_app }}", validation)
+        for job, workflow, step_id, output in (("host", host, "host-tier", "macos-app-verified"),
+                                              ("packages", packages, "macos-host", "app-verified")):
+            with self.subTest(job=job):
+                self.assertIn("macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && "
+                              f"needs.plan.outputs.macos_host == '{job}' }}}}", validation)
+                self.assertIn(f"macos-app-verified: ${{{{ steps.{step_id}.outputs.{output} }}}}", workflow)
+                self.assertIn(f"value: ${{{{ jobs.{'test' if job == 'host' else 'desktop-packages'}.outputs.macos-app-verified }}}}",
+                              workflow)
+                step = workflow.split(f"        id: {step_id}\n", 1)[1].split("      - ", 1)[0]
+                # Only the native (PR) tier accepts the flag; full tiers run the harnesses already.
+                self.assertRegex(step, r"MACOS_APP_TESTS: \$\{\{ inputs\.(tier == 'pr'|macos-host-tier == 'native') "
+                                       r"&& inputs\.macos-app-tests \}\}")
+                self.assertLess(step.index("app_tests=(--app-tests)"), step.index('"${app_tests[@]}"'))
+                self.assertLess(step.index('"${app_tests[@]}"'), step.index(f"{output}=true"))
+
     def test_release_explicitly_requests_candidate_tier_and_publishes_after_artifact_checks(self):
         text = (ROOT / ".github/workflows/release.yml").read_text()
         tests = text.split("  tests:\n", 1)[1].split("  windows-sign:\n", 1)[0]

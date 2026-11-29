@@ -465,6 +465,8 @@ class Aggregate(unittest.TestCase):
         macos_host = plan["macos_host"]
         if macos_host != "skip":
             needs[macos_host].setdefault("outputs", {})["macos-host-verified"] = "true"
+            if plan["macos_app"]:
+                needs[macos_host]["outputs"][v.MACOS_APP_VERIFIED] = "true"
         for lane, evidence in v.HOST_VERIFICATIONS.items():
             if plan[f"{lane}_on_host"]:
                 needs[lane]["result"] = "skipped"
@@ -527,6 +529,43 @@ class Aggregate(unittest.TestCase):
                      {**self.plan, "deferred": ["smoke"]}):
             self.assertIn("draft selection is missing or invalid", v.gate(plan, self.needs))
         self.assertEqual(v.gate({k: x for k, x in self.plan.items() if k not in ("draft", "deferred")}, self.needs), [])
+
+    def test_ready_prs_reaching_macos_app_paths_run_the_macos_app_harness(self):
+        # #466 merged a macOS-only failure: the PR's macOS job ran only the player tests.
+        for path in ("crates/iptv-app/src/shell/desktop.rs", "crates/iptv-app/tests/app/desktop_workflows.rs",
+                     "crates/iptv-player-mpv/src/lib.rs", "crates/iptv-cast/src/lib.rs",
+                     "crates/iptv-runtime/src/lib.rs", "nsh.rev", "Cargo.lock", "vendor/nsh-tv/src/lib.rs",
+                     ".github/workflows/ci.yml", ".github/workflows/validation.yml", "tools/ci/check-plan.py",
+                     "tools/ci/validation-plan.py"):
+            with self.subTest(path=path):
+                ready = v.select([path])
+                self.assertTrue(ready["macos_app"])
+                self.assertIn(ready["macos_host"], ("host", "packages"))
+                needs = self.successful_needs(ready)
+                self.assertEqual(v.gate(ready, needs), [])
+                needs[ready["macos_host"]]["outputs"].pop(v.MACOS_APP_VERIFIED)
+                self.assertIn("selected macOS application harness did not report success", v.gate(ready, needs))
+                draft = v.select([path], draft=True)
+                self.assertFalse(draft["macos_app"])
+                self.assertIn("macos_app", draft["deferred"])
+                self.assertEqual(draft["macos_host"], "host")
+        # Documentation, portable crates and other hosts keep today's macOS work.
+        for path in ("docs/ci.md", "README.md", "crates/iptv-core/src/guide.rs", "hosts/android/build.gradle.kts",
+                     "crates/iptv-presentation/src/lib.rs"):
+            with self.subTest(path=path):
+                self.assertFalse(v.select([path])["macos_app"])
+        # Full tiers already run the whole macOS suite; the selection is a PR refinement.
+        for tier, options in (("full", {}), ("release", {"candidate_build": True})):
+            plan = v.select([], tier, **options)
+            self.assertFalse(plan["macos_app"])
+            self.assertEqual(v.gate(plan, self.successful_needs(plan)), [])
+            self.assertIn("macOS application harness selection is missing or invalid",
+                          v.gate({**plan, "macos_app": True}, self.successful_needs(plan)))
+        self.assertIn("macOS application harness selection is missing or invalid",
+                      v.gate({**self.plan, "macos_app": "true"}, self.needs))
+        docs = v.select(["docs/ci.md"])
+        self.assertIn("macOS application harness selection is missing or invalid",
+                      v.gate({**docs, "macos_app": True}, self.successful_needs(docs)))
 
     def test_mac_and_ios_evidence_must_come_from_the_selected_package_runner(self):
         plan = v.select(["Cargo.lock", "tools/package-macos.sh"])

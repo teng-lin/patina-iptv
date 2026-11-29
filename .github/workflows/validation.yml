@@ -37,6 +37,7 @@ jobs:
       tier: ${{ steps.select.outputs.tier }}
       host: ${{ steps.select.outputs.host }}
       macos_host: ${{ steps.select.outputs.macos_host }}
+      macos_app: ${{ steps.select.outputs.macos_app }}
       ios: ${{ steps.select.outputs.ios }}
       ios_on_host: ${{ steps.select.outputs.ios_on_host }}
       credentials: ${{ steps.select.outputs.credentials }}
@@ -165,6 +166,7 @@ jobs:
       helpers-checked: true
       credentials: ${{ needs.plan.outputs.credentials_on_host == 'true' }}
       skip-macos: ${{ needs.plan.outputs.macos_host != 'host' }}
+      macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && needs.plan.outputs.macos_host == 'host' }}
       ios: ${{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == 'host' }}
       tier: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'full' }}
   ios:
@@ -195,6 +197,7 @@ jobs:
       prepared-linux-tools: ${{ needs.tools.outputs.cli-ready == 'true' }}
       matrix: ${{ needs.plan.outputs.package_matrix }}
       macos-host-tier: ${{ needs.plan.outputs.macos_host == 'packages' && (needs.plan.outputs.tier == 'pr' && 'native' || 'full') || '' }}
+      macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && needs.plan.outputs.macos_host == 'packages' }}
       ios: ${{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == 'packages' }}
   windows-package:
     needs: plan

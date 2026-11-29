@@ -14,6 +14,10 @@ on:
       skip-macos:
         type: boolean
         default: false
+      macos-app-tests:
+        description: Also run the application harnesses in the macOS native (PR) tier
+        type: boolean
+        default: false
       tier:
         type: string
         default: full
@@ -27,6 +31,9 @@ on:
       macos-host-verified:
         description: The macOS host checks passed
         value: ${{ jobs.test.outputs.macos-host-verified }}
+      macos-app-verified:
+        description: The macOS native tier also ran the application harnesses
+        value: ${{ jobs.test.outputs.macos-app-verified }}
   workflow_dispatch:
     inputs:
       tier:
@@ -61,6 +68,7 @@ jobs:
       credentials-verified: ${{ steps.credentials.outputs.verified }}
       ios-verified: ${{ steps.ios.outputs.verified }}
       macos-host-verified: ${{ steps.host-tier.outputs.macos-verified }}
+      macos-app-verified: ${{ steps.host-tier.outputs.macos-app-verified }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -107,11 +115,15 @@ jobs:
             export IPTV_RS_TEST_TIMINGS="$RUNNER_TEMP/patina-app-timings"
             bash tools/check.sh "${{ inputs.tier == 'pr' && 'pr' || 'full' }}" "$CHECK_PART"
           else
-            python3 tools/ci/check-plan.py run --host macos --tier "${{ inputs.tier == 'pr' && 'native' || 'full' }}"
+            app_tests=()
+            if [ "$MACOS_APP_TESTS" = true ]; then app_tests=(--app-tests); fi
+            python3 tools/ci/check-plan.py run --host macos --tier "${{ inputs.tier == 'pr' && 'native' || 'full' }}" "${app_tests[@]}"
             echo 'macos-verified=true' >> "$GITHUB_OUTPUT"
+            if [ "$MACOS_APP_TESTS" = true ]; then echo 'macos-app-verified=true' >> "$GITHUB_OUTPUT"; fi
           fi
         env:
           CHECK_PART: ${{ matrix.part }}
+          MACOS_APP_TESTS: ${{ inputs.tier == 'pr' && inputs.macos-app-tests }}
           IPTV_HELPERS_CHECKED: ${{ inputs.helpers-checked }}
           IPTV_REQUIRE_PLAYER_TESTS: '1'
           IPTV_TEST_WAIT_SCALE: ${{ matrix.os == 'macos-15' && '2' || '1' }}

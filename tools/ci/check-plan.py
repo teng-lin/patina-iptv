@@ -137,9 +137,13 @@ def step(name, *argv):
     return {"name": name, "argv": list(argv)}
 
 
-def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None, skip_app_build=False, part=None):
+def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None, skip_app_build=False, part=None,
+         app_tests=False):
     if tier not in ("pr", "full", "native") or host not in ("linux", "macos", "windows"):
         raise ValueError("unsupported validation tier or host")
+    if app_tests and (tier != "native" or host != "macos"):
+        # Windows' native tier always runs the harnesses; full tiers run them in workspace-tests.
+        raise ValueError("--app-tests selects the macOS native tier's application harnesses")
     if part is not None and (part not in PARTS or tier == "native"):
         raise ValueError("plan parts split the pr and full tiers only")
     workspace = package_args(workspace_crates(root))
@@ -156,13 +160,14 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
             *([step("windows-updater-tests", "cargo", "test", "--locked", "--timings",
                     "-p", "iptv-runtime", "--features", "test-support", "--lib", "app_updates::windows::tests", "--", "--format=pretty")]
               if host == "windows" else []),
-            # Platform bugs in the app's journeys (open handles, paths) show
-            # only when they run, so Windows PRs run them too.
-            *([step("windows-app-tests", "cargo", "test", "--locked", "--features", COVERAGE_FEATURES,
+            # Platform bugs in the app's journeys (open handles, paths, the
+            # macOS menus) show only when they run, so Windows PRs always run
+            # them, and macOS PRs whose change can reach them (validation-plan.py).
+            *([step(f"{host}-app-tests", "cargo", "test", "--locked", "--features", COVERAGE_FEATURES,
                     *package_args(workspace_crates(root)),
                     *[argument for name in APP_HARNESSES for argument in ("--test", name)],
                     "--timings", "--", "--format=pretty")]
-              if host == "windows" else []),
+              if host == "windows" or app_tests else []),
             *app_build_steps,
         ]
     memory = [argument for module in ("catalog_stream_memory::", "epg_memory::", "epg_stream_memory::")
@@ -337,6 +342,8 @@ def main(argv=None):
         action.add_argument("--host", choices=("linux", "macos", "windows"), default="linux")
         action.add_argument("--part", choices=PARTS,
                             help="run one of the two parallel CI parts instead of the whole plan")
+        action.add_argument("--app-tests", action="store_true",
+                            help="also run the application harnesses in the macOS native tier")
     actions.add_parser("format", help="check formatting of workspace packages only")
     inventory = actions.add_parser("inventory", help="print the shared crate inventory")
     inventory.add_argument("--kind", choices=("workspace", "libraries", "portable"), default="workspace")
@@ -359,14 +366,18 @@ def main(argv=None):
             parser.error("this plan does not build the performance harnesses")
         if options.part and options.tier == "native":
             parser.error("plan parts split the pr and full tiers only")
+        if options.app_tests and (options.tier != "native" or options.host != "macos"):
+            parser.error("--app-tests selects the macOS native tier's application harnesses")
         return run(plan(release=options.release, tier=options.tier, host=options.host, test_threads=options.test_threads,
-                        skip_app_build=options.skip_app_build, part=options.part),
+                        skip_app_build=options.skip_app_build, part=options.part, app_tests=options.app_tests),
                    harness_output=options.harness_output)
     else:
         if options.part and options.tier == "native":
             parser.error("plan parts split the pr and full tiers only")
+        if options.app_tests and (options.tier != "native" or options.host != "macos"):
+            parser.error("--app-tests selects the macOS native tier's application harnesses")
         checks = plan(release=options.release, tier=options.tier, host=options.host, test_threads=options.test_threads,
-                      skip_app_build=options.skip_app_build, part=options.part)
+                      skip_app_build=options.skip_app_build, part=options.part, app_tests=options.app_tests)
         if options.json:
             print(json.dumps(checks, indent=2))
         else:

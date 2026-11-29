@@ -17,6 +17,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 LANES = ("host", "windows", "android", "packages", "windows-package", "coverage", "fuzz", "smoke", "stress", "ios", "credentials")
 HOST_VERIFICATIONS = {"credentials": "credentials-verified", "ios": "ios-verified"}
+MACOS_APP_VERIFIED = "macos-app-verified"
 BUILD = ("Cargo.toml", "Cargo.lock", "crates/**/Cargo.toml", "rust-toolchain.toml", "nsh.rev", ".cargo/**", "vendor/nsh-tv/**")
 CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py", "tools/ci/check-plan.py",
       "tools/ci/pins.py", "tools/ci/apt-install.sh", "tools/ci/linux-packages.txt", "tools/ci/locked-build-env.sh",
@@ -87,6 +88,10 @@ CREDENTIALS = (*BUILD, "crates/iptv-app/src/host/native/credential_key*", "crate
                "crates/iptv-app/src/host/native/casting/airplay.rs",
                "crates/iptv-store-sqlite/**", "crates/iptv-sqlcipher-init/**",
                "tools/ci/isolated-credentials.py")
+# Inputs of the macOS-only application paths (menus, windows, AirPlay, the
+# player and the NSH shell). A ready PR touching them runs the macOS app harness,
+# not only master; Linux runs it for every Rust change already.
+MACOS_APP = (*BUILD, "crates/iptv-app/**", "crates/iptv-player-mpv/**", "crates/iptv-cast/**", "crates/iptv-runtime/**")
 DOCS = ("docs/**", ".gitignore", ".editorconfig")
 SHIPPED_MARKDOWN = ("tools/mpv-runtime*/**", "crates/iptv-app/fonts/**", "vendor/**", PYATV_NOTICE, *HOST_INPUTS)
 METADATA = (".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md", ".github/CODEOWNERS", ".github/dependabot.yml")
@@ -202,7 +207,8 @@ def fuzz_targets(paths, full=False, root=ROOT):
 
 
 # Heavy lanes a draft pull request defers until it is marked ready for review.
-DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke")
+# `macos_app` is the macOS application harness inside the macOS host checks.
+DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke", "macos_app")
 
 
 def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False):
@@ -260,6 +266,10 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False):
         "smoke": full or ci or "smoke" in requested or matches(production, SMOKE),
         "stress": full or ci or "stress" in requested or matches(inputs, STRESS),
     }
+    macos_host = host and (full or "host" in requested or any(
+        not documentation(path) and not matches([path], OTHER_HOSTS) for path in inputs))
+    # Full tiers already run every macOS harness in their full host suite.
+    result["macos_app"] = tier == "pr" and macos_host and (ci or "host" in requested or matches(inputs, MACOS_APP))
     if tier == "release":
         # The release pipeline builds and validates the shipping packages once,
         # in clean jobs. Avoid constructing throwaway installers first.
@@ -274,8 +284,6 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False):
         result["package_matrix"] = {"include": []}
         for lane in DRAFT_DEFERRED:
             result[lane] = False
-    macos_host = host and (full or "host" in requested or any(
-        not documentation(path) and not matches([path], OTHER_HOSTS) for path in inputs))
     macos_package = any(entry["platform"] == "macos" for entry in result["package_matrix"]["include"])
     result["macos_host"] = ("packages" if macos_package else "host") if macos_host else "skip"
     for lane in HOST_VERIFICATIONS:
@@ -317,6 +325,11 @@ def gate(plan, needs):
         errors.append("macOS host routing is missing or invalid")
     elif macos_host != "skip" and needs.get(macos_host, {}).get("outputs", {}).get("macos-host-verified") != "true":
         errors.append("macOS host checks did not report success")
+    macos_app = plan.get("macos_app", False)
+    if type(macos_app) is not bool or (macos_app and (tier != "pr" or macos_host not in ("host", "packages"))):
+        errors.append("macOS application harness selection is missing or invalid")
+    elif macos_app and needs.get(macos_host, {}).get("outputs", {}).get(MACOS_APP_VERIFIED) != "true":
+        errors.append("selected macOS application harness did not report success")
     for lane in LANES:
         if (lane == "fuzz" and not isinstance(plan[lane], list)) or (lane != "fuzz" and type(plan[lane]) is not bool):
             errors.append(f"invalid selection for {lane}")

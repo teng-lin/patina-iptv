@@ -11,6 +11,10 @@ on:
       macos-host-tier:
         type: string
         default: ''
+      macos-app-tests:
+        description: Also run the application harnesses in the macOS native (PR) tier
+        type: boolean
+        default: false
       ios:
         type: boolean
         default: false
@@ -18,6 +22,9 @@ on:
       macos-host-verified:
         description: The macOS host checks passed on the packaging runner
         value: ${{ jobs.desktop-packages.outputs.macos-host-verified }}
+      macos-app-verified:
+        description: The macOS native tier also ran the application harnesses on the packaging runner
+        value: ${{ jobs.desktop-packages.outputs.macos-app-verified }}
       ios-verified:
         description: Both iOS targets and the simulator entitlements were checked
         value: ${{ jobs.desktop-packages.outputs.ios-verified }}
@@ -44,6 +51,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       macos-host-verified: ${{ steps.macos-host.outputs.verified }}
+      macos-app-verified: ${{ steps.macos-host.outputs.app-verified }}
       ios-verified: ${{ steps.ios.outputs.verified }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -116,6 +124,7 @@ jobs:
         shell: bash
         env:
           HOST_TIER: ${{ inputs.macos-host-tier }}
+          MACOS_APP_TESTS: ${{ inputs.macos-host-tier == 'native' && inputs.macos-app-tests }}
           IPTV_REQUIRE_PLAYER_TESTS: '1'
           IPTV_TEST_WAIT_SCALE: '2'
           IPTV_RS_MPV_LIB_DIR: ${{ github.workspace }}/target/mpv-runtime-macos/lib
@@ -128,8 +137,11 @@ jobs:
           fi
           export LIBRARY_PATH="$IPTV_RS_MPV_LIB_DIR"
           export PKG_CONFIG_PATH="$IPTV_RS_MPV_LIB_DIR/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-          python3 tools/ci/check-plan.py run --host macos --tier "$HOST_TIER" --skip-app-build
+          app_tests=()
+          if [[ "$MACOS_APP_TESTS" == true ]]; then app_tests=(--app-tests); fi
+          python3 tools/ci/check-plan.py run --host macos --tier "$HOST_TIER" --skip-app-build "${app_tests[@]}"
           echo 'verified=true' >> "$GITHUB_OUTPUT"
+          if [[ "$MACOS_APP_TESTS" == true ]]; then echo 'app-verified=true' >> "$GITHUB_OUTPUT"; fi
       - name: Compile iOS device and simulator adapters and check simulator entitlements
         id: ios
         if: matrix.platform == 'macos' && inputs.ios

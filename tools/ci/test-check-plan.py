@@ -397,6 +397,29 @@ class Plan(unittest.TestCase):
             self.assertFalse(any(step["name"] == "workspace-doctests" for step in full))
             self.assertFalse(any(step["name"] == "native-gtk-lifecycle" for step in full))
 
+    def test_selected_macos_pr_runs_the_same_app_harnesses_as_windows(self):
+        native = checks.plan(tier="native", host="macos")
+        selected = checks.plan(tier="native", host="macos", app_tests=True)
+        names = [step["name"] for step in selected]
+        self.assertEqual(names, ["native-test-compilation", "native-player-tests", "macos-app-tests", "app-build"])
+        self.assertEqual([step for step in selected if step["name"] != "macos-app-tests"], native)
+        windows = {step["name"]: step["argv"] for step in checks.plan(tier="native", host="windows")}
+        # One test executable per harness, already compiled by every full tier: no new link.
+        self.assertEqual(selected[2]["argv"], windows["windows-app-tests"])
+        self.assertEqual(checks.plan(tier="native", host="macos", app_tests=True, skip_app_build=True), selected[:-1])
+        for options in ({"tier": "native", "host": "windows"}, {"tier": "native", "host": "linux"},
+                        {"tier": "pr", "host": "macos"}, {"tier": "full", "host": "macos"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                checks.plan(app_tests=True, **options)
+        for argv in (["list", "--tier", "full", "--host", "macos", "--app-tests"],
+                     ["run", "--tier", "native", "--host", "windows", "--app-tests"]):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                checks.main(argv)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(checks.main(["list", "--tier", "native", "--host", "macos", "--app-tests", "--json"]), 0)
+        self.assertEqual(json.loads(output.getvalue()), selected)
+
     def test_packaged_mac_keeps_the_same_tests_and_reuses_the_app_build(self):
         for tier in ("native", "full"):
             with self.subTest(tier=tier):
