@@ -7,6 +7,8 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-11-29
+
 ### Added
 
 - Player windows on Windows: **Open in new window** in a guide channel's
@@ -20,9 +22,9 @@ is below 1.0, a minor release may change behavior.
 - Pause and resume AirPlay casts from Android, Linux and Windows.
 - **Multiview** on iPad (preview): two channels side by side in a full-size
   window, as on Android tablets, on iPads with more than 2 GB of memory.
-  Performance on older iPads is still being measured.
-- **Multiview** on iPad and Android tablets held upright: the two channels
-  play one above the other, and the play bar keeps Multiview in its row.
+  Performance on older iPads is still being measured. On an iPad or Android
+  tablet held upright, the two channels play one above the other, and the
+  play bar keeps Multiview in its row.
 - **Picture in picture** on iPad: the play bar's button plays the channel in
   the system's floating window, which keeps playing when you leave Patina.
   While the window plays, Patina shows that picture in picture is open, and
@@ -40,10 +42,12 @@ is below 1.0, a minor release may change behavior.
   receivers appear in **Cast to TV** alongside Chromecast. You can turn it off
   in **Settings → General**. On Linux, your first AirPlay cast shows the
   firewall command that lets your TV connect back; **Continue** starts the cast.
-- The play bar groups its buttons at its two edges on every device: sound,
-  picture, tracks, **Channels** and **Guide** on the left; **Favorite**,
-  **Program details**, **Record** and the ways to watch on the right; the
-  playback buttons stay in the middle.
+- The play bar groups its buttons by what they do, in the same order on every
+  device: sound, picture, tracks, **Channels** and **Guide** at the left edge;
+  **Favorite**, **Program details**, **Record** and the ways to watch at the
+  right edge; the playback buttons stay in the middle. Every button your
+  device offers shows when there is room: on a phone held sideways, Cast,
+  Multiview and Record no longer hide under More.
 - A new player window (**Open in new window** or **New window**) opens at the
   size of the window you opened it from, instead of a fixed size.
 - On macOS the play bar has a separate **AirPlay** button next to **Cast to
@@ -73,10 +77,6 @@ is below 1.0, a minor release may change behavior.
   window. Stop leaves the window open on its guide.
 - The Cast to TV list shows each TV as soon as it answers instead of waiting
   for the whole search, and connecting to the chosen TV starts sooner.
-- The play bar groups its buttons by what they do, in the same order on every
-  device, with Guide and Favorite either side of the playback controls. Every
-  button your device offers shows when there is room: on a phone held
-  sideways, Cast, Multiview and Record no longer hide under More.
 
 ### Fixed
 
@@ -759,7 +759,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/teng-lin/patina-iptv/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/teng-lin/patina-iptv/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/teng-lin/patina-iptv/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/teng-lin/patina-iptv/compare/v0.1.10...v0.1.11
