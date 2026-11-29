@@ -15,11 +15,15 @@ SPEC.loader.exec_module(nightly)
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(identifier=100, attempt=1, conclusion='failure', status='completed'):
-    return {'id': identifier, 'run_attempt': attempt, 'event': 'schedule', 'head_branch': 'master',
+def run(identifier=100, attempt=1, conclusion='failure', status='completed', event='schedule', hour=11):
+    return {'id': identifier, 'run_attempt': attempt, 'event': event, 'head_branch': 'master',
             'path': nightly.WORKFLOW, 'head_repository': {'full_name': nightly.REPOSITORY},
-            'created_at': f'2026-11-{identifier - 80:02}T11:17:00Z',
+            'created_at': f'2026-11-{identifier % 10 + 20:02}T{hour:02}:17:00Z',
             'conclusion': conclusion, 'status': status}
+
+
+def push(identifier, conclusion='failure', **options):
+    return run(identifier, conclusion=conclusion, event='push', hour=options.pop('hour', 15), **options)
 
 
 def jobs():
@@ -52,7 +56,8 @@ class MockAPI:
             self.issue.update(copy.deepcopy(data))
             return copy.deepcopy(self.issue)
         if path.startswith('actions/workflows/'):
-            return {'workflow_runs': copy.deepcopy(self.runs)}
+            event = path.split('event=', 1)[1].split('&', 1)[0]
+            return {'workflow_runs': copy.deepcopy([item for item in self.runs if item['event'] == event])}
         if path.endswith('/jobs?per_page=100'):
             return [{'jobs': copy.deepcopy(self.jobs)}]
         if path.startswith('check-runs/'):
@@ -253,7 +258,8 @@ class ObserverTests(unittest.TestCase):
                 self.assertFalse(any(call[1] in ('PATCH', 'POST') for call in self.client.calls))
 
     def test_trust_boundaries(self):
-        for change in ({'event': 'pull_request'}, {'head_branch': 'feature'},
+        for change in ({'event': 'pull_request'}, {'event': 'workflow_dispatch'}, {'event': 'merge_group'},
+                       {'head_branch': 'feature'},
                        {'head_repository': {'full_name': 'example/fork'}},
                        {'path': '.github/workflows/other.yml'}, {'status': 'in_progress'}):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -262,6 +268,106 @@ class ObserverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe()
         self.assertFalse(self.client.calls)
+
+    def test_failed_master_push_opens_the_tracker_and_is_never_retried(self):
+        # Even with the exact runner-acquisition evidence: a re-run would join the
+        # master concurrency group and could displace a newer pending push.
+        self.client.runs = [push(200)]
+        self.observe()
+        self.assertFalse(self.client.retries())
+        self.assertFalse(any(call[0].startswith('check-runs/') for call in self.client.calls))
+        self.assertEqual(self.client.issue['state'], 'open')
+        self.assertEqual(self.client.issue['title'], 'CI: master Validation failures')
+        self.assertIn('Latest master push run: [200]', self.client.issue['body'])
+        self.assertNotIn('Latest scheduled run', self.client.issue['body'])
+        self.assertIn('| push | [200]', self.client.issue['body'])
+        self.assertIn('never (push)', self.client.issue['body'])
+        self.assertIn('Non-successful jobs in the latest master push attempt', self.client.issue['body'])
+        # Duplicate delivery and a second push failure update the same issue without a retry.
+        self.observe()
+        self.client.runs.append(push(201))
+        self.observe(event=push(201))
+        self.assertEqual(sum(call[1] == 'POST' and call[0] == 'issues' for call in self.client.calls), 1)
+        self.assertFalse(self.client.retries())
+        self.assertIn('Latest master push run: [201]', self.client.issue['body'])
+
+    def test_successful_push_closes_and_a_later_push_failure_reopens_the_same_issue(self):
+        self.client.runs = [push(200)]
+        self.observe()
+        self.client.runs.append(push(201, conclusion='success'))
+        self.client.jobs = [dict(item, conclusion='success') for item in jobs()]
+        self.observe(event=push(201, conclusion='success'))
+        self.assertEqual(self.client.issue['state'], 'closed')
+        self.client.runs.append(push(202))
+        self.client.jobs = jobs()
+        self.observe(event=push(202))
+        self.assertEqual((self.client.issue['number'], self.client.issue['state']), (5, 'open'))
+        self.assertFalse(self.client.retries())
+
+    def test_each_event_must_recover_before_the_tracker_closes(self):
+        # A nightly failure stays visible after a later successful push, and vice versa.
+        for failed, recovered in ((run(100), push(201, conclusion='success')),
+                                  (push(200), run(101, conclusion='success', hour=20))):
+            with self.subTest(failed=failed['event']):
+                self.client = MockAPI()
+                self.client.runs = [failed]
+                self.observe(event=failed)
+                self.client.runs.append(recovered)
+                self.client.jobs = [dict(item, conclusion='success') for item in jobs()]
+                self.observe(event=recovered)
+                self.assertEqual(self.client.issue['state'], 'open')
+                self.assertIn('Latest scheduled run', self.client.issue['body'])
+                self.assertIn('Latest master push run', self.client.issue['body'])
+                fixed = dict(failed, run_attempt=2, conclusion='success')
+                self.client.runs = [fixed, recovered]
+                self.observe(event=fixed)
+                self.assertEqual(self.client.issue['state'], 'closed')
+
+    def test_superseded_push_cancellations_are_not_recorded(self):
+        self.client.runs = [push(200, conclusion='cancelled'), push(201, conclusion='skipped')]
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertIsNone(self.client.issue)
+        self.assertFalse(any('/jobs?' in call[0] for call in self.client.calls))
+        self.client.runs = [push(199), push(200, conclusion='cancelled')]
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertEqual(self.client.issue['state'], 'open')
+        self.assertIn('Latest master push run: [199]', self.client.issue['body'])
+        self.assertNotIn('[200]', self.client.issue['body'])
+
+    def test_newer_push_does_not_block_the_scheduled_retry(self):
+        self.client.runs = [run(100), push(201)]
+        self.observe(event=push(201))
+        self.assertEqual([call[0] for call in self.client.retries()], ['actions/runs/100/rerun-failed-jobs'])
+        self.observe(event=run(100))
+        self.assertEqual(len(self.client.retries()), 1)
+
+    def test_frequent_pushes_never_evict_reconciled_schedules_or_their_retry_claims(self):
+        self.observe()
+        self.assertEqual(len(self.client.retries()), 1)
+        self.client.jobs = [dict(item, conclusion='success') for item in jobs()]
+        for identifier in range(300, 300 + nightly.HISTORY + 5):
+            self.client.runs.append(push(identifier, conclusion='success'))
+            self.observe(event=push(identifier, conclusion='success'))
+        state = nightly.read_state(self.client.issue)
+        self.assertIn('100:1', state)
+        self.assertEqual(sum(record['event'] == 'push' for record in state.values()), nightly.HISTORY)
+        self.client.jobs = jobs()
+        self.observe()
+        self.assertEqual(len(self.client.retries()), 1)
+
+    def test_journal_written_before_push_observation_reads_as_schedules(self):
+        record = {'id': 100, 'attempt': 1, 'created_at': run()['created_at'], 'conclusion': 'failure',
+                  'delay_minutes': 480, 'retry': 'requested once', 'jobs': []}
+        legacy = {'100:1': record}
+        self.client.issue = {'number': 5, 'state': 'open', 'body': nightly.MARKER +
+                             '\n<!-- patina-nightly-state:' + json.dumps(legacy) + ' -->'}
+        self.client.runs = [run(), push(201, conclusion='success')]
+        self.client.jobs = [dict(item, conclusion='success') for item in jobs()]
+        self.observe(event=push(201, conclusion='success'))
+        self.assertEqual(self.client.issue['state'], 'open')
+        self.assertIn('| schedule | [100]', self.client.issue['body'])
+        self.assertIn('480 min', self.client.issue['body'])
+        self.assertFalse(self.client.retries())
 
     def test_corrupt_journal_fails_closed(self):
         self.client.issue = {'number': 5, 'body': nightly.MARKER, 'state': 'open'}
@@ -282,7 +388,9 @@ class ObserverTests(unittest.TestCase):
         self.assertIn('ref: master', workflow)
         self.assertNotIn('ref: ${{ github.event.workflow_run.head_sha', workflow)
         self.assertNotIn('actions/download-artifact', workflow)
-        self.assertIn("github.event.workflow_run.event == 'schedule'", workflow)
+        self.assertIn("(github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'push')",
+                      workflow)
+        self.assertIn('branches: [master]', workflow)
         for permission in ('actions: write', 'issues: write', 'checks: read'):
             self.assertIn(permission, workflow)
 

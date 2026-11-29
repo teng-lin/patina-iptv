@@ -1,4 +1,4 @@
-name: Nightly Validation alert
+name: Master Validation alert
 on:
   workflow_run:
     workflows: [Validation]
@@ -12,7 +12,7 @@ jobs:
   alert:
     if: >-
       github.repository == 'teng-lin/patina-iptv' && github.ref == 'refs/heads/master' &&
-      github.event.workflow_run.event == 'schedule' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'push') &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -27,7 +27,7 @@ jobs:
           # Execute the observer from the trusted default branch, never run artifacts.
           ref: master
           persist-credentials: false
-      - name: Reconcile scheduled failures and verified runner acquisition retries
+      - name: Reconcile scheduled and push failures and verified scheduled runner acquisition retries
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/nightly-alert.py
