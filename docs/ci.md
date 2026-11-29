@@ -437,9 +437,12 @@ updates it on failures and reopens that same issue on a later failure. Each
 record names its event (`schedule` or `push`), and the issue shows the latest
 run of each. It stays open while either event's latest observed run is
 unsuccessful, and closes once both have succeeded: a successful push does not
-hide a failed nightly, nor the reverse. Push runs that concluded `cancelled` or
-`skipped` are not recorded: master validation cancels the pending push a newer
-push replaces, which says nothing about master's health. The issue records
+hide a failed nightly, nor the reverse. Push runs that concluded `skipped`, and
+`cancelled` push runs whose jobs did not fail, are not recorded: master
+validation cancels the pending push a newer push replaces, which says nothing
+about master's health. A cancelled push in which a real job (not the gate or
+another proxy) had already failed or timed out is recorded as a failure, so a
+superseded run cannot hide a red master. The issue records
 run/attempt links, unsuccessful jobs and, for schedules, schedule delay
 separately. Duplicate deliveries and
 out-of-order events are harmless. A workflow concurrency group serializes issue

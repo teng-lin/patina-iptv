@@ -21,8 +21,10 @@ STATE = re.compile(r'<!-- patina-nightly-state:(.+?) -->')
 TITLE = 'CI: master Validation failures'
 EVENTS = {'schedule': 'scheduled', 'push': 'master push'}
 # Master validation keeps only the newest pending push and cancels the one it
-# replaces; such cancellations say nothing about master's health.
+# replaces; such cancellations say nothing about master's health. A cancelled
+# push whose real jobs already failed is still a failure (`failed_before_cancel`).
 UNRECORDED_PUSH = ('cancelled', 'skipped')
+FAILED = ('failure', 'timed_out')
 HISTORY = 30
 RUNNER_UNAVAILABLE = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 PROXIES = {'validation', 'android', 'test (ubuntu-24.04)', 'test (macos-15)'}
@@ -95,6 +97,11 @@ def classify(jobs, annotations):
         if job['conclusion'] != 'failure' or failed_steps != [expected]:
             return False
     return True
+
+
+def failed_before_cancel(jobs):
+    """Real (non-proxy) jobs of a cancelled push that had already failed."""
+    return [job for job in jobs if job['conclusion'] in FAILED and job['name'] not in PROXIES]
 
 
 def read_state(issue):
@@ -187,11 +194,17 @@ def observe(client=api, environment=None):
     for run in sorted(runs.values(), key=lambda run: (run['created_at'], run['id'])):
         if run['status'] != 'completed' or key(run) in state:
             continue
-        if run['event'] == 'push' and run['conclusion'] in UNRECORDED_PUSH:
+        if run['event'] == 'push' and run['conclusion'] == 'skipped':
             continue
         pages = client(f'actions/runs/{int(run["id"])}/attempts/{int(run["run_attempt"])}/jobs?per_page=100',
                        paginate=True)
         jobs = [job for page in pages for job in page['jobs']]
+        # A superseded push is cancelled while it runs, but jobs that finished
+        # first still report real failures (7ab67afd's macOS host tests in run
+        # 46277019005): record those, and only those, as a failed push.
+        superseded = run['event'] == 'push' and run['conclusion'] in UNRECORDED_PUSH
+        if superseded and not failed_before_cancel(jobs):
+            continue
         if not jobs:
             raise ValueError('Missing jobs; refusing to infer a nightly result')
         candidate = (run['event'] == 'schedule' and run['id'] == newest['id'] and run['run_attempt'] == 1
@@ -212,7 +225,9 @@ def observe(client=api, environment=None):
                 scheduled -= timedelta(days=1)
             delay = int((created - scheduled).total_seconds() // 60)
         record = {'id': run['id'], 'attempt': run['run_attempt'], 'event': run['event'],
-                  'created_at': run['created_at'], 'conclusion': run['conclusion'], 'delay_minutes': delay,
+                  'created_at': run['created_at'],
+                  'conclusion': 'failure (cancelled after failed jobs)' if superseded else run['conclusion'],
+                  'delay_minutes': delay,
                   'retry': 'not eligible' if run['event'] == 'schedule' else 'never (push)', 'jobs': [
                       {k: job[k] for k in ('id', 'name', 'conclusion')}
                       for job in jobs if job['conclusion'] not in ('success', 'skipped')]}

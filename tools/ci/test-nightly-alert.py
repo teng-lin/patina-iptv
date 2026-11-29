@@ -327,12 +327,47 @@ class ObserverTests(unittest.TestCase):
         self.client.runs = [push(200, conclusion='cancelled'), push(201, conclusion='skipped')]
         self.observe(event=push(200, conclusion='cancelled'))
         self.assertIsNone(self.client.issue)
-        self.assertFalse(any('/jobs?' in call[0] for call in self.client.calls))
+        # A skipped push has no jobs to read; a cancelled one is read for failures.
+        self.assertFalse(any(call[0].startswith('actions/runs/201/attempts/') for call in self.client.calls))
+        self.client.jobs = []
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertIsNone(self.client.issue)
+        self.client.jobs = jobs()
         self.client.runs = [push(199), push(200, conclusion='cancelled')]
         self.observe(event=push(200, conclusion='cancelled'))
         self.assertEqual(self.client.issue['state'], 'open')
         self.assertIn('Latest master push run: [199]', self.client.issue['body'])
         self.assertNotIn('[200]', self.client.issue['body'])
+
+    def test_cancelled_push_with_failed_jobs_is_recorded_as_a_failure(self):
+        # Run 46277019005 (7ab67afd) was superseded after its macOS host tests failed.
+        self.client.runs = [push(200, conclusion='cancelled')]
+        self.client.jobs = jobs() + [{'id': 4, 'name': 'host / host-tests (macos-15)', 'conclusion': 'failure',
+                                      'steps': []}]
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertEqual(self.client.issue['state'], 'open')
+        self.assertIn('Latest master push run: [200]', self.client.issue['body'])
+        self.assertIn('failure (cancelled after failed jobs)', self.client.issue['body'])
+        self.assertIn('host / host-tests (macos-15)', self.client.issue['body'])
+        self.assertFalse(self.client.retries())
+        # The proxy gate alone failing (its lanes were only cancelled) records nothing.
+        self.client = MockAPI()
+        self.client.runs = [push(200, conclusion='cancelled')]
+        self.client.jobs = [dict(job, conclusion='cancelled') if job['name'] != 'validation' else job
+                            for job in jobs()]
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertIsNone(self.client.issue)
+        # A later successful push closes it.
+        self.client = MockAPI()
+        self.client.runs = [push(200, conclusion='cancelled')]
+        self.client.jobs = jobs() + [{'id': 4, 'name': 'host / host-tests (macos-15)', 'conclusion': 'timed_out',
+                                      'steps': []}]
+        self.observe(event=push(200, conclusion='cancelled'))
+        self.assertEqual(self.client.issue['state'], 'open')
+        self.client.runs.append(push(201, conclusion='success'))
+        self.client.jobs = [dict(item, conclusion='success') for item in jobs()]
+        self.observe(event=push(201, conclusion='success'))
+        self.assertEqual(self.client.issue['state'], 'closed')
 
     def test_newer_push_does_not_block_the_scheduled_retry(self):
         self.client.runs = [run(100), push(201)]
