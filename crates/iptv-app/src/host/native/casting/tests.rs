@@ -128,14 +128,20 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
     .unwrap();
 
     std::thread::spawn(move || drop(handoff)).join().unwrap();
+    // Stopping the media, then closing the receiver application it launched
+    // (#460). Wait for the last: asserting at Stop raced the application's
+    // close, which macOS often delivered first.
     timeout(Duration::from_secs(5), async {
-        while !receiver.events().contains(&Event::Stop) {
+        while !receiver.events().contains(&Event::AppStopped) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(receiver.events(), [Event::Load, Event::Stop]);
+    assert_eq!(
+        receiver.events(),
+        [Event::Load, Event::Stop, Event::AppStopped]
+    );
     drop(std::net::TcpListener::bind(listen).expect("dropped handoff frees its relay port"));
     timeout(Duration::from_secs(5), receiver.finish())
         .await
