@@ -19,16 +19,15 @@ TiviMate.
 
 ![The TV guide on Linux: the playing channel in the preview, its program description beside it, and the channel rows on a timeline below](docs/screenshots/guide.webp)
 
-<table>
-  <tr>
-    <td><img src="docs/screenshots/play-bar.webp" alt="Full-screen playback with the play bar: sound and picture on the left, playback in the middle, the program and the ways to watch on the right"></td>
-    <td><img src="docs/screenshots/channel-list.webp" alt="The channel list over full-screen video, with the program on air under each channel"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Full screen with the <a href="#the-play-bar">play bar</a></sub></td>
-    <td align="center"><sub>The channel list over the video</sub></td>
-  </tr>
-</table>
+<p align="center"><sub>The TV guide, with the playing channel in the preview</sub></p>
+
+![Full-screen playback with the play bar: sound and picture on the left, playback in the middle, the program and the ways to watch on the right](docs/screenshots/play-bar.webp)
+
+<p align="center"><sub>Full screen with the <a href="#the-play-bar">play bar</a></sub></p>
+
+![The channel list over full-screen video, with the program on air under each channel](docs/screenshots/channel-list.webp)
+
+<p align="center"><sub>The channel list over the video</sub></p>
 
 <sub>Screenshots: Patina 0.1.14 on Linux with a real playlist. Channel
 names, logos and programs belong to their owners, who have no affiliation
