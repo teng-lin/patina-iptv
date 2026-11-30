@@ -613,10 +613,16 @@ def patch_delta(old_base, old_head, new_base, new_head):
 
 
 def master_changes(since, until, cwd=None):
-    """Every path any commit in since..until changed, reverted changes included."""
+    """Every path any commit in since..until changed, reverted changes included.
+
+    Every commit is walked, merged branches too. A merge commit is diffed
+    against its first parent, so an edit that exists only in a merge's result
+    counts; plain `git log` lists no files for merges.
+    """
     if not is_ancestor(since, until, cwd):
         raise ValueError(f"{since} is not an ancestor of the base {until}")
-    output = git("log", "--format=", "--name-only", "--no-renames", "-z", f"{since}..{until}", cwd=cwd)
+    output = git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "-z",
+                 f"{since}..{until}", cwd=cwd)
     return {path.strip("\n") for path in output.split("\0") if path.strip("\n")}
 
 

@@ -509,6 +509,24 @@ class IncrementalPlan(unittest.TestCase):
         self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
         self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
 
+    def test_a_contract_edit_only_in_a_master_merge_commit_plans_the_whole_pr(self):
+        # Neither merged branch edits the planner; only the merge commit's result does.
+        repo = self.repo
+        repo.git("checkout", "-q", "-b", "topic", "master")
+        repo.commit({"crates/iptv-core/src/master.rs": "pub fn master() { /* topic */ }\n"}, "topic change")
+        repo.git("checkout", "-q", "master")
+        repo.commit({"crates/iptv-core/src/other.rs": "pub fn other() {}\n"}, "master change")
+        repo.git("merge", "-q", "--no-ff", "--no-commit", "topic")
+        (repo.root / "tools/ci/validation-plan.py").write_text("# synthetic planner edited in the merge\n")
+        repo.git("add", "-A")
+        repo.git("commit", "-q", "-m", "Merge topic")
+        # Plain `git log --name-only` shows no files for the merge commit.
+        since = repo.git("merge-base", "master", repo.ready_head)
+        self.assertNotIn("tools/ci/validation-plan.py", repo.git("log", "--format=", "--name-only", f"{since}..master"))
+        repo.git("checkout", "-q", "feature")
+        repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
     def test_switch_events_forks_and_api_errors_plan_the_whole_pr(self):
         self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- edited\n"}, "docs")
         self.assertEqual(self.plan()[0]["paths"], ["CHANGELOG.md"])

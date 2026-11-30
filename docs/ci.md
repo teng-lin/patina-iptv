@@ -337,7 +337,9 @@ master commit since the earlier run's fork point, the whole PR is planned. A
 master commit counts even if the PR has not merged master, because each run
 tests the PR merged with the current base. GitHub no longer reports which base
 the earlier run tested, so the fork point serves as a conservative lower bound,
-and a change that master later reverted counts too. Any other doubt does the same: no
+and a change that master later reverted counts too. Merge commits on master count
+by their diff against the first parent, so an edit made only while resolving a
+merge is not missed. Any other doubt does the same: no
 qualifying run, an API or Git error, a fork, a missing commit, or more than one
 merge base. The plan records the run it relied on (`incremental`: run, attempt,
 earlier head and the paths it planned) in the plan output. The step summary says
