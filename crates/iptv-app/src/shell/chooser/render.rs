@@ -134,11 +134,11 @@ fn bind_more(ui: Ui, width: Signal<Option<f32>>) {
 }
 
 fn row(ui: Ui, size: Scale, at: Position) -> View {
-    // Cells are recycled while a long list scrolls: read `at` where used.
-    let entry = move || {
+    // Cells are recycled while a long list scrolls: read `at` where used,
+    // once per binding (a second read panics when the row goes mid-flush).
+    let entry_at = move |index: usize| {
         ui.screens.chooser.with(|c| {
             c.as_ref().and_then(|c| {
-                let index = at.index();
                 let label = match c.kind {
                     Kind::More => {
                         crate::playback::play_bar::label(ui, *c.more.as_ref()?.controls.get(index)?)
@@ -165,37 +165,40 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
             })
         })
     };
-    let selected = move || entry().is_some_and(|(_, checked, _)| checked);
+    let entry = move || entry_at(at.index());
     let mark = move || Mark::of(ui.keys_shown() && entry().is_some_and(|(_, _, f)| f), false);
-    // A track chooser's link to another chooser is an action too.
-    let action = move || {
+    // A row that acts rather than chooses: also a track chooser's link to
+    // another chooser.
+    let action_at = move |index: usize| {
         ui.screens.chooser.with(|c| {
             c.as_ref().is_some_and(|c| {
                 matches!(
                     c.kind,
                     Kind::Cast | Kind::AirPlay | Kind::CastEnded | Kind::More | Kind::Leave
-                ) || c.track_link(at.index()).is_some()
+                ) || c.track_link(index).is_some()
             })
         })
     };
     list_rows::row(size, ROW, mark)
         .role(move || {
-            if action() {
+            if action_at(at.index()) {
                 AccessibilityRole::Button
             } else {
                 AccessibilityRole::Option
             }
         })
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            checked: (!action()).then(|| {
-                if selected() {
+        .accessibility_state(move || {
+            let index = at.index();
+            let selected = entry_at(index).is_some_and(|(_, checked, _)| checked);
+            AccessibilityState {
+                selected,
+                checked: (!action_at(index)).then_some(if selected {
                     Checked::True
                 } else {
                     Checked::False
-                }
-            }),
-            ..Default::default()
+                }),
+                ..Default::default()
+            }
         })
         .on_press(move || {
             let index = at.index();

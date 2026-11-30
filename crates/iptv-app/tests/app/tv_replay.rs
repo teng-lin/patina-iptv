@@ -306,7 +306,43 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.wait_for("id:chooser-layer >> text:/French · 5\\.1$/"));
-    assert!(!app.screen().matches("text:/No subtitles available$/").unwrap());
+    assert!(
+        !app.screen()
+            .matches("text:/No subtitles available$/")
+            .unwrap()
+    );
+    step(app.back());
+    step(app.wait_for_gone(
+        "id:chooser-layer >> text:/French · 5\\.1$/",
+        Duration::from_secs(2),
+    ));
+    // With a subtitle track too, the link follows the subtitle rows: three
+    // rows give way to the Audio chooser's two.
+    app.engine().control().dispatch_event(
+        player,
+        nsh_core::EventKind::NativeEvent,
+        nsh_core::EventPayload::Native {
+            name: "tracks".into(),
+            data: serde_json::json!({
+                "video": [],
+                "audio": [
+                    { "id": "a1", "language": "eng", "channels": 2 },
+                    { "id": "a2", "language": "fra", "channels": 6 }
+                ],
+                "text": [{ "id": "t1", "language": "ger" }],
+                "selected": { "audio": "a1", "text": "off" }
+            }),
+        },
+    );
+    app.settle();
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/German$/"));
+    step(app.wait_for("id:chooser-layer >> text:/Audio · English Stereo$/"));
+    step(app.press_key("down"));
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/French · 5\\.1$/"));
+    assert!(!app.screen().matches("text:/German$/").unwrap());
     step(app.back());
     step(app.wait_for_gone(
         "id:chooser-layer >> text:/French · 5\\.1$/",

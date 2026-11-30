@@ -81,7 +81,11 @@ impl<W> Open<W> {
 }
 
 /// A track chooser's rows: its own entries, then its links.
-fn track_labels(tracks: &iptv_core::tracks::Tracks, kind: Track, language: &Language) -> Vec<String> {
+fn track_labels(
+    tracks: &iptv_core::tracks::Tracks,
+    kind: Track,
+    language: &Language,
+) -> Vec<String> {
     let mut labels = entries_in(tracks, kind, language);
     labels.extend(
         links(tracks, kind)
