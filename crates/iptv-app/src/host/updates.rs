@@ -65,6 +65,9 @@ impl Metadata {
 pub(crate) trait UpdatePrompts {
     fn notify(&self, key: &'static str);
     fn translate(&self, key: &'static str) -> &'static str;
+    /// A catalog message with `{named}` values filled in.
+    #[allow(dead_code)] // Android installation dialogs.
+    fn format(&self, key: &'static str, values: &[(&'static str, String)]) -> String;
     #[allow(dead_code)] // Used during native package handoff.
     fn is_open(&self) -> bool;
     fn is_live(&self) -> bool;

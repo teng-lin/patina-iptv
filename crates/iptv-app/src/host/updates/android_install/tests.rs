@@ -10,7 +10,7 @@ struct FakeDevice {
     begins: Cell<bool>,
     commits: Cell<bool>,
     settings: Cell<bool>,
-    kept: RefCell<Option<(String, FakeSession)>>,
+    kept: RefCell<Option<FakeSession>>,
     /// Session events: "begin", "commit", "abandon", "settings", "keep".
     log: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
 }
@@ -96,15 +96,14 @@ impl Device for FakeDevice {
             .unwrap_or(Outcome::Failed)
     }
 
-    fn retain(&self, asset: &str, session: FakeSession) {
+    fn retain(&self, session: FakeSession) {
         self.log.lock().unwrap().push("keep");
         // Replacing the kept session drops (abandons) the earlier one.
-        self.kept.replace(Some((asset.to_owned(), session)));
+        self.kept.replace(Some(session));
     }
 
-    fn take(&self, asset: &str) -> Option<FakeSession> {
-        let (kept, session) = self.kept.take()?;
-        (kept == asset).then_some(session)
+    fn take(&self) -> Option<FakeSession> {
+        self.kept.take()
     }
 }
 
@@ -170,16 +169,10 @@ impl Screen for FakeScreen {
 const APK: u64 = 87 * 1024 * 1024;
 const URL: &str = "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7";
 
-const ASSET: &str = "Patina-9.8.7-android-tablet-tv.apk sha256:synthetic";
-
-/// Runs the flow for [`ASSET`]; how many downloads it started.
+/// Runs the flow; how many downloads it started.
 fn run(device: &FakeDevice, screen: &FakeScreen, download_ok: bool) -> usize {
-    run_asset(device, screen, ASSET, download_ok)
-}
-
-fn run_asset(device: &FakeDevice, screen: &FakeScreen, asset: &str, download_ok: bool) -> usize {
     let downloads = Cell::new(0);
-    let future = install(device, screen, asset, APK, 1_009_008_007, URL, |session| {
+    let future = install(device, screen, APK, 1_009_008_007, URL, |session| {
         downloads.set(downloads.get() + 1);
         async move { download_ok.then_some(session) }
     });
@@ -242,20 +235,6 @@ fn closing_the_panel_during_the_download_keeps_the_verified_session_for_later() 
 }
 
 #[test]
-fn a_kept_session_for_another_asset_is_abandoned_not_installed() {
-    let device = FakeDevice::new(&[Prepared::Ready]).outcomes(&[Outcome::Success]);
-    let screen = FakeScreen::new(&[]);
-    screen.closed.set(true);
-    run(&device, &screen, true);
-    let screen = FakeScreen::new(&[]);
-    assert_eq!(run_asset(&device, &screen, "another release", true), 1);
-    assert_eq!(
-        device.log(),
-        ["begin", "keep", "abandon", "begin", "commit"]
-    );
-}
-
-#[test]
 fn a_recording_that_starts_during_the_download_keeps_the_session_uncommitted() {
     let device = FakeDevice::new(&[Prepared::Ready, Prepared::Recording]);
     let screen = FakeScreen::new(&[]);
@@ -295,9 +274,7 @@ fn without_a_settings_screen_the_dialog_shows_plain_steps() {
     assert_eq!(device.log(), ["settings"]);
     let dialogs = screen.dialogs.borrow();
     assert_eq!(dialogs[1], steps());
-    assert!(
-        dialogs[1].body.0.contains("On Fire TV") && dialogs[1].body.0.contains("On Android TV")
-    );
+    assert!(dialogs[1].body.0.contains("Fire TV:") && dialogs[1].body.0.contains("Android TV:"));
     assert_eq!(dialogs[1].actions, [("retry", "Try again")]);
 }
 

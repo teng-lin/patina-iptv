@@ -149,12 +149,13 @@ impl PackageAction {
                     return prompts.notify(key("Update check failed. Try again."));
                 };
                 let length = asset.length();
-                // The full identity (URL, length, digest, code) of the kept session.
-                let identity = format!("{asset:?}");
+                let device = super::android::AndroidDevice {
+                    owner,
+                    asset: asset.clone(),
+                };
                 super::android_install::install(
-                    &super::android::AndroidDevice,
+                    &device,
                     &super::android_install::PromptScreen(prompts),
-                    &identity,
                     length,
                     code,
                     &url,

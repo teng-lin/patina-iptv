@@ -69,6 +69,14 @@ impl UpdatePrompts for Prompts {
         tr(key)
     }
 
+    fn format(&self, key: &'static str, values: &[(&'static str, String)]) -> String {
+        let args: Vec<_> = values
+            .iter()
+            .map(|(name, value)| (*name, value.as_str().into()))
+            .collect();
+        crate::kit::i18n::trf(key, &args)
+    }
+
     fn is_open(&self) -> bool {
         facade::is_open(self.0.screens)
     }

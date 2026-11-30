@@ -72,11 +72,11 @@ pub(super) trait Device {
     fn commit(&self, session: Self::Session) -> bool;
     fn open_settings(&self) -> bool;
     fn outcome(&self) -> Outcome;
-    /// Keeps a verified, uncommitted session for this exact asset, replacing
-    /// (abandoning) any other one.
-    fn retain(&self, asset: &str, session: Self::Session);
-    /// The session kept for exactly this asset, if any; any other is abandoned.
-    fn take(&self, asset: &str) -> Option<Self::Session>;
+    /// Keeps the verified, uncommitted session for this device's asset
+    /// (in the runtime, which abandons it on replacement or cancellation).
+    fn retain(&self, session: Self::Session);
+    /// The session kept for exactly this device's asset, if any.
+    fn take(&self) -> Option<Self::Session>;
 }
 
 /// A dialog's text: a catalog key, with `{named}` values when it has any.
@@ -160,13 +160,15 @@ fn permission() -> Dialog {
     }
 }
 
+// Under rustfmt's 200-byte line limit: the Try again button says what follows.
+const STEPS: &str = key(
+    "Android TV: Settings > Apps > Security & restrictions > Unknown sources > Patina. Fire TV: Settings > My Fire TV > Developer options > Install unknown apps > Patina.",
+);
+
 fn steps() -> Dialog {
     Dialog {
         title: key("Allow Patina to install updates"),
-        body: key(
-            "On Android TV, open Settings > Apps > Security & restrictions > Unknown sources and turn on Patina. On Fire TV, open Settings > My Fire TV > Developer options > Install unknown apps and turn on Patina. Then come back and choose Try again.",
-        )
-        .into(),
+        body: STEPS.into(),
         actions: vec![("retry", key("Try again"))],
         cancel: ("cancel", key("Cancel")),
     }
@@ -187,7 +189,6 @@ pub(super) fn space_needed(length: u64) -> u64 {
 pub(super) async fn install<D, S, F, Fut>(
     device: &D,
     screen: &S,
-    asset: &str,
     length: u64,
     code: u64,
     url: &str,
@@ -198,14 +199,13 @@ pub(super) async fn install<D, S, F, Fut>(
     F: Fn(D::Session) -> Fut,
     Fut: Future<Output = Option<D::Session>>,
 {
-    while attempt(device, screen, asset, length, code, url, &download).await {}
+    while attempt(device, screen, length, code, url, &download).await {}
 }
 
 /// One attempt; whether the viewer asked to try again.
 async fn attempt<D, S, F, Fut>(
     device: &D,
     screen: &S,
-    asset: &str,
     length: u64,
     code: u64,
     url: &str,
@@ -267,7 +267,7 @@ where
     }
     let failed = |body: &'static str| retry_or_close(key("Update failed"), body);
     // A download finished after the panel closed is offered without a second one.
-    let session = if let Some(session) = device.take(asset) {
+    let session = if let Some(session) = device.take() {
         session
     } else {
         screen.notify(key("Downloading…"));
@@ -290,11 +290,11 @@ where
         return false;
     }
     if !screen.is_open() {
-        device.retain(asset, session);
+        device.retain(session);
         return false;
     }
     if device.prepare(length, code) == Prepared::Recording {
-        device.retain(asset, session);
+        device.retain(session);
         screen.notify(RECORDING);
         return false;
     }
@@ -348,12 +348,7 @@ impl<P: super::UpdatePrompts> Screen for PromptScreen<'_, P> {
             let description = if values.is_empty() {
                 prompts.translate(body).to_owned()
             } else {
-                let args: Vec<_> = values
-                    .iter()
-                    .map(|(name, value)| (*name, value.as_str().into()))
-                    .collect();
-                // `trf` translates the key itself.
-                crate::kit::i18n::trf(body, &args)
+                prompts.format(body, values)
             };
             let mut options = nsh_base::alert_dialog()
                 .title(prompts.translate(dialog.title))

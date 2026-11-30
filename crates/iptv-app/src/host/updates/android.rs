@@ -3,15 +3,12 @@ use jni::{
     JavaVM,
     objects::{GlobalRef, JClass, JValue},
 };
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use super::android_install::{Device, Outcome, Prepared};
 use iptv_runtime::app_updates::UpdateSink;
 
 static HOST: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
-/// A verified, uncommitted session kept while the update panel was closed,
-/// with the exact asset it holds. The next launch abandons any left over.
-static KEPT: Mutex<Option<(String, Session)>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_hantekllc_iptvrs_host_UpdateHost_initialize(
@@ -39,8 +36,12 @@ fn long(value: u64) -> Option<i64> {
     i64::try_from(value).ok()
 }
 
-/// Android's installer, for the update flow.
-pub(super) struct AndroidDevice;
+/// Android's installer, for one verified asset. A session kept while the
+/// update panel was closed lives in the runtime's pending update.
+pub(super) struct AndroidDevice<'a> {
+    pub owner: &'a iptv_runtime::Runtime,
+    pub asset: iptv_runtime::app_updates::ReleaseAsset,
+}
 
 /// An open session. Dropping it before a commit abandons it.
 pub(super) struct Session {
@@ -95,7 +96,7 @@ impl Drop for Session {
     }
 }
 
-impl Device for AndroidDevice {
+impl Device for AndroidDevice<'_> {
     type Session = Session;
 
     fn prepare(&self, length: u64, code: u64) -> Prepared {
@@ -144,21 +145,13 @@ impl Device for AndroidDevice {
         .unwrap_or(false)
     }
 
-    fn retain(&self, asset: &str, session: Session) {
-        let previous = KEPT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .replace((asset.to_owned(), session));
-        // Abandoned outside the lock.
-        drop(previous);
+    fn retain(&self, session: Session) {
+        self.owner
+            .retain_update_session(self.asset.clone(), session);
     }
 
-    fn take(&self, asset: &str) -> Option<Session> {
-        let kept = KEPT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()?;
-        (kept.0 == asset).then_some(kept.1)
+    fn take(&self) -> Option<Session> {
+        self.owner.take_update_session(&self.asset)
     }
 
     fn outcome(&self) -> Outcome {

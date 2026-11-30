@@ -275,3 +275,45 @@ async fn streaming_journey() {
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }
+
+/// Stands in for an Android installer session; records its own abandonment.
+struct Session(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl crate::app_updates::UpdateSink for Session {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_kept_installer_session_returns_only_for_its_asset_and_cancel_abandons_it() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let owner = crate::Runtime::default();
+    let asset = asset();
+    let abandoned = Arc::new(AtomicBool::new(false));
+    owner.retain_update_session(asset.clone(), Session(abandoned.clone()));
+    let mut other = asset.clone();
+    other.sha256 = "0".repeat(64);
+    assert!(owner.take_update_session::<Session>(&other).is_none());
+    // Not a file download either.
+    assert!(owner.take_update_download(&asset).is_none());
+    assert!(owner.has_pending_app_update());
+    let kept = owner.take_update_session::<Session>(&asset).unwrap();
+    assert!(!abandoned.load(Ordering::SeqCst));
+    assert!(!owner.has_pending_app_update());
+    owner.retain_update_session(asset.clone(), kept);
+    owner.cancel_pending_app_update();
+    assert!(
+        abandoned.load(Ordering::SeqCst),
+        "explicit cancellation abandons it"
+    );
+}
