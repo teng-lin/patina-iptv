@@ -25,9 +25,11 @@ version, which the tap's current formula need not be. Its `url`/`sha256`
 pairs name the upstream archive, patches and resources.
 
 Linux: `apt-get source --download-only <source>=<version>` for the exact
-version `dpkg-query` reports (needs deb-src entries: enable-deb-src.sh). A
-version that has left the archive index uses its historical .dsc from the
-official Ubuntu archive or Launchpad. The exact version's .dsc checks each file.
+version `dpkg-query` reports (needs deb-src entries: enable-deb-src.sh). In CI
+package-linux.sh first upgrades the bundled packages to the archive's current
+builds, so their sources are normally in the signed index. A version that has
+left the archive index anyway uses its historical .dsc from the official
+Ubuntu archive or Launchpad. The exact version's .dsc checks each file.
 
 Usage:
   native-sources.py macos APP OUTPUT.tar

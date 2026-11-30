@@ -13,8 +13,9 @@ default = ["native"]
 # and the native-only services (recording, backup files, the credential
 # store, staged probes). Without it the crate builds for wasm32.
 native = ["dep:iptv-net", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:tough", "dep:url", "dep:tempfile", "dep:futures-util", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
-# Synthetic latency controls, absent from production packages.
-test-support = []
+# Synthetic latency controls and iptv-net's hermetic test DNS, absent from
+# production packages.
+test-support = ["iptv-net?/test-support"]
 
 [dependencies]
 iptv-core.workspace = true

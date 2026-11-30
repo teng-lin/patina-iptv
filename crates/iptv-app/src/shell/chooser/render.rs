@@ -13,6 +13,7 @@ pub fn layer(ui: Ui, leave: bool) -> impl IntoElement {
     let width = signal(None);
     if !leave {
         bind_more(ui, width);
+        bind_tracks(ui.screens, ui.playback);
     }
     let count = move || {
         if open() {
@@ -99,6 +100,37 @@ pub fn layer(ui: Ui, leave: bool) -> impl IntoElement {
         .child(panel(ui, leave, size, list, count, kind))
 }
 
+/// An open track chooser follows its player's tracks (#486): a stream that
+/// reports them after the chooser opened (or changes them) updates its rows
+/// in place, the focus kept on the same row (`Open::retrack`).
+fn bind_tracks(screens: crate::ScreensUi, playback: crate::PlaybackUi) {
+    let tracks_open = computed(move || {
+        screens.chooser.with(|chooser| {
+            chooser
+                .as_ref()
+                .is_some_and(|c| matches!(c.kind, Kind::Track(_)))
+        })
+    });
+    effect(move || {
+        if !tracks_open.get() {
+            return;
+        }
+        let live = playback.player.main().tracks.get();
+        let stale = screens.chooser.with_untracked(|chooser| {
+            chooser
+                .as_ref()
+                .is_some_and(|c| c.tracks.as_ref() != Some(&live))
+        });
+        if stale {
+            screens.chooser.update(|chooser| {
+                if let Some(open) = chooser {
+                    open.retrack(live, crate::kit::i18n::language());
+                }
+            });
+        }
+    });
+}
+
 fn bind_more(ui: Ui, width: Signal<Option<f32>>) {
     let more_open = computed(move || {
         ui.screens
@@ -134,11 +166,11 @@ fn bind_more(ui: Ui, width: Signal<Option<f32>>) {
 }
 
 fn row(ui: Ui, size: Scale, at: Position) -> View {
-    // Cells are recycled while a long list scrolls: read `at` where used.
-    let entry = move || {
+    // Cells are recycled while a long list scrolls: read `at` where used,
+    // once per binding (a second read panics when the row goes mid-flush).
+    let entry_at = move |index: usize| {
         ui.screens.chooser.with(|c| {
             c.as_ref().and_then(|c| {
-                let index = at.index();
                 let label = match c.kind {
                     Kind::More => {
                         crate::playback::play_bar::label(ui, *c.more.as_ref()?.controls.get(index)?)
@@ -165,36 +197,40 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
             })
         })
     };
-    let selected = move || entry().is_some_and(|(_, checked, _)| checked);
+    let entry = move || entry_at(at.index());
     let mark = move || Mark::of(ui.keys_shown() && entry().is_some_and(|(_, _, f)| f), false);
-    let action = move || {
+    // A row that acts rather than chooses: also a track chooser's link to
+    // another chooser.
+    let action_at = move |index: usize| {
         ui.screens.chooser.with(|c| {
             c.as_ref().is_some_and(|c| {
                 matches!(
                     c.kind,
                     Kind::Cast | Kind::AirPlay | Kind::CastEnded | Kind::More | Kind::Leave
-                )
+                ) || c.track_link(index).is_some()
             })
         })
     };
     list_rows::row(size, ROW, mark)
         .role(move || {
-            if action() {
+            if action_at(at.index()) {
                 AccessibilityRole::Button
             } else {
                 AccessibilityRole::Option
             }
         })
-        .accessibility_state(move || AccessibilityState {
-            selected: selected(),
-            checked: (!action()).then(|| {
-                if selected() {
+        .accessibility_state(move || {
+            let index = at.index();
+            let selected = entry_at(index).is_some_and(|(_, checked, _)| checked);
+            AccessibilityState {
+                selected,
+                checked: (!action_at(index)).then_some(if selected {
                     Checked::True
                 } else {
                     Checked::False
-                }
-            }),
-            ..Default::default()
+                }),
+                ..Default::default()
+            }
         })
         .on_press(move || {
             let index = at.index();

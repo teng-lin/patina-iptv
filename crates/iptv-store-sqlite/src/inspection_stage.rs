@@ -209,10 +209,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let begin = std::sync::Barrier::new(32);
         std::thread::scope(|threads| {
+            let mut workers = Vec::new();
             for index in 0..32 {
                 let directory = directory.path();
                 let begin = &begin;
-                threads.spawn(move || {
+                workers.push(threads.spawn(move || {
                     begin.wait();
                     if index % 4 == 0 {
                         // A foreign rusqlite consumer bypasses the owned adapter.
@@ -236,8 +237,9 @@ mod tests {
                     let mut actual = Vec::new();
                     reopened.for_each_chunk(|bytes| {actual.extend_from_slice(bytes);Ok(())}).unwrap();
                     assert_eq!(actual,b"generated first-opener snapshot");
-                });
+                }));
             }
+            initialization_support::join_terminated(workers);
         });
     }
     #[test]

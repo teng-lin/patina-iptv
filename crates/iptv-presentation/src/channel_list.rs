@@ -91,6 +91,14 @@ impl ChannelList {
         }
     }
 
+    /// The groups column entry whose list is owed: the shell may defer a
+    /// step's [`Outcome::Preview`] while the focus keeps moving, and shows
+    /// this entry's list once it rests (or before any other key). `None`
+    /// when `list` is the focused entry's.
+    pub fn pending_preview(&self, list: &Rows) -> Option<usize> {
+        (self.pane == ListPane::Groups && self.entry != list.entry()).then_some(self.entry)
+    }
+
     /// The list of `entry` is shown now (after a [`Outcome::Preview`]):
     /// the focus starts at its first row.
     pub fn shown(&mut self, list: &Rows) {
@@ -286,6 +294,33 @@ mod tests {
         assert_eq!(p.ok(Some(0)), Outcome::Stay);
         assert_eq!((p.state.pane, p.state.row), (ListPane::Channels, 0));
         assert_eq!(p.ok(Some(0)), Outcome::Play(5));
+    }
+
+    #[test]
+    fn steps_whose_previews_wait_owe_only_the_entry_the_focus_rests_on() {
+        let mut p = Player::on(ALL, Some(0));
+        p.state.left(&p.list);
+        assert_eq!(p.state.pending_preview(&p.list), None);
+        // The shell defers each step's preview: the focus moves, the list
+        // stays the one shown.
+        let entries = VisibleEntries::all(entry_count(&p.catalog));
+        for _ in 0..3 {
+            p.state.move_focus(1, &p.list, entries);
+        }
+        assert_eq!(p.list.entry(), ALL);
+        assert_eq!(p.state.pending_preview(&p.list), Some(FIRST_GROUP + 2));
+        // Once shown, nothing is owed and OK enters it.
+        let o = Outcome::Preview(p.state.pending_preview(&p.list).unwrap());
+        p.follow(o);
+        assert_eq!(p.state.pending_preview(&p.list), None);
+        assert_eq!(p.list.channels(), [5, 6, 7, 8]);
+        assert_eq!(p.ok(Some(0)), Outcome::Stay);
+        assert_eq!(p.state.pane, ListPane::Channels);
+        assert_eq!(
+            p.state.pending_preview(&p.list),
+            None,
+            "only the groups owe"
+        );
     }
 
     #[test]

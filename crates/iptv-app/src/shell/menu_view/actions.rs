@@ -40,8 +40,12 @@ pub fn perform(ui: Ui, item: MenuItem) {
     }
     if let MenuItem::TogglePlaylist(id) = item {
         focus_item(ui.screens, item);
-        if playlist_by_id(id).is_some_and(|p| p.policy.enabled) {
-            crate::screens::settings_view::set_playlist_visibility(ui, id, false);
+        if let Some(playlist) = playlist_by_id(id) {
+            crate::screens::settings_view::set_playlist_visibility(
+                ui,
+                id,
+                !playlist.policy.enabled,
+            );
         }
         return;
     }

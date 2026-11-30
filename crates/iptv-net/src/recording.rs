@@ -267,7 +267,7 @@ pub(crate) async fn receive(
 }
 
 pub(crate) fn client() -> Result<reqwest::Client, Failure> {
-    reqwest::Client::builder()
+    crate::system_dns(reqwest::Client::builder())
         .tls_backend_preconfigured(crate::tls::client_config(&[]).map_err(|_| Failure::Network)?)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

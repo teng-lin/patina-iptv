@@ -11,7 +11,10 @@ license.workspace = true
 # Exposes the HLS and DASH manifest rewriters to the fuzz crate
 # (`playback::fuzzing`). Nothing else enables it.
 fuzzing = []
-# Exposes in-memory key-request counters to the player integration tests.
+# Test builds only: in-memory key-request counters for the player integration
+# tests, and hermetic DNS: names under the reserved `.test` domain fail at
+# once instead of asking the host's resolver (`public_resolver.rs`). Only
+# dev-dependencies and other crates' `test-support` features enable it.
 test-support = []
 
 [dependencies]

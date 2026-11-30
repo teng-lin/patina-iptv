@@ -18,7 +18,7 @@ use crate::host::diagnostics::{DiagnosticLogger, ExportOutcome, FileSink};
 /// Rotate `patina.log` at 1 MiB, keeping `.1` and `.2` (at most ~3 MiB total).
 pub(crate) const ROTATE_BYTES: u64 = 1024 * 1024;
 const ROTATE_RETRY_STEP_BYTES: u64 = 64 * 1024;
-const DIAGNOSTICS_SUBDIR: &str = "diagnostics";
+const DIAGNOSTICS_SUBDIR: &str = iptv_runtime::storage::DIAGNOSTICS_DIR;
 const LOG_FILE_NAME: &str = "patina.log";
 const LAST_PANIC_FILE_NAME: &str = "last-panic.txt";
 const LAST_PANIC_REPORTED_NAME: &str = ".last-panic.reported";

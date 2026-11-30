@@ -338,9 +338,10 @@ class AptInstall(unittest.TestCase):
             "PATINA_APT_REFRESH_SECONDS": "5", "PATINA_APT_DOWNLOAD_SECONDS": "11", "PATINA_APT_SOURCES": str(sources),
         }
 
-    def install(self, restored, fail="", github_actions="false", snapshot=""):
+    def install(self, restored, fail="", github_actions="false", snapshot="", options=""):
         environment = os.environ | self.environment | {"FAKE_FAIL": fail, "GITHUB_ACTIONS": github_actions,
-                                                      "PATINA_APT_SNAPSHOT_PACKAGES": snapshot}
+                                                      "PATINA_APT_SNAPSHOT_PACKAGES": snapshot,
+                                                      "PATINA_APT_INSTALL_OPTIONS": options}
         result = subprocess.run(["bash", str(APT), str(self.root / "state"), restored, "generated-a", "generated-b"],
                                 env=environment, capture_output=True, text=True)
         calls = self.log.read_text().splitlines() if self.log.exists() else []
@@ -355,6 +356,15 @@ class AptInstall(unittest.TestCase):
                                  "apt-get install -q --no-download generated-a generated-b"])
         self.assertEqual([call for call in raw if call.startswith("bound")], ["bound 5", "bound 11", "bound 7"])
         self.assertEqual((self.root / "install-output").read_text(), "refreshed=true\nsnapshot=false\n")
+
+    def test_install_options_reach_the_download_and_every_install(self):
+        result, calls, _ = self.install("false", fail="3", options="--no-remove")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["apt-get update -q -o APT::Update::Error-Mode=any",
+                                 "apt-get install -q --download-only --no-remove generated-a generated-b",
+                                 "apt-get install -q --no-download --no-remove generated-a generated-b",
+                                 "dpkg --configure -a",
+                                 "apt-get install -q --no-download --no-remove --fix-broken generated-a generated-b"])
 
     def test_shared_seed_downloads_the_superset_but_installs_the_requested_subset(self):
         result, calls, _ = self.install("false", snapshot="generated-a generated-b generated-extra")

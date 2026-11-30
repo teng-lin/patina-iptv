@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::screens::settings_view::updates as facade;
 use crate::{
-    Ui, ViewMode,
+    Ui,
     host::updates::{
         self as host, CheckError, Frequency, Metadata, ReleaseStatus, Service, Snapshot, Trigger,
         UpdatePrompts,
@@ -829,9 +829,12 @@ fn panel(ui: Ui) -> View {
         )
 }
 
+/// The launch question shows over the guide and over full-screen video alike
+/// (a resumed last channel starts full screen), but not over another
+/// overlay: it waits for that one to close. It is a popup over the picture
+/// (`Overlay::covers_video`), so playback continues under it.
 pub(crate) fn notice_open(ui: Ui) -> bool {
     if facade::is_open(ui.screens)
-        || ui.chrome.mode.get() == ViewMode::Fullscreen
         || (snapshot(ui.screens).notice.is_none()
             && (!pending_ready(ui.screens) || update_ui(ui.screens).pending_dismissed.get()))
     {
@@ -881,7 +884,7 @@ fn notice(ui: Ui) -> View {
         .absolute()
         .right(move || size.px(24.0))
         .bottom(move || size.px(24.0))
-        .child(ui_kit::heading(size, move || {
+        .child(ui_kit::question(size, move || {
             if pending_ready(ui.screens) {
                 tr("Update ready to install. Install now?")
             } else {

@@ -314,16 +314,16 @@ fn phone_play_bar_keeps_transport_centered_on_its_side_where_it_can() {
             persistent(app, &lifetime, surface);
         }
     }
-    // All thirteen controls (Cast too) fit at this width only by using
+    // All fourteen controls (Cast too) fit at this width only by using
     // spare space on the left.
-    present(app, (660.0, 280.0), 1.0);
+    present(app, (706.0, 280.0), 1.0);
     let direct: Vec<_> = BAR_CONTROLS
         .into_iter()
         .chain(["play-bar-cast"])
         .map(|id| bounds(app, id).expect(id))
         .collect();
     assert!(bounds(app, "play-bar-more").is_none());
-    assert!(direct.iter().all(|b| b[0] >= 0.0 && b[0] + b[2] <= 660.5));
+    assert!(direct.iter().all(|b| b[0] >= 0.0 && b[0] + b[2] <= 706.5));
     let mut ordered = direct.clone();
     ordered.sort_by(|a, b| a[0].total_cmp(&b[0]));
     assert!(
@@ -364,7 +364,7 @@ fn phone_play_bar_keeps_transport_centered_on_its_side_where_it_can() {
     step(app.press("id:play-bar-more"));
     present(app, (371.0, 260.0), 1.0);
     step(app.wait_for("id:chooser-items >> text:Display"));
-    present(app, (660.0, 280.0), 1.0);
+    present(app, (706.0, 280.0), 1.0);
     // The short window shows the bar again only once the chooser closed.
     step(app.wait_for("id:play-bar-picture"));
     step(app.wait_for("id:play-bar-multiview"));

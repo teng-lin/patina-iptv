@@ -259,6 +259,140 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
         "the canceled seek timer does not reopen again"
     );
 
+    // Tracks stays on the bar before the host reports any track (#486):
+    // its chooser says there are no subtitles.
+    let tracks_focused = |app: &Headless| {
+        app.screen()
+            .accessibility_state("id:play-bar-tracks")
+            .is_ok_and(|s| s.selected)
+    };
+    for _ in 0..12 {
+        if tracks_focused(&app) {
+            break;
+        }
+        step(app.press_key("left"));
+    }
+    assert!(tracks_focused(&app), "Tracks shows with no track to choose");
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/No subtitles available$/"));
+    // The host reports its tracks while the chooser is open: its rows
+    // follow at once, not on reopening, and the focus stays on the same
+    // row (no subtitles shown, now Off), so Down then OK picks the track.
+    app.engine().control().dispatch_event(
+        player,
+        nsh_core::EventKind::NativeEvent,
+        nsh_core::EventPayload::Native {
+            name: "tracks".into(),
+            data: serde_json::json!({
+                "video": [],
+                "audio": [{ "id": "a1", "language": "eng", "channels": 2 }],
+                "text": [{ "id": "t-late", "language": "eng" }],
+                "selected": { "audio": "a1", "text": "off" }
+            }),
+        },
+    );
+    step(app.wait_for("id:chooser-layer >> text:/English$/"));
+    step(app.wait_for("id:chooser-layer >> text:/Off$/"));
+    assert!(
+        !app.screen()
+            .matches("id:chooser-layer >> text:/No subtitles available$/")
+            .unwrap(),
+        "the placeholder gives way to the reported tracks"
+    );
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(
+        "id:chooser-layer >> text:/English$/",
+        Duration::from_secs(2),
+    ));
+    let last_text_track = |lifetime: &Arc<Mutex<Vec<MountItem>>>| {
+        lifetime
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|item| match item {
+                MountItem::ComponentProps { id, props } if *id == player => props
+                    .iter()
+                    .find(|(name, _)| name.as_ref() == "textTrack")
+                    .and_then(|(_, value)| value.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(
+        last_text_track(&lifetime),
+        Some(serde_json::json!("t-late")),
+        "the updated chooser picks the late track"
+    );
+    // Two audio tracks and no subtitles: the same chooser says so, then
+    // links to the audio choice, which opens its own chooser.
+    app.engine().control().dispatch_event(
+        player,
+        nsh_core::EventKind::NativeEvent,
+        nsh_core::EventPayload::Native {
+            name: "tracks".into(),
+            data: serde_json::json!({
+                "video": [],
+                "audio": [
+                    { "id": "a1", "language": "eng", "channels": 2 },
+                    { "id": "a2", "language": "fra", "channels": 6 }
+                ],
+                "text": [],
+                "selected": { "audio": "a1", "text": "off" }
+            }),
+        },
+    );
+    app.settle();
+    assert!(tracks_focused(&app), "the chooser returned focus to Tracks");
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/No subtitles available$/"));
+    step(app.wait_for("id:chooser-layer >> text:/Audio · English Stereo$/"));
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/French · 5\\.1$/"));
+    assert!(
+        !app.screen()
+            .matches("text:/No subtitles available$/")
+            .unwrap()
+    );
+    step(app.back());
+    step(app.wait_for_gone(
+        "id:chooser-layer >> text:/French · 5\\.1$/",
+        Duration::from_secs(2),
+    ));
+    // With a subtitle track too, the link follows the subtitle rows: three
+    // rows give way to the Audio chooser's two.
+    app.engine().control().dispatch_event(
+        player,
+        nsh_core::EventKind::NativeEvent,
+        nsh_core::EventPayload::Native {
+            name: "tracks".into(),
+            data: serde_json::json!({
+                "video": [],
+                "audio": [
+                    { "id": "a1", "language": "eng", "channels": 2 },
+                    { "id": "a2", "language": "fra", "channels": 6 }
+                ],
+                "text": [{ "id": "t1", "language": "ger" }],
+                "selected": { "audio": "a1", "text": "off" }
+            }),
+        },
+    );
+    app.settle();
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/German$/"));
+    step(app.wait_for("id:chooser-layer >> text:/Audio · English Stereo$/"));
+    step(app.press_key("down"));
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:/French · 5\\.1$/"));
+    assert!(!app.screen().matches("text:/German$/").unwrap());
+    step(app.back());
+    step(app.wait_for_gone(
+        "id:chooser-layer >> text:/French · 5\\.1$/",
+        Duration::from_secs(2),
+    ));
+
     // Track selection by the remote on the same bar: the host reports a
     // subtitle track; Left reaches Tracks, OK opens its chooser, Down and
     // OK pick the track. The choice goes to the same player as a property:

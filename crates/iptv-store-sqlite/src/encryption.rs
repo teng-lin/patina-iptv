@@ -523,10 +523,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let begin = std::sync::Barrier::new(CONNECTIONS);
         std::thread::scope(|threads| {
+            let mut workers = Vec::new();
             for index in 0..CONNECTIONS {
                 let begin = &begin;
                 let path = directory.path().join(format!("generated-{index}.sqlite"));
-                threads.spawn(move || {
+                workers.push(threads.spawn(move || {
                     let key = DatabaseKey::from_bytes([0x60 + index as u8; 32]);
                     begin.wait();
                     if index % 2 == 0 {
@@ -551,8 +552,9 @@ mod tests {
                             .unwrap();
                         assert_eq!(value, 1);
                     }
-                });
+                }));
             }
+            initialization_support::join_terminated(workers);
         });
     }
 

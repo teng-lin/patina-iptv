@@ -9,6 +9,8 @@
 # or version conflict falls through to the refreshed retry. Package
 # downloads are bounded independently of dpkg. GitHub's cloud mirrors use
 # Canonical's archive first and the original configuration as a fallback.
+# PATINA_APT_INSTALL_OPTIONS adds apt-get options to the download and install
+# (package-linux.sh passes --no-remove when it upgrades bundled libraries).
 set -euo pipefail
 if [ "$#" -lt 3 ]; then
   echo "usage: $0 STATE_DIR RESTORED PACKAGE..." >&2
@@ -19,6 +21,7 @@ restored=$2
 shift 2
 packages=("$@")
 read -ra snapshot_packages <<< "${PATINA_APT_SNAPSHOT_PACKAGES:-}"
+read -ra install_options <<< "${PATINA_APT_INSTALL_OPTIONS:-}"
 snapshot=false
 download_seconds=${PATINA_APT_DOWNLOAD_SECONDS:-240}
 install_seconds=${PATINA_APT_INSTALL_SECONDS:-180}
@@ -88,11 +91,11 @@ fetch_packages() {
     echo '::warning::could not populate the shared snapshot; downloading only the requested packages'
     snapshot_packages=()
   fi
-  bounded "$download_seconds" "${apt[@]}" install -q --download-only "${packages[@]}"
+  bounded "$download_seconds" "${apt[@]}" install -q --download-only ${install_options[@]+"${install_options[@]}"} "${packages[@]}"
 }
 
 install_packages() {
-  bounded "$install_seconds" "${apt[@]}" install -q --no-download "$@" "${packages[@]}"
+  bounded "$install_seconds" "${apt[@]}" install -q --no-download ${install_options[@]+"${install_options[@]}"} "$@" "${packages[@]}"
 }
 
 repair_packages() {

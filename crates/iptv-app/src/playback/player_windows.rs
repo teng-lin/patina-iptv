@@ -107,7 +107,16 @@ pub fn open_window_from_focused(playback: crate::PlaybackUi, guide: crate::Guide
 pub fn open_window(playback: crate::PlaybackUi, guide: crate::GuideUi) {
     // A compact window takes only the transport keys and Back: its shortcut
     // and the macOS menu open nothing from it.
-    if untracked(|| !can_open_window(playback) || crate::playback::pip::in_window(playback)) {
+    if untracked(|| crate::playback::pip::in_window(playback)) {
+        return;
+    }
+    // The main window hidden by closing it (#475): New window brings it
+    // back rather than opening another player window.
+    if crate::host::PLAYER_POPUPS && crate::wiring::navigation::main_hidden() {
+        crate::wiring::navigation::show_main();
+        return;
+    }
+    if untracked(|| !can_open_window(playback)) {
         return;
     }
     // The channel this window plays, else its guide's focused one, else
@@ -234,6 +243,11 @@ pub fn close(ui: Ui, id: SessionId) {
     }
 }
 
+/// Whether any player window is open.
+pub fn any_open(playback: crate::PlaybackUi) -> bool {
+    playback.player_windows.with(|w| !w.sessions().is_empty())
+}
+
 /// Whether the player window `playback` may play `channel`: its stream,
 /// replacing the window's own, fits the playlist's streams at once as the
 /// runtime counts them (`live_stream_fits`), so a refusal is said here
@@ -249,7 +263,13 @@ pub fn session_on(playback: crate::PlaybackUi, surface: usize) -> Option<Session
         .with_untracked(|w| w.on_surface(surface).map(|session| session.id))
 }
 
+/// Closes every player window, as Patina does itself (another playlist is
+/// shown). That never quits: a main window that closing hid shows again
+/// first, so the windows going away are not its last (#475).
 pub fn close_all(ui: Ui) {
+    if crate::wiring::navigation::main_hidden() {
+        crate::wiring::navigation::show_main();
+    }
     let ids: Vec<_> = ui
         .playback
         .player_windows

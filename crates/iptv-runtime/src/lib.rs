@@ -315,6 +315,7 @@ impl Runtime {
     pub fn emit(&self, event: RuntimeEvent) {
         if let RuntimeEvent::AccountStreams(limit) = &event {
             self.catalog.set_account_streams(*limit);
+            self.account_streams_reported(*limit);
         }
         let sink = self.lifecycle.events().borrow().clone();
         if let Some(sink) = sink {

@@ -24,6 +24,7 @@ mod personalization;
 mod support;
 
 mod accessibility_visibility;
+mod android_keep_rules;
 mod app_updates;
 mod architecture;
 mod archive_external;

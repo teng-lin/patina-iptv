@@ -232,7 +232,9 @@ class Workflows(unittest.TestCase):
                        'inputs': {'tier': tier}, 'vars': {'VALIDATION_REUSE_PR_RESULTS': variable}}
             with self.subTest(event=event, ref=ref, tier=tier, variable=variable):
                 self.assertEqual(expressions.evaluate(switch, context) or '', expected)
-                self.assertEqual(bool(expressions.evaluate(token, context)), event == 'push')
+                # Pull requests also read runs for incremental planning, which is on
+                # unless VALIDATION_INCREMENTAL_PR_PLAN is 'false' (tested separately).
+                self.assertEqual(bool(expressions.evaluate(token, context)), event in ('push', 'pull_request'))
         plan = module('validation-plan')
         self.assertIn('reused_lanes: ${{ steps.select.outputs.reused_lanes }}', workflow)
         self.assertIn("skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}",
@@ -250,6 +252,34 @@ class Workflows(unittest.TestCase):
         candidate = workflow.split('  candidate:\n', 1)[1].split('\n  seal-candidate:', 1)[0]
         self.assertNotIn('reuse', candidate)
         self.assertIn("needs.plan.outputs.candidate_build == 'true'", candidate)
+
+    def test_incremental_pr_planning_is_on_for_pull_requests_unless_switched_off(self):
+        expressions = module('test-release-workflow')
+        workflow = (ROOT / '.github/workflows/validation.yml').read_text()
+        step = workflow.split('      - name: Select validation for this commit\n', 1)[1].split('      - name:', 1)[0]
+        switch = re.search(r'INCREMENTAL_PR_PLAN: \$\{\{(.*?)\}\}', step)[1]
+        token = re.search(r'GH_TOKEN: \$\{\{(.*?)\}\}', step)[1]
+        for event, variable, expected_switch, expected_token in (
+                ('pull_request', 'true', 'true', True),
+                ('pull_request', None, 'true', True),
+                ('pull_request', '', 'true', True),
+                ('pull_request', 'off', 'true', True),
+                ('pull_request', 'false', '', False),
+                ('push', 'true', '', True),
+                ('merge_group', 'true', '', False),
+                ('schedule', 'true', '', False)):
+            context = {'github': {'event_name': event, 'ref': 'refs/heads/master', 'token': 'synthetic-token'},
+                       'inputs': {'tier': ''}, 'vars': {'VALIDATION_INCREMENTAL_PR_PLAN': variable}}
+            with self.subTest(event=event, variable=variable):
+                self.assertEqual(expressions.evaluate(switch, context) or '', expected_switch)
+                self.assertEqual(bool(expressions.evaluate(token, context)), expected_token)
+        for name, expression in (('PR_ACTION', 'github.event.action'), ('PR_NUMBER', 'github.event.pull_request.number'),
+                                 ('HEAD_REF', 'github.head_ref'),
+                                 ('HEAD_REPOSITORY', 'github.event.pull_request.head.repo.full_name')):
+            self.assertIn(f'{name}: ${{{{ {expression} }}}}', step)
+        # The ancestry and per-path comparison need the PR's history in the checkout.
+        self.assertIn('fetch-depth: 0', workflow.split('  plan:\n', 1)[1].split('      - name:', 1)[0])
+        self.assertIn('incremental: ${{ steps.select.outputs.incremental }}', workflow)
 
     def test_delegated_helpers_retain_the_real_runner_lock_check(self):
         text = (ROOT / '.github/workflows/validation.yml').read_text()

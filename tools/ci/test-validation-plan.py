@@ -4,7 +4,9 @@ from contextlib import redirect_stderr
 import importlib.util
 import io
 from pathlib import Path
+import os
 import re
+import subprocess
 import tempfile
 import unittest
 
@@ -314,6 +316,261 @@ class PullRequestReuse(unittest.TestCase):
         self.github.attempts[900, 1] = pr_run(conclusion="failure")
         with self.assertRaisesRegex(ValueError, "no longer qualifies"):
             v.verify_reuse(reuse, REPOSITORY, MASTER_SHA, self.github)
+
+
+HEAVY = ("host", "windows", "android", "packages", "windows-package", "coverage", "smoke", "stress", "ios", "credentials")
+
+
+class IncrementalRepository:
+    """A synthetic Git repository: master and one PR branch, driven by tests."""
+
+    def __init__(self, directory):
+        self.root = Path(directory)
+        self.git("init", "-q", "-b", "master")
+        self.commit({"CHANGELOG.md": "# Changelog\n\n- base entry\n\n\n\n\n\n- older entry\n",
+                     "crates/iptv-core/src/pr.rs": "pub fn pr() {}\n",
+                     "crates/iptv-core/src/master.rs": "pub fn master() {}\n",
+                     "tools/ci/validation-plan.py": "# synthetic planner\n"}, "base")
+        self.git("checkout", "-q", "-b", "feature")
+        self.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- base entry\n\n\n\n\n\n- older entry\n",
+                     "crates/iptv-core/src/pr.rs": "pub fn pr() { /* PR change */ }\n"}, "PR change")
+        self.ready_head = self.sha()
+
+    def git(self, *arguments):
+        environment = {**os.environ, "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "synthetic@example.test",
+                       "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "synthetic@example.test",
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run(["git", *arguments], cwd=self.root, env=environment, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def sha(self, ref="HEAD"):
+        return self.git("rev-parse", ref)
+
+    def commit(self, files, message):
+        for path, text in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.sha()
+
+    def on_master(self, files):
+        self.git("checkout", "-q", "master")
+        self.commit(files, "master change")
+        self.git("checkout", "-q", "feature")
+
+    def merge_master(self, resolution=None):
+        try:
+            self.git("merge", "-q", "--no-ff", "--no-commit", "master")
+        except subprocess.CalledProcessError:
+            if resolution is None:
+                raise
+        for path, text in (resolution or {}).items():
+            (self.root / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Merge master")
+
+
+class IncrementalGitHub:
+    """Synthetic GitHub REST responses for the PR's earlier runs; no network."""
+
+    def __init__(self, head_sha, number=7):
+        self.runs = [pr_run(950, head_sha=head_sha, head_branch="feature", pull_requests=[{"number": number}],
+                            head_commit={"id": head_sha, "tree_id": TREE})]
+        self.jobs = {}
+        self.fail = None
+        self.calls = []
+
+    def __call__(self, path, paginate=False):
+        self.calls.append(path)
+        if self.fail and self.fail in path:
+            raise OSError("synthetic GitHub API failure")
+        path = path.removeprefix(f"repos/{REPOSITORY}/")
+        if path.startswith("actions/workflows/validation.yml/runs?"):
+            assert "event=pull_request" in path and "status=success" in path and "branch=feature" in path, path
+            return {"workflow_runs": [run for run in self.runs if run["conclusion"] == "success"]}
+        match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)(/jobs\?per_page=100)?", path)
+        assert match, path
+        key = int(match[1]), int(match[2])
+        if match[3]:
+            return [{"jobs": self.jobs.get(key, pr_jobs())}]
+        return next(run for run in self.runs if (run["id"], run["run_attempt"]) == key)
+
+
+class IncrementalPlan(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = IncrementalRepository(directory.name)
+        self.github = IncrementalGitHub(self.repo.ready_head)
+        self.stderr = io.StringIO()
+
+    def environment(self, **changes):
+        return {"INCREMENTAL_PR_PLAN": "true", "EVENT": "pull_request", "PR_ACTION": "synchronize",
+                "GITHUB_REPOSITORY": REPOSITORY, "HEAD_REPOSITORY": REPOSITORY, "PR_NUMBER": "7",
+                "HEAD_REF": "feature", "BASE_SHA": self.repo.sha("master"), "HEAD_SHA": self.repo.sha(), **changes}
+
+    def lookup(self, **changes):
+        with redirect_stderr(self.stderr):
+            return v.lookup_incremental(self.environment(**changes), self.github, self.repo.root)
+
+    def plan(self, **changes):
+        record = self.lookup(**changes)
+        self.assertIsNotNone(record, self.stderr.getvalue())
+        return record, v.select(record["paths"], incremental=record)
+
+    def assert_whole_pr(self, reason, **changes):
+        self.assertIsNone(self.lookup(**changes))
+        self.assertIn(reason, self.stderr.getvalue())
+
+    def test_changelog_only_merge_from_master_plans_no_heavy_lanes(self):
+        self.repo.on_master({"CHANGELOG.md": "# Changelog\n\n- master entry\n- base entry\n\n\n\n\n\n- older entry\n",
+                             "crates/iptv-core/src/master.rs": "pub fn master() { /* master */ }\n"})
+        self.repo.merge_master({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- master entry\n- base entry\n\n\n\n\n\n- older entry\n"})
+        record, plan = self.plan()
+        self.assertEqual(record, {"run_id": 950, "attempt": 1, "head_sha": self.repo.ready_head, "paths": ["CHANGELOG.md"]})
+        self.assertEqual({lane: plan[lane] for lane in HEAVY}, dict.fromkeys(HEAVY, False))
+        self.assertEqual((plan["fuzz"], plan["macos_host"], plan["incremental"]), ([], "skip", record))
+        # The whole PR diff would have re-planned its Rust lanes.
+        self.assertTrue(v.select(["CHANGELOG.md", "crates/iptv-core/src/pr.rs"])["host"])
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+        self.assertIn("Planning from ready run 950", self.stderr.getvalue())
+
+    def test_rust_edit_after_a_green_run_plans_its_lanes(self):
+        self.repo.commit({"crates/iptv-core/src/pr.rs": "pub fn pr() { /* PR fixup */ }\n"}, "fixup")
+        record, plan = self.plan()
+        self.assertEqual(record["paths"], ["crates/iptv-core/src/pr.rs"])
+        self.assertEqual(plan, v.select(["crates/iptv-core/src/pr.rs"]) | {"incremental": record})
+        self.assertTrue(all(plan[lane] for lane in ("host", "windows", "android", "coverage")))
+
+    def test_master_side_rust_only_plans_no_lanes(self):
+        self.repo.on_master({"crates/iptv-core/src/master.rs": "pub fn master() { /* master */ }\n"})
+        self.repo.merge_master()
+        record, plan = self.plan()
+        self.assertEqual(record["paths"], [])
+        self.assertEqual({lane: plan[lane] for lane in HEAVY}, dict.fromkeys(HEAVY, False))
+
+    def test_a_file_both_sides_changed_plans_its_lanes(self):
+        # Master changes a file the PR changes; the merged combination is untested.
+        self.repo.on_master({"crates/iptv-core/src/pr.rs": "pub fn pr() {}\npub fn added_on_master() {}\n"})
+        self.repo.merge_master({"crates/iptv-core/src/pr.rs": "pub fn pr() { /* PR change */ }\npub fn added_on_master() {}\n"})
+        record, plan = self.plan()
+        self.assertEqual(record["paths"], ["crates/iptv-core/src/pr.rs"])
+        self.assertTrue(plan["host"] and plan["coverage"])
+
+    def test_force_push_or_rebase_plans_the_whole_pr(self):
+        self.repo.git("reset", "-q", "--hard", "master")
+        self.repo.commit({"crates/iptv-core/src/pr.rs": "pub fn pr() { /* rewritten */ }\n"}, "rewritten")
+        self.assert_whole_pr("is not an ancestor")
+
+    def test_no_earlier_ready_run_plans_the_whole_pr(self):
+        self.github.runs = []
+        self.assert_whole_pr("No earlier ready run qualified")
+        self.github = IncrementalGitHub(self.repo.ready_head, number=8)
+        self.assert_whole_pr("No earlier ready run qualified")
+
+    def test_a_draft_or_otherwise_unqualified_earlier_run_plans_the_whole_pr(self):
+        def failed(name):
+            return [dict(job, conclusion="failure") if job["name"] == name else job for job in pr_jobs()]
+        run = self.github.runs[0]
+        cases = {
+            "draft run fails its own gate": ({}, failed("validation")),
+            "failed change detection": ({}, failed("plan")),
+            "missing helpers": ({}, [job for job in pr_jobs() if job["name"] != "helpers"]),
+            "fork head": ({"head_repository": {"full_name": "example/fork"}}, None),
+            "other workflow": ({"path": ".github/workflows/ci.yml"}, None),
+            "other pull request": ({"pull_requests": [{"number": 8}]}, None),
+            "push event": ({"event": "push"}, None),
+            "still running": ({"status": "in_progress"}, None),
+        }
+        for name, (changes, jobs) in cases.items():
+            with self.subTest(name):
+                self.github.runs = [{**run, **changes}]
+                self.github.jobs = {(950, 1): jobs} if jobs else {}
+                self.assert_whole_pr("No earlier ready run qualified")
+
+    def test_planning_inputs_changed_on_either_side_plan_the_whole_pr(self):
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.merge_master()
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
+    def test_contract_change_on_master_without_a_merge_plans_the_whole_pr(self):
+        # H1 passed; master then changes a planning input; H2 adds only CHANGELOG.md
+        # without merging master. Both merge bases are the old fork point, but this
+        # run tests the PR merged with the new base, which has the new contract.
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assertEqual(self.repo.git("merge-base", "master", "HEAD"), self.repo.git("merge-base", "master", self.repo.ready_head))
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
+    def test_a_reverted_contract_change_on_master_still_plans_the_whole_pr(self):
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner\n"})
+        self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
+    def test_a_contract_edit_only_in_a_master_merge_commit_plans_the_whole_pr(self):
+        # Neither merged branch edits the planner; only the merge commit's result does.
+        repo = self.repo
+        repo.git("checkout", "-q", "-b", "topic", "master")
+        repo.commit({"crates/iptv-core/src/master.rs": "pub fn master() { /* topic */ }\n"}, "topic change")
+        repo.git("checkout", "-q", "master")
+        repo.commit({"crates/iptv-core/src/other.rs": "pub fn other() {}\n"}, "master change")
+        repo.git("merge", "-q", "--no-ff", "--no-commit", "topic")
+        (repo.root / "tools/ci/validation-plan.py").write_text("# synthetic planner edited in the merge\n")
+        repo.git("add", "-A")
+        repo.git("commit", "-q", "-m", "Merge topic")
+        # Plain `git log --name-only` shows no files for the merge commit.
+        since = repo.git("merge-base", "master", repo.ready_head)
+        self.assertNotIn("tools/ci/validation-plan.py", repo.git("log", "--format=", "--name-only", f"{since}..master"))
+        repo.git("checkout", "-q", "feature")
+        repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
+    def test_switch_events_forks_and_api_errors_plan_the_whole_pr(self):
+        self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- edited\n"}, "docs")
+        self.assertEqual(self.plan()[0]["paths"], ["CHANGELOG.md"])
+        for changes in ({"INCREMENTAL_PR_PLAN": ""}, {"INCREMENTAL_PR_PLAN": "TRUE"}, {"EVENT": "push"},
+                        {"PR_ACTION": "opened"}, {"PR_ACTION": "edited"}):
+            with self.subTest(changes=changes):
+                calls = len(self.github.calls)
+                self.assertIsNone(self.lookup(**changes))
+                self.assertEqual(len(self.github.calls), calls)
+        for action in ("ready_for_review", "reopened"):
+            with self.subTest(action=action):
+                self.assertIsNotNone(self.lookup(PR_ACTION=action))
+        self.assert_whole_pr("comes from a fork", HEAD_REPOSITORY="example/fork")
+        for failure in ("workflows/", "/attempts/1", "/jobs?"):
+            with self.subTest(failure=failure):
+                self.github.fail = failure
+                self.assert_whole_pr("synthetic GitHub API failure")
+        self.github.fail = None
+        self.assert_whole_pr("Planning the whole pull request", HEAD_SHA="9" * 40)
+
+    def test_patch_delta_compares_each_paths_pr_side_change(self):
+        base, head = {"a.rs": "1", "b.md": "1", "c.rs": "1"}, {"a.rs": "2", "b.md": "2", "c.rs": "1"}
+        # The same patch on a newer base: nothing to re-plan except master's c.rs, which the PR never touches.
+        self.assertEqual(v.patch_delta(base, head, {**base, "c.rs": "3"}, {**head, "c.rs": "3"}), ([], {"c.rs"}))
+        # A reverted PR change counts; so does a new file.
+        self.assertEqual(v.patch_delta(base, head, base, {**head, "a.rs": "1", "d.rs": "1"})[0], ["a.rs", "d.rs"])
+
+    def test_the_record_is_checked_where_it_is_trusted(self):
+        record = {"run_id": 950, "attempt": 1, "head_sha": "a" * 40, "paths": ["CHANGELOG.md"]}
+        plan = v.select(["CHANGELOG.md"], incremental=record)
+        needs = Aggregate.successful_needs(plan)
+        self.assertEqual(v.gate(plan, needs), [])
+        for bad in ({**record, "paths": ["b", "a"]}, {**record, "run_id": "950"}, {**record, "head_sha": "short"},
+                    {**record, "extra": 1}, {**record, "paths": [""]}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    v.select(bad["paths"] if isinstance(bad.get("paths"), list) else [], incremental=bad)
+                self.assertIn("invalid earlier ready run evidence", v.gate({**plan, "incremental": bad}, needs))
+        with self.assertRaises(ValueError):
+            v.select(["crates/iptv-core/src/pr.rs"], incremental=record)
+        with self.assertRaises(ValueError):
+            v.select([], "full", incremental=record)
+        self.assertIn("only pull request validation can plan from an earlier ready run",
+                      v.gate({**plan, "tier": "full"}, needs))
 
 
 class EmbeddedMarkdownScanner(unittest.TestCase):

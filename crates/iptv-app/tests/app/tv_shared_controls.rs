@@ -680,3 +680,104 @@ fn touch_and_pointer_reach_the_menu_without_a_shortcut() {
     assert_eq!(iptv_app::player_opens(0), playing, "a menu never zaps");
     assert!(app.screen().matches("text:2  Local B  ▶").unwrap());
 }
+
+static STARTUP_READ: Mutex<Option<iptv_runtime::TestGate>> = Mutex::new(None);
+
+/// The app, with its store writer held before the startup library read is
+/// queued on it: a slow startup read.
+struct HeldStartupRead;
+impl nsh_core::element::Component for HeldStartupRead {
+    type Props = <iptv_app::App as nsh_core::element::Component>::Props;
+    type Event = <iptv_app::App as nsh_core::element::Component>::Event;
+
+    fn view(
+        props: Self::Props,
+        cx: nsh_core::element::Scope<Self::Event>,
+    ) -> impl nsh_core::prelude::IntoElement {
+        let app = iptv_app::App::view(props, cx);
+        *STARTUP_READ.lock().unwrap() = Some(iptv_app::hold_writer());
+        app
+    }
+}
+
+/// #453: until the startup library read returns, the guide shows a
+/// built-in placeholder. Preview autoplay must not tune it, however long
+/// the read takes, and "Play the last channel on start" still plays the
+/// stored playlist's last channel once the read returns.
+#[test]
+fn preview_autoplay_waits_for_the_stored_library_and_the_last_channel_resumes() {
+    let Some(home) = isolated!() else { return };
+    let lifetime: Arc<Mutex<Lifetime>> = Arc::default();
+    let recorder = lifetime.clone();
+    let observed = lifetime.clone();
+    let mut settings = Settings::new();
+    settings
+        .set("guide.stay_on_guide", Value::Bool(true))
+        .unwrap();
+    settings.set("guide.autoplay", Value::Bool(true)).unwrap();
+    settings.set("guide.switch_delay", Value::ms(500)).unwrap();
+    settings
+        .set("general.resume_last_channel", Value::Bool(true))
+        .unwrap();
+    let mut fixture = personalization::launch_prepared(
+        home,
+        settings,
+        true,
+        |path, source| {
+            let store = crate::isolated::open_database(path).unwrap();
+            let b = store
+                .load_channels(source, &iptv_store_sqlite::ChannelQuery::default())
+                .unwrap()
+                .into_iter()
+                .find(|row| row.name == "Local B")
+                .unwrap();
+            std::fs::write(
+                path.with_file_name(format!("last_channel-{}", source.0)),
+                b.channel.id.as_str(),
+            )
+            .unwrap();
+        },
+        |config| config.app = nsh_core::element::Root::of::<HeldStartupRead>().into(),
+        move |app| {
+            record_players_into(app, recorder);
+            step(
+                app.wait_until("the store writer gate", Duration::from_secs(10), |_| {
+                    STARTUP_READ.lock().unwrap().is_some()
+                }),
+            );
+            let read = STARTUP_READ.lock().unwrap().take().unwrap();
+            step(crate::isolated::wait_outside(
+                app,
+                "the store writer held",
+                Duration::from_secs(10),
+                || read.wait_entered(Duration::ZERO),
+            ));
+            // The manual clock passes the switch delay several times over
+            // while the placeholder guide is on screen.
+            step(app.wait(Duration::from_secs(3)));
+            assert!(
+                observed.lock().unwrap().sources.is_empty(),
+                "preview autoplay tuned the placeholder guide: {:?}",
+                observed.lock().unwrap().sources
+            );
+            read.release();
+        },
+    );
+    step(
+        fixture
+            .app
+            .wait_until("the last channel resumes", Duration::from_secs(20), |_| {
+                lifetime
+                    .lock()
+                    .unwrap()
+                    .sources
+                    .iter()
+                    .any(|url| url == "http://example.test/b")
+            }),
+    );
+    assert_eq!(
+        lifetime.lock().unwrap().sources,
+        ["http://example.test/b"],
+        "only the last channel plays"
+    );
+}

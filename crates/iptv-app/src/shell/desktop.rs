@@ -28,6 +28,10 @@ thread_local! {
     /// Stop and quit is closing the recordings (`stop_recordings_and_quit`):
     /// a close or Quit meanwhile neither asks again nor starts it twice.
     static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// Closing the main window hid it (#475): set by its hiding, cleared
+    /// once it shows again. A minimized window, or one macOS's Hide hid
+    /// (Cmd+H), is not hidden by closing.
+    static HIDDEN_BY_CLOSE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether closing the main window during a capture keeps recording with
@@ -53,6 +57,59 @@ pub fn bind(ui: Ui) {
     let mut attributes = nsh_core::desktop::WindowAttributes::default();
     attributes.close_on_press = Some(false);
     window.set(attributes);
+    // Hides the main window with nothing playing in it (`docs/interaction.md`,
+    // "Closing"): no stream plays or holds a connection out of sight. The
+    // viewer's Stop, not only the stream's: nothing counts as playing, so
+    // choosing the same channel after it shows again plays it. Player
+    // windows are left as they are.
+    let hide_main = move |window: &WindowRef| {
+        crate::screens::parental_view::hidden(ui);
+        crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
+        crate::playback::player_keys::stop_playback(ui);
+        // Nothing autoplays in the hidden window, nor on showing again.
+        crate::playback::browse_playback::hold(ui);
+        HIDDEN_BY_CLOSE.with(|hidden| hidden.set(true));
+        window.hide();
+    };
+    // The main window closed as Patina's last window (no player window is
+    // open): Patina quits. During a capture Windows and Linux ask first, so
+    // no recorder runs without a window (#275); macOS keeps recording with
+    // its Dock icon, the window hidden, and asks on Quit.
+    let close_last = move |window: &WindowRef| {
+        let recording = crate::wiring::runtime_owner::runtime().recording_background_needed();
+        if recording && !close_keeps_recording() {
+            quit_confirm::open(ui.chrome);
+        } else if recording {
+            hide_main(window);
+        } else {
+            quit(ui.playback);
+        }
+    };
+    // The last player window closed while closing hid the main window:
+    // that was Patina's last window, closing as the main window's own
+    // close does (#475).
+    let windows_open = std::cell::Cell::new(false);
+    let last_window = window.clone();
+    effect(move || {
+        let open = crate::playback::player_windows::any_open(ui.playback);
+        if windows_open.replace(open) && !open {
+            untracked(|| {
+                if !QUITTING.with(Cell::get) && main_hidden() {
+                    close_last(&last_window);
+                }
+            });
+        }
+    });
+    // Shown again by the system (macOS's Dock reopens it by itself): no
+    // longer hidden by closing.
+    let shown_window = window.clone();
+    let was_visible = std::cell::Cell::new(false);
+    effect(move || {
+        let visible = shown_window.state().is_some_and(|state| state.visible);
+        if visible && !was_visible.replace(visible) {
+            HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
+        }
+    });
     let close_window = window.clone();
     window.on_close_press(move |reason| {
         if QUITTING.with(Cell::get) {
@@ -66,29 +123,19 @@ pub fn bind(ui: Ui) {
         {
             return;
         }
-        let recording = reason != nsh_core::desktop::CloseReason::System
-            && crate::wiring::runtime_owner::runtime().recording_background_needed();
-        // Windows and Linux ask first, so no recorder runs without a
-        // window (#275); macOS keeps recording with its Dock icon and asks
-        // on Quit.
-        if recording && !close_keeps_recording() {
-            quit_confirm::open(ui.chrome);
-        } else if recording {
-            // One contract with or without recordings (`docs/interaction.md`,
-            // "Closing"): closing the main window ends every viewing
-            // window's playback, as quitting does. Only the recorder runs on.
-            // The viewer's Stop, not only the stream's: nothing counts as
-            // playing, so choosing the same channel after reopening plays it.
-            crate::screens::parental_view::hidden(ui);
-            crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
-            crate::playback::player_windows::close_all(ui);
-            crate::playback::player_keys::stop_playback(ui);
-            // Nothing autoplays in the hidden window, nor on showing again.
-            crate::playback::browse_playback::hold(ui);
-            close_window.hide();
-        } else {
+        if reason == nsh_core::desktop::CloseReason::System {
             quit(ui.playback);
+            return;
         }
+        // Closing a window affects that window only (#475): while player
+        // windows are open the main window hides, its own playback stopped,
+        // and they play on. Patina goes on until the last window closes
+        // (the effect above).
+        if untracked(|| crate::playback::player_windows::any_open(ui.playback)) {
+            hide_main(&close_window);
+            return;
+        }
+        close_last(&close_window);
     });
     keep_reachable(window.clone());
     // Quit (the menu's, the platform's key) asks first during a capture.
@@ -106,8 +153,15 @@ pub fn bind(ui: Ui) {
     });
 }
 
+/// Whether closing hid the main window, and it has not shown since. Not
+/// when it is only minimized or hidden with the app (macOS's Hide).
+pub(crate) fn main_hidden() -> bool {
+    HIDDEN_BY_CLOSE.with(Cell::get)
+}
+
 /// Shows the main window, in front, also when closing it hid it.
 pub(crate) fn show_main() {
+    HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
     with_window(|window| {
         window.show();
         window.focus();
