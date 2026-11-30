@@ -1,16 +1,18 @@
 //! ANGLE (OpenGL ES on D3D11) + shared `ID3D11Texture2D` bridge for Windows.
 //!
-//! Dynamically loads `libEGL.dll` and `libGLESv2.dll` (next to the executable
-//! first, then standard search path). Each player owns an ANGLE EGL context on
-//! D3D11 and renders libmpv frames into a `D3D11_RESOURCE_MISC_SHARED` BGRA
-//! texture bound via `EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE`. Direct2D opens
-//! that shared handle on NSH's `ID3D11Device` and wraps it as an `ID2D1Bitmap1`
-//! with `CreateBitmapFromDxgiSurface` — zero CPU pixel conversion, zero CPU
-//! scaling, and zero RAM→VRAM frame copies.
+//! Dynamically loads `libEGL.dll` and `libGLESv2.dll` from the application
+//! directory (falling back to system search flags only). A single process-wide
+//! ANGLE D3D11 `EGLDisplay` is shared across players (recreated if the D3D11
+//! device is removed). Each player owns its own `EGLContext` and double-buffered
+//! `D3D11_RESOURCE_MISC_SHARED` BGRA textures bound via
+//! `EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE`. Direct2D opens the front shared
+//! handle on NSH's `ID3D11Device` and wraps it as an `ID2D1Bitmap1` via
+//! `CreateBitmapFromDxgiSurface` — zero CPU pixel conversion, zero CPU scaling,
+//! and zero RAM→VRAM frame copies.
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use nsh_platform_windows::windows;
 use windows::Win32::{
@@ -29,7 +31,10 @@ use windows::Win32::{
             IDXGIResource, IDXGISurface,
         },
     },
-    System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW},
+    System::LibraryLoader::{
+        GetModuleFileNameW, GetProcAddress, LOAD_LIBRARY_SEARCH_APPLICATION_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW, LoadLibraryW,
+    },
 };
 use windows::core::{Interface, PCSTR, PCWSTR};
 
@@ -44,6 +49,7 @@ type EglInt = c_int;
 type EglEnum = c_uint;
 
 const EGL_FALSE: EglBoolean = 0;
+const EGL_CONTEXT_LOST: EglInt = 0x300E;
 const EGL_NONE: EglInt = 0x3038;
 const EGL_ALPHA_SIZE: EglInt = 0x3021;
 const EGL_BLUE_SIZE: EglInt = 0x3022;
@@ -72,7 +78,8 @@ const EGL_D3D11_DEVICE_ANGLE: EglInt = 0x33A1;
 type FnEglGetProcAddress = unsafe extern "system" fn(*const c_char) -> *mut c_void;
 type FnEglGetPlatformDisplayExt =
     unsafe extern "system" fn(EglEnum, EglNativeDisplay, *const EglInt) -> EglDisplay;
-type FnEglInitialize = unsafe extern "system" fn(EglDisplay, *mut EglInt, *mut EglInt) -> EglBoolean;
+type FnEglInitialize =
+    unsafe extern "system" fn(EglDisplay, *mut EglInt, *mut EglInt) -> EglBoolean;
 type FnEglTerminate = unsafe extern "system" fn(EglDisplay) -> EglBoolean;
 type FnEglChooseConfig = unsafe extern "system" fn(
     EglDisplay,
@@ -123,43 +130,81 @@ struct AngleLib {
     gl_finish: FnGlFinish,
 }
 
-// SAFETY: loaded DLL handles and function pointers live for the process lifetime.
+// SAFETY: loaded DLL handles and resolved function pointers remain valid and
+// immutable for the process lifetime.
 unsafe impl Send for AngleLib {}
+// SAFETY: all resolved EGL/GLES entry points are immutable function pointers.
 unsafe impl Sync for AngleLib {}
 
 static ANGLE_LIB: OnceLock<Option<AngleLib>> = OnceLock::new();
 
+fn load_path(path: &std::path::Path) -> Option<HMODULE> {
+    if !path.is_file() {
+        return None;
+    }
+    let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+    wide.push(0);
+    // SAFETY: `wide` is NUL-terminated UTF-16 pointing to an existing file.
+    unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.ok()
+}
+
 fn load_dll(name: &str) -> Option<HMODULE> {
     let mut exe_buf = vec![0u16; 1024];
+    // SAFETY: `exe_buf` is writable for `exe_buf.len()` u16 elements.
     let len = unsafe { GetModuleFileNameW(None, &mut exe_buf) } as usize;
     if len > 0 && len < exe_buf.len() {
         let exe = PathBuf::from(String::from_utf16_lossy(&exe_buf[..len]));
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                let mut wide: Vec<u16> = candidate.to_string_lossy().encode_utf16().collect();
-                wide.push(0);
-                if let Ok(m) = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) } {
-                    return Some(m);
-                }
+            if let Some(m) = load_path(&dir.join(name)) {
+                return Some(m);
+            }
+            // Test executables live in `target/<profile>/deps/`, while staged
+            // runtime DLLs live in `target/<profile>/`.
+            #[cfg(test)]
+            if let Some(parent) = dir.parent()
+                && let Some(m) = load_path(&parent.join(name))
+            {
+                return Some(m);
             }
         }
     }
     let mut wide: Vec<u16> = name.encode_utf16().collect();
     wide.push(0);
-    unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.ok()
+    // Restrict fallback lookup to the app directory and System32 so arbitrary
+    // `PATH` entries cannot hijack ANGLE.
+    // SAFETY: `wide` is NUL-terminated UTF-16 and flags are valid Win32 search flags.
+    unsafe {
+        LoadLibraryExW(
+            PCWSTR(wide.as_ptr()),
+            None,
+            LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    }
+    .ok()
 }
 
+/// Resolves an exported symbol from `module` and casts it to function pointer `T`.
+///
+/// # Safety
+/// `T` must match the exact ABI and signature of the exported symbol `name`.
 unsafe fn dll_sym<T>(module: HMODULE, name: &CStr) -> Option<T> {
+    // SAFETY: `module` is a live HMODULE and `name` is NUL-terminated ASCII.
     let ptr = unsafe { GetProcAddress(module, PCSTR(name.as_ptr().cast())) }?;
+    // SAFETY: caller guarantees `T` is a function pointer matching `name`.
     Some(unsafe { std::mem::transmute_copy::<_, T>(&ptr) })
 }
 
+/// Resolves an EGL extension function via `eglGetProcAddress`.
+///
+/// # Safety
+/// `T` must match the exact ABI and signature of the EGL extension `name`.
 unsafe fn egl_ext<T>(get_proc: FnEglGetProcAddress, name: &CStr) -> Option<T> {
+    // SAFETY: `get_proc` is a valid `eglGetProcAddress` and `name` is NUL-terminated.
     let ptr = unsafe { get_proc(name.as_ptr()) };
     if ptr.is_null() {
         return None;
     }
+    // SAFETY: caller guarantees `T` is a function pointer matching `name`.
     Some(unsafe { std::mem::transmute_copy::<_, T>(&ptr) })
 }
 
@@ -168,9 +213,9 @@ fn lib() -> Option<&'static AngleLib> {
         .get_or_init(|| {
             let egl_mod = load_dll("libEGL.dll")?;
             let gles_mod = load_dll("libGLESv2.dll")?;
+            // SAFETY: each resolved symbol matches its documented EGL 1.5 / GLES 3 signature.
             unsafe {
-                let get_proc_address: FnEglGetProcAddress =
-                    dll_sym(egl_mod, c"eglGetProcAddress")?;
+                let get_proc_address: FnEglGetProcAddress = dll_sym(egl_mod, c"eglGetProcAddress")?;
                 let get_platform_display_ext: FnEglGetPlatformDisplayExt =
                     egl_ext(get_proc_address, c"eglGetPlatformDisplayEXT")?;
                 let query_display_attrib_ext: FnEglQueryDisplayAttribExt =
@@ -212,13 +257,16 @@ pub unsafe extern "C" fn get_proc_address(_ctx: *mut c_void, name: *const c_char
     let Some(a) = lib() else {
         return std::ptr::null_mut();
     };
+    // SAFETY: mpv passes a NUL-terminated OpenGL/EGL function name.
     let p = unsafe { (a.get_proc_address)(name) };
     if !p.is_null() {
         return p;
     }
+    // SAFETY: `gles_mod` and `egl_mod` are live DLL handles and `name` is NUL-terminated.
     if let Some(f) = unsafe { GetProcAddress(a.gles_mod, PCSTR(name.cast())) } {
         return f as *mut c_void;
     }
+    // SAFETY: as above.
     if let Some(f) = unsafe { GetProcAddress(a.egl_mod, PCSTR(name.cast())) } {
         return f as *mut c_void;
     }
@@ -240,6 +288,7 @@ struct SwapTargets {
     has_frame: bool,
 }
 
+#[derive(Clone)]
 struct SharedDisplay {
     lib: &'static AngleLib,
     display: EglDisplay,
@@ -248,85 +297,106 @@ struct SharedDisplay {
     d3d11_device: ID3D11Device,
 }
 
-// SAFETY: EGLDisplay, EGLConfig, and ID3D11Device are thread-safe process-wide handles.
+// SAFETY: EGLDisplay, EGLConfig, and ID3D11Device are process-wide COM/EGL handles
+// safe to share across threads (serialized by `SHARED_DISPLAY` mutex on init/reset).
 unsafe impl Send for SharedDisplay {}
+// SAFETY: as above.
 unsafe impl Sync for SharedDisplay {}
 
-static SHARED_DISPLAY: OnceLock<Option<SharedDisplay>> = OnceLock::new();
+static SHARED_DISPLAY: Mutex<Option<SharedDisplay>> = Mutex::new(None);
 
-fn shared_display() -> Option<&'static SharedDisplay> {
-    SHARED_DISPLAY
-        .get_or_init(|| {
-            let a = lib()?;
-            let display_attribs = [
-                EGL_PLATFORM_ANGLE_TYPE_ANGLE,
-                EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
-                EGL_NONE,
-            ];
-            let display = unsafe {
-                (a.get_platform_display_ext)(
-                    EGL_PLATFORM_ANGLE_ANGLE,
-                    std::ptr::null_mut(),
-                    display_attribs.as_ptr(),
-                )
-            };
-            if display.is_null() {
-                log::warn!("iptv mpv angle: eglGetPlatformDisplayEXT failed");
-                return None;
-            }
-            let (mut major, mut minor) = (0, 0);
-            if unsafe { (a.initialize)(display, &mut major, &mut minor) } == EGL_FALSE {
-                log::warn!(
-                    "iptv mpv angle: eglInitialize failed (0x{:x})",
-                    unsafe { (a.get_error)() }
-                );
-                return None;
-            }
+fn init_shared_display() -> Option<SharedDisplay> {
+    let a = lib()?;
+    let display_attribs = [
+        EGL_PLATFORM_ANGLE_TYPE_ANGLE,
+        EGL_PLATFORM_ANGLE_TYPE_D3D11_ANGLE,
+        EGL_NONE,
+    ];
+    // SAFETY: valid ANGLE platform enum and `EGL_NONE`-terminated attribute list.
+    let display = unsafe {
+        (a.get_platform_display_ext)(
+            EGL_PLATFORM_ANGLE_ANGLE,
+            std::ptr::null_mut(),
+            display_attribs.as_ptr(),
+        )
+    };
+    if display.is_null() {
+        log::warn!("iptv mpv angle: eglGetPlatformDisplayEXT failed");
+        return None;
+    }
+    let (mut major, mut minor) = (0, 0);
+    // SAFETY: `display` is a live EGLDisplay and output pointers are valid.
+    if unsafe { (a.initialize)(display, &mut major, &mut minor) } == EGL_FALSE {
+        // SAFETY: `eglGetError` has no preconditions.
+        let err = unsafe { (a.get_error)() };
+        log::warn!("iptv mpv angle: eglInitialize failed (0x{err:x})");
+        return None;
+    }
 
-            let mut egl_device: EglAttrib = 0;
-            if unsafe { (a.query_display_attrib_ext)(display, EGL_DEVICE_EXT, &mut egl_device) }
-                == EGL_FALSE
-                || egl_device == 0
-            {
-                log::warn!("iptv mpv angle: EGL_DEVICE_EXT unavailable");
-                unsafe { (a.terminate)(display) };
-                return None;
-            }
-            let mut d3d_ptr: EglAttrib = 0;
-            if unsafe {
-                (a.query_device_attrib_ext)(
-                    egl_device as *mut c_void,
-                    EGL_D3D11_DEVICE_ANGLE,
-                    &mut d3d_ptr,
-                )
-            } == EGL_FALSE
-                || d3d_ptr == 0
-            {
-                log::warn!("iptv mpv angle: EGL_D3D11_DEVICE_ANGLE unavailable");
-                unsafe { (a.terminate)(display) };
-                return None;
-            }
-            let d3d11_device = unsafe {
-                ID3D11Device::from_raw_borrowed(&(d3d_ptr as *mut c_void)).cloned()?
-            };
+    let mut egl_device: EglAttrib = 0;
+    // SAFETY: live initialized `display` and valid output pointer.
+    let has_dev = unsafe { (a.query_display_attrib_ext)(display, EGL_DEVICE_EXT, &mut egl_device) };
+    if has_dev == EGL_FALSE || egl_device == 0 {
+        log::warn!("iptv mpv angle: EGL_DEVICE_EXT unavailable");
+        // SAFETY: `display` was initialized above and not shared yet.
+        unsafe { (a.terminate)(display) };
+        return None;
+    }
+    let mut d3d_ptr: EglAttrib = 0;
+    // SAFETY: `egl_device` is a live `EGLDeviceEXT` from `display`.
+    let has_d3d = unsafe {
+        (a.query_device_attrib_ext)(
+            egl_device as *mut c_void,
+            EGL_D3D11_DEVICE_ANGLE,
+            &mut d3d_ptr,
+        )
+    };
+    if has_d3d == EGL_FALSE || d3d_ptr == 0 {
+        log::warn!("iptv mpv angle: EGL_D3D11_DEVICE_ANGLE unavailable");
+        // SAFETY: `display` was initialized above and not shared yet.
+        unsafe { (a.terminate)(display) };
+        return None;
+    }
+    let raw = d3d_ptr as *mut c_void;
+    // SAFETY: ANGLE returns a valid borrowed `ID3D11Device*`; `.cloned()` calls `AddRef`.
+    let d3d11_device = unsafe { ID3D11Device::from_raw_borrowed(&raw) }.cloned()?;
 
-            let (config, gles_version) = choose_config(a, display).or_else(|| {
-                unsafe { (a.terminate)(display) };
-                None
-            })?;
+    let (config, gles_version) = choose_config(a, display).or_else(|| {
+        // SAFETY: `display` was initialized above and not shared yet.
+        unsafe { (a.terminate)(display) };
+        None
+    })?;
 
-            log::info!(
-                "iptv mpv angle: initialized shared EGL {major}.{minor} (GLES {gles_version}, D3D11)"
-            );
-            Some(SharedDisplay {
-                lib: a,
-                display,
-                config,
-                gles_version,
-                d3d11_device,
-            })
-        })
-        .as_ref()
+    log::info!(
+        "iptv mpv angle: initialized shared EGL {major}.{minor} (GLES {gles_version}, D3D11)"
+    );
+    Some(SharedDisplay {
+        lib: a,
+        display,
+        config,
+        gles_version,
+        d3d11_device,
+    })
+}
+
+fn shared_display() -> Option<SharedDisplay> {
+    let mut guard = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.as_ref() {
+        // SAFETY: `GetDeviceRemovedReason` is safe to query on a live `ID3D11Device`.
+        if unsafe { existing.d3d11_device.GetDeviceRemovedReason() }.is_ok() {
+            return Some(existing.clone());
+        }
+        log::warn!("iptv mpv angle: D3D11 device removed; reinitializing shared ANGLE display");
+        *guard = None;
+    }
+    let created = init_shared_display()?;
+    *guard = Some(created.clone());
+    Some(created)
+}
+
+fn invalidate_shared_display() {
+    let mut guard = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
 }
 
 /// One player's ANGLE D3D11 context and double-buffered shared render targets.
@@ -339,8 +409,9 @@ pub struct AngleContext {
     d3d11_device: ID3D11Device,
     targets: Option<SwapTargets>,
     next_gen: u64,
-    /// Per-(host-D3D11-dc, slot-generation) cached Direct2D bitmaps.
-    d2d_cache: HashMap<(usize, u64), ID2D1Bitmap1>,
+    /// Per-(Direct2D context, host D3D11 device, slot generation) cached bitmaps.
+    d2d_cache: HashMap<(usize, usize, u64), ID2D1Bitmap1>,
+    logged_d2d_error: bool,
 }
 
 impl AngleContext {
@@ -351,37 +422,40 @@ impl AngleContext {
         let config = shared.config;
 
         let ctx_attribs = [EGL_CONTEXT_CLIENT_VERSION, shared.gles_version, EGL_NONE];
+        // SAFETY: `display` and `config` are valid and `ctx_attribs` is `EGL_NONE`-terminated.
         let context = unsafe {
             (a.create_context)(display, config, std::ptr::null_mut(), ctx_attribs.as_ptr())
         };
         if context.is_null() {
-            log::warn!(
-                "iptv mpv angle: eglCreateContext failed (0x{:x})",
-                unsafe { (a.get_error)() }
-            );
-            return None;
-        }
-
-        let dummy_attribs = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
-        let dummy_surface =
-            unsafe { (a.create_pbuffer_surface)(display, config, dummy_attribs.as_ptr()) };
-        if dummy_surface.is_null() {
-            log::warn!(
-                "iptv mpv angle: dummy pbuffer failed (0x{:x})",
-                unsafe { (a.get_error)() }
-            );
-            unsafe {
-                (a.destroy_context)(display, context);
+            // SAFETY: `eglGetError` has no preconditions.
+            let err = unsafe { (a.get_error)() };
+            log::warn!("iptv mpv angle: eglCreateContext failed (0x{err:x})");
+            if err == EGL_CONTEXT_LOST {
+                invalidate_shared_display();
             }
             return None;
         }
 
+        let dummy_attribs = [EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE];
+        // SAFETY: `display` and `config` are valid and `dummy_attribs` is `EGL_NONE`-terminated.
+        let dummy_surface =
+            unsafe { (a.create_pbuffer_surface)(display, config, dummy_attribs.as_ptr()) };
+        if dummy_surface.is_null() {
+            // SAFETY: `eglGetError` has no preconditions.
+            let err = unsafe { (a.get_error)() };
+            log::warn!("iptv mpv angle: dummy pbuffer failed (0x{err:x})");
+            // SAFETY: `context` was created on `display` and is not current.
+            unsafe { (a.destroy_context)(display, context) };
+            return None;
+        }
+
+        // SAFETY: `display`, `dummy_surface`, and `context` are live on this thread.
         if unsafe { (a.make_current)(display, dummy_surface, dummy_surface, context) } == EGL_FALSE
         {
-            log::warn!(
-                "iptv mpv angle: eglMakeCurrent failed (0x{:x})",
-                unsafe { (a.get_error)() }
-            );
+            // SAFETY: `eglGetError` has no preconditions.
+            let err = unsafe { (a.get_error)() };
+            log::warn!("iptv mpv angle: eglMakeCurrent failed (0x{err:x})");
+            // SAFETY: `dummy_surface` and `context` belong to `display`.
             unsafe {
                 (a.destroy_surface)(display, dummy_surface);
                 (a.destroy_context)(display, context);
@@ -395,14 +469,16 @@ impl AngleContext {
             config,
             context,
             dummy_surface,
-            d3d11_device: shared.d3d11_device.clone(),
+            d3d11_device: shared.d3d11_device,
             targets: None,
             next_gen: 1,
             d2d_cache: HashMap::new(),
+            logged_d2d_error: false,
         })
     }
 
     pub fn make_current(&self) -> bool {
+        // SAFETY: `display`, `dummy_surface`, and `context` are live for `&self`.
         unsafe {
             (self.lib.make_current)(
                 self.display,
@@ -411,6 +487,15 @@ impl AngleContext {
                 self.context,
             ) != EGL_FALSE
         }
+    }
+
+    pub fn is_device_lost(&self) -> bool {
+        // SAFETY: `GetDeviceRemovedReason` is safe to query on a live `ID3D11Device`.
+        unsafe { self.d3d11_device.GetDeviceRemovedReason() }.is_err()
+    }
+
+    pub fn clear_d2d_cache(&mut self) {
+        self.d2d_cache.clear();
     }
 
     pub fn target_size(&self) -> Option<(i32, i32)> {
@@ -435,15 +520,23 @@ impl AngleContext {
             MiscFlags: D3D11_RESOURCE_MISC_SHARED.0 as u32,
         };
         let mut texture: Option<ID3D11Texture2D> = None;
-        if unsafe { self.d3d11_device.CreateTexture2D(&desc, None, Some(&mut texture)) }.is_err() {
-            log::warn!("iptv mpv angle: CreateTexture2D({width}x{height}) failed");
+        // SAFETY: `d3d11_device` is live and `desc` has valid non-zero dimensions.
+        if let Err(err) = unsafe {
+            self.d3d11_device
+                .CreateTexture2D(&desc, None, Some(&mut texture))
+        } {
+            log::warn!("iptv mpv angle: CreateTexture2D({width}x{height}) failed: {err}");
             return None;
         }
         let texture = texture?;
         let resource: IDXGIResource = texture.cast().ok()?;
-        let Ok(share_handle) = (unsafe { resource.GetSharedHandle() }) else {
-            log::warn!("iptv mpv angle: GetSharedHandle failed");
-            return None;
+        // SAFETY: `resource` is a live `D3D11_RESOURCE_MISC_SHARED` texture.
+        let share_handle = match unsafe { resource.GetSharedHandle() } {
+            Ok(h) => h,
+            Err(err) => {
+                log::warn!("iptv mpv angle: GetSharedHandle failed: {err}");
+                return None;
+            }
         };
         let surface_attribs = [
             EGL_WIDTH,
@@ -456,6 +549,8 @@ impl AngleContext {
             EGL_TEXTURE_RGBA,
             EGL_NONE,
         ];
+        // SAFETY: `share_handle` belongs to `texture` created on ANGLE's D3D11 device;
+        // `texture` is kept alive inside `SharedTarget` for the lifetime of `surface`.
         let surface = unsafe {
             (self.lib.create_pbuffer_from_client_buffer)(
                 self.display,
@@ -466,10 +561,9 @@ impl AngleContext {
             )
         };
         if surface.is_null() {
-            log::warn!(
-                "iptv mpv angle: eglCreatePbufferFromClientBuffer failed (0x{:x})",
-                unsafe { (self.lib.get_error)() }
-            );
+            // SAFETY: `eglGetError` has no preconditions.
+            let err = unsafe { (self.lib.get_error)() };
+            log::warn!("iptv mpv angle: eglCreatePbufferFromClientBuffer failed (0x{err:x})");
             return None;
         }
         let generation = self.next_gen;
@@ -486,6 +580,7 @@ impl AngleContext {
         self.make_current();
         if let Some(old) = self.targets.take() {
             for slot in old.slots {
+                // SAFETY: `slot.surface` is no longer current and belongs to `self.display`.
                 unsafe { (self.lib.destroy_surface)(self.display, slot.surface) };
             }
         }
@@ -495,7 +590,10 @@ impl AngleContext {
     /// Ensures double-buffered shared `ID3D11Texture2D` targets exist at
     /// `width`×`height` and makes the **back** buffer current as FBO 0.
     pub fn begin_frame(&mut self, width: i32, height: i32) -> bool {
-        if width <= 0 || height <= 0 {
+        if width <= 0 || height <= 0 || self.is_device_lost() {
+            if self.is_device_lost() {
+                invalidate_shared_display();
+            }
             return false;
         }
         let matches = self
@@ -508,6 +606,7 @@ impl AngleContext {
                 return false;
             };
             let Some(s1) = self.create_slot(width, height) else {
+                // SAFETY: `s0.surface` belongs to `self.display` and is not current.
                 unsafe { (self.lib.destroy_surface)(self.display, s0.surface) };
                 return false;
             };
@@ -524,12 +623,24 @@ impl AngleContext {
         };
         let back = 1 - targets.front;
         let surf = targets.slots[back].surface;
-        unsafe { (self.lib.make_current)(self.display, surf, surf, self.context) != EGL_FALSE }
+        // SAFETY: `surf` and `self.context` are live on `self.display`.
+        let ok = unsafe { (self.lib.make_current)(self.display, surf, surf, self.context) };
+        if ok == EGL_FALSE {
+            // SAFETY: `eglGetError` has no preconditions.
+            let err = unsafe { (self.lib.get_error)() };
+            log::warn!("iptv mpv angle: make_current(back) failed (0x{err:x})");
+            if err == EGL_CONTEXT_LOST {
+                invalidate_shared_display();
+            }
+            return false;
+        }
+        true
     }
 
     /// Completes GPU rendering into the back buffer and flips it to front so
     /// Direct2D on NSH's D3D11 device always reads a fully rendered frame.
     pub fn finish_and_flip(&mut self) {
+        // SAFETY: ANGLE EGL context with the back pbuffer is current on this thread.
         unsafe { (self.lib.gl_finish)() };
         if let Some(targets) = self.targets.as_mut() {
             targets.front = 1 - targets.front;
@@ -539,27 +650,77 @@ impl AngleContext {
 
     /// Returns a Direct2D bitmap wrapping the current **front** shared
     /// `ID3D11Texture2D` on `dc`'s underlying D3D11 device.
-    pub fn d2d_bitmap(&mut self, dc: &ID2D1DeviceContext) -> Option<ID2D1Bitmap1> {
-        let targets = self.targets.as_ref()?;
+    ///
+    /// Returns `Ok(None)` when no frame has been rendered yet, `Ok(Some(bmp))`
+    /// on success, and `Err(())` when opening/wrapping the shared texture fails
+    /// (allowing the caller to fall back to software rendering).
+    pub fn d2d_bitmap(&mut self, dc: &ID2D1DeviceContext) -> Result<Option<ID2D1Bitmap1>, ()> {
+        let Some(targets) = self.targets.as_ref() else {
+            return Ok(None);
+        };
         if !targets.has_frame {
-            return None;
+            return Ok(None);
         }
         let front = &targets.slots[targets.front];
-        let cache_key = (dc.as_raw() as usize, front.generation);
-        if let Some(bmp) = self.d2d_cache.get(&cache_key) {
-            return Some(bmp.clone());
-        }
 
         // Obtain NSH's D3D11 device from the Direct2D context's current DXGI target.
-        let d2d_target = unsafe { dc.GetTarget() }.ok()?;
-        let target_bmp: ID2D1Bitmap1 = d2d_target.cast().ok()?;
-        let target_surf: IDXGISurface = unsafe { target_bmp.GetSurface() }.ok()?;
-        let host_d3d: ID3D11Device = unsafe { target_surf.GetDevice() }.ok()?;
+        // SAFETY: `dc` is a live Direct2D device context on the UI thread.
+        let d2d_target = match unsafe { dc.GetTarget() } {
+            Ok(t) => t,
+            Err(err) => {
+                self.log_d2d_err("GetTarget", err);
+                return Err(());
+            }
+        };
+        let target_bmp: ID2D1Bitmap1 = match d2d_target.cast() {
+            Ok(b) => b,
+            Err(err) => {
+                self.log_d2d_err("cast::<ID2D1Bitmap1>", err);
+                return Err(());
+            }
+        };
+        // SAFETY: `target_bmp` is a live Direct2D target bitmap.
+        let target_surf: IDXGISurface = match unsafe { target_bmp.GetSurface() } {
+            Ok(s) => s,
+            Err(err) => {
+                self.log_d2d_err("GetSurface", err);
+                return Err(());
+            }
+        };
+        // SAFETY: `target_surf` is a live DXGI surface backed by NSH's D3D11 device.
+        let host_d3d: ID3D11Device = match unsafe { target_surf.GetDevice() } {
+            Ok(d) => d,
+            Err(err) => {
+                self.log_d2d_err("GetDevice::<ID3D11Device>", err);
+                return Err(());
+            }
+        };
+
+        let cache_key = (
+            dc.as_raw() as usize,
+            host_d3d.as_raw() as usize,
+            front.generation,
+        );
+        if let Some(bmp) = self.d2d_cache.get(&cache_key) {
+            return Ok(Some(bmp.clone()));
+        }
 
         let mut opened: Option<ID3D11Texture2D> = None;
-        unsafe { host_d3d.OpenSharedResource(front.share_handle, &mut opened) }.ok()?;
-        let shared_tex = opened?;
-        let shared_surf: IDXGISurface = shared_tex.cast().ok()?;
+        // SAFETY: `front.share_handle` is a live KMT shared handle from `front._texture`.
+        if let Err(err) = unsafe { host_d3d.OpenSharedResource(front.share_handle, &mut opened) } {
+            self.log_d2d_err("OpenSharedResource", err);
+            return Err(());
+        }
+        let Some(shared_tex) = opened else {
+            return Err(());
+        };
+        let shared_surf: IDXGISurface = match shared_tex.cast() {
+            Ok(s) => s,
+            Err(err) => {
+                self.log_d2d_err("cast::<IDXGISurface>", err);
+                return Err(());
+            }
+        };
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -570,15 +731,31 @@ impl AngleContext {
             bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
             ..Default::default()
         };
-        let bmp = unsafe { dc.CreateBitmapFromDxgiSurface(&shared_surf, Some(&props)) }.ok()?;
+        // SAFETY: `shared_surf` belongs to `dc`'s D3D11 device and `props` is valid.
+        let bmp = match unsafe { dc.CreateBitmapFromDxgiSurface(&shared_surf, Some(&props)) } {
+            Ok(b) => b,
+            Err(err) => {
+                self.log_d2d_err("CreateBitmapFromDxgiSurface", err);
+                return Err(());
+            }
+        };
         self.d2d_cache.insert(cache_key, bmp.clone());
-        Some(bmp)
+        Ok(Some(bmp))
+    }
+
+    fn log_d2d_err(&mut self, step: &str, err: windows::core::Error) {
+        if !self.logged_d2d_error {
+            self.logged_d2d_error = true;
+            log::warn!("iptv mpv angle: D2D shared bitmap {step} failed: {err}");
+        }
     }
 }
 
 impl Drop for AngleContext {
     fn drop(&mut self) {
         self.destroy_targets();
+        // SAFETY: unbind current context, then destroy only this player's
+        // dummy surface and context (never terminating the shared `EGLDisplay`).
         unsafe {
             (self.lib.make_current)(
                 self.display,
@@ -611,6 +788,7 @@ fn choose_config(a: &AngleLib, display: EglDisplay) -> Option<(EglConfig, EglInt
         ];
         let mut config: EglConfig = std::ptr::null_mut();
         let mut count: EglInt = 0;
+        // SAFETY: `display` is initialized, `attribs` is `EGL_NONE`-terminated, outputs are valid.
         if unsafe { (a.choose_config)(display, attribs.as_ptr(), &mut config, 1, &mut count) }
             != EGL_FALSE
             && count > 0
@@ -624,13 +802,21 @@ fn choose_config(a: &AngleLib, display: EglDisplay) -> Option<(EglConfig, EglInt
 }
 
 #[cfg(test)]
+pub(super) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Direct3D11::{
         D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
     };
 
-    fn read_front_pixel_bgra(ctx: &AngleContext) -> [u8; 4] {
+    const GL_SCISSOR_TEST: u32 = 0x0C11;
+
+    fn read_front_pixel_bgra(ctx: &AngleContext, x: usize, y: usize) -> [u8; 4] {
         let targets = ctx.targets.as_ref().expect("targets present");
         let front = &targets.slots[targets.front];
         let desc = D3D11_TEXTURE2D_DESC {
@@ -649,6 +835,7 @@ mod tests {
             MiscFlags: 0,
         };
         let mut staging: Option<ID3D11Texture2D> = None;
+        // SAFETY: serialized by `test_lock()`; staging texture matches `front._texture` dims.
         unsafe {
             ctx.d3d11_device
                 .CreateTexture2D(&desc, None, Some(&mut staging))
@@ -659,7 +846,9 @@ mod tests {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             imm.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .expect("map staging");
-            let px = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), 4);
+            let row = mapped.RowPitch as usize;
+            let base = mapped.pData.cast::<u8>().add(y * row + x * 4);
+            let px = std::slice::from_raw_parts(base, 4);
             let out = [px[0], px[1], px[2], px[3]];
             imm.Unmap(&staging, 0);
             out
@@ -667,6 +856,7 @@ mod tests {
     }
 
     fn clear_current(ctx: &AngleContext, r: f32, g: f32, b: f32, a: f32) {
+        // SAFETY: GLES entry points called with `ctx` current on this thread.
         unsafe {
             let clear_color: unsafe extern "system" fn(f32, f32, f32, f32) =
                 dll_sym(ctx.lib.gles_mod, c"glClearColor").expect("glClearColor");
@@ -677,10 +867,30 @@ mod tests {
         }
     }
 
+    fn clear_split_vertical(ctx: &AngleContext, w: i32, h: i32) {
+        // SAFETY: GLES entry points called with `ctx` current on this thread.
+        unsafe {
+            let enable: unsafe extern "system" fn(u32) =
+                dll_sym(ctx.lib.gles_mod, c"glEnable").expect("glEnable");
+            let disable: unsafe extern "system" fn(u32) =
+                dll_sym(ctx.lib.gles_mod, c"glDisable").expect("glDisable");
+            let scissor: unsafe extern "system" fn(i32, i32, i32, i32) =
+                dll_sym(ctx.lib.gles_mod, c"glScissor").expect("glScissor");
+            enable(GL_SCISSOR_TEST);
+            // GL origin is bottom-left: y=0..h/2 is GL bottom (red), y=h/2..h is GL top (blue).
+            scissor(0, 0, w, h / 2);
+            clear_current(ctx, 1.0, 0.0, 0.0, 1.0);
+            scissor(0, h / 2, w, h - h / 2);
+            clear_current(ctx, 0.0, 0.0, 1.0, 1.0);
+            disable(GL_SCISSOR_TEST);
+        }
+    }
+
     #[test]
     fn multiview_drop_preserves_first_player_and_color_order() {
+        let _guard = test_lock();
         let Some(mut p1) = AngleContext::new() else {
-            // Headless / no libEGL.dll on PATH: skip GPU test cleanly.
+            // Headless / no libEGL.dll staged: skip GPU test cleanly.
             return;
         };
         let mut p2 = AngleContext::new().expect("second multiview ANGLE context");
@@ -696,14 +906,22 @@ mod tests {
         // Exit multiview: drop second player; shared EGLDisplay must remain live.
         drop(p2);
 
-        // Player 1 resizes (e.g. PiP -> fullscreen) and renders a fresh frame.
+        // Player 1 resizes (e.g. PiP -> fullscreen) and renders a split pattern.
         assert!(p1.begin_frame(640, 360));
-        clear_current(&p1, 1.0, 0.0, 0.0, 1.0);
+        clear_split_vertical(&p1, 640, 360);
         p1.finish_and_flip();
         assert_eq!(p1.target_size(), Some((640, 360)));
 
-        // Verify exact BGRA byte order on DXGI_FORMAT_B8G8R8A8_UNORM for pure red (1,0,0,1).
-        let bgra = read_front_pixel_bgra(&p1);
-        assert_eq!(bgra, [0, 0, 255, 255], "expected pure red as BGRA [0,0,255,255], got {bgra:?}");
+        // Verify exact BGRA byte order and vertical orientation on DXGI_FORMAT_B8G8R8A8_UNORM:
+        // D3D11 row 0 is top of image (ANGLE maps GL y=0 -> D3D11 row 0 when pbuffer is
+        // client-buffer backed, matching `FLIP_Y = 0` in win.rs).
+        let top = read_front_pixel_bgra(&p1, 10, 10);
+        let bottom = read_front_pixel_bgra(&p1, 10, 350);
+        assert_ne!(top, bottom, "expected asymmetric vertical split");
+        assert!(
+            (top == [0, 0, 255, 255] && bottom == [255, 0, 0, 255])
+                || (top == [255, 0, 0, 255] && bottom == [0, 0, 255, 255]),
+            "unexpected BGRA colors: top={top:?} bottom={bottom:?}"
+        );
     }
 }

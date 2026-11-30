@@ -130,6 +130,8 @@ def package(lock, work, build, output, repository):
     files["NOTICE.txt"] = ("\n".join(notices) + "\n").encode()
     logs = build / "logs"
     required = ["cross.ini", "ffmpeg-config.h", "ffmpeg-config.mak", "mpv-options.json", "libmpv-imports.txt", "ffmpeg-imports.txt"]
+    if angle_dlls:
+        required.extend(["libEGL-imports.txt", "libGLESv2-imports.txt"])
     for name in required:
         if not (logs / name).is_file():
             raise ValueError(f"Missing build configuration evidence: {name}")

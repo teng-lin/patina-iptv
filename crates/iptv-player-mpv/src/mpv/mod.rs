@@ -3,8 +3,9 @@
 //! in the video layer's view (`video.rs`): a `GtkGLArea` on Linux
 //! ([`gtk`]), an `NSView` backed by a `CAOpenGLLayer` on macOS ([`mac`]),
 //! a `UIView` whose layer is a `CAEAGLLayer` on iOS and iPadOS ([`ios`],
-//! OpenGL ES 3, MPVKit's libmpv). Windows uses the software render API
-//! and composes its frames with Direct2D ([`win`]).
+//! OpenGL ES 3, MPVKit's libmpv). Windows uses ANGLE (OpenGL ES on D3D11)
+//! with shared `ID3D11Texture2D` surfaces composed via Direct2D ([`win`],
+//! [`win_angle`]), falling back to the software render API if unavailable.
 //! In-process; the app's UI draws above it as above any view. Layout
 //! changes resize the view; the mpv instance lives as long as the
 //! component. Nothing is process-wide but the registry mpv's threads find

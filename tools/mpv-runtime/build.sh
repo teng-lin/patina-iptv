@@ -102,6 +102,7 @@ else:
     enabled = [
         'WASAPI', 'WIN32_THREADS', 'LIBASS', 'LIBPLACEBO', 'FFMPEG',
         'LIBAVDEVICE', 'ZLIB', 'GL', 'GL_WIN32', 'D3D_HWACCEL', 'EGL_ANGLE',
+        'EGL_ANGLE_WIN32',
     ]
     disabled = ['GPL', 'LIBCURL']
     prefix = 'HAVE_'
@@ -205,6 +206,12 @@ meson_build mpv -Ddefault_library=shared -Dauto_features=disabled \
 
 install -m 644 "$prefix/bin/libmpv-2.dll" "$output/libmpv-2.dll"
 install -m 755 "$prefix/bin/ffmpeg.exe" "$output/ffmpeg.exe"
+# Verify the pinned ANGLE binary release matches the pinned ANGLE source commit.
+angle_commit=$(tr -d '[:space:]' < "$sources/angle-bin/commit.txt")
+if [[ "$angle_commit" != "b81797b082d5a001f84654a5294aeaa396773b02" ]]; then
+    echo "ANGLE binary commit mismatch: got $angle_commit" >&2
+    exit 1
+fi
 install -m 644 "$sources/angle-bin/bin/libEGL.dll" "$output/libEGL.dll"
 install -m 644 "$sources/angle-bin/bin/libGLESv2.dll" "$output/libGLESv2.dll"
 # Keep import dependencies visible for the Windows smoke/package checks.
