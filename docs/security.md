@@ -93,7 +93,9 @@ player relay, denying Java players direct cleartext loads to other hosts.
 User-supplied `http://` sources go through the Rust transport, which enforces
 the per-request downgrade policy on every platform. Its TLS verifier uses public
 Mozilla roots (`webpki-roots`); Android's declarative trust configuration is not
-a replacement for that native verifier.
+a replacement for that native verifier. TLS is rustls with `ring`'s
+cryptography on every platform; neither OpenSSL nor AWS-LC is linked for TLS
+(OpenSSL is SQLCipher's backend on Windows, Linux and Android).
 
 Both Media3 and mpv use one bounded loopback transport per player. Only the
 transport sends upstream headers. A request to another scheme, host or effective

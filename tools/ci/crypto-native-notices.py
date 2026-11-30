@@ -18,22 +18,32 @@ def sqlcipher_notices(source):
     return "\n\n".join(notices) + "\n"
 
 
-def main():
-    output = Path(sys.argv[1])
-    metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--locked", "--format-version", "1"
-    ]))
+# Rust crates that vendor a native library whose own license must ship. A
+# required one must resolve exactly once. An optional one is written when it
+# resolves (once) and skipped when nothing links it: AWS-LC left the graph with
+# the TUF client (#511), and TLS uses ring, whose crate license covers it in
+# THIRD-PARTY.html. Should a dependency bring AWS-LC back, its notice follows.
+NATIVE_SOURCES = [
+    ("sqlcipher-src", "sqlcipher/sqlcipher.c", "SQLCipher-SQLite-NOTICES.txt", True),
+    ("openssl-src", "openssl/LICENSE.txt", "OpenSSL-LICENSE.txt", True),
+    ("aws-lc-sys", "aws-lc/LICENSE", "AWS-LC-LICENSE.txt", False),
+]
+
+
+def resolved(metadata, name, required):
+    packages = [package for package in metadata["packages"] if package["name"] == name]
+    if len(packages) > 1 or (required and not packages):
+        raise ValueError(f"expected exactly one resolved native source package: {name}")
+    return packages[0] if packages else None
+
+
+def write_notices(metadata, output):
     output.mkdir(parents=True, exist_ok=True)
     records = []
-    for name, relative, destination in [
-        ("sqlcipher-src", "sqlcipher/sqlcipher.c", "SQLCipher-SQLite-NOTICES.txt"),
-        ("aws-lc-sys", "aws-lc/LICENSE", "AWS-LC-LICENSE.txt"),
-        ("openssl-src", "openssl/LICENSE.txt", "OpenSSL-LICENSE.txt"),
-    ]:
-        packages = [package for package in metadata["packages"] if package["name"] == name]
-        if len(packages) != 1:
-            raise ValueError(f"expected exactly one resolved native source package: {name}")
-        package = packages[0]
+    for name, relative, destination, required in NATIVE_SOURCES:
+        package = resolved(metadata, name, required)
+        if package is None:
+            continue
         source = Path(package["manifest_path"]).parent / relative
         content = source.read_bytes()
         text = sqlcipher_notices(content.decode()) if name == "sqlcipher-src" else content.decode()
@@ -47,6 +57,14 @@ def main():
             "notice_sha256": hashlib.sha256(text.encode()).hexdigest(),
         })
     (output / "components.json").write_text(json.dumps(records, indent=2) + "\n")
+    return records
+
+
+def main():
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--format-version", "1"
+    ]))
+    write_notices(metadata, Path(sys.argv[1]))
 
 
 if __name__ == "__main__":
