@@ -9,6 +9,12 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- The play bar keeps its **Subtitles and tracks** (CC) button while a
+  stream plays, even when the stream has no subtitles or other tracks to
+  choose. It opens Subtitles, which then says "No subtitles available", and
+  lists the stream's audio and video choices beneath, so the bar no longer
+  shifts from channel to channel.
+
 - **Record** pressed in the last seconds of a program, or at the end of an
   hour on a channel without guide data, now records instead of ending at
   once as a missed recording with nothing captured. When the program has

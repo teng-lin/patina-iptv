@@ -752,6 +752,10 @@ needs at the current text size, not from the device type.
   ways to watch, and gives up Display and Record first. The channel buttons,
   and Rewind with Fast-forward, stay together. A phone uses 44-point buttons
   and 12-point side margins.
+  Tracks (CC) shows whenever the device plays a stream, choice or not
+  (#486), so the bar keeps its layout: it opens Subtitles, which says "No
+  subtitles available" when the stream has none, then lists Audio and Video
+  when the stream offers a choice of them, each opening its own chooser.
   Choosers over the video keep clear of the bar's laid-out height, never exceed
   their room, and their lists scroll. The guide's corner ‹ keeps clear of the
   leading safe area (an iPad window's controls).

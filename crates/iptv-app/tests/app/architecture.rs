@@ -731,7 +731,7 @@ fn host_cannot_reach_views_through_root_imports() {
 /// Shrink-only count of shipped functions in `crates/iptv-app/src/**` taking
 /// the whole `Ui` (`: Ui` or `: &Ui`). Lower this as more functions move to
 /// narrower `Ui` sub-handles.
-const UI_PARAMETER_LIMIT: usize = 865;
+const UI_PARAMETER_LIMIT: usize = 864;
 
 fn ui_parameter_functions(source: &str) -> usize {
     let tokens: Vec<_> = tokens(source).collect();

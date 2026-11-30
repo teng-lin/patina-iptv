@@ -167,13 +167,14 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
     };
     let selected = move || entry().is_some_and(|(_, checked, _)| checked);
     let mark = move || Mark::of(ui.keys_shown() && entry().is_some_and(|(_, _, f)| f), false);
+    // A track chooser's link to another chooser is an action too.
     let action = move || {
         ui.screens.chooser.with(|c| {
             c.as_ref().is_some_and(|c| {
                 matches!(
                     c.kind,
                     Kind::Cast | Kind::AirPlay | Kind::CastEnded | Kind::More | Kind::Leave
-                )
+                ) || c.track_link(at.index()).is_some()
             })
         })
     };

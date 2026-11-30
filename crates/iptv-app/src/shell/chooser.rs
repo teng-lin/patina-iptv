@@ -372,6 +372,9 @@ pub fn pick(ui: Ui, index: usize) {
             None => ui.playback.sleep.update(|t| t.cancel()),
             Some(minutes) => start_sleep(ui, *minutes),
         },
+        Kind::Track(_) if let Some(other) = open.track_link(index) => {
+            self::open(ui, Kind::Track(other))
+        }
         Kind::Track(k) if !value.is_empty() => {
             crate::playback::media::choose(ui.playback, k, value)
         }

@@ -100,7 +100,7 @@ the middle, and the program and the ways to watch it at the right edge.
 | --- | --- | --- |
 | 1 | **Mute** and volume | Click the speaker to mute; drag the slider to set the volume (computers only). |
 | 2 | **Display** | The picture size: Normal, Zoom, Zoom wide films, Stretch to fill, Smaller, 4:3, 16:9 or 2.35:1, for this channel or every channel. |
-| 3 | **Subtitles and tracks** | Choose the audio language and the subtitles. |
+| 3 | **Subtitles and tracks** | Choose the subtitles, then the audio language or video quality when the stream offers a choice. Always shown while a stream plays; it says when there are no subtitles. |
 | 4 | **Channel list** | The channels of the playing group over the video. Pick one without leaving full screen. |
 | 5 | **TV guide** | Back to the guide. The channel keeps playing in the preview. |
 | 6, 8 | **Previous** and **Next channel** | Ch− and Ch+ through the list on screen. |

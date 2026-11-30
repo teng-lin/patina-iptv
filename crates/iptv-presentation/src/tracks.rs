@@ -49,6 +49,10 @@ pub fn entries_in(tracks: &Tracks, kind: Kind, language: &Language) -> Vec<Strin
             .enumerate()
             .map(|(i, t)| audio_label(t, i, language))
             .collect(),
+        // Without subtitles the chooser still opens, and says so (#486).
+        Kind::Text if tracks.text.is_empty() => {
+            vec![translate(language, "No subtitles available").to_owned()]
+        }
         Kind::Text => std::iter::once(translate(language, "Off").to_owned())
             .chain(
                 tracks
@@ -58,6 +62,37 @@ pub fn entries_in(tracks: &Tracks, kind: Kind, language: &Language) -> Vec<Strin
                     .map(|(i, t)| text_label(t, i, language)),
             )
             .collect(),
+    }
+}
+
+/// The other kinds a chooser for `kind` lists after its own entries, each
+/// opening its own chooser: those the stream offers a choice of. Only the
+/// Subtitles chooser, which the play bar's one tracks button opens, has
+/// them (#486).
+pub fn links(tracks: &Tracks, kind: Kind) -> Vec<Kind> {
+    match kind {
+        Kind::Text => [Kind::Audio, Kind::Video]
+            .into_iter()
+            .filter(|k| tracks.has_choice(*k))
+            .collect(),
+        Kind::Audio | Kind::Video => Vec::new(),
+    }
+}
+
+/// A link's row: the kind's name, then what plays now when known
+/// ("Audio · French 5.1").
+pub fn link_label_in(tracks: &Tracks, kind: Kind, language: &Language) -> String {
+    let name = translate(
+        language,
+        match kind {
+            Kind::Video => "Video",
+            Kind::Audio => "Audio",
+            Kind::Text => "Subtitles",
+        },
+    );
+    match summary_in(tracks, kind, language) {
+        Some(now) => format!("{name} · {now}"),
+        None => name.to_owned(),
     }
 }
 
@@ -351,6 +386,41 @@ mod tests {
         assert_eq!(t.selected_entry(Kind::Video), 0, "automatic");
         assert_eq!(t.selected_entry(Kind::Audio), 1);
         assert_eq!(t.selected_entry(Kind::Text), 0, "off");
+    }
+
+    #[test]
+    fn subtitles_without_tracks_say_so_and_link_to_the_other_choices() {
+        let none = Tracks {
+            text: Vec::new(),
+            ..sample()
+        };
+        assert_eq!(entries(&none, Kind::Text), ["No subtitles available"]);
+        assert_eq!(none.selected_entry(Kind::Text), 0);
+        assert_eq!(links(&none, Kind::Text), [Kind::Audio, Kind::Video]);
+        let english = &i18n::LANGUAGES[0];
+        assert_eq!(
+            link_label_in(&none, Kind::Audio, english),
+            "Audio · French 5.1"
+        );
+        assert_eq!(link_label_in(&none, Kind::Video, english), "Video");
+        // One audio track and one rendition are no choice: nothing to link.
+        let single = Tracks {
+            video: none.video[..1].to_vec(),
+            audio: none.audio[..1].to_vec(),
+            ..none.clone()
+        };
+        assert!(links(&single, Kind::Text).is_empty());
+        assert_eq!(links(&sample(), Kind::Text), [Kind::Audio, Kind::Video]);
+        assert!(links(&sample(), Kind::Audio).is_empty());
+        assert!(links(&sample(), Kind::Video).is_empty());
+        for language in i18n::LANGUAGES {
+            assert_ne!(
+                entries_in(&none, Kind::Text, language)[0],
+                translate(language, "Off"),
+                "{}",
+                language.tag
+            );
+        }
     }
 
     #[test]

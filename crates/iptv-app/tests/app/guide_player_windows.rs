@@ -352,6 +352,11 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
         chooser.is_some(),
         "the auxiliary chooser keeps a non-zero viewport"
     );
+    // Subtitles first, saying there are none (#486); its Audio row opens
+    // the audio tracks.
+    let audio_link = "id:auxiliary-player-1 >> id:chooser-items >> text:/Audio$/";
+    step(app.wait_for("id:auxiliary-player-1 >> text:/No subtitles available$/"));
+    step(app.press(audio_link));
     step(app.wait_for("text:/Second synthetic audio/"));
     step(app.press_key("escape"));
     assert!(app.window_state("player-window-1").unwrap().is_some());
@@ -361,6 +366,7 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
             .unwrap()
     );
     step(app.press("id:auxiliary-player-1 >> id:play-bar-tracks"));
+    step(app.press(audio_link));
     step(app.wait_for("text:/Second synthetic audio/"));
     step(app.press("text:/Second synthetic audio/"));
     app.settle();

@@ -33,8 +33,10 @@ use serde_json::{Value as Json, json};
 
 const WAIT: Duration = Duration::from_secs(5);
 /// The play bar's buttons (`play_bar::control_id`): its panel's rows.
-pub(crate) const BAR_CONTROLS: [&str; 12] = [
+pub(crate) const BAR_CONTROLS: [&str; 13] = [
     "play-bar-mute",
+    // Kept with no track to choose (#486).
+    "play-bar-tracks",
     "play-bar-channels",
     "play-bar-guide",
     "play-bar-previous-channel",
