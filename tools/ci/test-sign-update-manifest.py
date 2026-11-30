@@ -93,6 +93,9 @@ def fixtures():
     current, successor, unknown = synthetic_key("current"), synthetic_key("successor"), synthetic_key("unknown")
     older, newer = manifest.encode(release("9.8.7")), manifest.encode(release("9.8.8", ("android",)))
     files = {
+        # Signed bytes: a checkout that converts line endings (Windows) would
+        # break every signature, so git keeps these files byte for byte.
+        ".gitattributes": "# Signed bytes: a line-ending conversion on checkout would break every signature.\n* -text\n",
         "keys.txt": "# Synthetic test keys: the current key, then its successor.\n"
                     + "".join(manifest.public_key_line(key_id, manifest.ed25519_public(seed)) + "\n"
                               for key_id, seed in (current, successor)),
