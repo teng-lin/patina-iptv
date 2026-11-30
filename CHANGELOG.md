@@ -16,6 +16,9 @@ is below 1.0, a minor release may change behavior.
 - Moving up and down the groups in the player's channel list keeps up with
   the keys, as moving through the channels does: the channels of the group
   you stop on appear just after.
+- Restoring a backup no longer deletes this device's diagnostic log files
+  and last crash report, so a diagnostic log exported after restoring over
+  a damaged library still reports the crash that came before.
 
 ## [0.1.14] - 2026-11-29
 

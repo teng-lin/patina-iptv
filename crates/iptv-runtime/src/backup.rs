@@ -1411,6 +1411,9 @@ fn preserve_non_backup_entries(previous: &Path, root: &Path) -> Result<()> {
         "recovered",
         "iptv.sqlite.encrypted",
         crate::cast::FIREWALL_NOTICE_FILE,
+        // The log and crash report of the runs before the restore, wanted
+        // most after a restore over a damaged library (#455).
+        crate::storage::DIAGNOSTICS_DIR,
     ] {
         let from = previous.join(name);
         let to = root.join(name);

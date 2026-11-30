@@ -141,6 +141,8 @@ impl NetClient {
             .no_proxy();
         if public_only {
             builder = builder.dns_resolver(Arc::new(crate::PublicResolver));
+        } else if config.proxy.is_none() {
+            builder = crate::system_dns(builder);
         }
         if !public_only && let Some(proxy) = &config.proxy {
             let proxy = reqwest::Proxy::all(proxy).map_err(|_| {

@@ -538,6 +538,12 @@ fn restore_backup_into_empty_library_validates_before_modifying_anything() {
         assert!(!backup::sibling(&target_root, "restore-pending").exists());
     }
 
+    // This computer's diagnostics describe the damage; they outlive the restore (#455).
+    let diagnostics = target_root.join("diagnostics");
+    fs::create_dir_all(&diagnostics).unwrap();
+    fs::write(diagnostics.join("patina.log"), "generated log line\n").unwrap();
+    fs::write(diagnostics.join("last-panic.txt"), "thread=generated\n").unwrap();
+
     // Valid backup sets corrupt DB aside into `recovered/` (preserved across activation)
     // and activates the restored library re-encrypted under KEY_A.
     let recovered_slot = backup::restore_backup_into_empty_library(
@@ -554,6 +560,14 @@ fn restore_backup_into_empty_library_validates_before_modifying_anything() {
         wal_bytes
     );
     assert!(recovered_slot.join("README.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(diagnostics.join("patina.log")).unwrap(),
+        "generated log line\n"
+    );
+    assert_eq!(
+        fs::read_to_string(diagnostics.join("last-panic.txt")).unwrap(),
+        "thread=generated\n"
+    );
     assert_ne!(
         fs::read(target_root.join("iptv.sqlite-wal")).unwrap_or_default(),
         wal_bytes

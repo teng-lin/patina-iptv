@@ -709,7 +709,9 @@ impl PlaybackRelay {
                 .connect_timeout(Duration::from_secs(8))
                 .read_timeout(Duration::from_secs(15)))
         };
-        let client = builder()?.build().map_err(crate::error::from_reqwest)?;
+        let client = crate::system_dns(builder()?)
+            .build()
+            .map_err(crate::error::from_reqwest)?;
         let public_client = builder()?
             .dns_resolver(Arc::new(crate::PublicResolver))
             .build()
