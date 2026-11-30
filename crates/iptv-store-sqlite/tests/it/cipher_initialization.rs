@@ -32,9 +32,10 @@ fn native_initialization_finishes_before_concurrent_key_attachment() {
     const THREADS: usize = 32;
     let begin = std::sync::Barrier::new(THREADS);
     std::thread::scope(|threads| {
+        let mut workers = Vec::new();
         for index in 0..THREADS {
             let begin = &begin;
-            threads.spawn(move || {
+            workers.push(threads.spawn(move || {
                 begin.wait();
                 if index % 3 == 0 {
                     // SAFETY: a foreign caller may initialize SQLite concurrently;
@@ -106,7 +107,8 @@ fn native_initialization_finishes_before_concurrent_key_attachment() {
                     "SQLCipher export was not registered"
                 );
                 assert_eq!(closed, ffi::SQLITE_OK);
-            });
+            }));
         }
+        initialization_support::join_terminated(workers);
     });
 }
