@@ -56,8 +56,18 @@
 }
 
 -keepclassmembers,allowoptimization class com.hantekllc.iptvrs.host.UpdateHost {
-    static java.lang.String cacheDirectory();
-    static boolean open(java.lang.String, long);
+    static int prepare(long, long);
+    static int begin(long);
+    static boolean write(int, byte[]);
+    static boolean finish(int);
+    static boolean commit(int);
+    static void abandon(int);
+    static boolean openSettings();
+    static int installState();
+}
+# UpdateHost loads the direct APK's installer by name.
+-keep,allowoptimization class com.hantekllc.iptvrs.host.SessionInstaller {
+    <init>();
 }
 
 -keepclassmembers,allowoptimization class com.hantekllc.iptvrs.host.CastHost {

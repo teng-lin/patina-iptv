@@ -97,6 +97,79 @@ async fn download_rejects_truncated_oversized_or_changed_bytes_and_cleans_up() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+/// Stands in for an Android `PackageInstaller` session: records what it was
+/// given, and whether it was finished or abandoned (dropped unfinished).
+struct Session {
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    received: Vec<u8>,
+    finished: bool,
+    fail_after: Option<usize>,
+}
+
+impl super::UpdateSink for Session {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self
+            .fail_after
+            .is_some_and(|limit| self.received.len() >= limit)
+        {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        self.received.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn finish(&mut self) -> std::io::Result<()> {
+        self.finished = true;
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let outcome = if self.finished { "kept" } else { "abandoned" };
+        self.log.lock().unwrap().push(outcome.into());
+    }
+}
+
+#[tokio::test]
+async fn a_session_is_returned_only_for_the_exact_bytes_and_abandoned_otherwise() {
+    use iptv_import::MemoryBody;
+    let payload = b"synthetic";
+    let digest = format!("{:x}", Sha256::digest(payload));
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let session = |fail_after| Session {
+        log: log.clone(),
+        received: Vec::new(),
+        finished: false,
+        fail_after,
+    };
+    for (bytes, fail_after) in [
+        (b"change-me".as_slice(), None),
+        (b"short", None),
+        (b"extra bytes", None),
+        // The session's storage runs out part way.
+        (payload.as_slice(), Some(4)),
+    ] {
+        let result = download::receive_into(
+            MemoryBody::new(bytes, 2),
+            session(fail_after),
+            9,
+            &digest,
+            None,
+        )
+        .await;
+        assert!(result.is_none());
+        assert_eq!(log.lock().unwrap().pop().as_deref(), Some("abandoned"));
+    }
+    let kept = download::receive_into(MemoryBody::new(payload, 3), session(None), 9, &digest, None)
+        .await
+        .unwrap();
+    assert!(kept.finished);
+    assert_eq!(kept.received, payload);
+    drop(kept);
+    assert_eq!(log.lock().unwrap().as_slice(), ["kept"]);
+}
+
 #[test]
 fn desktop_packages_require_the_matching_artifact_and_report_publisher_status() {
     let cases = [

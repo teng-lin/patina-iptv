@@ -33,6 +33,14 @@ is below 1.0, a minor release may change behavior.
   an update whose signature does not verify is reported as "The update
   could not be verified" rather than offered. Versions 0.1.14 and older keep
   checking GitHub as before.
+- The Android APK from GitHub installs its own updates, so a TV box without a
+  browser can update from **Settings → About → Check for updates**. Patina
+  downloads the signed release straight into Android's installer and Android
+  asks you to confirm. The first time, Patina walks you through allowing it to
+  install apps, with steps for Android TV and Fire TV when the settings screen
+  is missing. Problems (no space, no installer, Android refusing the package)
+  appear as dialogs you answer with the remote, not as passing messages. The
+  Google Play version still updates through Play.
 
 ### Added
 

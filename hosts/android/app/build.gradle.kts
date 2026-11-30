@@ -12,6 +12,30 @@ val nshJava: File = rootProject.file(providers.gradleProperty("nsh.java").get())
 val nshOut = layout.buildDirectory.dir("nsh").get().asFile
 val nshConfig = rootProject.file("../../crates/iptv-app/nsh.json")
 
+val appVersion: String = System.getenv("VERSION")
+    ?: (JsonSlurper().parse(nshConfig) as Map<*, *>)["version"] as String
+
+// tools/ci/version.py's android_version_code: one code per version, so a
+// rerun or a manual build never produces a lower one (which would stall every
+// later in-app update). CI passes it as IPTV_ANDROID_VERSION_CODE; a build
+// given a different one fails. A development version that is not x.y.z gets 1.
+fun androidVersionCode(version: String): Int {
+    val parts = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""")
+        .matchEntire(version)?.groupValues?.drop(1)?.map { it.toLong() } ?: return 1
+    val (major, minor, patch) = parts
+    val code = 1_000_000 + major * 1_000_000 + minor * 1_000 + patch
+    require(minor <= 999 && patch <= 999 && code <= 2_100_000_000) {
+        "version $version exceeds the Android version-code allocation"
+    }
+    return code.toInt()
+}
+val appVersionCode: Int = androidVersionCode(appVersion).also { code ->
+    val given = System.getenv("IPTV_ANDROID_VERSION_CODE")?.toInt()
+    require(given == null || given == code) {
+        "IPTV_ANDROID_VERSION_CODE $given is not $code, the code of version $appVersion"
+    }
+}
+
 // How `release` is signed: "distribution", "unsigned", "debug" or null (none
 // chosen: its tasks fail rather than fall back to the debug key unasked).
 val releaseSigning: String? = when {
@@ -40,10 +64,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "com.hantekllc.iptvrs.host.CastPlatformInstrumentation"
-        versionCode = System.getenv("IPTV_ANDROID_VERSION_CODE")?.toInt()
-            ?: System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = System.getenv("VERSION")
-            ?: (JsonSlurper().parse(nshConfig) as Map<*, *>)["version"] as String
+        versionCode = appVersionCode
+        versionName = appVersion
         ndk { abiFilters += listOf("x86_64", "arm64-v8a", "armeabi-v7a") }
     }
 

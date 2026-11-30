@@ -174,6 +174,8 @@ const CARRIED_MESSAGES: &[(&str, &str)] = &[
     ("iptv-runtime/src/favorites.rs", "MISSING_NOT_REMOVED"),
     // Update prompts accept catalog keys marked where the host requests them.
     ("iptv-app/src/screens/settings_view/updates/view.rs", "key"),
+    // The Android install dialogs' bodies: `key(…)` literals of the same file.
+    ("iptv-app/src/host/updates/android_install.rs", "body"),
     // App-owned schema summaries are key-marked at their declaration. The
     // footer translates only those fields, never a persisted/user value.
     ("iptv-app/src/screens/settings_view/view.rs", "st"),

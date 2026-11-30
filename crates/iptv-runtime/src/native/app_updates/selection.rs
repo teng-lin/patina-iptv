@@ -68,6 +68,10 @@ impl ReleaseAsset {
     pub fn android_code(&self) -> Option<u64> {
         self.android_code
     }
+    /// The exact byte count the signed manifest names.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

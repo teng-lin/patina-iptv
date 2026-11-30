@@ -13,6 +13,8 @@ pub(crate) use service::Service;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", test))]
+mod android_install;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

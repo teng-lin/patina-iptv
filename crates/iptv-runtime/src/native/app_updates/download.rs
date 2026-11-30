@@ -1,13 +1,43 @@
 //! Fetch the exact release asset selected from authenticated metadata.
+//!
+//! The bytes go to an [`UpdateSink`]: a private temporary file, or on Android
+//! a `PackageInstaller` session. A sink is handed back only when the length and
+//! SHA-256 match the manifest; dropping it abandons what it received.
 use super::selection::ReleaseAsset;
 use iptv_import::BodyStream;
 use iptv_net::{NetClient, NetConfig};
 use iptv_providers::HttpRequest;
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::Ordering};
 use tempfile::TempPath;
-use tokio::io::AsyncWriteExt;
+
+/// Receives a download's bytes in order, off the async workers.
+pub trait UpdateSink: Send + 'static {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    /// Called once every byte arrived and matched, before the sink is returned.
+    fn finish(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A private temporary file; dropping it deletes the file.
+struct FileSink {
+    file: std::fs::File,
+    path: TempPath,
+}
+
+impl UpdateSink for FileSink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.file.write_all(bytes)
+    }
+
+    fn finish(&mut self) -> std::io::Result<()> {
+        self.file.flush()?;
+        self.file.sync_all()
+    }
+}
 
 impl crate::Runtime {
     /// The caller owns the temporary file. Dropping it cancels the handoff.
@@ -16,8 +46,18 @@ impl crate::Runtime {
         asset: ReleaseAsset,
         directory: PathBuf,
     ) -> Option<TempPath> {
+        let sink = tokio::task::spawn_blocking(move || file_sink(directory))
+            .await
+            .ok()??;
+        self.stream_update(asset, sink).await.map(|sink| sink.path)
+    }
+
+    /// Streams the selected asset into `sink`. It comes back only when every
+    /// byte arrived and the length and SHA-256 match; the caller then commits
+    /// it. Cancellation, a network error or a mismatch drops (abandons) it.
+    pub async fn stream_update<S: UpdateSink>(&self, asset: ReleaseAsset, sink: S) -> Option<S> {
         // Dropping the caller while its dialog closes must stop the background
-        // request and let the private partial file's guard clean up.
+        // request and let the sink's guard clean up.
         let (_cancel_on_drop, cancel) = tokio::sync::oneshot::channel::<()>();
         let (owned_download, progress, owner_cancel) = self.begin_update_download(asset.length);
         let result = self
@@ -27,14 +67,14 @@ impl crate::Runtime {
                     biased;
                     _ = cancel => None,
                     _ = owner_cancel => None,
-                    path = fetch(asset, directory, progress) => path,
+                    sink = fetch(asset, sink, progress) => sink,
                 }
             })
             .await
             .ok()
             .flatten();
         // Cancellation or replacement can win after the worker sent its
-        // result but before this caller resumed. Never publish that stale file.
+        // result but before this caller resumed. Never publish that stale sink.
         if owned_download.is_current() {
             result
         } else {
@@ -43,11 +83,27 @@ impl crate::Runtime {
     }
 }
 
-async fn fetch(
+fn file_sink(directory: PathBuf) -> Option<FileSink> {
+    let (file, path) = tempfile::Builder::new()
+        .prefix("patina-update-")
+        .suffix(if cfg!(target_os = "android") {
+            ".apk"
+        } else if cfg!(windows) {
+            ".exe"
+        } else {
+            ".part"
+        })
+        .tempfile_in(directory)
+        .ok()?
+        .into_parts();
+    Some(FileSink { file, path })
+}
+
+async fn fetch<S: UpdateSink>(
     asset: ReleaseAsset,
-    directory: PathBuf,
+    sink: S,
     progress: Arc<super::pending::Progress>,
-) -> Option<TempPath> {
+) -> Option<S> {
     let client = NetClient::new(NetConfig {
         user_agent: super::USER_AGENT.into(),
         allow_files: false,
@@ -66,9 +122,9 @@ async fn fetch(
     {
         return None;
     }
-    receive_tracked(
+    receive_into(
         response.body,
-        directory,
+        sink,
         asset.length,
         &asset.sha256,
         Some(progress),
@@ -94,33 +150,19 @@ pub(super) async fn receive(
     expected_length: u64,
     expected_digest: &str,
 ) -> Option<TempPath> {
-    receive_tracked(body, directory, expected_length, expected_digest, None).await
+    let sink = file_sink(directory)?;
+    receive_into(body, sink, expected_length, expected_digest, None)
+        .await
+        .map(|sink| sink.path)
 }
 
-async fn receive_tracked(
+pub(super) async fn receive_into<S: UpdateSink>(
     mut body: impl BodyStream,
-    directory: PathBuf,
+    mut sink: S,
     expected_length: u64,
     expected_digest: &str,
     progress: Option<Arc<super::pending::Progress>>,
-) -> Option<TempPath> {
-    let (file, path) = tokio::task::spawn_blocking(move || {
-        tempfile::Builder::new()
-            .prefix("patina-update-")
-            .suffix(if cfg!(target_os = "android") {
-                ".apk"
-            } else if cfg!(windows) {
-                ".exe"
-            } else {
-                ".part"
-            })
-            .tempfile_in(directory)
-            .map(|temp| temp.into_parts())
-    })
-    .await
-    .ok()?
-    .ok()?;
-    let mut file = tokio::fs::File::from_std(file);
+) -> Option<S> {
     let mut hash = Sha256::new();
     let mut length = 0u64;
     while let Some(chunk) = body.next_chunk().await.ok()? {
@@ -129,7 +171,10 @@ async fn receive_tracked(
             return None;
         }
         hash.update(&chunk);
-        file.write_all(&chunk).await.ok()?;
+        // A failed write drops (abandons) the sink on the blocking thread.
+        sink = tokio::task::spawn_blocking(move || sink.write(&chunk).ok().map(|()| sink))
+            .await
+            .ok()??;
         if let Some(progress) = &progress {
             progress.received.store(length, Ordering::Relaxed);
         }
@@ -137,7 +182,7 @@ async fn receive_tracked(
     if length != expected_length || format!("{:x}", hash.finalize()) != expected_digest {
         return None;
     }
-    file.flush().await.ok()?;
-    file.sync_all().await.ok()?;
-    Some(path)
+    tokio::task::spawn_blocking(move || sink.finish().ok().map(|()| sink))
+        .await
+        .ok()?
 }

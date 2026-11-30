@@ -1,13 +1,17 @@
-//! Pass a verified, private APK to the direct distribution's Android activity.
+//! The direct APK's `PackageInstaller` session, through `UpdateHost.kt`.
 use jni::{
     JavaVM,
-    objects::{GlobalRef, JClass, JString, JValue},
+    objects::{GlobalRef, JClass, JValue},
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::sync::{Mutex, OnceLock};
+
+use super::android_install::{Device, Outcome, Prepared};
+use iptv_runtime::app_updates::UpdateSink;
+
 static HOST: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
+/// A verified, uncommitted session kept while the update panel was closed,
+/// with the exact asset it holds. The next launch abandons any left over.
+static KEPT: Mutex<Option<(String, Session)>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_hantekllc_iptvrs_host_UpdateHost_initialize(
@@ -31,34 +35,139 @@ fn with_host<T>(
     result.ok()
 }
 
-pub(super) fn directory() -> Option<PathBuf> {
-    let path: String = with_host(|env, class| {
-        let path = env
-            .call_static_method(class, "cacheDirectory", "()Ljava/lang/String;", &[])?
-            .l()?;
-        let path = JString::from(path);
-        Ok(env.get_string(&path)?.into())
-    })?;
-    let path = PathBuf::from(path);
-    path.is_absolute().then_some(path)
+fn long(value: u64) -> Option<i64> {
+    i64::try_from(value).ok()
 }
 
-pub(super) fn handoff(path: &Path, code: u64) -> bool {
-    let Some(path) = path.to_str() else {
-        return false;
-    };
-    let Ok(code) = i64::try_from(code) else {
-        return false;
-    };
-    with_host(|env, class| {
-        let path = env.new_string(path)?;
-        env.call_static_method(
-            class,
-            "open",
-            "(Ljava/lang/String;J)Z",
-            &[JValue::Object(&path), JValue::Long(code)],
-        )?
-        .z()
-    })
-    .unwrap_or(false)
+/// Android's installer, for the update flow.
+pub(super) struct AndroidDevice;
+
+/// An open session. Dropping it before a commit abandons it.
+pub(super) struct Session {
+    id: i32,
+    committed: bool,
+}
+
+impl UpdateSink for Session {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let id = self.id;
+        let written = with_host(|env, class| {
+            let array = env.byte_array_from_slice(bytes)?;
+            let written = env
+                .call_static_method(
+                    class,
+                    "write",
+                    "(I[B)Z",
+                    &[JValue::Int(id), JValue::Object(&array)],
+                )?
+                .z();
+            env.delete_local_ref(array)?;
+            written
+        });
+        if written == Some(true) {
+            Ok(())
+        } else {
+            Err(std::io::ErrorKind::Other.into())
+        }
+    }
+
+    fn finish(&mut self) -> std::io::Result<()> {
+        let id = self.id;
+        match with_host(|env, class| {
+            env.call_static_method(class, "finish", "(I)Z", &[JValue::Int(id)])?
+                .z()
+        }) {
+            Some(true) => Ok(()),
+            _ => Err(std::io::ErrorKind::Other.into()),
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !self.committed {
+            let id = self.id;
+            with_host(|env, class| {
+                env.call_static_method(class, "abandon", "(I)V", &[JValue::Int(id)])
+                    .map(drop)
+            });
+        }
+    }
+}
+
+impl Device for AndroidDevice {
+    type Session = Session;
+
+    fn prepare(&self, length: u64, code: u64) -> Prepared {
+        let (Some(length), Some(code)) = (long(length), long(code)) else {
+            return Prepared::NoInstaller;
+        };
+        let state = with_host(|env, class| {
+            env.call_static_method(
+                class,
+                "prepare",
+                "(JJ)I",
+                &[JValue::Long(length), JValue::Long(code)],
+            )?
+            .i()
+        });
+        Prepared::from_code(state.unwrap_or(-1))
+    }
+
+    fn begin(&self, length: u64) -> Option<Session> {
+        let length = long(length)?;
+        let id = with_host(|env, class| {
+            env.call_static_method(class, "begin", "(J)I", &[JValue::Long(length)])?
+                .i()
+        })?;
+        (id >= 0).then_some(Session {
+            id,
+            committed: false,
+        })
+    }
+
+    fn commit(&self, mut session: Session) -> bool {
+        let id = session.id;
+        session.committed = with_host(|env, class| {
+            env.call_static_method(class, "commit", "(I)Z", &[JValue::Int(id)])?
+                .z()
+        })
+        .unwrap_or(false);
+        session.committed
+    }
+
+    fn open_settings(&self) -> bool {
+        with_host(|env, class| {
+            env.call_static_method(class, "openSettings", "()Z", &[])?
+                .z()
+        })
+        .unwrap_or(false)
+    }
+
+    fn retain(&self, asset: &str, session: Session) {
+        let previous = KEPT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((asset.to_owned(), session));
+        // Abandoned outside the lock.
+        drop(previous);
+    }
+
+    fn take(&self, asset: &str) -> Option<Session> {
+        let kept = KEPT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        (kept.0 == asset).then_some(kept.1)
+    }
+
+    fn outcome(&self) -> Outcome {
+        Outcome::from_code(
+            with_host(|env, class| {
+                env.call_static_method(class, "installState", "()I", &[])?
+                    .i()
+            })
+            .unwrap_or(18),
+        )
+    }
 }

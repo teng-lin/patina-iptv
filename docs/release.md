@@ -76,8 +76,11 @@ validation and unsigned build path. Never promote PR or source-tree-equivalent
 artifacts: the compiled application embeds its commit SHA. Distribution Android
 version codes are stable across these workflows: `1,000,000 + major*1,000,000 +
 minor*1,000 + patch` (minor/patch at most 999; Android maximum 2,100,000,000).
-This starts above historical workflow-run codes; local development retains its
-existing default unless CI stamps distribution metadata.
+This starts above historical workflow-run codes. Gradle derives the same code
+from the version for every build, including manual and local ones, so a
+rerun never produces a lower code. A build whose `IPTV_ANDROID_VERSION_CODE`
+differs from it fails; `tools/ci/test-release-contract.py` keeps the two
+formulas in agreement. A development version that is not `x.y.z` gets code 1.
 Publication waits for package verification and candidate-bound build provenance.
 Tags and manual runs default to platforms=android-desktop: Android ARM64 and ARMv7,
 Linux x86_64, macOS Apple silicon and Windows x64. Android produces one distribution-signed
@@ -825,13 +828,15 @@ roll it back. Only a verified manifest authorizes installation inside Patina.
 platform limits. Existing installations without the checker need one manual
 upgrade to acquire it.
 
-To rehearse direct APK installation, compile the staging build with
-`PATINA_APK_HANDOFF=1` and a listed manifest key. Gradle's
-`directRelease` variant carries the system installer permission and private
-handoff activity. The normal release bundle goes through the store. Use the
-About action to download the selected build and confirm installation. An
-active recording defers the handoff. Keep production activation gated on the
-signed [install-over-previous exercises](#upgrade-acceptance).
+Direct APK installation is on in every `directRelease` build that lists a
+manifest key; there is no separate build flag. Only that variant carries
+`REQUEST_INSTALL_PACKAGES` and the `PackageInstaller` session code
+(`src/directRelease`); the release bundle goes through the store and keeps
+updating there. To rehearse it, install a rehearsal APK over the previous
+one, then use the About action to download the selected build and confirm in
+Android's dialog. An active recording defers the commit. Keep production
+activation gated on the signed
+[install-over-previous exercises](#upgrade-acceptance).
 
 Set `PATINA_APPIMAGE_HANDOFF=1` for AppImage rehearsals with a listed manifest key.
 AppRun records its image path’s device and inode at startup. About can replace
@@ -907,7 +912,7 @@ inside Patina requires additional authentication and platform capabilities:
 
 | Installation | Behavior |
 | --- | --- |
-| Direct Android APK | Opt-in builds download a manifest-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
+| Direct Android APK | Direct builds stream a manifest-authorized APK into a `PackageInstaller` session limited to Patina's own package, verify its size and digest, and commit only an exact match. Android then confirms the installation and enforces the signing identity and a higher version code. Store builds stay on their distribution channel. |
 | Windows per-user setup | Builds with a manifest key download the manifest-authorized setup, hold it against change while checking its size and digest again, then ask to close Patina and start it; setup waits for Patina to exit. Unsigned previews install too. Smart App Control may block an unsigned setup. |
 | macOS app | Builds with a committed Sparkle key use pinned Sparkle and its signed appcast for download, installation and relaunch, ad hoc signed builds included. Without the key, the DMG downloads manually. See [macOS in-app updates](#macos-in-app-updates). |
 | Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
@@ -926,6 +931,17 @@ private temporary files and do not survive app exit, except a Windows setup
 that was started, which the next launch removes. Recording activity is checked
 again before installer handoff. Deferring installation preserves the staged file;
 it does not silently stop a recording.
+
+On Android the download goes straight into the installer session, not into a
+cached file first, so the device needs room for about one copy of the APK.
+Before downloading, Patina checks that space, that Android's package installer
+is present, and that Patina may install apps. If the permission is missing,
+the update panel offers Android's settings screen and continues once the
+viewer allows it, or shows plain steps for Android TV and Fire TV when that
+screen is missing. A device without a package installer gets the release
+address to open on another device. Failures appear as dialogs with Try
+again. Closing the panel keeps a finished, verified session for the same
+release; the next launch abandons any session left behind.
 
 ### Production activation
 

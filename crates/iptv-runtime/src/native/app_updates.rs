@@ -10,6 +10,7 @@ mod selection;
 pub mod state;
 #[cfg(windows)]
 pub mod windows;
+pub use download::UpdateSink;
 pub use selection::{InstalledPackage, ReleaseAsset, UpdateResult};
 
 use std::cell::RefCell;
