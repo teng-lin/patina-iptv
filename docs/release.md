@@ -797,9 +797,11 @@ Checks run in the foreground on launch by default (a legacy stored
 launch checks). Manual checks remain available in Settings → About → Check for
 updates. A failed automatic check uses bounded retry backoff. When a newer
 eligible release is found at launch, Patina shows a simple **Yes** / **No**
-prompt after fullscreen playback and other overlays close; selecting **Yes**
-starts the platform's supported update action directly, while **No** (or Back)
-dismisses the prompt without downloading or opening a URL. Skip this version in
+prompt over the guide or over full-screen video (a resumed last channel keeps
+playing under it); it waits only while another overlay is open. Selecting
+**Yes** starts the platform's supported update action directly, while **No**
+(or Back) dismisses the prompt for the session without downloading, opening a
+URL or interrupting playback. Skip this version in
 the About update panel suppresses its automatic prompt; a manual check can still
 review it.
 

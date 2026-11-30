@@ -37,6 +37,10 @@ is below 1.0, a minor release may change behavior.
 - Restoring a backup no longer deletes this device's diagnostic log files
   and last crash report, so a diagnostic log exported after restoring over
   a damaged library still reports the crash that came before.
+- When Patina resumes the last channel at launch, the update prompt now
+  appears over the playing channel instead of waiting until you leave full
+  screen, and its question is larger and easier to read. **No** or Back
+  dismisses it without interrupting playback.
 
 ## [0.1.14] - 2026-11-29
 
