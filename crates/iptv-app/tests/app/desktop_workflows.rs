@@ -43,9 +43,17 @@ pub(crate) struct Observed {
     props: Arc<Mutex<HashMap<NodeId, HashMap<String, Value>>>>,
     players: Arc<Mutex<Vec<NodeId>>>,
     titles: Arc<Mutex<HashMap<String, String>>>,
+    /// How many times the app asked the platform to quit.
+    quits: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Observed {
+    /// Whether the app asked the platform to quit (the headless windows
+    /// only hide a closed main window; the request is what quits).
+    pub(crate) fn quit(&self) -> bool {
+        self.quits.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
     /// Surface `surface`'s player, named by its `popupSurface` routing
     /// prop (`video.rs`), which the player windows need.
     pub(crate) fn player(&self, surface: usize) -> Option<NodeId> {
@@ -77,6 +85,7 @@ impl Observed {
 
 /// Set to show the main window again, as opening Patina again does.
 static REOPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MINIMIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The app, with a way to bring its hidden main window back.
 #[component]
@@ -85,6 +94,9 @@ fn WindowHarness() -> impl IntoElement {
     let _timer = set_interval(Duration::from_millis(10), move || {
         if REOPEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
             window.focus();
+        }
+        if MINIMIZE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            window.minimize();
         }
     });
     <iptv_app::App as nsh_core::element::Component>::element(())
@@ -130,6 +142,21 @@ pub(crate) fn start_with_stream_limit(
     home: crate::isolated::Home,
     settings: impl FnOnce(&mut iptv_settings::Settings),
     streams: i64,
+) -> Fixture {
+    start_with(home, settings, streams, RECORDINGS)
+}
+
+/// The same synthetic fixture with no recordings: closing its last window
+/// quits.
+fn start_without_recordings(home: crate::isolated::Home) -> Fixture {
+    start_with(home, |_| {}, 3, 0)
+}
+
+fn start_with(
+    home: crate::isolated::Home,
+    settings: impl FnOnce(&mut iptv_settings::Settings),
+    streams: i64,
+    recordings: usize,
 ) -> Fixture {
     let server = Server::start(&[(
         "/player_api.php",
@@ -207,7 +234,7 @@ pub(crate) fn start_with_stream_limit(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
-    for i in 0..RECORDINGS {
+    for i in 0..recordings {
         let start = now + 3600 * (i as i64 + 1);
         store
             .schedule_recording(
@@ -274,6 +301,11 @@ pub(crate) fn start_with_stream_limit(
                     id,
                     command: Command::Desktop(command),
                 } => {
+                    if matches!(&**command, DesktopCommand::Quit) {
+                        observed
+                            .quits
+                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
                     let title = match &**command {
                         DesktopCommand::OpenWindow(open) => {
                             windows.insert(*id, open.options.id.clone());
@@ -884,7 +916,7 @@ fn new_window_opens_a_window_on_its_own_guide_playing_nothing() {
 }
 
 #[test]
-fn closing_the_main_window_during_recordings_ends_every_viewing_window() {
+fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_on() {
     let Some(home) = isolated!() else { return };
     let mut fixture = start(home, |_| {});
     let app = &mut fixture.app;
@@ -924,20 +956,28 @@ fn closing_the_main_window_during_recordings_ends_every_viewing_window() {
     assert!(!iptv_app::player_has_source(0));
     assert!(app.window_state("player-window-1").unwrap().is_some());
 
-    // Closing keeps the app running in the background, so a recording can
-    // go on: the main window hides, and every viewing window closes with it.
+    // Closing a window affects that window only (#475): the main window
+    // hides with its own playback stopped, and the player window plays on.
     step(app.press_window_close("main"));
     app.idle(Duration::from_millis(300)).unwrap();
     assert!(!app.window_state("main").unwrap().unwrap().visible);
-    assert!(
-        app.window_state("player-window-1").unwrap().is_none(),
-        "a player window does not outlive the main window"
-    );
     assert!(!iptv_app::player_has_source(0));
+    assert!(app.window_state("player-window-1").unwrap().is_some());
+    assert!(iptv_app::player_has_source(1), "the player window plays on");
+    // Its last window closed, Patina keeps recording with the main window
+    // hidden (macOS: the Dock icon).
+    step(app.press_window_close("player-window-1"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(app.window_state("player-window-1").unwrap().is_none());
     assert!(
         fixture.seen.player(1).is_none(),
         "the second player is gone with its window"
     );
+    assert!(
+        !app.window_state("main").unwrap().unwrap().visible,
+        "still hidden"
+    );
+    assert!(!fixture.seen.quit(), "still running: the recorder goes on");
 
     // Opening Patina again plays nothing by itself, and choosing the same
     // channel plays it again (it no longer counts as playing).
@@ -1042,6 +1082,158 @@ fn closing_the_main_window_during_a_capture_asks_whether_to_stop_and_quit() {
             .is_none_or(|window| !window.visible),
         "the window closed"
     );
+}
+
+/// Opens channel `n` in a player window from the main window's guide and
+/// waits until it plays there.
+fn open_in_new_window(app: &mut Headless, n: usize, surface: usize) {
+    step(app.right_click(&format!("id:guide-ui >> text:{}", channel(n))));
+    step(app.press("id:menu-panel >> text:Open in new window"));
+    step(
+        app.wait_until("the player window plays", Duration::from_secs(5), |_| {
+            iptv_app::player_has_source(surface)
+        }),
+    );
+}
+
+fn main_visible(app: &mut Headless) -> bool {
+    app.window_state("main")
+        .unwrap()
+        .is_some_and(|window| window.visible)
+}
+
+/// Rule 3 of #459 (#475): with nothing recording, closing the main window
+/// while a player window is open hides it instead of quitting, and the
+/// player window plays on. New window brings the main window back rather
+/// than opening another player window. Patina quits with its last window.
+#[test]
+fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    play_then_guide(app, 3);
+    open_in_new_window(app, 6, 1);
+    let opens = iptv_app::player_opens(1);
+
+    step(app.press_window_close("main"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(!main_visible(app), "the main window hides");
+    assert!(
+        app.window_state("main").unwrap().is_some(),
+        "Patina goes on: the main window is hidden, not closed"
+    );
+    assert!(
+        !iptv_app::player_has_source(0),
+        "nothing plays out of sight"
+    );
+    assert!(iptv_app::player_has_source(1), "the player window plays on");
+    assert_eq!(iptv_app::player_opens(1), opens, "without reopening");
+
+    // New window in the player window (Ctrl+N, Cmd+N on macOS): the main
+    // window comes back, and no other player window opens.
+    step(app.press("id:auxiliary-player-1 >> label:Video"));
+    assert!(
+        app.window_state("player-window-1")
+            .unwrap()
+            .unwrap()
+            .focused
+    );
+    step(app.press_key("mod+n"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(main_visible(app), "New window brings the main window back");
+    assert!(app.window_state("player-window-2").unwrap().is_none());
+    assert!(
+        !iptv_app::player_has_source(0),
+        "showing again plays nothing"
+    );
+    assert!(iptv_app::player_has_source(1));
+
+    // Hidden again, then the last window closes: Patina quits.
+    step(app.press_window_close("main"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(!main_visible(app));
+    assert!(!fixture.seen.quit(), "hiding is no quit");
+    step(app.press_window_close("player-window-1"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !fixture.seen.quit() {
+        assert!(std::time::Instant::now() < deadline, "Patina quits");
+        app.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.window_state("player-window-1").unwrap().is_none());
+}
+
+/// A minimized main window is not one closing hid (#475): New window in a
+/// player window opens another player window, and closing the player
+/// windows leaves Patina running with the main window still playing.
+#[test]
+fn a_minimized_main_window_is_not_hidden_by_closing() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start_without_recordings(home);
+    let app = &mut fixture.app;
+    play_then_guide(app, 3);
+    open_in_new_window(app, 6, 1);
+    MINIMIZE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !app
+        .window_state("main")
+        .unwrap()
+        .is_some_and(|window| window.minimized)
+    {
+        assert!(std::time::Instant::now() < deadline, "minimized");
+        app.settle();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(iptv_app::player_has_source(0), "minimized, it plays on");
+
+    step(app.press("id:auxiliary-player-1 >> label:Video"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+    assert!(
+        app.window_state("main").unwrap().unwrap().minimized,
+        "New window opened a player window; the main window stays minimized"
+    );
+
+    step(app.press_window_close("player-window-2"));
+    step(app.press_window_close("player-window-1"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(!fixture.seen.quit(), "Patina goes on");
+    assert!(app.window_state("main").unwrap().is_some());
+    assert!(iptv_app::player_has_source(0), "the main window plays on");
+}
+
+/// Windows and Linux (#275, #475): closing the main window during a capture
+/// while a player window is open hides it without asking, since a window
+/// remains; closing that last window asks, in the main window shown again.
+#[test]
+fn with_a_player_window_open_the_recording_question_waits_for_the_last_window() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_CLOSE_ASKS", "1")],
+    ) else {
+        return;
+    };
+    let mut fixture = start(home, |_| {});
+    let app = &mut fixture.app;
+    play_then_guide(app, 3);
+    open_in_new_window(app, 6, 1);
+
+    step(app.press_window_close("main"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(!main_visible(app), "hidden: a player window remains");
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    assert!(iptv_app::player_has_source(1), "the player window plays on");
+
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for("id:quit-confirm"));
+    assert!(main_visible(app), "the question shows in the main window");
+    step(app.press("id:quit-confirm-keep"));
+    app.settle();
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    assert!(main_visible(app), "keep recording: the main window stays");
+    assert!(app.screen().matches("id:app-ui").unwrap());
+    assert!(!fixture.seen.quit());
 }
 
 #[test]

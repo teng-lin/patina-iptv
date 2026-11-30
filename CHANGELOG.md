@@ -7,12 +7,41 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Changed
+
+- Closing the main window no longer closes the player windows on Linux,
+  macOS and Windows. While a player window is open, the main window hides
+  and stops its own playback, and the player windows play on. **New
+  window** (Ctrl+N, Cmd+N on macOS) or the macOS Dock brings the main
+  window back. Patina quits when its last window closes; Quit still closes
+  everything.
+
 ### Fixed
+
+- A playlist unchecked in the guide's **All playlists** menu can be checked
+  again from the same menu, on TV, phone, tablet and desktop. Before, its
+  row stayed greyed out and only **Settings → Playlists** could show it
+  again.
+
+- The play bar keeps its **Subtitles and tracks** (CC) button while a
+  stream plays, even when the stream has no subtitles or other tracks to
+  choose. It opens Subtitles, which then says "No subtitles available", and
+  lists the stream's audio and video choices beneath, so the bar no longer
+  shifts from channel to channel.
 
 - **Record** pressed in the last seconds of a program, or at the end of an
   hour on a channel without guide data, now records instead of ending at
   once as a missed recording with nothing captured. When the program has
   less than a minute left, Record captures the next hour.
+- Moving up and down the groups in the player's channel list keeps up with
+  the keys, as moving through the channels does: the channels of the group
+  you stop on appear just after.
+- With **Play the focused channel by itself** on, a slow start no longer
+  tunes a placeholder channel before your playlist appears, and **Play the
+  last channel on start** still plays your last channel.
+- Restoring a backup no longer deletes this device's diagnostic log files
+  and last crash report, so a diagnostic log exported after restoring over
+  a damaged library still reports the crash that came before.
 
 ## [0.1.14] - 2026-11-29
 

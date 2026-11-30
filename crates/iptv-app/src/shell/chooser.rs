@@ -372,6 +372,9 @@ pub fn pick(ui: Ui, index: usize) {
             None => ui.playback.sleep.update(|t| t.cancel()),
             Some(minutes) => start_sleep(ui, *minutes),
         },
+        Kind::Track(_) if let Some(other) = open.track_link(index) => {
+            self::open(ui, Kind::Track(other))
+        }
         Kind::Track(k) if !value.is_empty() => {
             crate::playback::media::choose(ui.playback, k, value)
         }
@@ -516,7 +519,9 @@ mod snapshot_tests {
             ..Default::default()
         };
         let open = Open::for_tracks(Track::Text, live.clone(), crate::kit::i18n::language());
-        // A late host report replaces/reorders tracks while this chooser stays open.
+        // A late host report changes the live tracks: until the chooser is
+        // retracked (`render::bind_tracks`), its labels and values stay those
+        // of its own snapshot, aligned with each other.
         live.text = vec![TextTrack {
             id: "late-text-track".into(),
             label: "Late synthetic subtitles".into(),

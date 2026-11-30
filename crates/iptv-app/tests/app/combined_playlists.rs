@@ -1021,13 +1021,14 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     step(app.back());
     step(app.wait_for("text:This group has no channels."));
 
-    // The aggregate reports hidden sources; Settings restores them by checkbox.
+    // The aggregate reports hidden sources, and their check boxes still act
+    // (#508); Settings restores them by checkbox too.
     step(app.open_guide_groups());
     step(app.right_click("id:guide-groups >> role:tab[All playlists]"));
     check(&mut app, "Alpha", false);
     check(&mut app, "Gamma", false);
     assert!(
-        app.screen()
+        !app.screen()
             .accessibility_state(&checkbox("Alpha"))
             .unwrap()
             .disabled
@@ -2804,4 +2805,102 @@ fn deleting_second_playlist_flattens_guide_immediately_and_after_restart() {
 fn deleting_first_playlist_flattens_guide_immediately_and_after_restart() {
     let Some(home) = isolated!() else { return };
     assert_flattened_after_deleting(&home, true);
+}
+
+/// #508: a playlist unchecked in the All playlists menu can be checked
+/// again from the same menu, on every layout that offers the menu.
+#[test]
+fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
+    use nsh_core::Checked;
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let dir = home.data_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("iptv.sqlite");
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let alpha = seed(&mut store, home.path(), "Alpha");
+    seed(&mut store, home.path(), "Beta");
+    seed(&mut store, home.path(), "Gamma");
+    store.set_all_playlists(true).unwrap();
+    drop(store);
+    let mut app = Headless::start(EngineConfig {
+        viewport: Size::new(px(1920.0), px(1080.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    })
+    .unwrap();
+    let all = "id:guide-groups >> role:tab[All playlists]";
+    let checkbox = "id:menu-panel >> role:checkbox[Alpha]";
+    let enabled = || {
+        crate::isolated::open_database(&path)
+            .unwrap()
+            .source_policy(alpha)
+            .unwrap()
+            .enabled
+    };
+    let settle = |app: &mut Headless, on: bool, layout: &str| {
+        step(app.wait_until(
+            &format!(
+                "{layout}: Alpha is {}",
+                if on { "checked" } else { "unchecked" }
+            ),
+            Duration::from_secs(8),
+            |screen| {
+                screen.accessibility_state(checkbox).is_ok_and(|state| {
+                    !state.disabled
+                        && state.checked == Some(if on { Checked::True } else { Checked::False })
+                })
+            },
+        ));
+        step(app.wait_until(
+            &format!("{layout}: Alpha stored as enabled={on}"),
+            Duration::from_secs(5),
+            |_| enabled() == on,
+        ));
+    };
+    step(app.wait_for("text:Only Beta"));
+
+    // TV: hold OK on All playlists, then OK on Alpha's row twice.
+    step(app.open_guide_groups());
+    step(app.press(all));
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
+    step(app.wait(Duration::from_millis(700)));
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
+    settle(&mut app, true, "TV");
+    step(app.remote_tap(RemoteKey::Ok));
+    settle(&mut app, false, "TV");
+    step(app.remote_tap(RemoteKey::Ok));
+    settle(&mut app, true, "TV");
+    step(app.back());
+    step(app.wait_for_gone(checkbox, Duration::from_secs(5)));
+
+    // Touch and pointer layouts: tap the check box off and on again.
+    for (layout, idiom, width, height) in [
+        ("phone", Idiom::Phone, 915.0, 412.0),
+        ("iPad", Idiom::Pad, 1280.0, 800.0),
+        ("desktop", Idiom::Desktop, 1280.0, 800.0),
+    ] {
+        step(app.set_environment(layout, move |env| {
+            env.idiom = idiom;
+            if idiom == Idiom::Desktop {
+                env.os = Os::Linux;
+            }
+        }));
+        step(app.set_viewport(Size::new(px(width), px(height))));
+        step(app.open_guide_groups());
+        if idiom == Idiom::Desktop {
+            step(app.right_click(all));
+        } else {
+            step(app.long_press(all));
+        }
+        settle(&mut app, true, layout);
+        step(app.press(checkbox));
+        settle(&mut app, false, layout);
+        step(app.press(checkbox));
+        settle(&mut app, true, layout);
+        step(app.back());
+        step(app.wait_for_gone(checkbox, Duration::from_secs(5)));
+    }
 }

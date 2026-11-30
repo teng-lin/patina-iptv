@@ -30,6 +30,11 @@ pub(crate) fn with_directory_replacement<T>(directory: &Path, run: impl FnOnce()
     run()
 }
 
+/// The application data directory's subdirectory for this computer's
+/// diagnostics: the desktop log (`patina.log` and its rotations) and the
+/// last crash report. They are not in backups, and a restore keeps them.
+pub const DIAGNOSTICS_DIR: &str = "diagnostics";
+
 pub fn sibling(root: &Path, suffix: &str) -> PathBuf {
     root.with_file_name(format!(
         "{}.{}",

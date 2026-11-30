@@ -99,8 +99,8 @@ pub(crate) use crate::shell::chooser::{
     show_receivers as show_cast_receivers,
 };
 pub(crate) use crate::shell::desktop::{
-    close_after_shutdown, focus_main, keep_reachable as keep_window_reachable, pointer_entered,
-    pointer_forget, with_window,
+    close_after_shutdown, focus_main, keep_reachable as keep_window_reachable, main_hidden,
+    pointer_entered, pointer_forget, show_main, with_window,
 };
 pub(crate) use crate::shell::input::{
     bind as bind_input, context as input_context, window as input_window,

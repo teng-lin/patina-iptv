@@ -691,9 +691,11 @@ fn group_option_rows(ui: Ui, list: &ListId) -> Option<Vec<Row>> {
         }
         stored
             .into_iter()
+            // Every stored playlist's row acts: its check box shows and
+            // switches whether the playlist is shown.
             .map(|playlist| Row::Action {
                 item: TogglePlaylist(playlist.id),
-                enabled: playlist.policy.enabled,
+                enabled: true,
             })
             .collect()
     } else {
