@@ -1847,3 +1847,93 @@ fn player_browse_without_any_categories_keeps_the_channel_list() {
     step(app.remote_tap(RemoteKey::Ok));
     step(app.wait_for("id:channel-list >> text:/Local B.*▶/"));
 }
+
+/// A large generated playlist for [`group_steps_keep_up_with_the_keys`]:
+/// the fixture's channels, then `groups` groups of `per_group` channels.
+fn large_playlist(groups: usize, per_group: usize) -> String {
+    let mut text = personalization::M3U.to_owned();
+    for g in 0..groups {
+        for c in 0..per_group {
+            text.push_str(&format!(
+                "#EXTINF:-1 group-title=\"Generated {g:02}\",Generated {g:02}-{c:03}\n\
+                 http://example.test/g{g}/{c}\n"
+            ));
+        }
+    }
+    text
+}
+
+/// The wall time of each of `presses` taps of `key`, in microseconds.
+fn time_taps(app: &mut crate::Headless, key: RemoteKey, presses: usize) -> Vec<u128> {
+    (0..presses)
+        .map(|_| {
+            let at = std::time::Instant::now();
+            step(app.remote_tap(key));
+            at.elapsed().as_micros()
+        })
+        .collect()
+}
+
+fn median(mut samples: Vec<u128>) -> u128 {
+    samples.sort_unstable();
+    samples[samples.len() / 2]
+}
+
+/// #495: in the player's channel list, a step through the groups column
+/// moves its focus at once, as a step through the channels does; the
+/// list of the group it rests on follows. With
+/// `IPTV_CHANNEL_LIST_TIMING` set, prints the median time of a step in
+/// each column (the timing is evidence, not a gate).
+#[test]
+fn group_steps_keep_up_with_the_keys() {
+    let Some(home) = tv_isolated!() else { return };
+    const GROUPS: usize = 40;
+    let playlist = large_playlist(GROUPS, 300);
+    let (mut fixture, lifetime, _) = tv_with(
+        home,
+        |_| {},
+        |path, source| {
+            let m3u = iptv_providers::m3u::parse_m3u(&playlist);
+            crate::isolated::open_database(path)
+                .unwrap()
+                .replace_catalog(source, &m3u.groups, &m3u.channels.items, &[], &[])
+                .unwrap();
+        },
+    );
+    let app = &mut fixture.app;
+    first_channel_fullscreen(app, &lifetime);
+    step(app.remote_tap(RemoteKey::Left));
+    step(app.wait_for("id:channel-list >> text:/Local A/"));
+    let channels = time_taps(app, RemoteKey::Down, 20);
+    step(app.remote_tap(RemoteKey::Left));
+    step(app.wait_for("id:channel-list-groups >> text:Generated 00"));
+    // From the list shown down to the generated groups, resting on each
+    // (the tab marked selected is the list shown).
+    for _ in 0..10 {
+        if selected(app, "channel-list-groups >> role:tab[Generated 00]") {
+            break;
+        }
+        step(app.remote_tap(RemoteKey::Down));
+        step(app.wait(Duration::from_millis(300)));
+    }
+    assert!(selected(
+        app,
+        "channel-list-groups >> role:tab[Generated 00]"
+    ));
+    let groups = time_taps(app, RemoteKey::Down, 20);
+    // Every step moved the focus: resting, the list of the 20th group on
+    // shows.
+    step(app.wait_for("id:channel-list >> text:/Generated 20-000/"));
+    assert!(selected(
+        app,
+        "channel-list-groups >> role:tab[Generated 20]"
+    ));
+    if std::env::var_os("IPTV_CHANNEL_LIST_TIMING").is_some() {
+        eprintln!(
+            "channel list step (median of 20, {GROUPS} groups x 300 channels): \
+             channels {} us, groups {} us",
+            median(channels),
+            median(groups)
+        );
+    }
+}
