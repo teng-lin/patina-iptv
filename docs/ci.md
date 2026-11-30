@@ -331,9 +331,13 @@ unchanged PR code (for example, master renames a function the PR calls) is not
 caught before merge. Master's post-merge run catches it. The merge queue, if
 enabled, still plans the whole PR.
 
-If either side changed the planner contract since the earlier run (workflows,
-actions, `tools/ci/validation-plan.py` and the other CI inputs, or
-`fuzz/Cargo.toml`), the whole PR is planned. Any other doubt does the same: no
+If the planner contract (workflows, actions, `tools/ci/validation-plan.py` and
+the other CI inputs, or `fuzz/Cargo.toml`) changed in the PR's patch or in any
+master commit since the earlier run's fork point, the whole PR is planned. A
+master commit counts even if the PR has not merged master, because each run
+tests the PR merged with the current base. GitHub no longer reports which base
+the earlier run tested, so the fork point serves as a conservative lower bound,
+and a change that master later reverted counts too. Any other doubt does the same: no
 qualifying run, an API or Git error, a fork, a missing commit, or more than one
 merge base. The plan records the run it relied on (`incremental`: run, attempt,
 earlier head and the paths it planned) in the plan output. The step summary says

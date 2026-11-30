@@ -612,6 +612,14 @@ def patch_delta(old_base, old_head, new_base, new_head):
     return delta, changed(old_base, new_base)
 
 
+def master_changes(since, until, cwd=None):
+    """Every path any commit in since..until changed, reverted changes included."""
+    if not is_ancestor(since, until, cwd):
+        raise ValueError(f"{since} is not an ancestor of the base {until}")
+    output = git("log", "--format=", "--name-only", "--no-renames", "-z", f"{since}..{until}", cwd=cwd)
+    return {path.strip("\n") for path in output.split("\0") if path.strip("\n")}
+
+
 def qualifying_run(run_id, attempt, repository, number, client):
     """The latest attempt of an earlier ready PR run of this PR, or None."""
     run = client(f"repos/{repository}/actions/runs/{int(run_id)}/attempts/{int(attempt)}")
@@ -654,8 +662,14 @@ def find_incremental(environment, client=api, cwd=None):
             raise ValueError(f"ready run {run['id']} head {old_head} is not an ancestor of {head}")
         old_base, new_base = single_merge_base(base, old_head, cwd), single_merge_base(base, head, cwd)
         trees = {commit: tree_entries(commit, cwd) for commit in {old_base, old_head, new_base, head}}
-        delta, master = patch_delta(trees[old_base], trees[old_head], trees[new_base], trees[head])
-        contract = sorted(path for path in {*delta, *master} if matches([path], PLAN_CONTRACT))
+        delta, _ = patch_delta(trees[old_base], trees[old_head], trees[new_base], trees[head])
+        # This run tests the PR merged with BASE_SHA, whether or not the PR merged
+        # master itself. The earlier run tested it with the base of its time,
+        # which GitHub no longer reports; its fork point is a lower bound. Any
+        # contract change on master since then, even one later reverted, plans
+        # the whole PR.
+        contract = sorted({path for path in {*delta, *master_changes(old_base, base, cwd)}
+                           if matches([path], PLAN_CONTRACT)})
         if contract:
             raise ValueError(f"planning inputs changed since ready run {run['id']}: {', '.join(contract)}")
         return {"run_id": run["id"], "attempt": run["run_attempt"], "head_sha": old_head, "paths": delta}

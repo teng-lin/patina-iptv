@@ -494,6 +494,21 @@ class IncrementalPlan(unittest.TestCase):
         self.repo.merge_master()
         self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
 
+    def test_contract_change_on_master_without_a_merge_plans_the_whole_pr(self):
+        # H1 passed; master then changes a planning input; H2 adds only CHANGELOG.md
+        # without merging master. Both merge bases are the old fork point, but this
+        # run tests the PR merged with the new base, which has the new contract.
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assertEqual(self.repo.git("merge-base", "master", "HEAD"), self.repo.git("merge-base", "master", self.repo.ready_head))
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
+    def test_a_reverted_contract_change_on_master_still_plans_the_whole_pr(self):
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner\n"})
+        self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- PR entry\n- another PR entry\n"}, "docs only")
+        self.assert_whole_pr("planning inputs changed since ready run 950: tools/ci/validation-plan.py")
+
     def test_switch_events_forks_and_api_errors_plan_the_whole_pr(self):
         self.repo.commit({"CHANGELOG.md": "# Changelog\n\n- edited\n"}, "docs")
         self.assertEqual(self.plan()[0]["paths"], ["CHANGELOG.md"])
