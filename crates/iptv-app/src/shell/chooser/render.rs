@@ -13,6 +13,7 @@ pub fn layer(ui: Ui, leave: bool) -> impl IntoElement {
     let width = signal(None);
     if !leave {
         bind_more(ui, width);
+        bind_tracks(ui.screens, ui.playback);
     }
     let count = move || {
         if open() {
@@ -97,6 +98,37 @@ pub fn layer(ui: Ui, leave: bool) -> impl IntoElement {
                 }),
         )
         .child(panel(ui, leave, size, list, count, kind))
+}
+
+/// An open track chooser follows its player's tracks (#486): a stream that
+/// reports them after the chooser opened (or changes them) updates its rows
+/// in place, the focus kept on the same row (`Open::retrack`).
+fn bind_tracks(screens: crate::ScreensUi, playback: crate::PlaybackUi) {
+    let tracks_open = computed(move || {
+        screens.chooser.with(|chooser| {
+            chooser
+                .as_ref()
+                .is_some_and(|c| matches!(c.kind, Kind::Track(_)))
+        })
+    });
+    effect(move || {
+        if !tracks_open.get() {
+            return;
+        }
+        let live = playback.player.main().tracks.get();
+        let stale = screens.chooser.with_untracked(|chooser| {
+            chooser
+                .as_ref()
+                .is_some_and(|c| c.tracks.as_ref() != Some(&live))
+        });
+        if stale {
+            screens.chooser.update(|chooser| {
+                if let Some(open) = chooser {
+                    open.retrack(live, crate::kit::i18n::language());
+                }
+            });
+        }
+    });
 }
 
 fn bind_more(ui: Ui, width: Signal<Option<f32>>) {

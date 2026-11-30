@@ -519,7 +519,9 @@ mod snapshot_tests {
             ..Default::default()
         };
         let open = Open::for_tracks(Track::Text, live.clone(), crate::kit::i18n::language());
-        // A late host report replaces/reorders tracks while this chooser stays open.
+        // A late host report changes the live tracks: until the chooser is
+        // retracked (`render::bind_tracks`), its labels and values stay those
+        // of its own snapshot, aligned with each other.
         live.text = vec![TextTrack {
             id: "late-text-track".into(),
             label: "Late synthetic subtitles".into(),
