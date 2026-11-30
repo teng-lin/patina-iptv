@@ -292,6 +292,56 @@ Reused lanes do not refresh the caches they save on master (the Linux host Cargo
 cache, Android smoke dependencies and fixtures); the nightly run and any push
 without reuse still do, and the cache pruner never removes a family's newest entry.
 
+### Planning a PR push from its last ready run
+
+A PR that already passed a ready run is often updated only to merge master,
+for example to resolve a `CHANGELOG.md` conflict. Planning from the whole PR
+diff (`base...head`) would then rerun every lane the PR's Rust changes selected,
+even though that code is unchanged. Set the repository variable
+`VALIDATION_INCREMENTAL_PR_PLAN` to `true` to plan such a push only from what
+the PR's own patch changed since that run. When it is unset, or set to any
+other value, every push plans the whole PR, which is the default.
+
+This applies to `synchronize`, `ready_for_review` and `reopened` events. The plan
+step looks among the PR branch's 50 newest successful `pull_request` Validation
+runs for the newest one that qualifies. To qualify, a run must:
+
+- be this repository's `validation.yml`, with a head branch in this repository
+  (never a fork);
+- be for this PR number;
+- have a latest attempt that completed with success, with `plan`, `helpers` and
+  the `validation` aggregate all successful. A draft run always fails its
+  aggregate, so success proves the run was ready.
+
+That run's head must be an ancestor of the new head. Otherwise, after a
+force-push or rebase, the whole PR is planned.
+
+For each path, the plan compares the PR's change at the earlier head (its file
+at merge-base and at head) with the change at the new head. A path counts when
+the two differ. This covers a path the PR changed again or reverted, a new
+path, and a path the PR changes that master also changed, because that merged
+combination was never tested. The existing selection then runs on those paths.
+A `CHANGELOG.md`-only resolution plans no heavy lanes, and a Rust fixup plans
+that Rust change's lanes.
+
+Paths that only master changed are not counted. Master's own push Validation
+already tested them, and the post-merge master Validation tests the merged
+result. The trade-off: a semantic interaction between master's new code and
+unchanged PR code (for example, master renames a function the PR calls) is not
+caught before merge. Master's post-merge run catches it. The merge queue, if
+enabled, still plans the whole PR.
+
+If either side changed the planner contract since the earlier run (workflows,
+actions, `tools/ci/validation-plan.py` and the other CI inputs, or
+`fuzz/Cargo.toml`), the whole PR is planned. Any other doubt does the same: no
+qualifying run, an API or Git error, a fork, a missing commit, or more than one
+merge base. The plan records the run it relied on (`incremental`: run, attempt,
+earlier head and the paths it planned) in the plan output. The step summary says
+which run was used, or why none was. The aggregate rejects a malformed record
+and any record outside the PR tier. The plan job reads runs and jobs with the
+workflow's existing `actions: read`, and the comparison is local Git over the
+full-history checkout.
+
 Release and master share the unsigned package recipe. The release retains signing, final artifact smoke,
 attestation and publication. Failed stages can be rerun without rebuilding passed
 package jobs; never use **Re-run all jobs** when preserving those artifacts.

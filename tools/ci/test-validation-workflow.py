@@ -251,6 +251,32 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('reuse', candidate)
         self.assertIn("needs.plan.outputs.candidate_build == 'true'", candidate)
 
+    def test_incremental_pr_planning_is_a_pull_request_opt_in_with_a_read_token(self):
+        expressions = module('test-release-workflow')
+        workflow = (ROOT / '.github/workflows/validation.yml').read_text()
+        step = workflow.split('      - name: Select validation for this commit\n', 1)[1].split('      - name:', 1)[0]
+        switch = re.search(r'INCREMENTAL_PR_PLAN: \$\{\{(.*?)\}\}', step)[1]
+        token = re.search(r'GH_TOKEN: \$\{\{(.*?)\}\}', step)[1]
+        for event, variable, expected_switch, expected_token in (
+                ('pull_request', 'true', 'true', True),
+                ('pull_request', None, '', False),
+                ('pull_request', 'false', 'false', False),
+                ('push', 'true', '', True),
+                ('merge_group', 'true', '', False),
+                ('schedule', 'true', '', False)):
+            context = {'github': {'event_name': event, 'ref': 'refs/heads/master', 'token': 'synthetic-token'},
+                       'inputs': {'tier': ''}, 'vars': {'VALIDATION_INCREMENTAL_PR_PLAN': variable}}
+            with self.subTest(event=event, variable=variable):
+                self.assertEqual(expressions.evaluate(switch, context) or '', expected_switch)
+                self.assertEqual(bool(expressions.evaluate(token, context)), expected_token)
+        for name, expression in (('PR_ACTION', 'github.event.action'), ('PR_NUMBER', 'github.event.pull_request.number'),
+                                 ('HEAD_REF', 'github.head_ref'),
+                                 ('HEAD_REPOSITORY', 'github.event.pull_request.head.repo.full_name')):
+            self.assertIn(f'{name}: ${{{{ {expression} }}}}', step)
+        # The ancestry and per-path comparison need the PR's history in the checkout.
+        self.assertIn('fetch-depth: 0', workflow.split('  plan:\n', 1)[1].split('      - name:', 1)[0])
+        self.assertIn('incremental: ${{ steps.select.outputs.incremental }}', workflow)
+
     def test_delegated_helpers_retain_the_real_runner_lock_check(self):
         text = (ROOT / '.github/workflows/validation.yml').read_text()
         helpers = text.split('  helpers:\n', 1)[1].split('  host:\n', 1)[0]
