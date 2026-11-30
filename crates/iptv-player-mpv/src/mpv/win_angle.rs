@@ -283,7 +283,9 @@ struct SharedTarget {
 struct SwapTargets {
     width: i32,
     height: i32,
-    slots: [SharedTarget; 2],
+    /// Triple-buffered shared textures so ANGLE never overwrites a slot while
+    /// NSH Direct2D's GPU queue is still sampling an earlier frame.
+    slots: [SharedTarget; 3],
     front: usize,
     has_frame: bool,
 }
@@ -479,14 +481,27 @@ impl AngleContext {
 
     pub fn make_current(&self) -> bool {
         // SAFETY: `display`, `dummy_surface`, and `context` are live for `&self`.
-        unsafe {
+        let ok = unsafe {
             (self.lib.make_current)(
                 self.display,
                 self.dummy_surface,
                 self.dummy_surface,
                 self.context,
             ) != EGL_FALSE
+        };
+        if !ok {
+            // Unbind on failure so teardown never runs against another player's context.
+            // SAFETY: passing null surface/context unbinds the calling thread.
+            unsafe {
+                (self.lib.make_current)(
+                    self.display,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+            }
         }
+        ok
     }
 
     pub fn is_device_lost(&self) -> bool {
@@ -610,10 +625,18 @@ impl AngleContext {
                 unsafe { (self.lib.destroy_surface)(self.display, s0.surface) };
                 return false;
             };
+            let Some(s2) = self.create_slot(width, height) else {
+                // SAFETY: `s0`/`s1` surfaces belong to `self.display` and are not current.
+                unsafe {
+                    (self.lib.destroy_surface)(self.display, s1.surface);
+                    (self.lib.destroy_surface)(self.display, s0.surface);
+                }
+                return false;
+            };
             self.targets = Some(SwapTargets {
                 width,
                 height,
-                slots: [s0, s1],
+                slots: [s0, s1, s2],
                 front: 0,
                 has_frame: false,
             });
@@ -621,7 +644,7 @@ impl AngleContext {
         let Some(targets) = self.targets.as_ref() else {
             return false;
         };
-        let back = 1 - targets.front;
+        let back = (targets.front + 1) % targets.slots.len();
         let surf = targets.slots[back].surface;
         // SAFETY: `surf` and `self.context` are live on `self.display`.
         let ok = unsafe { (self.lib.make_current)(self.display, surf, surf, self.context) };
@@ -643,7 +666,7 @@ impl AngleContext {
         // SAFETY: ANGLE EGL context with the back pbuffer is current on this thread.
         unsafe { (self.lib.gl_finish)() };
         if let Some(targets) = self.targets.as_mut() {
-            targets.front = 1 - targets.front;
+            targets.front = (targets.front + 1) % targets.slots.len();
             targets.has_frame = true;
         }
     }
@@ -923,5 +946,127 @@ mod tests {
                 || (top == [255, 0, 0, 255] && bottom == [0, 0, 255, 255]),
             "unexpected BGRA colors: top={top:?} bottom={bottom:?}"
         );
+    }
+
+    #[test]
+    fn d2d_shared_bitmap_works_across_contexts_and_cache_clear() {
+        use windows::Win32::Graphics::{
+            Direct2D::{
+                D2D1_BITMAP_OPTIONS_TARGET, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1Factory1,
+            },
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
+            Dxgi::IDXGIDevice,
+        };
+
+        let _guard = test_lock();
+        let Some(mut angle) = AngleContext::new() else {
+            return;
+        };
+
+        // Create an independent D3D11 + Direct2D device (matching NSH's compositor).
+        let mut host_d3d: Option<ID3D11Device> = None;
+        // SAFETY: standard D3D11 device creation with valid out-pointer.
+        let created = unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut host_d3d),
+                None,
+                None,
+            )
+        };
+        if created.is_err() {
+            return;
+        }
+        let host_d3d = host_d3d.expect("host D3D11 device");
+        let dxgi: IDXGIDevice = host_d3d.cast().expect("IDXGIDevice");
+        // SAFETY: single-threaded D2D1 factory creation.
+        let factory: ID2D1Factory1 =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+                .expect("D2D1 factory");
+        // SAFETY: live factory and DXGI device.
+        let d2d_dev = unsafe { factory.CreateDevice(&dxgi) }.expect("D2D1 device");
+
+        let make_dc = || {
+            // SAFETY: live D2D1 device.
+            let dc = unsafe { d2d_dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) }
+                .expect("D2D1 dc");
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: 320,
+                Height: 180,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut rt: Option<ID3D11Texture2D> = None;
+            // SAFETY: live D3D11 device and valid target texture descriptor.
+            unsafe { host_d3d.CreateTexture2D(&desc, None, Some(&mut rt)) }.expect("rt tex");
+            let surf: IDXGISurface = rt.unwrap().cast().expect("IDXGISurface");
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            // SAFETY: `surf` belongs to `dc`'s D3D11 device.
+            let target = unsafe { dc.CreateBitmapFromDxgiSurface(&surf, Some(&props)) }
+                .expect("target bitmap");
+            // SAFETY: live `dc` and compatible target bitmap.
+            unsafe { dc.SetTarget(&target) };
+            dc
+        };
+
+        let dc_main = make_dc();
+        let dc_pip = make_dc();
+
+        // Cycle all 3 triple-buffered slots across both Direct2D contexts.
+        for _ in 0..4 {
+            assert!(angle.begin_frame(320, 180));
+            clear_current(&angle, 0.2, 0.6, 0.9, 1.0);
+            angle.finish_and_flip();
+            let b1 = angle
+                .d2d_bitmap(&dc_main)
+                .expect("d2d_bitmap(main)")
+                .expect("front frame");
+            let b2 = angle
+                .d2d_bitmap(&dc_pip)
+                .expect("d2d_bitmap(pip)")
+                .expect("front frame");
+            // SAFETY: live D2D1 bitmaps.
+            let s1 = unsafe { b1.GetPixelSize() };
+            // SAFETY: live D2D1 bitmaps.
+            let s2 = unsafe { b2.GetPixelSize() };
+            assert_eq!((s1.width, s1.height), (320, 180));
+            assert_eq!((s2.width, s2.height), (320, 180));
+        }
+
+        // Simulate `pip_sync()` clearing caches on pop-out close; main window must rebuild cleanly.
+        angle.clear_d2d_cache();
+        assert!(angle.d2d_cache.is_empty());
+        let rebuilt = angle
+            .d2d_bitmap(&dc_main)
+            .expect("d2d_bitmap after cache clear")
+            .expect("front frame");
+        // SAFETY: live D2D1 bitmap.
+        let sr = unsafe { rebuilt.GetPixelSize() };
+        assert_eq!((sr.width, sr.height), (320, 180));
     }
 }
