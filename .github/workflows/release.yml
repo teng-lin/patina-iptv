@@ -403,10 +403,20 @@ jobs:
       contents: read
     env:
       TAG: ${{ inputs.promote_tag || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && format('rehearsal-{0}', github.run_id)) || github.ref_name }}
+      PROMOTED_COMMIT: ${{ needs.plan.outputs.commit }}
+      REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Fails closed before the key is used: a v* tag on an unmerged commit
+      # cannot get a release signed. A rehearsal has only a throwaway key.
+      - name: Require the released commit on master
+        run: |
+          if [ "$REHEARSAL" != true ]; then
+            python3 tools/ci/sign-update-manifest.py on-master "${PROMOTED_COMMIT:-$GITHUB_SHA}"
+          fi
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: update-manifest
@@ -417,7 +427,6 @@ jobs:
       # refuses a manifest naming another tag than this run's.
       - name: Sign update.json
         env:
-          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
           UPDATE_MANIFEST_KEY: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal) && secrets.UPDATE_MANIFEST_KEY || '' }}
         run: |
           throwaway=()

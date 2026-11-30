@@ -66,8 +66,17 @@ pub(in crate::native::app_updates) fn serve(
             }
             requests.push(String::from_utf8(request).unwrap());
             thread::sleep(delay);
+            // A redirect's body is its Location.
+            let (location, body) = if (300..400).contains(&status) {
+                (
+                    format!("Location: {}\r\n", String::from_utf8(body).unwrap()),
+                    Vec::new(),
+                )
+            } else {
+                (String::new(), body)
+            };
             let header = format!(
-                "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n",
+                "HTTP/1.1 {status} Fixture\r\n{location}Content-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n",
                 body.len()
             );
             if socket.write_all(header.as_bytes()).is_ok() {

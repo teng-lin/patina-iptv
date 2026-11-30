@@ -1,10 +1,12 @@
 //! Public release discovery, independent of authorization to install a package.
 //!
 //! A build with a committed manifest key discovers releases from the signed
-//! manifest (`super::manifest`): no API rate limit, and no dependence on
-//! GitHub's "Latest" label. When no manifest can be read, or the build has no
-//! key, the GitHub releases API supplies release notes and manual download
-//! links. Neither ever creates a [`super::ReleaseAsset`]: installing still
+//! manifest (`super::manifest`), with no API rate limit. It reads the release
+//! GitHub labels "Latest", so the release workflow keeps that label on the
+//! highest stable version (`tools/ci/publish-release.py`); a manifest older
+//! than one already accepted is refused. When no manifest can be read, or
+//! the build has no key, the GitHub releases API supplies release notes and
+//! manual download links. Neither ever creates a [`super::ReleaseAsset`]: installing still
 //! requires `Runtime::check_app_update` and the platform installer checks.
 
 use std::{cmp::Ordering, time::Duration};

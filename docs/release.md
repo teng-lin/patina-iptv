@@ -690,7 +690,8 @@ manual step:
    `publish` will upload, before anything is public.
 2. `sign-manifest` is the only job that receives the key. It runs in the
    `update-signing` environment with `contents: read` and no identity token.
-   It refuses a manifest naming another tag than the run's, signs, and checks
+   Before the key is used it fails unless the released commit is on
+   `origin/master`. It refuses a manifest naming another tag than the run's, signs, and checks
    the signature with its own verifier and with the pinned `minisign -V`.
    A rehearsal runs it in `release-rehearsal` with a throwaway key made in
    memory, never the real one.
@@ -698,9 +699,18 @@ manual step:
    `update.json` describes exactly the packages being uploaded, and adds both
    files to the draft. `SHA256SUMS` and the provenance attestations list
    `update.json`; the signature is outside them, since it signs `update.json`.
-   The release is published only after that.
+   The release is published only after that, and it gets GitHub's "Latest"
+   label only when it is the highest stable version (see below).
 4. `verify-published` checks the public `update.json` and its signature again
    against the public packages.
+
+**The "Latest" label.** The app reads
+`releases/latest/download/update.json`, so it follows GitHub's "Latest" label,
+and it refuses a manifest older than one it already accepted. `publish`
+therefore sets `--latest=false` on a release that is not above every published
+stable `vMAJOR.MINOR.PATCH` release: a maintenance v0.1.20 published after
+v0.2.0 never takes the label from v0.2.0. Do not move the label by hand to an
+older release.
 
 While `tools/ci/update-manifest-keys.txt` lists no key, the workflow publishes
 no manifest and the app keeps its GitHub release check, exactly as before. Once
@@ -721,7 +731,11 @@ a key is listed, a release without a valid signature is not published.
    from the `release` environment and its Android keystore.
 4. Add the environment secret `UPDATE_MANIFEST_KEY` with the contents of
    `update-manifest.key`. The successor's secret key never goes to GitHub.
-5. Run a [rehearsal](#release-rehearsal) before the next tag.
+5. Add a tag ruleset that allows only the owner to create, update or delete
+   `v*` tags. Any `v*` tag runs the release workflow of its own commit, and that
+   workflow could drop the `origin/master` check, so the ruleset is what keeps
+   an unmerged commit from being signed.
+6. Run a [rehearsal](#release-rehearsal) before the next tag.
 
 **Accepted risk and recovery.** Whoever takes over the GitHub account can sign
 an update with the environment's key, the same exposure the release assets
@@ -791,7 +805,9 @@ they neither freeze the host repositories nor promise byte-identical rebuilds.
 A build whose `tools/ci/update-manifest-keys.txt` lists a key discovers
 releases from the [signed update manifest](#signed-update-manifest) at
 `https://github.com/teng-lin/patina-iptv/releases/latest/download/update.json`,
-then reads the signature from that release's own tag. When the latest release
+then reads the signature from that release's own tag. Redirects may go only to
+`github.com`, `objects.githubusercontent.com` and
+`release-assets.githubusercontent.com`. When the latest release
 has no manifest or GitHub cannot be reached, it falls back to the GitHub release
 check for notes and manual download links; a manifest that does not verify is an
 error, never a fallback. The newest accepted manifest version is kept in

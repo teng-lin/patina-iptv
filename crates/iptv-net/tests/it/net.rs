@@ -184,6 +184,33 @@ async fn redirects_relative_cross_origin_and_cross_protocol() {
 }
 
 #[tokio::test]
+async fn a_redirect_host_allow_list_refuses_other_hosts_before_contacting_them() {
+    let target = TestServer::http(|_| Resp::ok("landed")).await;
+    let to = target.url("/final");
+    let origin = TestServer::http(move |_| Resp::redirect(302, &to)).await;
+    let client = |hosts: &[&str]| {
+        NetClient::new(NetConfig {
+            allow_private_fixture: true,
+            redirect_hosts: Some(hosts.iter().map(|host| (*host).to_owned()).collect()),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let error = client(&["github.com"])
+        .fetch(HttpRequest::get(origin.url("/start")))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, FetchErrorKind::Redirect, "{error}");
+    assert!(target.requests().is_empty());
+    let host = url::Url::parse(&target.url("/")).unwrap();
+    let response = client(&["github.com", host.host_str().unwrap()])
+        .fetch(HttpRequest::get(origin.url("/start")))
+        .await
+        .unwrap();
+    assert_eq!(response.body, b"landed");
+}
+
+#[tokio::test]
 async fn cross_origin_redirects_keep_only_transport_headers_and_the_referer_origin() {
     let target = TestServer::http(|_| Resp::ok("landed")).await;
     let to = target.url("/final");

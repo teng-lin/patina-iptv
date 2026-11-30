@@ -417,6 +417,36 @@ class Workflow(unittest.TestCase):
         (self.work / "manifest/update.json.minisig").unlink()
         self.assertIn("needs update.json and its signature", self.adopt().stderr)
 
+    def test_the_key_is_only_used_for_a_commit_on_master(self):
+        repository = self.work / "repository"
+        repository.mkdir()
+        def git(*arguments):
+            return subprocess.run(["git", "-C", str(repository), *arguments], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "-b", "master")
+        for name, value in (("user.name", "Synthetic"), ("user.email", "synthetic@example.invalid"),
+                            ("commit.gpgsign", "false")):
+            git("config", name, value)
+        git("commit", "-q", "--allow-empty", "-m", "merged")
+        merged = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/master", merged)
+        git("checkout", "-q", "-b", "unmerged")
+        git("commit", "-q", "--allow-empty", "-m", "unmerged")
+        unmerged = git("rev-parse", "HEAD")
+
+        def check(commit):
+            return subprocess.run([sys.executable, str(SCRIPT), "on-master", commit], cwd=repository,
+                                  capture_output=True, text=True)
+        self.assertEqual(check(merged).returncode, 0, check(merged).stderr)
+        for commit in (unmerged, "f" * 40, "HEAD", "master"):
+            with self.subTest(commit=commit):
+                result = check(commit)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue("not on origin/master" in result.stderr or "full commit SHA" in result.stderr,
+                                result.stderr)
+        git("update-ref", "-d", "refs/remotes/origin/master")
+        self.assertNotEqual(check(merged).returncode, 0, "no origin/master fails closed")
+
     def test_install_minisign_pins_each_supported_runner(self):
         tool = module("sign-update-manifest")
         self.assertEqual(set(tool.MINISIGN), {("Linux", "x86_64"), ("Darwin", "arm64")})
@@ -442,7 +472,18 @@ class Publication(unittest.TestCase):
             provenance.verify(dist, "synthetic/repo", "a" * 40, "refs/tags/v9.8.7",
                               lambda command, check: calls.append(Path(command[3]).name))
             self.assertEqual(calls, ["SHA256SUMS", "update.json"])
-            (dist / "orphan.minisig").write_text("signature")
+            # Only update.json.minisig is treated as a signature; any other
+            # .minisig is an ordinary file, listed and attested like the rest.
+            (dist / "other.minisig").write_text("signature")
+            self.assertIn("other.minisig", [path.name for path in publish.assets(dist)])
+            self.assertEqual([path.name for path in publish.signatures(dist)], ["update.json.minisig"])
+            calls.clear()
+            provenance.verify(dist, "synthetic/repo", "a" * 40, "refs/tags/v9.8.7",
+                              lambda command, check: calls.append(Path(command[3]).name))
+            self.assertIn("other.minisig", calls)
+            self.assertNotIn("update.json.minisig", calls)
+            # The manifest signature is never released without its manifest.
+            (dist / "update.json").unlink()
             with self.assertRaises(SystemExit):
                 publish.signatures(dist)
 

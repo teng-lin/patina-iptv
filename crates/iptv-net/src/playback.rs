@@ -1419,6 +1419,7 @@ async fn fetch(session: &Session, prepared: &Prepared) -> Option<reqwest::Respon
         &session.public_client,
         prepared.clone(),
         10,
+        None,
         "playback",
     )
     .await

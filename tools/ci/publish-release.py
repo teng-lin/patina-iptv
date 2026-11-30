@@ -23,12 +23,15 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 
 CHECKSUMS = "SHA256SUMS"
-SIGNED = ".minisig"
+# The only signature file a release carries: it signs update.json, which
+# SHA256SUMS lists (tools/ci/update_manifest.py).
+MANIFEST_SIGNATURE = "update.json.minisig"
 SPEC = importlib.util.spec_from_file_location("build_provenance", Path(__file__).with_name("build-provenance.py"))
 provenance = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(provenance)
@@ -80,23 +83,21 @@ def entries(directory):
 
 
 def assets(directory):
-    """Every file to release, by name, checksum file and signatures aside.
+    """Every file to release, by name, checksum file and manifest signature aside.
 
-    A minisign signature signs a file listed in SHA256SUMS, so listing the
+    The signature signs update.json, which SHA256SUMS lists, so listing the
     signature too would make each depend on the other."""
-    files = [path for path in entries(directory) if path.name != CHECKSUMS and not path.name.endswith(SIGNED)]
+    files = [path for path in entries(directory) if path.name not in (CHECKSUMS, MANIFEST_SIGNATURE)]
     if not files:
         raise SystemExit(f"no files to release in {directory}")
     return files
 
 
 def signatures(directory):
-    """The minisign signatures to release, each beside the listed file it signs."""
-    found = [path for path in entries(directory) if path.name.endswith(SIGNED)]
-    listed = {path.name for path in assets(directory)}
-    for path in found:
-        if path.name.removesuffix(SIGNED) not in listed:
-            raise SystemExit(f"{path.name} signs a file that is not released")
+    """update.json.minisig when it is released, beside the update.json it signs."""
+    found = [path for path in entries(directory) if path.name == MANIFEST_SIGNATURE]
+    if found and "update.json" not in {path.name for path in assets(directory)}:
+        raise SystemExit(f"{MANIFEST_SIGNATURE} signs an update.json that is not released")
     return found
 
 
@@ -163,6 +164,27 @@ def release_notes(directory):
     return "\n".join(lines)
 
 
+def stable_version(tag):
+    match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag or "")
+    return tuple(map(int, match.groups())) if match else None
+
+
+def highest_stable(tag):
+    """Whether `tag` is above every other published stable vMAJOR.MINOR.PATCH release."""
+    version = stable_version(tag)
+    if version is None:
+        raise SystemExit(f"{tag} is not a vMAJOR.MINOR.PATCH release tag")
+    result = gh("release", "list", "--json", "tagName,isDraft,isPrerelease", "--limit", "1000")
+    if result.returncode != 0:
+        raise SystemExit(f"could not list releases to decide Latest: {result.stderr.strip()}")
+    releases = json.loads(result.stdout)
+    if not isinstance(releases, list) or len(releases) >= 1000:
+        raise SystemExit("could not read the complete list of releases to decide Latest")
+    others = [stable_version(release.get("tagName")) for release in releases
+              if not release.get("isDraft") and not release.get("isPrerelease") and release.get("tagName") != tag]
+    return all(other is None or other < version for other in others)
+
+
 def publish(directory, tag, notes=None, rehearsal=False):
     state = refuse_public(tag)
     verify_checksums(directory)
@@ -186,7 +208,12 @@ def publish(directory, tag, notes=None, rehearsal=False):
     for name in sorted(set(present) - {path.name for path in files}):
         must("release", "delete-asset", tag, name, "--yes")
     if not rehearsal:
-        must("release", "edit", tag, "--draft=false")
+        # The app finds new releases through GitHub's "Latest" label
+        # (releases/latest/download/update.json), and refuses a manifest older
+        # than one it accepted. A maintenance release of an older line must
+        # never take the label from a higher version.
+        latest = "true" if highest_stable(tag) else "false"
+        must("release", "edit", tag, "--draft=false", f"--latest={latest}")
 
 
 def main(arguments):

@@ -9,7 +9,6 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::Mutex,
     time::Duration,
 };
 
@@ -116,8 +115,6 @@ pub(super) fn floor_path(data_dir: &Path) -> PathBuf {
     crate::storage::sibling(data_dir, "app-update").join("accepted.json")
 }
 
-static FLOOR: Mutex<()> = Mutex::new(());
-
 fn read_floor(path: &Path) -> Option<[u32; 3]> {
     let bytes = std::fs::read(path).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
@@ -129,18 +126,26 @@ fn read_floor(path: &Path) -> Option<[u32; 3]> {
 
 /// Refuse a manifest older than the newest one accepted, then remember it.
 /// The same version is accepted again so an offer survives later checks.
+///
+/// An exclusive lock on `accepted.lock` beside the record serializes every
+/// check, in this process and any other, from reading the floor to replacing
+/// it, so a slower check can never write a lower version over a newer one.
 pub(super) fn accept(path: &Path, version: &str) -> io::Result<bool> {
     let offered = super::selection::version(version).ok_or(io::ErrorKind::InvalidInput)?;
-    let _serialized = FLOOR
-        .lock()
-        .map_err(|_| io::Error::from(io::ErrorKind::Other))?;
+    let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    std::fs::create_dir_all(directory)?;
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("lock"))?;
+    lock.lock()?;
     let floor = read_floor(path);
     if floor.is_some_and(|floor| offered < floor) {
         return Ok(false);
     }
     if floor != Some(offered) {
-        let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        std::fs::create_dir_all(directory)?;
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         serde_json::to_writer(
             &mut temp,
@@ -164,12 +169,27 @@ fn releases() -> Option<(String, bool)> {
     Some((RELEASES.into(), true))
 }
 
-fn client() -> Option<NetClient> {
-    // GitHub answers release downloads with a redirect to its asset host.
-    // Everything fetched here is authenticated by the signature, not the host.
+/// GitHub answers a release download with a redirect to its asset host.
+/// Redirects may go only there; the signature authenticates the bytes.
+const REDIRECT_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+fn client(base: &str, public_only: bool) -> Option<NetClient> {
+    let mut hosts: Vec<String> = REDIRECT_HOSTS
+        .iter()
+        .map(|host| (*host).to_owned())
+        .collect();
+    if !public_only {
+        // A loopback test fixture may redirect to its own host only.
+        hosts.push(url::Url::parse(base).ok()?.host_str()?.to_owned());
+    }
     NetClient::new(NetConfig {
         user_agent: super::USER_AGENT.into(),
         allow_files: false,
+        redirect_hosts: Some(hosts),
         max_redirects: 5,
         max_buffered_bytes: MAX_MANIFEST,
         max_streamed_bytes: MAX_MANIFEST as u64,
@@ -193,7 +213,8 @@ async fn get(
         .fetch(request)
         .await
         .map_err(|error| match error.kind {
-            FetchErrorKind::TooLarge => Failure::Rejected,
+            // Too large, or redirected anywhere but GitHub's release hosts.
+            FetchErrorKind::TooLarge | FetchErrorKind::Redirect => Failure::Rejected,
             _ => Failure::Unreachable,
         })?;
     match response.status {
@@ -220,7 +241,7 @@ pub(super) async fn fetch_latest(
     keys: &Keys,
     floor: &Path,
 ) -> Result<Value, Failure> {
-    let client = client().ok_or(Failure::Unreachable)?;
+    let client = client(base, public_only).ok_or(Failure::Unreachable)?;
     let manifest = get(
         &client,
         format!("{base}/latest/download/{MANIFEST}"),

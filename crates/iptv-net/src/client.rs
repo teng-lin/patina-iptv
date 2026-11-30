@@ -22,6 +22,10 @@ pub struct NetConfig {
     /// stalled download however large the download is.
     pub read_timeout: Duration,
     pub max_redirects: usize,
+    /// When set, a redirect may only go to one of these exact host names;
+    /// any other target fails with `FetchErrorKind::Redirect` before it is
+    /// contacted. `None` allows any host the other rules allow.
+    pub redirect_hosts: Option<Vec<String>>,
     /// Ceiling on the total time of one request: headers, redirects and the
     /// response body. A request's own `HttpRequest::timeout` (an import's
     /// remaining budget) applies when it is shorter. Large because a slow
@@ -63,6 +67,7 @@ impl Default for NetConfig {
             connect_timeout: Duration::from_secs(15),
             read_timeout: Duration::from_secs(60),
             max_redirects: 10,
+            redirect_hosts: None,
             request_timeout: Duration::from_secs(30 * 60),
             max_streamed_bytes: 512 << 20,
             user_agent: iptv_providers::xtream::DEFAULT_USER_AGENT.to_owned(),
@@ -82,6 +87,7 @@ impl std::fmt::Debug for NetConfig {
             .field("connect_timeout", &self.connect_timeout)
             .field("read_timeout", &self.read_timeout)
             .field("max_redirects", &self.max_redirects)
+            .field("redirect_hosts", &self.redirect_hosts)
             .field("user_agent", &self.user_agent)
             .field("max_buffered_bytes", &self.max_buffered_bytes)
             .field("extra_roots", &self.extra_roots_der.len())
@@ -255,6 +261,7 @@ impl NetClient {
             public_client,
             req,
             self.config.max_redirects,
+            self.config.redirect_hosts.as_deref(),
             &shown,
         )
         .await

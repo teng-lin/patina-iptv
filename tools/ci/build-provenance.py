@@ -12,8 +12,8 @@ def verify(directory, repository, commit, ref, runner=subprocess.run):
     for artifact in sorted(directory.iterdir()):
         if artifact.is_symlink() or not artifact.is_file():
             raise ValueError("provenance subjects must be regular files")
-        if artifact.name.endswith(".minisig"):
-            # A minisign signature is outside SHA256SUMS (publish-release.py)
+        if artifact.name == "update.json.minisig":
+            # The manifest signature is outside SHA256SUMS (publish-release.py)
             # and authenticates itself against the committed key instead.
             continue
         runner(["gh", "attestation", "verify", str(artifact), "--repo", repository,

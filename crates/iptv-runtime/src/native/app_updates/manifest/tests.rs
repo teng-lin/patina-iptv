@@ -250,3 +250,64 @@ async fn a_floor_that_cannot_be_recorded_is_an_error_not_a_fallback() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(result, Err(Failure::Rejected));
 }
+
+#[tokio::test]
+async fn redirects_may_reach_only_github_s_release_hosts() {
+    let directory = tempfile::tempdir().unwrap();
+    let floor = directory.path().join("accepted.json");
+    // The fixture's own host stands in for GitHub's asset host.
+    let (result, requests) = fetch(
+        vec![
+            (302, b"/asset/update.json".to_vec(), Duration::ZERO),
+            (200, fixture("9.8.7.json"), Duration::ZERO),
+            (200, fixture("9.8.7.json.minisig"), Duration::ZERO),
+        ],
+        &floor,
+    )
+    .await;
+    assert_eq!(result.unwrap()["version"], "9.8.7");
+    assert!(requests[1].starts_with("GET /asset/update.json "));
+    // Anywhere else is refused before it is contacted, and is no fallback.
+    let (result, requests) = fetch(
+        vec![(
+            302,
+            b"http://localhost:9/update.json".to_vec(),
+            Duration::ZERO,
+        )],
+        &floor,
+    )
+    .await;
+    assert_eq!(result, Err(Failure::Rejected));
+    assert_eq!(requests.len(), 1);
+}
+
+#[test]
+fn a_concurrent_check_cannot_lower_the_floor() {
+    use std::sync::mpsc;
+    let directory = tempfile::tempdir().unwrap();
+    let floor = directory.path().join("accepted.json");
+    assert!(accept(&floor, "9.8.7").unwrap());
+    // Another process holds the lock while it records a newer version.
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(floor.with_extension("lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let (done, finished) = mpsc::channel();
+    let waiting = floor.clone();
+    let worker = std::thread::spawn(move || {
+        let result = accept(&waiting, "9.8.8");
+        done.send(()).unwrap();
+        result
+    });
+    assert!(
+        finished.recv_timeout(Duration::from_millis(200)).is_err(),
+        "a check waits for the lock before reading the floor"
+    );
+    std::fs::write(&floor, br#"{"schema":1,"version":"9.9.0"}"#).unwrap();
+    held.unlock().unwrap();
+    // It read the floor only after the lock: 9.8.8 is now a replay.
+    assert!(!worker.join().unwrap().unwrap());
+    assert_eq!(read_floor(&floor), Some([9, 9, 0]));
+}

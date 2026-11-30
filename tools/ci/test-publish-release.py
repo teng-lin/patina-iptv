@@ -29,6 +29,11 @@ if arguments[:2] == ["attestation", "verify"]:
     if "--predicate-type" not in arguments or "https://slsa.dev/provenance/v1" not in arguments:
         sys.exit("build predicate required")
     sys.exit(0)
+if arguments[:2] == ["release", "list"]:
+    if state.get("fail") == "list":
+        sys.exit("HTTP 502: synthetic outage")
+    print(json.dumps(state.get("others", [])))
+    sys.exit(0)
 if arguments[:2] != ["release", arguments[1]] or arguments[2] != "v9.8.7":
     sys.exit("unexpected gh call")
 action = arguments[1]
@@ -65,6 +70,7 @@ elif action == "edit":
     if "--draft=false" in arguments:
         state["release"] = "public"
         state["published"] = state.get("published", 0) + 1
+        state["latest"] = [a for a in arguments if a.startswith("--latest")]
 state_file.write_text(json.dumps(state))
 '''
 
@@ -118,10 +124,38 @@ class Publishing(unittest.TestCase):
         self.release("absent")
         result = self.run_script("publish")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.actions(), ["view", "create", "upload", "view", "edit"])
+        self.assertEqual(self.actions(), ["view", "create", "upload", "view", "list", "edit"])
         state = self.state()
         self.assertEqual((state["release"], state["published"]), ("public", 1))
         self.assertEqual(state["uploaded"], ["Patina-9.8.7-synthetic-sources.tar", "Patina-9.8.7-synthetic.apk", "SHA256SUMS"])
+
+    def test_only_the_highest_stable_version_becomes_latest(self):
+        # The app reads releases/latest/download/update.json and refuses a
+        # manifest older than one it accepted, so a maintenance release of an
+        # older line must not take the Latest label.
+        def release(tag, **flags):
+            return {"tagName": tag, "isDraft": False, "isPrerelease": False, **flags}
+        for others, latest in (
+                ([], "--latest=true"),
+                ([release("v9.8.6"), release("v9.7.10")], "--latest=true"),
+                ([release("v9.10.0")], "--latest=false"),
+                ([release("v10.0.0")], "--latest=false"),
+                ([release("v9.9.0", isDraft=True), release("v10.0.0-beta.1", isPrerelease=True),
+                  release("v9.9.9", isPrerelease=True), release("rehearsal-1001")], "--latest=true")):
+            with self.subTest(others=[o["tagName"] for o in others]):
+                self.checksums()
+                self.release("absent", others=others)
+                result = self.run_script("publish")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.state()["latest"], [latest])
+
+    def test_an_unreadable_release_list_does_not_publish(self):
+        self.checksums()
+        self.release("absent", fail="list")
+        result = self.run_script("publish")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("decide Latest", result.stderr)
+        self.assertEqual(self.state()["release"], "draft")
 
     def test_preview_notes_are_given_to_the_new_draft(self):
         self.checksums()
@@ -170,7 +204,7 @@ class Publishing(unittest.TestCase):
         self.release("draft")
         result = self.run_script("publish")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.actions(), ["view", "upload", "view", "edit"])
+        self.assertEqual(self.actions(), ["view", "upload", "view", "list", "edit"])
         self.assertTrue(self.state()["clobber"])
 
     def test_files_left_on_the_draft_by_an_earlier_attempt_are_removed(self):
@@ -178,7 +212,7 @@ class Publishing(unittest.TestCase):
         self.release("draft", assets=["Patina-9.8.7-synthetic.apk", "Patina-9.8.7-renamed.apk"])
         result = self.run_script("publish")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.actions(), ["view", "upload", "view", "delete-asset", "edit"])
+        self.assertEqual(self.actions(), ["view", "upload", "view", "delete-asset", "list", "edit"])
         self.assertEqual(self.state()["assets"], self.state()["uploaded"])
 
     def test_public_release_is_refused_before_any_write(self):

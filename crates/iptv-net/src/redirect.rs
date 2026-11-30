@@ -49,6 +49,7 @@ pub(crate) async fn execute(
     public_client: &reqwest::Client,
     mut p: Prepared,
     max: usize,
+    hosts: Option<&[String]>,
     shown: &str,
 ) -> Result<reqwest::Response, FetchError> {
     let redirect = |what: String| FetchError::new(FetchErrorKind::Redirect, what);
@@ -91,6 +92,18 @@ pub(crate) async fn execute(
             .map_err(|_| redirect("invalid redirect location".into()))?;
         if !matches!(next.scheme(), "http" | "https") {
             return Err(redirect("redirect to an unsupported scheme".into()));
+        }
+        if let Some(hosts) = hosts
+            && !next.host_str().is_some_and(|host| {
+                hosts
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(host))
+            })
+        {
+            return Err(redirect(format!(
+                "redirect to {} is not allowed",
+                origin(&next)
+            )));
         }
         if next.origin() != initial_origin {
             p.public_only = true;

@@ -112,9 +112,6 @@ const STATICS: &[(&str, &str)] = &[
     ("opening/revocation.rs", "MARKS"),
     // Per-tree filesystem publication gates shared by independent native services.
     ("private_files.rs", "TREES"),
-    // Serializes raising the accepted update-manifest version, a file beside
-    // the profile that discovery and installation checks both advance.
-    ("native/app_updates/manifest.rs", "FLOOR"),
     // Per-directory catalog replacement gate shared across owners and startup.
     ("storage.rs", "REPLACEMENT"),
     // Per-directory weak store-lane registry drained across file replacement.

@@ -480,6 +480,24 @@ class Workflow(unittest.TestCase):
         for name in ("manifest", "publish"):
             self.assertNotIn("secrets", without_comments(self.jobs[name]), name)
 
+    def test_the_key_is_used_only_for_a_commit_on_master(self):
+        job = self.jobs["sign-manifest"]
+        self.assertIn("fetch-depth: 0", job)
+        check = self.step("sign-manifest", "sign-update-manifest.py on-master")
+        signing = self.step("sign-manifest", "sign-update-manifest.py sign ")
+        self.assertLess(job.index(check), job.index(signing))
+        self.assertNotIn("if:", check.split("run:")[0])
+        self.assertNotIn("continue-on-error", job)
+        self.assertIn('on-master "${PROMOTED_COMMIT:-$GITHUB_SHA}"', check)
+        self.assertIn('if [ "$REHEARSAL" != true ]; then', check)
+        values = dict(re.findall(r"^      ([A-Z_]+): \$\{\{(.*)\}\}$", job, re.M))
+        self.assertEqual(render(evaluate(values["REHEARSAL"], run(**REHEARSAL))), "true")
+        for name, scenario in REAL_RUNS.items():
+            self.assertEqual(render(evaluate(values["REHEARSAL"], run(**scenario))), "false", name)
+        promoted = run(**MANUAL)
+        promoted["needs"]["plan"]["outputs"] = {"commit": "a" * 40}
+        self.assertEqual(render(evaluate(values["PROMOTED_COMMIT"], promoted)), "a" * 40)
+
     def test_the_signed_manifest_joins_the_release_before_its_checksums(self):
         publish = self.jobs["publish"]
         adopt = self.step("publish", "sign-update-manifest.py adopt")

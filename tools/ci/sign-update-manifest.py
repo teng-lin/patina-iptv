@@ -16,6 +16,11 @@ The release workflow calls each step from its own job:
   adopt DIST MANIFEST_DIR TAG SIGNING_DIR --repository R --commit SHA [--rehearsal-key PUB]
       `publish` job: verify the signature, check the manifest against the
       packages in DIST, and copy both files into DIST before SHA256SUMS.
+  on-master COMMIT
+      `sign-manifest`, before the key is used: fail unless COMMIT is on
+      origin/master, so a v* tag on an unmerged commit cannot get a release
+      signed. (A tag ruleset limiting who creates v* tags is the owner's
+      control: a tagged commit's own workflow could drop this step.)
   install-minisign DEST
       Download the pinned minisign release for this runner and check its SHA-256.
 """
@@ -27,6 +32,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -155,6 +161,19 @@ def adopt(arguments):
     print(f"adopted the signed update.json for {arguments.tag}")
 
 
+def on_master(arguments):
+    commit = arguments.commit
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SystemExit(f"{commit!r} is not a full commit SHA")
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "refs/remotes/origin/master"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        # 1: not an ancestor; anything else: unknown commit or no origin/master.
+        raise SystemExit(f"{commit} is not on origin/master: the update manifest is only signed for "
+                         f"merged commits ({result.stderr.strip() or 'not an ancestor'})")
+    print(f"{commit} is on origin/master")
+
+
 def install_minisign(arguments):
     key = (platform.system(), platform.machine())
     if key not in MINISIGN:
@@ -200,6 +219,9 @@ def main(argv):
     command.add_argument("--commit", required=True)
     command.add_argument("--rehearsal-key")
     command.set_defaults(run=adopt)
+    command = commands.add_parser("on-master")
+    command.add_argument("commit")
+    command.set_defaults(run=on_master)
     command = commands.add_parser("install-minisign")
     command.add_argument("dest")
     command.set_defaults(run=install_minisign)
