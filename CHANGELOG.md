@@ -18,6 +18,11 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- A playlist unchecked in the guide's **All playlists** menu can be checked
+  again from the same menu, on TV, phone, tablet and desktop. Before, its
+  row stayed greyed out and only **Settings → Playlists** could show it
+  again.
+
 - The play bar keeps its **Subtitles and tracks** (CC) button while a
   stream plays, even when the stream has no subtitles or other tracks to
   choose. It opens Subtitles, which then says "No subtitles available", and
