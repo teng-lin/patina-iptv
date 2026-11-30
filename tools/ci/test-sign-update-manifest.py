@@ -244,6 +244,9 @@ class Records(unittest.TestCase):
         with self.assertRaises(ValueError):
             manifest.validate(duplicated)
         self.assertEqual(len(manifest.summary("", "9.8.7")), 0)
+        # The app reads at most 64 KiB; a larger manifest fails in CI, not on devices.
+        with self.assertRaises(ValueError):
+            manifest.encode({**valid, "padding": "x" * manifest.MAX_MANIFEST})
 
     def test_the_summary_is_plain_text_from_the_changelog_section(self):
         changelog = ("# Changelog\n\n## [Unreleased]\n\n- Not yet.\n\n## [9.8.7] - 2026-12-01\n\n### Fixed\n\n"

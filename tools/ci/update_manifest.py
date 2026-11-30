@@ -340,7 +340,10 @@ def manifest(directory, repository, tag, commit, signed, released, summary_text)
 
 
 def encode(value):
-    return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+    data = (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+    if len(data) > MAX_MANIFEST:
+        raise ValueError(f"update.json is {len(data)} bytes; the app reads at most {MAX_MANIFEST}")
+    return data
 
 
 PACKAGE_SUFFIXES = {(platform, kind): suffix for platform, kind, suffix, _, _ in update_packages.formats()}

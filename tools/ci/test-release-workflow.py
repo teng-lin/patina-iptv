@@ -461,7 +461,15 @@ class Workflow(unittest.TestCase):
         for name, text in self.jobs.items():
             if name != "sign-manifest":
                 self.assertNotIn("UPDATE_MANIFEST_KEY", text, name)
-        self.assertEqual(re.search(r"^    if: (.*)$", job, re.M)[1], "needs.manifest.outputs.sign == 'true'")
+        gate = re.search(r"^    if: (.*)$", job, re.M)[1]
+        # always(): a promotion's skipped tests and package jobs must not skip it.
+        self.assertTrue(gate.startswith("always() && "), gate)
+        for manifest, sign, runs in (("success", "true", True), ("success", "false", False),
+                                     ("failure", "true", False), ("skipped", "", False)):
+            contexts = run(**TAG_PUSH)
+            contexts["needs"]["manifest"] = {"result": manifest, "outputs": {"sign": sign}}
+            with self.subTest(manifest=manifest, sign=sign):
+                self.assertIs(truthy(evaluate(gate, contexts)), runs)
         # It always installs the pinned minisign, and the signer always runs minisign -V.
         install = self.step("sign-manifest", "install-minisign")
         signing = self.step("sign-manifest", "sign-update-manifest.py sign ")

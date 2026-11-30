@@ -230,3 +230,23 @@ async fn a_missing_manifest_is_unreachable_but_a_missing_or_bad_signature_is_rej
     // Nothing rejected moved the floor.
     assert_eq!(read_floor(&floor), None);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_floor_that_cannot_be_recorded_is_an_error_not_a_fallback() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let locked = directory.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(locked.join("probe"), b"").is_ok() {
+        return; // Running as root: permissions cannot make the directory read-only.
+    }
+    let (result, _) = fetch(
+        responses(fixture("9.8.7.json"), Some(fixture("9.8.7.json.minisig"))),
+        &locked.join("accepted.json"),
+    )
+    .await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(result, Err(Failure::Rejected));
+}

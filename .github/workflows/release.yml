@@ -392,7 +392,9 @@ jobs:
     # write, and requests no identity token. A rehearsal signs with a key made
     # in memory and never receives the real one.
     needs: [plan, manifest]
-    if: needs.manifest.outputs.sign == 'true'
+    # always(): a promotion skips the tests and package jobs upstream, and a
+    # skipped ancestor would otherwise skip this job too.
+    if: always() && needs.manifest.result == 'success' && needs.manifest.outputs.sign == 'true'
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'update-signing' }}
     runs-on: ubuntu-24.04

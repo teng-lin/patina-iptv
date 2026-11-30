@@ -92,6 +92,8 @@ def public_file(directory, key_id, public):
 def sign(arguments):
     path = Path(arguments.manifest)
     data = path.read_bytes()
+    if len(data) > manifest.MAX_MANIFEST:
+        raise SystemExit(f"update.json is larger than the {manifest.MAX_MANIFEST} bytes the app reads")
     value = manifest.validate(json.loads(data))
     if value["tag"] != release_tag(arguments.tag):
         raise SystemExit(f"update.json names {value['tag']}, but this run releases {arguments.tag}")

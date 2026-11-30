@@ -734,6 +734,9 @@ already have, now reaching in-app installation.
   that carries a new key.
 - *A bad release* cannot be withdrawn: each installation refuses a manifest
   older than the newest it accepted. Ship a higher-numbered fix quickly.
+  Deleting a release, or moving GitHub's "Latest" label back to an older one,
+  makes installations that saw the newer manifest report "The update could not
+  be verified" until a higher version is published.
 
 Unsigned candidate packages and their checked evidence are retained for 30 days
 in Actions. A promoted release publishes `candidate-manifest.json` with checksums

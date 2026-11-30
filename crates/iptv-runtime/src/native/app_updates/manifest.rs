@@ -253,8 +253,10 @@ pub(super) async fn fetch_latest(
     let version = value["version"].as_str().unwrap_or_default().to_owned();
     let accepted = tokio::task::spawn_blocking(move || accept(&floor, &version))
         .await
-        .map_err(|_| Failure::Unreachable)?
-        .map_err(|_| Failure::Unreachable)?;
+        // The manifest was read: failing to record it is an error, never a
+        // reason to fall back to unauthenticated release information.
+        .map_err(|_| Failure::Rejected)?
+        .map_err(|_| Failure::Rejected)?;
     if !accepted {
         return Err(Failure::Rejected);
     }
