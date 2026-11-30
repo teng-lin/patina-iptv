@@ -247,9 +247,7 @@ impl Scenario {
 
     /// From the guide: "Delete stored guide data", confirmed.
     fn delete_guide_data(&mut self) {
-        rail(&mut self.app, "Settings");
-        step(self.app.press("text:TV guide data"));
-        step(self.app.press("text:Guide sources"));
+        self.guide_settings();
         self.confirm_guide_deletion();
         to_guide(&mut self.app);
         step(self.app.wait_for_gone("text:/ Now$/", IMPORT));
@@ -284,6 +282,20 @@ impl Scenario {
         step(self.app.press("text:TV guide data"));
         step(self.app.press("text:Guide sources"));
         step(self.app.wait_for("id:guide-sources-screen"));
+        // The screen opens with the guide sources the app holds and reads
+        // the store's again. Its rows act on whatever item is at their
+        // place when the press arrives, so press nothing until it shows
+        // what is stored: a row going meanwhile moves the next one there.
+        let stored = store(&self.data).guide_sources(self.source).unwrap().len();
+        let row = |n: usize| format!("id:guide-data-list >> text:/^{n}\\.  /");
+        let (last, past) = (row(stored), row(stored + 1));
+        step(
+            self.app
+                .wait_until("the stored guide sources on screen", IMPORT, |screen| {
+                    (stored == 0 || screen.matches(&last).unwrap())
+                        && !screen.matches(&past).unwrap()
+                }),
+        );
     }
 
     /// From the guide: the settings' "Update the guide now".
@@ -453,16 +465,7 @@ fn a_guide_check_due_during_a_refresh_waits_for_it() {
     // The update waits for the guide, then loses it to the deletion.
     s.server.hold();
     let asked = s.server.requests();
-    rail(&mut s.app, "Settings");
-    step(s.app.press("text:TV guide data"));
-    step(s.app.press("text:Guide sources"));
-    step(s.app.wait_for("text:Update the guide now"));
-    let action = if s.app.screen().matches("text:Retry").unwrap() {
-        "text:Retry"
-    } else {
-        "text:Update the guide now"
-    };
-    step(s.app.press(action));
+    s.update_now();
     s.until_asked(asked);
     step(s.app.wait_for("id:guide-sources-screen >> text:Updating…"));
     assert!(
