@@ -16,6 +16,9 @@ is below 1.0, a minor release may change behavior.
 - With **Play the focused channel by itself** on, a slow start no longer
   tunes a placeholder channel before your playlist appears, and **Play the
   last channel on start** still plays your last channel.
+- Restoring a backup no longer deletes this device's diagnostic log files
+  and last crash report, so a diagnostic log exported after restoring over
+  a damaged library still reports the crash that came before.
 
 ## [0.1.14] - 2026-11-29
 
