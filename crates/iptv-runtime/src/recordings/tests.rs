@@ -1613,3 +1613,33 @@ fn cast_claim_replaces_main_viewer_and_counts_until_release() {
     drop(claim);
     assert!(owner.reserve_viewing(0, source));
 }
+
+/// An allowance the shown playlist's account reports holds for the next
+/// admission at once: the periodic context sync (a UI timer) can come
+/// later than a multiview pick that follows the report.
+#[tokio::test]
+async fn a_raised_allowance_admits_the_next_stream_at_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(&directory.path().join("generated-app"));
+    automatic_streams(&owner);
+    let request = seed(&owner, &server()).await;
+    let source = SourceId(request.source);
+    crate::stored::note_shown(&owner, Some(source));
+    refresh_accounts(&owner.services(), owner.recordings.shared())
+        .await
+        .unwrap();
+    // Playing before the account reports, as multiview's first tile.
+    assert!(owner.reserve_viewing(0, source));
+    owner.emit(crate::RuntimeEvent::AccountStreams(Some(1)));
+    owner.sync_recording_contexts();
+    assert!(
+        !owner.live_viewing_fits(None, source, "generated-other"),
+        "one stream at once, taken"
+    );
+    owner.emit(crate::RuntimeEvent::AccountStreams(Some(2)));
+    assert_eq!(owner.streams_at_once(source), 2);
+    assert!(
+        owner.live_viewing_fits(None, source, "generated-other"),
+        "a second stream fits once two are allowed"
+    );
+}

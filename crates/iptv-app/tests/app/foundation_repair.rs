@@ -290,6 +290,9 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.press("text:Show this playlist");
     let closed = t.app.close_settings();
     t.ok("settings closed", closed);
+    // Settings close on the combined guide, which lists the viewer's
+    // channel too; play it once the switch shows the viewer alone.
+    t.gone("id:guide-row >> text:Synthetic Amber", 10);
     t.wait("id:guide-row >> text:Synthetic Viewer", 10);
     t.press("id:guide-row >> text:Synthetic Viewer");
     crate::cov_data::until(
