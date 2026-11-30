@@ -2275,12 +2275,11 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     step(app.open_playlist_actions("Generated file playlist"));
     step(app.wait_for("text:Show this playlist"));
     step(app.press("text:Show this playlist"));
-    step(app.wait_for_within("text:Generated local live", Duration::from_secs(20)));
-    assert_eq!(
-        app.screen().count("text:/^Generated live/").unwrap(),
-        0,
-        "the M3U playlist alone is on screen"
-    );
+    // Settings closes on the combined guide, which lists the M3U channel
+    // too; the switch shows the M3U playlist alone once its stored channels
+    // are read.
+    step(app.wait_for_gone("text:/^Generated live/", Duration::from_secs(20)));
+    step(app.wait_for("text:Generated local live"));
     open_movies(&mut app);
     step(app.wait_for("text:Movie and series imports are off for this playlist."));
     step(app.wait_for("id:vod-empty >> label:Playlist settings"));
