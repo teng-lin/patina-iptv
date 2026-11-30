@@ -232,7 +232,9 @@ class Workflows(unittest.TestCase):
                        'inputs': {'tier': tier}, 'vars': {'VALIDATION_REUSE_PR_RESULTS': variable}}
             with self.subTest(event=event, ref=ref, tier=tier, variable=variable):
                 self.assertEqual(expressions.evaluate(switch, context) or '', expected)
-                self.assertEqual(bool(expressions.evaluate(token, context)), event == 'push')
+                # Pull requests also read runs for incremental planning, which is on
+                # unless VALIDATION_INCREMENTAL_PR_PLAN is 'false' (tested separately).
+                self.assertEqual(bool(expressions.evaluate(token, context)), event in ('push', 'pull_request'))
         plan = module('validation-plan')
         self.assertIn('reused_lanes: ${{ steps.select.outputs.reused_lanes }}', workflow)
         self.assertIn("skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}",
@@ -251,7 +253,7 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('reuse', candidate)
         self.assertIn("needs.plan.outputs.candidate_build == 'true'", candidate)
 
-    def test_incremental_pr_planning_is_a_pull_request_opt_in_with_a_read_token(self):
+    def test_incremental_pr_planning_is_on_for_pull_requests_unless_switched_off(self):
         expressions = module('test-release-workflow')
         workflow = (ROOT / '.github/workflows/validation.yml').read_text()
         step = workflow.split('      - name: Select validation for this commit\n', 1)[1].split('      - name:', 1)[0]
@@ -259,8 +261,10 @@ class Workflows(unittest.TestCase):
         token = re.search(r'GH_TOKEN: \$\{\{(.*?)\}\}', step)[1]
         for event, variable, expected_switch, expected_token in (
                 ('pull_request', 'true', 'true', True),
-                ('pull_request', None, '', False),
-                ('pull_request', 'false', 'false', False),
+                ('pull_request', None, 'true', True),
+                ('pull_request', '', 'true', True),
+                ('pull_request', 'off', 'true', True),
+                ('pull_request', 'false', '', False),
                 ('push', 'true', '', True),
                 ('merge_group', 'true', '', False),
                 ('schedule', 'true', '', False)):

@@ -297,10 +297,10 @@ without reuse still do, and the cache pruner never removes a family's newest ent
 A PR that already passed a ready run is often updated only to merge master,
 for example to resolve a `CHANGELOG.md` conflict. Planning from the whole PR
 diff (`base...head`) would then rerun every lane the PR's Rust changes selected,
-even though that code is unchanged. Set the repository variable
-`VALIDATION_INCREMENTAL_PR_PLAN` to `true` to plan such a push only from what
-the PR's own patch changed since that run. When it is unset, or set to any
-other value, every push plans the whole PR, which is the default.
+even though that code is unchanged. By default such a push plans only from
+what the PR's own patch changed since that run. Setting the repository variable
+`VALIDATION_INCREMENTAL_PR_PLAN` to `false` is the kill switch: every push then
+plans the whole PR. Any other value, or none, leaves incremental planning on.
 
 This applies to `synchronize`, `ready_for_review` and `reopened` events. The plan
 step looks among the PR branch's 50 newest successful `pull_request` Validation
