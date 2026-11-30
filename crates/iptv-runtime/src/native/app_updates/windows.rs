@@ -192,6 +192,18 @@ mod tests {
         asset
     }
 
+    /// A stand-in for the viewer whose exit the helper waits on: it runs
+    /// until its stdin closes. `cmd.exe` rather than a second PowerShell,
+    /// whose start can take a minute on a loaded runner (#496).
+    fn viewer(system: &std::path::Path) -> Child {
+        Command::new(system.join("cmd.exe"))
+            .args(["/d", "/c", "set /p _="])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn dropping_the_runtime_waiter_kills_the_held_verifier_before_cleaning_locked_bytes() {
         let directory = tempfile::tempdir().unwrap();
@@ -213,14 +225,14 @@ mod tests {
                 "[Threading.Thread]::Sleep(60000)"
             ),
         ));
+        // Wait for the verifier to hold the lock, however long PowerShell
+        // takes to start (#496); one that exits instead fails the test.
         tokio::select! {
-            _ = &mut waiter => panic!("held verifier unexpectedly completed"),
+            _ = &mut waiter => panic!("held verifier completed before it locked the stage"),
             _ = async {
-                tokio::time::timeout(Duration::from_secs(30), async {
-                    while !marker.exists() {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
-                }).await.expect("verifier did not acquire the stage lock");
+                while !marker.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
             } => {}
         }
         assert!(location.exists());
@@ -267,17 +279,7 @@ mod tests {
     fn an_armed_handoff_survives_owner_drop_and_finishes_after_the_viewer_exits() {
         let directory = tempfile::tempdir().unwrap();
         let system = system_directory().unwrap();
-        let mut parent = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[Console]::In.ReadLine()",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut parent = viewer(&system);
         let bytes = std::fs::read(system.join("whoami.exe")).unwrap();
         let mut stage = tempfile::Builder::new()
             .suffix(".exe")
@@ -362,17 +364,7 @@ mod tests {
         let bytes = std::fs::read(system.join("whoami.exe")).unwrap();
         let digest = format!("{:x}", Sha256::digest(&bytes));
         for confirm in [true, false] {
-            let mut parent = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "[Console]::In.ReadLine()",
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut parent = viewer(&system);
             let mut stage = tempfile::Builder::new()
                 .suffix(".exe")
                 .tempfile_in(dir.path())
