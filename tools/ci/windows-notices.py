@@ -20,6 +20,13 @@ for dll in (runtime / "libmpv-2.dll", stage / "libmpv-2.dll"):
     actual = sha256(dll)
     if actual != pin["dll_sha256"] or actual != inventory["build"]["dll_sha256"]:
         raise RuntimeError("Installer libmpv DLL does not match its pinned source inventory")
+for name, key in (("libEGL.dll", "egl_dll_sha256"), ("libGLESv2.dll", "gles_dll_sha256")):
+    expected = pin.get(key)
+    if expected:
+        for dll in (runtime / name, stage / name):
+            actual = sha256(dll)
+            if actual != expected or actual != inventory["build"].get(key):
+                raise RuntimeError(f"Installer {name} does not match its pinned source inventory")
 if any(inventory["build"].get(key) != pin[key] for key in ("tag", "source_url", "source_sha256")):
     raise RuntimeError("libmpv inventory does not match retained source release")
 lock = json.loads((runtime / "sources.lock.json").read_text(encoding="utf-8"))

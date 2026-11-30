@@ -62,6 +62,8 @@ mod map;
 mod pip;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_angle;
 mod worker;
 #[cfg(windows)]
 use win as platform;

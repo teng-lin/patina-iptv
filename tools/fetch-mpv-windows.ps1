@@ -15,4 +15,14 @@ Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
 if ((Get-FileHash (Join-Path $destination 'libmpv-2.dll') -Algorithm SHA256).Hash -ne $pin.dll_sha256) {
     throw 'libmpv DLL checksum mismatch'
 }
+foreach ($pair in @(@('libEGL.dll', 'egl_dll_sha256'), @('libGLESv2.dll', 'gles_dll_sha256'))) {
+    $expected = $pin.($pair[1])
+    if ($expected) {
+        if ($expected -notmatch '^[a-f0-9]{64}$') { throw "Invalid $($pair[1]) in manifest" }
+        $path = Join-Path $destination $pair[0]
+        if (!(Test-Path $path) -or (Get-FileHash $path -Algorithm SHA256).Hash -ne $expected) {
+            throw "$($pair[0]) checksum mismatch"
+        }
+    }
+}
 Write-Host "libmpv ready in $destination"

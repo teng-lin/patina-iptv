@@ -7,6 +7,14 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Changed
+
+- Windows video playback now uses GPU hardware decoding (`d3d11va`) and
+  Direct3D 11 ANGLE rendering at native display DPI instead of CPU software
+  decoding and scaling, significantly reducing CPU usage and improving sharpness
+  on HiDPI screens (with automatic software fallback when GPU acceleration is
+  unavailable).
+
 ### Fixed
 
 - **Record** pressed in the last seconds of a program, or at the end of an

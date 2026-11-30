@@ -41,11 +41,8 @@ pub const MPV_ERROR_UNKNOWN_FORMAT: c_int = -17;
 
 pub const MPV_RENDER_PARAM_INVALID: c_int = 0;
 pub const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
-#[cfg(not(windows))]
 pub const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
-#[cfg(not(windows))]
 pub const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
-#[cfg(not(windows))]
 pub const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
 pub const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 #[cfg(not(windows))]
@@ -115,18 +112,15 @@ pub struct mpv_render_param {
     pub data: *mut c_void,
 }
 
-#[cfg(not(windows))]
 pub type GetProcAddress =
     unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void;
 
-#[cfg(not(windows))]
 #[repr(C)]
 pub struct mpv_opengl_init_params {
     pub get_proc_address: Option<GetProcAddress>,
     pub get_proc_address_ctx: *mut c_void,
 }
 
-#[cfg(not(windows))]
 #[repr(C)]
 pub struct mpv_opengl_fbo {
     pub fbo: c_int,
@@ -191,7 +185,6 @@ unsafe extern "C" {
         callback: Option<Callback>,
         callback_ctx: *mut c_void,
     );
-    #[cfg(not(windows))]
     pub fn mpv_render_context_update(ctx: *mut mpv_render_context) -> u64;
     #[cfg(not(windows))]
     pub fn mpv_render_context_get_info(
