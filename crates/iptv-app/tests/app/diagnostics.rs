@@ -192,11 +192,21 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
     step(app.on_share(nsh_core::share::ShareOutcome::shared(Some(
         "synthetic.mail".into(),
     ))));
-    for _ in 0..2 {
+    for shared in [2, 3] {
         step(app.press("text:Send a diagnostic log"));
         step(app.wait_for("text:Send a diagnostic log?"));
         step(app.press_key("enter"));
-        step(app.wait_for_within("text:Diagnostic log shared", Duration::from_secs(10)));
+        // The export runs in a task after the key settles, and the first
+        // share's "shared" notice is still on screen for the second: wait
+        // for this share itself.
+        step(app.wait_until(
+            "this diagnostic log shared",
+            Duration::from_secs(10),
+            |screen| {
+                screen.shares().len() == shared
+                    && screen.matches("text:Diagnostic log shared").unwrap()
+            },
+        ));
     }
     let shares = app.screen().shares();
     assert_eq!(shares.len(), 3);
