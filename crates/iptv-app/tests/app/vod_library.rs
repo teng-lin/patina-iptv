@@ -2078,7 +2078,7 @@ fn provider(failing: bool, movies: bool) -> Arc<Mutex<Provider>> {
 
 #[test]
 fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
-    use crate::cov_data::{IMPORT, act, rail, to_guide, until};
+    use crate::cov_data::{IMPORT, act, rail, to_guide};
 
     let Some(home) = isolated!() else { return };
     let provider = provider(false, true);
@@ -2110,9 +2110,14 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     iptv_app::hold_reports(true);
     rail(&mut app, "Playlists");
     act(&mut app, "Generated provider", "Refresh now");
-    until(&mut app, "refresh report held", IMPORT, |_| {
-        iptv_app::reports_waiting() > 0
-    });
+    // `cov_data::until` moves a manual clock; this app runs on the
+    // system's, and the report comes from off the UI thread.
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "refresh report held",
+        IMPORT,
+        || iptv_app::reports_waiting() > 0,
+    ));
     to_guide(&mut app);
     step(app.open_guide_groups());
     step(app.press_key("left"));
