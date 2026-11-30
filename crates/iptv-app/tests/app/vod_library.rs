@@ -2280,6 +2280,11 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     // are read.
     step(app.wait_for_gone("text:/^Generated live/", Duration::from_secs(20)));
     step(app.wait_for("text:Generated local live"));
+    assert_eq!(
+        app.screen().count("text:/^Generated live/").unwrap(),
+        0,
+        "the M3U playlist alone is on screen"
+    );
     open_movies(&mut app);
     step(app.wait_for("text:Movie and series imports are off for this playlist."));
     step(app.wait_for("id:vod-empty >> label:Playlist settings"));
