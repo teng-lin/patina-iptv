@@ -1097,3 +1097,36 @@ fn a_restore_keeps_this_computers_firewall_notice() {
     preserve_non_backup_entries(previous.path(), root.path()).unwrap();
     assert!(root.path().join(name).exists());
 }
+
+/// #455: the desktop log and the last crash report describe this computer's
+/// runs, not the backup's library; activating a restore keeps them.
+#[test]
+fn a_restore_keeps_this_computers_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original");
+    let target = dir.path().join("target");
+    seed(&original, "Generated original");
+    seed(&target, "Generated target");
+    let diagnostics = target.join("diagnostics");
+    fs::create_dir_all(&diagnostics).unwrap();
+    fs::write(diagnostics.join("patina.log"), "generated log line\n").unwrap();
+    fs::write(diagnostics.join("patina.log.1"), "generated older line\n").unwrap();
+    fs::write(diagnostics.join("last-panic.txt"), "thread=generated\n").unwrap();
+    let archive = dir.path().join("snapshot.patinabackup");
+    export(&original, &archive, &Settings::new().to_json_string()).unwrap();
+    stage(&target, &mut File::open(&archive).unwrap()).unwrap();
+    activate(&target).unwrap();
+    assert_eq!(
+        fs::read_to_string(diagnostics.join("patina.log")).unwrap(),
+        "generated log line\n"
+    );
+    assert_eq!(
+        fs::read_to_string(diagnostics.join("patina.log.1")).unwrap(),
+        "generated older line\n"
+    );
+    assert_eq!(
+        fs::read_to_string(diagnostics.join("last-panic.txt")).unwrap(),
+        "thread=generated\n"
+    );
+    assert!(!sibling(&target, "restore-previous").exists());
+}

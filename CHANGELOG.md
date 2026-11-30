@@ -13,6 +13,9 @@ is below 1.0, a minor release may change behavior.
   hour on a channel without guide data, now records instead of ending at
   once as a missed recording with nothing captured. When the program has
   less than a minute left, Record captures the next hour.
+- Restoring a backup no longer deletes this device's diagnostic log files
+  and last crash report, so a diagnostic log exported after restoring over
+  a damaged library still reports the crash that came before.
 
 ## [0.1.14] - 2026-11-29
 
