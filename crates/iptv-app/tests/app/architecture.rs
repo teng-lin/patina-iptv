@@ -73,6 +73,7 @@ const SHELL_STATICS: &[(&str, &str)] = &[
     ("shell/desktop.rs", "LAST_MOVE"),         // Pointer gesture clock.
     ("shell/desktop.rs", "TRAVELED"),          // Last pointer place, for Keys to Pointer.
     ("shell/desktop.rs", "QUITTING"),          // Stop and quit in progress (no second ask).
+    ("shell/desktop.rs", "HIDDEN_BY_CLOSE"),   // Closing hid the main window (#475).
     ("wiring/device.rs", "REPORTED"),          // Reactive handle of the host's device report.
     ("wiring/device.rs", "ACCESSIBILITY"), // Reactive handle of the host's accessibility report.
     ("kit/fonts.rs", "FITTED"),            // Font measurement cache.

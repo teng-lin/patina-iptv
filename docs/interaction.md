@@ -917,9 +917,10 @@ opens a player window beside the main one; they all follow the one-heard rule.
 
 ## Closing
 
-One contract on the desktops, with or without recordings. Closing the main window
-also closes every player window when recordings keep the app running, as when
-quitting.
+Closing a window affects that window only, with or without recordings
+(#475). While player windows are open, closing the main window hides it, with
+its own playback stopped, and they play on. Patina quits when its last window
+closes; an explicit Quit closes everything.
 
 | Action | Result |
 |---|---|
@@ -931,11 +932,13 @@ quitting.
 | A player window's compact ✕, or the system closing it | That window closes and its stream stops |
 | The main window's compact ✕, or the system closing it | Playback stops; the main window comes back on its guide. Patina never quits from it |
 | Minimizing the main window | Everything keeps playing |
-| Closing the main window, no recording running | Patina quits: every window closes |
-| Closing the main window while a recording runs, on macOS | The main window hides and **every** player stops: main, multiview and player windows. The recorder runs on with the Dock icon; opening Patina again shows the main window. Nothing plays meanwhile, and guide autoplay waits until the viewer moves to another channel |
-| Closing the main window while a recording runs, on Windows and Linux | Patina asks "Patina is recording": **Stop recording and quit** ends each recording as Stop does (what it holds is kept) and quits; **Keep recording** or Back leaves the window and everything in it as it was. No recorder runs without a window |
+| Closing the main window while player windows are open | The main window hides and its own playback stops (main and multiview): nothing plays or holds a connection out of sight. The player windows play on, and nothing is asked during a recording, since a window remains. New window (Ctrl+N, Cmd+N on macOS) or, on macOS, the Dock brings the main window back on its guide, playing nothing; guide autoplay waits until the viewer moves to another channel. While the main window is hidden, New window brings it back rather than opening another player window |
+| Closing the last player window while the main window is hidden | As closing the main window when it is Patina's last window, below. A minimized main window is not hidden: Patina goes on. Patina closing the player windows itself (another playlist shown) shows the main window again |
+| Closing the main window, its last window, no recording running | Patina quits |
+| Closing the main window, its last window, while a recording runs, on macOS | The main window hides and its playback stops. The recorder runs on with the Dock icon; opening Patina again shows the main window. Nothing plays meanwhile, and guide autoplay waits until the viewer moves to another channel |
+| Closing the main window, its last window, while a recording runs, on Windows and Linux | Patina asks "Patina is recording", the main window shown again if it was hidden: **Stop recording and quit** ends each recording as Stop does (what it holds is kept) and quits; **Keep recording** or Back leaves the window and everything in it as it was. No recorder runs without a window |
 | Quit (the menu's Quit or the platform's quit key) while recordings run | The same question first, the window shown again if it was hidden |
-| The system ending the session | Recordings stop with the recorder; what they hold is kept. The next start resumes one whose program is still on and finishes the others as partial recordings |
+| The system ending the session | Patina quits, player windows open or not. Recordings stop with the recorder; what they hold is kept. The next start resumes one whose program is still on and finishes the others as partial recordings |
 
 While a capture runs, Patina keeps the computer from idle sleep without root:
 an IOKit `PreventUserIdleSystemSleep` assertion on macOS, a logind
