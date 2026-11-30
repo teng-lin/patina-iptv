@@ -822,7 +822,9 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     actions(&mut app, "Alpha");
     step(app.wait_for("text:Show this playlist"));
     step(app.press("text:Show this playlist"));
-    step(app.wait_for_within("text:Only Alpha", Duration::from_secs(20)));
+    // Settings close on the combined guide, which lists Alpha's channel too.
+    step(app.wait_for_gone("text:/^Only Beta/", Duration::from_secs(20)));
+    step(app.wait_for("text:Only Alpha"));
     assert!(!app.screen().matches("text:/^Only Beta/").unwrap());
     assert!(!app.screen().matches("text:/^★ Shared/").unwrap());
 
@@ -1628,9 +1630,21 @@ fn leaving_combined_mode_cancels_a_missing_startup_channel_before_manual_return(
     actions(&mut app, "Alpha");
     step(app.wait_for("text:Show this playlist"));
     step(app.press("text:Show this playlist"));
-    step(app.wait_for_within("text:Only Alpha", Duration::from_secs(20)));
+    step(app.wait_for_gone("text:/^Only Beta/", Duration::from_secs(20)));
+    step(app.wait_for("text:Only Alpha"));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "Alpha stored as the shown playlist",
+        Duration::from_secs(10),
+        || {
+            crate::isolated::open_database(&path)
+                .unwrap()
+                .active_source()
+                .unwrap()
+                == Some(alpha)
+        },
+    ));
     let mut store = crate::isolated::open_database(&path).unwrap();
-    assert_eq!(store.active_source().unwrap(), Some(alpha));
     let channel = store.load_channels(beta, &ChannelQuery::default()).unwrap()[0]
         .channel
         .id

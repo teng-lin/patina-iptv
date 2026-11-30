@@ -519,6 +519,25 @@ impl Runtime {
             .copied()
     }
 
+    /// The shown playlist's account reported the streams it allows at once
+    /// (`limit`): admission counts with it from now on, not from the next
+    /// periodic [`Runtime::sync_recording_contexts`].
+    pub(crate) fn account_streams_reported(&self, limit: Option<u32>) {
+        let (Some(source), Some(limit)) = (self.catalog.shown_source(), limit) else {
+            return;
+        };
+        if self.recordings.is_detached() {
+            return;
+        }
+        let settings = self.services().settings();
+        let mut data = self.recordings.shared().lock();
+        data.provider_limits.insert(source.0, limit);
+        if data.limits.contains_key(&source.0) {
+            data.limits
+                .insert(source.0, connection_limit(&settings, Some(limit)));
+        }
+    }
+
     pub fn start_recordings(&self) {
         self.start_recording_host();
     }

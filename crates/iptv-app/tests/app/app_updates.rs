@@ -1092,3 +1092,194 @@ fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error()
         "the GitHub API was asked: {requests:?}"
     );
 }
+
+/// The stored playlist's last channel is Local C, so the cold start resumes
+/// it full screen before the launch check answers.
+fn resume_local_c(path: &std::path::Path, source: iptv_store_sqlite::SourceId) {
+    let channel = iptv_providers::m3u::parse_m3u(personalization::M3U)
+        .channels
+        .items[2]
+        .id
+        .clone();
+    let mut store = crate::isolated::open_database(path).unwrap();
+    store.set_active_source(source).unwrap();
+    drop(store);
+    std::fs::write(
+        path.parent()
+            .unwrap()
+            .join(format!("last_channel-{}", source.0)),
+        channel.as_str(),
+    )
+    .unwrap();
+}
+
+/// #498: a launch that resumes the last channel full screen shows the update
+/// question over the playing video, in the dialog title's size and color,
+/// rather than holding it until the viewer leaves playback. No (keyboard)
+/// and a click on No both dismiss it for the session without touching the
+/// stream or the full-screen mode.
+#[test]
+fn launch_notice_over_a_resumed_channel_dismissed_by_keys_keeps_playback() {
+    let Some(home) = isolated!() else { return };
+    notice_over_resumed_playback(home, false);
+}
+
+#[test]
+fn launch_notice_over_a_resumed_channel_dismissed_by_a_click_keeps_playback() {
+    let Some(home) = isolated!() else { return };
+    notice_over_resumed_playback(home, true);
+}
+
+fn notice_over_resumed_playback(home: crate::isolated::Home, click: bool) {
+    {
+        let api = Api::start();
+        api.serve(200, release("9.8.7", true));
+        let mut settings = Settings::new();
+        for (key, value) in [
+            ("general.resume_last_channel", true),
+            ("guide.autoplay", false),
+        ] {
+            settings.set(key, Value::Bool(value)).unwrap();
+        }
+        let before = iptv_app::player_opens(0);
+        let mut fixture =
+            personalization::launch_prepared(home, settings, false, resume_local_c, |_| {}, |_| {});
+        let app = &mut fixture.app;
+        step(app.wait_until(
+            "the last channel resumes full screen",
+            Duration::from_secs(20),
+            |_| iptv_app::player_has_source(0) && iptv_app::player_opens(0) > before,
+        ));
+        let question =
+            "id:app-update-notice >> text:A new version of Patina is available. Update now?";
+        step(app.wait_for_within(question, Duration::from_secs(20)));
+        assert!(
+            crate::desktop_workflows::video_full_screen(app),
+            "the notice shows over full-screen video without leaving it"
+        );
+        let shown = app.screen().span_style(question).unwrap();
+        let answer = app
+            .screen()
+            .span_style("id:app-update-notice >> text:No")
+            .unwrap();
+        assert_eq!(
+            shown.color,
+            nsh_core::Color((iptv_app::theme::LIST_TEXT << 8) | 0xff),
+            "the question is in the primary text color, not the dim secondary one"
+        );
+        assert!(
+            shown.font_size.0 > answer.font_size.0,
+            "the question reads larger than its buttons ({:?} vs {:?})",
+            shown.font_size,
+            answer.font_size
+        );
+        let opens = iptv_app::player_opens(0);
+        if click {
+            step(app.press("id:app-update-notice >> text:No"));
+        } else {
+            step(app.press_key("right"));
+            step(app.press_key("enter"));
+        }
+        step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+        assert!(
+            crate::desktop_workflows::video_full_screen(app),
+            "dismissing leaves full-screen playback"
+        );
+        assert!(iptv_app::player_has_source(0), "the stream keeps playing");
+        assert_eq!(iptv_app::player_opens(0), opens, "no stream reopens");
+        assert!(app.screen().opened_urls().is_empty(), "No opens nothing");
+        step(app.wait(Duration::from_secs(3)));
+        assert!(
+            !app.screen().matches("id:app-update-notice").unwrap(),
+            "the dismissed notice stays away in full screen"
+        );
+        step(app.press_key("backspace"));
+        step(
+            app.wait_until("Back shows the guide", Duration::from_secs(5), |screen| {
+                screen
+                    .view_style("id:guide-ui")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|s| s.effective_opacity > 0.0)
+            }),
+        );
+        step(app.wait(Duration::from_secs(1)));
+        assert!(
+            !app.screen().matches("id:app-update-notice").unwrap(),
+            "nor does it return over the guide this session"
+        );
+        assert_eq!(api.requests(), 1, "one launch check");
+    }
+}
+
+/// #517 with the signed manifest: the launch question about a manifest-
+/// authorized release shows over the resumed full-screen channel in the
+/// question style, and No leaves playback alone. The signed summary is
+/// what the update panel then shows as the release notes.
+#[test]
+fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_the_panel() {
+    let Some(home) = isolated!() else { return };
+    let releases = Releases::start();
+    releases.serve(
+        "/releases/latest/download/update.json",
+        200,
+        manifest_fixture("9.8.7.json"),
+    );
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        manifest_fixture("9.8.7.json.minisig"),
+    );
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("general.resume_last_channel", true),
+        ("guide.autoplay", false),
+    ] {
+        settings.set(key, Value::Bool(value)).unwrap();
+    }
+    let before = iptv_app::player_opens(0);
+    let mut fixture =
+        personalization::launch_prepared(home, settings, false, resume_local_c, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    step(app.wait_until(
+        "the last channel resumes full screen",
+        Duration::from_secs(20),
+        |_| iptv_app::player_has_source(0) && iptv_app::player_opens(0) > before,
+    ));
+    let question = "id:app-update-notice >> text:A new version of Patina is available. Update now?";
+    step(app.wait_for_within(question, Duration::from_secs(20)));
+    assert!(
+        crate::desktop_workflows::video_full_screen(app),
+        "the notice shows over full-screen video without leaving it"
+    );
+    let shown = app.screen().span_style(question).unwrap();
+    assert_eq!(
+        shown.color,
+        nsh_core::Color((iptv_app::theme::LIST_TEXT << 8) | 0xff),
+        "the signed release's question uses the question style"
+    );
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:app-update-notice >> text:No"));
+    step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    assert!(crate::desktop_workflows::video_full_screen(app));
+    assert_eq!(iptv_app::player_opens(0), opens, "no stream reopens");
+    step(app.wait(Duration::from_secs(3)));
+    step(app.press_key("backspace"));
+    step(
+        app.wait_until("Back shows the guide", Duration::from_secs(5), |screen| {
+            screen
+                .view_style("id:guide-ui")
+                .ok()
+                .flatten()
+                .is_some_and(|s| s.effective_opacity > 0.0)
+        }),
+    );
+    about(app);
+    step(app.wait_for("id:app-update-notes >> text:/Synthetic release 9.8.7./"));
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    let requests = releases.requests();
+    assert!(
+        requests.iter().all(|path| path.starts_with("/releases/")),
+        "only the signed manifest was asked, never the GitHub API: {requests:?}"
+    );
+}
