@@ -175,7 +175,10 @@ def evaluate(text, contexts):
 
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 SECRET_NAMES = sorted(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", WORKFLOW.read_text())))
-SIGNING_JOBS = ("sign", "windows-sign")
+# Package signing, then the update manifest's own key in its own environment.
+PACKAGE_SIGNING_JOBS = ("sign", "windows-sign")
+SIGNING_JOBS = (*PACKAGE_SIGNING_JOBS, "sign-manifest")
+ENVIRONMENTS = {"sign": "release", "windows-sign": "release", "sign-manifest": "update-signing"}
 
 
 def jobs(path=WORKFLOW):
@@ -197,7 +200,9 @@ def run(event, ref, rehearsal=None, secrets=True, platforms="android-desktop"):
     return {
         "github": {"event_name": event, "ref": ref, "ref_name": ref.rsplit("/", 1)[-1], "run_id": "1001",
                    "token": "synthetic-token", "repository": "synthetic-owner/synthetic-repo"},
-        "needs": {name: {"result": "success"} for name in ("plan", "tests", "package", "sign", "windows-sign", "verify-windows")},
+        "needs": {**{name: {"result": "success"} for name in ("plan", "tests", "package", "sign", "windows-sign",
+                                                              "verify-windows", "sign-manifest")},
+                  "manifest": {"result": "success", "outputs": {"sign": "true"}}},
         "inputs": inputs,
         "secrets": {name: f"SYNTHETIC-{name}" for name in SECRET_NAMES} if secrets else {},
     }
@@ -228,13 +233,14 @@ class Workflow(unittest.TestCase):
         return found
 
     def test_the_file_is_read_as_expected(self):
-        self.assertEqual(set(self.jobs), {"plan", "tests", "windows-sign", "verify-windows", "verify-published", "package", "sign", "publish"})
+        self.assertEqual(set(self.jobs), {"plan", "tests", "windows-sign", "verify-windows", "verify-published", "package", "sign",
+                                          "manifest", "sign-manifest", "publish"})
         self.assertGreaterEqual(len(SECRET_NAMES), 20)
         for name in ("ANDROID_KEYSTORE_BASE64", "ANDROID_STORE_PASSWORD", "ANDROID_KEY_PASSWORD", "ANDROID_KEY_ALIAS",
                      "MACOS_CERTIFICATE_BASE64", "APPLE_APP_PASSWORD", "AZURE_CLIENT_SECRET", "IOS_PROFILE_BASE64"):
             self.assertIn(name, SECRET_NAMES)
 
-    def test_only_the_two_signing_jobs_use_an_environment_or_secrets(self):
+    def test_only_the_signing_jobs_use_an_environment_or_secrets(self):
         for name, text in self.jobs.items():
             code = without_comments(text)
             with self.subTest(job=name):
@@ -262,10 +268,10 @@ class Workflow(unittest.TestCase):
         for job in SIGNING_JOBS:
             for name, scenario in REAL_RUNS.items():
                 with self.subTest(job=job, run=name):
-                    self.assertEqual(self.environment(job, **scenario), "release")
+                    self.assertEqual(self.environment(job, **scenario), ENVIRONMENTS[job])
             # A manual run on a branch is refused by the plan; were it not, the
             # environment's own protection rules still apply to it.
-            self.assertEqual(self.environment(job, **{**MANUAL, "ref": "refs/heads/synthetic-branch"}), "release", job)
+            self.assertEqual(self.environment(job, **{**MANUAL, "ref": "refs/heads/synthetic-branch"}), ENVIRONMENTS[job], job)
 
     def test_a_rehearsal_hands_no_secret_to_any_step(self):
         contexts = run(**REHEARSAL)
@@ -368,7 +374,7 @@ class Workflow(unittest.TestCase):
                 ('17', 'failure', 'skipped', 'success', False),
                 ('17', 'skipped', 'skipped', 'failure', False),
                 ('', 'success', 'failure', 'success', False)):
-            for job in SIGNING_JOBS:
+            for job in PACKAGE_SIGNING_JOBS:
                 condition = re.search(r'^    if: (.*)$', self.jobs[job], re.M)[1]
                 with self.subTest(candidate=candidate, tests=tests, package=package, plan=plan, job=job):
                     self.assertEqual(truthy(evaluate(condition, contexts(candidate, tests, package, plan))), allowed)
@@ -401,7 +407,7 @@ class Workflow(unittest.TestCase):
         promoted["needs"]["package"]["result"] = "skipped"
         self.assertIs(truthy(evaluate(condition, promoted)), True)
         self.assertEqual(evaluate(tag, promoted), "v9.8.7")
-        for job in SIGNING_JOBS:
+        for job in PACKAGE_SIGNING_JOBS:
             gate = re.search(r"^    if: (.*)$", self.jobs[job], re.M)[1]
             self.assertTrue(truthy(evaluate(gate, promoted)), job)
         for job in ("verify-windows", "sign", "windows-sign"):
@@ -418,6 +424,63 @@ class Workflow(unittest.TestCase):
         # The publication rights stay in the one job that has no signing secret.
         self.assertNotIn("environment:", publish)
         self.assertEqual(without_comments(WORKFLOW.read_text()).count("contents: write"), 1)
+        # The manifest is built for every publication, with the same gate.
+        self.assertEqual(re.search(r"^    if: (.*)$", self.jobs["manifest"], re.M)[1], condition.split(" && needs.manifest.result")[0])
+        self.assertEqual(re.search(r"^      TAG: \$\{\{(.*)\}\}$", self.jobs["manifest"], re.M)[1], tag)
+        self.assertEqual(re.search(r"^      TAG: \$\{\{(.*)\}\}$", self.jobs["sign-manifest"], re.M)[1], tag)
+
+    def step(self, job, marker):
+        found = [step for step in re.split(r"^      - ", self.jobs[job], flags=re.M) if marker in step]
+        self.assertEqual(len(found), 1, marker)
+        return found[0]
+
+    def test_publication_waits_for_a_signed_manifest_unless_no_key_is_committed(self):
+        condition = re.search(r"^    if: (.*)$", self.jobs["publish"], re.M)[1]
+        for manifest, sign, signature, allowed in (
+                ("success", "true", "success", True),
+                ("success", "false", "skipped", True),
+                ("success", "true", "skipped", False),
+                ("success", "true", "failure", False),
+                ("success", "true", "cancelled", False),
+                ("failure", "false", "skipped", False),
+                ("skipped", "", "skipped", False)):
+            for scenario in (TAG_PUSH, REHEARSAL):
+                contexts = run(**scenario)
+                contexts["needs"]["manifest"] = {"result": manifest, "outputs": {"sign": sign}}
+                contexts["needs"]["sign-manifest"] = {"result": signature}
+                with self.subTest(manifest=manifest, sign=sign, signature=signature, run=scenario["event"]):
+                    self.assertIs(truthy(evaluate(condition, contexts)), allowed)
+        self.assertIn("manifest", re.search(r"^    needs: \[(.*)\]$", self.jobs["publish"], re.M)[1].split(", "))
+        self.assertIn("sign-manifest", re.search(r"^    needs: \[(.*)\]$", self.jobs["publish"], re.M)[1].split(", "))
+
+    def test_the_manifest_signer_reads_only_and_gets_only_its_own_key(self):
+        job = self.jobs["sign-manifest"]
+        self.assertEqual(re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)[1], "      contents: read\n")
+        self.assertNotIn("id-token", job)
+        self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", job)), {"UPDATE_MANIFEST_KEY"})
+        for name, text in self.jobs.items():
+            if name != "sign-manifest":
+                self.assertNotIn("UPDATE_MANIFEST_KEY", text, name)
+        self.assertEqual(re.search(r"^    if: (.*)$", job, re.M)[1], "needs.manifest.outputs.sign == 'true'")
+        # It always installs the pinned minisign, and the signer always runs minisign -V.
+        install = self.step("sign-manifest", "install-minisign")
+        signing = self.step("sign-manifest", "sign-update-manifest.py sign ")
+        self.assertLess(job.index(install), job.index(signing))
+        self.assertIn('--minisign "$RUNNER_TEMP/minisign/minisign"', signing)
+        self.assertIn("throwaway=(--throwaway manifest)", signing)
+        # Neither the job that builds the manifest nor the publisher holds a key.
+        for name in ("manifest", "publish"):
+            self.assertNotIn("secrets", without_comments(self.jobs[name]), name)
+
+    def test_the_signed_manifest_joins_the_release_before_its_checksums(self):
+        publish = self.jobs["publish"]
+        adopt = self.step("publish", "sign-update-manifest.py adopt")
+        checksums = self.step("publish", "publish-release.py checksums")
+        self.assertLess(publish.index(adopt), publish.index(checksums))
+        self.assertIn("--rehearsal-key manifest/rehearsal-update-manifest.pub", adopt)
+        stage = self.step("manifest", "sign-update-manifest.py stage")
+        self.assertIn('>> "$GITHUB_OUTPUT"', stage)
+        self.assertNotIn("permissions:", self.jobs["manifest"])
 
 
 class Evaluator(unittest.TestCase):

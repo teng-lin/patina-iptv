@@ -28,6 +28,7 @@ import subprocess
 import sys
 
 CHECKSUMS = "SHA256SUMS"
+SIGNED = ".minisig"
 SPEC = importlib.util.spec_from_file_location("build_provenance", Path(__file__).with_name("build-provenance.py"))
 provenance = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(provenance)
@@ -71,15 +72,32 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def assets(directory):
-    """Every file to release, by name, checksum file aside."""
-    entries = sorted(directory.iterdir(), key=lambda path: path.name)
-    if any(not path.is_file() or path.is_symlink() for path in entries):
+def entries(directory):
+    found = sorted(directory.iterdir(), key=lambda path: path.name)
+    if any(not path.is_file() or path.is_symlink() for path in found):
         raise SystemExit(f"{directory} must hold only regular files")
-    files = [path for path in entries if path.name != CHECKSUMS]
+    return found
+
+
+def assets(directory):
+    """Every file to release, by name, checksum file and signatures aside.
+
+    A minisign signature signs a file listed in SHA256SUMS, so listing the
+    signature too would make each depend on the other."""
+    files = [path for path in entries(directory) if path.name != CHECKSUMS and not path.name.endswith(SIGNED)]
     if not files:
         raise SystemExit(f"no files to release in {directory}")
     return files
+
+
+def signatures(directory):
+    """The minisign signatures to release, each beside the listed file it signs."""
+    found = [path for path in entries(directory) if path.name.endswith(SIGNED)]
+    listed = {path.name for path in assets(directory)}
+    for path in found:
+        if path.name.removesuffix(SIGNED) not in listed:
+            raise SystemExit(f"{path.name} signs a file that is not released")
+    return found
 
 
 def write_checksums(directory):
@@ -158,7 +176,7 @@ def publish(directory, tag, notes=None, rehearsal=False):
     elif notes is not None:
         must("release", "edit", tag, "--notes-file", str(notes))
     # Replacing is safe only here: the release was just seen to be a draft.
-    files = [*assets(directory), directory / CHECKSUMS]
+    files = [*assets(directory), *signatures(directory), directory / CHECKSUMS]
     must("release", "upload", tag, *(str(path) for path in files), "--clobber")
     state, present = describe(tag)
     if state != "draft":

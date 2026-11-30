@@ -47,6 +47,9 @@ pub enum CheckError {
     InvalidResponse,
     NoStableRelease,
     TooManyReleases,
+    /// A signed release manifest was found, but it did not verify or is
+    /// older than one this installation already accepted.
+    Unverified,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

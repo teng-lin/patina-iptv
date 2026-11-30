@@ -346,9 +346,94 @@ jobs:
           name: packages-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
-  publish:
+  manifest:
+    # update.json describes the exact packages publish uploads, built before
+    # anything is public. This job can read, never write, and has no key.
     if: always() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != '')))
     needs: [plan, tests, package, sign, windows-sign, verify-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sign: ${{ steps.stage.outputs.sign }}
+    env:
+      TAG: ${{ inputs.promote_tag || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && format('rehearsal-{0}', github.run_id)) || github.ref_name }}
+      PROMOTED_COMMIT: ${{ needs.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: signing-status-*
+          merge-multiple: true
+          path: signing-status
+      # Prints sign=false only while no key is committed and this is no rehearsal.
+      - name: Write update.json for the staged packages
+        id: stage
+        env:
+          GH_REPO: ${{ github.repository }}
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+        run: |
+          python3 tools/ci/sign-update-manifest.py stage dist "$TAG" signing-status CHANGELOG.md manifest \
+            --repository "$GH_REPO" --commit "${PROMOTED_COMMIT:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-manifest
+          path: manifest/update.json
+          if-no-files-found: error
+  sign-manifest:
+    # The only job given the update manifest key (update-signing environment:
+    # v* tags, and master for a plan-verified promotion). It can read, never
+    # write, and requests no identity token. A rehearsal signs with a key made
+    # in memory and never receives the real one.
+    needs: [plan, manifest]
+    if: needs.manifest.outputs.sign == 'true'
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal && 'release-rehearsal' || 'update-signing' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.promote_tag || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && format('rehearsal-{0}', github.run_id)) || github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: update-manifest
+          path: manifest
+      - name: Install the pinned minisign
+        run: python3 tools/ci/sign-update-manifest.py install-minisign "$RUNNER_TEMP/minisign/minisign"
+      # The signer checks its signature itself and with minisign -V, and
+      # refuses a manifest naming another tag than this run's.
+      - name: Sign update.json
+        env:
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+          UPDATE_MANIFEST_KEY: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal) && secrets.UPDATE_MANIFEST_KEY || '' }}
+        run: |
+          throwaway=()
+          if [ "$REHEARSAL" = true ]; then
+            throwaway=(--throwaway manifest)
+          fi
+          python3 tools/ci/sign-update-manifest.py sign manifest/update.json "$TAG" \
+            --minisign "$RUNNER_TEMP/minisign/minisign" "${throwaway[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-manifest-signature
+          path: |
+            manifest/update.json.minisig
+            manifest/rehearsal-update-manifest.pub
+          if-no-files-found: error
+  publish:
+    if: always() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != ''))) && needs.manifest.result == 'success' && (needs.sign-manifest.result == 'success' || (needs.sign-manifest.result == 'skipped' && needs.manifest.outputs.sign == 'false'))
+    needs: [plan, tests, package, sign, windows-sign, verify-windows, manifest, sign-manifest]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -373,6 +458,29 @@ jobs:
           pattern: packages-*
           merge-multiple: true
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: signing-status-*
+          merge-multiple: true
+          path: signing-status
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: update-manifest*
+          merge-multiple: true
+          path: manifest
+      # With a committed key: update.json and its signature must verify and
+      # describe exactly these packages, and join them before SHA256SUMS
+      # (which lists update.json, never its signature).
+      - name: Adopt the signed update manifest
+        env:
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+        run: |
+          rehearsal_key=()
+          if [ "$REHEARSAL" = true ]; then
+            rehearsal_key=(--rehearsal-key manifest/rehearsal-update-manifest.pub)
+          fi
+          python3 tools/ci/sign-update-manifest.py adopt dist manifest "$TAG" signing-status \
+            --repository "$GH_REPO" --commit "${PROMOTED_COMMIT:-$GITHUB_SHA}" "${rehearsal_key[@]}"
       # A public release is never written to again (tools/ci/publish-release.py).
       - name: Refuse to replace a public release, then write SHA256SUMS
         run: python3 tools/ci/publish-release.py checksums dist "$TAG"
@@ -387,11 +495,6 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signing-status-*
-          merge-multiple: true
-          path: signing-status
       # Unsigned macOS/Windows packages are announced as previews.
       - name: Release notes from the signing records
         run: python3 tools/ci/publish-release.py notes signing-status release-notes.md

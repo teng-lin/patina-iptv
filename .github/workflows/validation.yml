@@ -146,8 +146,15 @@ jobs:
         if: needs.plan.outputs.helpers_full == 'true'
         with:
           toolchain: ${{ steps.pins.outputs.toolchain }}
+      # The update manifest tests always round-trip through the reference
+      # minisign (tools/ci/test-sign-update-manifest.py), never skip it.
+      - name: Install the pinned minisign
+        if: needs.plan.outputs.helpers_full == 'true'
+        run: python3 tools/ci/sign-update-manifest.py install-minisign "$RUNNER_TEMP/minisign/minisign"
       - name: Check CI helpers without compiling the application
         if: needs.plan.outputs.helpers_full == 'true'
+        env:
+          PATINA_MINISIGN: ${{ runner.temp }}/minisign/minisign
         run: |
           export IPTV_REAL_CARGO
           IPTV_REAL_CARGO=$(command -v cargo)

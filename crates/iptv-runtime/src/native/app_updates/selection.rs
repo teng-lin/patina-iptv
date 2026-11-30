@@ -76,6 +76,8 @@ pub enum UpdateResult {
     Available {
         version: String,
         notes: String,
+        /// Plain-text release summary from the signed manifest.
+        summary: String,
         preview: bool,
         asset: ReleaseAsset,
     },
@@ -84,7 +86,7 @@ pub enum UpdateResult {
     Unavailable,
 }
 
-fn version(text: &str) -> Option<[u32; 3]> {
+pub(super) fn version(text: &str) -> Option<[u32; 3]> {
     let mut parts = text.split('.');
     let mut value = [0; 3];
     for part in &mut value {
@@ -124,20 +126,20 @@ fn meets(have: &Value, need: &Value) -> Option<bool> {
     Some(true)
 }
 
-pub(super) fn select(bytes: &[u8], installed: InstalledPackage) -> Option<UpdateResult> {
-    let index: Value = serde_json::from_slice(bytes).ok()?;
-    if index["schema"].as_u64()? != 1 {
+/// Choose this installation's package from a verified release manifest
+/// (`manifest::verify`). Anything inconsistent is `None`, never a package.
+pub(super) fn select(release: &Value, installed: InstalledPackage) -> Option<UpdateResult> {
+    if release["schema"].as_u64()? != 1 || release["source"] != "github-release" {
         return None;
     }
     let current = version(installed.version)?;
     let Some(format) = installed.format else {
         return Some(UpdateResult::NoCompatiblePackage);
     };
-    let mut matches = index["packages"].as_array()?.iter().filter(|p| {
-        p["source"] == "github-release"
-            && p["platform"] == installed.platform
-            && p["format"] == format
-    });
+    let mut matches = release["packages"]
+        .as_array()?
+        .iter()
+        .filter(|p| p["platform"] == installed.platform && p["format"] == format);
     let Some(package) = matches.next() else {
         return Some(UpdateResult::NoCompatiblePackage);
     };
@@ -151,7 +153,7 @@ pub(super) fn select(bytes: &[u8], installed: InstalledPackage) -> Option<Update
     {
         return Some(UpdateResult::NoCompatiblePackage);
     }
-    let text = package["version"].as_str()?;
+    let text = release["version"].as_str()?;
     let offered = version(text)?;
     if offered <= current {
         return Some(UpdateResult::Current);
@@ -173,7 +175,11 @@ pub(super) fn select(bytes: &[u8], installed: InstalledPackage) -> Option<Update
         return Some(UpdateResult::NoCompatiblePackage);
     }
     let notes = format!("https://github.com/teng-lin/patina-iptv/releases/tag/v{text}");
-    if package["notes"] != notes {
+    let summary = release["summary"].as_str()?;
+    if release["notes"] != notes
+        || release["tag"].as_str() != Some(&format!("v{text}"))
+        || summary.chars().count() > super::manifest::SUMMARY_LIMIT
+    {
         return None;
     }
     let preview = match installed.platform {
@@ -217,6 +223,7 @@ pub(super) fn select(bytes: &[u8], installed: InstalledPackage) -> Option<Update
     Some(UpdateResult::Available {
         version: text.to_owned(),
         notes,
+        summary: summary.to_owned(),
         preview,
         asset,
     })

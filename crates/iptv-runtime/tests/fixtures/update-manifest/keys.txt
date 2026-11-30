@@ -1,0 +1,3 @@
+# Synthetic test keys: the current key, then its successor.
+RWTqzo2Sg59wkinKeIj2nU5I2IOML/ruwDxm50/k9wB3gQJKYRLmyYfC
+RWSCUIyIE1did1CrJPJkOq77AUI4qSJoiCuYMLUelrJAHQQKpR9p/C9/

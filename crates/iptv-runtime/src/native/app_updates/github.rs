@@ -1,8 +1,11 @@
 //! Public release discovery, independent of authorization to install a package.
 //!
-//! GitHub metadata is suitable for release notes and manual download links. It
-//! never creates a [`super::ReleaseAsset`]: unattended replacement still requires
-//! the separately authenticated update repository and platform installer checks.
+//! A build with a committed manifest key discovers releases from the signed
+//! manifest (`super::manifest`): no API rate limit, and no dependence on
+//! GitHub's "Latest" label. When no manifest can be read, or the build has no
+//! key, the GitHub releases API supplies release notes and manual download
+//! links. Neither ever creates a [`super::ReleaseAsset`]: installing still
+//! requires `Runtime::check_app_update` and the platform installer checks.
 
 use std::{cmp::Ordering, time::Duration};
 
@@ -30,11 +33,88 @@ impl crate::Runtime {
         &self,
         installed: InstalledPackage,
     ) -> Result<ReleaseCheck, CheckError> {
+        let floor = super::manifest::floor_path(self.data_dir());
         self.services()
-            .spawn(async move { discover(installed).await })
+            .spawn(async move {
+                let keys = super::manifest::Keys::embedded();
+                let manifest = super::manifest::latest(&keys, &floor).await;
+                resolve(manifest, installed, discover).await
+            })
             .await
             .map_err(|_| CheckError::Network)?
     }
+}
+
+/// A verified manifest decides; only an unreadable one falls back to the API.
+async fn resolve<F: std::future::Future<Output = Result<ReleaseCheck, CheckError>>>(
+    manifest: Result<Value, super::manifest::Failure>,
+    installed: InstalledPackage,
+    fallback: impl FnOnce(InstalledPackage) -> F,
+) -> Result<ReleaseCheck, CheckError> {
+    match manifest {
+        Ok(release) => from_manifest(&release, installed),
+        // A manifest that does not verify is an error, never a reason to
+        // show unauthenticated release information instead.
+        Err(super::manifest::Failure::Rejected) => Err(CheckError::Unverified),
+        Err(super::manifest::Failure::Unreachable) => fallback(installed).await,
+    }
+}
+
+/// Release information from a verified manifest. Its summary is the release
+/// notes: devices without a browser cannot open the release page.
+fn from_manifest(release: &Value, installed: InstalledPackage) -> Result<ReleaseCheck, CheckError> {
+    let current = parse_version(installed.version).ok_or(CheckError::InvalidInstalledVersion)?;
+    let installed = installed.packaged();
+    let text = release["version"].as_str().ok_or(CheckError::Unverified)?;
+    let latest = parse_version(text).ok_or(CheckError::Unverified)?;
+    let tag = format!("v{latest}");
+    let url = format!("{RELEASES}/tag/{tag}");
+    let summary = release["summary"].as_str().ok_or(CheckError::Unverified)?;
+    if release["notes"].as_str() != Some(&url)
+        || summary.chars().count() > super::manifest::SUMMARY_LIMIT
+    {
+        return Err(CheckError::Unverified);
+    }
+    let published_at = release["released"].as_str().map(str::to_owned);
+    let packages = release["packages"]
+        .as_array()
+        .ok_or(CheckError::Unverified)?;
+    let download = match suffix(&installed) {
+        Some(suffix) => {
+            let name = format!("Patina-{latest}-{suffix}");
+            let url = format!("{RELEASES}/download/{tag}/{name}");
+            let mut matching = packages.iter().filter(|package| package["url"] == url);
+            match (matching.next(), matching.next()) {
+                (Some(package), None) => {
+                    let size = package["length"].as_u64().ok_or(CheckError::Unverified)?;
+                    if !(1..=2_147_483_648).contains(&size) {
+                        return Err(CheckError::Unverified);
+                    }
+                    Some(DownloadLink { name, url, size })
+                }
+                (None, _) => None,
+                (Some(_), Some(_)) => return Err(CheckError::Unverified),
+            }
+        }
+        None => None,
+    };
+    let status = match current.cmp_precedence(&latest) {
+        Ordering::Equal => ReleaseStatus::Current,
+        Ordering::Greater => ReleaseStatus::Ahead,
+        Ordering::Less if download.is_some() => ReleaseStatus::UpdateAvailable,
+        Ordering::Less => ReleaseStatus::NoCompatiblePackage,
+    };
+    Ok(ReleaseCheck {
+        installed_version: installed.version.into(),
+        status,
+        release: ReleaseInfo {
+            version: latest.to_string(),
+            notes: summary.to_owned(),
+            published_at,
+            url,
+            download,
+        },
+    })
 }
 
 /// Checks stable releases using semantic version precedence, not publication
@@ -258,4 +338,4 @@ fn suffix(installed: &InstalledPackage) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

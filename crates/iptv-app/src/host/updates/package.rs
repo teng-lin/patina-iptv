@@ -214,11 +214,13 @@ impl PackageAction {
     }
 }
 
-pub(crate) fn feed(android_build: Option<(u64, u64)>) -> Option<&'static str> {
+/// Whether this build can authorize an installation: it carries a manifest
+/// key and, on Android, is the direct-download (not Play) package.
+pub(crate) fn verified_updates(android_build: Option<(u64, u64)>) -> bool {
     if cfg!(target_os = "android") && android_build.is_none() {
-        return None;
+        return false;
     }
-    option_env!("PATINA_UPDATE_FEED")
+    iptv_runtime::app_updates::manifest::enabled()
 }
 
 pub(super) fn installed(metadata: Metadata) -> iptv_runtime::app_updates::InstalledPackage {
@@ -271,13 +273,10 @@ pub(crate) async fn action_for(
     if !automatic_install_supported(metadata) {
         return manual();
     }
-    let Some(feed) = feed(metadata.android_build) else {
+    if !verified_updates(metadata.android_build) {
         return manual();
-    };
-    let root = include_bytes!(concat!(env!("OUT_DIR"), "/update-root.json"));
-    let verified = owner
-        .check_app_update(feed, root, installed(metadata))
-        .await;
+    }
+    let verified = owner.check_app_update(installed(metadata)).await;
     let UpdateResult::Available {
         version,
         preview: _preview,
@@ -317,7 +316,7 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
     if super::macos::supported() {
         return true;
     }
-    if feed(metadata.android_build).is_none() {
+    if !verified_updates(metadata.android_build) {
         return false;
     }
     if cfg!(target_os = "android") {

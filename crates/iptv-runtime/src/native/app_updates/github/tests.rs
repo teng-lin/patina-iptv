@@ -30,7 +30,9 @@ fn release(version: &str) -> Value {
     })
 }
 
-fn serve(responses: Vec<(u16, Vec<u8>, Duration)>) -> (String, JoinHandle<Vec<String>>) {
+pub(in crate::native::app_updates) fn serve(
+    responses: Vec<(u16, Vec<u8>, Duration)>,
+) -> (String, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/releases", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
@@ -433,18 +435,14 @@ fn actual_runtime_discovers_authorizes_and_downloads_without_handoff_on_invalid_
         worker.block_on(runtime_update_journey());
         return;
     }
-    let name = "Patina-9.8.7-android-tablet-tv.apk";
-    let mut data = release("9.8.7");
-    data["assets"] = json!([{
-        "name": name, "size": 9,
-        "browser_download_url": format!("{RELEASES}/download/v9.8.7/{name}")
-    }]);
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/update-manifest");
+    let read = |name: &str| std::fs::read(fixtures.join(name)).unwrap();
     let (endpoint, server) = serve(vec![
-        (
-            200,
-            serde_json::to_vec(&json!([data])).unwrap(),
-            Duration::ZERO,
-        ),
+        (200, read("9.8.7.json"), Duration::ZERO),
+        (200, read("9.8.7.json.minisig"), Duration::ZERO),
+        (200, read("9.8.7.json"), Duration::ZERO),
+        (200, read("9.8.7.json.minisig"), Duration::ZERO),
         (200, b"synthetic".to_vec(), Duration::ZERO),
         (200, b"change-me".to_vec(), Duration::ZERO),
         (200, b"short".to_vec(), Duration::ZERO),
@@ -455,6 +453,12 @@ fn actual_runtime_discovers_authorizes_and_downloads_without_handoff_on_invalid_
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "native::app_updates::github::tests::actual_runtime_discovers_authorizes_and_downloads_without_handoff_on_invalid_bytes", "--nocapture"])
         .env(CHILD, "1")
+        .env("IPTV_TEST_UPDATE_RELEASES", &endpoint)
+        .env(
+            "IPTV_TEST_UPDATE_KEYS",
+            std::str::from_utf8(&read("keys.txt")).unwrap(),
+        )
+        // A fallback would reach this loopback fixture, never GitHub, and fail.
         .env("IPTV_TEST_UPDATE_API", &endpoint)
         .env("IPTV_TEST_UPDATE_DOWNLOAD_API", &endpoint)
         .output()
@@ -467,11 +471,74 @@ fn actual_runtime_discovers_authorizes_and_downloads_without_handoff_on_invalid_
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     let requests = server.join().unwrap();
-    assert_eq!(requests.len(), 5);
-    assert!(requests[0].starts_with("GET /releases?per_page=100&page=1 "));
-    for request in &requests[1..] {
+    assert_eq!(requests.len(), 8);
+    // Discovery, then authorization, each reads the manifest and the
+    // signature of the tag it names; the GitHub API is never asked.
+    for request in [&requests[0], &requests[2]] {
+        assert!(request.starts_with("GET /releases/latest/download/update.json "));
+    }
+    for request in [&requests[1], &requests[3]] {
+        assert!(request.starts_with("GET /releases/download/v9.8.7/update.json.minisig "));
+    }
+    for request in &requests[4..] {
         assert!(request.starts_with("GET /releases "));
     }
+}
+
+fn verified_release() -> Value {
+    serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/update-manifest/9.8.7.json"
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_verified_manifest_decides_and_only_an_unreadable_one_falls_back() {
+    use super::super::manifest::Failure;
+    let unused = |_| async { panic!("the API is not asked when a manifest decides") };
+    let check = resolve(Ok(verified_release()), installed("9.8.6"), unused)
+        .await
+        .unwrap();
+    assert_eq!(check.status, ReleaseStatus::UpdateAvailable);
+    assert_eq!(check.release.url, format!("{RELEASES}/tag/v9.8.7"));
+    assert!(check.release.notes.starts_with("Synthetic release 9.8.7."));
+    assert_eq!(
+        check.release.download,
+        Some(DownloadLink {
+            name: "Patina-9.8.7-linux-x86_64.AppImage".into(),
+            url: format!("{RELEASES}/download/v9.8.7/Patina-9.8.7-linux-x86_64.AppImage"),
+            size: 9,
+        })
+    );
+    for (version, status) in [
+        ("9.8.7", ReleaseStatus::Current),
+        ("9.9.0", ReleaseStatus::Ahead),
+    ] {
+        let check = resolve(Ok(verified_release()), installed(version), unused)
+            .await
+            .unwrap();
+        assert_eq!(check.status, status);
+    }
+    let mut other = installed("9.8.6");
+    other.platform = "android";
+    other.architecture = "x86";
+    other.format = Some("apk".into());
+    assert_eq!(
+        resolve(Ok(verified_release()), other, unused)
+            .await
+            .unwrap()
+            .status,
+        ReleaseStatus::NoCompatiblePackage
+    );
+    assert_eq!(
+        resolve(Err(Failure::Rejected), installed("9.8.6"), unused).await,
+        Err(CheckError::Unverified)
+    );
+    let fallback = resolve(Err(Failure::Unreachable), installed("9.8.6"), |_| async {
+        Err(CheckError::RateLimited)
+    })
+    .await;
+    assert_eq!(fallback, Err(CheckError::RateLimited));
 }
 
 #[cfg(all(feature = "test-support", debug_assertions))]
@@ -480,7 +547,6 @@ async fn runtime_update_journey() {
         UpdateResult,
         state::{Frequency, Trigger},
     };
-    use sha2::{Digest, Sha256};
 
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("profile");
@@ -505,50 +571,26 @@ async fn runtime_update_journey() {
     let token = owner
         .begin_app_update_check(1000, Trigger::Manual, Frequency::Never)
         .unwrap();
+    // Discovery reads the signed manifest; its summary is the release notes.
     let discovered = owner.check_github_release(package.clone()).await.unwrap();
     assert_eq!(discovered.status, ReleaseStatus::UpdateAvailable);
     assert_eq!(discovered.release.version, "9.8.7");
-    assert!(discovered.release.notes.contains("Repair playback"));
+    assert!(
+        discovered
+            .release
+            .notes
+            .starts_with("Synthetic release 9.8.7.")
+    );
+    assert_eq!(
+        discovered.release.published_at.as_deref(),
+        Some("2026-12-01")
+    );
     assert!(owner.finish_app_update_check(token, 1001, Ok(discovered.clone())));
     assert_eq!(owner.app_update_snapshot().cached, Some(discovered.clone()));
 
-    // Authorize the exact package from signed synthetic repository metadata.
+    // Authorize the exact package from the signed manifest, fetched again.
     // GitHub's release body and download URL never manufacture this asset.
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/updates");
-    let mirror = temp.path().join("mirror");
-    std::fs::create_dir_all(mirror.join("metadata")).unwrap();
-    std::fs::create_dir_all(mirror.join("targets")).unwrap();
-    for role in ["timestamp", "snapshot", "targets"] {
-        let name = format!("1.{role}.json");
-        let destination = if role == "timestamp" {
-            "timestamp.json"
-        } else {
-            &name
-        };
-        std::fs::copy(
-            fixtures.join(&name),
-            mirror.join("metadata").join(destination),
-        )
-        .unwrap();
-    }
-    let index = std::fs::read(fixtures.join("index.json")).unwrap();
-    std::fs::write(
-        mirror
-            .join("targets")
-            .join(format!("{:x}.index.json", Sha256::digest(&index))),
-        &index,
-    )
-    .unwrap();
-    let root = std::fs::read(fixtures.join("1.root.json")).unwrap();
-    let verified = super::super::verified_index(
-        &temp.path().join("trust"),
-        &root,
-        &url::Url::from_directory_path(&mirror).unwrap(),
-        tough::FilesystemTransport,
-        package,
-    )
-    .await
-    .unwrap();
+    let verified = owner.check_app_update(package).await;
     let UpdateResult::Available { version, asset, .. } = verified else {
         panic!("expected verified synthetic package");
     };
@@ -592,6 +634,12 @@ async fn runtime_update_journey() {
     assert_eq!(
         restarted.app_update_snapshot().skipped_version.as_deref(),
         Some("9.8.7")
+    );
+    // The accepted manifest version is remembered beside the profile.
+    let floor = std::fs::read(super::super::manifest::floor_path(&directory)).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&floor).unwrap()["version"],
+        "9.8.7"
     );
     assert!(
         restarted

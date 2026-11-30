@@ -61,10 +61,13 @@ fn asset() -> ReleaseAsset {
         android_code: Some(10_008_006),
         minimum: json!({"androidApi": 30}),
     };
-    let Some(UpdateResult::Available { asset, .. }) = super::super::selection::select(
-        include_bytes!("../../../../tests/fixtures/updates/index.json"),
-        installed,
-    ) else {
+    let release = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/update-manifest/9.8.7.json"
+    ))
+    .unwrap();
+    let Some(UpdateResult::Available { asset, .. }) =
+        super::super::selection::select(&release, installed)
+    else {
         panic!("expected synthetic selected package");
     };
     asset

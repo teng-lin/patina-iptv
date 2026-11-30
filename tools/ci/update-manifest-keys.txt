@@ -1,0 +1,4 @@
+# Public minisign keys for update.json (tools/ci/update_manifest.py), one per line:
+# the current key first, then its planned successor. The app compiles this file in.
+# While it lists no key, releases publish no update.json and the app keeps its
+# GitHub release check. Never list a key used for anything else.

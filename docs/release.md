@@ -31,7 +31,7 @@ store forms.
   [locked package builds](#locked-package-builds),
   [Windows installer](#windows-installer-experimental)
 - Recovery and updates: [release contract](#release-contract-and-recovery),
-  [update feed](#authenticated-update-feed),
+  [signed update manifest](#signed-update-manifest),
   [update build settings](#native-update-checks),
   [app updates](#app-updates),
   [upgrade acceptance](#upgrade-acceptance),
@@ -658,39 +658,82 @@ later tag or signing configuration. Post-publication verification downloads and
 checks the public bytes again. Never bypass a failure by replacing public files.
 
 The `verify-published` job then retains `update-release.json` in the Actions
-artifact `verified-update-record-<run attempt>`. This is the per-release input
-for the [authenticated update feed](#authenticated-update-feed). It identifies
-the available viewer packages, their immutable URLs, exact sizes and hashes,
-and each desktop package's signing status from the signing job. Clients require
-signed update metadata before offering an installer.
+artifact `verified-update-record-<run attempt>`. It identifies the available
+viewer packages, their immutable URLs, exact sizes and hashes, and each desktop
+package's signing status from the signing job.
 
-### Authenticated update feed
+### Signed update manifest
 
-The release workflow does not publish a feed. For a staging signing event, run
-the following at the Patina checkout with a verified release record and a
-checkout of the TUF repository. Start from its latest accepted target, serialize
-signing events, and inspect the target diff before signing. The command creates
-the first index when the file is absent.
+Every release also publishes `update.json` and its minisign signature
+`update.json.minisig`, once a manifest key is committed. The app reads them to
+find, and to authorize installing, a new release. Builds 0.1.14 and older never
+read them: they keep using the GitHub release check, the same asset names and
+the release notes on the GitHub release.
 
-```sh
-python3 tools/ci/update-index.py ../update-feed/targets/index.json update-release.json
-```
+`update.json` describes one release: its version and tag, the commit, the
+release date, the link to the release notes and a plain-text `summary` of at
+most 600 characters taken from this version's `CHANGELOG.md` section. Devices
+without a browser show the summary as the release notes. It then lists every
+supported viewer download with its platform, architectures, format, URL, length,
+SHA-256, minimum OS, Android version code and desktop signing state
+(`tools/ci/update_manifest.py`).
 
-A retry or an older record preserves newer package entries. A conflict for
-the same package and version, or different commits for one release across
-platforms, aborts before replacing the file. The resulting
-target is ready for the repository's signing event. Publish the signed target
-and versioned metadata before the timestamp.
+The signature is prehashed Ed25519 (minisign's default). Its trusted comment is
+exactly `patina-update-manifest v1 <version>`, which the app checks, so a
+signature cannot be moved to another file or release. The key signs nothing
+else: never reuse it for Sparkle, OpenPGP or Android.
 
-Before production signing:
+**How a release is signed.** Signing is part of the release workflow, with no
+manual step:
 
-- Host production metadata on its own static deployment, so a feed refresh
-  cannot overwrite the privacy policy site, and record its stable URL.
-- Record the offline root custodians and their signature threshold, and rehearse
-  root rotation and recovery. Keep rehearsal keys and URLs separate.
-- Schedule metadata refreshes between releases and verify the public result.
-- Withdraw a bad target in newer metadata, and issue a higher-version repair for
-  devices that already updated.
+1. `manifest` (read-only, no key) builds `update.json` from the exact packages
+   `publish` will upload, before anything is public.
+2. `sign-manifest` is the only job that receives the key. It runs in the
+   `update-signing` environment with `contents: read` and no identity token.
+   It refuses a manifest naming another tag than the run's, signs, and checks
+   the signature with its own verifier and with the pinned `minisign -V`.
+   A rehearsal runs it in `release-rehearsal` with a throwaway key made in
+   memory, never the real one.
+3. `publish` verifies the signature against the committed keys, checks that
+   `update.json` describes exactly the packages being uploaded, and adds both
+   files to the draft. `SHA256SUMS` and the provenance attestations list
+   `update.json`; the signature is outside them, since it signs `update.json`.
+   The release is published only after that.
+4. `verify-published` checks the public `update.json` and its signature again
+   against the public packages.
+
+While `tools/ci/update-manifest-keys.txt` lists no key, the workflow publishes
+no manifest and the app keeps its GitHub release check, exactly as before. Once
+a key is listed, a release without a valid signature is not published.
+
+**Owner setup** (once; nothing in the repository creates these):
+
+1. Generate the key and a planned successor offline:
+   `minisign -G -W -p update-manifest.pub -s update-manifest.key`, and the same
+   for the successor. `-W` leaves the secret key unencrypted, as the workflow
+   reads it; keep the files offline.
+2. Commit both public key lines, the current key first, to
+   `tools/ci/update-manifest-keys.txt`. The app compiles this file in.
+3. Create the `update-signing` environment. Deployment refs: `v*` tags, and
+   `master` for [manual promotion](#promote-an-existing-tag-manually), which
+   runs from master and signs only a plan-verified promotion commit. A required
+   reviewer is optional; the workflow does not depend on one. Keep it separate
+   from the `release` environment and its Android keystore.
+4. Add the environment secret `UPDATE_MANIFEST_KEY` with the contents of
+   `update-manifest.key`. The successor's secret key never goes to GitHub.
+5. Run a [rehearsal](#release-rehearsal) before the next tag.
+
+**Accepted risk and recovery.** Whoever takes over the GitHub account can sign
+an update with the environment's key, the same exposure the release assets
+already have, now reaching in-app installation.
+
+- *Planned rotation:* sign releases with the successor, then list a new
+  successor in a later release once installations have the new list.
+- *Compromise:* a stolen key can sign a build that drops the good keys, so
+  rotation does not recover it. Users reinstall manually from a fixed build
+  that carries a new key.
+- *A bad release* cannot be withdrawn: each installation refuses a manifest
+  older than the newest it accepted. Ship a higher-numbered fix quickly.
 
 Unsigned candidate packages and their checked evidence are retained for 30 days
 in Actions. A promoted release publishes `candidate-manifest.json` with checksums
@@ -742,26 +785,28 @@ they neither freeze the host repositories nor promise byte-identical rebuilds.
 
 ### Native update checks
 
-For a rehearsal build, set `PATINA_UPDATE_FEED` to the HTTPS directory serving
-the staging repository and `PATINA_UPDATE_ROOT` to its out-of-band public TUF
-root file before compiling Patina. Set both or neither; the feed address is an
-HTTPS directory ending in `/` that serves `metadata/` and `targets/`.
-Disclose the selected host in the privacy notice before distributing a
-configured build. GitHub discovery, inline release notes and manual package
-links work without that pair. The feed authorizes installation inside Patina.
+A build whose `tools/ci/update-manifest-keys.txt` lists a key discovers
+releases from the [signed update manifest](#signed-update-manifest) at
+`https://github.com/teng-lin/patina-iptv/releases/latest/download/update.json`,
+then reads the signature from that release's own tag. When the latest release
+has no manifest or GitHub cannot be reached, it falls back to the GitHub release
+check for notes and manual download links; a manifest that does not verify is an
+error, never a fallback. The newest accepted manifest version is kept in
+`app-update/accepted.json` beside the profile, where restoring a library cannot
+roll it back. Only a verified manifest authorizes installation inside Patina.
 [App updates](#app-updates) describes viewer behavior, failure handling and
 platform limits. Existing installations without the checker need one manual
 upgrade to acquire it.
 
 To rehearse direct APK installation, compile the staging build with
-`PATINA_APK_HANDOFF=1` and the staging feed and root above. Gradle's
+`PATINA_APK_HANDOFF=1` and a listed manifest key. Gradle's
 `directRelease` variant carries the system installer permission and private
 handoff activity. The normal release bundle goes through the store. Use the
 About action to download the selected build and confirm installation. An
 active recording defers the handoff. Keep production activation gated on the
 signed [install-over-previous exercises](#upgrade-acceptance).
 
-Set `PATINA_APPIMAGE_HANDOFF=1` for AppImage rehearsals with the staging feed.
+Set `PATINA_APPIMAGE_HANDOFF=1` for AppImage rehearsals with a listed manifest key.
 AppRun records its image path’s device and inode at startup. About can replace
 that file after confirmation or save the verified image to a new name on a
 writable filesystem. Patina keeps playing until the viewer restarts it. Each
@@ -817,14 +862,14 @@ inside Patina requires additional authentication and platform capabilities:
 
 | Installation | Behavior |
 | --- | --- |
-| Direct Android APK | Opt-in builds download a TUF-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
-| Windows per-user setup | Opt-in builds verify TUF authorization, Authenticode publisher and timestamp before asking to close Patina and start the installer. Unsigned previews use manual download. |
+| Direct Android APK | Opt-in builds download a manifest-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
+| Windows per-user setup | Opt-in builds verify manifest authorization, Authenticode publisher and timestamp before asking to close Patina and start the installer. Unsigned previews use manual download. |
 | macOS app | Opt-in Developer ID builds use pinned Sparkle and its signed appcast for download, installation and relaunch. Current unsigned previews download the DMG manually. See [macOS configuration](#signed-macos-updates). |
 | Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
 | Linux DEB, RPM, pacman | Download the matching package and apply it using the system package tool. GitHub availability does not promise availability from a configured package repository. |
 
 Authentication failure never enables installation. An explicit **Download
-package** browser action remains available when an installer feed or appcast is
+package** browser action remains available when a signed manifest or appcast is
 unavailable. Downloading through that action requires the viewer to install the
 package using the platform's normal tools.
 
@@ -838,8 +883,8 @@ it does not silently stop a recording.
 
 ### Production activation
 
-Production activation still requires a published [authenticated
-feed](#authenticated-update-feed), trusted keys, [platform
+Production activation still requires a committed [manifest
+key](#signed-update-manifest), [platform
 signing](#platform-signing) and [install-over-previous
 acceptance](#upgrade-acceptance). The unsigned macOS and Windows previews do not
 become signed merely by enabling this UI. Enable each platform's installation
@@ -849,7 +894,8 @@ update checks](#native-update-checks).
 ### Update verification
 
 Existing test executables cover actual loopback GitHub HTTP discovery, a signed
-synthetic TUF repository, streamed download and byte/digest verification,
+synthetic signed manifest (wrong key, comment or bytes, legacy signatures and
+replays refused), streamed download and byte/digest verification,
 truncated/corrupt/oversized refusal, progress, cancellation, retained stages and
 cleanup. Schedule tests cover frequency boundaries, persistence, skipped and
 unseen versions, retry backoff and clock rollback. App journeys exercise About,
@@ -909,7 +955,7 @@ archive SHA256 in `tools/ci/macos-sparkle.py`. Before enabling production
 updates, provision an Ed25519 update-signing key in the protected release
 publisher, establish the HTTPS appcast URL, and complete the Developer ID
 signing/notarization setup. The update key is separate from the Apple signing
-identity and the TUF key used by other installer adapters. No production updater
+identity and the update manifest key used by other installer adapters. No production updater
 key, appcast URL or Developer ID credential is supplied by the repository. Do
 not generate a throwaway key for production or alter the preview signing policy
 to make capability checks pass.

@@ -166,12 +166,12 @@ mod tests {
 
     fn asset(bytes: &[u8]) -> ReleaseAsset {
         let index = serde_json::json!({
-            "schema": 1,
+            "schema": 1, "purpose": "patina-update-manifest", "source": "github-release",
+            "version": "9.8.7", "tag": "v9.8.7", "released": "2026-12-01", "summary": "",
+            "notes": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7",
             "packages": [{
-                "version": "9.8.7", "source": "github-release",
                 "platform": "windows", "format": "exe", "architectures": ["x86_64"],
                 "minimum": {"windows": "10.0"}, "signing": "signed",
-                "notes": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7",
                 "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-windows-x86_64-setup.exe",
                 "length": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes))
             }]
@@ -185,7 +185,7 @@ mod tests {
             minimum: serde_json::json!({"windows": "10.0"}),
         };
         let Some(super::super::UpdateResult::Available { asset, .. }) =
-            super::super::selection::select(&serde_json::to_vec(&index).unwrap(), installed)
+            super::super::selection::select(&index, installed)
         else {
             panic!("expected generated installer record")
         };

@@ -15,6 +15,12 @@ is below 1.0, a minor release may change behavior.
   window** (Ctrl+N, Cmd+N on macOS) or the macOS Dock brings the main
   window back. Patina quits when its last window closes; Quit still closes
   everything.
+- Update checks read a signed release manifest once releases publish one.
+  **Check for updates** then shows the release's short summary as its
+  release notes, so a TV box without a browser can read what changed, and
+  an update whose signature does not verify is reported as "The update
+  could not be verified" rather than offered. Versions 0.1.14 and older keep
+  checking GitHub as before.
 
 ### Fixed
 

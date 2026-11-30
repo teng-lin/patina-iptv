@@ -12,7 +12,7 @@ default = ["native"]
 # What only native hosts have: the iptv-net adapter, thread-based executors
 # and the native-only services (recording, backup files, the credential
 # store, staged probes). Without it the crate builds for wasm32.
-native = ["dep:iptv-net", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:tough", "dep:url", "dep:tempfile", "dep:futures-util", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
+native = ["dep:iptv-net", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:minisign-verify", "dep:url", "dep:tempfile", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
 # Synthetic latency controls and iptv-net's hermetic test DNS, absent from
 # production packages.
 test-support = ["iptv-net?/test-support"]
@@ -39,12 +39,12 @@ subtle = "2.6"
 zeroize = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# Update discovery uses TUF only on the native distribution targets.
+# Update discovery verifies the signed release manifest only on the native
+# distribution targets. Verify-only: the app never holds a signing key.
 [target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
-tough = { version = "0.24", default-features = false, optional = true }
+minisign-verify = { version = "0.3", optional = true }
 url = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-futures-util = { version = "0.3", optional = true }
 semver = { version = "1", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -340,6 +340,7 @@ fn error_message(error: &CheckError) -> &'static str {
         CheckError::Network | CheckError::Timeout => {
             tr("Could not connect to GitHub. Check your connection and try again.")
         }
+        CheckError::Unverified => tr("The update could not be verified. Try again."),
         _ => tr("Update check failed. Try again."),
     }
 }

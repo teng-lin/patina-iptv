@@ -941,3 +941,154 @@ fn legacy_weekly_setting_with_recent_check_still_checks_on_launch_and_prompts() 
         "legacy weekly setting checks on launch even when a check succeeded recently"
     );
 }
+
+/// Path -> (status, body).
+type Routes = Arc<Mutex<std::collections::HashMap<String, (u16, Vec<u8>)>>>;
+
+/// A loopback release host serving the signed manifest fixtures by path.
+struct Releases {
+    routes: Routes,
+    requests: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+fn manifest_fixture(name: &str) -> Vec<u8> {
+    std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../iptv-runtime/tests/fixtures/update-manifest")
+            .join(name),
+    )
+    .unwrap()
+}
+
+impl Releases {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        // SAFETY: isolated! gives this scenario a fresh process. No app or
+        // fixture worker has started; the environment stays fixed thereafter.
+        unsafe {
+            std::env::set_var(
+                "IPTV_TEST_UPDATE_RELEASES",
+                format!("http://{address}/releases"),
+            );
+            std::env::set_var(
+                "IPTV_TEST_UPDATE_KEYS",
+                String::from_utf8(manifest_fixture("keys.txt")).unwrap(),
+            );
+            // Enables scheduled checks in the harness; a fallback to the
+            // API would be recorded below, and the scenario refuses it.
+            std::env::set_var(
+                "IPTV_TEST_UPDATE_API",
+                format!("http://{address}/api/releases"),
+            );
+        }
+        let routes = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (served, seen, stopped) = (
+            Arc::clone(&routes),
+            Arc::clone(&requests),
+            Arc::clone(&stop),
+        );
+        let thread = thread::spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(pair) => pair,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("fixture accept: {error}"),
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let headers = read_headers(&mut stream);
+                let path = headers.split(' ').nth(1).unwrap_or_default().to_owned();
+                assert!(!headers.to_lowercase().contains("authorization:"));
+                seen.lock().unwrap().push(path.clone());
+                let (status, body) = served
+                    .lock()
+                    .unwrap()
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or((404, Vec::new()));
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        Self {
+            routes,
+            requests,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn serve(&self, path: &str, status: u16, body: Vec<u8>) {
+        self.routes
+            .lock()
+            .unwrap()
+            .insert(path.into(), (status, body));
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Releases {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+#[test]
+fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error() {
+    let Some(home) = isolated!() else { return };
+    let releases = Releases::start();
+    releases.serve(
+        "/releases/latest/download/update.json",
+        200,
+        manifest_fixture("9.8.7.json"),
+    );
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        manifest_fixture("9.8.7.json.minisig"),
+    );
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    about(app);
+    // Devices without a browser read the signed plain-text summary here.
+    step(app.wait_for("id:app-update-notes >> text:/Synthetic release 9.8.7./"));
+    step(app.wait_for("id:app-update-notes >> text:/Guide rows keep their focus./"));
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    // A signature that names another release is an error, not a fallback.
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        manifest_fixture("9.8.7.other-version.minisig"),
+    );
+    refresh(app);
+    step(app.wait_for("id:app-update-panel >> text:The update could not be verified. Try again."));
+    let requests = releases.requests();
+    assert!(requests.len() >= 4, "{requests:?}");
+    assert!(
+        requests.iter().all(|path| path.starts_with("/releases/")),
+        "the GitHub API was asked: {requests:?}"
+    );
+}

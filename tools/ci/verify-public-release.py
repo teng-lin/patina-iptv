@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 
-import update_packages
+import update_manifest
 
 SPEC = importlib.util.spec_from_file_location("publish_release", Path(__file__).with_name("publish-release.py"))
 release = importlib.util.module_from_spec(SPEC)
@@ -40,27 +40,30 @@ def package_record(directory, repository, tag, commit, signing_directory):
     version = tag.removeprefix("v")
     if tag != f"v{version}":
         raise ValueError("expected a versioned release tag")
-    code = versioning.android_version_code(version)
-    base = f"https://github.com/{repository}/releases"
-    packages = []
-    for platform, kind, suffix, architectures, minimum in update_packages.formats():
-        asset = directory / f"Patina-{version}-{suffix}"
-        if not asset.is_file():
-            continue
-        entry = {
-            "platform": platform, "format": kind, "architectures": architectures,
-            "minimum": minimum, "url": f"{base}/download/{tag}/{asset.name}",
-            "length": asset.stat().st_size, "sha256": release.digest(asset),
-        }
-        if platform == "android":
-            entry.update(versionCode=code, signing="apk")
-        elif platform in release.SIGNED_PLATFORMS:
-            entry["signing"] = "signed" if release.platform_signed(signing_directory, platform) else "preview"
-        packages.append(entry)
-    if not packages:
-        raise ValueError(f"{tag} contains no supported Android or desktop downloads")
+    versioning.android_version_code(version)
+    packages = update_manifest.packages(
+        directory, repository, tag, lambda platform: release.platform_signed(signing_directory, platform))
     return {"schema": 1, "source": "github-release", "version": version, "tag": tag, "commit": commit,
-            "notes": f"{base}/tag/{tag}", "packages": packages}
+            "notes": f"https://github.com/{repository}/releases/tag/{tag}", "packages": packages}
+
+
+def check_manifest(directory, repository, tag, commit, signing_directory, keys):
+    """With a committed key, the public update.json must be signed by it and
+    describe exactly the public packages; without one, there is none."""
+    files = [directory / name for name in (update_manifest.MANIFEST, update_manifest.SIGNATURE)]
+    if not keys:
+        if any(path.exists() for path in files):
+            raise ValueError("update.json was published, but no update manifest key is committed")
+        return None
+    if not all(path.is_file() for path in files):
+        raise ValueError("the release lacks update.json or its signature")
+    data = files[0].read_bytes()
+    value = update_manifest.check_signed(data, files[1].read_text(), keys)
+    expected = {**package_record(directory, repository, tag, commit, signing_directory),
+                "purpose": update_manifest.PURPOSE, "released": value["released"], "summary": value["summary"]}
+    if value != expected:
+        raise ValueError("the public update.json does not describe the public packages")
+    return value
 
 
 def verify(directory, repository, commit, ref, runner=subprocess.run):
@@ -87,6 +90,8 @@ def main():
         if args.update_record:
             commit = release_commit(directory, repository, args.tag, args.commit, args.ref)
             record = package_record(directory, repository, args.tag, commit, args.signing_directory)
+            check_manifest(directory, repository, args.tag, commit, args.signing_directory,
+                           update_manifest.read_keys())
             args.update_record.write_text(json.dumps(record, indent=2) + "\n")
     return 0
 

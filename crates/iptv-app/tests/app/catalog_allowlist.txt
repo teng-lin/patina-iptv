@@ -52,7 +52,6 @@ iptv-runtime/src/native/app_updates/state.rs	invalid update schedule
 iptv-runtime/src/native/app_updates/state.rs	missing update schedule directory
 iptv-runtime/src/native/app_updates/state.rs	update schedule lock poisoned
 iptv-runtime/src/native/app_updates/state.rs	update schedule too large
-iptv-runtime/src/native/app_updates/trust.rs	invalid trusted root version
 
 # The persisted fallback group name is also used to recognize the generated bucket.
 # CSS grid tracks for the wide and compact Search header.
