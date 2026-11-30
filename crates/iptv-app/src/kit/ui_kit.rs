@@ -177,6 +177,13 @@ pub fn library_title(size: Scale, content: impl IntoReactive<SharedString>) -> T
         .text_color(rgb(LIST_TEXT))
 }
 
+/// A dialog's question that stands alone, without a title above it (the
+/// launch update prompt): the title's size and color, wrapping, so it reads
+/// over the guide or over video.
+pub fn question(size: Scale, content: impl IntoReactive<SharedString>) -> Text {
+    styled(size, content, TITLE).text_color(rgb(LIST_TEXT))
+}
+
 /// A section's heading ("Recent searches", a settings section): the
 /// lists' heading size, in the secondary color.
 pub fn heading(size: Scale, content: impl IntoReactive<SharedString>) -> Text {

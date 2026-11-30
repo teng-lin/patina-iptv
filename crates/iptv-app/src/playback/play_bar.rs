@@ -703,11 +703,6 @@ fn control_id(control: Control) -> &'static str {
     }
 }
 
-fn tracks(ui: Ui) -> Option<Track> {
-    [Track::Text, Track::Audio, Track::Video]
-        .into_iter()
-        .find(|k| ui.playback.player.main().tracks.with(|t| t.has_choice(*k)))
-}
 /// A control drawn disabled that still takes the focus and a press, to
 /// say why it cannot act: multiview on a TV at the account's limit
 /// (#279). Every other control the bar cannot use is left out.
@@ -739,7 +734,11 @@ fn enabled(ui: Ui, control: Control) -> bool {
             crate::playback::player_panels::enabled(ui, iptv_presentation::panels::Control::Record)
         }
         Control::Favorite | Control::Details => ui.playback.playing.get().is_some(),
-        Control::Tracks => tracks(ui).is_some(),
+        // Kept whenever this device plays a stream, so the bar does not
+        // shift and the chooser can say there are no subtitles (#486).
+        Control::Tracks => {
+            !ui.cast.remote.get() && ui.playback.player.main().source.with(Option::is_some)
+        }
         Control::Multiview => {
             !ui.cast.remote.get() && crate::playback::multiview::availability(ui).available()
         }
@@ -866,11 +865,8 @@ pub(crate) fn activate(
                 crate::guide::favorites::toggle(ui, ch);
             }
         }
-        Control::Tracks => {
-            if let Some(kind) = untracked(|| tracks(ui)) {
-                open_chooser(ui, Kind::Track(kind));
-            }
-        }
+        // Subtitles first; it links to the audio and video choices.
+        Control::Tracks => open_chooser(ui, Kind::Track(Track::Text)),
         Control::Details => details(ui),
         Control::Picture => open_chooser(ui, Kind::Picture),
         Control::Channels => {

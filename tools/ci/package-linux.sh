@@ -62,12 +62,16 @@ for format in deb rpm pacman; do
     --description 'Patina IPTV player' --maintainer 'Patina maintainers' \
     "${deps[@]}" -C "$stage" -p "$out/Patina-$VERSION-linux-x86_64.$extension" .
 done
-mkdir -p "$appdir/usr/bin"
-cp -a "$native/." "$appdir/usr/bin/"
-printf 'appimage\n' > "$appdir/usr/bin/patina-package"
-cp "$native/$id.desktop" "$appdir/"
-cp "$native/$id.png" "$appdir/"
-cat > "$appdir/AppRun" <<'RUN'
+# The AppDir: the app, its launcher and the system libraries linuxdeploy
+# copies beside it. Runs again after the bundled packages are upgraded.
+deploy_appdir() {
+  rm -rf "$appdir"
+  mkdir -p "$appdir/usr/bin"
+  cp -a "$native/." "$appdir/usr/bin/"
+  printf 'appimage\n' > "$appdir/usr/bin/patina-package"
+  cp "$native/$id.desktop" "$appdir/"
+  cp "$native/$id.png" "$appdir/"
+  cat > "$appdir/AppRun" <<'RUN'
 #!/usr/bin/env bash
 set -e
 export APPDIR="$(dirname "$(readlink -f "$0")")"
@@ -82,40 +86,71 @@ if [[ -n ${APPIMAGE:-} && -f $APPIMAGE ]] && image_id=$(stat -Lc '%d:%i' -- "$AP
 fi
 cd "$APPDIR/usr/bin"
 RUN
-printf 'exec "./%s" "$@"\n' "$exe" >> "$appdir/AppRun"
-chmod +x "$appdir/AppRun"
-# GTK needs schemas, loaders and other resources beyond its linked libraries.
-export DEPLOY_GTK_VERSION=4 OUTPUT="$out/Patina-$VERSION-linux-x86_64.AppImage"
-# linuxdeploy excludes these common desktop libraries by default. They are
-# direct/transitive dependencies here and may be absent on a minimal desktop.
-# Native notice attribution assumes distro system-library provenance. Browser
-# private libraries must not enter the deployment through caller environment.
-unset LD_LIBRARY_PATH LD_PRELOAD
-libraries=()
-for library in libharfbuzz.so.0 libfribidi.so.0 libfontconfig.so.1 libfreetype.so.6 \
-  libasound.so.2 libpipewire-0.3.so.0; do
-  path=$(ldconfig -p | awk -v name="$library" '$1 == name { print $NF }' | head -n 1)
-  test -n "$path"
-  canonical=$(readlink -f "$path")
-  case "$canonical" in
-    /usr/lib/*|/lib/*) ;;
-    *) echo "refusing non-system deployment library: $library" >&2; exit 1 ;;
-  esac
-  # Preserve the SONAME filename: linuxdeploy uses the supplied basename for
-  # its destination. Passing the resolved versioned file drops the loader alias.
-  libraries+=(--library "$path")
-done
-# linuxdeploy resolves dependencies with ldd: point the executable at the
-# runtime so libmpv.so.2 comes from there (linuxdeploy then rewrites the
-# RUNPATH to $ORIGIN/../lib), even when a system libmpv is installed.
-patchelf --set-rpath "$runtime/lib" "$appdir/usr/bin/$exe"
-linuxdeploy --appdir "$appdir" --executable "$appdir/usr/bin/$exe" "${libraries[@]}" --plugin gtk
-for ((i=1; i<${#libraries[@]}; i+=2)); do
-  test -f "$appdir/usr/lib/$(basename "${libraries[i]}")"
-done
-if readelf --dynamic "$appdir/usr/bin/$exe" | grep -F "$runtime"; then
-  echo "the AppImage executable still searches the build machine's runtime" >&2
-  exit 1
+  printf 'exec "./%s" "$@"\n' "$exe" >> "$appdir/AppRun"
+  chmod +x "$appdir/AppRun"
+  # GTK needs schemas, loaders and other resources beyond its linked libraries.
+  export DEPLOY_GTK_VERSION=4 OUTPUT="$out/Patina-$VERSION-linux-x86_64.AppImage"
+  # linuxdeploy excludes these common desktop libraries by default. They are
+  # direct/transitive dependencies here and may be absent on a minimal desktop.
+  # Native notice attribution assumes distro system-library provenance. Browser
+  # private libraries must not enter the deployment through caller environment.
+  unset LD_LIBRARY_PATH LD_PRELOAD
+  libraries=()
+  for library in libharfbuzz.so.0 libfribidi.so.0 libfontconfig.so.1 libfreetype.so.6 \
+    libasound.so.2 libpipewire-0.3.so.0; do
+    path=$(ldconfig -p | awk -v name="$library" '$1 == name { print $NF }' | head -n 1)
+    test -n "$path"
+    canonical=$(readlink -f "$path")
+    case "$canonical" in
+      /usr/lib/*|/lib/*) ;;
+      *) echo "refusing non-system deployment library: $library" >&2; exit 1 ;;
+    esac
+    # Preserve the SONAME filename: linuxdeploy uses the supplied basename for
+    # its destination. Passing the resolved versioned file drops the loader alias.
+    libraries+=(--library "$path")
+  done
+  # linuxdeploy resolves dependencies with ldd: point the executable at the
+  # runtime so libmpv.so.2 comes from there (linuxdeploy then rewrites the
+  # RUNPATH to $ORIGIN/../lib), even when a system libmpv is installed.
+  patchelf --set-rpath "$runtime/lib" "$appdir/usr/bin/$exe"
+  linuxdeploy --appdir "$appdir" --executable "$appdir/usr/bin/$exe" "${libraries[@]}" --plugin gtk
+  for ((i=1; i<${#libraries[@]}; i+=2)); do
+    test -f "$appdir/usr/lib/$(basename "${libraries[i]}")"
+  done
+  if readelf --dynamic "$appdir/usr/bin/$exe" | grep -F "$runtime"; then
+    echo "the AppImage executable still searches the build machine's runtime" >&2
+    exit 1
+  fi
+}
+deploy_appdir
+# The runner image can lag the archive by several security updates, and the
+# archive then keeps only the newest build's source in its signed deb-src
+# index. Upgrade every installed package built from the same source packages
+# as the bundled libraries, through the CI apt machinery with a refreshed
+# index, and deploy again when that changed a version, so the AppImage ships
+# current fixes and native-sources.py finds their sources in the index. A
+# failed refresh keeps the image's versions; their sources then come from the
+# historical .dsc fallback. Off outside CI: it upgrades system packages.
+if [ "${PATINA_REFRESH_BUNDLED_PACKAGES:-${GITHUB_ACTIONS:-false}}" = true ]; then
+  started=$SECONDS
+  listed=$(python3 tools/ci/linux-native-notices.py --packages "$appdir" "$runtime")
+  mapfile -t bundled <<< "$listed"
+  test -n "$listed"
+  installed() { dpkg-query -W -f='${binary:Package} ${Version}\n' "${bundled[@]}"; }
+  before=$(installed)
+  if ! PATINA_APT_INSTALL_OPTIONS=--no-remove \
+    bash tools/ci/apt-install.sh "${PATINA_APT_STATE:-${RUNNER_TEMP:?}/patina-apt}" false "${bundled[@]}"; then
+    echo "::warning::could not upgrade the bundled Ubuntu packages; keeping the image's versions"
+  fi
+  after=$(installed)
+  if [ "$before" != "$after" ]; then
+    echo "Upgraded bundled Ubuntu packages:"
+    diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed -n 's/^> /  /p' || true
+    deploy_appdir
+  else
+    echo "The bundled Ubuntu packages are the archive's current builds"
+  fi
+  echo "Refreshing ${#bundled[@]} bundled Ubuntu packages took $((SECONDS - started))s"
 fi
 python3 tools/mpv-runtime-unix/runtime.py check-bundle --platform linux \
   --runtime "$runtime" --libraries "$appdir/usr/lib"

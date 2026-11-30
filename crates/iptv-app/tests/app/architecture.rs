@@ -73,6 +73,7 @@ const SHELL_STATICS: &[(&str, &str)] = &[
     ("shell/desktop.rs", "LAST_MOVE"),         // Pointer gesture clock.
     ("shell/desktop.rs", "TRAVELED"),          // Last pointer place, for Keys to Pointer.
     ("shell/desktop.rs", "QUITTING"),          // Stop and quit in progress (no second ask).
+    ("shell/desktop.rs", "HIDDEN_BY_CLOSE"),   // Closing hid the main window (#475).
     ("wiring/device.rs", "REPORTED"),          // Reactive handle of the host's device report.
     ("wiring/device.rs", "ACCESSIBILITY"), // Reactive handle of the host's accessibility report.
     ("kit/fonts.rs", "FITTED"),            // Font measurement cache.
@@ -731,7 +732,7 @@ fn host_cannot_reach_views_through_root_imports() {
 /// Shrink-only count of shipped functions in `crates/iptv-app/src/**` taking
 /// the whole `Ui` (`: Ui` or `: &Ui`). Lower this as more functions move to
 /// narrower `Ui` sub-handles.
-const UI_PARAMETER_LIMIT: usize = 865;
+const UI_PARAMETER_LIMIT: usize = 864;
 
 fn ui_parameter_functions(source: &str) -> usize {
     let tokens: Vec<_> = tokens(source).collect();

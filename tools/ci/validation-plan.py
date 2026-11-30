@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tomllib
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 LANES = ("host", "windows", "android", "packages", "windows-package", "coverage", "fuzz", "smoke", "stress", "ios", "credentials")
@@ -238,9 +239,14 @@ RECENT_PR_RUNS = 50
 DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke", "macos_app")
 
 
-def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None):
+def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None, incremental=None):
     if tier not in ("pr", "full", "release"):
         raise ValueError(f"unknown validation tier: {tier}")
+    if incremental is not None:
+        if tier != "pr":
+            raise ValueError("only pull request validation can plan from an earlier ready run")
+        if sorted(set(incremental_record(incremental)["paths"])) != sorted(set(paths)):
+            raise ValueError("an incremental plan must select from its recorded paths")
     if reuse is not None and (tier != "release" or candidate_build is not True):
         raise ValueError("only a master candidate can reuse pull request results")
     reused = reused_lanes(reuse) if reuse is not None else []
@@ -316,6 +322,8 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
             result[lane] = False
     macos_package = any(entry["platform"] == "macos" for entry in result["package_matrix"]["include"])
     result["macos_host"] = ("packages" if macos_package else "host") if macos_host else "skip"
+    if incremental is not None:
+        result["incremental"] = incremental
     if reuse is not None:
         # The macOS host suite still runs; Linux host parts are skipped by the host
         # workflow, and the standalone credentials job runs unless it was reused.
@@ -465,6 +473,13 @@ def gate(plan, needs):
         errors.append("macOS application harness selection is missing or invalid")
     elif macos_app and needs.get(macos_host, {}).get("outputs", {}).get(MACOS_APP_VERIFIED) != "true":
         errors.append("selected macOS application harness did not report success")
+    if "incremental" in plan:
+        try:
+            incremental_record(plan["incremental"])
+        except ValueError as error:
+            errors.append(str(error))
+        if tier != "pr":
+            errors.append("only pull request validation can plan from an earlier ready run")
     reused = []
     if "reused" in plan:
         try:
@@ -523,6 +538,172 @@ def lookup_reuse(environment, client=api):
     return reuse
 
 
+# ------------------------------------------------- incremental PR planning
+#
+# After a pull request passed a ready run, a later push (often a merge from
+# master to resolve CHANGELOG.md) plans only from what the PR's own patch
+# changed since that run's head. See docs/ci.md, "Planning a PR push from its
+# last ready run".
+INCREMENTAL_ACTIONS = ("synchronize", "ready_for_review", "reopened")
+INCREMENTAL_FIELDS = {"run_id", "attempt", "head_sha", "paths"}
+# Files that define what a plan selects. If either side changed them since the
+# earlier run, that run was planned under another contract: plan everything.
+PLAN_CONTRACT = (*CI, "fuzz/Cargo.toml")
+
+
+def incremental_record(record):
+    """Validate the shape of an incremental-plan record and return it."""
+    if (not isinstance(record, dict) or set(record) != INCREMENTAL_FIELDS
+            or type(record["run_id"]) is not int or record["run_id"] < 1
+            or type(record["attempt"]) is not int or record["attempt"] < 1
+            or not isinstance(record["head_sha"], str) or not re.fullmatch(r"[0-9a-f]{40}", record["head_sha"])
+            or not isinstance(record["paths"], list) or not all(isinstance(path, str) and path for path in record["paths"])
+            or record["paths"] != sorted(set(record["paths"]))):
+        raise ValueError("invalid earlier ready run evidence")
+    return record
+
+
+def git(*arguments, cwd=None):
+    return subprocess.check_output(["git", *arguments], text=True, cwd=cwd, timeout=120)
+
+
+def single_merge_base(first, second, cwd=None):
+    bases = git("merge-base", "--all", first, second, cwd=cwd).split()
+    if len(bases) != 1:
+        raise ValueError(f"{first} and {second} have {len(bases)} merge bases")
+    return bases[0]
+
+
+def is_ancestor(ancestor, descendant, cwd=None):
+    """True or False; anything else (a missing commit) raises."""
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant],
+                            cwd=cwd, capture_output=True, text=True, timeout=120)
+    if result.returncode not in (0, 1):
+        raise ValueError(f"cannot compare {ancestor} with {descendant}: {result.stderr.strip()}")
+    return result.returncode == 0
+
+
+def tree_entries(commit, cwd=None):
+    """{path: "mode type object"} for every file of a commit."""
+    entries = {}
+    for record in git("ls-tree", "-r", "-z", "--full-tree", commit, cwd=cwd).split("\0"):
+        if record:
+            meta, path = record.split("\t", 1)
+            entries[path] = meta
+    return entries
+
+
+def changed(before, after):
+    return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+
+
+def patch_delta(old_base, old_head, new_base, new_head):
+    """Paths whose PR-side change differs between two heads, and master's own changes.
+
+    Each argument is a tree (tree_entries). A path counts when the pair (its
+    file at the merge base, its file at the head) differs: the PR changed it
+    again, reverted it, or master changed a file the PR also changes, which the
+    earlier run never tested in this combination. A path only master changed
+    is in neither PR diff and is not counted.
+    """
+    old_patch, new_patch = changed(old_base, old_head), changed(new_base, new_head)
+    delta = sorted(path for path in old_patch | new_patch
+                   if (old_base.get(path), old_head.get(path)) != (new_base.get(path), new_head.get(path)))
+    return delta, changed(old_base, new_base)
+
+
+def master_changes(since, until, cwd=None):
+    """Every path any commit in since..until changed, reverted changes included.
+
+    Every commit is walked, merged branches too. A merge commit is diffed
+    against its first parent, so an edit that exists only in a merge's result
+    counts; plain `git log` lists no files for merges.
+    """
+    if not is_ancestor(since, until, cwd):
+        raise ValueError(f"{since} is not an ancestor of the base {until}")
+    output = git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "-z",
+                 f"{since}..{until}", cwd=cwd)
+    return {path.strip("\n") for path in output.split("\0") if path.strip("\n")}
+
+
+def qualifying_run(run_id, attempt, repository, number, client):
+    """The latest attempt of an earlier ready PR run of this PR, or None."""
+    run = client(f"repos/{repository}/actions/runs/{int(run_id)}/attempts/{int(attempt)}")
+    if not (run.get("id") == run_id and run.get("run_attempt") == attempt
+            and run.get("event") == "pull_request" and run.get("path", "").partition("@")[0] == WORKFLOW
+            and (run.get("repository") or {}).get("full_name") == repository
+            and (run.get("head_repository") or {}).get("full_name") == repository
+            and run.get("status") == "completed" and run.get("conclusion") == "success"
+            and re.fullmatch(r"[0-9a-f]{40}", run.get("head_sha") or "")
+            and number in [pull.get("number") for pull in run.get("pull_requests") or []]):
+        return None
+    conclusions = {}
+    for job in run_jobs(repository, run_id, attempt, client):
+        conclusions.setdefault(job.get("name"), []).append(job.get("conclusion"))
+    # A draft run always fails its aggregate, so success proves it was ready.
+    if any(conclusions.get(name) != ["success"] for name in ("plan", "helpers", "validation")):
+        return None
+    return run
+
+
+def find_incremental(environment, client=api, cwd=None):
+    """The newest ready run of this PR at an ancestor head, and the paths to plan; or None."""
+    repository, head, base = environment["GITHUB_REPOSITORY"], environment["HEAD_SHA"], environment["BASE_SHA"]
+    number, branch = int(environment["PR_NUMBER"]), environment["HEAD_REF"]
+    if environment.get("HEAD_REPOSITORY") != repository:
+        raise ValueError("the pull request comes from a fork")
+    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request&status=success"
+                  f"&branch={quote(branch, safe='')}&per_page={RECENT_PR_RUNS}")["workflow_runs"]
+    for listed in sorted(runs, key=lambda run: (run["created_at"], run["id"]), reverse=True):
+        if (listed.get("head_branch") != branch
+                or number not in [pull.get("number") for pull in listed.get("pull_requests") or []]):
+            continue
+        run = qualifying_run(listed["id"], listed["run_attempt"], repository, number, client)
+        if run is None:
+            continue
+        old_head = run["head_sha"]
+        if not is_ancestor(old_head, head, cwd):
+            # A force-push or rebase: the newest ready run decides. Never fall
+            # back to an older run whose head the PR also abandoned.
+            raise ValueError(f"ready run {run['id']} head {old_head} is not an ancestor of {head}")
+        old_base, new_base = single_merge_base(base, old_head, cwd), single_merge_base(base, head, cwd)
+        trees = {commit: tree_entries(commit, cwd) for commit in {old_base, old_head, new_base, head}}
+        delta, _ = patch_delta(trees[old_base], trees[old_head], trees[new_base], trees[head])
+        # This run tests the PR merged with BASE_SHA, whether or not the PR merged
+        # master itself. The earlier run tested it with the base of its time,
+        # which GitHub no longer reports; its fork point is a lower bound. Any
+        # contract change on master since then, even one later reverted, plans
+        # the whole PR.
+        contract = sorted({path for path in {*delta, *master_changes(old_base, base, cwd)}
+                           if matches([path], PLAN_CONTRACT)})
+        if contract:
+            raise ValueError(f"planning inputs changed since ready run {run['id']}: {', '.join(contract)}")
+        return {"run_id": run["id"], "attempt": run["run_attempt"], "head_sha": old_head, "paths": delta}
+    return None
+
+
+def lookup_incremental(environment, client=api, cwd=None):
+    """A PR push's plan from its last ready run; any doubt or error plans the whole PR."""
+    if (environment.get("INCREMENTAL_PR_PLAN", "") != "true" or environment.get("EVENT") != "pull_request"
+            or environment.get("PR_ACTION") not in INCREMENTAL_ACTIONS):
+        return None
+    try:
+        record = find_incremental(environment, client, cwd)
+        if record is not None:
+            incremental_record(record)
+    except Exception as error:  # noqa: BLE001 - fail toward planning the whole PR, never toward skipping
+        print(f"::warning::Planning the whole pull request: {error}", file=sys.stderr)
+        record = None
+    report = (f"Planning from ready run {record['run_id']} attempt {record['attempt']} (head {record['head_sha']}): "
+              f"the PR's patch changed {len(record['paths'])} path(s) since: {', '.join(record['paths']) or 'none'}"
+              if record else "No earlier ready run qualified; planning the whole pull request.")
+    print(report, file=sys.stderr)
+    if summary := environment.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(report + "\n")
+    return record
+
+
 def changed_paths(environment=os.environ):
     event = environment["EVENT"]
     if event == "workflow_dispatch":
@@ -554,13 +735,21 @@ def main():
     paths = changed_paths() if tier == "pr" else []
     draft = event == "pull_request" and os.environ.get("DRAFT", "false") == "true"
     candidate_build = os.environ.get("CANDIDATE_BUILD", "false") == "true"
-    reuse = None
+    reuse = incremental = None
     if event == "push" and tier == "release" and candidate_build:
         reuse = lookup_reuse(os.environ)
-    plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse)
+    if tier == "pr":
+        incremental = lookup_incremental(os.environ)
+        if incremental is not None:
+            paths = incremental["paths"]
+    plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse, incremental=incremental)
     print("plan=" + json.dumps(plan, separators=(",", ":")))
     print("reused_lanes=" + json.dumps(reuse["lanes"] if reuse else []))
+    # The earlier ready run this plan relied on, or null for a whole-PR plan.
+    print("incremental=" + json.dumps(incremental, separators=(",", ":")))
     for key, value in plan.items():
+        if key == "incremental":
+            continue
         print(f"{key}=" + (str(value).lower() if isinstance(value, bool) else json.dumps(value) if isinstance(value, (list, dict)) else value))
     return 0
 

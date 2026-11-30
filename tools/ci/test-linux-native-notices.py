@@ -37,6 +37,30 @@ private: /usr/library/libexample.so
 """, "amd64"), {"first", "second"})
 
 
+class UpgradeSet(unittest.TestCase):
+    def test_whole_installed_source_packages_are_upgraded_together(self):
+        listing = "\n".join([
+            "ii \tlibsynthetic1:amd64\tsynthetic",
+            "ii \tlibsynthetic-dev:amd64\tsynthetic",
+            "ii \tlibsynthetic1:i386\tsynthetic",
+            "rc \tlibsynthetic0:amd64\tsynthetic",
+            "un \tsynthetic-doc\tsynthetic",
+            "ii \tunrelated1:amd64\tunrelated",
+            "malformed line",
+        ])
+        self.assertEqual(notices.source_siblings(listing, {"synthetic"}),
+                         ["libsynthetic-dev:amd64", "libsynthetic1:amd64", "libsynthetic1:i386"])
+        self.assertEqual(notices.source_siblings(listing, set()), [])
+
+    def test_packaging_upgrades_before_recording_the_bundle(self):
+        script = (Path(__file__).with_name("package-linux.sh")).read_text()
+        refresh = script.index("linux-native-notices.py --packages")
+        self.assertLess(script.index("\ndeploy_appdir\n"), refresh)
+        self.assertLess(refresh, script.index('linux-native-notices.py "$appdir" "$VERSION"'))
+        self.assertIn("PATINA_APT_INSTALL_OPTIONS=--no-remove", script)
+        self.assertIn("apt-install.sh", script)
+
+
 class PinnedRuntime(unittest.TestCase):
     def test_runtime_library_is_left_to_its_own_notices(self):
         import json

@@ -137,9 +137,15 @@ pub fn hold(ui: Ui) {
 }
 
 /// `policy`, with autoplay off while it is held on `target`; moving to
-/// another target releases the hold.
+/// another target releases the hold. Autoplay also waits for the stored
+/// library: the placeholder guide shown until the startup read returns
+/// has no streams, and tuning it would skip "Play the last channel on
+/// start" (#453).
 fn policy_for(ui: Ui, target: Option<&Target>) -> Policy {
     let mut p = policy(ui.app, target.map(|t| t.surface));
+    if !ui.app.library.catalog_shown.get() {
+        p.autoplay = false;
+    }
     let key = target.map(|t| t.key.clone());
     match ui.guide.autoplay_held.get() {
         Some(held) if held == key || key.is_none() => p.autoplay = false,

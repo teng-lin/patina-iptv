@@ -10,6 +10,12 @@ with RUNTIME given, its library is left to the runtime's own notices and
 source archive (notices/mpv-runtime) and every other library is recorded.
 
 Usage: linux-native-notices.py APPDIR VERSION [RUNTIME]
+       linux-native-notices.py --packages APPDIR [RUNTIME]
+
+--packages prints every installed binary package built from the same source
+packages as the bundled libraries, one per line: the set package-linux.sh
+upgrades before the final deployment, so the AppImage ships the archive's
+current builds and their sources are in the signed deb-src index.
 """
 import importlib.util
 from pathlib import Path
@@ -59,14 +65,10 @@ def runtime_libraries(runtime):
     return {manifest["library"]}
 
 
-def main():
-    if len(sys.argv) not in (3, 4):
-        raise SystemExit(__doc__)
-    appdir, release = Path(sys.argv[1]), sys.argv[2]
-    pinned = runtime_libraries(sys.argv[3] if len(sys.argv) == 4 else None)
-    output = appdir / "usr/bin/notices/native"
-    output.mkdir(parents=True, exist_ok=True)
-    inventory = []
+def bundled_owners(appdir, pinned):
+    """(library, owning package) for every bundled Ubuntu library."""
+    architecture = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+    owners = []
     for library in sorted((appdir / "usr/lib").rglob("*.so*")):
         if not library.is_file() or library.is_symlink() or library.name in pinned:
             continue
@@ -74,8 +76,48 @@ def main():
         result = subprocess.run(["dpkg-query", "-S", "*/" + library.relative_to(appdir / "usr/lib").as_posix()], capture_output=True, text=True)
         if result.returncode:
             raise SystemExit(f"no installed package owns {library.name}")
-        architecture = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
-        package = select_owner(result.stdout, architecture, library.name)
+        owners.append((library, select_owner(result.stdout, architecture, library.name)))
+    return owners
+
+
+def source_siblings(query_output, sources):
+    """Installed binaries built from SOURCES, from
+    `dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${source:Package}\n'`.
+
+    Upgrading a whole source package together keeps its exact-version
+    dependencies (libfoo-dev on libfoo1, Multi-Arch: same pairs) satisfiable.
+    """
+    packages = set()
+    for line in query_output.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3 and fields[0].startswith("ii") and fields[2] in sources:
+            packages.add(fields[1])
+    return sorted(packages)
+
+
+def upgrade_set(appdir, pinned):
+    sources = set()
+    for _, package in bundled_owners(appdir, pinned):
+        source = subprocess.check_output(["dpkg-query", "-W", "-f=${source:Package}", package], text=True).strip()
+        sources.add(source)
+    listing = subprocess.check_output(
+        ["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${binary:Package}\t${source:Package}\n"], text=True)
+    return source_siblings(listing, sources)
+
+
+def main():
+    if len(sys.argv) in (3, 4) and sys.argv[1] == "--packages":
+        pinned = runtime_libraries(sys.argv[3] if len(sys.argv) == 4 else None)
+        print("\n".join(upgrade_set(Path(sys.argv[2]), pinned)))
+        return
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit(__doc__)
+    appdir, release = Path(sys.argv[1]), sys.argv[2]
+    pinned = runtime_libraries(sys.argv[3] if len(sys.argv) == 4 else None)
+    output = appdir / "usr/bin/notices/native"
+    output.mkdir(parents=True, exist_ok=True)
+    inventory = []
+    for library, package in bundled_owners(appdir, pinned):
         version = subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", package], text=True)
         doc = Path("/usr/share/doc") / package.split(":")[0] / "copyright"
         if not doc.is_file():

@@ -130,6 +130,9 @@ http://example.test/e
             step(app.press("id:organization-screen >> text:Done"));
         }
         step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+        // The channel order sheet is not the organization screen; it closes
+        // once the choice is saved.
+        step(app.wait_for_gone("id:organization-sort", Duration::from_secs(5)));
     };
     let group_heading = "id:guide-groups >> role:tab[Sport]";
     let mut group_mode = "Custom order";

@@ -1,4 +1,6 @@
 //! Fresh-process checks must never leave a stuck child behind.
+// The memory harness spawns children but no cipher workers of its own.
+#![allow(dead_code)]
 use std::fs::{self, File};
 use std::{
     io,
@@ -61,5 +63,19 @@ pub fn child(test: &str, marker: &str, timeout: Duration) -> io::Result<Output> 
             ));
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Joins every cipher worker of a child before it exits. Leaving
+/// `thread::scope` only waits for each closure to return; the OS thread then
+/// runs its thread-local destructors, OpenSSL's per-thread cleanup among
+/// them. If that overlaps `OPENSSL_cleanup` at exit (registered with
+/// `atexit`), both free the thread's handler list: a double free. `join`
+/// waits for the thread to terminate, destructors included.
+pub fn join_terminated<T>(workers: Vec<std::thread::ScopedJoinHandle<'_, T>>) {
+    for worker in workers {
+        if let Err(panic) = worker.join() {
+            std::panic::resume_unwind(panic);
+        }
     }
 }

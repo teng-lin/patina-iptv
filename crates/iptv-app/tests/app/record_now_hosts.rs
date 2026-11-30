@@ -175,13 +175,28 @@ fn android_phones_and_tablets_move_record_now_under_more_first_and_show_the_libr
     assert!(more_lists(&mut app, "Record"), "under More");
     // Record now from More records the playing channel.
     step(app.press("id:chooser-items >> text:Record"));
-    step(app.wait_until("a capture starts", WAIT, |_| jobs(&path) == 1));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "a capture starts",
+        WAIT,
+        || jobs(&path) == 1,
+    ));
     // Stopped from More as well.
     show_bar(&mut app);
-    step(app.wait_until("the capture runs", WAIT, |_| active(&path) == 1));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the capture runs",
+        WAIT,
+        || active(&path) == 1,
+    ));
     assert!(more_lists(&mut app, "Stop recording"));
     step(app.press("id:chooser-items >> text:Stop recording"));
-    step(app.wait_until("the capture stops", WAIT, |_| active(&path) == 0));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the capture stops",
+        WAIT,
+        || active(&path) == 0,
+    ));
     // A tablet's report, in the same narrow window, keeps it under More.
     report(&mut app, "tablet");
     show_bar(&mut app);
@@ -251,13 +266,23 @@ fn the_program_menu_keeps_stop_available_after_a_form_change() {
     step(app.wait_for("text:Generated live program"));
     crate::personalization::open_program_menu(&mut app);
     step(app.press("id:menu-panel >> label:Record"));
-    step(app.wait_until("a capture runs", WAIT, |_| active(&path) > 0));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "a capture runs",
+        WAIT,
+        || active(&path) > 0,
+    ));
     crate::personalization::open_program_menu(&mut app);
     let stop = "id:menu-panel >> label:Stop recording";
     step(app.wait_for(stop));
     report(&mut app, "tablet");
     step(app.press(stop));
-    step(app.wait_until("the capture stops", WAIT, |_| active(&path) == 0));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the capture stops",
+        WAIT,
+        || active(&path) == 0,
+    ));
     drop(app);
     server.join().unwrap();
 }
@@ -337,7 +362,12 @@ fn a_desktop_that_cannot_stay_awake_says_so_as_record_now_starts() {
         "a desktop's bar has Record"
     );
     step(app.press("id:play-bar-record"));
-    step(app.wait_until("a capture starts", WAIT, |_| jobs(&path) == 1));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "a capture starts",
+        WAIT,
+        || jobs(&path) == 1,
+    ));
     step(app.wait_for_within("text:/could not keep this computer awake/", WAIT));
     step(app.press("id:play-bar-record"));
     drop(app);

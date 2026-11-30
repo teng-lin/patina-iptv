@@ -39,6 +39,7 @@ jobs:
       macos_host: ${{ steps.select.outputs.macos_host }}
       macos_app: ${{ steps.select.outputs.macos_app }}
       reused_lanes: ${{ steps.select.outputs.reused_lanes }}
+      incremental: ${{ steps.select.outputs.incremental }}
       ios: ${{ steps.select.outputs.ios }}
       ios_on_host: ${{ steps.select.outputs.ios_on_host }}
       credentials: ${{ steps.select.outputs.credentials }}
@@ -74,7 +75,15 @@ jobs:
           # take Linux/coverage/smoke/stress/credentials results from a passing ready PR
           # run of the identical tree. Packages and the seal always run on this SHA.
           REUSE_PR_RESULTS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.tier != 'release' && vars.VALIDATION_REUSE_PR_RESULTS || '' }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          # On unless the repository variable is 'false' (kill switch): a PR push after
+          # a passing ready run plans only from what the PR's own patch changed since
+          # that run's head (docs/ci.md). Any doubt plans the whole PR.
+          INCREMENTAL_PR_PLAN: ${{ github.event_name == 'pull_request' && vars.VALIDATION_INCREMENTAL_PR_PLAN != 'false' && 'true' || '' }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          GH_TOKEN: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && vars.VALIDATION_INCREMENTAL_PR_PLAN != 'false')) && github.token || '' }}
         run: python3 tools/ci/validation-plan.py plan >> "$GITHUB_OUTPUT"
       - name: Read the tool pins for shared CLI lookup
         if: >-

@@ -123,9 +123,39 @@ fn over_video(playback: crate::PlaybackUi) -> bool {
     is_open(playback) && preview_rect(playback, w.width.0, w.height.0).is_none()
 }
 
-/// Runs a step on the list's state with the guide's list and the groups
-/// column's length, then does what it asks.
-fn update(ui: Ui, f: impl FnOnce(&mut ChannelList, &Rows, VisibleEntries) -> Outcome) {
+/// How long the groups column's focus rests before the list of the group
+/// it is on is shown (#495). Rebuilding the list, and the channels column
+/// with it, on every step made a held or quickly pressed Up/Down lag
+/// behind the keys; the focus itself still moves on every step.
+const PREVIEW_REST: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// An input that only shows what the groups column's focus is owed.
+fn rest(_: &mut ChannelList, _: &Rows, _: VisibleEntries) -> Outcome {
+    Outcome::Stay
+}
+
+/// Runs an input on the list's state with the guide's list and the groups
+/// column's length, then does what it asks. A step (`defer`) that moves
+/// the groups column's focus shows the new entry's list only once the
+/// focus rests on it ([`PREVIEW_REST`]); any other input first shows the
+/// list still owed to the focus ([`ChannelList::pending_preview`]), so OK
+/// and Right enter the group the focus is on.
+fn update(ui: Ui, defer: bool, f: impl FnOnce(&mut ChannelList, &Rows, VisibleEntries) -> Outcome) {
+    let show = |entry: usize| {
+        crate::guide::lists::preview(ui, entry);
+        let list = ui.guide.list.get_untracked();
+        ui.playback
+            .channels
+            .update(|c| c.iter_mut().for_each(|c| c.shown(&list)));
+    };
+    if !defer
+        && let Some(entry) = ui.playback.channels.with_untracked(|c| {
+            c.as_ref()
+                .and_then(|c| ui.guide.list.with_untracked(|list| c.pending_preview(list)))
+        })
+    {
+        show(entry);
+    }
     let list = ui.guide.list.get_untracked();
     let entries = visible_entries(ui.app);
     let mut outcome = Outcome::Stay;
@@ -147,36 +177,42 @@ fn update(ui: Ui, f: impl FnOnce(&mut ChannelList, &Rows, VisibleEntries) -> Out
             crate::guide::lists::show_channel(ui, channel);
             crate::playback::browse_playback::select(ui);
         }
-        Outcome::Preview(entry) => {
-            crate::guide::lists::preview(ui, entry);
-            let list = ui.guide.list.get_untracked();
-            ui.playback
-                .channels
-                .update(|c| c.iter_mut().for_each(|c| c.shown(&list)));
+        Outcome::Preview(_) if defer => {
+            let generation = ui.playback.channels_preview.with(|g| {
+                *g = g.wrapping_add(1);
+                *g
+            });
+            drop(set_timeout(PREVIEW_REST, move || {
+                // A later step restarted the wait; a closed window owes nothing.
+                if ui.playback.channels_preview.try_with(|g| *g == generation) == Some(true) {
+                    update(ui, false, rest);
+                }
+            }));
         }
+        Outcome::Preview(entry) => show(entry),
     }
 }
 
 /// The remote while the list shows.
 pub fn key(ui: Ui, action: Action) {
     let playing = playing(ui.playback);
-    let step = |by: isize| update(ui, move |c, l, n| c.move_focus(by, l, n));
+    let step = |by: isize| update(ui, true, move |c, l, n| c.move_focus(by, l, n));
     match action {
         Action::MoveUp => step(-1),
         Action::MoveDown => step(1),
         Action::PageUp => step(-PAGE),
         Action::PageDown => step(PAGE),
-        Action::MoveLeft => update(ui, |c, l, entries| {
+        Action::MoveLeft => update(ui, false, |c, l, entries| {
             if !entries.is_empty() {
                 c.left(l);
             }
             Outcome::Stay
         }),
-        Action::MoveRight => update(ui, |c, l, _| {
+        Action::MoveRight => update(ui, false, |c, l, _| {
             c.right(l);
             Outcome::Stay
         }),
-        Action::Select => update(ui, |c, l, _| c.select(playing, l)),
+        Action::Select => update(ui, false, |c, l, _| c.select(playing, l)),
         Action::ShowMenu if !crate::playback::multiview::picking(ui.playback) => {
             if let Some(list) = ui.playback.channels.get_untracked() {
                 match list.pane {
@@ -194,7 +230,7 @@ pub fn key(ui: Ui, action: Action) {
         Action::ChannelUp | Action::ChannelDown => {
             crate::playback::player_keys::zap(ui, if action == Action::ChannelUp { -1 } else { 1 });
             if let Some(ch) = ui.playback.playing.get_untracked() {
-                update(ui, |c, l, _| {
+                update(ui, false, |c, l, _| {
                     c.follow(ch, l);
                     Outcome::Stay
                 });
@@ -206,7 +242,7 @@ pub fn key(ui: Ui, action: Action) {
 }
 
 pub fn back(ui: Ui) {
-    update(ui, |state, _, _| state.back());
+    update(ui, false, |state, _, _| state.back());
 }
 
 fn open_channel_menu(ui: Ui, row: usize) {
@@ -324,7 +360,7 @@ pub fn layer(ui: Ui) -> impl IntoElement {
             }))
             .on_press(move || {
                 ui.touched();
-                update(ui, |c, l, entries| {
+                update(ui, false, |c, l, entries| {
                     if !entries.is_empty() {
                         c.left(l);
                     }
@@ -417,7 +453,7 @@ fn entry_row(
         .on_press(move || {
             ui.touched();
             if let Some(entry) = visible() {
-                update(ui, |c, l, _| c.tap_entry(entry, l));
+                update(ui, false, |c, l, _| c.tap_entry(entry, l));
             }
         })
         .on_long_press(move || {
@@ -570,7 +606,7 @@ fn channel_row(
         .on_press(move || {
             ui.touched();
             let playing = playing(ui.playback);
-            update(ui, |c, l, _| c.tap_row(at.index(), playing, l));
+            update(ui, false, |c, l, _| c.tap_row(at.index(), playing, l));
         })
         .on_long_press(move || {
             ui.touched();
