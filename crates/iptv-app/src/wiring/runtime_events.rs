@@ -126,6 +126,9 @@ fn schedule_changed(
         crate::shell::menu_view::invalidate_shifted_context(ui, &*previous, &*current);
         if let ScheduleCause::Catalog { has_vod, any_vod } = cause {
             crate::guide::clock::mark_shown();
+            if !ui.app.library.catalog_shown.get_untracked() {
+                ui.app.library.catalog_shown.set(true);
+            }
             if ui
                 .playback
                 .playing
