@@ -46,6 +46,7 @@ fn main() -> impl std::process::Termination {
 
 #[cfg(windows)]
 fn main() -> impl std::process::Termination {
+    iptv_app::hold_install_mutex();
     iptv_app::install_diagnostics();
     iptv_app::exit_background_recorder_launch();
     use nsh_platform_windows as platform;

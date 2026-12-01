@@ -9,6 +9,12 @@ is below 1.0, a minor release may change behavior.
 
 ### Changed
 
+- Windows installs updates from inside Patina. **Download and update**
+  downloads the setup the signed release manifest names, checks it, and,
+  once you confirm, closes Patina and opens the installer, which waits for
+  Patina to finish closing. No browser is needed. Before, Windows only
+  opened the release page. Windows 11's Smart App Control may block the
+  unsigned installer, as it blocks a manual install.
 - Windows video playback now uses GPU hardware decoding (`d3d11va`) when
   supported and Direct3D 11 ANGLE rendering at native display resolution up to
   3840×2160 when bundled with the GPU-enabled Windows runtime instead of CPU

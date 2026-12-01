@@ -8,15 +8,19 @@ pub mod manifest;
 pub(crate) mod pending;
 mod selection;
 pub mod state;
-#[cfg(any(windows, all(test, any(target_os = "linux", target_os = "macos"))))]
-mod verifier;
 #[cfg(windows)]
-mod windows;
+pub mod windows;
 pub use selection::{InstalledPackage, ReleaseAsset, UpdateResult};
 
 use std::cell::RefCell;
 
 const USER_AGENT: &str = "Patina";
+
+/// Held by every running Patina.exe (`windows::hold_install_mutex`). The
+/// Windows installer waits for it to disappear before it replaces files
+/// (`tools/ci/windows-installer.iss`).
+#[cfg_attr(not(windows), allow(dead_code))]
+const INSTALL_MUTEX: &str = r"Local\com.hantekllc.iptvrs.running";
 
 impl crate::Runtime {
     /// Authorizes this installation's package from the latest verified

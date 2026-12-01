@@ -25,6 +25,9 @@ mod platform {
         }
 
         pub(crate) async fn restore(&self) -> io::Result<()> {
+            // A setup started by an earlier run cannot remove itself.
+            #[cfg(windows)]
+            self.owner.sweep_windows_setups().await;
             self.owner.restore_app_update_state().await
         }
 
