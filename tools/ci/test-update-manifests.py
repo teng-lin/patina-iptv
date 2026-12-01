@@ -16,7 +16,7 @@ SPEC.loader.exec_module(checker)
 ANDROID = "http://schemas.android.com/apk/res/android"
 
 
-def apk_manifest(permission=True, receiver="false"):
+def apk_manifest(permission=True, receiver="false", code=1_000_116):
     uses = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>' if permission else ""
     result = (
         f'<receiver android:name="com.hantekllc.iptvrs.host.InstallResultReceiver" android:exported="{receiver}"/>'
@@ -24,7 +24,7 @@ def apk_manifest(permission=True, receiver="false"):
         else ""
     )
     return (
-        f'<manifest xmlns:android="{ANDROID}" package="com.hantekllc.iptvrs">{uses}'
+        f'<manifest xmlns:android="{ANDROID}" package="com.hantekllc.iptvrs" android:versionCode="{code}">{uses}'
         f"<application>{result}</application></manifest>"
     )
 
@@ -49,7 +49,7 @@ class UpdateManifestTest(unittest.TestCase):
 
     def check(self, manifest, extra=b""):
         self.manifest.write_text(manifest)
-        checker.check("app.apk", self.bundle(extra))
+        checker.check("app.apk", self.bundle(extra), 1_000_116)
 
     def test_the_direct_apk_needs_the_permission_and_a_private_result_receiver(self):
         self.check(apk_manifest())
@@ -59,6 +59,22 @@ class UpdateManifestTest(unittest.TestCase):
             self.check(apk_manifest(receiver="true"))
         with self.assertRaisesRegex(ValueError, "must be private"):
             self.check(apk_manifest(receiver=None))
+
+    def test_the_direct_apk_carries_the_code_its_update_manifest_offers(self):
+        self.check(apk_manifest())
+        for code in (1_000_115, 1_000_117):
+            with self.assertRaisesRegex(ValueError, f"version code {code} is not 1000116"):
+                self.check(apk_manifest(code=code))
+        manifest = apk_manifest().replace(' android:versionCode="1000116"', "")
+        with self.assertRaisesRegex(ValueError, "version code None is not 1000116"):
+            self.check(manifest)
+
+    def test_the_code_is_the_one_update_manifests_give_the_version(self):
+        self.assertEqual(1_000_116, checker.version_code("0.0.116"))
+        spec = importlib.util.spec_from_file_location("update_manifest", HERE / "update_manifest.py")
+        manifest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(manifest)
+        self.assertEqual(manifest.android_version_code("1.2.3"), checker.version_code("1.2.3"))
 
     def test_the_play_bundle_carries_no_install_capability(self):
         for extra in (b"android.permission.REQUEST_INSTALL_PACKAGES", b"InstallResultReceiver"):

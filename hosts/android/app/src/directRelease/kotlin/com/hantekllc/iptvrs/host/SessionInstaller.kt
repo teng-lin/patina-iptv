@@ -36,7 +36,7 @@ internal class SessionInstaller : Installer {
     @Volatile private var state = InstallStates.IDLE
 
     /** The session whose result the panel waits for; others' are stale. */
-    @Volatile private var committed = -1
+    private val committed = CommittedSession()
 
     @Volatile private var confirmation: Intent? = null
 
@@ -104,9 +104,9 @@ internal class SessionInstaller : Installer {
         // An earlier attempt's session that Android still waits on (its
         // confirmation left unanswered) holds a full copy of the APK: a new
         // attempt replaces it. One Android is installing is left alone.
-        if (committed != -1 && state != InstallStates.WAITING) {
-            abandonCommitted(context)
-        }
+        // Either way the earlier session no longer answers: its late results
+        // (a confirmation in the middle of this download) are ignored.
+        committed.begin(state)?.let { abandonSession(context, it) }
         val installer = context.packageManager.packageInstaller
         val params =
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -186,7 +186,7 @@ internal class SessionInstaller : Installer {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         return try {
-            committed = session
+            committed.commit(session)
             state = InstallStates.WAITING
             open.commit(PendingIntent.getBroadcast(context, session, result, flags).intentSender)
             open.close()
@@ -243,39 +243,54 @@ internal class SessionInstaller : Installer {
 
     override fun state(): Int = state
 
-    override fun resumed(activity: Activity) {
+    /** Bumped by every [resumed]: only the latest check of a confirmation runs. */
+    private var watch = 0
+
+    @Synchronized override fun resumed(activity: Activity) {
         confirmation?.let { return show(activity, it) }
         if (!confirming || state != InstallStates.CONFIRMING) return
-        // Some Android versions never report a confirmation left with Back.
-        // Accepted, the session stays while Android installs it (and the
-        // result follows); declined, Android abandons it. So wait a moment,
-        // then call it declined only once the session is gone with no result.
-        val session = committed
-        main.postDelayed({
-            if (!confirming || state != InstallStates.CONFIRMING || session != committed) return@postDelayed
-            val gone =
-                try {
-                    activity.packageManager.packageInstaller.getSessionInfo(session) == null
-                } catch (_: RuntimeException) {
-                    false
+        // Some Android versions never report a confirmation left with Back,
+        // and the installer also closes once the viewer accepts, while
+        // Android is still installing. Declined, Android abandons the
+        // session; accepted, it stays until the result arrives. So check the
+        // session every few seconds and call it declined only once it is gone
+        // with no result. Closing the panel stops waiting; a new attempt
+        // replaces a session the viewer left unanswered.
+        val session = committed.id
+        val installer = activity.applicationContext.packageManager.packageInstaller
+        val token = ++watch
+        lateinit var check: Runnable
+        check =
+            Runnable {
+                synchronized(this) {
+                    val current = token == watch && confirming && state == InstallStates.CONFIRMING
+                    if (!current || !committed.answers(session)) return@Runnable
+                    val gone =
+                        try {
+                            installer.getSessionInfo(session) == null
+                        } catch (_: RuntimeException) {
+                            null
+                        }
+                    if (InstallStates.afterConfirmation(gone) == InstallStates.DECLINED) {
+                        confirming = false
+                        committed.clear()
+                        state = InstallStates.DECLINED
+                    } else {
+                        main.postDelayed(check, CONFIRMATION_CHECK_MS)
+                    }
                 }
-            // Gone: declined. Still there, with no answer: the confirmation
-            // was left (Home, or Back on a version that sends none). Either
-            // way the attempt is over; a new one replaces the session.
-            confirming = false
-            if (gone) committed = -1
-            state = InstallStates.DECLINED
-        }, 3_000)
+            }
+        main.postDelayed(check, CONFIRMATION_CHECK_MS)
     }
 
-    override fun result(
+    @Synchronized override fun result(
         activity: Activity?,
         session: Int,
         status: Int,
         confirm: Intent?,
     ) {
         // A late answer for an earlier attempt must not decide this one.
-        if (session != committed) return
+        if (!committed.answers(session)) return
         val next = InstallStates.fromStatus(status)
         if (next != InstallStates.CONFIRMING) {
             confirmation = null
@@ -294,7 +309,7 @@ internal class SessionInstaller : Installer {
     }
 
     /** Opens Android's own confirmation, and only a system installer's. */
-    private fun show(
+    @Synchronized private fun show(
         activity: Activity,
         confirm: Intent,
     ) {
@@ -322,17 +337,25 @@ internal class SessionInstaller : Installer {
      * no longer match [committed] and are ignored.
      */
     @Synchronized private fun abandonCommitted(context: Context?) {
-        val session = committed
-        if (session == -1) return
-        committed = -1
+        val session = committed.clear() ?: return
         confirmation = null
         confirming = false
-        if (context == null) return
+        if (context != null) abandonSession(context, session)
+    }
+
+    private fun abandonSession(
+        context: Context,
+        session: Int,
+    ) {
         try {
             context.packageManager.packageInstaller.abandonSession(session)
         } catch (_: RuntimeException) {
         }
         created -= session
+    }
+
+    private companion object {
+        const val CONFIRMATION_CHECK_MS = 3_000L
     }
 
     /** The OS package installer; some boxes strip it. */

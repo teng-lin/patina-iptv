@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect the distributed APK and every module manifest in the store bundle."""
 from pathlib import Path
+import importlib.util
 import os
 import subprocess
 import sys
@@ -12,9 +13,14 @@ RECEIVER = "com.hantekllc.iptvrs.host.InstallResultReceiver"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
-def check(apk, aab):
+def check(apk, aab, code):
     analyzer = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/apkanalyzer"
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", apk]))
+    # The update manifest offers this APK under the version's code, and the
+    # device trusts that code. Android also lets the same code reinstall, so
+    # an APK built with another one would be offered again forever.
+    if manifest.get(ANDROID + "versionCode") != str(code):
+        raise ValueError(f"direct APK version code {manifest.get(ANDROID + 'versionCode')} is not {code}")
     if not any(p.get(ANDROID + "name") == PERMISSION for p in manifest.findall("uses-permission")):
         raise ValueError("direct APK lacks install permission")
     # The PackageInstaller session's result: only our explicit PendingIntent
@@ -36,5 +42,13 @@ def check(apk, aab):
                     raise ValueError(f"store module contains direct install capability: {name}")
 
 
+def version_code(version):
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).with_name("version.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.android_version_code(version)
+
+
 if __name__ == "__main__":
-    check(*sys.argv[1:])
+    # The code the update manifest gives this version (tools/ci/version.py).
+    check(*sys.argv[1:3], version_code(os.environ["VERSION"]))

@@ -938,7 +938,8 @@ again before installer handoff. Deferring installation preserves the staged file
 it does not silently stop a recording.
 
 On Android the download goes straight into the installer session, not into a
-cached file first, so the device needs room for about one copy of the APK.
+cached file first, so the device needs room for that copy plus about one more
+while Android installs it.
 Before downloading, Patina checks that space, that Android's package installer
 is present, and that Patina may install apps. If the permission is missing,
 the update panel offers Android's settings screen and continues once the

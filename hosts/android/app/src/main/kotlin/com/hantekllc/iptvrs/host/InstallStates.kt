@@ -38,13 +38,14 @@ internal object InstallStates {
     const val COMMIT_RECORDING = 2
 
     /**
-     * Room for the session's copy of the APK plus what installing it unpacks;
-     * with the APK already [staged] in a kept session, only the latter.
+     * Room for the session's copy of the APK plus what installing it unpacks
+     * and copies (up to about the APK again); with the APK already [staged] in
+     * a kept session, only the latter.
      */
     fun spaceNeeded(
         length: Long,
         staged: Boolean = false,
-    ): Long = (if (staged) 0L else length) + maxOf(64L * 1024 * 1024, length / 2)
+    ): Long = (if (staged) 0L else length) + maxOf(64L * 1024 * 1024, length)
 
     fun prepared(
         recording: Boolean,
@@ -82,6 +83,15 @@ internal object InstallStates {
             else -> FAILED
         }
 
+    /**
+     * The confirmation closed with no answer from Android: a session that is
+     * [gone] was declined (Android abandons it). One still there may be one
+     * Android is installing after the viewer accepted (a slow box, a large
+     * APK), so it keeps [CONFIRMING] and is checked again; so does an unknown
+     * one (null).
+     */
+    fun afterConfirmation(gone: Boolean?): Int = if (gone == true) DECLINED else CONFIRMING
+
     /** Whether the panel stops waiting: anything but waiting or confirming. */
     fun settled(state: Int): Boolean = state != WAITING && state != CONFIRMING
 
@@ -96,4 +106,40 @@ internal object InstallStates {
             "android.settings.MANAGE_UNKNOWN_APP_SOURCES" to false,
             "android.settings.SECURITY_SETTINGS" to false,
         )
+}
+
+/**
+ * The committed session whose results the panel waits for. Results for any
+ * other session (an earlier attempt's, arriving late) are ignored. Not
+ * thread-safe: [SessionInstaller] holds its lock around every call.
+ */
+internal class CommittedSession {
+    var id = -1
+        private set
+
+    /** Android now holds [session]; its results decide the panel. */
+    fun commit(session: Int) {
+        id = session
+    }
+
+    fun answers(session: Int): Boolean = session != -1 && session == id
+
+    /**
+     * A new attempt begins: the earlier committed session no longer answers.
+     * Returns it when it should be abandoned too (Android still waits on its
+     * confirmation and it holds a full copy of the APK); one Android is
+     * installing ([InstallStates.WAITING]) is left alone.
+     */
+    fun begin(state: Int): Int? {
+        val earlier = id
+        id = -1
+        return earlier.takeIf { it != -1 && state != InstallStates.WAITING }
+    }
+
+    /** Stops waiting on it; returns it, or null when there was none. */
+    fun clear(): Int? {
+        val earlier = id
+        id = -1
+        return earlier.takeIf { it != -1 }
+    }
 }

@@ -42,20 +42,22 @@ class InstallStatesTest {
         assertEquals(1, queries)
     }
 
-    @Test fun theSessionNeedsOneApkOfSpacePlusAMargin() {
-        // Streaming into the session: one copy, not a cached file and a copy.
+    @Test fun theSessionNeedsTheApkTwice() {
+        // Streaming into the session: one copy, then about one more while
+        // Android installs it.
         val needed = InstallStates.spaceNeeded(apk)
-        assertTrue(needed < 2 * apk)
-        assertEquals(apk + 64L * 1024 * 1024, needed)
+        assertEquals(2 * apk, needed)
         assertEquals(InstallStates.READY, prepared(allocatable = needed))
         assertEquals(InstallStates.NO_SPACE, prepared(allocatable = needed - 1))
-        assertEquals(600L * 1024 * 1024, InstallStates.spaceNeeded(400L * 1024 * 1024))
+        assertEquals(800L * 1024 * 1024, InstallStates.spaceNeeded(400L * 1024 * 1024))
+        // A small APK still keeps a margin for what installing unpacks.
+        assertEquals(10L * 1024 * 1024 + 64L * 1024 * 1024, InstallStates.spaceNeeded(10L * 1024 * 1024))
     }
 
     @Test fun aKeptDownloadNeedsOnlyRoomToInstallIt() {
         // The APK is already in the kept session: its space is not counted twice.
         val staged = InstallStates.spaceNeeded(apk, staged = true)
-        assertEquals(64L * 1024 * 1024, staged)
+        assertEquals(apk, staged)
         val state = { allocatable: Long ->
             InstallStates.prepared(false, true, true, apk, 1_000_116, 1_000_115, staged = true) { allocatable }
         }
@@ -79,6 +81,44 @@ class InstallStatesTest {
                 12345 to InstallStates.FAILED,
             )
         for ((status, state) in cases) assertEquals("status $status", state, InstallStates.fromStatus(status))
+    }
+
+    @Test fun aConfirmationLeftWithoutAnAnswerIsDeclinedOnlyOnceTheSessionIsGone() {
+        assertEquals(InstallStates.DECLINED, InstallStates.afterConfirmation(gone = true))
+        // Accepted: the installer closes while Android still installs it.
+        assertEquals(InstallStates.CONFIRMING, InstallStates.afterConfirmation(gone = false))
+        assertEquals(InstallStates.CONFIRMING, InstallStates.afterConfirmation(gone = null))
+    }
+
+    @Test fun aNewAttemptStopsListeningToTheEarlierCommittedSession() {
+        val committed = CommittedSession()
+        assertFalse(committed.answers(-1))
+        committed.commit(7)
+        assertTrue(committed.answers(7))
+        assertFalse(committed.answers(8))
+        // Android is installing session 7: kept, but its late results (say a
+        // confirmation request) must not appear during the next download.
+        assertEquals(null, committed.begin(InstallStates.WAITING))
+        assertFalse(committed.answers(7))
+        assertEquals(-1, committed.id)
+    }
+
+    @Test fun aNewAttemptAbandonsAnUnansweredConfirmation() {
+        for (state in listOf(InstallStates.CONFIRMING, InstallStates.DECLINED, InstallStates.IDLE)) {
+            val committed = CommittedSession()
+            committed.commit(7)
+            assertEquals("state $state", 7, committed.begin(state))
+            assertFalse(committed.answers(7))
+        }
+        assertEquals(null, CommittedSession().begin(InstallStates.CONFIRMING))
+    }
+
+    @Test fun clearingReturnsTheSessionOnce() {
+        val committed = CommittedSession()
+        committed.commit(9)
+        assertEquals(9, committed.clear())
+        assertEquals(null, committed.clear())
+        assertFalse(committed.answers(9))
     }
 
     @Test fun thePanelWaitsOnlyWhileAndroidHasNotAnswered() {
