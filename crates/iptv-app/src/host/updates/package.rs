@@ -11,8 +11,9 @@ use super::{Metadata, UpdatePrompts};
 pub(crate) enum PackageAction {
     #[cfg(target_os = "macos")]
     MacOS(String),
+    /// The verified APK, and the release page for a device that cannot install it.
     #[cfg(target_os = "android")]
-    Install(iptv_runtime::app_updates::ReleaseAsset),
+    Install(iptv_runtime::app_updates::ReleaseAsset, String),
     #[cfg(target_os = "linux")]
     AppImage {
         asset: iptv_runtime::app_updates::ReleaseAsset,
@@ -39,7 +40,7 @@ impl PackageAction {
             #[cfg(windows)]
             Self::Windows(_) => key("Download and update"),
             #[cfg(target_os = "android")]
-            Self::Install(_) => key("Download and update"),
+            Self::Install(..) => key("Download and update"),
             Self::Download(_) => key("Download package"),
         }
     }
@@ -160,69 +161,25 @@ impl PackageAction {
                 prompts.open_url(&url).await;
             }
             #[cfg(target_os = "android")]
-            Self::Install(asset) => {
+            Self::Install(asset, url) => {
                 let owner = _owner;
-                let Some((code, directory)) = asset.android_code().zip(super::android::directory())
-                else {
+                let Some(code) = asset.android_code() else {
                     return prompts.notify(key("Update check failed. Try again."));
                 };
-                if owner.recording_background_needed() {
-                    return prompts.notify(key("Finish recording before installing the update."));
-                }
-                let path = if let Some(path) = owner.take_update_download(&asset) {
-                    Some(path)
-                } else {
-                    owner.download_update(asset.clone(), directory).await
+                let length = asset.length();
+                let device = super::android::AndroidDevice {
+                    owner,
+                    asset: asset.clone(),
                 };
-                let Some(path) = path else {
-                    if !prompts.cancelled() {
-                        prompts.notify(key("Update download failed. Try again."));
-                    }
-                    return;
-                };
-                if prompts.cancelled() {
-                    return;
-                }
-                if !prompts.is_open() {
-                    owner.retain_update_download(asset, path);
-                    return;
-                }
-                if owner.recording_background_needed() {
-                    owner.retain_update_download(asset, path);
-                    return prompts.notify(key("Finish recording before installing the update."));
-                }
-                let confirmed = nsh_base::alert_dialog()
-                    .title(prompts.translate(key("Install update?")))
-                    .description(
-                        prompts.translate(key("Android will ask you to confirm the installation.")),
-                    )
-                    .cancel("close", prompts.translate(key("Close")))
-                    .action("install", prompts.translate(key("Install update")))
-                    .close_on_escape(true)
-                    .show()
-                    .await;
-                if prompts.cancelled() {
-                    return;
-                }
-                if confirmed.ok().and_then(|r| r.action).as_deref() != Some("install") {
-                    owner.retain_update_download(asset, path);
-                    return;
-                }
-                if owner.recording_background_needed() {
-                    owner.retain_update_download(asset, path);
-                    return prompts.notify(key("Finish recording before installing the update."));
-                }
-                if let Ok(owned) = path.keep() {
-                    if super::android::handoff(&owned, code) {
-                        return;
-                    }
-                    let _ = std::fs::remove_file(owned);
-                }
-                prompts.notify(if owner.recording_background_needed() {
-                    key("Finish recording before installing the update.")
-                } else {
-                    key("Android could not open the installer. Try again from Settings.")
-                });
+                super::android_install::install(
+                    &device,
+                    &super::android_install::PromptScreen(prompts),
+                    length,
+                    code,
+                    &url,
+                    |session| owner.stream_update(asset.clone(), session),
+                )
+                .await;
             }
         }
     }
@@ -325,9 +282,13 @@ pub(crate) async fn action_for(
     if asset.url().ends_with("-windows-x86_64-setup.exe") {
         return Ok(Some(PackageAction::Windows(asset)));
     }
+    // The direct APK; the Play build has no direct-build identity.
     #[cfg(target_os = "android")]
-    if option_env!("PATINA_APK_HANDOFF") == Some("1") && metadata.android_build.is_some() {
-        return Ok(Some(PackageAction::Install(asset)));
+    if metadata.android_build.is_some() {
+        return Ok(Some(PackageAction::Install(
+            asset,
+            check.release.url.clone(),
+        )));
     }
     manual()
 }
@@ -341,7 +302,8 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
         return false;
     }
     if cfg!(target_os = "android") {
-        return option_env!("PATINA_APK_HANDOFF") == Some("1");
+        // verified_updates already required the direct APK.
+        return true;
     }
     #[cfg(target_os = "linux")]
     {
@@ -391,7 +353,11 @@ pub(crate) fn can_cancel_install(_owner: &Runtime) -> bool {
     return super::macos::cancelable();
     #[cfg(target_os = "linux")]
     return !_owner.app_update_file_commit_active();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    // Android holds a committed update until it answers: its confirmation
+    // would still appear after a cancel.
+    #[cfg(target_os = "android")]
+    return !super::android::committed_pending();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     true
 }
 
@@ -401,7 +367,11 @@ pub(crate) fn try_cancel_current(_owner: &Runtime) -> bool {
     return super::macos::try_cancel_current();
     #[cfg(target_os = "linux")]
     return !_owner.app_update_file_commit_active();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    // Android holds a committed update until it answers: its confirmation
+    // would still appear after a cancel.
+    #[cfg(target_os = "android")]
+    return !super::android::committed_pending();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     true
 }
 

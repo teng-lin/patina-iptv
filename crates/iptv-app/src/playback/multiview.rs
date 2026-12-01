@@ -132,10 +132,17 @@ pub fn availability(ui: Ui) -> Availability {
         offer,
         ui.playback.player_surface == 0,
         ui.playback.playing.get().is_some(),
-        ui.playback
-            .player_windows
-            .with(|windows| !windows.sessions().is_empty()),
+        // Player windows leave multiview the other surfaces (`open`); with
+        // every one taken there is no second tile.
+        window_surfaces(ui.playback).len() >= MAX_SURFACES - 1,
     )
+}
+
+/// The surfaces the open player windows hold (their own, playing or not).
+fn window_surfaces(playback: crate::PlaybackUi) -> Vec<usize> {
+    playback
+        .player_windows
+        .with(|w| w.sessions().iter().map(|s| s.surface).collect())
 }
 
 /// The tiles multiview opens with now: a phone's, a tablet's and a TV's
@@ -288,9 +295,12 @@ pub fn open(ui: Ui) {
         limits.decoders,
         limits.connections
     );
+    // Beside the player windows: tiles never take their surfaces, and no
+    // window opens while the session lasts (`player_windows::can_open`).
+    let windows = untracked(|| window_surfaces(ui.playback));
     ui.playback
         .multiview
-        .set(Some(Multiview::open(channel, limits)));
+        .set(Some(Multiview::open(channel, limits).beside(windows)));
     apply(ui, |m, _| m.add());
 }
 
@@ -305,7 +315,13 @@ pub fn close(ui: Ui) {
 }
 
 fn end(ui: Ui) {
-    for surface in 1..MAX_SURFACES {
+    // Only the tiles' surfaces: the player windows' play on.
+    let tiles = ui.playback.multiview.with_untracked(|m| {
+        m.as_ref()
+            .map(|m| m.tiles().iter().map(|t| t.surface).collect::<Vec<_>>())
+            .unwrap_or_default()
+    });
+    for surface in tiles.into_iter().filter(|s| *s != 0) {
         crate::playback::player::stop_surface(ui, surface);
     }
     ui.playback.multiview.set(None);
@@ -422,22 +438,38 @@ fn apply(ui: Ui, f: impl FnOnce(&mut State, &dyn Fn(usize) -> bool) -> Outcome<u
         && iptv_presentation::capabilities::sound_follows_tile(untracked(
             crate::wiring::device::host,
         ));
+    let elsewhere = ui
+        .playback
+        .player_windows
+        .with_untracked(|w| w.audible().is_some());
     let mut step = None;
     ui.playback.multiview.update(|m| {
         if let Some(m) = m.as_mut() {
             m.set_sound_follows_focus(follows);
+            m.set_sound_elsewhere(elsewhere);
             let before = m.assignments();
             let heard = m.audible_surface();
+            let listens = m.listens();
             let outcome = f(m, &failed);
             if m.audible_surface() != heard {
                 log::info!("iptv multiview: surface {} heard", m.audible_surface());
             }
-            step = Some((before, m.assignments(), outcome));
+            step = Some((before, m.assignments(), outcome, m.listens() != listens));
         }
     });
-    let Some((before, after, outcome)) = step else {
+    let Some((before, after, outcome, listened)) = step else {
         return;
     };
+    // Listen to this on a tile (its menu's, its pointer button): the sound
+    // is the tiles' again, not a player window's beside multiview (#459).
+    if listened
+        && ui
+            .playback
+            .player_windows
+            .with_untracked(|w| w.audible().is_some())
+    {
+        ui.playback.player_windows.update(|w| w.listen_to_main());
+    }
     for surface in 0..MAX_SURFACES {
         if before[surface] == after[surface] {
             continue;

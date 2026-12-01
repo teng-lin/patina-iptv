@@ -204,7 +204,13 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             )
         })
         // Which pointer presses the controls: touch or pointer mode.
-        .on_touch(move |e: &nsh_core::TouchEvent| pointer_down(ui.chrome, e))
+        .on_touch(move |e: &nsh_core::TouchEvent| {
+            // What a press here says shows here (not in a player window).
+            if e.phase == nsh_core::TouchPhase::Start {
+                toast::set_active(0);
+            }
+            pointer_down(ui.chrome, e)
+        })
         // Layers, bottom to top: opaque backdrop, video (multiview's other
         // surfaces while their tiles play), UI, full-screen tap catcher.
         // The picture-in-picture window shows only the video (`pip.rs`).

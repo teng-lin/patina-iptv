@@ -137,7 +137,12 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
         .unwrap_or(false)
     };
     let several = move || with_state(ui.playback, |m| m.tiles().len() > 1).unwrap_or(false);
-    let heard = move || with_state(ui.playback, |m| m.heard_index() == index).unwrap_or(false);
+    // Heard: the session's heard tile, unless a player window beside
+    // multiview has the sound (#459).
+    let heard = move || {
+        with_state(ui.playback, |m| m.heard_index() == index).unwrap_or(false)
+            && ui.playback.player_windows.with(|w| w.audible().is_none())
+    };
     let accent = move || ui.app.theme.with(|t| t.accent.main);
     let panel = move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA);
     let status = move || surface().map_or(TileStatus::Playing, |s| tile_status(ui, s));

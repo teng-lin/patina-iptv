@@ -44,6 +44,25 @@ fn px(r: Rect, w: f32, h: f32) -> (i32, i32, i32, i32) {
 }
 
 #[test]
+fn beside_player_windows_tiles_take_only_the_free_surfaces() {
+    // Player windows on surfaces 1 and 3: two tiles, on 0 and 2.
+    let mut mv = Multiview::open(10, DESKTOP).beside([1, 3]);
+    assert_eq!(mv.limits().decoders, 2);
+    add(&mut mv, 20);
+    assert_eq!(surfaces(&mv), [(0, 10), (2, 20)]);
+    assert!(!mv.can_add());
+    assert_eq!(mv.assignments(), [Some(10), None, Some(20), None]);
+    // Removing a tile frees its surface for the next, never a window's.
+    let mut mv = Multiview::open(10, DESKTOP).beside([2]);
+    add(&mut mv, 20);
+    add(&mut mv, 30);
+    assert_eq!(surfaces(&mv), [(0, 10), (1, 20), (3, 30)]);
+    // Surface 0 is the full-screen player's, never reserved; a device
+    // holding fewer tiles keeps its own limit.
+    assert_eq!(Multiview::open(10, BOX).beside([0, 1]).limits().decoders, 2);
+}
+
+#[test]
 fn the_grid_holds_just_the_tiles() {
     let grid = |n: usize, i: usize| Layout::Grid { tiles: n }.rect(i, TABLET);
     let (w, h) = (2560.0, 1600.0);

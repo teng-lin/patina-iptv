@@ -150,9 +150,12 @@ impl Ui {
             self.playback.pending_zap.set(None);
             // A stopped window holds no stream: playing again takes one.
             if !crate::playback::player_windows::stream_fits(self.playback, channel) {
-                crate::kit::toast::notify(crate::kit::i18n::tr(
-                    "No provider connection available; stop another stream or check Streams at once",
-                ));
+                crate::kit::toast::notify_on(
+                    self.playback.player_surface,
+                    crate::kit::i18n::tr(
+                        "No provider connection available; stop another stream or check Streams at once",
+                    ),
+                );
                 return;
             }
             if start_surface(*self, self.playback.player_surface, channel) {
@@ -749,9 +752,11 @@ pub(crate) fn reauthorize(ui: Ui, surface: usize, allowed: bool) {
     let stream = ui.playback.player.stream(surface);
     if !allowed {
         stop_surface(ui, surface);
-        crate::kit::toast::notify(crate::kit::i18n::tr(
-            "Provider connection reserved for recording",
-        ));
+        // Said in the window whose stream stopped.
+        crate::kit::toast::notify_on(
+            surface,
+            crate::kit::i18n::tr("Provider connection reserved for recording"),
+        );
         return;
     }
     let mut session = None;
@@ -1153,9 +1158,13 @@ fn fail_capacity(ui: Ui, surface: usize, session: u64, error: &iptv_runtime::Err
             .with_untracked(|h| h.session())
             == session
         {
-            crate::kit::toast::notify(crate::kit::i18n::tr(
-                "No provider connection available; stop another stream or check Streams at once",
-            ));
+            // Said in that window, wherever the viewer is now.
+            crate::kit::toast::notify_on(
+                surface,
+                crate::kit::i18n::tr(
+                    "No provider connection available; stop another stream or check Streams at once",
+                ),
+            );
             stop_surface(ui, surface);
         }
         return true;

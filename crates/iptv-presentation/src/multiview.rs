@@ -165,6 +165,13 @@ pub struct Multiview<C> {
     /// The multiview area's width over its height, which the arrow keys
     /// move across as the tiles sit in it.
     aspect: f32,
+    /// Surfaces other players hold (a desktop's player windows, #459): no
+    /// tile plays on them.
+    reserved: [bool; MAX_SURFACES],
+    /// Listens to this chosen so far ([`Multiview::listens`]).
+    listens: u32,
+    /// Another player has the sound ([`Multiview::set_sound_elsewhere`]).
+    sound_elsewhere: bool,
 }
 
 impl<C: Clone + PartialEq> Multiview<C> {
@@ -194,7 +201,24 @@ impl<C: Clone + PartialEq> Multiview<C> {
             hint: true,
             detour: None,
             aspect: VIDEO,
+            reserved: [false; MAX_SURFACES],
+            listens: 0,
+            sound_elsewhere: false,
         }
+    }
+
+    /// Leaves `surfaces` to other players (a desktop's player windows,
+    /// #459): tiles take only the others, so the device holds fewer tiles.
+    /// Surface 0, the full-screen player, is always multiview's.
+    pub fn beside(mut self, surfaces: impl IntoIterator<Item = usize>) -> Self {
+        for surface in surfaces {
+            if (1..MAX_SURFACES).contains(&surface) {
+                self.reserved[surface] = true;
+            }
+        }
+        let free = MAX_SURFACES - self.reserved.iter().filter(|r| **r).count();
+        self.limits.decoders = self.limits.decoders.min(free);
+        self
     }
 
     pub fn tiles(&self) -> &[Tile<C>] {
@@ -264,7 +288,15 @@ impl<C: Clone + PartialEq> Multiview<C> {
             return false;
         };
         self.dialog = None;
+        self.listens = self.listens.wrapping_add(1);
         self.heard.listen(id)
+    }
+
+    /// How many times the viewer chose Listen to this here: a change says a
+    /// step was one, and the sound is the tiles' again (a desktop player
+    /// window beside multiview has it no more, #459).
+    pub fn listens(&self) -> u32 {
+        self.listens
     }
 
     /// "Sound follows the selected tile" (#179): from now on, each focus
@@ -274,6 +306,13 @@ impl<C: Clone + PartialEq> Multiview<C> {
     /// turning it on moves nothing by itself.
     pub fn set_sound_follows_focus(&mut self, on: bool) {
         self.sound_follows_focus = on;
+    }
+
+    /// Another player beside multiview has the sound (a desktop's player
+    /// window, #459): every tile, a lone one too, offers Listen to this,
+    /// which takes it back.
+    pub fn set_sound_elsewhere(&mut self, elsewhere: bool) {
+        self.sound_elsewhere = elsewhere;
     }
 
     pub fn sound_follows_focus(&self) -> bool {
@@ -484,7 +523,7 @@ impl<C: Clone + PartialEq> Multiview<C> {
         match pick {
             Pick::Add if self.can_add() => {
                 let surface = (0..MAX_SURFACES)
-                    .find(|s| self.tile_on(*s).is_none())
+                    .find(|s| !self.reserved[*s] && self.tile_on(*s).is_none())
                     .unwrap_or(0);
                 let id = self.next_id;
                 self.next_id += 1;

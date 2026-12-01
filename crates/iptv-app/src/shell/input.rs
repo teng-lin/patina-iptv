@@ -426,6 +426,8 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
 }
 
 fn key_event(ui: Ui, nav: &Rc<RefCell<Nav>>, key: RemoteKey, phase: Phase) {
+    // A key in a window: what it says shows in that window's notice line.
+    crate::kit::toast::set_active(ui.playback.player_surface);
     // A compact window (any window's picture in picture) takes only the
     // transport keys, and Back (Escape on a keyboard), which brings it back
     // as it was.

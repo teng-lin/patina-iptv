@@ -1,5 +1,20 @@
 //! Synthetic launcher for the actual Patina App, including its guide/context menu.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+//! Its storage is the isolated `HOME` (`LOCALAPPDATA` on Windows) the
+//! launcher gives it, with a test database key: never the viewer's own.
+//! On Windows it keeps its console, where its log and any panic show.
+
+/// The isolated home the launcher passes (`LOCALAPPDATA` on Windows).
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn home() -> std::path::PathBuf {
+    let var = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "HOME"
+    };
+    std::path::PathBuf::from(std::env::var_os(var).expect("an isolated home"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn main() {
     iptv_app::install_test_key([0x54; 32]);
     if std::env::args().any(|a| a == "seed") {
@@ -8,13 +23,13 @@ fn main() {
             model::{M3uSourceConfig, Source, SourceConfig},
         };
         use iptv_store_sqlite::{DatabaseKey, SourcePolicy, Store};
-        let root = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(
-            if cfg!(target_os = "macos") {
-                "Library/Application Support/iptv-rs"
-            } else {
-                ".local/share/iptv-rs"
-            },
-        );
+        let root = home().join(if cfg!(windows) {
+            "Patina"
+        } else if cfg!(target_os = "macos") {
+            "Library/Application Support/iptv-rs"
+        } else {
+            ".local/share/iptv-rs"
+        });
         std::fs::create_dir_all(&root).unwrap();
         let mut store = Store::open_encrypted(
             root.join("iptv.sqlite"),
@@ -91,8 +106,7 @@ fn main() {
             .map(|c| c.id.as_str())
             .collect();
         std::fs::write(
-            std::path::PathBuf::from(std::env::var_os("HOME").unwrap())
-                .join("demo-channel-keys.json"),
+            home().join("demo-channel-keys.json"),
             serde_json::to_vec(&keys).unwrap(),
         )
         .unwrap();
@@ -100,12 +114,9 @@ fn main() {
         let mut settings = iptv_settings::Settings::new();
         // One stream per player window and the main player: the synthetic
         // playlist allows three at once, as the scenarios' fixtures do.
+        // Streams at once is one global setting (#482).
         settings
-            .set_in(
-                "playlists.max_connections",
-                &iptv_settings::Target::playlist(source.0.to_string()),
-                iptv_settings::Value::Int(3),
-            )
+            .set("playlists.max_connections", iptv_settings::Value::Int(3))
             .unwrap();
         if std::env::var_os("PATINA_GUIDE_WINDOW_WALKTHROUGH").is_none() {
             settings
@@ -128,6 +139,8 @@ fn main() {
     use nsh_platform_linux as platform;
     #[cfg(target_os = "macos")]
     use nsh_platform_macos as platform;
+    #[cfg(windows)]
+    use nsh_platform_windows as platform;
     platform::set_components(iptv_app::components);
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<iptv_app::App>()),
@@ -139,7 +152,7 @@ fn main() {
         },
     );
 }
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() {
-    eprintln!("This prototype currently runs on Linux and macOS.");
+    eprintln!("This prototype runs on Linux, macOS and Windows.");
 }

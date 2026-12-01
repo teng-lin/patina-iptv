@@ -503,8 +503,8 @@ Windows and Command on macOS.
   and Windows draw none.
 - **Now: a shortcut belongs to the window that has the keyboard focus.**
   Keys pressed in a second player window control that window only (its
-  player and its own guide, the view keys F and O too; channel numbers are
-  the main window's), and the main window's keys its own.
+  player and its own guide, the view keys F and O, channel numbers and
+  Search too), and the main window's keys its own.
 - **Now:** text fields keep their keys ([Text entry](#text-entry)).
 
 ## Pointer and wheel
@@ -877,6 +877,9 @@ opens a player window beside the main one; they all follow the one-heard rule.
   guide focuses), and nothing plays until the viewer picks a channel: it
   opens no stream and takes no sound. It shows while a player surface is
   free and multiview is closed; up to three player windows are open at once.
+  From an empty group (one showing favorites only, say) it opens on the
+  first channel the guide shows (never a hidden one), in that channel's own
+  group. No player window opens, from any window, while multiview is open.
 - **Now: a new player window's size.** It opens at the size of the window it
   is opened from (from a maximized or full-screen one, the size that window
   returns to), no larger than the display. Each window then resizes on its
@@ -884,20 +887,33 @@ opens a player window beside the main one; they all follow the one-heard rule.
 - **Now: each player window has its own guide** (#459). It opens full screen
   on its channel; Back, Escape, G and its "TV guide" show its own guide,
   with its video in the preview, as in the main window. A channel picked
-  there or in its channel list plays in that window only (channel numbers
-  are the main window's: their digits show in its notice line). Its guide
-  is live TV: its rail has Live TV alone, its menus leave out Search,
-  Settings, group settings, the favorites editor, guide assignment and
-  parental management (all the main window's), and a past program shows
-  its details rather than a replay. A protected channel asks for its PIN in
+  there, in its channel list, by a channel number typed in it or from its
+  Search plays in that window only. Its guide is live TV: its rail has
+  Search and Live TV alone, its menus leave out Settings, group settings,
+  the favorites editor, guide assignment and parental management (all the
+  main window's), and a past program (in its guide or its Search) shows its
+  details rather than a replay. A protected channel asks for its PIN in
   that window. Stop stops its player (leaving compact first) and leaves
   the window open on its guide, titled "Patina", until a channel is picked
   there again. So does a stream that ends otherwise (a refused or locked
   channel, or one gone from the guide). A stopped window holds no stream
   and never has the sound; playing again takes a stream only while the
-  account allows one more. A player window has no notice line of its own
-  yet: what one says (such as no provider connection being free) shows in
-  the main window's.
+  account allows one more. Each window has its own notice line: what is
+  said about a window's player (a channel number being typed, no provider
+  connection being free) shows in that window, and other notices show in
+  the window the viewer last used (a key or a click in it, or it took the
+  focus).
+- **Now: multiview beside player windows** (#459). Multiview opens in the
+  main window while player windows are open: its tiles take the player
+  surfaces the windows leave free (one window leaves three tiles, two leave
+  two), the windows play on, and leaving multiview stops its tiles only.
+  With three windows open no second tile fits, and multiview says to close
+  the extra player windows. No player window opens while multiview is
+  open. A window that has the sound keeps it until the viewer chooses
+  Listen to this on a tile, which then shows on every tile.
+- **Now: older guide days stay while any window shows them.** Older guide
+  days are read in as a guide shows them, in whichever window, and go
+  again only once every window's guide is back at now.
 - **Now: one player has the sound** (#135). A new player window opens
   muted, and opening one never takes the sound. Its title says so ("Music
   05 · muted"); the title is the channel's name alone in the window that

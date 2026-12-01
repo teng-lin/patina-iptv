@@ -69,12 +69,15 @@ const SHELL_STATICS: &[(&str, &str)] = &[
     ("shell/desktop.rs", "WINDOW"),                 // Native window handle.
     ("playback/player_windows.rs", "FOCUSED"), // The focused player window, for the macOS app menu.
     ("playback/player_windows.rs", "WINDOWS"), // Player window handles, for a new window's size.
-    ("shell/desktop.rs", "POINTER"),           // Pointer position within the window.
-    ("shell/desktop.rs", "LAST_MOVE"),         // Pointer gesture clock.
-    ("shell/desktop.rs", "TRAVELED"),          // Last pointer place, for Keys to Pointer.
-    ("shell/desktop.rs", "QUITTING"),          // Stop and quit in progress (no second ask).
-    ("shell/desktop.rs", "HIDDEN_BY_CLOSE"),   // Closing hid the main window (#475).
-    ("wiring/device.rs", "REPORTED"),          // Reactive handle of the host's device report.
+    ("playback/player_windows.rs", "MAIN"), // The main window's playback handle, for its multiview session.
+    ("wiring/data/pages.rs", "AWAY"),       // Windows whose guide shows another time than now.
+    ("screens/search_view.rs", "WINDOWS"), // Each window's search handle, for the shared program index.
+    ("shell/desktop.rs", "POINTER"),       // Pointer position within the window.
+    ("shell/desktop.rs", "LAST_MOVE"),     // Pointer gesture clock.
+    ("shell/desktop.rs", "TRAVELED"),      // Last pointer place, for Keys to Pointer.
+    ("shell/desktop.rs", "QUITTING"),      // Stop and quit in progress (no second ask).
+    ("shell/desktop.rs", "HIDDEN_BY_CLOSE"), // Closing hid the main window (#475).
+    ("wiring/device.rs", "REPORTED"),      // Reactive handle of the host's device report.
     ("wiring/device.rs", "ACCESSIBILITY"), // Reactive handle of the host's accessibility report.
     ("kit/fonts.rs", "FITTED"),            // Font measurement cache.
     ("kit/fonts.rs", "FONTS_IN"),          // Font registration flag.
@@ -102,7 +105,8 @@ const SHELL_STATICS: &[(&str, &str)] = &[
     ("playback/pip.rs", "PIP_SUPPORTED"), // The host's picture-in-picture report, for the settings offer.
     ("screens/settings_view.rs", "PAGES"), // Immutable screen definitions.
     ("screens/settings_view.rs", "LAST"), // Last selected settings tab.
-    ("kit/toast.rs", "NOTICE"),           // Toast signal handle.
+    ("kit/toast.rs", "NOTICES"),          // Each window's toast signal handle.
+    ("kit/toast.rs", "ACTIVE"),           // The window the viewer used last, for its toasts.
     ("host/native/simulator_entitlements.rs", "ENTITLEMENTS"), // Immutable iOS simulator plist section.
     ("kit/startup.rs", "MARKED"),                              // Startup phase instrumentation.
     ("kit/startup.rs", "FALLBACK"),                            // Startup clock instrumentation.

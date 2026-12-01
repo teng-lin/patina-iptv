@@ -59,12 +59,14 @@ pub static PAGES: &[Page] = &[
         ],
     },
     // Every stored playlist with its check box (shown or hidden; Menu
-    // opens its own actions), then adding, refreshing and ordering them.
+    // opens its own actions), then Streams at once (one value for every
+    // playlist, #482), adding, refreshing and ordering them.
     Page {
         key: "playlists",
         parts: &[
             Part::Playlists,
             Part::Offered(&[
+                "playlists.max_connections",
                 "playlists.add",
                 "playlists.update_all",
                 "playlists.sort",
@@ -642,6 +644,31 @@ mod tests {
         }
         for p in PAGES {
             assert!(!words::page(p.key).is_empty(), "{}", p.key);
+        }
+        // A playlist setting offered for every playlist at once (Streams at
+        // once, #482) is a row of the playlists page: no section shows it.
+        let page = PAGES.iter().find(|p| p.key == "playlists").unwrap();
+        let shown: Vec<_> = iptv_presentation::settings::screen::rows(
+            page,
+            &Ctx {
+                settings: &Settings::new(),
+                offer: &crate::screens::settings_offer::offer_now,
+            },
+        )
+        .into_iter()
+        .filter_map(|r| r.key().map(str::to_owned))
+        .collect();
+        for setting in catalog::section(Section::Playlists) {
+            let offered = crate::screens::settings_offer::offer_now(setting.key);
+            if offered != iptv_presentation::settings::screen::Offer::Hidden
+                && setting.scope == iptv_settings::Scope::Global
+            {
+                assert!(
+                    shown.iter().any(|k| k == setting.key),
+                    "{} has no row",
+                    setting.key
+                );
+            }
         }
     }
 

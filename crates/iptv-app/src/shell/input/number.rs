@@ -69,7 +69,7 @@ fn arm(ui: Ui) {
         .channel_number
         .with(|entry| entry.digits().to_owned());
     if !digits.is_empty() {
-        crate::kit::toast::notify(&digits);
+        crate::kit::toast::notify_on(ui.playback.player_surface, &digits);
     }
     let _task = set_timeout(Duration::from_millis(timeout()), move || {
         if ui.top_overlay().is_some() || crate::playback::multiview::is_open(ui.playback) {
@@ -86,11 +86,8 @@ fn arm(ui: Ui) {
     });
 }
 pub(super) fn apply(ui: Ui, action: Action) -> bool {
-    // Typed digits show in the main window's notice line; a player window
-    // has none yet, so it takes no channel numbers.
-    if ui.playback.player_surface != 0 {
-        return false;
-    }
+    // Every window takes channel numbers for its own player; the typed
+    // digits show in its own notice line (`arm`).
     match action {
         Action::Digit(digit) => {
             ui.playback.channel_number.update(|entry| {

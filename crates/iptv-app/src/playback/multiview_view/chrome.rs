@@ -145,7 +145,12 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
     };
     let enlarged =
         move || with_state(ui.playback, |m| m.enlarged() == Some(index)).unwrap_or(false);
-    let heard = move || with_state(ui.playback, |m| m.heard_index() == index).unwrap_or(true);
+    // A player window beside multiview may have the sound (#459): then
+    // every tile offers Listen to this.
+    let heard = move || {
+        with_state(ui.playback, |m| m.heard_index() == index).unwrap_or(true)
+            && ui.playback.player_windows.with(|w| w.audible().is_none())
+    };
     let size = target();
     let buttons_w = move || {
         let count = if heard() { 2.0 } else { 3.0 };

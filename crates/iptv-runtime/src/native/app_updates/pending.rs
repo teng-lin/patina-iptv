@@ -67,6 +67,9 @@ impl Drop for DownloadGuard<'_> {
 
 enum Ready {
     Download(TempPath),
+    /// A verified, uncommitted installer session (Android's PackageInstaller):
+    /// dropping it abandons the session.
+    Session(Box<dyn std::any::Any + Send>),
     #[cfg(target_os = "linux")]
     AppImage(super::appimage::StagedImage),
     #[cfg(windows)]
@@ -76,6 +79,7 @@ enum Ready {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Download,
+    Session,
     #[cfg(target_os = "linux")]
     AppImage,
     #[cfg(windows)]
@@ -86,6 +90,7 @@ impl Pending {
     fn kind(&self) -> Kind {
         match &self.ready {
             Ready::Download(_) => Kind::Download,
+            Ready::Session(_) => Kind::Session,
             #[cfg(target_os = "linux")]
             Ready::AppImage(_) => Kind::AppImage,
             #[cfg(windows)]
@@ -167,12 +172,28 @@ impl crate::Runtime {
         }));
     }
 
+    /// Keeps a verified installer session for this exact asset, replacing (and
+    /// so abandoning) whatever was pending.
+    pub fn retain_update_session<S: super::UpdateSink>(&self, asset: ReleaseAsset, session: S) {
+        self.lifecycle.app_updates.pending.replace(Some(Pending {
+            asset,
+            ready: Ready::Session(Box::new(session)),
+        }));
+    }
+
+    /// Only the exact authenticated asset can reclaim its session.
+    pub fn take_update_session<S: super::UpdateSink>(&self, asset: &ReleaseAsset) -> Option<S> {
+        match self.take_pending_update(asset, Kind::Session)?.ready {
+            Ready::Session(session) => session.downcast::<S>().ok().map(|session| *session),
+            _ => None,
+        }
+    }
+
     /// Only the exact authenticated asset can reclaim a previously verified file.
     /// A mismatched asset or stage kind leaves the pending operation intact.
     pub fn take_update_download(&self, asset: &ReleaseAsset) -> Option<TempPath> {
         match self.take_pending_update(asset, Kind::Download)?.ready {
             Ready::Download(path) => Some(path),
-            #[cfg(any(target_os = "linux", windows))]
             _ => None,
         }
     }

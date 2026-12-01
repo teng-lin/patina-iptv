@@ -34,13 +34,12 @@ use crate::{Ui, ViewMode, channel_name, clock, tint};
 const PANEL_W: f32 = 400.0;
 
 /// What only the main window does: a player window plays live streams
-/// only, and has neither Search nor the favorites editor, guide
-/// assignment, parental management or settings screens.
+/// only (its Search too), and has neither the favorites editor, guide
+/// assignment, parental management nor settings screens.
 fn main_window_only(item: MenuItem) -> bool {
     matches!(
         item,
         MenuItem::StartFromBeginning
-            | MenuItem::Search
             | MenuItem::Settings
             | MenuItem::GroupSettings
             | MenuItem::ManageFavorites

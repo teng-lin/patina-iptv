@@ -29,16 +29,10 @@ pub(super) fn transport(ui: Ui, key: RemoteKey, press: Press, action: Action) ->
 }
 
 pub(super) fn auxiliary(ui: Ui, action: Action) -> bool {
-    if ui.playback.player_surface != 0 {
-        match action {
-            // A player window's guide is its own (Stop and the guide work
-            // as in the main window). Search and recording are the main
-            // window's.
-            Action::OpenSearch | Action::Record => return true,
-            _ => {}
-        }
-    }
-    false
+    // A player window's guide is its own (Stop, the guide and search work
+    // as in the main window; search plays live TV only there). Recording
+    // is the main window's.
+    ui.playback.player_surface != 0 && action == Action::Record
 }
 
 pub(super) fn preview(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) -> bool {

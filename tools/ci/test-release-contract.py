@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +43,40 @@ class Contract(unittest.TestCase):
         for value in ('0.1.5-beta', '01.2.3', '1.1000.0', '0.1.1000', '2100.0.0'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 version.android_version_code(value)
+
+    def test_gradle_derives_the_same_android_version_code_and_never_a_run_number(self):
+        # One rule for the APK and the AAB, in CI and by hand: a rerun or a
+        # local build must never produce a lower code (#511), or every later
+        # in-app update stalls.
+        root = Path(__file__).resolve().parents[2]
+        gradle = (root / "hosts/android/app/build.gradle.kts").read_text()
+        self.assertNotIn("GITHUB_RUN_NUMBER", gradle)
+        self.assertIn("versionCode = appVersionCode", gradle)
+        formula = re.search(r"val code = ([0-9_ +*a-z]+)\n", gradle).group(1)
+        bounds = re.search(r"require\((minor <= 999 && patch <= 999 && code <= [0-9_]+)\)", gradle).group(1)
+
+        def gradle_code(value):
+            major, minor, patch = map(int, value.split("."))
+            names = {"major": major, "minor": minor, "patch": patch}
+            code = eval(formula.replace("_", ""), {}, names)  # noqa: S307 - the repository's own formula
+            names["code"] = code
+            if not eval(bounds.replace("&&", "and").replace("_", ""), {}, names):  # noqa: S307
+                raise ValueError(value)
+            return code
+
+        version = module("version")
+        for value in ("0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.999.999", "1.0.0", "7.12.345", "1099.999.999"):
+            with self.subTest(value=value):
+                self.assertEqual(gradle_code(value), version.android_version_code(value))
+        for value in ("0.1000.0", "0.1.1000", "2100.0.0"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    version.android_version_code(value)
+                with self.assertRaises(ValueError):
+                    gradle_code(value)
+        prepare = (root / "tools/ci/prepare-android.sh").read_text()
+        self.assertIn(': "${IPTV_ANDROID_VERSION_CODE:?}"', prepare)
+        self.assertLess(prepare.index("IPTV_ANDROID_VERSION_CODE"), prepare.index("assembleDirectRelease bundleRelease"))
 
     def test_changelog_requires_exact_version_and_real_release_notes(self):
         plan = module("release-plan")

@@ -88,6 +88,14 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
         .format_timestamp_millis()
         .is_test(true)
         .try_init();
+    let (app, props, _server) = launch(&home);
+    guide_context_menu_scenario(app, props);
+}
+
+/// The generated three-channel playlist (three streams at once), on a
+/// 1920×1080 desktop whose headless host acknowledges each load; the props
+/// each native view was given, by node.
+fn launch(home: &crate::isolated::Home) -> (crate::Headless, Props, crate::support::Server) {
     let root = home.data_dir();
     std::fs::create_dir_all(&root).unwrap();
     let mut settings = iptv_settings::Settings::new();
@@ -177,6 +185,10 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
             }
         }
     });
+    (app, props, server)
+}
+
+fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for("id:guide-row >> text:Local A"));
     step(app.press("id:guide-row >> text:Local A"));
     step(
@@ -795,4 +807,119 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
         )
     }));
     assert!(iptv_app::player_has_source(0));
+}
+
+/// A player window takes channel numbers and Search for its own player,
+/// says so in its own notice line, and multiview opens beside it on the
+/// surfaces it leaves free (#459).
+#[test]
+fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, props, _server) = launch(&home);
+    let root = "auxiliary-player-1";
+    step(app.wait_for("id:guide-row >> text:Local A"));
+    step(app.press("id:guide-row >> text:Local A"));
+    step(
+        app.wait_until("main preview plays", Duration::from_secs(5), |_| {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    let main_opens = iptv_app::player_opens(0);
+    step(app.right_click("id:guide-row >> text:Local B"));
+    step(app.press("text:Open in new window"));
+    step(
+        app.wait_until("the window plays Local B", Duration::from_secs(5), |_| {
+            iptv_app::player_has_source(1)
+        }),
+    );
+    step(app.wait_for(&format!("id:{root} >> label:Video")));
+
+    // A channel number typed in the window: its digits show in its own
+    // notice line, not the main window's, and it tunes the window only.
+    let window_opens = iptv_app::player_opens(1);
+    // The window opened focused: the keyboard's 3 goes to it.
+    step(app.press_key("3"));
+    step(app.wait_for(&format!("id:{root} >> id:window-notice >> text:3")));
+    assert!(!app.screen().matches("id:app-notice").unwrap());
+    step(app.wait_until(
+        "the number tunes the window",
+        Duration::from_secs(10),
+        |_| iptv_app::player_opens(1) > window_opens,
+    ));
+    assert_eq!(iptv_app::player_opens(0), main_opens);
+    assert_ne!(prop(&props, 1, "source"), prop(&props, 0, "source"));
+
+    // Search opens in the window, over its own guide; its Close closes it
+    // there.
+    step(app.press_remote_in(nsh_tv::RemoteKey::Search, Some(root)));
+    step(app.wait_for(&format!("id:{root} >> id:search-screen")));
+    assert!(
+        !app.screen()
+            .matches("id:app-ui >> id:search-screen")
+            .unwrap(),
+        "the main window's search stays closed"
+    );
+    step(app.press(&format!("id:{root} >> id:search-screen >> label:Close")));
+    step(app.wait_for_gone(
+        &format!("id:{root} >> id:search-screen"),
+        Duration::from_secs(3),
+    ));
+
+    // Multiview in the main window, beside the window: its next tile takes
+    // a free surface (2), and the window plays on untouched.
+    let window_source = prop(&props, 1, "source");
+    let window_opens = iptv_app::player_opens(1);
+    step(app.press("id:app-ui >> id:guide-preview"));
+    step(app.hover("id:app-ui >> label:Video"));
+    if !app
+        .screen()
+        .matches("id:app-ui >> label:Multiview")
+        .unwrap()
+    {
+        step(app.press("id:app-ui >> label:Video"));
+    }
+    step(app.press("id:app-ui >> label:Multiview"));
+    let row = "id:multiview-picker >> text:/Local B$/";
+    step(app.wait_for(row));
+    step(app.press(row));
+    step(app.wait_until(
+        "the second tile plays beside the window",
+        Duration::from_secs(10),
+        |_| iptv_app::player_has_source(2),
+    ));
+    assert!(app.screen().matches("id:multiview-tile >> nth=1").unwrap());
+    let tile_source = prop(&props, 2, "source");
+    assert_eq!(prop(&props, 1, "source"), window_source);
+    assert_eq!(iptv_app::player_opens(1), window_opens);
+    assert!(app.window_state("player-window-1").unwrap().is_some());
+    // New window from inside the player window opens nothing while the
+    // main window's multiview holds the other surfaces.
+    step(app.press(&format!("id:{root} >> id:guide-preview")));
+    step(app.press_key(if cfg!(target_os = "macos") {
+        "cmd+n"
+    } else {
+        "ctrl+n"
+    }));
+    app.idle(Duration::from_millis(300)).unwrap();
+    assert!(app.window_state("player-window-2").unwrap().is_none());
+    assert_eq!(prop(&props, 2, "source"), tile_source);
+    // Leaving multiview (its pointer chrome's Exit) stops its own tile only.
+    if !app.screen().matches("label:Exit multiview").unwrap() {
+        step(app.press_at(
+            "id:app-ui >> label:Video",
+            nsh_core::Point::new(px(20.0), px(20.0)),
+        ));
+    }
+    step(app.wait_for("label:Exit multiview"));
+    step(app.press("label:Exit multiview"));
+    step(app.wait_for_gone("id:multiview-tile", Duration::from_secs(3)));
+    step(
+        app.wait_until("the tile's surface stops", Duration::from_secs(5), |_| {
+            !iptv_app::player_has_source(2)
+        }),
+    );
+    assert!(iptv_app::player_has_source(1));
+    assert_eq!(prop(&props, 1, "source"), window_source);
+    step(app.press_window_close("player-window-1"));
+    app.idle(Duration::from_millis(300)).unwrap();
 }

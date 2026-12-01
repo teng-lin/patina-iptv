@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 : "${VERSION:?}" "${ANDROID_HOME:?}"
+# tools/ci/version.py's code: the APK and the AAB below share it, and Gradle
+# refuses one that is not the code of $VERSION.
+: "${IPTV_ANDROID_VERSION_CODE:?}"
 # Never inherit signing material when running dependency build/plugin code.
 unset KEYSTORE_PATH STORE_PASSWORD KEY_PASSWORD KEY_ALIAS KEYSTORE
 export IPTV_UNSIGNED_RELEASE=1

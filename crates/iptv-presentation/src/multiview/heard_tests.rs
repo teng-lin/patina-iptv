@@ -95,6 +95,33 @@ fn focus_never_moves_the_sound_listen_to_this_does() {
 }
 
 #[test]
+fn with_the_sound_elsewhere_every_tile_offers_it_back() {
+    // A desktop player window beside multiview has the sound (#459): the
+    // heard tile and a lone tile offer Listen to this too, and choosing it
+    // counts as a Listen to this the app hands the sound back on.
+    let mut one = Multiview::open(1u32, DESKTOP);
+    one.set_sound_elsewhere(true);
+    one.key(Key::Ok, ok);
+    assert!(items(&one).contains(&TileAction::Listen));
+    let mut mv = Multiview::open(10, DESKTOP);
+    add(&mut mv, 11);
+    mv.set_sound_elsewhere(true);
+    let listens = mv.listens();
+    assert_eq!(choose(&mut mv, 0, TileAction::Listen), Outcome::Stay);
+    assert_eq!(heard(&mv), 10, "the heard tile stays heard");
+    assert_eq!(mv.listens(), listens + 1);
+    // Focus and other menu items never count as one.
+    mv.key(Key::Right, ok);
+    mv.toggle_enlarge(1);
+    assert_eq!(mv.listens(), listens + 1);
+    // Back to the tiles' own rule once no other player has it.
+    mv.set_sound_elsewhere(false);
+    mv.tap(0, ok);
+    mv.key(Key::Ok, ok);
+    assert!(!items(&mv).contains(&TileAction::Listen));
+}
+
+#[test]
 fn replacing_the_heard_tile_keeps_the_sound_on_that_tile() {
     let mut mv = Multiview::open(10, DESKTOP);
     add(&mut mv, 11);

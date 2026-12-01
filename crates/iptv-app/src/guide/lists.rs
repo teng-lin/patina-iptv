@@ -72,9 +72,10 @@ pub fn rail(ui: Ui) -> Vec<RailItem> {
     )
 }
 
-/// A player window's rail: its guide is live TV only. Search, Movies,
-/// Shows, Recordings and Settings are the main window's.
-const PLAYER_WINDOW_RAIL: [RailItem; 1] = [RailItem::Tv];
+/// A player window's rail: its guide is live TV only, and its Search plays
+/// live TV only. Movies, Shows, Recordings and Settings are the main
+/// window's.
+const PLAYER_WINDOW_RAIL: [RailItem; 2] = [RailItem::Search, RailItem::Tv];
 
 fn rail_untracked(ui: Ui) -> Vec<RailItem> {
     if ui.playback.player_surface != 0 {

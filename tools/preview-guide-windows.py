@@ -35,12 +35,18 @@ def main():
     args = parser.parse_args()
     if args.pip and not args.walkthrough:
         parser.error('--pip requires --walkthrough')
-    if sys.platform not in ('linux', 'darwin'):
-        raise SystemExit('This prototype runs on Linux and macOS.')
-    platform = 'macos' if sys.platform == 'darwin' else 'linux'
-    runtime = Path(os.environ.get('IPTV_RS_MPV_LIB_DIR',
-                                  ROOT / f'target/mpv-runtime-{platform}/lib')).resolve()
-    library = 'libmpv.2.dylib' if platform == 'macos' else 'libmpv.so.2'
+    platforms = {'linux': 'linux', 'darwin': 'macos', 'win32': 'windows'}
+    if sys.platform not in platforms:
+        raise SystemExit('This prototype runs on Linux, macOS and Windows.')
+    platform = platforms[sys.platform]
+    if platform == 'windows':
+        # tools/fetch-mpv-windows.ps1 puts the pinned runtime here.
+        runtime = Path(os.environ.get('IPTV_RS_MPV_LIB_DIR', ROOT / 'target/mpv')).resolve()
+        library = 'libmpv-2.dll'
+    else:
+        runtime = Path(os.environ.get('IPTV_RS_MPV_LIB_DIR',
+                                      ROOT / f'target/mpv-runtime-{platform}/lib')).resolve()
+        library = 'libmpv.2.dylib' if platform == 'macos' else 'libmpv.so.2'
     if not (runtime / library).exists():
         raise SystemExit(f'Fetch the pinned {platform} player runtime first; see README.md, '
                          'or set IPTV_RS_MPV_LIB_DIR to its lib directory.')
@@ -49,12 +55,18 @@ def main():
     temporary = ROOT / 'target/patina-test-tmp'
     temporary.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, TMPDIR=str(temporary), IPTV_RS_MPV_LIB_DIR=str(runtime),
-               LIBRARY_PATH=str(runtime), IPTV_RS_AUDIO='null')
-    env['DYLD_LIBRARY_PATH' if platform == 'macos' else 'LD_LIBRARY_PATH'] = str(runtime)
+               LIBRARY_PATH=str(runtime))
+    if platform == 'windows':
+        # The DLL loads from PATH; the sound plays, to tell windows apart.
+        env['PATH'] = f"{runtime}{os.pathsep}{env.get('PATH', '')}"
+    else:
+        env['IPTV_RS_AUDIO'] = 'null'
+        env['DYLD_LIBRARY_PATH' if platform == 'macos' else 'LD_LIBRARY_PATH'] = str(runtime)
     if not args.no_build:
         subprocess.run(['cargo','build','-p','iptv-app','--features','test-support','--example','guide_window_preview'], cwd=ROOT,env=env,check=True)
     target = cargo_target_directory(env)
-    binary = (target / 'debug/examples/guide_window_preview').resolve()
+    executable = 'guide_window_preview.exe' if platform == 'windows' else 'guide_window_preview'
+    binary = (target / 'debug/examples' / executable).resolve()
     if platform == 'macos':
         # A private app bundle gives native inspection tools an unambiguous
         # app identity. Execute it directly so the isolated HOME and DYLD
@@ -73,7 +85,11 @@ def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1',18091),functools.partial(QuietHandler,directory=str(ROOT/'fixtures/hls')))
     threading.Thread(target=server.serve_forever,daemon=True).start()
     with tempfile.TemporaryDirectory(prefix='guide-windows-',dir=temporary) as home:
-        env.update(HOME=home, LOCALAPPDATA=home)
+        # Windows keeps Patina's storage in LOCALAPPDATA (NSH's own data in
+        # APPDATA), the other desktops under HOME: all point at this
+        # temporary folder. Windows still records the app's notification
+        # identity for the current user.
+        env.update(HOME=home, LOCALAPPDATA=home, APPDATA=home)
         if args.walkthrough:
             env['PATINA_GUIDE_WINDOW_WALKTHROUGH']='1'
         subprocess.run([str(binary),'seed'],env=env,check=True)

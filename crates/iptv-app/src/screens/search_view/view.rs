@@ -22,6 +22,17 @@ fn mark(chrome: crate::ChromeUi, focused: bool) -> Mark {
 }
 
 pub fn layer(ui: Ui) -> impl IntoElement {
+    // Kept while the window lives, for the program index every window's
+    // search shares. A player window closing with its search open lets go
+    // of the index too; the main window goes with the app and its runtime.
+    let surface = ui.playback.player_surface;
+    WINDOWS.with(|w| w.borrow_mut().push((surface, ui)));
+    cleanup(move || {
+        WINDOWS.with(|w| w.borrow_mut().retain(|(s, _)| *s != surface));
+        if surface != 0 {
+            release_unless_open();
+        }
+    });
     // Back from playback (full screen left): the suspended screen returns.
     effect(move || {
         let left = ui.chrome.mode.get() != ViewMode::Fullscreen;

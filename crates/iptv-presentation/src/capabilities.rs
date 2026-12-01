@@ -212,7 +212,9 @@ fn tablet_least(landscape: bool) -> Class {
 }
 
 /// Presentation availability. Native playback admission still enforces
-/// account/parental policy.
+/// account/parental policy. `extra_windows`: the desktop's player windows
+/// hold every surface but the full-screen player's, leaving multiview no
+/// second tile (fewer windows only leave it fewer tiles, #459).
 pub fn multiview(
     offer: MultiviewOffer,
     main_player: bool,

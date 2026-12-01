@@ -16,11 +16,24 @@ pub fn mounted(playback: crate::PlaybackUi, surface: usize) -> bool {
             .with(|w| w.on_surface(surface).is_some())
 }
 
+thread_local! {
+    /// The main window's presentation (`bind`): its multiview session is
+    /// the one player windows must not open beside, from whichever window
+    /// asks (a player window's own multiview state is always empty).
+    static MAIN: std::cell::Cell<Option<crate::PlaybackUi>> = const { std::cell::Cell::new(None) };
+}
+
+/// A multiview session is open in the main window: its tiles hold the
+/// surfaces the player windows left free, so no window opens (#459).
+fn multiview_open(playback: crate::PlaybackUi) -> bool {
+    crate::playback::multiview::session(playback)
+        || MAIN
+            .get()
+            .is_some_and(|main| main.multiview.try_get().flatten().is_some())
+}
+
 pub fn can_open(playback: crate::PlaybackUi, channel: usize) -> bool {
-    if playback.player_surface != 0
-        || !crate::host::PLAYER_POPUPS
-        || crate::playback::multiview::session(playback)
-    {
+    if playback.player_surface != 0 || !crate::host::PLAYER_POPUPS || multiview_open(playback) {
         return false;
     }
     let Some(key) = crate::wiring::runtime_owner::schedule().channel_key(channel) else {
@@ -55,7 +68,7 @@ fn live_stream_fits(replacing: Option<usize>, channel: usize) -> bool {
 /// new window plays nothing, so no connection is needed.
 pub fn can_open_window(playback: crate::PlaybackUi) -> bool {
     crate::host::PLAYER_POPUPS
-        && !crate::playback::multiview::session(playback)
+        && !multiview_open(playback)
         && playback
             .player_windows
             .with(|w| w.sessions().len() < crate::playback::player::SURFACES - 1)
@@ -120,14 +133,18 @@ pub fn open_window(playback: crate::PlaybackUi, guide: crate::GuideUi) {
         return;
     }
     // The channel this window plays, else its guide's focused one, else
-    // its list's first, else the catalog's first (an empty group shown).
+    // its list's first, else the catalog's first one shown (an empty group
+    // shown): the new window's guide opens in that channel's own group
+    // (`player_content`), never on an empty one.
+    let schedule = crate::wiring::runtime_owner::schedule();
     let channel = playback.playing.get_untracked().or_else(|| {
         let row = guide.focus.with_untracked(|f| f.channel);
         let view = untracked(|| crate::guide::lists::view(guide));
-        view.channel(row).or_else(|| view.channel(0)).or(Some(0))
+        view.channel(row)
+            .or_else(|| view.channel(0))
+            .or_else(|| (0..schedule.channel_count()).find(|&ch| !schedule.channel_hidden(ch)))
     });
-    let Some(key) = channel.and_then(|ch| crate::wiring::runtime_owner::schedule().channel_key(ch))
-    else {
+    let Some(key) = channel.and_then(|ch| schedule.channel_key(ch)) else {
         return;
     };
     opening_from(playback.player_surface);
@@ -280,6 +297,8 @@ pub fn close_all(ui: Ui) {
 }
 
 pub fn bind(ui: Ui) {
+    MAIN.set(Some(ui.playback));
+    cleanup(|| MAIN.set(None));
     effect(move || {
         ui.app.data_version.get();
         untracked(|| {
@@ -534,7 +553,12 @@ fn player_content(
     local.chrome.input.set(crate::Input::Pointer);
     local.chrome.last_press.set(crate::Input::Pointer);
     local.playback.paused.set(initial.paused);
-    local.guide.focus.set(parent.guide.focus.get_untracked());
+    // The main window's channel focus, at now: its guide scrolled to an
+    // older day must not hold that day for a window that opens elsewhere
+    // (`pages::bind_window`).
+    let mut focus = parent.guide.focus.get_untracked();
+    focus.window = crate::guide::home_window(focus.now);
+    local.guide.focus.set(focus);
     local.guide.list.set(parent.guide.list.get_untracked());
     if !initial.playing
         && let Some(channel) =
@@ -596,6 +620,7 @@ fn player_content(
     crate::wiring::navigation::keep_window_reachable(window.clone());
     WINDOWS.with(|w| w.borrow_mut().open.insert(surface, window.clone()));
     follow_lists(local);
+    crate::wiring::data::pages::bind_window(local.app, local.guide, surface);
     crate::guide::lists::bind_categories(local);
     let input = stored(Some(crate::wiring::navigation::bind_input(local)));
     crate::playback::pip::bind(local);
@@ -646,7 +671,15 @@ fn player_content(
             } else if f.get().is_some_and(|(s, ..)| s == surface) {
                 f.set(None);
             }
-        })
+        });
+        // Its notices show in it while the viewer is in it; leaving it
+        // (for the main window, or another app) sends them back to the
+        // main window, unless another player window took the focus first.
+        if focused {
+            crate::kit::toast::set_active(surface);
+        } else if crate::kit::toast::active() == surface {
+            crate::kit::toast::set_active(0);
+        }
     });
     cleanup(move || {
         WINDOWS.with(|w| w.borrow_mut().open.remove(&surface));
@@ -702,7 +735,13 @@ fn player_content(
             }
         })
         // Which pointer presses its controls, as in the main window.
-        .on_touch(move |e: &nsh_core::TouchEvent| crate::pointer_down(local.chrome, e))
+        .on_touch(move |e: &nsh_core::TouchEvent| {
+            // What a press here says shows here.
+            if e.phase == nsh_core::TouchPhase::Start {
+                crate::kit::toast::set_active(surface);
+            }
+            crate::pointer_down(local.chrome, e)
+        })
         .on_mouse_enter(move |e: &MouseEvent| {
             let at = e.page_position;
             crate::wiring::navigation::pointer_entered(surface, at.x.0, at.y.0);
@@ -796,6 +835,8 @@ fn player_content(
                     .child(crate::playback::play_bar::layer(local, back_action))
             },
         ))
+        // Its own notice line, over everything else (also while compact).
+        .child(crate::kit::toast::window_layer(surface))
 }
 
 #[cfg(test)]

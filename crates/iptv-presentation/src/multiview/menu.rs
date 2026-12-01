@@ -84,7 +84,9 @@ impl<C: Clone + PartialEq> Multiview<C> {
         } else {
             TileAction::Pause
         });
-        if several && self.heard_index() != tile {
+        // While another player beside multiview has the sound, every tile
+        // (a lone one too) offers it back.
+        if self.sound_elsewhere || (several && self.heard_index() != tile) {
             items.push(TileAction::Listen);
         }
         if several {

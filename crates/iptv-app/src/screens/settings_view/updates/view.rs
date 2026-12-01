@@ -69,6 +69,14 @@ impl UpdatePrompts for Prompts {
         tr(key)
     }
 
+    fn format(&self, key: &'static str, values: &[(&'static str, String)]) -> String {
+        let args: Vec<_> = values
+            .iter()
+            .map(|(name, value)| (*name, value.as_str().into()))
+            .collect();
+        crate::kit::i18n::trf(key, &args)
+    }
+
     fn is_open(&self) -> bool {
         facade::is_open(self.0.screens)
     }
@@ -353,6 +361,9 @@ fn status(screens: crate::ScreensUi) -> String {
         update_ui(screens).install_busy.get(),
         service().progress(),
         pending_ready(screens),
+        // Handed to the system's installer: no longer checking or cancelable.
+        update_ui(screens).install_busy.get()
+            && !host::can_cancel_install(&crate::wiring::runtime_owner::runtime()),
     )
 }
 
@@ -362,6 +373,7 @@ fn status_for(
     install_busy: bool,
     progress: Option<(u64, u64)>,
     pending: bool,
+    installing: bool,
 ) -> String {
     if install_busy {
         if let Some((received, total)) = progress {
@@ -372,6 +384,9 @@ fn status_for(
                 "Downloading update: {percent}%",
                 &[("percent", percent.as_str().into())],
             );
+        }
+        if installing {
+            return tr("Installing update…").to_owned();
         }
         return tr("Checking…").to_owned();
     }
