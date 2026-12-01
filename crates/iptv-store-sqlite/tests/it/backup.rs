@@ -542,13 +542,18 @@ http://streams.example.com/56789.ts\n\
     store.snapshot_to(&backup).unwrap();
     drop(store);
     // This data-only migration leaves schema 26 unchanged, so removing its
-    // ledger entry, and the table schema 28 adds, exactly reconstructs a
-    // pre-correction store and snapshot.
+    // ledger entry, the table schema 28 adds, and schema 29's playlist uid
+    // and favorites index exactly reconstructs a pre-correction store and
+    // snapshot.
     for path in [&live, &backup] {
         let db = Connection::open(path).unwrap();
         db.execute_batch(
             "DELETE FROM schema_migrations WHERE version>=27;
-             DROP TABLE retired_recording_schedules;",
+             DROP TABLE retired_recording_schedules;
+             DROP TRIGGER source_uid_created;
+             DROP INDEX sources_by_uid;
+             DROP INDEX favorites_by_rank;
+             ALTER TABLE sources DROP COLUMN uid;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 26).unwrap();

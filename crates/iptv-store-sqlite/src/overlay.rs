@@ -12,7 +12,6 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params};
 
 use crate::error::Result;
-use crate::order::move_to;
 use crate::sources::ensure_source;
 use crate::{SourceId, Store, search};
 
@@ -25,12 +24,106 @@ fn favorite_ids(conn: &Connection, source: SourceId) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn write_favorite_order(conn: &Connection, source: SourceId, keys: &[String]) -> Result<()> {
+/// A favorite edit for [`Store::apply_favorite_ops`]. Each names its
+/// playlist by id and, when known, by the playlist's `uid`
+/// ([`Store::source_uids`]): playlist ids are reused after a delete, so an
+/// edit made for a deleted playlist must not reach a new one with its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FavoriteOp {
+    /// Adds a favorite at the end of the one list, or removes it.
+    Set {
+        source: SourceId,
+        uid: Option<String>,
+        channel: String,
+        on: bool,
+    },
+    /// Place assignment ([`iptv_core::favorites::Favorites::place`]): the
+    /// named favorites take, in this order, the places they hold now.
+    /// Every other favorite keeps its place.
+    Place {
+        view: Vec<(SourceId, Option<String>, String)>,
+    },
+}
+
+fn all_favorite_rows(conn: &Connection) -> Result<Vec<(SourceId, String, i64)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT source_id, channel_id, position FROM favorites
+         ORDER BY position, source_id, channel_id",
+    )?;
+    Ok(stmt
+        .query_map([], |row| {
+            Ok((SourceId(row.get(0)?), row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether `source` exists with `uid` (with any uid when `None`).
+/// `known` caches each playlist's row for one batch: `None` when it has none.
+fn source_matches(
+    conn: &Connection,
+    known: &mut std::collections::HashMap<SourceId, Option<Option<String>>>,
+    source: SourceId,
+    uid: &Option<String>,
+) -> Result<bool> {
+    use rusqlite::OptionalExtension;
+    let row = match known.entry(source) {
+        std::collections::hash_map::Entry::Occupied(row) => row.into_mut(),
+        std::collections::hash_map::Entry::Vacant(slot) => slot.insert(
+            conn.query_row("SELECT uid FROM sources WHERE id = ?1", [source.0], |r| {
+                r.get(0)
+            })
+            .optional()?,
+        ),
+    };
+    Ok(match (&*row, uid) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(stored), Some(uid)) => stored.as_ref() == Some(uid),
+    })
+}
+
+fn place_favorites(conn: &Connection, view: &[(SourceId, String)]) -> Result<()> {
+    let rows = all_favorite_rows(conn)?;
+    let mut positions: Vec<i64> = rows.iter().map(|(_, _, p)| *p).collect();
+    let mut favorites = iptv_core::favorites::Favorites::from_keys(
+        rows.iter()
+            .map(|(source, channel, _)| (*source, channel.clone())),
+    );
+    favorites.place(view);
+    // Ranks are distinct after `0029` and every append; renumber if not.
+    if positions.windows(2).any(|pair| pair[0] >= pair[1]) {
+        positions = (0..rows.len() as i64).collect();
+    }
     let mut stmt = conn.prepare_cached(
         "UPDATE favorites SET position = ?3 WHERE source_id = ?1 AND channel_id = ?2",
     )?;
-    for (position, key) in keys.iter().enumerate() {
-        stmt.execute(params![source.0, key, position as i64])?;
+    for (at, (source, channel)) in favorites.keys().iter().enumerate() {
+        let (was_source, was_channel, was_position) = &rows[at];
+        if (was_source, was_channel, *was_position) != (source, channel, positions[at]) {
+            stmt.execute(params![source.0, channel, positions[at]])?;
+        }
+    }
+    Ok(())
+}
+
+fn set_favorite_row(
+    conn: &Connection,
+    source: SourceId,
+    channel: &str,
+    on: bool,
+    now: i64,
+) -> Result<()> {
+    if on {
+        conn.execute(
+            "INSERT OR IGNORE INTO favorites (source_id, channel_id, position, added_at)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM favorites), ?3)",
+            params![source.0, channel, now],
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM favorites WHERE source_id = ?1 AND channel_id = ?2",
+            params![source.0, channel],
+        )?;
     }
     Ok(())
 }
@@ -204,31 +297,117 @@ impl Store {
         Ok(())
     }
 
-    /// All saved favorites in order, including channels absent from the latest import.
+    /// One playlist's saved favorites in order, including channels absent
+    /// from the latest import.
     pub fn favorite_keys(&self, source: SourceId) -> Result<Vec<String>> {
         favorite_ids(&self.conn, source)
     }
 
-    /// Adds to (at the end) or removes from favorites. Idempotent.
+    /// Every saved favorite of every playlist, in the one favorites order,
+    /// including channels absent from the latest import.
+    pub fn all_favorites(&self) -> Result<Vec<(SourceId, String)>> {
+        Ok(all_favorite_rows(&self.conn)?
+            .into_iter()
+            .map(|(source, channel, _)| (source, channel))
+            .collect())
+    }
+
+    /// Each playlist's `uid`: set once when the playlist is added, never
+    /// changed by an edit, and never given to another playlist.
+    pub fn source_uids(&self) -> Result<Vec<(SourceId, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, uid FROM sources WHERE uid IS NOT NULL ORDER BY id")?;
+        Ok(stmt
+            .query_map([], |row| Ok((SourceId(row.get(0)?), row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Applies favorite edits in order, in one transaction. An edit for a
+    /// playlist that is gone or whose `uid` differs, a channel that is not
+    /// a favorite, or an unknown channel is a no-op, never an error, so it
+    /// cannot undo the rest. Returns the playlists whose edits were skipped
+    /// because the playlist is gone or its `uid` differs.
+    pub fn apply_favorite_ops(&mut self, ops: &[FavoriteOp]) -> Result<Vec<SourceId>> {
+        let now = self.now();
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut known = std::collections::HashMap::new();
+        let mut skipped = Vec::new();
+        let mut skip = |source: SourceId| {
+            if !skipped.contains(&source) {
+                skipped.push(source);
+            }
+        };
+        for op in ops {
+            match op {
+                FavoriteOp::Set {
+                    source,
+                    uid,
+                    channel,
+                    on,
+                } => {
+                    if source_matches(&tx, &mut known, *source, uid)? {
+                        set_favorite_row(&tx, *source, channel, *on, now)?;
+                    } else {
+                        skip(*source);
+                    }
+                }
+                FavoriteOp::Place { view } => {
+                    let mut kept = Vec::with_capacity(view.len());
+                    for (source, uid, channel) in view {
+                        if source_matches(&tx, &mut known, *source, uid)? {
+                            kept.push((*source, channel.clone()));
+                        } else {
+                            skip(*source);
+                        }
+                    }
+                    place_favorites(&tx, &kept)?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(skipped)
+    }
+
+    /// The favorites of `sources` whose channel is not in the playlist's
+    /// stored catalog (its last successful import), in the favorites order.
+    /// Hidden and blocked channels are stored, so they are never missing.
+    pub fn missing_favorites(&self, sources: &[SourceId]) -> Result<Vec<(SourceId, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT f.source_id, f.channel_id, f.position FROM favorites f
+             WHERE f.source_id = ?1 AND NOT EXISTS (
+                 SELECT 1 FROM channels c WHERE c.source_id = f.source_id AND c.id = f.channel_id)",
+        )?;
+        let mut missing = Vec::new();
+        for source in sources {
+            for row in stmt.query_map([source.0], |row| {
+                Ok((
+                    row.get::<_, i64>(2)?,
+                    SourceId(row.get(0)?),
+                    row.get::<_, String>(1)?,
+                ))
+            })? {
+                missing.push(row?);
+            }
+        }
+        missing.sort();
+        Ok(missing
+            .into_iter()
+            .map(|(_, source, channel)| (source, channel))
+            .collect())
+    }
+
+    /// Adds to (at the end of the one favorites list) or removes from
+    /// favorites. Idempotent.
     pub fn set_favorite(&mut self, source: SourceId, id: &ContentId, on: bool) -> Result<()> {
         let now = self.now();
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure_source(&tx, source)?;
-        if on {
-            tx.execute(
-                "INSERT OR IGNORE INTO favorites (source_id, channel_id, position, added_at)
-                 VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM favorites
-                                  WHERE source_id = ?1), ?3)",
-                params![source.0, id.as_str(), now],
-            )?;
-        } else {
-            tx.execute(
-                "DELETE FROM favorites WHERE source_id = ?1 AND channel_id = ?2",
-                params![source.0, id.as_str()],
-            )?;
-        }
+        set_favorite_row(&tx, source, id.as_str(), on, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -246,57 +425,6 @@ impl Store {
             params![source.0, id.as_str()],
             |r| r.get(0),
         )?)
-    }
-
-    /// Moves a favorite to `index` in the favorites list as shown (present
-    /// channels, hidden ones included). Returns `false` if it is not a
-    /// favorite.
-    pub fn move_favorite(
-        &mut self,
-        source: SourceId,
-        id: &ContentId,
-        index: usize,
-    ) -> Result<bool> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut list = favorite_ids(&tx, source)?;
-        let present = present_ids(&tx, source)?;
-        if !move_to(&mut list, &present, id.as_str(), index) {
-            return Ok(false);
-        }
-        write_favorite_order(&tx, source, &list)?;
-        tx.commit()?;
-        Ok(true)
-    }
-
-    /// Commits an order for the favorites in the current catalog.
-    pub fn save_favorite_order(
-        &mut self,
-        source: SourceId,
-        original: &[String],
-        order: &[String],
-    ) -> Result<()> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        ensure_source(&tx, source)?;
-        let list = favorite_ids(&tx, source)?;
-        let present = present_ids(&tx, source)?;
-        let expected = list.iter().filter(|id| present.contains(*id));
-        if !expected.eq(original.iter())
-            || original.len() != order.len()
-            || original.iter().collect::<HashSet<_>>() != order.iter().collect::<HashSet<_>>()
-        {
-            return Err(crate::StoreError::Unavailable(
-                "the favorites list changed during editing",
-            ));
-        }
-        let mut favorites = iptv_core::favorites::Favorites::from_keys(list);
-        favorites.apply_order(order);
-        write_favorite_order(&tx, source, favorites.keys())?;
-        tx.commit()?;
-        Ok(())
     }
 
     pub fn set_hidden(&mut self, source: SourceId, id: &ContentId, hidden: bool) -> Result<()> {

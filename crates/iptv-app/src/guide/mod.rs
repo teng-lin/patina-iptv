@@ -8,6 +8,7 @@ pub(crate) mod guide_clock;
 pub(crate) mod header;
 pub(crate) mod listing_labels;
 pub(crate) mod lists;
+pub(crate) mod missing_favorites;
 pub(crate) mod numbers;
 pub(crate) mod rail;
 

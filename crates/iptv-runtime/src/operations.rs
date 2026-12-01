@@ -149,6 +149,9 @@ impl Runtime {
     pub fn recover_corrupt_start_fresh(
         &self,
     ) -> impl Future<Output = Result<std::path::PathBuf, crate::Error>> + use<> {
+        // The store is replaced: the favorites read from it, and edits
+        // queued for it, go with it.
+        crate::favorites::reset(self);
         let services = self.services();
         async move {
             let worker = services.clone();
@@ -187,6 +190,9 @@ impl Runtime {
     ) -> Result<std::path::PathBuf, crate::backup::RecoveryRestoreError> {
         use crate::backup::{RecoveryRestoreError, error::Error as BackupError};
         use iptv_core::message::key;
+        // The store is replaced: the favorites read from it, and edits
+        // queued for it, go with it.
+        crate::favorites::reset(self);
         let services = self.services();
         let worker = services.clone();
         let recovered = worker
@@ -455,11 +461,11 @@ impl Runtime {
         crate::favorites::channel_of(self, key)
     }
 
-    pub fn edit_favorites(&self, f: impl FnOnce(&mut std::collections::BTreeSet<usize>)) {
+    pub fn edit_favorites(self: &Rc<Self>, f: impl FnOnce(&mut std::collections::BTreeSet<usize>)) {
         crate::favorites::edit(self, f);
     }
 
-    pub fn toggle_favorite(&self, channel: usize) {
+    pub fn toggle_favorite(self: &Rc<Self>, channel: usize) {
         crate::favorites::toggle(self, channel);
     }
 
@@ -523,21 +529,66 @@ impl Runtime {
         });
     }
 
+    /// How many favorites the guide's Favorites list shows.
+    pub fn visible_favorite_count(&self) -> usize {
+        crate::favorites::visible_count(self)
+    }
+
     pub fn ordered_favorite_keys(&self) -> Vec<String> {
         crate::favorites::ordered_keys(self)
     }
 
-    pub fn reorder_favorite(&self, key: &str, index: usize) {
+    pub fn reorder_favorite(self: &Rc<Self>, key: &str, index: usize) {
         crate::favorites::reorder(self, key, index);
     }
 
+    /// Saves the order of a Favorites view (its channel keys): `playlist`'s,
+    /// or All playlists' with `None`. Those favorites take, in this order,
+    /// the places they hold now, and every other favorite keeps its own.
+    /// Refused when that view is no longer on screen. Resolves once saved.
     pub async fn save_favorite_order(
-        &self,
-        source: SourceId,
-        original: Vec<String>,
+        self: &Rc<Self>,
+        playlist: Option<SourceId>,
         order: Vec<String>,
     ) -> Result<(), crate::Error> {
-        Ok(crate::favorites::save_order(self, source, original, order).await?)
+        let view = playlist.map_or(
+            crate::favorites::FavoritesView::All,
+            crate::favorites::FavoritesView::Playlist,
+        );
+        Ok(crate::favorites::save_order(self, view, order).await?)
+    }
+
+    /// Whether the notice for the missing favorites on screen was dismissed
+    /// for the set as it is now.
+    pub fn missing_favorites_dismissed(&self) -> bool {
+        crate::favorites::missing_dismissed(self)
+    }
+
+    /// Hides the notice for the missing favorites on screen until that set
+    /// changes.
+    pub fn dismiss_missing_favorites(&self) {
+        crate::favorites::dismiss_missing(self);
+    }
+
+    /// The Favorites view's order (channel keys) after saving `draft`:
+    /// what a draft opened before the list changed shows.
+    pub fn rebased_favorite_order(&self, draft: &[String]) -> Vec<String> {
+        crate::favorites::rebased_order(self, draft)
+    }
+
+    /// The favorites of the view on screen missing from their playlists'
+    /// latest updates: (playlist, channel id), in the favorites order.
+    pub fn missing_favorites(&self) -> Vec<(SourceId, String)> {
+        crate::favorites::missing(self)
+    }
+
+    /// Removes exactly these favorites (as the person confirmed). Resolves
+    /// once saved; false when not (a notice says so).
+    pub fn remove_missing_favorites(
+        self: &Rc<Self>,
+        keys: Vec<(SourceId, String)>,
+    ) -> impl Future<Output = bool> + use<> {
+        crate::favorites::remove_missing(self, keys)
     }
 
     /// Resolves once the favorite and history edits made so far are saved;

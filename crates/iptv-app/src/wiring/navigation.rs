@@ -95,7 +95,7 @@ pub(crate) use crate::shell::app::{guide_chrome_pointer_events, pointer_moved, t
 pub(crate) use crate::shell::back::ask_before_leaving;
 pub(crate) use crate::shell::chooser::{
     Kind as ChooserKind, close as close_chooser, layer as chooser_layer, open as open_chooser,
-    open_more as open_more_chooser, picture_identity, picture_name,
+    open_more as open_more_chooser, open_remove_missing, picture_identity, picture_name,
     show_receivers as show_cast_receivers,
 };
 pub(crate) use crate::shell::desktop::{

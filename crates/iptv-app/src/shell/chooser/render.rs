@@ -176,7 +176,9 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
                         crate::playback::play_bar::label(ui, *c.more.as_ref()?.controls.get(index)?)
                             .to_owned()
                     }
-                    Kind::Cast | Kind::History | Kind::Volume => c.labels.get(index)?.clone(),
+                    Kind::Cast | Kind::History | Kind::Volume | Kind::RemoveMissing => {
+                        c.labels.get(index)?.clone()
+                    }
                     Kind::Track(_) => c
                         .track_labels_in(crate::kit::i18n::language())
                         .get(index)?
@@ -187,9 +189,12 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
                     Kind::Cast => c.values.get(index).is_some_and(|value| {
                         crate::screens::casting::destination_selected(ui.cast, value)
                     }),
-                    Kind::History | Kind::AirPlay | Kind::CastEnded | Kind::More | Kind::Leave => {
-                        false
-                    }
+                    Kind::History
+                    | Kind::AirPlay
+                    | Kind::CastEnded
+                    | Kind::More
+                    | Kind::Leave
+                    | Kind::RemoveMissing => false,
                     Kind::Volume => volume_index(ui.playback) == index,
                     _ => c.list.selected == index,
                 };
@@ -206,7 +211,12 @@ fn row(ui: Ui, size: Scale, at: Position) -> View {
             c.as_ref().is_some_and(|c| {
                 matches!(
                     c.kind,
-                    Kind::Cast | Kind::AirPlay | Kind::CastEnded | Kind::More | Kind::Leave
+                    Kind::Cast
+                        | Kind::AirPlay
+                        | Kind::CastEnded
+                        | Kind::More
+                        | Kind::Leave
+                        | Kind::RemoveMissing
                 ) || c.track_link(index).is_some()
             })
         })
@@ -297,9 +307,17 @@ fn panel(
         // Translucent over moving video, like the reference's choosers.
         .bg(move || tint(ui.app.theme.with(|t| t.background.panel), 0xD0))
         .child(
-            ui_kit::heading(size, move || kind().map_or("", title))
-                .px(move || size.px(list_rows::INSET))
-                .py(move || size.px(8.0)),
+            ui_kit::heading(size, move || {
+                if kind().is_some() {
+                    ui.screens
+                        .chooser
+                        .with(|c| c.as_ref().map(heading).unwrap_or_default())
+                } else {
+                    String::new()
+                }
+            })
+            .px(move || size.px(list_rows::INSET))
+            .py(move || size.px(8.0)),
         )
         .child(if leave {
             view()

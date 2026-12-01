@@ -164,10 +164,14 @@ fn library_from_0_1_8(path: &Path) {
         [],
     )
     .unwrap();
-    // Undo schema 28, which this build applied on creating the file.
+    // Undo schemas 28 and 29, which this build applied on creating the file.
     conn.execute_batch(
-        "DELETE FROM schema_migrations WHERE version=28;
+        "DELETE FROM schema_migrations WHERE version>=28;
          DROP TABLE retired_recording_schedules;
+         DROP TRIGGER source_uid_created;
+         DROP INDEX sources_by_uid;
+         DROP INDEX favorites_by_rank;
+         ALTER TABLE sources DROP COLUMN uid;
          PRAGMA user_version=27;",
     )
     .unwrap();

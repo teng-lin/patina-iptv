@@ -4,7 +4,9 @@
 //! [`KeyIndex`] turns them into the catalog channels on screen. The shell
 //! persists them per source.
 
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Borrow;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 use crate::guide::Schedule;
 
@@ -26,6 +28,13 @@ impl KeyIndex {
         KeyIndex { rows }
     }
 
+    /// An index of a catalog whose channel `n` has the `n`th key.
+    pub fn from_keys(keys: impl IntoIterator<Item = String>) -> Self {
+        KeyIndex {
+            rows: keys.into_iter().enumerate().map(|(c, k)| (k, c)).collect(),
+        }
+    }
+
     pub fn get(&self, key: &str) -> Option<usize> {
         self.rows.get(key).copied()
     }
@@ -36,48 +45,99 @@ impl KeyIndex {
     }
 }
 
-/// Favorite channels by key, in the order they were added.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Favorites {
-    keys: Vec<String>,
+/// Favorite channels by key, in one order: new favorites go last, and a
+/// reorder trades places among the favorites it names ([`Favorites::place`]).
+///
+/// The key is a channel key (`String`) on one list, or any identity a
+/// caller needs, such as a playlist and channel pair for one list kept
+/// across playlists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Favorites<K: Clone + Eq + Hash = String> {
+    keys: Vec<K>,
+    members: HashSet<K>,
 }
 
-impl Favorites {
+impl<K: Clone + Eq + Hash> Default for Favorites<K> {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            members: HashSet::new(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash> Favorites<K> {
     /// From stored keys (duplicates dropped, first kept).
-    pub fn from_keys(keys: impl IntoIterator<Item = String>) -> Self {
+    pub fn from_keys(keys: impl IntoIterator<Item = K>) -> Self {
         let mut f = Favorites::default();
         for k in keys {
-            f.set(&k, true);
+            if f.members.insert(k.clone()) {
+                f.keys.push(k);
+            }
         }
         f
     }
 
-    pub fn keys(&self) -> &[String] {
+    pub fn keys(&self) -> &[K] {
         &self.keys
     }
 
-    pub fn contains(&self, key: &str) -> bool {
-        self.keys.iter().any(|k| k == key)
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn contains<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.members.contains(key)
     }
 
     /// Adds (at the end) or removes `key`; whether anything changed.
-    pub fn set(&mut self, key: &str, on: bool) -> bool {
+    pub fn set<Q>(&mut self, key: &Q, on: bool) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+    {
         match (self.contains(key), on) {
             (false, true) => {
-                self.keys.push(key.to_owned());
+                let key = key.to_owned();
+                self.members.insert(key.clone());
+                self.keys.push(key);
                 true
             }
             (true, false) => {
-                self.keys.retain(|k| k != key);
+                self.members.remove(key);
+                self.keys.retain(|k| k.borrow() != key);
                 true
             }
             _ => false,
         }
     }
 
+    /// Removes every key `drop` names; whether anything changed.
+    pub fn remove_where(&mut self, mut drop: impl FnMut(&K) -> bool) -> bool {
+        let before = self.keys.len();
+        self.keys.retain(|key| !drop(key));
+        if self.keys.len() == before {
+            return false;
+        }
+        self.members = self.keys.iter().cloned().collect();
+        true
+    }
+
     /// Move an existing key without changing membership.
-    pub fn move_key(&mut self, key: &str, index: usize) -> bool {
-        let Some(at) = self.keys.iter().position(|k| k == key) else {
+    pub fn move_key<Q>(&mut self, key: &Q, index: usize) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        let Some(at) = self.keys.iter().position(|k| k.borrow() == key) else {
             return false;
         };
         let key = self.keys.remove(at);
@@ -85,37 +145,45 @@ impl Favorites {
         true
     }
 
-    /// Moves a favorite to its displayed position, retaining absent keys.
-    pub fn move_key_among(
-        &mut self,
-        key: &str,
-        index: usize,
-        present: impl Fn(&str) -> bool,
-    ) -> bool {
-        crate::reorder::move_to_present(&mut self.keys, key, index, |item| present(item))
+    /// Moves a favorite to `index` in the view of the favorites `present`
+    /// accepts, by [`Favorites::place`]: the view's favorites trade
+    /// places, and every other favorite keeps its own.
+    pub fn move_key_among<Q>(&mut self, key: &Q, index: usize, present: impl Fn(&K) -> bool) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Eq + ?Sized,
+    {
+        let mut view: Vec<K> = self.keys.iter().filter(|k| present(k)).cloned().collect();
+        let Some(from) = view.iter().position(|k| k.borrow() == key) else {
+            return false;
+        };
+        let moved = view.remove(from);
+        view.insert(index.min(view.len()), moved);
+        self.place(&view);
+        true
     }
 
-    /// Replaces the order of these members. Retains any other keys in
-    /// place, including channels a provider has temporarily removed.
-    pub fn apply_order(&mut self, order: &[String]) {
-        use std::collections::HashSet;
-
-        let present: HashSet<_> = self.keys.iter().collect();
-        let mut reordered = order.iter().filter(|key| present.contains(key));
-        let included: HashSet<_> = order.iter().collect();
-        self.keys = self
-            .keys
+    /// Place assignment: the favorites `view_order` names are assigned, in
+    /// that order, to the places those favorites hold now. Every other
+    /// favorite keeps its place (another playlist's, a hidden one's, a
+    /// channel a provider has removed). Keys that are not favorites, and
+    /// repeats, are ignored.
+    pub fn place(&mut self, view_order: &[K]) {
+        let mut seen = HashSet::with_capacity(view_order.len());
+        let named: Vec<&K> = view_order
             .iter()
-            .map(|key| {
-                if included.contains(key) {
-                    reordered.next().unwrap_or(key).clone()
-                } else {
-                    key.clone()
-                }
-            })
+            .filter(|key| self.members.contains(*key) && seen.insert(*key))
             .collect();
+        let mut next = named.into_iter();
+        for slot in &mut self.keys {
+            if seen.contains(slot) {
+                *slot = next.next().expect("one place per named favorite").clone();
+            }
+        }
     }
+}
 
+impl Favorites<String> {
     /// The favorites as catalog channels: the Favorites list, in order.
     pub fn channels(&self, index: &KeyIndex) -> Vec<usize> {
         index.channels(&self.keys)
@@ -201,6 +269,53 @@ mod tests {
         assert!(f.contains("gone"));
         assert!(f.set(&key(40), false));
         assert_eq!(f.keys(), &[key(7), "gone".to_owned()]);
+    }
+
+    #[test]
+    fn place_trades_places_among_the_named_favorites_only() {
+        // A1, B1, A2, Bh (hidden playlist), Am (missing channel).
+        let mut f = Favorites::from_keys(["a1", "b1", "a2", "bh", "am"].map(String::from));
+        // Alpha's view shows a1, a2: moving a2 first swaps their places.
+        f.place(&["a2".into(), "a1".into()]);
+        assert_eq!(f.keys(), ["a2", "b1", "a1", "bh", "am"]);
+        // The combined view (a2, b1, a1) moved to a1, a2, b1.
+        f.place(&["a1".into(), "a2".into(), "b1".into()]);
+        assert_eq!(f.keys(), ["a1", "a2", "b1", "bh", "am"]);
+        // Unknown keys and repeats are ignored.
+        f.place(&["zz".into(), "b1".into(), "b1".into(), "a1".into()]);
+        assert_eq!(f.keys(), ["b1", "a2", "a1", "bh", "am"]);
+        assert!(f.contains("bh"));
+    }
+
+    #[test]
+    fn a_single_move_equals_saving_the_moved_view() {
+        let shown = |k: &String| k.starts_with('a');
+        let keys = ["a1", "b1", "a2", "b2", "a3"].map(String::from);
+        let mut moved = Favorites::from_keys(keys.clone());
+        assert!(moved.move_key_among("a3", 0, shown));
+        let mut saved = Favorites::from_keys(keys);
+        saved.place(&["a3".into(), "a1".into(), "a2".into()]);
+        assert_eq!(moved, saved);
+        assert_eq!(moved.keys(), ["a3", "b1", "a1", "b2", "a2"]);
+        assert!(!moved.move_key_among("b1", 0, shown), "not in the view");
+    }
+
+    #[test]
+    fn favorites_of_any_key_type_and_removal_by_predicate() {
+        let mut f: Favorites<(u32, String)> =
+            Favorites::from_keys([(1, "a".into()), (2, "a".into()), (1, "a".into())]);
+        assert_eq!(f.len(), 2);
+        assert!(f.set(&(2, "b".to_owned()), true));
+        assert!(f.remove_where(|(source, _)| *source == 2));
+        assert_eq!(f.keys(), [(1, "a".to_owned())]);
+        assert!(!f.contains(&(2, "a".to_owned())));
+    }
+
+    #[test]
+    fn from_keys_is_linear_for_a_large_list() {
+        let keys: Vec<String> = (0..20_000).map(|i| format!("k{i}")).collect();
+        let f = Favorites::from_keys(keys.iter().cloned().chain(keys.iter().cloned()));
+        assert_eq!(f.len(), 20_000);
     }
 
     #[test]

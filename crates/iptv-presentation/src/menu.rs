@@ -47,6 +47,12 @@ pub enum MenuItem {
     ManageBlocked,
     ManageHidden,
     ReorderChannels,
+    /// Unstars the favorites missing from their playlists' latest updates,
+    /// after a confirmation.
+    RemoveMissingFavorites,
+    /// Hides the missing-favorites notice until the set changes (what its
+    /// × does, for a remote).
+    DismissMissingFavorites,
     SortChannels,
     CopyChannels,
     CreateGroup,

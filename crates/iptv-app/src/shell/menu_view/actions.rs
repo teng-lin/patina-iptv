@@ -78,7 +78,17 @@ pub fn perform(ui: Ui, item: MenuItem) {
     let scope = list
         .resolve(&*crate::wiring::runtime_owner::schedule())
         .and_then(|_| channel_scope(ui.app, &list));
-    if target == Target::Group && scope.is_none() && item != MenuItem::ReorderPlaylists {
+    // All playlists' Favorites belong to no one playlist: their group menu
+    // acts on the one list.
+    let one_list = super::all_favorites(&list)
+        && matches!(
+            item,
+            MenuItem::ReorderChannels
+                | MenuItem::RemoveMissingFavorites
+                | MenuItem::DismissMissingFavorites
+        );
+    if target == Target::Group && scope.is_none() && item != MenuItem::ReorderPlaylists && !one_list
+    {
         return;
     }
     let channel = menu_channel(&target);
@@ -181,13 +191,32 @@ fn dispatch(ui: Ui, item: MenuItem, selection: Selection) {
             }
         }
         MenuItem::ManageParentalBlocks => crate::screens::parental_view::manage(ui.screens),
+        MenuItem::ReorderChannels if scope.is_none() && super::all_favorites(&list) => {
+            let focus =
+                channel.and_then(|ch| crate::wiring::runtime_owner::schedule().channel_key(ch));
+            organization_view::open_context_reorder(
+                ui,
+                organization_view::Scope::AllFavorites,
+                focus,
+                list,
+            );
+        }
+        MenuItem::RemoveMissingFavorites => {
+            crate::guide::missing_favorites::confirm_removal(ui.screens);
+        }
+        MenuItem::DismissMissingFavorites => crate::guide::missing_favorites::dismiss(ui.app),
         MenuItem::ReorderChannels => {
             if let Some((source, kind)) = scope {
                 let focus = channel
                     .and_then(|ch| crate::screens::parental_view::live_target(ui.app, ch))
                     .filter(|target| target.source == source.0)
                     .map(|target| target.id);
-                organization_view::open_context_reorder(ui, source, kind, focus, list);
+                organization_view::open_context_reorder(
+                    ui,
+                    organization_view::Scope::Playlist(source, kind),
+                    focus,
+                    list,
+                );
             }
         }
         MenuItem::ManageBlocked | MenuItem::ManageHidden => {

@@ -164,7 +164,38 @@ fn title(kind: Kind) -> &'static str {
         Kind::AirPlay => tr("Cast to TV"),
         Kind::CastEnded => tr("Casting ended."),
         Kind::Leave => tr("Close Patina?"),
+        Kind::RemoveMissing => tr("Remove missing favorites?"),
     }
+}
+
+/// The chooser's heading: its title, or the question it asks.
+pub(crate) fn heading(open: &Open) -> String {
+    match open.kind {
+        Kind::RemoveMissing => crate::guide::missing_favorites::question(
+            &crate::guide::missing_favorites::decode(open.values.get(1).map_or("", String::as_str)),
+        ),
+        kind => title(kind).to_owned(),
+    }
+}
+
+/// Keep (focused) or Remove before removing `missing` (#509).
+pub(crate) fn open_remove_missing(
+    screens: crate::ScreensUi,
+    missing: &[(iptv_runtime::model::SourceId, String)],
+) {
+    let labels = crate::guide::missing_favorites::choices(missing);
+    screens.chooser.set(Some(Open {
+        kind: Kind::RemoveMissing,
+        list: Chooser::new(labels.len(), 0),
+        labels,
+        values: vec![
+            String::new(),
+            crate::guide::missing_favorites::encode(missing),
+        ],
+        tracks: None,
+        receivers: Vec::new(),
+        more: None,
+    }));
 }
 
 fn volume_index(ui: crate::PlaybackUi) -> usize {
@@ -224,6 +255,8 @@ fn entries(ui: Ui, kind: Kind) -> (Vec<String>, Vec<String>, usize) {
             (labels, Vec::new(), at.unwrap_or(delays.len() / 2))
         }
         Kind::History => history(ui),
+        // Opened with its own entries (`open_remove_missing`).
+        Kind::RemoveMissing => (Vec::new(), Vec::new(), 0),
         // No first, and focused: OK alone never leaves.
         Kind::Leave => (
             vec![tr("No").to_owned(), tr("Yes").to_owned()],
@@ -428,6 +461,11 @@ pub fn pick(ui: Ui, index: usize) {
                 crate::shell::back::leave();
             }
         }
+        Kind::RemoveMissing => {
+            if index == 1 {
+                crate::guide::missing_favorites::remove(&value);
+            }
+        }
     }
 }
 
@@ -493,6 +531,7 @@ mod tests {
             Kind::AudioDelay,
             Kind::History,
             Kind::Leave,
+            Kind::RemoveMissing,
         ];
         let titles: BTreeSet<_> = kinds.iter().map(|k| title(*k)).collect();
         assert_eq!(titles.len(), kinds.len());

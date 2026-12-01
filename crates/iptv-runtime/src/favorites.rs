@@ -1,42 +1,145 @@
-//! Favorite and recently watched channels, kept by channel key per source
-//! in the store (its `favorites` and `watch_history` tables), so they
-//! survive refreshes and restarts. `Ui::favorites` holds their catalog
-//! channels on screen (stars, search ranking); the Favorites and Recently
-//! watched lists are built from here (`lists.rs`).
+//! Favorite and recently watched channels, kept in the store (its
+//! `favorites` and `watch_history` tables), so they survive refreshes and
+//! restarts. `Ui::favorites` holds their catalog channels on screen (stars,
+//! search ranking); the Favorites and Recently watched lists are built from
+//! here (`lists.rs`).
 //!
-//! The in-memory lists are the truth while a source is shown; writes go to
-//! one writer thread in order, so a toggle never waits for the store (on a
-//! host without workers, a browser, to the store's writer lane in order,
-//! [`queue_on_writer`]). They are read when a source is shown, on the
-//! store's reader. Queued favorites edits flush before a writer-lane read.
-//! The synthetic guide keeps them in memory only.
+//! # One favorites list
+//!
+//! Every playlist's favorites are one list in one order. A Favorites view
+//! (one playlist, or All playlists) shows the list filtered to the
+//! favorites it can show, and a reorder in a view trades places among the
+//! favorites it shows ([`Favorites::place`]): every other favorite (another
+//! playlist's, a hidden playlist's, one whose channel is missing from the
+//! latest update) keeps its place.
+//!
+//! The list in memory is the truth. It is read once from the store (the
+//! first time a guide is prepared after a reset), and every edit is applied
+//! to it at once and queued as the same operation for the store's writer
+//! lane, where queued edits commit together in order. Memory and store
+//! start from the same list and apply the same operations in the same
+//! order, so they agree. When a commit fails, its edits are dropped and the
+//! saved list, read right after on the same lane, is installed with the
+//! edits still queued replayed onto it. Results from the writer lane are
+//! handled in the order they were queued.
+//!
+//! Watch history goes to one writer thread in order (on a host without
+//! workers, a browser, to the store's writer lane, [`queue_on_writer`]).
+//! The synthetic guide keeps everything in memory only.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, VecDeque};
-use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 
 use crate::error::AdapterError as StoreError;
-use crate::store_service::FavoriteWrite;
 pub(crate) use crate::store_service::{Counted, UNSAVED_EDITS};
+use crate::store_service::{FavoriteKey, FavoriteOp, FavoriteWrite, OpQueue, Settled};
 use iptv_core::favorites::{Favorites, KeyIndex, Recent, diff};
 use iptv_core::guide::Schedule;
 use iptv_library::SourceId;
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 use iptv_providers::model::ContentKind;
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 use iptv_store_sqlite::Store;
+
+/// Notices for favorite edits the store could not save.
+pub(crate) const ORDER_NOT_SAVED: &str =
+    iptv_core::message::key("Couldn't save the order. Try again.");
+pub(crate) const CHANGE_NOT_SAVED: &str =
+    iptv_core::message::key("Couldn't save the favorite change.");
+pub(crate) const MISSING_NOT_REMOVED: &str =
+    iptv_core::message::key("Couldn't remove the missing favorites. Try again.");
+pub(crate) const DELETE_NOT_DONE: &str =
+    iptv_core::message::key("Couldn't delete the playlist. Try again.");
+
+/// The owner of favorites starred while no playlist is on screen (the
+/// synthetic guide): kept in memory only. Stored playlist ids start at 1.
+const SYNTHETIC: SourceId = SourceId(0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Load {
+    /// Not read since the last reset.
+    #[default]
+    Unloaded,
+    Loading,
+    Loaded,
+}
+
+/// An awaited edit, or a barrier over the edits made before it.
+struct Waiter {
+    /// The first edit not settled when it was registered.
+    from: u64,
+    /// The last edit it covers.
+    through: u64,
+    ok: bool,
+    done: futures_channel::oneshot::Sender<bool>,
+}
+
+/// Something queued on the store's writer lane for favorites, by the order
+/// it was queued in ([`Lane`]).
+enum LaneResult {
+    Drain(Result<Option<Settled>, StoreError>),
+    /// The saved list, read after every edit through `cutoff` was queued.
+    Snapshot {
+        cutoff: u64,
+        initial: bool,
+        loaded: Result<crate::store_service::FavoritesLoaded, StoreError>,
+    },
+    Missing {
+        generation: u64,
+        missing: Result<Vec<FavoriteKey>, StoreError>,
+    },
+}
+
+#[derive(Default)]
+struct Lane {
+    next: u64,
+    handled: u64,
+    ready: BTreeMap<u64, LaneResult>,
+}
 
 #[derive(Default)]
 pub(crate) struct State {
     source: Option<SourceId>,
     combined_sources: Vec<SourceId>,
-    favorites: Favorites,
+    /// The one favorites list, every playlist's.
+    list: Favorites<FavoriteKey>,
+    load: Load,
+    /// Edits made before the list was read: applied to `list`, sent once
+    /// the read installs.
+    held: Vec<(u64, FavoriteOp)>,
+    /// Edits sent to the writer lane and not yet settled, in order.
+    unsettled: VecDeque<(u64, FavoriteOp)>,
+    next_op: u64,
+    ops: Arc<Mutex<OpQueue>>,
+    lane: Lane,
+    waiters: Vec<Waiter>,
+    /// Each playlist's uid ([`iptv_store_sqlite::Store::source_uids`]).
+    uids: HashMap<SourceId, String>,
+    /// Playlists being deleted: shown nowhere, edits naming them refused.
+    leaving: BTreeSet<SourceId>,
+    /// Deleted playlists, by id and uid: a saved list read before the delete
+    /// and handled after it must not bring their favorites back.
+    forgotten: Vec<(SourceId, String)>,
+    /// The saved list could not be read after a failed commit: edits are
+    /// refused until a read succeeds.
+    read_only: bool,
+    /// A notice for a failed edit was shown and no edit has committed since.
+    notified: bool,
+    /// Favorites missing from their playlists' latest updates, as last counted.
+    missing: Vec<FavoriteKey>,
+    /// Sets of missing favorites the person dismissed the notice for, by
+    /// fingerprint: the notice comes back when the set changes.
+    dismissed: BTreeSet<u64>,
+    missing_requested: u64,
+    missing_pending: bool,
+    missing_dirty: bool,
+    /// Identity of this list's owner since the last reset.
+    epoch: Rc<()>,
     recent: Recent,
     history_revision: u64,
-    pending_order: Weak<PendingOrder>,
     /// The catalog on screen, by key.
     index: KeyIndex,
     /// The source has movies or shows.
@@ -58,7 +161,9 @@ pub(crate) struct State {
 impl State {
     fn reset(&mut self) {
         // A previous root's epoch-bound writer must not accept more writes.
-        // Keep tracking its outstanding writes until they finish.
+        // Keep tracking its outstanding writes until they finish. Favorite
+        // edits already queued on the store's writer lane still commit
+        // there, before this owner's first read of the list.
         *self = Self {
             index: std::mem::take(&mut self.index),
             unsaved: self.unsaved.clone(),
@@ -93,13 +198,215 @@ impl State {
         // A write that never reached the thread is never saved; it stays
         // counted, so reads keep going behind the writer's queue.
     }
-}
 
-impl State {
     pub(crate) fn with_catalog(catalog: &dyn Schedule) -> Self {
         Self {
             index: KeyIndex::build(catalog),
             ..Self::default()
+        }
+    }
+
+    /// The key a favorite has in the view on screen: the channel's own key
+    /// with one playlist shown, the combined key with All playlists.
+    fn view_key(&self, (source, channel): &FavoriteKey) -> Option<String> {
+        if self.leaving.contains(source) {
+            return None;
+        }
+        if self.synthetic() {
+            return (*source == SYNTHETIC).then(|| channel.clone());
+        }
+        if self.source == Some(*source) {
+            Some(channel.clone())
+        } else if self.source.is_none() && self.combined_sources.contains(source) {
+            Some(iptv_guide::combined::qualified_key(source.0, channel))
+        } else {
+            None
+        }
+    }
+
+    /// No playlist is on screen: the synthetic guide.
+    fn synthetic(&self) -> bool {
+        self.source.is_none() && self.combined_sources.is_empty()
+    }
+
+    /// The favorite a view key names, if its playlist is on screen.
+    fn owner_of(&self, key: &str) -> Option<FavoriteKey> {
+        let owned = if self.synthetic() {
+            (SYNTHETIC, key.to_owned())
+        } else if let Some(source) = self.source {
+            (source, key.to_owned())
+        } else {
+            let (s, k) = iptv_guide::combined::split_key(key)?;
+            let source = SourceId(s);
+            if !self.combined_sources.contains(&source) {
+                return None;
+            }
+            (source, k.to_owned())
+        };
+        (!self.leaving.contains(&owned.0)).then_some(owned)
+    }
+
+    /// The favorites the view on screen shows, in order: those of a shown
+    /// playlist whose channel is in the catalog.
+    fn shown(&self) -> Vec<(FavoriteKey, String)> {
+        self.list
+            .keys()
+            .iter()
+            .filter_map(|key| {
+                let view = self.view_key(key)?;
+                self.index.get(&view).is_some().then(|| (key.clone(), view))
+            })
+            .collect()
+    }
+
+    /// The favorites the view on screen shows, as the guide lists them:
+    /// [`State::shown`] less the channels the person hid.
+    fn visible(&self, catalog: &dyn Schedule) -> Vec<(FavoriteKey, String)> {
+        self.list
+            .keys()
+            .iter()
+            .filter_map(|key| {
+                let view = self.view_key(key)?;
+                let channel = self.index.get(&view)?;
+                (!catalog.channel_hidden(channel)).then(|| (key.clone(), view))
+            })
+            .collect()
+    }
+
+    /// Playlists' uids read on the reader, which may predate a delete.
+    fn learn_uids(&mut self, uids: Vec<(SourceId, String)>) {
+        for (source, uid) in uids {
+            if !self.forgotten.contains(&(source, uid.clone())) {
+                self.uids.insert(source, uid);
+            }
+        }
+    }
+
+    /// Drops what a saved list read before a playlist's delete still has of
+    /// that playlist.
+    fn drop_forgotten(&mut self) {
+        let forgotten: Vec<SourceId> = self
+            .forgotten
+            .iter()
+            .filter(|(source, uid)| self.uids.get(source) == Some(uid))
+            .map(|(source, _)| *source)
+            .collect();
+        for source in forgotten {
+            self.uids.remove(&source);
+            self.list.remove_where(|(id, _)| *id == source);
+        }
+    }
+
+    fn channels(&self) -> Vec<usize> {
+        self.list
+            .keys()
+            .iter()
+            .filter_map(|key| self.index.get(&self.view_key(key)?))
+            .collect()
+    }
+
+    fn uid(&self, source: SourceId) -> Option<String> {
+        self.uids.get(&source).cloned()
+    }
+
+    fn set_op(&self, (source, channel): FavoriteKey, on: bool) -> FavoriteOp {
+        FavoriteOp::Set {
+            uid: self.uid(source),
+            source,
+            channel,
+            on,
+        }
+    }
+
+    fn place_op(&self, view: Vec<FavoriteKey>) -> FavoriteOp {
+        FavoriteOp::Place {
+            view: view
+                .into_iter()
+                .map(|(source, channel)| (source, self.uid(source), channel))
+                .collect(),
+        }
+    }
+
+    /// Whether an edit for `source` with `uid` still applies here, as the
+    /// store decides ([`iptv_store_sqlite::Store::apply_favorite_ops`]).
+    fn applies(&self, source: SourceId, uid: &Option<String>) -> bool {
+        match (self.uids.get(&source), uid) {
+            (Some(known), Some(uid)) => known == uid,
+            _ => true,
+        }
+    }
+
+    fn apply(&mut self, op: &FavoriteOp) {
+        match op {
+            FavoriteOp::Set {
+                source,
+                uid,
+                channel,
+                on,
+            } => {
+                if self.applies(*source, uid) {
+                    self.list.set(&(*source, channel.clone()), *on);
+                }
+            }
+            FavoriteOp::Place { view } => {
+                let view: Vec<FavoriteKey> = view
+                    .iter()
+                    .filter(|(source, uid, _)| self.applies(*source, uid))
+                    .map(|(source, _, channel)| (*source, channel.clone()))
+                    .collect();
+                self.list.place(&view);
+            }
+        }
+    }
+
+    fn first_unsettled(&self) -> u64 {
+        let held = self.held.first().map(|(id, _)| *id);
+        let sent = self.unsettled.front().map(|(id, _)| *id);
+        held.into_iter()
+            .chain(sent)
+            .min()
+            .unwrap_or(self.next_op + 1)
+    }
+
+    /// Settles the edits through `through`: `ok` when they committed.
+    fn settle(&mut self, through: u64, ok: bool) {
+        while self.unsettled.front().is_some_and(|(id, _)| *id <= through) {
+            self.unsettled.pop_front();
+        }
+        let first = self.first_unsettled();
+        for waiter in &mut self.waiters {
+            if !ok && waiter.from <= through {
+                waiter.ok = false;
+            }
+        }
+        let (done, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiters)
+            .into_iter()
+            .partition(|waiter| waiter.through < first);
+        self.waiters = waiting;
+        for waiter in done {
+            let _ = waiter.done.send(waiter.ok);
+        }
+    }
+
+    /// Fails every waiter (the list could not be read).
+    fn fail_waiters(&mut self) {
+        for waiter in std::mem::take(&mut self.waiters) {
+            let _ = waiter.done.send(false);
+        }
+    }
+
+    /// Installs the saved list read after every edit through `cutoff` was
+    /// queued, and replays the edits made after it.
+    fn install_snapshot(&mut self, saved: Vec<FavoriteKey>, cutoff: u64) {
+        self.list = Favorites::from_keys(saved);
+        let replay: Vec<FavoriteOp> = self
+            .unsettled
+            .iter()
+            .filter(|(id, _)| *id > cutoff)
+            .map(|(_, op)| op.clone())
+            .collect();
+        for op in &replay {
+            self.apply(op);
         }
     }
 }
@@ -167,22 +474,11 @@ pub(crate) fn refresh_vod_availability(
     }
 }
 
-/// A store write, in the order made.
+/// A store write for watch history, in the order made.
 enum Write {
     ClearHistory,
-    SaveOrder(Box<dyn FnOnce(bool) + Send>),
     Barrier(futures_channel::oneshot::Sender<bool>),
     Shutdown(mpsc::Sender<bool>),
-    MoveFavorite {
-        source: SourceId,
-        key: String,
-        index: usize,
-    },
-    Favorite {
-        source: SourceId,
-        key: String,
-        on: bool,
-    },
     Watched {
         source: SourceId,
         key: String,
@@ -205,21 +501,489 @@ fn cooperative_failure(owner: &super::Runtime) -> Arc<AtomicBool> {
     owner.organization.favorites().borrow().failed.clone()
 }
 
-/// Reads saved favorites. The store's reader does not wait for a long
-/// publish, but it cannot see a write still queued: while any of ours is,
-/// a favorites-inbox barrier must finish before queuing the read.
-/// A new app root must reload persisted favorites, including an applied restore.
+/// A new app root reads the persisted lists again, including an applied
+/// restore.
 pub fn reset(owner: &super::Runtime) {
     owner.organization.favorites().borrow_mut().reset();
 }
 
-/// The source whose catalog is about to be shown: its saved favorites
-/// and recent channels. The same
-/// source keeps its in-memory lists (writes may still be on their way).
+// ---------------------------------------------------------------------------
+// The writer lane
+
+/// Queues `request` on the store's writer lane for favorites. Results are
+/// handled in the order queued, which is the order the lane runs them in.
+fn on_lane<F>(owner: &Rc<super::Runtime>, request: F)
+where
+    F: std::future::Future<Output = LaneResult> + 'static,
+{
+    let (seq, epoch) = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        state.lane.next += 1;
+        (state.lane.next, state.epoch.clone())
+    });
+    let task_owner = owner.clone();
+    let spawned = owner.try_spawn(async move {
+        let result = request.await;
+        let owner = task_owner;
+        let current = owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            if !Rc::ptr_eq(&state.epoch, &epoch) {
+                return false;
+            }
+            state.lane.ready.insert(seq, result);
+            true
+        });
+        if current {
+            handle_lane(&owner);
+        }
+    });
+    if !spawned {
+        // No task host: nothing can deliver the result. Count it handled
+        // so later results are not held behind it.
+        owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            if state.lane.handled + 1 == seq {
+                state.lane.handled = seq;
+            }
+        });
+    }
+}
+
+fn handle_lane(owner: &Rc<super::Runtime>) {
+    let mut changed = false;
+    let mut notice = None;
+    let mut missing_again = false;
+    loop {
+        let next = owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            let seq = state.lane.handled + 1;
+            let result = state.lane.ready.remove(&seq)?;
+            state.lane.handled = seq;
+            Some(result)
+        });
+        let Some(result) = next else { break };
+        let services = owner.services();
+        // What to do once the state is no longer borrowed.
+        let (mut read_again, mut send) = (false, false);
+        owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            match result {
+                LaneResult::Drain(Ok(None)) => {}
+                LaneResult::Drain(Ok(Some(Settled::Committed { through, skipped }))) => {
+                    state.settle(through, true);
+                    state.notified = false;
+                    // The store skipped edits for a playlist memory still
+                    // has: they disagree. Read the list again.
+                    read_again = skipped
+                        .iter()
+                        .any(|id| state.uids.contains_key(id) && !state.leaving.contains(id));
+                }
+                LaneResult::Drain(Ok(Some(Settled::Failed { through, snapshot }))) => {
+                    state.settle(through, false);
+                    match snapshot {
+                        Some(saved) => {
+                            state.install_snapshot(saved, through);
+                            state.drop_forgotten();
+                        }
+                        None => state.read_only = true,
+                    }
+                    changed = true;
+                    missing_again = true;
+                    if !std::mem::replace(&mut state.notified, true) {
+                        notice = Some(CHANGE_NOT_SAVED);
+                    }
+                }
+                LaneResult::Drain(Err(error)) => {
+                    if !services.is_current() {
+                        return;
+                    }
+                    // The drain never ran: its edits were not committed and
+                    // the saved list cannot be read now.
+                    log::warn!("iptv favorites: could not save ({error})");
+                    let taken: Vec<u64> = {
+                        let mut queue = state.ops.lock().unwrap_or_else(|e| e.into_inner());
+                        queue.draining = false;
+                        queue.ops.drain(..).map(|(id, _)| id).collect()
+                    };
+                    let through = taken
+                        .last()
+                        .copied()
+                        .unwrap_or_else(|| state.unsettled.back().map_or(0, |(id, _)| *id));
+                    state.settle(through, false);
+                    state.read_only = true;
+                    if !std::mem::replace(&mut state.notified, true) {
+                        notice = Some(CHANGE_NOT_SAVED);
+                    }
+                }
+                LaneResult::Snapshot {
+                    cutoff,
+                    initial,
+                    loaded,
+                } => match loaded {
+                    Ok(loaded) => {
+                        state.uids = loaded.uids.into_iter().collect();
+                        if initial {
+                            install_initial(&mut state, loaded.favorites);
+                            send = true;
+                        } else {
+                            state.install_snapshot(loaded.favorites, cutoff);
+                            state.read_only = false;
+                        }
+                        state.drop_forgotten();
+                        changed = true;
+                        missing_again = true;
+                    }
+                    Err(error) => {
+                        log::warn!("iptv favorites: could not read the saved favorites ({error})");
+                        if initial {
+                            // Edits held for the read are not saved, and are
+                            // said not to be: none may be saved later.
+                            state.load = Load::Unloaded;
+                            state.held.clear();
+                            state.list = Favorites::default();
+                        } else {
+                            state.read_only = true;
+                        }
+                        state.fail_waiters();
+                        changed = true;
+                    }
+                },
+                LaneResult::Missing {
+                    generation,
+                    missing,
+                } => {
+                    state.missing_pending = false;
+                    if let Ok(missing) = missing
+                        && generation == state.missing_requested
+                    {
+                        changed |= state.missing != missing;
+                        state.missing = missing;
+                    }
+                    if std::mem::take(&mut state.missing_dirty) {
+                        missing_again = true;
+                    }
+                }
+            }
+        });
+        if send {
+            send_held(owner);
+            // A barrier over no edits resolves once the read installs.
+            owner
+                .organization
+                .favorites()
+                .with(|state| state.borrow_mut().settle(0, true));
+        }
+        if read_again {
+            log::warn!("iptv favorites: saved favorites differ; reading them again");
+            missing_again = true;
+            resync(owner);
+        }
+    }
+    if missing_again {
+        count_missing(owner);
+    }
+    if changed {
+        publish(owner);
+        owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
+    }
+    if let Some(notice) = notice {
+        owner.emit(super::RuntimeEvent::Notify(notice));
+    }
+}
+
+fn synthetic_op(op: &FavoriteOp) -> bool {
+    match op {
+        FavoriteOp::Set { source, .. } => *source == SYNTHETIC,
+        FavoriteOp::Place { view } => view.iter().all(|(source, _, _)| *source == SYNTHETIC),
+    }
+}
+
+fn install_initial(state: &mut State, saved: Vec<FavoriteKey>) {
+    // Edits made before the read are replayed onto it, then sent. The
+    // synthetic guide's stay in memory only, and go with it.
+    state.list = Favorites::from_keys(saved);
+    let held: Vec<_> = std::mem::take(&mut state.held)
+        .into_iter()
+        .filter(|(_, op)| !synthetic_op(op))
+        .collect();
+    for (_, op) in &held {
+        state.apply(op);
+    }
+    state.held = held;
+    state.load = Load::Loaded;
+}
+
+/// Sends the edits held back while the list was read.
+fn send_held(owner: &Rc<super::Runtime>) {
+    let held = owner
+        .organization
+        .favorites()
+        .with(|state| std::mem::take(&mut state.borrow_mut().held));
+    enqueue_all(owner, held);
+}
+
+/// Reads the saved list again, after every edit queued so far, and
+/// installs it with the edits made after replayed onto it.
+fn resync(owner: &Rc<super::Runtime>) {
+    let cutoff = owner
+        .organization
+        .favorites()
+        .with(|state| state.borrow().next_op);
+    let load = owner.services().favorites().load();
+    on_lane(owner, async move {
+        LaneResult::Snapshot {
+            cutoff,
+            initial: false,
+            loaded: load.await,
+        }
+    });
+}
+
+fn enqueue_all(owner: &Rc<super::Runtime>, ops: Vec<(u64, FavoriteOp)>) {
+    if ops.is_empty() {
+        return;
+    }
+    let schedule = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        state.unsettled.extend(ops.iter().cloned());
+        let mut queue = state.ops.lock().unwrap_or_else(|e| e.into_inner());
+        queue.ops.extend(ops);
+        !std::mem::replace(&mut queue.draining, true)
+    });
+    if schedule {
+        let ops = owner
+            .organization
+            .favorites()
+            .with(|state| state.borrow().ops.clone());
+        let drain = owner.services().favorites().drain(ops);
+        on_lane(owner, async move { LaneResult::Drain(drain.await) });
+    }
+}
+
+/// Reads the saved list if no read has installed since the last reset.
+/// Resolves once it is installed; false if it could not be read.
+fn ensure_loaded(owner: &Rc<super::Runtime>) -> impl std::future::Future<Output = bool> + use<> {
+    let (start, wait) = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        match state.load {
+            Load::Loaded => (false, None),
+            load => {
+                let (done, wait) = futures_channel::oneshot::channel();
+                let from = state.first_unsettled();
+                let through = state.next_op;
+                state.waiters.push(Waiter {
+                    from,
+                    through,
+                    ok: true,
+                    done,
+                });
+                state.load = Load::Loading;
+                (load == Load::Unloaded, Some(wait))
+            }
+        }
+    });
+    if start {
+        let cutoff = owner
+            .organization
+            .favorites()
+            .with(|state| state.borrow().next_op);
+        let load = owner.services().favorites().load();
+        on_lane(owner, async move {
+            LaneResult::Snapshot {
+                cutoff,
+                initial: true,
+                loaded: load.await,
+            }
+        });
+    }
+    let owner = owner.clone();
+    async move {
+        let Some(wait) = wait else { return true };
+        // A waiter registered with no edits resolves when the read installs
+        // (`install_initial` runs `settle` through `send_held`'s edits).
+        let ok = wait.await.unwrap_or(false);
+        let loaded = owner
+            .organization
+            .favorites()
+            .with(|state| state.borrow().load == Load::Loaded);
+        ok || loaded
+    }
+}
+
+/// Applies `op` to the list now and queues it for the store. With
+/// `awaited`, resolves once it is settled: true when it committed.
+fn issue(
+    owner: &Rc<super::Runtime>,
+    op: FavoriteOp,
+    awaited: bool,
+) -> Option<futures_channel::oneshot::Receiver<bool>> {
+    issue_all(owner, vec![op], awaited)
+}
+
+/// Applies `ops` to the list now and queues them for the store together,
+/// so they commit in one transaction or not at all. With `awaited`,
+/// resolves once they are settled: true when they committed. An edit made
+/// before an unrelated failure does not make them fail.
+fn issue_all(
+    owner: &Rc<super::Runtime>,
+    ops: Vec<FavoriteOp>,
+    awaited: bool,
+) -> Option<futures_channel::oneshot::Receiver<bool>> {
+    let ready = |ok: bool| {
+        awaited.then(|| {
+            let (done, wait) = futures_channel::oneshot::channel();
+            let _ = done.send(ok);
+            wait
+        })
+    };
+    let outcome = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        if state.read_only {
+            return Err(());
+        }
+        let mut stored = Vec::new();
+        for op in ops {
+            state.apply(&op);
+            // The synthetic guide's edits stay in memory: nothing to save
+            // or wait for, and no id, so they settle no edit before them.
+            if synthetic_op(&op) {
+                continue;
+            }
+            if matches!(op, FavoriteOp::Set { on: false, .. }) {
+                state.missing_dirty = true;
+            }
+            state.next_op += 1;
+            stored.push((state.next_op, op));
+        }
+        let (Some(&(first, _)), Some(&(last, _))) = (stored.first(), stored.last()) else {
+            return Ok((Vec::new(), None, false, false));
+        };
+        let wait = awaited.then(|| {
+            let (done, wait) = futures_channel::oneshot::channel();
+            state.waiters.push(Waiter {
+                from: first,
+                through: last,
+                ok: true,
+                done,
+            });
+            wait
+        });
+        let loaded = state.load == Load::Loaded;
+        let unloaded = state.load == Load::Unloaded;
+        if !loaded {
+            state.held.extend(stored.iter().cloned());
+        }
+        Ok((stored, wait, loaded, unloaded))
+    });
+    let Ok((stored, wait, loaded, unloaded)) = outcome else {
+        // The saved list could not be read after a failure: refuse, and
+        // try the read again.
+        owner.emit(super::RuntimeEvent::Notify(CHANGE_NOT_SAVED));
+        resync(owner);
+        return ready(false);
+    };
+    if loaded {
+        enqueue_all(owner, stored);
+    } else if unloaded {
+        // No read is under way (the last one failed): edits held for it
+        // must not wait for a guide to be prepared again.
+        drop(ensure_loaded(owner));
+    }
+    count_missing_if_dirty(owner);
+    if wait.is_none() {
+        return ready(true);
+    }
+    wait
+}
+
+fn count_missing_if_dirty(owner: &Rc<super::Runtime>) {
+    let dirty = owner.organization.favorites().with(|state| {
+        let state = state.borrow();
+        state.missing_dirty && !state.missing_pending
+    });
+    if dirty {
+        count_missing(owner);
+    }
+}
+
+/// Counts the shown playlists' favorites missing from their latest updates,
+/// on the writer lane after every edit queued before it. A late count for an
+/// older request is dropped.
+fn count_missing(owner: &Rc<super::Runtime>) {
+    let request = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        if state.load != Load::Loaded {
+            state.missing_dirty = true;
+            return None;
+        }
+        if state.missing_pending {
+            state.missing_dirty = true;
+            return None;
+        }
+        state.missing_dirty = false;
+        state.missing_pending = true;
+        state.missing_requested += 1;
+        let sources: Vec<SourceId> = match state.source {
+            Some(source) => vec![source],
+            None => state.combined_sources.clone(),
+        };
+        Some((state.missing_requested, sources))
+    });
+    let Some((generation, sources)) = request else {
+        return;
+    };
+    let read = owner.services().favorites().missing(sources);
+    on_lane(owner, async move {
+        LaneResult::Missing {
+            generation,
+            missing: read.await,
+        }
+    });
+}
+
+/// Resolves once every favorite edit made so far is settled: true when all
+/// of them committed. Also waits for the first read of the list.
+fn settled(owner: &Rc<super::Runtime>) -> impl std::future::Future<Output = bool> + use<> {
+    // Held edits wait for a read: start one if none is under way (the last
+    // one failed). A failed read fails this barrier.
+    let held = owner.organization.favorites().with(|state| {
+        let state = state.borrow();
+        state.load == Load::Unloaded && !state.held.is_empty()
+    });
+    if held {
+        drop(ensure_loaded(owner));
+    }
+    let wait = owner.organization.favorites().with(|state| {
+        let mut state = state.borrow_mut();
+        let from = state.first_unsettled();
+        let through = state.next_op;
+        if from > through && state.load != Load::Loading {
+            return None;
+        }
+        let (done, wait) = futures_channel::oneshot::channel();
+        state.waiters.push(Waiter {
+            from,
+            through,
+            ok: true,
+            done,
+        });
+        Some(wait)
+    });
+    async move {
+        match wait {
+            Some(wait) => wait.await.unwrap_or(false),
+            None => true,
+        }
+    }
+}
+
+/// The source whose catalog is about to be shown: its recent channels, and
+/// the favorites list if it has not been read yet. The same source keeps
+/// its in-memory lists (writes may still be on their way).
 pub async fn prepare_source(
     owner: &std::rc::Rc<super::Runtime>,
     source: Option<SourceId>,
-) -> Option<impl FnOnce()> {
+) -> Option<impl FnOnce() + use<>> {
     let generation = owner.imports.generation.get();
     let id = source?;
     let services = owner.services();
@@ -229,7 +993,7 @@ pub async fn prepare_source(
         .with(|state| state.borrow().history_revision);
     let request = begin_vod_request(owner);
     let after_writes = unsaved(owner).load(Ordering::Acquire) > 0;
-    let loaded = if after_writes && !flush(owner).await {
+    let loaded = if after_writes && !flush_history(owner).await {
         Err(UNSAVED_EDITS)
     } else {
         owner
@@ -248,40 +1012,48 @@ pub async fn prepare_source(
             return None;
         }
     };
-    let (has_vod, any_vod, keys, recent) = (
-        loaded.has_vod,
-        loaded.any_vod,
-        loaded.favorites,
-        loaded.recent,
-    );
+    if !ensure_loaded(owner).await {
+        log::warn!("iptv favorites: the saved favorites could not be read");
+    }
+    if !services.is_current() || owner.imports.generation.get() != generation {
+        return None;
+    }
+    let (has_vod, any_vod, recent, uids) =
+        (loaded.has_vod, loaded.any_vod, loaded.recent, loaded.uids);
     let owner = owner.clone();
     Some(move || {
-        owner.organization.favorites().with(|state| {
+        let changed = owner.organization.favorites().with(|state| {
             let mut state = state.borrow_mut();
             state.has_vod = has_vod;
+            state.learn_uids(uids);
             if services.is_current()
                 && let Some(any_vod) = any_vod
             {
                 apply_vod_availability(&mut state, &request, any_vod);
             }
             if state.source == source {
-                return;
+                return false;
             }
             state.source = source;
-            state.pending_order = Weak::new();
             state.combined_sources.clear();
-            state.favorites = Favorites::from_keys(keys);
             state.recent = Recent::from_keys(
                 recent
                     .into_iter()
                     .filter(|_| state.history_revision == history_revision),
             );
-        })
+            true
+        });
+        // A refresh may have dropped or restored channels.
+        let _ = changed;
+        count_missing(&owner);
     })
 }
 
-/// Load enabled-source favorites while preserving edits already held in memory.
-pub async fn prepare_combined(owner: &std::rc::Rc<super::Runtime>) -> Option<impl FnOnce()> {
+/// The enabled playlists' recent channels, and the favorites list if it
+/// has not been read yet.
+pub async fn prepare_combined(
+    owner: &std::rc::Rc<super::Runtime>,
+) -> Option<impl FnOnce() + use<>> {
     let history_revision = owner
         .organization
         .favorites()
@@ -289,9 +1061,9 @@ pub async fn prepare_combined(owner: &std::rc::Rc<super::Runtime>) -> Option<imp
     let generation = owner.imports.generation.get();
     let services = owner.services();
     let request = begin_vod_request(owner);
-    use iptv_guide::combined::{qualified_key, split_key};
+    use iptv_guide::combined::qualified_key;
     let after_writes = unsaved(owner).load(Ordering::Acquire) > 0;
-    if after_writes && !flush(owner).await {
+    if after_writes && !flush_history(owner).await {
         return None;
     }
     let loaded = owner
@@ -305,41 +1077,22 @@ pub async fn prepare_combined(owner: &std::rc::Rc<super::Runtime>) -> Option<imp
     let Ok(loaded) = loaded else {
         return None;
     };
-    let (ids, favorites, recent, has_vod) = (
-        loaded.sources,
-        loaded.favorites,
-        loaded.recent,
-        loaded.has_vod,
-    );
+    if !ensure_loaded(owner).await {
+        log::warn!("iptv favorites: the saved favorites could not be read");
+    }
+    if !services.is_current() || owner.imports.generation.get() != generation {
+        return None;
+    }
+    let (ids, recent, has_vod, uids) = (loaded.sources, loaded.recent, loaded.has_vod, loaded.uids);
     let owner = owner.clone();
     Some(move || {
-        owner.organization.favorites().with(|state| {
+        let changed = owner.organization.favorites().with(|state| {
             let mut state = state.borrow_mut();
             let previous = state.combined_sources.clone();
-            let mut keys: Vec<_> = state
-                .favorites
-                .keys()
-                .iter()
-                .filter(|key| {
-                    split_key(key).is_some_and(|(source, _)| {
-                        previous.contains(&SourceId(source)) && ids.contains(&SourceId(source))
-                    })
-                })
-                .cloned()
-                .collect();
-            for (source, saved) in favorites {
-                if !previous.contains(&source) {
-                    let local = if state.source == Some(source) {
-                        state.favorites.keys()
-                    } else {
-                        &saved
-                    };
-                    keys.extend(local.iter().map(|key| qualified_key(source.0, key)));
-                }
-            }
+            state.learn_uids(uids);
+            let changed = state.source.is_some() || previous != ids;
             state.source = None;
             state.combined_sources = ids.clone();
-            state.favorites = Favorites::from_keys(keys);
             if previous != ids && state.history_revision == history_revision {
                 state.recent = Recent::from_keys(
                     recent
@@ -355,20 +1108,12 @@ pub async fn prepare_combined(owner: &std::rc::Rc<super::Runtime>) -> Option<imp
                     apply_vod_availability(&mut state, &request, has_vod);
                 }
             }
-        })
+            changed
+        });
+        // A refresh may have dropped or restored channels.
+        let _ = changed;
+        count_missing(&owner);
     })
-}
-
-fn write_owner(state: &State, key: &str) -> Option<(SourceId, String)> {
-    if let Some(source) = state.source {
-        Some((source, key.to_owned()))
-    } else {
-        let (s, k) = iptv_guide::combined::split_key(key)?;
-        state
-            .combined_sources
-            .contains(&SourceId(s))
-            .then(|| (SourceId(s), k.to_owned()))
-    }
 }
 
 /// Index the installed catalog before the shell restores its lists.
@@ -390,7 +1135,11 @@ pub(crate) fn vod_availability(owner: &super::Runtime) -> (bool, bool) {
 pub fn publish(owner: &super::Runtime) {
     let (set, has_vod, any_vod) = owner.organization.favorites().with(|s| {
         let s = s.borrow();
-        (s.favorites.set_of(&s.index), s.has_vod, s.any_vod)
+        (
+            s.channels().into_iter().collect::<BTreeSet<_>>(),
+            s.has_vod,
+            s.any_vod,
+        )
     });
     owner.emit(super::RuntimeEvent::FavoritesChanged {
         channels: set,
@@ -401,10 +1150,10 @@ pub fn publish(owner: &super::Runtime) {
 
 /// The favorites on screen as catalog channels, in their order.
 pub fn favorite_channels(owner: &super::Runtime) -> Vec<usize> {
-    owner.organization.favorites().with(|s| {
-        let s = s.borrow();
-        s.favorites.channels(&s.index)
-    })
+    owner
+        .organization
+        .favorites()
+        .with(|s| s.borrow().channels())
 }
 
 /// The recently watched channels on screen, newest first.
@@ -425,11 +1174,8 @@ pub fn channel_of(owner: &super::Runtime, key: &str) -> Option<usize> {
 
 /// Changes favorites through their catalog channels (the editor works on
 /// sets of them): what `f` adds or removes is saved by key.
-pub fn edit(owner: &super::Runtime, f: impl FnOnce(&mut BTreeSet<usize>)) {
-    let before = owner.organization.favorites().with(|state| {
-        let state = state.borrow();
-        state.favorites.set_of(&state.index)
-    });
+pub fn edit(owner: &Rc<super::Runtime>, f: impl FnOnce(&mut BTreeSet<usize>)) {
+    let before: BTreeSet<usize> = favorite_channels(owner).into_iter().collect();
     let mut after = before.clone();
     f(&mut after);
     let (added, removed) = diff(&before, &after);
@@ -447,7 +1193,7 @@ pub fn edit(owner: &super::Runtime, f: impl FnOnce(&mut BTreeSet<usize>)) {
 }
 
 /// Adds `channel` (catalog) to the favorites or removes it.
-pub fn toggle(owner: &super::Runtime, channel: usize) {
+pub fn toggle(owner: &Rc<super::Runtime>, channel: usize) {
     edit(owner, |set| {
         if !set.remove(&channel) {
             set.insert(channel);
@@ -455,52 +1201,16 @@ pub fn toggle(owner: &super::Runtime, channel: usize) {
     });
 }
 
-struct PendingOrder {
-    source: SourceId,
-    changes: RefCell<Vec<FavoriteChange>>,
-}
-
-enum FavoriteChange {
-    Set { key: String, on: bool },
-    Move { key: String, index: usize },
-}
-
-impl FavoriteChange {
-    fn apply(self, favorites: &mut Favorites, present: impl Fn(&str) -> bool) {
-        match self {
-            Self::Set { key, on } => {
-                favorites.set(&key, on);
-            }
-            Self::Move { key, index } => {
-                favorites.move_key_among(&key, index, present);
-            }
-        }
-    }
-}
-
-fn set_key(owner: &super::Runtime, key: &str, on: bool) {
-    let source = owner.organization.favorites().with(|s| {
-        let mut s = s.borrow_mut();
-        if s.favorites.set(key, on) {
-            let owned = write_owner(&s, key);
-            if let Some((source, local)) = &owned
-                && let Some(pending) = s
-                    .pending_order
-                    .upgrade()
-                    .filter(|pending| pending.source == *source)
-            {
-                pending.changes.borrow_mut().push(FavoriteChange::Set {
-                    key: local.clone(),
-                    on,
-                });
-            }
-            owned
-        } else {
-            None
-        }
+/// Stars or unstars the favorite a view key names. A new favorite goes to
+/// the end of the whole list.
+fn set_key(owner: &Rc<super::Runtime>, key: &str, on: bool) {
+    let op = owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        let owned = s.owner_of(key)?;
+        (s.list.contains(&owned) != on).then(|| s.set_op(owned, on))
     });
-    if let Some((source, key)) = source {
-        send(owner, Write::Favorite { source, key, on });
+    if let Some(op) = op {
+        issue(owner, op, false);
     }
 }
 
@@ -509,7 +1219,7 @@ pub fn played(owner: &super::Runtime, key: &str) {
     let source = owner.organization.favorites().with(|s| {
         let mut s = s.borrow_mut();
         s.recent.played(key);
-        write_owner(&s, key)
+        s.owner_of(key)
     });
     if let Some((source, key)) = source {
         owner
@@ -602,14 +1312,7 @@ fn queue_on_writer(owner: &super::Runtime, write: Write) {
                 let _ = done.send(saved);
             }));
         }
-        Write::SaveOrder(_) => {
-            unreachable!("without workers a reorder is saved by `save_order` itself")
-        }
         Write::ClearHistory => PendingWrite::ClearHistory,
-        Write::MoveFavorite { source, key, index } => {
-            PendingWrite::MoveFavorite { source, key, index }
-        }
-        Write::Favorite { source, key, on } => PendingWrite::Favorite { source, key, on },
         Write::Watched { source, key, at } => PendingWrite::Watched { source, key, at },
         Write::WatchTime {
             source,
@@ -658,14 +1361,24 @@ pub fn clear_history(owner: &super::Runtime) -> impl std::future::Future<Output 
     async move { rx.await.unwrap_or(false) }
 }
 
-/// The writer thread: one store connection, writes in order.
-pub async fn flush(owner: &super::Runtime) -> bool {
+/// Resolves once the watch history written so far is saved.
+async fn flush_history(owner: &super::Runtime) -> bool {
     let (tx, rx) = futures_channel::oneshot::channel();
     send(owner, Write::Barrier(tx));
     rx.await.unwrap_or(false)
 }
 
+/// Resolves once the favorite and history edits made so far are saved;
+/// false when they could not be.
+pub async fn flush(owner: &Rc<super::Runtime>) -> bool {
+    let favorites = settled(owner);
+    let history = flush_history(owner).await;
+    favorites.await && history
+}
+
 /// Root teardown only: queued edits outlive their UI owner and drain first.
+/// Favorite edits are already on the store's writer lane, which drains
+/// before the store closes.
 pub fn flush_on_shutdown(owner: &super::Runtime) -> bool {
     let writer = owner.organization.favorites().borrow_mut().writer.take();
     let Some(writer) = writer else { return true };
@@ -729,21 +1442,12 @@ fn write_all_with(rx: Receiver<Write>, mut persist: impl FnMut(&PendingWrite) ->
                     pending.push_back(PendingWrite::ClearHistory);
                     None
                 }
-                Write::SaveOrder(save) => Some(save),
                 Write::Barrier(done) => Some(Box::new(move |saved| {
                     let _ = done.send(saved);
                 })),
                 Write::Shutdown(done) => Some(Box::new(move |saved| {
                     let _ = done.send(saved);
                 })),
-                Write::MoveFavorite { source, key, index } => {
-                    pending.push_back(PendingWrite::MoveFavorite { source, key, index });
-                    None
-                }
-                Write::Favorite { source, key, on } => {
-                    pending.push_back(PendingWrite::Favorite { source, key, on });
-                    None
-                }
                 Write::WatchTime {
                     source,
                     key,
@@ -780,301 +1484,479 @@ fn write_all_with(rx: Receiver<Write>, mut persist: impl FnMut(&PendingWrite) ->
     }
 }
 
-/// Ordered keys of the displayed source. Reorders use the same writer queue
-/// as membership changes, so rapid add/move/remove cannot race persistence.
+// ---------------------------------------------------------------------------
+// Order
+
+/// The view keys of the favorites on screen, in order.
 pub fn ordered_keys(owner: &super::Runtime) -> Vec<String> {
     owner.organization.favorites().with(|s| {
+        s.borrow()
+            .shown()
+            .into_iter()
+            .map(|(_, view)| view)
+            .collect()
+    })
+}
+
+/// How many favorites the guide's Favorites list shows: those on screen
+/// less the channels the person hid (what a draft order can hold).
+pub fn visible_count(owner: &super::Runtime) -> usize {
+    let catalog = owner.schedule();
+    owner
+        .organization
+        .favorites()
+        .with(|s| s.borrow().visible(&*catalog).len())
+}
+
+/// Moves a favorite to `index` in the view on screen. The view's favorites
+/// trade places; every other favorite keeps its own.
+pub fn reorder(owner: &Rc<super::Runtime>, key: &str, index: usize) {
+    let op = owner.organization.favorites().with(|s| {
         let s = s.borrow();
-        s.favorites
-            .keys()
+        let mut view: Vec<FavoriteKey> = s.shown().into_iter().map(|(key, _)| key).collect();
+        let owned = s.owner_of(key)?;
+        let from = view.iter().position(|k| *k == owned)?;
+        let moved = view.remove(from);
+        view.insert(index.min(view.len()), moved);
+        Some(s.place_op(view))
+    });
+    if let Some(op) = op {
+        issue(owner, op, false);
+        publish(owner);
+        owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
+    }
+}
+
+/// The view's order after saving `draft` (view keys): `draft`'s favorites
+/// take, in its order, the places they hold now, and every other one keeps
+/// its own. A draft open while the list changed shows this.
+pub fn rebased_order(owner: &super::Runtime, draft: &[String]) -> Vec<String> {
+    let catalog = owner.schedule();
+    owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        let visible = s.visible(&*catalog);
+        // Only the draft's rows still shown take part: one that left must
+        // not hand its place to a favorite that came back.
+        let shown: std::collections::HashSet<&String> =
+            visible.iter().map(|(_, view)| view).collect();
+        let view: Vec<FavoriteKey> = draft
             .iter()
-            .filter(|key| s.index.get(key).is_some())
+            .filter(|key| shown.contains(key))
+            .filter_map(|key| s.owner_of(key))
+            .collect();
+        let mut list = s.list.clone();
+        list.place(&view);
+        let shown: std::collections::HashSet<&FavoriteKey> =
+            visible.iter().map(|(key, _)| key).collect();
+        list.keys()
+            .iter()
+            .filter(|key| shown.contains(key))
+            .filter_map(|key| s.view_key(key))
+            .collect()
+    })
+}
+
+/// Which Favorites view an order was made in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FavoritesView {
+    /// One playlist's.
+    Playlist(SourceId),
+    /// All playlists'.
+    All,
+}
+
+/// Saves the order `order` (view keys) made in `view` by place assignment,
+/// as one edit. Refused when that view is no longer on screen, so an
+/// order never lands on another playlist with the same channel ids.
+/// Resolves once it is committed; an error when it is not.
+pub(crate) async fn save_order(
+    owner: &Rc<super::Runtime>,
+    view: FavoritesView,
+    order: Vec<String>,
+) -> Result<(), StoreError> {
+    let op = owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        let current = match s.source {
+            Some(source) => Some(FavoritesView::Playlist(source)),
+            None if !s.combined_sources.is_empty() => Some(FavoritesView::All),
+            None => None,
+        };
+        (current == Some(view)).then(|| {
+            let keys: Vec<FavoriteKey> = order.iter().filter_map(|key| s.owner_of(key)).collect();
+            s.place_op(keys)
+        })
+    });
+    let Some(op) = op else {
+        return Err(StoreError::Unavailable(ORDER_NOT_SAVED));
+    };
+    let wait = issue(owner, op, true).expect("an awaited edit");
+    publish(owner);
+    owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
+    if wait.await.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err(StoreError::Unavailable(ORDER_NOT_SAVED))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Missing favorites
+
+/// The favorites of the view on screen whose channels are missing from
+/// their playlists' latest updates, in the favorites order.
+pub fn missing(owner: &super::Runtime) -> Vec<FavoriteKey> {
+    owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        s.missing
+            .iter()
+            .filter(|key| {
+                s.list.contains(*key)
+                    && s.view_key(key)
+                        .is_some_and(|view| s.index.get(&view).is_none())
+            })
             .cloned()
             .collect()
     })
 }
-pub fn reorder(owner: &super::Runtime, key: &str, index: usize) {
-    let write = owner.organization.favorites().with(|s| {
-        let mut s = s.borrow_mut();
-        let State {
-            favorites,
-            index: keys,
-            ..
-        } = &mut *s;
-        if keys.get(key).is_none()
-            || !favorites.move_key_among(key, index, |key| keys.get(key).is_some())
-        {
-            return None;
-        }
-        let write = move_write(&s, key, index, |key| s.index.get(key).is_some());
-        if let Some(Write::MoveFavorite { source, key, index }) = &write
-            && let Some(pending) = s
-                .pending_order
-                .upgrade()
-                .filter(|pending| pending.source == *source)
-        {
-            pending.changes.borrow_mut().push(FavoriteChange::Move {
-                key: key.clone(),
-                index: *index,
-            });
-        }
-        write
+
+fn fingerprint(missing: &[FavoriteKey]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut sorted: Vec<&FavoriteKey> = missing.iter().collect();
+    sorted.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    sorted.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Whether the person dismissed the notice for the missing favorites of the
+/// view on screen, as they are now.
+pub fn missing_dismissed(owner: &super::Runtime) -> bool {
+    let print = fingerprint(&missing(owner));
+    owner
+        .organization
+        .favorites()
+        .with(|s| s.borrow().dismissed.contains(&print))
+}
+
+/// Dismisses the notice for the missing favorites of the view on screen
+/// until that set changes.
+pub fn dismiss_missing(owner: &super::Runtime) {
+    let print = fingerprint(&missing(owner));
+    owner
+        .organization
+        .favorites()
+        .with(|s| s.borrow_mut().dismissed.insert(print));
+}
+
+/// Unstars exactly `keys` (as confirmed), as one batch. Resolves once
+/// committed; false when it was not.
+pub fn remove_missing(
+    owner: &Rc<super::Runtime>,
+    keys: Vec<FavoriteKey>,
+) -> impl std::future::Future<Output = bool> + use<> {
+    let ops = owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        keys.into_iter()
+            .filter(|key| s.list.contains(key))
+            .map(|key| s.set_op(key, false))
+            .collect::<Vec<_>>()
     });
-    if let Some(write) = write {
-        send(owner, write);
+    let wait = issue_all(owner, ops, true).expect("an awaited edit");
+    publish(owner);
+    owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
+    let owner = owner.clone();
+    async move {
+        let ok = wait.await.unwrap_or(false);
+        if !ok {
+            owner.emit(super::RuntimeEvent::Notify(MISSING_NOT_REMOVED));
+        }
+        ok
     }
+}
+
+// ---------------------------------------------------------------------------
+// Deleting a playlist
+
+/// A playlist is about to be deleted: its favorites leave every view and
+/// keep their places, and edits naming them are refused. Resolves once
+/// every earlier favorite edit is settled, so none can reach the store
+/// after the delete: false when the saved list could not be read back
+/// after a failure, and the delete must not go ahead.
+pub(crate) fn begin_leaving(
+    owner: &Rc<super::Runtime>,
+    source: SourceId,
+) -> impl std::future::Future<Output = bool> + use<> {
+    owner
+        .organization
+        .favorites()
+        .with(|s| s.borrow_mut().leaving.insert(source));
+    publish(owner);
+    owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
+    let settled = settled(owner);
+    let owner = owner.clone();
+    async move {
+        settled.await;
+        !owner
+            .organization
+            .favorites()
+            .with(|s| s.borrow().read_only)
+    }
+}
+
+/// The delete of `source` finished: when `deleted`, its favorites (removed
+/// with the playlist) leave memory; otherwise they are shown again.
+pub(crate) fn end_leaving(owner: &Rc<super::Runtime>, source: SourceId, deleted: bool) {
+    owner.organization.favorites().with(|s| {
+        let mut s = s.borrow_mut();
+        s.leaving.remove(&source);
+        if deleted {
+            s.list.remove_where(|(id, _)| *id == source);
+            if let Some(uid) = s.uids.remove(&source) {
+                s.forgotten.push((source, uid));
+            }
+            s.missing.retain(|(id, _)| *id != source);
+        }
+    });
     publish(owner);
     owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
 }
 
-pub(crate) async fn save_order(
-    owner: &super::Runtime,
-    source: SourceId,
-    original: Vec<String>,
-    order: Vec<String>,
-) -> Result<(), StoreError> {
-    let changes = Rc::new(PendingOrder {
-        source,
-        changes: RefCell::new(Vec::new()),
-    });
-    let mut updated = owner.organization.favorites().with(|state| {
-        let mut state = state.borrow_mut();
-        if state.source != Some(source) || state.pending_order.upgrade().is_some() {
-            return Err(StoreError::Unavailable(
-                "the favorites list changed during editing",
-            ));
-        }
-        state.pending_order = Rc::downgrade(&changes);
-        Ok(state.favorites.clone())
-    })?;
-    updated.apply_order(&order);
-
-    if owner.services().has_workers() {
-        let (done, result) = futures_channel::oneshot::channel();
-        let services = owner.services();
-        let pending = unsaved(owner);
-        send(
-            owner,
-            Write::SaveOrder(Box::new(move |prior_saved| {
-                let result = if prior_saved {
-                    services
-                        .favorites()
-                        .save_order_blocking(source, original, order)
-                } else {
-                    Err(UNSAVED_EDITS)
-                };
-                pending.fetch_sub(1, Ordering::AcqRel);
-                let _ = done.send(result);
-            })),
-        );
-        result
-            .await
-            .map_err(|_| StoreError::Unavailable("the favorites order was not saved"))??;
-    } else {
-        // No writer thread: the order is saved on the store's writer lane,
-        // after the writes queued before it (`queue_on_writer`), unless
-        // one of them failed.
-        let failed = cooperative_failure(owner);
-        let counted = counted(owner);
-        owner
-            .services()
-            .favorites()
-            .save_order_cooperatively(source, original, order, failed, counted)
-            .await?;
-    }
-    let changed = owner.organization.favorites().with(|state| {
-        let mut state = state.borrow_mut();
-        if !state.pending_order.ptr_eq(&Rc::downgrade(&changes)) {
-            return false;
-        }
-        state.pending_order = Weak::new();
-        let combined = state.source.is_none() && state.combined_sources.contains(&source);
-        if !combined && state.source != Some(source) {
-            return false;
-        }
-        for change in changes.changes.take() {
-            change.apply(&mut updated, |key| {
-                if combined {
-                    state
-                        .index
-                        .get(&iptv_guide::combined::qualified_key(source.0, key))
-                        .is_some()
-                } else {
-                    state.index.get(key).is_some()
-                }
-            });
-        }
-        if combined {
-            let order: Vec<_> = updated
-                .keys()
-                .iter()
-                .map(|key| iptv_guide::combined::qualified_key(source.0, key))
-                .collect();
-            state.favorites.apply_order(&order);
-        } else {
-            state.favorites = updated;
-        }
-        true
-    });
-    if changed {
-        publish(owner);
-        owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
-    }
-    Ok(())
-}
-
-/// The store write for a favorite that the list in memory just moved to
-/// `index`, by the owner lookup the other writes use ([`write_owner`]).
-///
-/// One playlist on screen: `index` is its place in that playlist's list,
-/// which is what the store keeps. "All playlists": the list is every
-/// playlist's favorites together, so `index` is not a place in any one
-/// of them. The store keeps an order per playlist only, so the write
-/// carries the favorite's place among its own playlist's favorites,
-/// read from the moved list. How the playlists' favorites interleave is
-/// held in memory, as for the rest of the combined list
-/// ([`prepare_combined`]). (No screen reorders the combined list today:
-/// the menu item is disabled there. This keeps the function right
-/// should one start to.)
-fn move_write(
-    state: &State,
-    key: &str,
-    index: usize,
-    present: impl Fn(&str) -> bool,
-) -> Option<Write> {
-    let (source, local) = write_owner(state, key)?;
-    let index = if state.source.is_some() {
-        index
-    } else {
-        state
-            .favorites
-            .keys()
-            .iter()
-            .take_while(|other| other.as_str() != key)
-            .filter(|other| {
-                present(other)
-                    && iptv_guide::combined::split_key(other).is_some_and(|(id, _)| id == source.0)
-            })
-            .count()
-    };
-    Some(Write::MoveFavorite {
-        source,
-        key: local,
-        index,
-    })
-}
-
-#[cfg(all(test, feature = "native"))]
-mod reorder_tests {
+#[cfg(test)]
+mod one_list_tests {
     use super::*;
     use iptv_guide::combined::qualified_key;
 
-    fn moved(state: &mut State, key: &str, index: usize) -> Option<(SourceId, String, usize)> {
-        assert!(state.favorites.move_key(key, index));
-        match move_write(state, key, index, |_| true)? {
-            Write::MoveFavorite { source, key, index } => Some((source, key, index)),
-            _ => unreachable!(),
-        }
+    fn key(source: u64, channel: &str) -> FavoriteKey {
+        (SourceId(source as _), channel.to_owned())
     }
 
-    #[test]
-    fn a_load_waits_for_the_inbox_barrier_and_rejects_failed_edits() {
-        use std::future::Future;
-        use std::task::{Context, Poll, Waker};
-        let runtime = std::rc::Rc::new(super::super::Runtime::default());
-        let (writer, inbox) = mpsc::channel();
-        runtime.organization.favorites().borrow_mut().writer = Some(writer);
-        unsaved(&runtime).store(1, Ordering::Release);
-        let task = {
-            let runtime = runtime.clone();
-            async move {
-                assert!(prepare_source(&runtime, Some(SourceId(1))).await.is_none());
-            }
-        };
-        let mut task = std::pin::pin!(task);
-        let mut context = Context::from_waker(Waker::noop());
-        assert_eq!(task.as_mut().poll(&mut context), Poll::Pending);
-        let Write::Barrier(reply) = inbox
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .unwrap()
-        else {
-            panic!("the read must wait behind earlier inbox edits")
-        };
-        reply.send(false).unwrap();
-        assert_eq!(task.as_mut().poll(&mut context), Poll::Ready(()));
-    }
-
-    #[test]
-    fn one_playlist_saves_the_place_in_its_own_list() {
-        let mut state = State {
-            source: Some(SourceId(7)),
-            favorites: Favorites::from_keys(["a", "b", "c"].map(String::from)),
-            ..State::default()
-        };
-        assert_eq!(
-            moved(&mut state, "c", 0),
-            Some((SourceId(7), "c".to_owned(), 0))
-        );
-        assert_eq!(state.favorites.keys(), ["c", "a", "b"]);
-    }
-
-    #[test]
-    fn all_playlists_save_the_place_among_the_owning_playlists_favorites() {
-        let key = |source, key: &str| qualified_key(source, key);
+    /// Alpha (1) and Beta (2) on screen together, with every channel in
+    /// the catalog except those named `missing`.
+    fn combined(list: &[FavoriteKey], missing: &[&str]) -> State {
         let mut state = State {
             source: None,
             combined_sources: vec![SourceId(1), SourceId(2)],
-            favorites: Favorites::from_keys([
-                key(1, "a"),
-                key(1, "b"),
-                key(2, "x"),
-                key(2, "y"),
-                key(2, "z"),
-            ]),
+            list: Favorites::from_keys(list.iter().cloned()),
+            load: Load::Loaded,
             ..State::default()
         };
-        // Last of the list to its front: first of playlist 2's own.
-        assert_eq!(
-            moved(&mut state, &key(2, "z"), 0),
-            Some((SourceId(2), "z".to_owned(), 0))
+        state.index = KeyIndex::from_keys(
+            list.iter()
+                .filter(|(_, channel)| !missing.contains(&channel.as_str()))
+                .flat_map(|(source, channel)| [qualified_key(source.0, channel), channel.clone()]),
         );
-        // To the fourth place of the combined list: z, a and b lie before
-        // it, of which only z is playlist 2's.
+        state
+    }
+
+    fn view(state: &State) -> Vec<String> {
+        state.shown().into_iter().map(|(_, view)| view).collect()
+    }
+
+    #[test]
+    fn each_view_filters_the_one_list() {
+        let list = [key(1, "a1"), key(2, "b1"), key(1, "a2"), key(1, "gone")];
+        let mut state = combined(&list, &["gone"]);
         assert_eq!(
-            moved(&mut state, &key(2, "y"), 3),
-            Some((SourceId(2), "y".to_owned(), 1))
-        );
-        assert_eq!(
-            state.favorites.keys(),
+            view(&state),
             [
-                key(2, "z"),
-                key(1, "a"),
-                key(1, "b"),
-                key(2, "y"),
-                key(2, "x")
+                qualified_key(1, "a1"),
+                qualified_key(2, "b1"),
+                qualified_key(1, "a2")
             ]
         );
-        // Playlist 1's own order is untouched by those: b to the end is
-        // its second place.
+        // Beta hidden: its favorite keeps its place, unseen.
+        state.combined_sources = vec![SourceId(1)];
         assert_eq!(
-            moved(&mut state, &key(1, "b"), 4),
-            Some((SourceId(1), "b".to_owned(), 1))
+            view(&state),
+            [qualified_key(1, "a1"), qualified_key(1, "a2")]
+        );
+        // Alpha alone.
+        state.source = Some(SourceId(1));
+        assert_eq!(view(&state), ["a1", "a2"]);
+        assert_eq!(state.owner_of("a2"), Some(key(1, "a2")));
+        // A playlist being deleted shows nowhere and can't be edited.
+        state.leaving.insert(SourceId(1));
+        assert!(view(&state).is_empty());
+        assert_eq!(state.owner_of("a2"), None);
+    }
+
+    #[test]
+    fn a_reorder_in_one_view_keeps_every_other_favorite_in_place() {
+        // A1, B1, A2: move A2 first with All playlists, then A1 first in Alpha.
+        let list = [key(1, "a1"), key(2, "b1"), key(1, "a2")];
+        let mut state = combined(&list, &[]);
+        let op = state.place_op(vec![key(1, "a2"), key(1, "a1"), key(2, "b1")]);
+        state.apply(&op);
+        assert_eq!(
+            state.list.keys(),
+            [key(1, "a2"), key(1, "a1"), key(2, "b1")]
+        );
+        state.source = Some(SourceId(1));
+        let op = state.place_op(vec![key(1, "a1"), key(1, "a2")]);
+        state.apply(&op);
+        assert_eq!(
+            state.list.keys(),
+            [key(1, "a1"), key(1, "a2"), key(2, "b1")]
+        );
+        // A new star is last of the whole list.
+        let op = state.set_op(key(2, "b2"), true);
+        state.apply(&op);
+        assert_eq!(state.list.keys().last(), Some(&key(2, "b2")));
+    }
+
+    #[test]
+    fn a_hidden_playlists_favorites_return_to_their_places() {
+        let list = [key(1, "a1"), key(2, "b1"), key(1, "a2"), key(2, "b2")];
+        let mut state = combined(&list, &[]);
+        state.combined_sources = vec![SourceId(1)];
+        let op = state.place_op(vec![key(1, "a2"), key(1, "a1")]);
+        state.apply(&op);
+        state.combined_sources = vec![SourceId(1), SourceId(2)];
+        assert_eq!(
+            view(&state),
+            [
+                qualified_key(1, "a2"),
+                qualified_key(2, "b1"),
+                qualified_key(1, "a1"),
+                qualified_key(2, "b2")
+            ]
         );
     }
 
     #[test]
-    fn a_favorite_of_no_shown_playlist_is_not_written() {
-        let stray = qualified_key(9, "gone");
-        let mut state = State {
-            source: None,
-            combined_sources: vec![SourceId(1)],
-            favorites: Favorites::from_keys([qualified_key(1, "a"), stray.clone()]),
-            ..State::default()
-        };
-        assert_eq!(moved(&mut state, &stray, 0), None);
-        // A key that is not a combined one has no owner either.
-        state.favorites = Favorites::from_keys(["bare".to_owned()]);
-        assert_eq!(moved(&mut state, "bare", 0), None);
+    fn a_draft_rebases_onto_favorites_that_joined_it() {
+        // Live A1, B1, A2 with Beta hidden; the draft moves A2 first; Beta
+        // is shown again: the draft shows A2, B1, A1.
+        let list = [key(1, "a1"), key(2, "b1"), key(1, "a2")];
+        let mut state = combined(&list, &[]);
+        let draft = [qualified_key(1, "a2"), qualified_key(1, "a1")];
+        let mut rebased = state.list.clone();
+        rebased.place(
+            &draft
+                .iter()
+                .filter_map(|k| state.owner_of(k))
+                .collect::<Vec<_>>(),
+        );
+        state.list = rebased;
+        assert_eq!(
+            view(&state),
+            [
+                qualified_key(1, "a2"),
+                qualified_key(2, "b1"),
+                qualified_key(1, "a1")
+            ]
+        );
+    }
+
+    #[test]
+    fn edits_for_a_playlist_whose_id_was_reused_do_not_apply() {
+        let mut state = combined(&[key(1, "a1")], &[]);
+        state.uids.insert(SourceId(1), "generated-new".into());
+        state.apply(&FavoriteOp::Set {
+            source: SourceId(1),
+            uid: Some("generated-old".into()),
+            channel: "a2".into(),
+            on: true,
+        });
+        assert_eq!(state.list.keys(), [key(1, "a1")]);
+    }
+
+    /// 2,000 favorites over three playlists: a held run of single moves,
+    /// each a place assignment over the whole list, stays well inside a
+    /// frame budget per move.
+    #[test]
+    fn a_large_list_reorders_quickly() {
+        let list: Vec<FavoriteKey> = (0..2_000)
+            .map(|i| key(i % 3 + 1, &format!("generated-{i}")))
+            .collect();
+        let mut state = combined(&list, &[]);
+        state.combined_sources = vec![SourceId(1), SourceId(2), SourceId(3)];
+        state.index = KeyIndex::from_keys(
+            list.iter()
+                .map(|(source, channel)| qualified_key(source.0, channel)),
+        );
+        let started = std::time::Instant::now();
+        for step in 0..100 {
+            let mut view: Vec<FavoriteKey> = state.shown().into_iter().map(|(k, _)| k).collect();
+            let moved = view.remove(1_000 + step);
+            view.insert(step, moved);
+            let op = state.place_op(view);
+            state.apply(&op);
+        }
+        assert_eq!(state.list.len(), 2_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "100 moves took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A saved list read before a playlist's delete, and handled after it,
+    /// does not bring the deleted playlist's favorites back.
+    #[test]
+    fn a_snapshot_from_before_a_delete_forgets_the_deleted_playlist() {
+        let list = [key(1, "a1"), key(2, "b1")];
+        let mut state = combined(&list, &[]);
+        state.uids.insert(SourceId(1), "generated-alpha".into());
+        state.uids.insert(SourceId(2), "generated-beta".into());
+        state.list.remove_where(|(id, _)| *id == SourceId(2));
+        let uid = state.uids.remove(&SourceId(2)).unwrap();
+        state.forgotten.push((SourceId(2), uid));
+        // The late snapshot still has Beta, with its old uid.
+        state.uids.insert(SourceId(2), "generated-beta".into());
+        state.install_snapshot(list.to_vec(), 0);
+        state.drop_forgotten();
+        assert_eq!(state.list.keys(), [key(1, "a1")]);
+        assert!(!state.uids.contains_key(&SourceId(2)));
+        // A new playlist given the same id keeps its own favorites.
+        state.uids.insert(SourceId(2), "generated-new".into());
+        state.install_snapshot(vec![key(1, "a1"), key(2, "n1")], 0);
+        state.drop_forgotten();
+        assert_eq!(state.list.keys(), [key(1, "a1"), key(2, "n1")]);
+    }
+
+    /// A failed batch: memory becomes the saved list read right after it,
+    /// with the edits still queued replayed, and nothing replayed twice.
+    #[test]
+    fn a_failed_batch_installs_the_saved_list_and_replays_later_edits() {
+        let list = [key(1, "a1"), key(1, "a2")];
+        let mut state = combined(&list, &[]);
+        let edits = [
+            state.set_op(key(1, "a3"), true),
+            state.place_op(vec![key(1, "a2"), key(1, "a1")]),
+            state.set_op(key(2, "b1"), true),
+        ];
+        for (id, op) in edits.iter().enumerate() {
+            state.apply(op);
+            state.unsettled.push_back((id as u64 + 1, op.clone()));
+        }
+        state.next_op = 3;
+        let (done, mut saved) = futures_channel::oneshot::channel();
+        state.waiters.push(Waiter {
+            from: 2,
+            through: 2,
+            ok: true,
+            done,
+        });
+        let (done, mut later) = futures_channel::oneshot::channel();
+        state.waiters.push(Waiter {
+            from: 3,
+            through: 3,
+            ok: true,
+            done,
+        });
+        // Edits 1 and 2 failed; the saved list is the one before them.
+        state.settle(2, false);
+        state.install_snapshot(list.to_vec(), 2);
+        assert_eq!(
+            state.list.keys(),
+            [key(1, "a1"), key(1, "a2"), key(2, "b1")]
+        );
+        assert_eq!(saved.try_recv().unwrap(), Some(false));
+        assert_eq!(later.try_recv().unwrap(), None, "not settled yet");
+        state.settle(3, true);
+        assert_eq!(later.try_recv().unwrap(), Some(true));
+        assert!(state.unsettled.is_empty());
     }
 }
 
@@ -1085,16 +1967,16 @@ mod writer_tests {
     #[test]
     fn failed_changes_retry_in_order_before_a_barrier_can_succeed() {
         let (tx, rx) = mpsc::channel();
-        tx.send(Write::Favorite {
+        tx.send(Write::Watched {
             source: SourceId(1),
             key: "generated-a".into(),
-            on: true,
+            at: 1,
         })
         .unwrap();
-        tx.send(Write::MoveFavorite {
+        tx.send(Write::WatchTime {
             source: SourceId(1),
             key: "generated-a".into(),
-            index: 0,
+            elapsed_ms: 5,
         })
         .unwrap();
         let (first, mut first_result) = futures_channel::oneshot::channel();
@@ -1118,15 +2000,14 @@ mod writer_tests {
                 return false;
             }
             persisted.push(match write {
-                PendingWrite::WatchTime { .. } => "duration",
-                PendingWrite::ClearHistory => "clear",
-                PendingWrite::Favorite { on, .. } => {
-                    assert!(*on);
-                    "favorite"
+                PendingWrite::WatchTime { elapsed_ms, .. } => {
+                    assert_eq!(*elapsed_ms, 5);
+                    "duration"
                 }
-                PendingWrite::MoveFavorite { index, .. } => {
-                    assert_eq!(*index, 0);
-                    "order"
+                PendingWrite::ClearHistory => "clear",
+                PendingWrite::Watched { source, at, .. } if *source == SourceId(1) => {
+                    assert_eq!(*at, 1);
+                    "played"
                 }
                 PendingWrite::Watched { source, at, .. } => {
                     assert_eq!((*source, *at), (SourceId(2), 123));
@@ -1138,7 +2019,7 @@ mod writer_tests {
         assert_eq!(first_result.try_recv().unwrap(), Some(false));
         assert_eq!(retry_result.try_recv().unwrap(), Some(true));
         assert_eq!(last_result.try_recv().unwrap(), Some(true));
-        assert_eq!(persisted, ["favorite", "order", "history"]);
+        assert_eq!(persisted, ["played", "duration", "history"]);
     }
 
     #[test]
@@ -1168,10 +2049,10 @@ mod writer_tests {
     #[test]
     fn repeated_flushes_cannot_clear_a_persistent_failure() {
         let (tx, rx) = mpsc::channel();
-        tx.send(Write::Favorite {
+        tx.send(Write::Watched {
             source: SourceId(1),
             key: "generated".into(),
-            on: false,
+            at: 1,
         })
         .unwrap();
         let mut answers = Vec::new();
@@ -1336,7 +2217,8 @@ mod vod_availability_tests {
             let mut state = state.borrow_mut();
             state.source = Some(old);
             state.index = KeyIndex::build(mounted.as_ref());
-            state.favorites = Favorites::from_keys([channel]);
+            state.list = Favorites::from_keys([(old, channel)]);
+            state.load = Load::Loaded;
             state.has_vod = true;
             state.any_vod = true;
         });
@@ -1369,7 +2251,7 @@ mod vod_availability_tests {
         owner.organization.favorites().with(|state| {
             let state = state.borrow();
             assert_eq!(state.source, Some(next));
-            assert!(state.favorites.keys().is_empty());
+            assert!(state.channels().is_empty(), "the next source shows none");
             assert!(!state.has_vod);
             assert!(!state.any_vod);
         });
@@ -1470,10 +2352,43 @@ mod start_tests {
         }
     }
 
+    /// Polls the tasks the runtime spawned until none makes progress.
+    fn run_tasks(tasks: &std::rc::Rc<std::cell::RefCell<Vec<crate::execution::LocalTask>>>) {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            let pending: Vec<_> = std::mem::take(&mut *tasks.borrow_mut());
+            if pending.is_empty() {
+                return;
+            }
+            let before = pending.len();
+            let mut still = Vec::new();
+            for mut task in pending {
+                if task.as_mut().poll(&mut context).is_pending() {
+                    still.push(task);
+                }
+            }
+            let progressed = still.len() < before || !tasks.borrow().is_empty();
+            tasks.borrow_mut().extend(still);
+            if !progressed {
+                return;
+            }
+        }
+    }
+
+    /// The browser's path: favorite edits are queued on the store's writer
+    /// lane, which runs them in order when the host runs it, and the
+    /// result reaches the list through a task.
     #[test]
     fn without_workers_changes_are_saved_on_the_stores_writer_in_order() {
         let directory = tempfile::tempdir().unwrap();
         let (owner, source) = cooperative(directory.path());
+        let owner = Rc::new(owner);
+        let tasks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let spawned = tasks.clone();
+        owner.bind_tasks(
+            move |task| spawned.borrow_mut().push(task),
+            |_| Box::pin(std::future::pending()),
+        );
         let notices = std::rc::Rc::new(std::cell::Cell::new(0));
         let seen = notices.clone();
         owner.bind(move |event| {
@@ -1481,16 +2396,19 @@ mod start_tests {
                 seen.set(seen.get() + 1);
             }
         });
+        let loaded = ensure_loaded(&owner);
+        let mut loaded = std::pin::pin!(loaded);
+        assert_eq!(poll(loaded.as_mut()), None, "read on the writer lane");
         set_key(&owner, "synthetic-a", true);
         set_key(&owner, "synthetic-b", true);
         set_key(&owner, "synthetic-a", false);
         set_key(&owner, "synthetic-c", true);
         played(&owner, "synthetic-b");
-        assert_eq!(
-            unsaved(&owner).load(Ordering::Acquire),
-            5,
-            "queued, not yet run"
-        );
+        // A blocking request runs the writer's queue up to it, as a turn of
+        // the host's loop would.
+        owner.services().blocking(|_| Ok(())).unwrap();
+        run_tasks(&tasks);
+        assert_eq!(poll(loaded.as_mut()), Some(true));
         {
             let flushed = flush(&owner);
             let mut flushed = std::pin::pin!(flushed);
@@ -1499,8 +2417,6 @@ mod start_tests {
                 None,
                 "the barrier waits for the writes"
             );
-            // A blocking request runs the writer's queue up to it, as a turn
-            // of the host's loop would.
             let (keys, recent) = owner
                 .services()
                 .blocking(move |store| {
@@ -1512,6 +2428,7 @@ mod start_tests {
                 .unwrap();
             assert_eq!(keys, ["synthetic-b", "synthetic-c"]);
             assert_eq!(recent.len(), 1);
+            run_tasks(&tasks);
             assert_eq!(poll(flushed.as_mut()), Some(true), "everything was saved");
         }
         assert_eq!(unsaved(&owner).load(Ordering::Acquire), 0);
@@ -1529,16 +2446,17 @@ mod start_tests {
     }
 
     #[test]
-    fn without_workers_a_failed_write_is_reported_by_the_next_barrier() {
+    fn without_workers_a_failed_history_write_is_reported_by_the_next_barrier() {
         let directory = tempfile::tempdir().unwrap();
         let (owner, _) = cooperative(directory.path());
+        let owner = Rc::new(owner);
         // A playlist the store does not have is dropped, as natively; a
         // store error is not.
         owner
             .organization
             .favorites()
             .with(|state| state.borrow_mut().source = Some(SourceId(999)));
-        set_key(&owner, "synthetic-gone", true);
+        played(&owner, "synthetic-gone");
         let first = flush(&owner);
         let mut first = std::pin::pin!(first);
         assert_eq!(poll(first.as_mut()), None, "queued");
@@ -1554,45 +2472,6 @@ mod start_tests {
         owner.services().blocking(|_| Ok(())).unwrap();
         assert_eq!(poll(failed.as_mut()), Some(false));
         assert_eq!(poll(next.as_mut()), Some(true), "reported once");
-    }
-
-    #[test]
-    fn without_workers_a_reorder_is_saved_on_the_stores_writer() {
-        let directory = tempfile::tempdir().unwrap();
-        let (owner, source) = cooperative(directory.path());
-        // The order is kept among channels the catalog has.
-        let parsed = iptv_providers::m3u::parse_m3u(
-            "#EXTM3U\n#EXTINF:-1,Synthetic A\nhttps://example.invalid/a.ts\n\
-             #EXTINF:-1,Synthetic B\nhttps://example.invalid/b.ts\n",
-        );
-        let keys: Vec<String> = parsed
-            .channels
-            .items
-            .iter()
-            .map(|channel| channel.id.as_str().to_owned())
-            .collect();
-        owner
-            .services()
-            .blocking(move |store| {
-                store.replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
-            })
-            .unwrap();
-        set_key(&owner, &keys[0], true);
-        set_key(&owner, &keys[1], true);
-        let order = vec![keys[1].clone(), keys[0].clone()];
-        let saved = save_order(&owner, source, keys.clone(), order.clone());
-        let mut saved = std::pin::pin!(saved);
-        assert!(
-            poll(saved.as_mut()).is_none(),
-            "queued behind the additions"
-        );
-        let stored = owner
-            .services()
-            .blocking(move |store| store.favorite_keys(source))
-            .unwrap();
-        assert_eq!(stored, order);
-        assert!(matches!(poll(saved.as_mut()), Some(Ok(()))));
-        assert_eq!(unsaved(&owner).load(Ordering::Acquire), 0);
     }
 
     #[test]
@@ -1627,5 +2506,321 @@ mod start_tests {
         assert_eq!(unsaved(&owner).load(Ordering::Acquire), 0);
         assert!(owner.organization.favorites().borrow().writer.is_none());
         assert!(owner.drain_services());
+    }
+}
+
+/// The one list against a store, with the native writer lane and tasks.
+#[cfg(all(test, feature = "native"))]
+mod store_tests {
+    use super::*;
+    use crate::Runtime;
+    use iptv_guide::combined::qualified_key;
+    use std::time::Duration;
+
+    fn run(test: impl AsyncFnOnce(Rc<Runtime>)) {
+        let directory = tempfile::tempdir().unwrap();
+        let ports = crate::Ports::new(directory.path().into(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x59; 32]))
+        });
+        let owner = Rc::new(Runtime::new(ports));
+        owner.bind_tasks(
+            |task| drop(tokio::task::spawn_local(task)),
+            |duration| Box::pin(tokio::time::sleep(duration)),
+        );
+        owner.start_services();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&executor, async {
+            tokio::time::timeout(Duration::from_secs(15), test(owner.clone()))
+                .await
+                .expect("favorites scenario timed out");
+        });
+        assert!(owner.drain_services());
+    }
+
+    /// Adds a playlist with channels `channels` (stored ids) to the store.
+    async fn playlist(owner: &Rc<Runtime>, name: &str, channels: &[&str]) -> SourceId {
+        let name = name.to_owned();
+        let body: String = std::iter::once("#EXTM3U\n".to_owned())
+            .chain(channels.iter().map(|id| {
+                format!("#EXTINF:-1 tvg-id=\"{id}\",{id}\nhttps://example.invalid/{id}.ts\n")
+            }))
+            .collect();
+        let ids: Vec<String> = channels.iter().map(|id| (*id).to_owned()).collect();
+        owner
+            .services()
+            .call(move |store| {
+                let source = store.add_source(&iptv_providers::model::Source {
+                    name,
+                    config: iptv_providers::model::SourceConfig::M3u(
+                        iptv_providers::model::M3uSourceConfig {
+                            location: iptv_providers::SecretUrl::new(
+                                "https://example.invalid/generated.m3u",
+                            ),
+                            user_agent: None,
+                            referrer: None,
+                        },
+                    ),
+                })?;
+                let mut parsed = iptv_providers::m3u::parse_m3u(&body);
+                for (channel, id) in parsed.channels.items.iter_mut().zip(&ids) {
+                    channel.id = iptv_providers::ContentId::from_stored(id.clone());
+                }
+                store.replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])?;
+                Ok(source)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// Shows `sources` together (All playlists) with every channel of
+    /// `channels` in the catalog.
+    fn show_combined(owner: &Runtime, sources: &[SourceId], channels: &[(SourceId, &str)]) {
+        owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            state.source = None;
+            state.combined_sources = sources.to_vec();
+            state.index = KeyIndex::from_keys(
+                channels
+                    .iter()
+                    .map(|(source, id)| qualified_key(source.0, id)),
+            );
+        });
+    }
+
+    fn key(source: SourceId, id: &str) -> FavoriteKey {
+        (source, id.to_owned())
+    }
+
+    fn memory(owner: &Runtime) -> Vec<FavoriteKey> {
+        owner
+            .organization
+            .favorites()
+            .with(|state| state.borrow().list.keys().to_vec())
+    }
+
+    async fn saved(owner: &Rc<Runtime>) -> Vec<FavoriteKey> {
+        assert!(flush(owner).await, "every edit committed");
+        owner
+            .services()
+            .call(|store| store.all_favorites())
+            .await
+            .unwrap()
+    }
+
+    /// Stars, unstars, single moves and overlapping saves of two views:
+    /// memory and store apply the same edits in the same order and agree.
+    #[test]
+    fn memory_and_store_agree_after_interleaved_edits() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1", "a2", "a3"]).await;
+            let beta = playlist(&owner, "Beta", &["b1", "b2"]).await;
+            let all = [
+                (alpha, "a1"),
+                (alpha, "a2"),
+                (alpha, "a3"),
+                (beta, "b1"),
+                (beta, "b2"),
+            ];
+            show_combined(&owner, &[alpha, beta], &all);
+            assert!(ensure_loaded(&owner).await);
+            let q = |source: SourceId, id: &str| qualified_key(source.0, id);
+            for (source, id) in [(alpha, "a1"), (beta, "b1"), (alpha, "a2"), (beta, "b2")] {
+                set_key(&owner, &q(source, id), true);
+            }
+            set_key(&owner, &q(beta, "b2"), false);
+            reorder(&owner, &q(alpha, "a2"), 0);
+            // Alpha's own view, then Beta's, saved one after the other.
+            let alpha_save = {
+                owner.organization.favorites().with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.source = Some(alpha);
+                    s.index = KeyIndex::from_keys(["a1", "a2", "a3"].map(String::from));
+                });
+                set_key(&owner, "a3", true);
+                save_order(
+                    &owner,
+                    FavoritesView::Playlist(alpha),
+                    vec!["a3".into(), "a1".into(), "a2".into()],
+                )
+            };
+            alpha_save.await.unwrap();
+            show_combined(&owner, &[alpha, beta], &all);
+            save_order(
+                &owner,
+                FavoritesView::All,
+                vec![q(beta, "b1"), q(alpha, "a3")],
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                memory(&owner),
+                [
+                    key(beta, "b1"),
+                    key(alpha, "a1"),
+                    key(alpha, "a3"),
+                    key(alpha, "a2")
+                ]
+            );
+            assert_eq!(saved(&owner).await, memory(&owner));
+        });
+    }
+
+    /// Edits made before the list is first read are applied once: onto the
+    /// saved list, then saved.
+    #[test]
+    fn edits_before_the_first_read_are_replayed_once() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1", "a2"]).await;
+            owner
+                .services()
+                .call(move |store| {
+                    store.set_favorite(alpha, &iptv_providers::ContentId::from_stored("a1"), true)
+                })
+                .await
+                .unwrap();
+            show_combined(&owner, &[alpha], &[(alpha, "a1"), (alpha, "a2")]);
+            set_key(&owner, &qualified_key(alpha.0, "a2"), true);
+            let first = ensure_loaded(&owner);
+            let second = ensure_loaded(&owner);
+            assert!(first.await && second.await);
+            assert_eq!(memory(&owner), [key(alpha, "a1"), key(alpha, "a2")]);
+            assert_eq!(saved(&owner).await, memory(&owner));
+        });
+    }
+
+    /// While a playlist is being deleted its favorites show nowhere and
+    /// keep their places; an edit made before the delete commits first.
+    #[test]
+    fn a_deleted_playlists_favorites_leave_after_earlier_edits() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1", "a2"]).await;
+            let beta = playlist(&owner, "Beta", &["b1"]).await;
+            let all = [(alpha, "a1"), (alpha, "a2"), (beta, "b1")];
+            show_combined(&owner, &[alpha, beta], &all);
+            assert!(ensure_loaded(&owner).await);
+            let q = |source: SourceId, id: &str| qualified_key(source.0, id);
+            set_key(&owner, &q(alpha, "a1"), true);
+            set_key(&owner, &q(beta, "b1"), true);
+            set_key(&owner, &q(alpha, "a2"), true);
+            reorder(&owner, &q(alpha, "a2"), 0);
+            let leaving = begin_leaving(&owner, beta);
+            assert_eq!(ordered_keys(&owner), [q(alpha, "a2"), q(alpha, "a1")]);
+            // Refused: Beta is leaving.
+            set_key(&owner, &q(beta, "b1"), false);
+            assert!(leaving.await);
+            assert_eq!(
+                saved(&owner).await,
+                [key(alpha, "a2"), key(alpha, "a1"), key(beta, "b1")]
+            );
+            owner
+                .services()
+                .call(move |store| store.delete_source(beta))
+                .await
+                .unwrap();
+            end_leaving(&owner, beta, true);
+            assert_eq!(memory(&owner), [key(alpha, "a2"), key(alpha, "a1")]);
+            assert_eq!(saved(&owner).await, memory(&owner));
+            // A failed delete shows the favorites again, in place.
+            let leaving = begin_leaving(&owner, alpha);
+            assert!(leaving.await);
+            end_leaving(&owner, alpha, false);
+            assert_eq!(ordered_keys(&owner), [q(alpha, "a2"), q(alpha, "a1")]);
+        });
+    }
+
+    /// A draft rebased after a refresh: a row that left does not hand its
+    /// place to a favorite that came back.
+    #[test]
+    fn a_rebased_draft_keeps_a_returning_favorite_in_its_place() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a", "b", "c", "d"]).await;
+            let q = |id: &str| qualified_key(alpha.0, id);
+            // Saved B, D, A, C with D missing; the draft orders C, A, B.
+            owner.organization.favorites().with(|state| {
+                let mut state = state.borrow_mut();
+                state.list = Favorites::from_keys(["b", "d", "a", "c"].map(|id| key(alpha, id)));
+                state.load = Load::Loaded;
+            });
+            show_combined(
+                &owner,
+                &[alpha],
+                &[(alpha, "a"), (alpha, "c"), (alpha, "d")],
+            );
+            // A refresh dropped B and brought D back.
+            let rebased = rebased_order(&owner, &[q("c"), q("a"), q("b")]);
+            assert_eq!(rebased, [q("d"), q("c"), q("a")]);
+        });
+    }
+
+    /// The first read failed: edits made after it neither save nor hang
+    /// what waits for them (a barrier resolves, unsaved).
+    #[test]
+    fn edits_after_a_failed_first_read_do_not_hang_a_barrier() {
+        let directory = tempfile::tempdir().unwrap();
+        let ports = crate::Ports::new(directory.path().into(), |_| {
+            Err(StoreError::Unavailable("generated key failure").into())
+        });
+        let owner = Rc::new(Runtime::new(ports));
+        owner.bind_tasks(
+            |task| drop(tokio::task::spawn_local(task)),
+            |duration| Box::pin(tokio::time::sleep(duration)),
+        );
+        owner.start_services();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&executor, async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                show_combined(&owner, &[SourceId(1)], &[(SourceId(1), "a")]);
+                assert!(!ensure_loaded(&owner).await);
+                set_key(&owner, &qualified_key(1, "a"), true);
+                assert!(!flush(&owner).await, "nothing was saved");
+            })
+            .await
+            .expect("the barrier resolved");
+        });
+        assert!(owner.drain_services());
+    }
+
+    /// A favorite whose channel is missing from the playlist's last
+    /// successful import is counted, and removing it unstars exactly it.
+    #[test]
+    fn missing_favorites_are_counted_and_removed() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1"]).await;
+            owner
+                .services()
+                .call(move |store| {
+                    for id in ["a1", "generated-gone"] {
+                        store.set_favorite(
+                            alpha,
+                            &iptv_providers::ContentId::from_stored(id),
+                            true,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            show_combined(&owner, &[alpha], &[(alpha, "a1")]);
+            assert!(ensure_loaded(&owner).await);
+            count_missing(&owner);
+            assert!(flush(&owner).await);
+            // The count arrives after the edits queued before it.
+            for _ in 0..50 {
+                if !missing(&owner).is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(missing(&owner), [key(alpha, "generated-gone")]);
+            assert!(remove_missing(&owner, missing(&owner)).await);
+            assert!(missing(&owner).is_empty());
+            assert_eq!(saved(&owner).await, [key(alpha, "a1")]);
+        });
     }
 }
