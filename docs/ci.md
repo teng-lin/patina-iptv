@@ -554,18 +554,26 @@ source metadata. The saved snapshot holds only the files used by this build.
 
 The Linux package smoke containers (Ubuntu for the AppImage, Fedora for the
 RPM, Arch for the pacman package) are prebuilt images on ghcr.io, not the
-Actions cache. `.github/workflows/smoke-images.yml` builds each
-`tools/ci/Dockerfile.<name>-smoke` when it changes on master and every Sunday,
-and pushes `ghcr.io/teng-lin/patina-smoke:<name>-<hash>`. The hash covers the
-Dockerfile and the files it copies (`tools/ci/linux-smoke-images.py`), so the
-weekly rebuild refreshes distribution updates under the same tag.
+Actions cache. Each `tools/ci/Dockerfile.<name>-smoke` is published as
+`ghcr.io/teng-lin/patina-smoke:<name>-<hash>`, the hash covering the
+Dockerfile and the files it copies, executable bits included
+(`tools/ci/linux-smoke-images.py`). `.github/workflows/smoke-images.yml`
+pushes a tag that does not exist yet after a master push touching `tools/ci`,
+and every Sunday rebuilds every tag from fresh base images, refreshing
+distribution updates under the same names.
 `check-linux-packages.sh` pulls the tag and runs each container with
 `--network=none`: the images already hold every runtime dependency that
 `package-linux.sh` declares, so a distribution mirror outage cannot fail the
-smoke. A dependency added there must also be added to the image, which
-`test-linux-smoke-images.py` checks. A pull request that changes a Dockerfile,
-or a run before the new tag is pushed, builds the image locally with a warning.
-The `patina-smoke` package must stay public so runs can pull it without signing in.
+smoke. `test-linux-smoke-images.py` requires the images to install exactly
+the declared dependencies plus the smoke tools, so adding or dropping a
+dependency means editing the Dockerfile too. A tag that cannot be pulled uses
+a local copy if there is one, or else is built locally with a warning; that
+covers a pull request that changes an image, and runs before its tag is pushed.
+
+The first publish creates the `patina-smoke` package as private. Make it
+public once (the package's settings on GitHub, **Change visibility**), since
+runs pull it without signing in; until then every run builds the images
+locally.
 
 The Android smoke build caches dependencies for the generated NSH runner
 workspace using the committed runner lock, NSH pin, compiler, NDK, host library

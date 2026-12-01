@@ -10,11 +10,13 @@ window before the publish workflow pushes it) falls back to a local build.
 
   ref <name>       print the image reference
   prepare <name>   pull the reference, or build it locally; print the reference
-  publish <name>   rebuild from fresh base images and push (smoke-images.yml)
+  publish <name>   rebuild from fresh base images and push (smoke-images.yml);
+                   with --if-missing, only when the tag is not published yet
   names            print the image names
 """
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shlex
 import subprocess
@@ -44,12 +46,17 @@ def copied_sources(text: str) -> list[str]:
     """Context paths named by COPY/ADD instructions, in order."""
     sources = []
     for line in text.replace("\\\n", " ").splitlines():
-        words = shlex.split(line, comments=True)
-        if len(words) < 3 or words[0].upper() not in ("COPY", "ADD"):
+        instruction, _, rest = line.strip().partition(" ")
+        if instruction.upper() not in ("COPY", "ADD"):
             continue
-        arguments = [word for word in words[1:] if not word.startswith("--")]
-        if any(word.startswith("--from") for word in words[1:]):
+        words = shlex.split(rest, comments=True)
+        flags = [word for word in words if word.startswith("--")]
+        arguments = [word for word in words if not word.startswith("--")]
+        if any(flag.startswith("--from") for flag in flags):
             continue
+        if arguments and arguments[0].startswith("["):
+            # JSON form: COPY ["source", "destination"]
+            arguments = json.loads(rest[rest.index("["):])
         for source in arguments[:-1]:
             if "://" in source or any(character in source for character in "*?["):
                 raise SystemExit(f"Smoke images may copy only plain context files, not {source!r}")
@@ -66,7 +73,9 @@ def digest(name: str, context: Path = CONTEXT) -> str:
         file = context / source
         if not file.is_file():
             raise SystemExit(f"{path.name} copies {source}, which is not a file in {context}")
-        hasher.update(f"\0{source}\0".encode())
+        # Git tracks only the executable bit, which Docker keeps on COPY.
+        executable = bool(file.stat().st_mode & 0o111)
+        hasher.update(f"\0{source}\0{int(executable)}\0".encode())
         hasher.update(file.read_bytes())
     return hasher.hexdigest()[:16]
 
@@ -75,9 +84,10 @@ def ref(name: str, context: Path = CONTEXT) -> str:
     return f"{REPOSITORY}:{name}-{digest(name, context)}"
 
 
-def run(command: list[str]) -> bool:
+def run(command: list[str], quiet: bool = False) -> bool:
     # Docker's progress goes to stderr so stdout carries only the reference.
-    return subprocess.run(command, stdout=sys.stderr).returncode == 0
+    output = subprocess.DEVNULL if quiet else sys.stderr
+    return subprocess.run(command, stdout=output, stderr=output if quiet else None).returncode == 0
 
 
 def build(name: str, image: str, *, pull: bool) -> None:
@@ -93,6 +103,10 @@ def prepare(name: str) -> str:
     image = ref(name)
     if run(["docker", "pull", "--quiet", image]):
         return image
+    if run(["docker", "image", "inspect", image], quiet=True):
+        print(f"::warning title=Smoke image not pulled::{image} could not be pulled; using the local copy.",
+              file=sys.stderr)
+        return image
     print(f"::warning title=Smoke image not prebuilt::{image} could not be pulled; building it locally, "
           "which downloads distribution packages. The Linux smoke images workflow publishes it from master.",
           file=sys.stderr)
@@ -100,8 +114,11 @@ def prepare(name: str) -> str:
     return image
 
 
-def publish(name: str) -> str:
+def publish(name: str, if_missing: bool = False) -> str:
     image = ref(name)
+    if if_missing and run(["docker", "manifest", "inspect", image], quiet=True):
+        print(f"{image} is already published", file=sys.stderr)
+        return image
     build(name, image, pull=True)
     if not run(["docker", "push", image]):
         raise SystemExit(f"Could not push {image}")
@@ -112,14 +129,17 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("ref", "prepare", "publish", "names"))
     parser.add_argument("name", nargs="?")
+    parser.add_argument("--if-missing", action="store_true", help="publish: skip a tag that already exists")
     args = parser.parse_args(argv)
     if args.action == "names":
         print("\n".join(names()))
         return
     if not args.name:
         parser.error(f"{args.action} needs an image name: {', '.join(names())}")
-    action = {"ref": ref, "prepare": prepare, "publish": publish}[args.action]
-    print(action(args.name))
+    if args.action == "publish":
+        print(publish(args.name, args.if_missing))
+    else:
+        print({"ref": ref, "prepare": prepare}[args.action](args.name))
 
 
 if __name__ == "__main__":

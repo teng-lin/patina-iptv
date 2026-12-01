@@ -1,14 +1,16 @@
 name: Linux smoke images
 # Publishes the Ubuntu, Fedora and Arch package smoke images to ghcr.io, so
 # package checks pull them instead of downloading distribution packages on every
-# run. Tags follow each Dockerfile's contents (tools/ci/linux-smoke-images.py);
-# the weekly rebuild refreshes the same tags with current distribution updates.
+# run. Tags follow each Dockerfile and the files it copies
+# (tools/ci/linux-smoke-images.py). A master push publishes only tags that do
+# not exist yet; the weekly rebuild refreshes the same tags with current
+# distribution updates.
 on:
   push:
     branches: [master]
     paths:
-      - tools/ci/Dockerfile.*-smoke
-      - tools/ci/linux-smoke-images.py
+      # Any file a Dockerfile copies is under tools/ci.
+      - tools/ci/**
       - .github/workflows/smoke-images.yml
   schedule:
     - cron: '23 4 * * 0'
@@ -41,9 +43,10 @@ jobs:
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Build and push the ${{ matrix.image }} image
         timeout-minutes: 25
-        run: python3 tools/ci/linux-smoke-images.py publish "$IMAGE"
+        run: python3 tools/ci/linux-smoke-images.py publish "$IMAGE" ${IF_MISSING:+--if-missing}
         env:
           IMAGE: ${{ matrix.image }}
+          IF_MISSING: ${{ github.event_name == 'push' && 'true' || '' }}
       - name: Sign out
         if: always()
         run: docker logout ghcr.io
