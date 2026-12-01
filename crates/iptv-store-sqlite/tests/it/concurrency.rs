@@ -307,7 +307,7 @@ fn recording_favorite_and_custom_order_mutations_wait_for_the_other_writer() {
         ],
     }]);
     other.join().unwrap();
-    assert_eq!(moved.unwrap(), []);
+    assert_eq!(moved.unwrap(), Default::default());
     let favorites = mutation
         .load_channels(
             source,

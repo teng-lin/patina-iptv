@@ -271,7 +271,9 @@ visible entry point for touch and pointer users.
   remote. The Favorites group menu offers it too, and hides the line for a
   remote; the player's channel list and the multiview picker say the same
   when they have no favorite to show. Its question keeps the favorites
-  unless **Remove** is chosen, and removes exactly those named.
+  unless **Remove** is chosen. It removes those it named that are still
+  missing when the removal is saved: a channel an update brought back
+  meanwhile stays a favorite, in its place.
 - **Reorder groups** in a group's menu uses the same controls in the guide's
   groups column. It starts on the group whose menu you opened.
 - **Show favorites only** filters that group. **Guide time offset** corrects

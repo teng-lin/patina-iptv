@@ -301,6 +301,57 @@ fn upgrading_joins_the_favorites_orders_in_the_order_shown() {
     assert_eq!(uids[0].1.len(), 32);
 }
 
+/// Upgrading to schema 29 with positions an older build could leave:
+/// ties within a playlist (broken by when they were added, then by id),
+/// gaps, and a favorite whose playlist row is gone. Every favorite gets a
+/// distinct rank, 0 to n - 1, and none is lost.
+#[test]
+fn upgrading_ranks_tied_gapped_and_orphaned_favorites() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("generated-v28-ties.db");
+    build_old_file(&path, HISTORY.iter().find(|v| v.version == 28).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         UPDATE favorites SET position = 7 WHERE source_id = 1 AND channel_id = 'xt:live:999';
+         UPDATE favorites SET position = 12 WHERE source_id = 1 AND channel_id = 'xt:live:101';
+         INSERT INTO favorites (source_id, channel_id, position, added_at) VALUES
+             (2, 'generated-late', 0, 1700000900),
+             (2, 'generated-early', 0, 1700000100),
+             (2, 'generated-same-b', 4, 1700000500),
+             (2, 'generated-same-a', 4, 1700000500),
+             (77, 'generated-orphan', 3, 1700000000);",
+    )
+    .unwrap();
+    drop(conn);
+    let store = Store::open(&path).unwrap();
+    let key = |source, id: &str| (SourceId(source), id.to_owned());
+    // A favorite without its playlist sorts first (no playlist position).
+    assert_eq!(
+        store.all_favorites().unwrap(),
+        [
+            key(77, "generated-orphan"),
+            key(1, "xt:live:102"),
+            key(1, "xt:live:999"),
+            key(1, "xt:live:101"),
+            key(2, "generated-early"),
+            key(2, "generated-late"),
+            key(2, "generated-same-a"),
+            key(2, "generated-same-b"),
+        ]
+    );
+    drop(store);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let ranks: Vec<i64> = conn
+        .prepare("SELECT position FROM favorites ORDER BY position")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(ranks, (0..8).collect::<Vec<i64>>());
+}
+
 /// Schema 28 retires scheduled recording. A file from 0.1.8 (schema 27),
 /// and one from a release before it (schema 26, skipping 0.1.8), opens with
 /// nothing left to run: pending jobs are canceled and listed once, repeating

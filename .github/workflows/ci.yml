@@ -22,6 +22,10 @@ on:
         description: Also run the application harnesses in the macOS native (PR) tier
         type: boolean
         default: false
+      split-macos:
+        description: Run the macOS full tier as two parallel parts, like Linux (master candidates)
+        type: boolean
+        default: false
       tier:
         type: string
         default: full
@@ -60,11 +64,13 @@ jobs:
   test:
     # Linux runs the shared plan as two parallel parts (tools/check.sh): `app`
     # runs iptv-app's integration harnesses and the journeys that reuse them,
-    # `core` runs every other check. macOS runs its whole tier in one job.
-    name: host-tests (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }})
+    # `core` runs every other check. macOS runs its whole tier in one job, or,
+    # for a master candidate (split-macos), the same two parts on two runners:
+    # its app harness alone takes about 17 minutes there (#336).
+    name: host-tests (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}${{ matrix.macos-part && format(', {0}', matrix.macos-part) || '' }})
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.skip-linux && '{"include":[{"os":"macos-15","part":""}]}' || inputs.skip-macos && '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"}]}' || '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"},{"os":"macos-15","part":""}]}') }}
+      matrix: ${{ fromJSON(inputs.skip-linux && (inputs.split-macos && '{"include":[{"os":"macos-15","part":"","macos-part":"core"},{"os":"macos-15","part":"","macos-part":"app"}]}' || '{"include":[{"os":"macos-15","part":""}]}') || inputs.skip-macos && '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"}]}' || inputs.split-macos && '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"},{"os":"macos-15","part":"","macos-part":"core"},{"os":"macos-15","part":"","macos-part":"app"}]}' || '{"include":[{"os":"ubuntu-24.04","part":"core"},{"os":"ubuntu-24.04","part":"app"},{"os":"macos-15","part":""}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     outputs:
@@ -86,9 +92,9 @@ jobs:
           extra-workspaces: ${{ matrix.os == 'ubuntu-24.04' && 'hosts/tizen-nsh' || '' }}
           policy-tool: ${{ matrix.part == 'core' }}
           # The core part builds every dependency the app part does; only it saves.
-          cargo-cache-save: ${{ matrix.part != 'app' }}
+          cargo-cache-save: ${{ matrix.part != 'app' && matrix.macos-part != 'app' }}
       - name: Verify bootstrap prerequisites match the host runner
-        if: matrix.part != 'app'
+        if: matrix.part != 'app' && matrix.macos-part != 'app'
         shell: bash
         env:
           PATINA_MPV_RUNTIME_DIR: ${{ runner.temp }}/patina-mpv-runtime-${{ runner.os == 'macOS' && 'macos' || 'linux' }}
@@ -121,12 +127,14 @@ jobs:
           else
             app_tests=()
             if [ "$MACOS_APP_TESTS" = true ]; then app_tests=(--app-tests); fi
+            if [ -n "$MACOS_PART" ]; then app_tests+=(--part "$MACOS_PART"); fi
             python3 tools/ci/check-plan.py run --host macos --tier "${{ inputs.tier == 'pr' && 'native' || 'full' }}" "${app_tests[@]}"
             echo 'macos-verified=true' >> "$GITHUB_OUTPUT"
             if [ "$MACOS_APP_TESTS" = true ]; then echo 'macos-app-verified=true' >> "$GITHUB_OUTPUT"; fi
           fi
         env:
           CHECK_PART: ${{ matrix.part }}
+          MACOS_PART: ${{ matrix.macos-part }}
           MACOS_APP_TESTS: ${{ inputs.tier == 'pr' && inputs.macos-app-tests }}
           IPTV_HELPERS_CHECKED: ${{ inputs.helpers-checked }}
           IPTV_REQUIRE_PLAYER_TESTS: '1'
@@ -138,7 +146,7 @@ jobs:
       # The appcast interop test fetches the pinned Sparkle archive and checks
       # both signatures with its sign_update, never skipping it here.
       - name: Native macOS updater contracts
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.macos-part != 'app'
         env:
           PATINA_SPARKLE_FETCH: '1'
         run: |
@@ -155,7 +163,7 @@ jobs:
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Compile iOS device and simulator adapters and check simulator entitlements
         id: ios
-        if: matrix.os == 'macos-15' && inputs.ios
+        if: matrix.os == 'macos-15' && matrix.macos-part != 'app' && inputs.ios
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -176,7 +184,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: rust-timings-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) || '' }}
+          name: rust-timings-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) || '' }}${{ matrix.macos-part && format('-{0}', matrix.macos-part) || '' }}
           path: target/cargo-timings/*.html
           if-no-files-found: warn
           retention-days: 7

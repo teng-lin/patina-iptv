@@ -4,16 +4,19 @@
 -- one list, in the order the combined list showed on a cold load: by
 -- playlist position and id, then each playlist's own order. Hidden
 -- playlists and channels missing from the catalog keep their rows.
+-- Ranks are computed once, before any row changes: a correlated subquery
+-- in the UPDATE would be evaluated per row against rows already renumbered.
+CREATE TEMP TABLE favorite_ranks AS
+SELECT f.source_id, f.channel_id,
+    ROW_NUMBER() OVER (
+        ORDER BY s.position, f.source_id, f.position, f.added_at, f.channel_id
+    ) - 1 AS rank
+FROM favorites f LEFT JOIN sources s ON s.id = f.source_id;
 UPDATE favorites SET position = (
-    SELECT r.rank FROM (
-        SELECT f.source_id, f.channel_id,
-            ROW_NUMBER() OVER (
-                ORDER BY s.position, f.source_id, f.position, f.added_at, f.channel_id
-            ) - 1 AS rank
-        FROM favorites f LEFT JOIN sources s ON s.id = f.source_id
-    ) r
+    SELECT r.rank FROM favorite_ranks r
     WHERE r.source_id = favorites.source_id AND r.channel_id = favorites.channel_id
 );
+DROP TABLE favorite_ranks;
 CREATE INDEX favorites_by_rank ON favorites (position);
 
 -- A playlist's identity for the lifetime of its row: playlist ids are

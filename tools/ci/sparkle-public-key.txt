@@ -4,3 +4,4 @@
 # environment; it is not the update manifest key (update-manifest-keys.txt).
 # While no key is here, packaging leaves Sparkle out and the update panel
 # offers the DMG link (docs/release.md, "macOS in-app updates").
+zECzsDzkeqjAvdF5xVU7Pclu54das+DgprTwoRHTvU8=

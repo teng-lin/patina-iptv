@@ -2,3 +2,5 @@
 # the current key first, then its planned successor. The app compiles this file in.
 # While it lists no key, releases publish no update.json and the app keeps its
 # GitHub release check. Never list a key used for anything else.
+RWQ20/++KfIb4ZKKuF4SERTtRXO6peJUcxdlRmxIsxzCAf1R3G1M4LU6
+RWTBGICCtscfl0LDLcY6ZELrdk955o08osP9jzFBbCXqBo5Cg8AlpXNa

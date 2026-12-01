@@ -1,0 +1,112 @@
+{
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "notes": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7",
+  "packages": [
+    {
+      "architectures": [
+        "arm64-v8a",
+        "armeabi-v7a"
+      ],
+      "format": "apk",
+      "length": 9,
+      "minimum": {
+        "androidApi": 26
+      },
+      "platform": "android",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "signing": "apk",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-android-tablet-tv.apk",
+      "versionCode": 10008007
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "format": "exe",
+      "length": 9,
+      "minimum": {
+        "windows": "10.0"
+      },
+      "platform": "windows",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "signing": "preview",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-windows-x86_64-setup.exe"
+    },
+    {
+      "architectures": [
+        "arm64"
+      ],
+      "format": "dmg",
+      "length": 9,
+      "minimum": {
+        "macos": "14.0"
+      },
+      "platform": "macos",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "signing": "preview",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-macos-arm64.dmg"
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "format": "appimage",
+      "length": 45,
+      "minimum": {
+        "glibc": "2.39"
+      },
+      "platform": "linux",
+      "sha256": "04006734365b2fca2914a5b2b009376fb22d1116012ad8adb7445788abdcca0e",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.AppImage"
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "format": "deb",
+      "length": 9,
+      "minimum": {
+        "glibc": "2.39",
+        "gtk": "4.14"
+      },
+      "platform": "linux",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb"
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "format": "rpm",
+      "length": 9,
+      "minimum": {
+        "glibc": "2.39",
+        "gtk": "4.14"
+      },
+      "platform": "linux",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.rpm"
+    },
+    {
+      "architectures": [
+        "x86_64"
+      ],
+      "format": "pacman",
+      "length": 9,
+      "minimum": {
+        "glibc": "2.39",
+        "gtk": "4.14"
+      },
+      "platform": "linux",
+      "sha256": "b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+      "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.pkg.tar.zst"
+    }
+  ],
+  "purpose": "patina-update-manifest",
+  "released": "2026-12-01",
+  "schema": 1,
+  "source": "github-release",
+  "summary": "Synthetic release 9.8.7.\n\n• Playback starts sooner.\n• Guide rows keep their focus.",
+  "tag": "v9.8.7",
+  "version": "9.8.7"
+}

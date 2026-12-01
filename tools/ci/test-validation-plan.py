@@ -573,6 +573,245 @@ class IncrementalPlan(unittest.TestCase):
                       v.gate({**plan, "tier": "full"}, needs))
 
 
+def draft_jobs(**conclusions):
+    """Jobs of a draft run like 46356517947: Rust change, deferred lanes skipped, the gate failed on purpose."""
+    host_steps = [{"name": v.HOST_TIER_STEP, "conclusion": "success"}]
+    jobs = [{"name": "plan", "conclusion": "success"}, {"name": "helpers", "conclusion": "success"},
+            {"name": "android / android-check", "conclusion": "success"},
+            {"name": "android / android-packaging", "conclusion": "skipped"},
+            {"name": "windows / windows", "conclusion": "success"},
+            {"name": v.LINUX_CORE_JOB, "conclusion": "success",
+             "steps": [*host_steps, {"name": v.CREDENTIALS_ON_HOST_STEP, "conclusion": "skipped"}]},
+            {"name": "host / host-tests (ubuntu-24.04, app)", "conclusion": "success", "steps": host_steps},
+            {"name": v.MACOS_HOST_JOB, "conclusion": "success",
+             "steps": [*host_steps, {"name": v.IOS_ON_HOST_STEP, "conclusion": "skipped"}]},
+            {"name": "validation", "conclusion": "failure"}]
+    jobs += [{"name": name, "conclusion": "skipped"}
+             for name in ("tools", "fuzz", "ios", "stress", "packages", "credentials", "windows-package",
+                          "coverage", "candidate", "smoke", "matrix.context", "seal-candidate")]
+    return [dict(job, conclusion=conclusions.get(job["name"], job["conclusion"])) for job in jobs]
+
+
+class DraftGitHub:
+    """Synthetic GitHub REST responses for a PR's earlier runs at one commit; no network."""
+
+    def __init__(self, head_sha, number=7):
+        self.head_sha = head_sha
+        self.runs = [pr_run(960, head_sha=head_sha, head_branch="feature", pull_requests=[{"number": number}],
+                            conclusion="failure", head_commit={"id": head_sha, "tree_id": TREE})]
+        self.jobs = {}
+        self.details = {}
+        self.fail = None
+        self.calls = []
+
+    def __call__(self, path, paginate=False):
+        self.calls.append(path)
+        if self.fail and self.fail in path:
+            raise OSError("synthetic GitHub API failure")
+        path = path.removeprefix(f"repos/{REPOSITORY}/")
+        if path.startswith("actions/workflows/validation.yml/runs?"):
+            assert all(part in path for part in ("event=pull_request", "status=completed", "branch=feature",
+                                                 f"head_sha={self.head_sha}")), path
+            return {"workflow_runs": [run for run in self.runs if run["status"] == "completed"]}
+        match = re.fullmatch(r"actions/runs/(\d+)(?:/attempts/(\d+)/jobs\?per_page=100)?", path)
+        assert match, path
+        if match[2]:
+            assert paginate
+            return [{"jobs": self.jobs.get((int(match[1]), int(match[2])), draft_jobs())}]
+        run = next(run for run in self.runs if run["id"] == int(match[1]))
+        return {**run, **self.details}
+
+
+class DraftReadyReuse(unittest.TestCase):
+    APP = "crates/iptv-app/src/ready.rs"
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = IncrementalRepository(directory.name)
+        self.github = DraftGitHub(self.repo.ready_head)
+        self.stderr = io.StringIO()
+
+    def environment(self, **changes):
+        return {"DRAFT_READY_REUSE": "true", "EVENT": "pull_request", "PR_ACTION": "ready_for_review",
+                "DRAFT": "false", "GITHUB_REPOSITORY": REPOSITORY, "HEAD_REPOSITORY": REPOSITORY,
+                "PR_NUMBER": "7", "HEAD_REF": "feature", "GITHUB_RUN_ID": "970",
+                "BASE_SHA": self.repo.sha("master"), "HEAD_SHA": self.repo.sha(), **changes}
+
+    def lookup(self, **changes):
+        with redirect_stderr(self.stderr):
+            return v.lookup_draft_reuse(self.environment(**changes), self.github, self.repo.root)
+
+    def paths(self):
+        return self.repo.git("diff", "--name-only", f"{self.repo.sha('master')}...HEAD").split()
+
+    def plan(self, **changes):
+        record = self.lookup(**changes)
+        self.assertIsNotNone(record, self.stderr.getvalue())
+        return record, v.select(self.paths(), draft_reuse=record)
+
+    def assert_runs_everything(self, reason, **changes):
+        self.assertIsNone(self.lookup(**changes))
+        self.assertIn(reason, self.stderr.getvalue())
+
+    def test_marking_ready_runs_only_what_the_draft_deferred(self):
+        record, plan = self.plan()
+        self.assertEqual(record, {"run_id": 960, "attempt": 1, "head_sha": self.repo.ready_head,
+                                  "lanes": ["host-linux", "macos-host", "windows", "android"]})
+        whole = v.select(self.paths())
+        draft = v.select(self.paths(), draft=True)
+        self.assertTrue(whole["host"] and whole["windows"] and whole["android"] and whole["coverage"])
+        self.assertEqual((plan["host"], plan["windows"], plan["android"], plan["macos_host"]), (False, False, False, "skip"))
+        # Every lane the draft deferred still runs, exactly as a whole-PR plan selects it.
+        for lane in v.DRAFT_DEFERRED:
+            self.assertEqual(plan[lane], whole[lane], lane)
+        self.assertEqual(draft["deferred"], [lane for lane in v.DRAFT_DEFERRED if whole[lane]])
+        self.assertEqual(plan["draft_reused"], record)
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+        self.assertIn("Draft run 960 attempt 1 passed this commit", self.stderr.getvalue())
+
+    def test_an_app_change_reruns_macos_host_checks_with_the_harness(self):
+        self.repo.commit({self.APP: "pub fn ready() {}\n"}, "app change")
+        self.github = DraftGitHub(self.repo.sha())
+        record, plan = self.plan()
+        self.assertTrue(plan["macos_app"])
+        self.assertEqual(plan["draft_reused"]["lanes"], ["host-linux", "windows", "android"])
+        self.assertIn("macos-host", record["lanes"])
+        # The host job runs its macOS part only: ci.yml skips Linux for host-linux.
+        self.assertEqual((plan["host"], plan["macos_host"]), (True, "host"))
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+
+    def test_only_units_whose_jobs_all_passed_are_reused(self):
+        cases = {
+            "windows / windows": ("failure", "windows"),
+            "android / android-check": ("cancelled", "android"),
+            "host / host-tests (ubuntu-24.04, app)": ("failure", "host-linux"),
+            v.MACOS_HOST_JOB: ("cancelled", "macos-host"),
+        }
+        for name, (conclusion, unit) in cases.items():
+            with self.subTest(name):
+                self.github.jobs = {(960, 1): draft_jobs(**{name: conclusion})}
+                record = self.lookup()
+                self.assertNotIn(unit, record["lanes"])
+                self.assertEqual(len(record["lanes"]), 3)
+        # A required job missing, duplicated, or without its host step is not proof.
+        jobs = draft_jobs()
+        cases = {
+            "missing": [job for job in jobs if job["name"] != "windows / windows"],
+            "duplicated": [*jobs, {"name": "windows / windows", "conclusion": "success"}],
+            "unexpected job": [*jobs, {"name": "windows / other", "conclusion": "failure"}],
+            "no host step": [dict(job, steps=[]) if job["name"] == v.MACOS_HOST_JOB else job for job in jobs],
+        }
+        for name, listed in cases.items():
+            with self.subTest(name):
+                self.assertEqual(len({unit for unit in v.DRAFT_REUSABLE if v.draft_covered(unit, listed)}), 3)
+
+    def test_collocated_credentials_and_ios_need_their_own_passed_step(self):
+        jobs = draft_jobs()
+        self.assertFalse(v.draft_covered("credentials", jobs))
+        self.assertFalse(v.draft_covered("ios", jobs))
+        passed = [dict(job, steps=[{**step, "conclusion": "success"} for step in job["steps"]]) if "steps" in job else job
+                  for job in jobs]
+        self.assertTrue(v.draft_covered("credentials", passed))
+        self.assertTrue(v.draft_covered("ios", passed))
+        standalone = [*jobs, {"name": "ios / compile", "conclusion": "success"},
+                      {"name": "credentials / isolated-broker", "conclusion": "failure"}]
+        self.assertTrue(v.draft_covered("ios", standalone))
+        self.assertFalse(v.draft_covered("credentials", standalone))
+        # A reused unit is dropped from the plan, and the gate expects no host evidence for it.
+        record = {"run_id": 960, "attempt": 1, "head_sha": "a" * 40, "lanes": ["windows", "ios", "credentials"]}
+        plan = v.select([".github/actions/setup/action.yml"], draft_reuse=record)
+        self.assertEqual((plan["ios"], plan["ios_on_host"], plan["credentials"], plan["credentials_on_host"]),
+                         (False, False, False, False))
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+
+    def test_unqualified_or_older_runs_are_never_used(self):
+        run = self.github.runs[0]
+        cases = {
+            "cancelled run": ({"conclusion": "cancelled"}, None),
+            "gate cancelled": ({}, draft_jobs(validation="cancelled")),
+            "failed change detection": ({}, draft_jobs(plan="failure")),
+            "failed helpers": ({}, draft_jobs(helpers="failure")),
+            "fork head": ({"head_repository": {"full_name": "example/fork"}}, None),
+            "other workflow": ({"path": ".github/workflows/ci.yml"}, None),
+            "other pull request": ({"pull_requests": [{"number": 8}]}, None),
+            "other branch": ({"head_branch": "other"}, None),
+            "other commit": ({"head_sha": "9" * 40}, None),
+            "push event": ({"event": "push"}, None),
+            "this run": ({"id": 970}, None),
+        }
+        for name, (changes, jobs) in cases.items():
+            with self.subTest(name):
+                self.github.runs = [{**run, **changes}]
+                self.github.jobs = {(changes.get("id", 960), 1): jobs} if jobs else {}
+                self.assert_runs_everything("No earlier run at this commit qualified")
+        # The run itself is re-read: its latest attempt must still be this commit's.
+        self.github.runs, self.github.jobs = [run], {}
+        for changes in ({"head_sha": "9" * 40}, {"status": "in_progress"}, {"run_attempt": 0}):
+            with self.subTest(details=changes):
+                self.github.details = changes
+                self.assert_runs_everything("No earlier run at this commit qualified")
+        self.github.details = {}
+        # The newest earlier run decides, even when an older one would qualify.
+        self.github.runs = [run, {**run, "id": 965, "created_at": "2026-11-29T18:00:00Z", "conclusion": "cancelled"}]
+        self.assert_runs_everything("No earlier run at this commit qualified")
+        # The latest attempt's jobs are the evidence.
+        self.github.runs = [{**run, "run_attempt": 2}]
+        self.github.jobs = {(960, 1): draft_jobs(), (960, 2): draft_jobs(**{"windows / windows": "failure"})}
+        self.assertNotIn("windows", self.lookup()["lanes"])
+
+    def test_master_changes_to_the_contract_or_the_prs_files_rerun_everything(self):
+        self.repo.on_master({"crates/iptv-core/src/master.rs": "pub fn master() { /* master */ }\n"})
+        self.assertIsNotNone(self.lookup(), self.stderr.getvalue())
+        self.repo.on_master({"crates/iptv-core/src/pr.rs": "pub fn pr() {}\npub fn added_on_master() {}\n"})
+        self.assert_runs_everything("master changed files this pull request changes: crates/iptv-core/src/pr.rs")
+        self.setUp()
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner v2\n"})
+        self.repo.on_master({"tools/ci/validation-plan.py": "# synthetic planner\n"})
+        self.assert_runs_everything("planning inputs changed on master since run 960: tools/ci/validation-plan.py")
+
+    def test_switch_events_forks_and_api_errors_run_everything(self):
+        for changes in ({"DRAFT_READY_REUSE": ""}, {"DRAFT_READY_REUSE": "TRUE"}, {"EVENT": "push"},
+                        {"PR_ACTION": "synchronize"}, {"PR_ACTION": "opened"}, {"PR_ACTION": "reopened"},
+                        {"DRAFT": "true"}):
+            with self.subTest(changes=changes):
+                calls = len(self.github.calls)
+                self.assertIsNone(self.lookup(**changes))
+                self.assertEqual(len(self.github.calls), calls)
+        self.assert_runs_everything("comes from a fork", HEAD_REPOSITORY="example/fork")
+        for failure in ("workflows/", "runs/960", "/jobs?"):
+            with self.subTest(failure=failure):
+                self.github.fail = failure
+                self.assert_runs_everything("synthetic GitHub API failure")
+        self.github.fail = None
+        self.assertIsNotNone(self.lookup())
+
+    def test_the_record_is_checked_where_it_is_trusted(self):
+        record = {"run_id": 960, "attempt": 1, "head_sha": "a" * 40, "lanes": ["host-linux", "windows"]}
+        plan = v.select(["crates/iptv-core/src/pr.rs"], draft_reuse=record)
+        needs = Aggregate.successful_needs(plan)
+        self.assertEqual(v.gate(plan, needs), [])
+        for bad in ({**record, "lanes": ["windows", "host-linux"]}, {**record, "lanes": []}, {**record, "lanes": ["fuzz"]},
+                    {**record, "run_id": "960"}, {**record, "head_sha": "short"}, {**record, "extra": 1}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    v.select(["crates/iptv-core/src/pr.rs"], draft_reuse=bad)
+                self.assertIn("invalid draft run evidence", v.gate({**plan, "draft_reused": bad}, needs))
+        for tier, draft in (("full", False), ("pr", True)):
+            with self.assertRaises(ValueError):
+                v.select([], tier, draft=draft, draft_reuse=record)
+        self.assertIn("only a ready pull request run can reuse its draft run's results",
+                      v.gate({**plan, "tier": "full"}, needs))
+        self.assertIn("a lane reused from the draft run is still selected", v.gate({**plan, "windows": True}, needs))
+        macos = {**record, "lanes": ["macos-host"]}
+        routed = v.select(["crates/iptv-core/src/pr.rs"], draft_reuse=macos)
+        self.assertEqual(routed["macos_host"], "skip")
+        self.assertIn("macOS host checks reused from the draft run are still routed",
+                      v.gate({**routed, "macos_host": "host"}, Aggregate.successful_needs({**routed, "macos_host": "host"})))
+        # A unit the plan does not need is not recorded as reused.
+        self.assertNotIn("draft_reused", v.select(["docs/ci.md"], draft_reuse=record))
+
+
 class EmbeddedMarkdownScanner(unittest.TestCase):
     def test_literal_raw_and_deleted_markdown_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -762,10 +1001,12 @@ class Selection(unittest.TestCase):
         self.assertTrue(plan["fuzz"])
         self.assertTrue(plan["stress"])
 
-    def test_macos_host_uses_packaging_only_when_both_checks_are_selected(self):
+    def test_macos_host_uses_packaging_only_in_the_full_tier_when_both_are_selected(self):
         cases = (
             (["Cargo.lock"], "pr", "host"),
-            (["hosts/macos/Synthetic.swift"], "pr", "packages"),
+            # A PR runs both on parallel runners: the serial job ended last (#334).
+            (["hosts/macos/Synthetic.swift"], "pr", "host"),
+            ([".github/actions/setup/action.yml"], "pr", "host"),
             (["crates/iptv-core/src/guide.rs"], "pr", "host"),
             (["hosts/android/app/build.gradle.kts"], "pr", "skip"),
             (["hosts/ios/Synthetic.swift"], "pr", "skip"),
@@ -778,6 +1019,13 @@ class Selection(unittest.TestCase):
                 self.assertEqual(v.select(paths, tier)["macos_host"], job)
         self.assertFalse(v.select(["hosts/ios/Synthetic.swift"])["ios_on_host"])
         self.assertTrue(v.select(["Cargo.lock"])["ios_on_host"])
+        # The macOS package still builds, and the host job carries the app harness and iOS.
+        plan = v.select(["Cargo.lock", "tools/package-macos.sh"])
+        self.assertIn({"platform": "macos", "os": "macos-15"}, plan["package_matrix"]["include"])
+        self.assertTrue(plan["host"] and plan["macos_app"] and plan["ios_on_host"])
+        needs = Aggregate.successful_needs(plan)
+        self.assertEqual(v.gate(plan, needs), [])
+        self.assertIn("macOS host routing is missing or invalid", v.gate({**plan, "macos_host": "packages"}, needs))
 
     def test_rust_sources_and_tests_select_coverage_but_docs_and_manifests_do_not(self):
         for path in ("crates/iptv-app/src/screens/recordings_view.rs", "crates/iptv-app/tests/app/recordings.rs",
@@ -988,7 +1236,7 @@ class Aggregate(unittest.TestCase):
         # Fast lanes are unchanged, and macOS host checks move off the deferred packaging job.
         for lane in ("host", "windows", "android", "ios", "credentials", "stress", "fuzz"):
             self.assertEqual(draft[lane], ready[lane], lane)
-        self.assertEqual(ready["macos_host"], "packages")
+        self.assertEqual(ready["macos_host"], "host")
         self.assertEqual(draft["macos_host"], "host")
         # Every selected lane passing still fails a draft, naming what it deferred, so a
         # draft's result can never satisfy required checks on the commit once it is ready.
@@ -1053,13 +1301,18 @@ class Aggregate(unittest.TestCase):
         self.assertIn("macOS application harness selection is missing or invalid",
                       v.gate({**docs, "macos_app": True}, self.successful_needs(docs)))
 
-    def test_mac_and_ios_evidence_must_come_from_the_selected_package_runner(self):
-        plan = v.select(["Cargo.lock", "tools/package-macos.sh"])
-        needs = self.successful_needs(plan)
-        self.assertEqual(v.gate(plan, needs), [])
-        needs["host"]["outputs"].update(needs["packages"].pop("outputs"))
-        self.assertIn("macOS host checks did not report success", v.gate(plan, needs))
-        self.assertIn("selected ios: missing successful host verification", v.gate(plan, needs))
+    def test_mac_and_ios_evidence_must_come_from_the_selected_runner(self):
+        # The full tier collocates them on the package runner; a PR on the host runner.
+        for plan, selected, other in ((v.select([], "full"), "packages", "host"),
+                                      (v.select(["Cargo.lock", "tools/package-macos.sh"]), "host", "packages")):
+            with self.subTest(tier=plan["tier"]):
+                self.assertEqual(plan["macos_host"], selected)
+                self.assertTrue(plan["ios_on_host"])
+                needs = self.successful_needs(plan)
+                self.assertEqual(v.gate(plan, needs), [])
+                needs[other].setdefault("outputs", {}).update(needs[selected].pop("outputs"))
+                self.assertIn("macOS host checks did not report success", v.gate(plan, needs))
+                self.assertIn("selected ios: missing successful host verification", v.gate(plan, needs))
 
     def test_dependency_pr_requires_native_evidence_with_both_installers_skipped(self):
         plan = v.select(["Cargo.toml", "Cargo.lock"])

@@ -79,11 +79,15 @@ jobs:
           # a passing ready run plans only from what the PR's own patch changed since
           # that run's head (docs/ci.md). Any doubt plans the whole PR.
           INCREMENTAL_PR_PLAN: ${{ github.event_name == 'pull_request' && vars.VALIDATION_INCREMENTAL_PR_PLAN != 'false' && 'true' || '' }}
+          # On unless the repository variable is 'false' (kill switch): marking a draft
+          # ready at the commit its draft run tested reruns only what that run deferred
+          # or did not pass (docs/ci.md). Any doubt runs every selected lane.
+          DRAFT_READY_REUSE: ${{ github.event_name == 'pull_request' && vars.VALIDATION_DRAFT_READY_REUSE != 'false' && 'true' || '' }}
           PR_ACTION: ${{ github.event.action }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.head_ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          GH_TOKEN: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && vars.VALIDATION_INCREMENTAL_PR_PLAN != 'false')) && github.token || '' }}
+          GH_TOKEN: ${{ (github.event_name == 'push' || (github.event_name == 'pull_request' && (vars.VALIDATION_INCREMENTAL_PR_PLAN != 'false' || vars.VALIDATION_DRAFT_READY_REUSE != 'false'))) && github.token || '' }}
         run: python3 tools/ci/validation-plan.py plan >> "$GITHUB_OUTPUT"
       - name: Read the tool pins for shared CLI lookup
         if: >-
@@ -190,6 +194,8 @@ jobs:
       skip-macos: ${{ needs.plan.outputs.macos_host != 'host' }}
       skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}
       macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && needs.plan.outputs.macos_host == 'host' }}
+      # A master candidate waits for the slowest lane; its macOS full tier runs on two runners (#336).
+      split-macos: ${{ needs.plan.outputs.tier == 'release' && needs.plan.outputs.macos_host == 'host' }}
       ios: ${{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == 'host' }}
       tier: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'full' }}
   ios:

@@ -962,8 +962,13 @@ fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     }
     let mut app = Headless::start(config).unwrap();
     let props = observe_props(&mut app);
-    // The guide stays the start screen.
-    step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
+    // The guide stays the start screen, with both playlists' channels. Not
+    // the groups column: it shows only when the guide was empty first, and
+    // the playlists can load before the combined guide's first build.
+    step(app.wait_for_within(
+        "id:guide-row >> nth=1 >> text:Generated live",
+        Duration::from_secs(20),
+    ));
     assert_eq!(app.screen().count("id:vod-screen").unwrap(), 0);
     let surface = player(&app);
     step(app.open_guide_groups());
@@ -2336,7 +2341,11 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
     store.set_all_playlists(true).unwrap();
     drop(store);
     let mut app = Headless::start(engine(nsh_core::platform::Idiom::Tv)).unwrap();
-    step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
+    // The combined guide's channel, not its groups column (see `discover`).
+    step(app.wait_for_within(
+        "id:guide-row >> text:Generated live",
+        Duration::from_secs(20),
+    ));
     open_movies(&mut app);
     step(app.wait_for("text:Last refresh failed: no answer from the server"));
     empty_action(&mut app, true, "Retry");

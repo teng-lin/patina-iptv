@@ -39,8 +39,8 @@ pub(crate) use catalog_repo::{
 };
 pub(crate) use epg_repo::{EpgRepo, RebuiltSchedule};
 pub(crate) use favorites_repo::{
-    Counted, FavoriteKey, FavoriteOp, FavoriteWrite, FavoritesRepo, Loaded as FavoritesLoaded,
-    OpQueue, Settled, UNSAVED_EDITS,
+    BUSY_BACKOFF_MS, Counted, FavoriteKey, FavoriteOp, FavoriteWrite, FavoritesRepo,
+    Loaded as FavoritesLoaded, OpQueue, Settled, UNSAVED_EDITS,
 };
 pub(crate) use parental_repo::ParentalRepo;
 #[cfg(feature = "native")]

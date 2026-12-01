@@ -838,8 +838,8 @@ Android's dialog. An active recording defers the commit. Keep production
 activation gated on the signed
 [install-over-previous exercises](#upgrade-acceptance).
 
-Set `PATINA_APPIMAGE_HANDOFF=1` for AppImage rehearsals with a listed manifest key.
-AppRun records its image path’s device and inode at startup. About can replace
+An AppImage with a listed manifest key installs updates inside Patina; nothing
+else needs to be enabled. AppRun records its image path’s device and inode at startup. About can replace
 that file after confirmation or save the verified image to a new name on a
 writable filesystem. Patina keeps playing until the viewer restarts it. Each
 replacement preserves the old image beside the installation as
@@ -854,17 +854,22 @@ A Windows installation from the per-user setup (its `patina-package` stamp
 reads `exe`) installs updates inside Patina once the build lists a manifest
 key; nothing else needs to be enabled, and unsigned preview installers are
 accepted. The signed manifest names the setup's exact length and SHA-256.
-Patina moves the downloaded setup into a fresh private directory under
-`%TEMP%` (`patina-setup-*`, with nothing beside it for setup to load), opens it
-denying writers and deletion, and hashes it again while held. After the viewer
-confirms, Patina starts that held file with
-`/PatinaUpdate=1 /NORESTART /NOCLOSEAPPLICATIONS` and closes. A failure to
-start setup is reported in Patina, which keeps running. Every Patina.exe
+Patina downloads the setup into its own per-user directory beside the profile
+(`%LOCALAPPDATA%\Patina.app-update\setup`), never into `%TEMP%`, which TMP or
+TEMP may point at a folder other users can write. It moves the download into a
+fresh directory there (`patina-setup-*`, with nothing beside it for setup to
+load), opens it denying writers and deletion, and hashes it again while held.
+After the viewer confirms, Patina starts that held file with
+`/PatinaUpdate=1 /NORESTART /NOCLOSEAPPLICATIONS`, with TMP and TEMP set to
+the same per-user directory so Inno unpacks there too, and closes. A failure
+to start setup is reported in Patina, which keeps running and keeps the
+verified setup for another try; the Windows error is logged. Every Patina.exe
 holds the mutex `Local\com.hantekllc.iptvrs.running`; with `/PatinaUpdate=1`,
 setup waits up to 45 seconds for it to disappear, then asks the viewer to close
-Patina, as Inno Setup's `AppMutex` would. Setup never asks Restart Manager to
-close another Patina session. A running setup cannot be deleted, so the next
-launch removes the staged directories.
+Patina, as Inno Setup's `AppMutex` would. It checks again just before replacing
+files, in case Patina was opened while the wizard was showing. Setup never asks
+Restart Manager to close another Patina session. A running setup cannot be
+deleted, so the next launch removes the staged directories.
 
 The download comes from Patina's own HTTP client and carries no
 Mark-of-the-Web, so SmartScreen's download prompt does not apply. Windows 11's
@@ -915,8 +920,8 @@ inside Patina requires additional authentication and platform capabilities:
 | Direct Android APK | Direct builds stream a manifest-authorized APK into a `PackageInstaller` session limited to Patina's own package, verify its size and digest, and commit only an exact match. Android then confirms the installation and enforces the signing identity and a higher version code. Store builds stay on their distribution channel. |
 | Windows per-user setup | Builds with a manifest key download the manifest-authorized setup, hold it against change while checking its size and digest again, then ask to close Patina and start it; setup waits for Patina to exit. Unsigned previews install too. Smart App Control may block an unsigned setup. |
 | macOS app | Builds with a committed Sparkle key use pinned Sparkle and its signed appcast for download, installation and relaunch, ad hoc signed builds included. Without the key, the DMG downloads manually. See [macOS in-app updates](#macos-in-app-updates). |
-| Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
-| Linux DEB, RPM, pacman | Download the matching package and apply it using the system package tool. GitHub availability does not promise availability from a configured package repository. |
+| Linux AppImage | Builds with a manifest key show the signed release summary, download the manifest-authorized image, verify its size and digest, and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
+| Linux DEB, RPM, pacman | Builds with a manifest key show the signed release summary, the manifest-authorized package's address and SHA-256, and the command that installs it (`sudo apt install ./…deb`, `sudo dnf install ./…rpm`, `sudo pacman -U ./…pkg.tar.zst`), with actions to copy the command or open the address. Patina never installs these packages itself (no PackageKit, no pkexec). GitHub availability does not promise availability from a configured package repository. |
 
 Authentication failure never enables installation. An explicit **Download
 package** browser action remains available when a signed manifest or appcast is
@@ -950,8 +955,11 @@ key](#signed-update-manifest), [platform
 signing](#platform-signing) and [install-over-previous
 acceptance](#upgrade-acceptance). The unsigned macOS and Windows previews do not
 become signed merely by enabling this UI. Enable each platform's installation
-route only after its own acceptance passes. Build settings are under [native
-update checks](#native-update-checks).
+route only after its own acceptance passes. Windows has no separate switch: its
+per-user setup installs in-app as soon as a manifest key is committed, unsigned
+previews included, so pass the Windows [upgrade
+acceptance](#upgrade-acceptance) before committing the first key. Build settings
+are under [native update checks](#native-update-checks).
 
 ### Update verification
 

@@ -1,4 +1,6 @@
 //! A viewer-confirmed full AppImage upgrade. The current process keeps running.
+//! A deb, rpm or pacman install is shown the verified package and the command
+//! that installs it: Patina never installs those itself.
 use super::UpdatePrompts;
 use iptv_core::message::key;
 use iptv_runtime::Runtime;
@@ -7,20 +9,29 @@ use nsh_base::alert_dialog;
 use nsh_core::{element::pick_save_path, file_dialog::SaveDialog};
 use std::rc::Rc;
 
-pub(super) async fn update(owner: &Rc<Runtime>, prompts: &impl UpdatePrompts, asset: ReleaseAsset) {
+pub(super) async fn update(
+    owner: &Rc<Runtime>,
+    prompts: &impl UpdatePrompts,
+    asset: ReleaseAsset,
+    summary: &str,
+) {
     let image = owner.running_appimage().await;
     if prompts.cancelled() || !prompts.is_open() {
         return;
     }
+    // The signed release summary, then the file a replacement would change.
+    let description = match &image {
+        Some(image) => format!("{summary}\n\n{}", image.path().display()),
+        None => summary.to_owned(),
+    };
     let mut prompt = alert_dialog()
         .title(prompts.translate(key("Update AppImage")))
+        .description(description)
         .cancel("cancel", prompts.translate(key("Cancel")))
         .action("save", prompts.translate(key("Save as…")))
         .close_on_escape(true);
-    if let Some(image) = &image {
-        prompt = prompt
-            .description(image.path().display().to_string())
-            .action("replace", prompts.translate(key("Replace installed file")));
+    if image.is_some() {
+        prompt = prompt.action("replace", prompts.translate(key("Replace installed file")));
     }
     let answer = prompt.show().await.ok().and_then(|r| r.action);
     if prompts.cancelled() {
@@ -148,4 +159,103 @@ pub(super) async fn update(owner: &Rc<Runtime>, prompts: &impl UpdatePrompts, as
         .close_on_escape(true)
         .show()
         .await;
+}
+
+/// The verified package for a deb, rpm or pacman install, and the command
+/// that installs it. Patina never installs it itself: no PackageKit, no pkexec.
+pub(crate) struct Instructions {
+    url: String,
+    sha256: String,
+    command: String,
+    summary: String,
+}
+
+impl Instructions {
+    /// Only a system package the manifest authorized has instructions.
+    pub(super) fn new(asset: &ReleaseAsset, summary: String) -> Option<Self> {
+        let name = asset.url().rsplit('/').next()?;
+        Some(Self {
+            url: asset.url().to_owned(),
+            sha256: asset.sha256().to_owned(),
+            command: install_command(name)?,
+            summary,
+        })
+    }
+
+    pub(super) async fn show(self, prompts: &impl UpdatePrompts) {
+        let description = format!(
+            "{}\n\n{}\n{}\nSHA-256: {}\n\n{}\n{}",
+            self.summary,
+            prompts.translate(key("Download the verified package:")),
+            self.url,
+            self.sha256,
+            prompts.translate(key(
+                "Then, in a terminal in the folder you saved it to, run:"
+            )),
+            self.command,
+        );
+        let answer = alert_dialog()
+            .title(prompts.translate(key("Update available")))
+            .description(description)
+            .cancel("close", prompts.translate(key("Close")))
+            .action("copy", prompts.translate(key("Copy command")))
+            .action("download", prompts.translate(key("Download package")))
+            .close_on_escape(true)
+            .show()
+            .await;
+        if prompts.cancelled() {
+            return;
+        }
+        match answer.ok().and_then(|r| r.action).as_deref() {
+            Some("copy") => {
+                nsh_core::prelude::set_clipboard(self.command);
+                prompts.notify(key("Copied install command."));
+            }
+            Some("download") => prompts.open_url(&self.url).await,
+            _ => {}
+        }
+    }
+}
+
+/// The command that installs the package file `name` from the current
+/// directory, by its system's package manager.
+fn install_command(name: &str) -> Option<String> {
+    let manager = if name.ends_with(".deb") {
+        "sudo apt install"
+    } else if name.ends_with(".rpm") {
+        "sudo dnf install"
+    } else if name.ends_with(".pkg.tar.zst") {
+        "sudo pacman -U"
+    } else {
+        return None;
+    };
+    Some(format!("{manager} ./{name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::install_command;
+
+    #[test]
+    fn each_system_package_names_its_own_install_command() {
+        for (name, command) in [
+            (
+                "Patina-9.8.7-linux-x86_64.deb",
+                "sudo apt install ./Patina-9.8.7-linux-x86_64.deb",
+            ),
+            (
+                "Patina-9.8.7-linux-x86_64.rpm",
+                "sudo dnf install ./Patina-9.8.7-linux-x86_64.rpm",
+            ),
+            (
+                "Patina-9.8.7-linux-x86_64.pkg.tar.zst",
+                "sudo pacman -U ./Patina-9.8.7-linux-x86_64.pkg.tar.zst",
+            ),
+        ] {
+            assert_eq!(install_command(name).as_deref(), Some(command));
+        }
+        for name in ["Patina-9.8.7-linux-x86_64.AppImage", "Patina.tar.zst", ""] {
+            assert_eq!(install_command(name), None, "{name}");
+        }
+    }
 }

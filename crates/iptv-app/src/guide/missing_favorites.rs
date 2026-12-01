@@ -101,22 +101,22 @@ pub(crate) fn choices(missing: &[Key]) -> Vec<String> {
     ]
 }
 
-/// The favorites a confirmation names, carried in its removal entry's value.
+/// The favorites a confirmation names, carried in its removal entry's
+/// value: a JSON list of [playlist id, channel id] pairs, so any channel id
+/// round-trips.
 pub(crate) fn encode(missing: &[Key]) -> String {
-    missing
+    let pairs: Vec<(i64, &str)> = missing
         .iter()
-        .map(|(source, channel)| format!("{}\u{1f}{channel}", source.0))
-        .collect::<Vec<_>>()
-        .join("\u{1e}")
+        .map(|(source, channel)| (source.0, channel.as_str()))
+        .collect();
+    serde_json::to_string(&pairs).unwrap_or_default()
 }
 
 pub(crate) fn decode(value: &str) -> Vec<Key> {
-    value
-        .split('\u{1e}')
-        .filter_map(|key| {
-            let (source, channel) = key.split_once('\u{1f}')?;
-            Some((SourceId(source.parse().ok()?), channel.to_owned()))
-        })
+    serde_json::from_str::<Vec<(i64, String)>>(value)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(source, channel)| (SourceId(source), channel))
         .collect()
 }
 
@@ -224,6 +224,10 @@ mod tests {
         let keys = vec![
             (SourceId(1), "generated:a".to_owned()),
             (SourceId(12), "https://example.invalid/b?x=1".to_owned()),
+            (
+                SourceId(3),
+                "generated\u{1e}with\u{1f}separators\",\"]".to_owned(),
+            ),
         ];
         assert_eq!(decode(&encode(&keys)), keys);
         assert!(decode("").is_empty());

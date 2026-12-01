@@ -122,7 +122,7 @@ pub use history::{HISTORY_LIMIT, HistoryEntry, PRUNE_SLACK};
 pub use library_preferences::{GroupRow, SourcePolicy};
 pub use migrate::SCHEMA_VERSION;
 pub use organize::{CustomGroup, CustomGroupId, MoveTarget, OrderScope};
-pub use overlay::{EpgOverride, FavoriteOp, OrphanedOverlay};
+pub use overlay::{EpgOverride, FavoriteBatch, FavoriteOp, OrphanedOverlay};
 pub use search::SearchBackend;
 pub use sources::{CatalogCounts, ImportErrorKind, ImportStatus, SourceSummary, StoredSource};
 
