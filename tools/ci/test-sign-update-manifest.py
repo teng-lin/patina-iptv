@@ -92,9 +92,29 @@ def release(version, platforms=("android", "windows", "macos", "linux")):
     }, REPOSITORY)
 
 
+def synthetic_appimage(version):
+    """Bytes with the header the AppImage replacement checks (a 64-bit
+    little-endian ELF, AppImage type 2, x86-64), then a synthetic body."""
+    header = bytearray(20)
+    header[0:6] = b"\x7fELF\x02\x01"
+    header[8:11] = b"AI\x02"
+    header[18:20] = bytes([62, 0])
+    return bytes(header) + f"synthetic AppImage {version}\n".encode()
+
+
+def with_appimage(value, image):
+    """`value` with its AppImage package naming `image`'s length and digest."""
+    for package in value["packages"]:
+        if package["format"] == "appimage":
+            package.update(length=len(image), sha256=hashlib.sha256(image).hexdigest())
+    return manifest.validate(value, REPOSITORY)
+
+
 def fixtures():
     current, successor, unknown = synthetic_key("current"), synthetic_key("successor"), synthetic_key("unknown")
     older, newer = manifest.encode(release("9.8.7")), manifest.encode(release("9.8.8", ("android",)))
+    image = synthetic_appimage("9.8.7")
+    appimage = manifest.encode(with_appimage(release("9.8.7"), image))
     files = {
         # Signed bytes: a checkout that converts line endings (Windows) would
         # break every signature, so git keeps these files byte for byte.
@@ -111,6 +131,11 @@ def fixtures():
         "9.8.7.other-version.minisig": manifest.sign(older, *current, manifest.trusted_comment("9.8.8")),
         "9.8.7.other-purpose.minisig": manifest.sign(older, *current, "patina-sparkle-appcast v1 9.8.7"),
         "9.8.7.unknown-key.minisig": manifest.sign(older, *unknown, manifest.trusted_comment("9.8.7")),
+        # 9.8.7 whose AppImage is a synthetic image an update can replace
+        # the running one with.
+        "9.8.7.appimage.json": appimage,
+        "9.8.7.appimage.json.minisig": manifest.sign(appimage, *current, manifest.trusted_comment("9.8.7")),
+        "Patina-9.8.7-linux-x86_64.AppImage": image,
     }
     return {name: value.encode() if isinstance(value, str) else value for name, value in files.items()}
 

@@ -2,6 +2,8 @@
 //! The only network endpoint is a generated loopback GitHub API fixture.
 use super::personalization::{self, step};
 use iptv_settings::{Settings, Value};
+#[cfg(target_os = "linux")]
+use nsh_testing::DialogAnswer;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -951,6 +953,7 @@ type Routes = Arc<Mutex<std::collections::HashMap<String, (u16, Vec<u8>)>>>;
 
 /// A loopback release host serving the signed manifest fixtures by path.
 struct Releases {
+    base: String,
     routes: Routes,
     requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
@@ -1030,6 +1033,7 @@ impl Releases {
             }
         });
         Self {
+            base: format!("http://{address}"),
             routes,
             requests,
             stop,
@@ -1286,4 +1290,224 @@ fn a_signed_release_s_launch_notice_shows_over_full_screen_and_its_summary_in_th
         requests.iter().all(|path| path.starts_with("/releases/")),
         "only the signed manifest was asked, never the GitHub API: {requests:?}"
     );
+}
+
+/// The signed 9.8.7 manifest and its signature, served where a release
+/// build looks for them.
+#[cfg(target_os = "linux")]
+fn serve_signed_9_8_7(releases: &Releases) {
+    releases.serve(
+        "/releases/latest/download/update.json",
+        200,
+        manifest_fixture("9.8.7.json"),
+    );
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        manifest_fixture("9.8.7.json.minisig"),
+    );
+}
+
+/// #511 phase 3: a deb install is shown the signed summary, the package the
+/// manifest names with its SHA-256, and the command that installs it, which
+/// it can copy. Patina downloads and installs nothing itself.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_deb_install_shows_the_verified_package_and_the_command_that_installs_it() {
+    let Some(home) = isolated!() else { return };
+    // SAFETY: isolated! gives this scenario a fresh process; nothing reads
+    // the environment yet.
+    unsafe { std::env::set_var("IPTV_TEST_PACKAGE_FORMAT", "deb") };
+    let releases = Releases::start();
+    serve_signed_9_8_7(&releases);
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    about(app);
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    app.answer_dialogs_myself();
+    step(app.press("id:app-update-panel >> text:Download package"));
+    let dialog = next_dialog(app, 0, "the install instructions");
+    let command = "sudo apt install ./Patina-9.8.7-linux-x86_64.deb";
+    assert_eq!(dialog.title.as_deref(), Some("Update available"));
+    assert_eq!(
+        dialog.message.as_deref(),
+        Some(
+            "Synthetic release 9.8.7.\n\n• Playback starts sooner.\n• Guide rows keep their focus.\n\n\
+             Download the verified package:\n\
+             https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb\n\
+             SHA-256: b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2\n\n\
+             Then, in a terminal in the folder you saved it to, run:\n\
+             sudo apt install ./Patina-9.8.7-linux-x86_64.deb"
+        )
+    );
+    assert_eq!(
+        dialog.buttons,
+        ["Close", "Copy command", "Download package"]
+    );
+    step(app.answer_dialog(DialogAnswer::Press("Copy command".into())));
+    step(app.wait_for("text:Copied install command."));
+    assert_eq!(app.screen().clipboard(), Some(command));
+    // Download package opens the verified address; Patina fetches nothing.
+    step(app.press("id:app-update-panel >> text:Download package"));
+    next_dialog(app, 1, "the install instructions again");
+    step(app.answer_dialog(DialogAnswer::Press("Download package".into())));
+    let url = "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb";
+    step(app.wait_until(
+        "the package address opens",
+        Duration::from_secs(5),
+        |screen| screen.opened_urls() == [url],
+    ));
+    let requests = releases.requests();
+    assert!(
+        requests
+            .iter()
+            .all(|path| path.starts_with("/releases/") && !path.contains("Patina-9.8.7")),
+        "only the signed manifest was read, never a package: {requests:?}"
+    );
+}
+
+/// #511 phase 3, N-1 to N with synthetic bytes: an AppImage started from a
+/// writable file is shown the signed summary and the file, downloads the
+/// image the manifest names (checked against its size and SHA-256, and for
+/// an AppImage header), and on confirmation replaces that file, keeping the
+/// old image beside it. `9.8.7.appimage.json` is `9.8.7.json` naming the
+/// synthetic image beside it (`tools/ci/test-sign-update-manifest.py
+/// --write-fixtures`).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_one() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Some(home) = isolated!() else { return };
+    let applications = home.path().join("Applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    let image = applications.join("Patina.AppImage");
+    std::fs::write(&image, b"previous image").unwrap();
+    std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = std::fs::metadata(&image).unwrap();
+    let releases = Releases::start();
+    releases.serve(
+        "/releases/latest/download/update.json",
+        200,
+        manifest_fixture("9.8.7.appimage.json"),
+    );
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        manifest_fixture("9.8.7.appimage.json.minisig"),
+    );
+    let update = manifest_fixture("Patina-9.8.7-linux-x86_64.AppImage");
+    releases.serve("/asset", 200, update.clone());
+    // SAFETY: isolated! gives this scenario a fresh process; the fixture's
+    // thread never reads the environment, and the app has not started.
+    unsafe {
+        std::env::set_var("IPTV_TEST_PACKAGE_FORMAT", "appimage");
+        // What AppRun exports for the image it started from.
+        std::env::set_var("APPIMAGE", &image);
+        std::env::set_var(
+            "PATINA_APPIMAGE_ID",
+            format!("{}:{}", meta.dev(), meta.ino()),
+        );
+        std::env::set_var(
+            "IPTV_TEST_UPDATE_DOWNLOAD_API",
+            format!("{}/asset", releases.base),
+        );
+    }
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    about(app);
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    app.answer_dialogs_myself();
+    step(app.press("id:app-update-panel >> text:Download and update"));
+    // The signed summary, then the file a replacement changes.
+    let prompt = next_dialog(app, 0, "the AppImage update prompt");
+    assert_eq!(prompt.title.as_deref(), Some("Update AppImage"));
+    assert_eq!(
+        prompt.message,
+        Some(format!(
+            "Synthetic release 9.8.7.\n\n• Playback starts sooner.\n• Guide rows keep their focus.\n\n{}",
+            image.display()
+        ))
+    );
+    assert_eq!(
+        prompt.buttons,
+        ["Cancel", "Save as…", "Replace installed file"]
+    );
+    step(app.answer_dialog(DialogAnswer::Press("Replace installed file".into())));
+    let confirm = next_dialog(app, 1, "the confirmation after the verified download");
+    assert_eq!(confirm.title.as_deref(), Some("Install update?"));
+    assert_eq!(
+        std::fs::read(&image).unwrap(),
+        b"previous image",
+        "nothing changes before the confirmation"
+    );
+    step(app.answer_dialog(DialogAnswer::Press("Install update".into())));
+    let done = next_dialog(app, 2, "the restart notice");
+    assert_eq!(
+        done.title.as_deref(),
+        Some("Restart Patina to use the update.")
+    );
+    assert_eq!(std::fs::read(&image).unwrap(), update);
+    let replaced = std::fs::metadata(&image).unwrap();
+    assert_ne!(replaced.ino(), meta.ino(), "a new file took the name");
+    assert_eq!(replaced.permissions().mode() & 0o777, 0o755);
+    let previous: Vec<_> = std::fs::read_dir(&applications)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "Patina.AppImage")
+        .collect();
+    let backup = format!("Patina.AppImage.{}.previous", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        previous,
+        std::slice::from_ref(&backup),
+        "only the backup is left beside it"
+    );
+    assert_eq!(
+        std::fs::read(applications.join(&backup)).unwrap(),
+        b"previous image"
+    );
+    assert!(
+        done.message
+            .as_deref()
+            .is_some_and(|m| m.ends_with(&backup)),
+        "{done:?}"
+    );
+    step(app.answer_dialog(DialogAnswer::Press("Close".into())));
+    let requests = releases.requests();
+    assert_eq!(
+        requests.iter().filter(|path| *path == "/asset").count(),
+        1,
+        "{requests:?}"
+    );
+}
+
+/// The dialog the app shows after the `shown` ones before it, left for the
+/// test to answer (`answer_dialogs_myself`).
+#[cfg(target_os = "linux")]
+fn next_dialog(app: &mut super::Headless, shown: usize, what: &str) -> Shown {
+    step(app.wait_until(what, Duration::from_secs(20), |screen| {
+        screen.dialogs().len() > shown
+    }));
+    let dialog = app.pending_dialog().expect(what);
+    Shown {
+        title: dialog.title.clone(),
+        message: dialog.message.clone(),
+        buttons: dialog.buttons.iter().map(|b| b.text.clone()).collect(),
+    }
+}
+
+/// A native dialog as the viewer sees it.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct Shown {
+    title: Option<String>,
+    message: Option<String>,
+    buttons: Vec<String>,
 }

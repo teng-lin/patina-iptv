@@ -65,6 +65,10 @@ impl ReleaseAsset {
     pub fn url(&self) -> &str {
         &self.url
     }
+    /// The package's SHA-256, as the signed manifest gives it.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
     pub fn android_code(&self) -> Option<u64> {
         self.android_code
     }

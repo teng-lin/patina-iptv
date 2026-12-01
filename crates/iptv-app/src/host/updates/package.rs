@@ -14,7 +14,14 @@ pub(crate) enum PackageAction {
     #[cfg(target_os = "android")]
     Install(iptv_runtime::app_updates::ReleaseAsset),
     #[cfg(target_os = "linux")]
-    AppImage(iptv_runtime::app_updates::ReleaseAsset),
+    AppImage {
+        asset: iptv_runtime::app_updates::ReleaseAsset,
+        summary: String,
+    },
+    /// A deb, rpm or pacman install: Patina shows the verified package and
+    /// the command that installs it, and never installs it itself.
+    #[cfg(target_os = "linux")]
+    Instructions(super::linux::Instructions),
     #[cfg(windows)]
     Windows(iptv_runtime::app_updates::ReleaseAsset),
     Download(String),
@@ -26,7 +33,9 @@ impl PackageAction {
             #[cfg(target_os = "macos")]
             Self::MacOS(_) => key("Download and update"),
             #[cfg(target_os = "linux")]
-            Self::AppImage(_) => key("Update AppImage"),
+            Self::AppImage { .. } => key("Update AppImage"),
+            #[cfg(target_os = "linux")]
+            Self::Instructions(_) => key("Download package"),
             #[cfg(windows)]
             Self::Windows(_) => key("Download and update"),
             #[cfg(target_os = "android")]
@@ -40,7 +49,11 @@ impl PackageAction {
             #[cfg(target_os = "macos")]
             Self::MacOS(version) => super::macos::update(_owner, prompts, version).await,
             #[cfg(target_os = "linux")]
-            Self::AppImage(asset) => super::linux::update(_owner, prompts, asset).await,
+            Self::AppImage { asset, summary } => {
+                super::linux::update(_owner, prompts, asset, &summary).await
+            }
+            #[cfg(target_os = "linux")]
+            Self::Instructions(instructions) => instructions.show(prompts).await,
             #[cfg(windows)]
             Self::Windows(asset) => {
                 let owner = _owner;
@@ -244,6 +257,12 @@ pub(super) fn installed(metadata: Metadata) -> iptv_runtime::app_updates::Instal
         installed.format = None;
         installed.minimum = serde_json::json!({"androidApi": 26});
     }
+    // Synthetic scenarios name the Linux package format a release stamps
+    // beside the executable (`patina-package`).
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    if let Ok(format) = std::env::var("IPTV_TEST_PACKAGE_FORMAT") {
+        installed.format = Some(format);
+    }
     if let Some((code, api)) = metadata.android_build {
         installed.format = Some("apk".into());
         installed.android_code = Some(code);
@@ -271,14 +290,20 @@ pub(crate) async fn action_for(
     if super::macos::supported() {
         return Ok(Some(PackageAction::MacOS(check.release.version.clone())));
     }
-    if !automatic_install_supported(metadata) {
+    if !automatic_install_supported(metadata) && !verified_instructions_supported() {
         return manual();
     }
     if !verified_updates(metadata.android_build) {
         return manual();
     }
     let verified = owner.check_app_update(installed(metadata)).await;
-    let UpdateResult::Available { version, asset, .. } = verified else {
+    let UpdateResult::Available {
+        version,
+        asset,
+        summary,
+        ..
+    } = verified
+    else {
         // Verification failure never falls back to an unverified installer.
         return Err(key("The update could not be verified. Try again."));
     };
@@ -286,12 +311,14 @@ pub(crate) async fn action_for(
         return Err(key("The update could not be verified. Try again."));
     }
     #[cfg(target_os = "linux")]
-    if cfg!(target_arch = "x86_64")
-        && option_env!("PATINA_APPIMAGE_HANDOFF") == Some("1")
-        && asset.url().ends_with(".AppImage")
-    {
-        return Ok(Some(PackageAction::AppImage(asset)));
+    if cfg!(target_arch = "x86_64") && asset.url().ends_with(".AppImage") {
+        return Ok(Some(PackageAction::AppImage { asset, summary }));
     }
+    #[cfg(target_os = "linux")]
+    if let Some(instructions) = super::linux::Instructions::new(&asset, summary.clone()) {
+        return Ok(Some(PackageAction::Instructions(instructions)));
+    }
+    let _ = summary;
     // The signed manifest authorizes the exact setup bytes. The installer
     // itself carries no Authenticode signature yet, so a preview installs too.
     #[cfg(windows)]
@@ -318,10 +345,7 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        let format = std::env::current_exe()
-            .ok()
-            .and_then(|exe| std::fs::read_to_string(exe.parent()?.join("patina-package")).ok());
-        appimage_install_enabled(option_env!("PATINA_APPIMAGE_HANDOFF"), format.as_deref())
+        linux_format().as_deref() == Some("appimage")
     }
     #[cfg(windows)]
     {
@@ -335,15 +359,30 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
     false
 }
 
-#[cfg(any(
-    target_os = "linux",
-    all(
-        test,
-        any(target_os = "android", target_os = "windows", target_os = "macos")
-    )
-))]
-fn appimage_install_enabled(handoff: Option<&str>, format: Option<&str>) -> bool {
-    handoff == Some("1") && format.is_some_and(|format| format.trim() == "appimage")
+/// Whether a deb, rpm or pacman install with a manifest key is shown the
+/// verified package and its install command.
+fn verified_instructions_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        verified_updates(None)
+            && linux_format()
+                .is_some_and(|format| matches!(format.as_str(), "deb" | "rpm" | "pacman"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// The Linux package format, stamped beside the executable because the four
+/// formats share one build.
+#[cfg(target_os = "linux")]
+fn linux_format() -> Option<String> {
+    #[cfg(feature = "test-support")]
+    if let Ok(format) = std::env::var("IPTV_TEST_PACKAGE_FORMAT") {
+        return Some(format);
+    }
+    let exe = std::env::current_exe().ok()?;
+    let format = std::fs::read_to_string(exe.parent()?.join("patina-package")).ok()?;
+    Some(format.trim().to_owned())
 }
 
 /// Whether the active native installer still offers genuine cancellation.
@@ -400,15 +439,5 @@ mod tests {
         metadata.direct_apk = Some(false);
         metadata.android_build = None;
         assert!(metadata.ready());
-    }
-
-    #[test]
-    fn a_shared_linux_binary_only_installs_from_an_appimage_package() {
-        assert!(appimage_install_enabled(Some("1"), Some("appimage\n")));
-        for format in [None, Some("deb"), Some("rpm"), Some("pacman")] {
-            assert!(!appimage_install_enabled(Some("1"), format));
-        }
-        assert!(!appimage_install_enabled(None, Some("appimage")));
-        assert!(!appimage_install_enabled(Some("0"), Some("appimage")));
     }
 }

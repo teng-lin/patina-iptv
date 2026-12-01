@@ -392,3 +392,7 @@ iptv-runtime/src/network.rs	{what} exceeds its byte budget
 iptv-app/src/screens/cast_pairing.rs	sudo firewall-cmd --permanent --add-rich-rule='rule family="{family}" source address="{source}" port port="{port}" protocol="{proto}" accept'
 iptv-app/src/screens/cast_pairing.rs	sudo ufw allow from {source} to any port {port} proto {proto}
 iptv-app/src/screens/cast_pairing.rs	sudo firewall-cmd --reload
+# Literal Linux package-manager commands; shell syntax is not translated.
+iptv-app/src/host/updates/linux.rs	sudo apt install
+iptv-app/src/host/updates/linux.rs	sudo dnf install
+iptv-app/src/host/updates/linux.rs	sudo pacman -U

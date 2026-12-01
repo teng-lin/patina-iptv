@@ -16,6 +16,16 @@ is below 1.0, a minor release may change behavior.
   needed. Until then, Windows opens the release page as before. Windows 11's
   Smart App Control may block the unsigned installer, as it blocks a manual
   install.
+- The Linux AppImage can update itself from inside Patina once releases
+  publish a signed update manifest. **Update AppImage** shows the release
+  summary, downloads the image the manifest names, checks it, and, once you
+  confirm, replaces the AppImage you started, keeping the old one beside it
+  as `<file>.<old-version>.previous`. Restart Patina to use the new version.
+- For the `.deb`, `.rpm` and pacman packages, **Download package** now shows
+  the release summary, the checked package's address and SHA-256, and the
+  command that installs it (`sudo apt install`, `sudo dnf install` or
+  `sudo pacman -U`), which you can copy. Patina never installs these
+  packages itself.
 - Windows video playback now uses GPU hardware decoding (`d3d11va`) when
   supported and Direct3D 11 ANGLE rendering at native display resolution up to
   3840×2160 when bundled with the GPU-enabled Windows runtime instead of CPU

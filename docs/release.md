@@ -833,8 +833,8 @@ About action to download the selected build and confirm installation. An
 active recording defers the handoff. Keep production activation gated on the
 signed [install-over-previous exercises](#upgrade-acceptance).
 
-Set `PATINA_APPIMAGE_HANDOFF=1` for AppImage rehearsals with a listed manifest key.
-AppRun records its image path’s device and inode at startup. About can replace
+An AppImage with a listed manifest key installs updates inside Patina; nothing
+else needs to be enabled. AppRun records its image path’s device and inode at startup. About can replace
 that file after confirmation or save the verified image to a new name on a
 writable filesystem. Patina keeps playing until the viewer restarts it. Each
 replacement preserves the old image beside the installation as
@@ -915,8 +915,8 @@ inside Patina requires additional authentication and platform capabilities:
 | Direct Android APK | Opt-in builds download a manifest-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
 | Windows per-user setup | Builds with a manifest key download the manifest-authorized setup, hold it against change while checking its size and digest again, then ask to close Patina and start it; setup waits for Patina to exit. Unsigned previews install too. Smart App Control may block an unsigned setup. |
 | macOS app | Builds with a committed Sparkle key use pinned Sparkle and its signed appcast for download, installation and relaunch, ad hoc signed builds included. Without the key, the DMG downloads manually. See [macOS in-app updates](#macos-in-app-updates). |
-| Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
-| Linux DEB, RPM, pacman | Download the matching package and apply it using the system package tool. GitHub availability does not promise availability from a configured package repository. |
+| Linux AppImage | Builds with a manifest key show the signed release summary, download the manifest-authorized image, verify its size and digest, and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
+| Linux DEB, RPM, pacman | Builds with a manifest key show the signed release summary, the manifest-authorized package's address and SHA-256, and the command that installs it (`sudo apt install ./…deb`, `sudo dnf install ./…rpm`, `sudo pacman -U ./…pkg.tar.zst`), with actions to copy the command or open the address. Patina never installs these packages itself (no PackageKit, no pkexec). GitHub availability does not promise availability from a configured package repository. |
 
 Authentication failure never enables installation. An explicit **Download
 package** browser action remains available when a signed manifest or appcast is
