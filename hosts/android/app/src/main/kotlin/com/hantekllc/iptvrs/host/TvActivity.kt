@@ -64,6 +64,7 @@ open class TvActivity : Activity() {
             return
         }
         mark("activity created")
+        noRecentsScreenshot()
         edgeToEdge()
         landscapeOnPhones(resources.configuration)
         nsh = NshView(this)
@@ -105,6 +106,20 @@ open class TvActivity : Activity() {
         nsh.runRustApp("nsh")
         hostMounted = true
         mark("rust app started")
+    }
+
+    /**
+     * Recents shows the app's theme, not a picture of what was on screen.
+     * Leaving the app otherwise makes the window manager capture every
+     * layer of the task, the playing video surfaces included, while it
+     * holds its global lock. With two multiview players on a slow device
+     * that held the lock for 14 s, and every window and activity call
+     * (this activity's own stop among them) waited (#445). The picture
+     * would also be a stale frame of a channel parental controls may lock.
+     * TVs take no such snapshot; before API 33 there is no opt-out.
+     */
+    private fun noRecentsScreenshot() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
     }
 
     /** Called after loading the Rust library, before mounting any app state. */

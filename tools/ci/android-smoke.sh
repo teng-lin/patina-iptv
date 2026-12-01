@@ -130,6 +130,11 @@ guest_evidence() {
   adb shell dumpsys activity lastanr > "$out/last-anr.log" || true
   adb shell dumpsys dropbox --print > "$out/dropbox-at-failure.log" || true
   adb shell top -b -H -n 1 -m 40 > "$out/guest-top-at-failure.log" || true
+  # A system_server lock held for seconds names what every waiting command
+  # waited on, as the recents snapshot did in #445: the first wait per holder.
+  grep -E 'Long monitor contention with owner .* for [0-9]+\.[0-9]+s$' "$out/logcat-at-failure.log" |
+    awk '{ site = $0; sub(/^.*with owner /, "", site); sub(/ waiters=.*$/, "", site) }
+      !seen[site]++ { print "held lock: " $0 }' | head -5 >&2 || true
   phase="failure diagnostics"
 }
 fail() {

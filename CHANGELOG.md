@@ -9,6 +9,11 @@ is below 1.0, a minor release may change behavior.
 
 ### Changed
 
+- On Android 13 and later phones and tablets, Patina's card in the recent
+  apps shows a plain Patina background, not a still of the channel that was
+  playing. Pressing Home during multiview no longer stalls the system for
+  seconds on slow devices while it took that picture, and a channel that
+  parental controls lock no longer stays visible there.
 - Windows can install updates from inside Patina once releases publish a
   signed update manifest. **Download and update** downloads the setup the
   manifest names, checks it, and, once you confirm, closes Patina and opens
