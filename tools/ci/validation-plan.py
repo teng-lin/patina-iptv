@@ -239,7 +239,8 @@ RECENT_PR_RUNS = 50
 DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke", "macos_app")
 
 
-def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None, incremental=None):
+def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None, incremental=None,
+           draft_reuse=None):
     if tier not in ("pr", "full", "release"):
         raise ValueError(f"unknown validation tier: {tier}")
     if incremental is not None:
@@ -250,6 +251,9 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
     if reuse is not None and (tier != "release" or candidate_build is not True):
         raise ValueError("only a master candidate can reuse pull request results")
     reused = reused_lanes(reuse) if reuse is not None else []
+    if draft_reuse is not None and (tier != "pr" or draft is not False):
+        raise ValueError("only a ready pull request run can reuse its draft run's results")
+    draft_covered_lanes = draft_reuse_record(draft_reuse)["lanes"] if draft_reuse is not None else []
     if type(draft) is not bool or (draft and tier != "pr"):
         raise ValueError("only pull request validation can be a draft")
     if type(candidate_build) is not bool or (candidate_build and tier != "release"):
@@ -321,7 +325,10 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         for lane in DRAFT_DEFERRED:
             result[lane] = False
     macos_package = any(entry["platform"] == "macos" for entry in result["package_matrix"]["include"])
-    result["macos_host"] = ("packages" if macos_package else "host") if macos_host else "skip"
+    # The nightly full tier saves a macOS runner by running its host suite after
+    # the package build. A PR waits for whatever ends last, and that serial job
+    # did (#334), so a PR runs the two on parallel macOS runners.
+    result["macos_host"] = ("packages" if macos_package and tier == "full" else "host") if macos_host else "skip"
     if incremental is not None:
         result["incremental"] = incremental
     if reuse is not None:
@@ -331,9 +338,27 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         for lane in reused:
             if lane in LANES:
                 result[lane] = False
+    if draft_covered_lanes:
+        # Only lanes this plan still needs; the macOS application harness the draft
+        # deferred runs inside the macOS host job, so that job runs again with it.
+        applied = [lane for lane in draft_covered_lanes if (
+            result["host"] if lane == "host-linux"
+            else result["macos_host"] != "skip" and not result["macos_app"] if lane == "macos-host"
+            else result[lane])]
+        if applied:
+            result["draft_reused"] = {**draft_reuse, "lanes": applied}
+            reused = applied
+            for lane in applied:
+                if lane in LANES:
+                    result[lane] = False
+            if "macos-host" in applied:
+                result["macos_host"] = "skip"
+            if "host-linux" in applied and result["macos_host"] == "skip":
+                result["host"] = False
     for lane in HOST_VERIFICATIONS:
         # A PR editing the standalone workflow must exercise that entry point.
-        has_host = macos_host if lane == "ios" else host and "host-linux" not in reused
+        has_host = (result["macos_host"] != "skip" if lane == "ios"
+                    else result["host"] and "host-linux" not in reused)
         result[f"{lane}_on_host"] = result[lane] and has_host and (tier != "pr" or lane not in requested)
     return result
 
@@ -463,7 +488,7 @@ def gate(plan, needs):
     macos_host = plan.get("macos_host")
     if (macos_host not in ("skip", "host", "packages")
             or (macos_host != "skip" and plan["host"] is not True)
-            or (macos_host == "packages" and (plan["packages"] is not True or tier == "release"))
+            or (macos_host == "packages" and (plan["packages"] is not True or tier != "full"))
             or (tier in ("full", "release") and macos_host == "skip")):
         errors.append("macOS host routing is missing or invalid")
     elif macos_host != "skip" and needs.get(macos_host, {}).get("outputs", {}).get("macos-host-verified") != "true":
@@ -490,6 +515,21 @@ def gate(plan, needs):
             errors.append("only a master candidate can reuse pull request results")
         if any(plan.get(lane) is not False for lane in reused if lane in LANES):
             errors.append("a reused lane is still selected")
+    if "draft_reused" in plan:
+        try:
+            from_draft = draft_reuse_record(plan["draft_reused"])["lanes"]
+        except ValueError as error:
+            errors.append(str(error))
+            from_draft = []
+        if tier != "pr" or draft is not False or "reused" in plan:
+            errors.append("only a ready pull request run can reuse its draft run's results")
+        if any(plan.get(lane) is not False for lane in from_draft if lane in LANES):
+            errors.append("a lane reused from the draft run is still selected")
+        if "macos-host" in from_draft and (macos_host != "skip" or macos_app is not False):
+            errors.append("macOS host checks reused from the draft run are still routed")
+        if "host-linux" in from_draft and macos_host == "skip" and plan["host"] is not False:
+            errors.append("host checks reused from the draft run are still selected")
+        reused = [*reused, *from_draft]
     for lane in LANES:
         if (lane == "fuzz" and not isinstance(plan[lane], list)) or (lane != "fuzz" and type(plan[lane]) is not bool):
             errors.append(f"invalid selection for {lane}")
@@ -704,6 +744,145 @@ def lookup_incremental(environment, client=api, cwd=None):
     return record
 
 
+# ------------------------------------------------- draft-to-ready reuse
+#
+# Marking a draft ready at the commit its draft run already validated reruns
+# only what the draft deferred, plus any lane that run did not pass. See
+# docs/ci.md, "Reusing the draft run when a PR is marked ready".
+DRAFT_REUSE_FIELDS = {"run_id", "attempt", "head_sha", "lanes"}
+HOST_TIER_STEP = "Validate the host tier"
+IOS_ON_HOST_STEP = "Compile iOS device and simulator adapters and check simulator entitlements"
+MACOS_HOST_JOB = "host / host-tests (macos-15)"
+# Units a draft run executes exactly as the ready run would: (the jobs of its
+# called workflow, the jobs that must have passed). The deferred lanes, fuzz
+# (its targets are not in the job record) and helpers always run again.
+DRAFT_REUSABLE = {
+    "host-linux": ("host / host-tests (ubuntu-24.04, *", (LINUX_CORE_JOB, "host / host-tests (ubuntu-24.04, app)")),
+    "macos-host": (MACOS_HOST_JOB, (MACOS_HOST_JOB,)),
+    "windows": ("windows / *", ("windows / windows",)),
+    "android": ("android / *", ("android / android-check",)),
+    "stress": ("stress / *", ("stress / memory",)),
+    "ios": ("ios / *", ("ios / compile",)),
+    "credentials": ("credentials / *", ("credentials / isolated-broker",)),
+}
+# Collocated verifications: the unit's step in a host job when its own job did not run.
+DRAFT_ON_HOST = {"credentials": (LINUX_CORE_JOB, CREDENTIALS_ON_HOST_STEP), "ios": (MACOS_HOST_JOB, IOS_ON_HOST_STEP)}
+
+
+def draft_reuse_record(record):
+    """Validate the shape of a draft-reuse record and return it."""
+    lanes = record.get("lanes") if isinstance(record, dict) else None
+    if (not isinstance(record, dict) or set(record) != DRAFT_REUSE_FIELDS
+            or type(record["run_id"]) is not int or record["run_id"] < 1
+            or type(record["attempt"]) is not int or record["attempt"] < 1
+            or not isinstance(record["head_sha"], str) or not re.fullmatch(r"[0-9a-f]{40}", record["head_sha"])
+            or not isinstance(lanes, list) or not lanes
+            or lanes != [lane for lane in DRAFT_REUSABLE if lane in lanes]):
+        raise ValueError("invalid draft run evidence")
+    return record
+
+
+def step_passed(job, name):
+    return [step.get("conclusion") for step in job.get("steps") or [] if step.get("name") == name] == ["success"]
+
+
+def draft_covered(lane, jobs):
+    """Whether this draft run attempt executed and passed this unit, job by job."""
+    pattern, required = DRAFT_REUSABLE[lane]
+    matching = [job for job in jobs if fnmatch.fnmatchcase(job.get("name") or "", pattern)]
+    if not matching and lane in DRAFT_ON_HOST:
+        name, step = DRAFT_ON_HOST[lane]
+        host = [job for job in jobs if job.get("name") == name]
+        return len(host) == 1 and host[0].get("conclusion") == "success" and step_passed(host[0], step)
+    names = [job["name"] for job in matching]
+    return (all(names.count(name) == 1 for name in required)
+            and all(job.get("conclusion") == "success" if job["name"] in required
+                    else job.get("conclusion") in ("success", "skipped") for job in matching)
+            and all(step_passed(job, HOST_TIER_STEP) for job in matching if job["name"].startswith("host / ")))
+
+
+def draft_run_record(run_id, repository, number, branch, head, client):
+    """The units the latest attempt of a completed run of this PR at `head` passed, or None."""
+    run = client(f"repos/{repository}/actions/runs/{int(run_id)}")
+    attempt = run.get("run_attempt")
+    if not (run.get("id") == run_id and type(attempt) is int and attempt >= 1
+            and run.get("event") == "pull_request" and run.get("path", "").partition("@")[0] == WORKFLOW
+            and (run.get("repository") or {}).get("full_name") == repository
+            and (run.get("head_repository") or {}).get("full_name") == repository
+            and run.get("head_branch") == branch and run.get("head_sha") == head
+            and run.get("status") == "completed" and run.get("conclusion") in ("success", "failure")
+            and number in [pull.get("number") for pull in run.get("pull_requests") or []]):
+        return None
+    jobs = run_jobs(repository, run_id, attempt, client)
+    conclusions = {}
+    for job in jobs:
+        conclusions.setdefault(job.get("name"), []).append(job.get("conclusion"))
+    # The aggregate ran to its verdict: the run was not cancelled under it.
+    if (any(conclusions.get(name) != ["success"] for name in ("plan", "helpers"))
+            or conclusions.get("validation") not in (["success"], ["failure"])):
+        return None
+    lanes = [lane for lane in DRAFT_REUSABLE if draft_covered(lane, jobs)]
+    return {"run_id": run_id, "attempt": attempt, "head_sha": head, "lanes": lanes} if lanes else None
+
+
+def find_draft_reuse(environment, client=api, cwd=None):
+    """The newest completed earlier run of this PR at this very commit, and the units it passed; or None."""
+    repository, head, base = environment["GITHUB_REPOSITORY"], environment["HEAD_SHA"], environment["BASE_SHA"]
+    number, branch = int(environment["PR_NUMBER"]), environment["HEAD_REF"]
+    if environment.get("HEAD_REPOSITORY") != repository:
+        raise ValueError("the pull request comes from a fork")
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("invalid head commit")
+    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request&status=completed"
+                  f"&branch={quote(branch, safe='')}&head_sha={head}&per_page={RECENT_PR_RUNS}")["workflow_runs"]
+    current = environment.get("GITHUB_RUN_ID", "")
+    runs = [run for run in runs if run.get("head_sha") == head and run.get("head_branch") == branch
+            and str(run.get("id")) != current
+            and number in [pull.get("number") for pull in run.get("pull_requests") or []]]
+    if not runs:
+        return None
+    # The newest earlier run at this commit decides; never an older one.
+    newest = max(runs, key=lambda run: (run["created_at"], run["id"]))
+    record = draft_run_record(newest["id"], repository, number, branch, head, client)
+    if record is None:
+        return None
+    # That run tested this commit merged with an earlier base. Master changes
+    # since the PR's fork point to files the PR changes, or to the planner
+    # contract, were not in that combination: rerun everything.
+    fork = single_merge_base(base, head, cwd)
+    patch = changed(tree_entries(fork, cwd), tree_entries(head, cwd))
+    since = master_changes(fork, base, cwd)
+    contract = sorted(path for path in since if matches([path], PLAN_CONTRACT))
+    if contract:
+        raise ValueError(f"planning inputs changed on master since run {record['run_id']}: {', '.join(contract)}")
+    overlap = sorted(since & patch)
+    if overlap:
+        raise ValueError(f"master changed files this pull request changes: {', '.join(overlap)}")
+    return record
+
+
+def lookup_draft_reuse(environment, client=api, cwd=None):
+    """A ready-for-review run's evidence from the draft run at its commit; any doubt reruns every lane."""
+    if (environment.get("DRAFT_READY_REUSE", "") != "true" or environment.get("EVENT") != "pull_request"
+            or environment.get("PR_ACTION") != "ready_for_review" or environment.get("DRAFT", "false") != "false"):
+        return None
+    try:
+        record = find_draft_reuse(environment, client, cwd)
+        if record is not None:
+            draft_reuse_record(record)
+    except Exception as error:  # noqa: BLE001 - fail toward running lanes, never toward skipping them
+        print(f"::warning::Not reusing the draft run; running every selected lane: {error}", file=sys.stderr)
+        record = None
+    report = (f"Draft run {record['run_id']} attempt {record['attempt']} passed this commit "
+              f"({record['head_sha']}) for: {', '.join(record['lanes'])}; not running those again"
+              if record else "No earlier run at this commit qualified; running every selected lane.")
+    print(report, file=sys.stderr)
+    if summary := environment.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(report + "\n")
+    return record
+
+
 def changed_paths(environment=os.environ):
     event = environment["EVENT"]
     if event == "workflow_dispatch":
@@ -742,9 +921,12 @@ def main():
         incremental = lookup_incremental(os.environ)
         if incremental is not None:
             paths = incremental["paths"]
-    plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse, incremental=incremental)
+    draft_reuse = lookup_draft_reuse(os.environ) if tier == "pr" and not draft else None
+    plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse, incremental=incremental,
+                  draft_reuse=draft_reuse)
     print("plan=" + json.dumps(plan, separators=(",", ":")))
-    print("reused_lanes=" + json.dumps(reuse["lanes"] if reuse else []))
+    # Lanes whose results come from another run; ci.yml skips its Linux part for host-linux.
+    print("reused_lanes=" + json.dumps(reuse["lanes"] if reuse else plan.get("draft_reused", {}).get("lanes", [])))
     # The earlier ready run this plan relied on, or null for a whole-PR plan.
     print("incremental=" + json.dumps(incremental, separators=(",", ":")))
     for key, value in plan.items():

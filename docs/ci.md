@@ -45,6 +45,12 @@ runner holds the macOS host checks; the aggregate requires its
 `macos-app-verified` evidence. macOS-only paths, such as the File menu and
 `host::MACOS` branches, run nowhere else (#466 reached master untested). A draft
 defers it as `macos_app`; documentation-only and other-host changes skip it.
+When a PR also builds the macOS package, the package and the host checks run
+on two macOS runners in parallel. In one job, the host suite (about 25 minutes
+with the harness) ran after the package build (about 20). That made the job about
+50 minutes, the last to finish in most such runs (#334). The nightly full tier
+still runs both on the package runner, saving a runner where wall time matters
+less.
 Nightly and release tiers also execute shared suites on macOS and Windows,
 covering filesystem, process and platform behavior beyond Linux. A master
 candidate runs its macOS full tier on two parallel runners, split into the same
@@ -352,6 +358,75 @@ which run was used, or why none was. The aggregate rejects a malformed record
 and any record outside the PR tier. The plan job reads runs and jobs with the
 workflow's existing `actions: read`, and the comparison is local Git over the
 full-history checkout.
+
+### Reusing the draft run when a PR is marked ready
+
+A draft PR's run runs the fast lanes and defers the heavy ones (`DRAFT_DEFERRED`:
+packages, the Windows installer, coverage, Android smoke and the macOS
+application harness). Its aggregate fails on purpose. Marking the PR ready at the
+same commit used to rerun every lane, including the ones the draft run had just
+passed. Now the `ready_for_review` run reruns only what the draft deferred and
+any lane that run did not pass. Setting the repository variable
+`VALIDATION_DRAFT_READY_REUSE` to `false` is the kill switch. Any other value,
+or none, leaves this on.
+
+The plan step reads the PR's completed `pull_request` Validation runs at this
+exact head commit. The newest one decides, and never an older one. That run's
+latest attempt must:
+
+- be this repository's `validation.yml`, for this PR number and head branch,
+  with a head in this repository (never a fork);
+- be at this very commit, completed with success or failure (not cancelled);
+- have `plan` and `helpers` successful, and a `validation` aggregate that reached
+  its verdict.
+
+The run's own failure is not trusted or used. Each lane is reused only from its
+own jobs in that attempt:
+
+| Unit | Jobs that must pass |
+|---|---|
+| `host-linux` | `host / host-tests (ubuntu-24.04, core)` and `(…, app)`, with their host tier step |
+| `macos-host` | `host / host-tests (macos-15)`, with its host tier step |
+| `windows` | `windows / windows` |
+| `android` | `android / android-check` (packaging is skipped on PRs) |
+| `stress` | `stress / memory` |
+| `ios` | `ios / compile`, or the iOS step in the macOS host job |
+| `credentials` | `credentials / isolated-broker`, or the credentials step in the Linux core job |
+
+Each required job must appear exactly once and pass. Any other job of that
+called workflow must pass or be skipped. These lanes take the same inputs in
+draft and ready runs.
+
+Some lanes always run again:
+
+- `helpers`;
+- fuzz, because its targets are not recorded in the job list;
+- the deferred lanes.
+
+The macOS host checks are reused only when the ready plan does not select the
+application harness. The harness runs inside that job, so otherwise the job runs
+again with it. With Linux reused and macOS still needed, the host workflow runs
+only its macOS part.
+
+The earlier run tested this commit merged with an earlier base. If any master
+commit since the PR's fork point changed the planner contract (the inputs listed
+in the previous section) or a file the PR changes, every selected lane runs.
+This counts reverted changes and edits made only in a merge commit. Master
+changes to other files are treated as in the previous section.
+
+Any doubt runs every selected lane: an API or Git error, a fork, or no
+qualifying run. The plan records the run it relied on in the plan output
+(`draft_reused`: run, attempt, head and the units it skipped). The step summary
+says which run was used, or why none was. The aggregate rejects:
+
+- a malformed record;
+- a record outside a ready PR run;
+- a reused lane that is still selected;
+- reused macOS host checks that are still routed.
+
+A ready run that took Linux results from its draft does not itself list those
+jobs. A later master candidate therefore never reuses them through
+`VALIDATION_REUSE_PR_RESULTS`; it runs them.
 
 Release and master share the unsigned package recipe. The release retains signing, final artifact smoke,
 attestation and publication. Failed stages can be rerun without rebuilding passed

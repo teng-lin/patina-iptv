@@ -81,9 +81,8 @@ struct Waiter {
 /// it was queued in ([`Lane`]).
 enum LaneResult {
     Drain(Result<Option<Settled>, StoreError>),
-    /// The saved list, read after every edit through `cutoff` was queued.
+    /// The saved list, with the last edit committed when it was read.
     Snapshot {
-        cutoff: u64,
         initial: bool,
         loaded: Result<crate::store_service::FavoritesLoaded, StoreError>,
     },
@@ -136,6 +135,9 @@ pub(crate) struct State {
     missing_requested: u64,
     missing_pending: bool,
     missing_dirty: bool,
+    /// A batch came back busy and has not committed or failed yet: count
+    /// the missing favorites again once it does.
+    busy_outstanding: bool,
     /// Identity of this list's owner since the last reset.
     epoch: Rc<()>,
     recent: Recent,
@@ -273,6 +275,30 @@ impl State {
             .collect()
     }
 
+    /// Installs a list read on the writer lane with the playlists' uids at
+    /// that time: a deleted playlist's favorites in it are forgotten.
+    fn install_saved(&mut self, saved: crate::store_service::FavoritesLoaded) {
+        // Deleted playlists' identities go before the replay: a later edit
+        // for a new playlist given the same id must not meet the old uid.
+        let gone: Vec<SourceId> = saved
+            .uids
+            .iter()
+            .filter(|(source, uid)| self.forgotten.contains(&(*source, uid.clone())))
+            .map(|(source, _)| *source)
+            .collect();
+        self.uids = saved
+            .uids
+            .into_iter()
+            .filter(|(source, _)| !gone.contains(source))
+            .collect();
+        let favorites = saved
+            .favorites
+            .into_iter()
+            .filter(|(source, _)| !gone.contains(source))
+            .collect();
+        self.install_snapshot(favorites, saved.committed);
+    }
+
     /// Playlists' uids read on the reader, which may predate a delete.
     fn learn_uids(&mut self, uids: Vec<(SourceId, String)>) {
         for (source, uid) in uids {
@@ -356,6 +382,15 @@ impl State {
                     .collect();
                 self.list.place(&view);
             }
+            FavoriteOp::RemoveMissing {
+                source,
+                uid,
+                channel,
+            } => {
+                if self.applies(*source, uid) {
+                    self.list.set(&(*source, channel.clone()), false);
+                }
+            }
         }
     }
 
@@ -395,14 +430,14 @@ impl State {
         }
     }
 
-    /// Installs the saved list read after every edit through `cutoff` was
-    /// queued, and replays the edits made after it.
-    fn install_snapshot(&mut self, saved: Vec<FavoriteKey>, cutoff: u64) {
+    /// Installs a saved list that has every edit through `committed`, and
+    /// replays the edits still unsettled after it.
+    fn install_snapshot(&mut self, saved: Vec<FavoriteKey>, committed: u64) {
         self.list = Favorites::from_keys(saved);
         let replay: Vec<FavoriteOp> = self
             .unsettled
             .iter()
-            .filter(|(id, _)| *id > cutoff)
+            .filter(|(id, _)| *id > committed)
             .map(|(_, op)| op.clone())
             .collect();
         for op in &replay {
@@ -504,7 +539,44 @@ fn cooperative_failure(owner: &super::Runtime) -> Arc<AtomicBool> {
 /// A new app root reads the persisted lists again, including an applied
 /// restore.
 pub fn reset(owner: &super::Runtime) {
+    finish_queue(owner);
     owner.organization.favorites().borrow_mut().reset();
+}
+
+/// The store is being replaced (a corrupt library set aside, a backup
+/// restored in its place): the favorites read from it, and edits queued for
+/// it, go with it. Nothing is written to the store being replaced.
+pub(crate) fn discard(owner: &super::Runtime) {
+    let ops = owner
+        .organization
+        .favorites()
+        .with(|state| state.borrow().ops.clone());
+    {
+        let mut queue = ops.lock().unwrap_or_else(|e| e.into_inner());
+        queue.ops.clear();
+        queue.retry_pending = false;
+        queue.finishing = true;
+        queue.discarded = true;
+    }
+    owner.organization.favorites().borrow_mut().reset();
+}
+
+/// The owner of the favorite edit queue is going: one last drain on the
+/// writer lane commits whatever it holds, also edits that wait on a busy
+/// retry's timer. It runs after the drains queued
+/// before it and before anything queued after (a new owner's first read).
+fn finish_queue(owner: &super::Runtime) {
+    let (ops, unsettled) = owner.organization.favorites().with(|state| {
+        let state = state.borrow();
+        (state.ops.clone(), !state.unsettled.is_empty())
+    });
+    ops.lock().unwrap_or_else(|e| e.into_inner()).finishing = true;
+    // Only with edits not yet settled: queued, waiting on a timer, or taken
+    // by a drain that may yet put them back (busy) after this. Its result
+    // belongs to no owner: what it commits is read back.
+    if unsettled {
+        drop(owner.services().favorites().drain(ops, false));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -565,26 +637,51 @@ fn handle_lane(owner: &Rc<super::Runtime>) {
         let services = owner.services();
         // What to do once the state is no longer borrowed.
         let (mut read_again, mut send) = (false, false);
+        let mut retry = None;
         owner.organization.favorites().with(|state| {
             let mut state = state.borrow_mut();
             match result {
                 LaneResult::Drain(Ok(None)) => {}
-                LaneResult::Drain(Ok(Some(Settled::Committed { through, skipped }))) => {
+                LaneResult::Drain(Ok(Some(Settled::Committed {
+                    through,
+                    skipped,
+                    kept,
+                    saved,
+                }))) => {
                     state.settle(through, true);
                     state.notified = false;
+                    if std::mem::take(&mut state.busy_outstanding) {
+                        missing_again = true;
+                    }
+                    // A removal kept a favorite whose channel came back
+                    // before it committed: install the list read right
+                    // after the commit, with later edits replayed.
+                    match saved {
+                        Some(saved) => {
+                            state.install_saved(saved);
+                            state.read_only = false;
+                            changed = true;
+                            missing_again = true;
+                        }
+                        None if !kept.is_empty() => read_again = true,
+                        None => {}
+                    }
                     // The store skipped edits for a playlist memory still
                     // has: they disagree. Read the list again.
-                    read_again = skipped
+                    read_again |= skipped
                         .iter()
                         .any(|id| state.uids.contains_key(id) && !state.leaving.contains(id));
                 }
+                LaneResult::Drain(Ok(Some(Settled::Busy { attempt }))) => {
+                    retry = (attempt > 0).then_some(attempt);
+                    // A count may run before they commit: count again after.
+                    state.busy_outstanding = true;
+                }
                 LaneResult::Drain(Ok(Some(Settled::Failed { through, snapshot }))) => {
+                    state.busy_outstanding = false;
                     state.settle(through, false);
                     match snapshot {
-                        Some(saved) => {
-                            state.install_snapshot(saved, through);
-                            state.drop_forgotten();
-                        }
+                        Some(saved) => state.install_saved(saved),
                         None => state.read_only = true,
                     }
                     changed = true;
@@ -603,6 +700,9 @@ fn handle_lane(owner: &Rc<super::Runtime>) {
                     let taken: Vec<u64> = {
                         let mut queue = state.ops.lock().unwrap_or_else(|e| e.into_inner());
                         queue.draining = false;
+                        // No retry is owed for what is dropped here.
+                        queue.retry_pending = false;
+                        queue.busy = 0;
                         queue.ops.drain(..).map(|(id, _)| id).collect()
                     };
                     let through = taken
@@ -615,21 +715,18 @@ fn handle_lane(owner: &Rc<super::Runtime>) {
                         notice = Some(CHANGE_NOT_SAVED);
                     }
                 }
-                LaneResult::Snapshot {
-                    cutoff,
-                    initial,
-                    loaded,
-                } => match loaded {
+                LaneResult::Snapshot { initial, loaded } => match loaded {
                     Ok(loaded) => {
-                        state.uids = loaded.uids.into_iter().collect();
+                        state.notified = false;
                         if initial {
+                            state.uids = loaded.uids.into_iter().collect();
                             install_initial(&mut state, loaded.favorites);
+                            state.drop_forgotten();
                             send = true;
                         } else {
-                            state.install_snapshot(loaded.favorites, cutoff);
+                            state.install_saved(loaded);
                             state.read_only = false;
                         }
-                        state.drop_forgotten();
                         changed = true;
                         missing_again = true;
                     }
@@ -639,6 +736,11 @@ fn handle_lane(owner: &Rc<super::Runtime>) {
                             // Edits held for the read are not saved, and are
                             // said not to be: none may be saved later.
                             state.load = Load::Unloaded;
+                            if !state.held.is_empty()
+                                && !std::mem::replace(&mut state.notified, true)
+                            {
+                                notice = Some(CHANGE_NOT_SAVED);
+                            }
                             state.held.clear();
                             state.list = Favorites::default();
                         } else {
@@ -673,6 +775,9 @@ fn handle_lane(owner: &Rc<super::Runtime>) {
                 .favorites()
                 .with(|state| state.borrow_mut().settle(0, true));
         }
+        if let Some(attempt) = retry {
+            retry_drain(owner, attempt);
+        }
         if read_again {
             log::warn!("iptv favorites: saved favorites differ; reading them again");
             missing_again = true;
@@ -695,7 +800,36 @@ fn synthetic_op(op: &FavoriteOp) -> bool {
     match op {
         FavoriteOp::Set { source, .. } => *source == SYNTHETIC,
         FavoriteOp::Place { view } => view.iter().all(|(source, _, _)| *source == SYNTHETIC),
+        FavoriteOp::RemoveMissing { source, .. } => *source == SYNTHETIC,
     }
+}
+
+/// The database was busy: drains again after a wait, without holding the
+/// writer lane meanwhile.
+fn retry_drain(owner: &Rc<super::Runtime>, attempt: u32) {
+    use crate::store_service::BUSY_BACKOFF_MS;
+    let wait = BUSY_BACKOFF_MS
+        .get(attempt.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or(800);
+    let epoch = owner
+        .organization
+        .favorites()
+        .with(|state| state.borrow().epoch.clone());
+    let delay = owner.delay(std::time::Duration::from_millis(wait));
+    let task_owner = owner.clone();
+    owner.spawn(async move {
+        delay.await;
+        let owner = task_owner;
+        let (current, ops) = owner.organization.favorites().with(|state| {
+            let state = state.borrow();
+            (Rc::ptr_eq(&state.epoch, &epoch), state.ops.clone())
+        });
+        if current {
+            let drain = owner.services().favorites().drain(ops, true);
+            on_lane(&owner, async move { LaneResult::Drain(drain.await) });
+        }
+    });
 }
 
 fn install_initial(state: &mut State, saved: Vec<FavoriteKey>) {
@@ -725,14 +859,13 @@ fn send_held(owner: &Rc<super::Runtime>) {
 /// Reads the saved list again, after every edit queued so far, and
 /// installs it with the edits made after replayed onto it.
 fn resync(owner: &Rc<super::Runtime>) {
-    let cutoff = owner
+    let ops = owner
         .organization
         .favorites()
-        .with(|state| state.borrow().next_op);
-    let load = owner.services().favorites().load();
+        .with(|state| state.borrow().ops.clone());
+    let load = owner.services().favorites().load(ops);
     on_lane(owner, async move {
         LaneResult::Snapshot {
-            cutoff,
             initial: false,
             loaded: load.await,
         }
@@ -755,7 +888,7 @@ fn enqueue_all(owner: &Rc<super::Runtime>, ops: Vec<(u64, FavoriteOp)>) {
             .organization
             .favorites()
             .with(|state| state.borrow().ops.clone());
-        let drain = owner.services().favorites().drain(ops);
+        let drain = owner.services().favorites().drain(ops, false);
         on_lane(owner, async move { LaneResult::Drain(drain.await) });
     }
 }
@@ -783,14 +916,13 @@ fn ensure_loaded(owner: &Rc<super::Runtime>) -> impl std::future::Future<Output 
         }
     });
     if start {
-        let cutoff = owner
+        let ops = owner
             .organization
             .favorites()
-            .with(|state| state.borrow().next_op);
-        let load = owner.services().favorites().load();
+            .with(|state| state.borrow().ops.clone());
+        let load = owner.services().favorites().load(ops);
         on_lane(owner, async move {
             LaneResult::Snapshot {
-                cutoff,
                 initial: true,
                 loaded: load.await,
             }
@@ -849,7 +981,10 @@ fn issue_all(
             if synthetic_op(&op) {
                 continue;
             }
-            if matches!(op, FavoriteOp::Set { on: false, .. }) {
+            if matches!(
+                op,
+                FavoriteOp::Set { on: false, .. } | FavoriteOp::RemoveMissing { .. }
+            ) {
                 state.missing_dirty = true;
             }
             state.next_op += 1;
@@ -1377,9 +1512,10 @@ pub async fn flush(owner: &Rc<super::Runtime>) -> bool {
 }
 
 /// Root teardown only: queued edits outlive their UI owner and drain first.
-/// Favorite edits are already on the store's writer lane, which drains
-/// before the store closes.
+/// Favorite edits get a last drain on the store's writer lane
+/// ([`finish_queue`]), which drains before the store closes.
 pub fn flush_on_shutdown(owner: &super::Runtime) -> bool {
+    finish_queue(owner);
     let writer = owner.organization.favorites().borrow_mut().writer.take();
     let Some(writer) = writer else { return true };
     let deadline = crate::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1648,17 +1784,25 @@ pub fn dismiss_missing(owner: &super::Runtime) {
         .with(|s| s.borrow_mut().dismissed.insert(print));
 }
 
-/// Unstars exactly `keys` (as confirmed), as one batch. Resolves once
-/// committed; false when it was not.
+/// Unstars `keys` (as confirmed), as one batch, those still missing when
+/// it commits. Resolves once committed; false when it was not.
 pub fn remove_missing(
     owner: &Rc<super::Runtime>,
     keys: Vec<FavoriteKey>,
 ) -> impl std::future::Future<Output = bool> + use<> {
+    // Only those still missing: one whose channel came back while the
+    // question was open stays, as does one that is back when the removal
+    // commits (the store checks again).
+    let still = missing(owner);
     let ops = owner.organization.favorites().with(|s| {
         let s = s.borrow();
         keys.into_iter()
-            .filter(|key| s.list.contains(key))
-            .map(|key| s.set_op(key, false))
+            .filter(|key| still.contains(key))
+            .map(|(source, channel)| FavoriteOp::RemoveMissing {
+                uid: s.uid(source),
+                source,
+                channel,
+            })
             .collect::<Vec<_>>()
     });
     let wait = issue_all(owner, ops, true).expect("an awaited edit");
@@ -1912,6 +2056,28 @@ mod one_list_tests {
         state.uids.insert(SourceId(2), "generated-new".into());
         state.install_snapshot(vec![key(1, "a1"), key(2, "n1")], 0);
         state.drop_forgotten();
+        assert_eq!(state.list.keys(), [key(1, "a1"), key(2, "n1")]);
+    }
+
+    /// A list read before a playlist was deleted, handled after a new
+    /// playlist got its id and a star: the new star survives the replay,
+    /// and the old playlist's favorites stay forgotten.
+    #[test]
+    fn a_late_list_keeps_a_new_playlists_star_on_a_reused_id() {
+        let mut state = combined(&[key(1, "a1")], &[]);
+        state.forgotten.push((SourceId(2), "generated-old".into()));
+        state.uids.insert(SourceId(2), "generated-new".into());
+        let star = state.set_op(key(2, "n1"), true);
+        state.apply(&star);
+        state.unsettled.push_back((5, star));
+        state.install_saved(crate::store_service::FavoritesLoaded {
+            favorites: vec![key(1, "a1"), key(2, "old1")],
+            uids: vec![
+                (SourceId(1), "generated-alpha".into()),
+                (SourceId(2), "generated-old".into()),
+            ],
+            committed: 4,
+        });
         assert_eq!(state.list.keys(), [key(1, "a1"), key(2, "n1")]);
     }
 
@@ -2773,17 +2939,394 @@ mod store_tests {
             .enable_all()
             .build()
             .unwrap();
+        let notices = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = notices.clone();
+        owner.bind(move |event| {
+            if let crate::RuntimeEvent::Notify(text) = event {
+                heard.borrow_mut().push(text);
+            }
+        });
         tokio::task::LocalSet::new().block_on(&executor, async {
             tokio::time::timeout(Duration::from_secs(15), async {
                 show_combined(&owner, &[SourceId(1)], &[(SourceId(1), "a")]);
                 assert!(!ensure_loaded(&owner).await);
+                assert!(notices.borrow().is_empty(), "nothing was lost yet");
                 set_key(&owner, &qualified_key(1, "a"), true);
                 assert!(!flush(&owner).await, "nothing was saved");
+                // The star was dropped with the failed read, and said so.
+                assert_eq!(*notices.borrow(), [CHANGE_NOT_SAVED]);
+                assert!(memory(&owner).is_empty());
             })
             .await
             .expect("the barrier resolved");
         });
         assert!(owner.drain_services());
+    }
+
+    /// The store file through a connection of the test's own.
+    fn raw(directory: &std::path::Path) -> rusqlite::Connection {
+        let connection = rusqlite::Connection::open(directory.join("iptv.sqlite")).unwrap();
+        let key: String = [0x59_u8; 32].iter().map(|b| format!("{b:02x}")).collect();
+        connection
+            .pragma_update(None, "key", format!("x'{key}'"))
+            .unwrap();
+        connection
+    }
+
+    /// A real SQLite failure fails a batch: its edits are dropped, the
+    /// saved list read right after it is installed, an edit queued after
+    /// the failing batch is replayed onto it and saved, and a notice says
+    /// the change was not saved.
+    #[test]
+    fn a_failed_batch_installs_the_saved_list_and_replays_the_next_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let ports = crate::Ports::new(directory.path().into(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x59; 32]))
+        });
+        let owner = Rc::new(Runtime::new(ports));
+        owner.bind_tasks(
+            |task| drop(tokio::task::spawn_local(task)),
+            |duration| Box::pin(tokio::time::sleep(duration)),
+        );
+        owner.start_services();
+        let notices = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = notices.clone();
+        owner.bind(move |event| {
+            if let crate::RuntimeEvent::Notify(text) = event {
+                heard.borrow_mut().push(text);
+            }
+        });
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let home = directory.path().to_owned();
+        tokio::task::LocalSet::new().block_on(&executor, async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let alpha = playlist(&owner, "Alpha", &["a", "b", "poison", "c"]).await;
+                let all = [(alpha, "a"), (alpha, "b"), (alpha, "poison"), (alpha, "c")];
+                show_combined(&owner, &[alpha], &all);
+                assert!(ensure_loaded(&owner).await);
+                let q = |id: &str| qualified_key(alpha.0, id);
+                set_key(&owner, &q("a"), true);
+                set_key(&owner, &q("b"), true);
+                assert!(flush(&owner).await);
+                raw(&home)
+                    .execute_batch(
+                        "CREATE TRIGGER generated_poison BEFORE INSERT ON favorites
+                         WHEN NEW.channel_id = 'poison'
+                         BEGIN SELECT RAISE(ABORT, 'generated failure'); END;",
+                    )
+                    .unwrap();
+                // Hold the writer lane, so the failing batch and the edit
+                // after it are drained separately.
+                let (entered, wait_entered) = std::sync::mpsc::channel();
+                let (release, released) = std::sync::mpsc::channel::<()>();
+                let hold = owner.services().call(move |_| {
+                    entered.send(()).unwrap();
+                    released.recv().unwrap();
+                    Ok(())
+                });
+                wait_entered.recv().unwrap();
+                // Batch 1: a reorder and the failing star.
+                reorder(&owner, &q("b"), 0);
+                set_key(&owner, &q("poison"), true);
+                let (entered2, wait_entered2) = std::sync::mpsc::channel();
+                let (release2, released2) = std::sync::mpsc::channel::<()>();
+                let hold2 = owner.services().call(move |_| {
+                    entered2.send(()).unwrap();
+                    released2.recv().unwrap();
+                    Ok(())
+                });
+                release.send(()).unwrap();
+                // Batch 1 ran and failed; the lane waits in the second hold.
+                wait_entered2.recv().unwrap();
+                set_key(&owner, &q("c"), true);
+                release2.send(()).unwrap();
+                hold.await.unwrap();
+                hold2.await.unwrap();
+                // Once the failure is handled, what was queued after it saves.
+                while notices.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                assert!(flush(&owner).await);
+                let expected = [key(alpha, "a"), key(alpha, "b"), key(alpha, "c")];
+                assert_eq!(memory(&owner), expected);
+                assert_eq!(saved(&owner).await, expected);
+                assert_eq!(*notices.borrow(), [CHANGE_NOT_SAVED]);
+            })
+            .await
+            .expect("favorites scenario timed out");
+        });
+        assert!(owner.drain_services());
+    }
+
+    /// A busy database (another connection holds the write lock past the
+    /// store's own wait): the batch goes back to the head of the queue and
+    /// is retried after a timer, without holding the writer lane. An edit
+    /// made meanwhile and a read of the list in between leave each edit
+    /// saved once, in memory and in the store.
+    #[test]
+    fn a_busy_batch_is_retried_later_and_saved_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let ports = crate::Ports::new(directory.path().into(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x59; 32]))
+        });
+        let owner = Rc::new(Runtime::new(ports));
+        owner.bind_tasks(
+            |task| drop(tokio::task::spawn_local(task)),
+            |duration| Box::pin(tokio::time::sleep(duration)),
+        );
+        owner.start_services();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let home = directory.path().to_owned();
+        tokio::task::LocalSet::new().block_on(&executor, async {
+            tokio::time::timeout(Duration::from_secs(40), async {
+                let alpha = playlist(&owner, "Alpha", &["a", "b", "c"]).await;
+                let all = [(alpha, "a"), (alpha, "b"), (alpha, "c")];
+                show_combined(&owner, &[alpha], &all);
+                assert!(ensure_loaded(&owner).await);
+                let q = |id: &str| qualified_key(alpha.0, id);
+                set_key(&owner, &q("a"), true);
+                assert!(flush(&owner).await);
+                // Another connection holds the write lock past the store's
+                // 5 s wait.
+                let (locked, wait_locked) = std::sync::mpsc::channel();
+                let holder = std::thread::spawn(move || {
+                    let raw = raw(&home);
+                    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    locked.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(6_000));
+                    raw.execute_batch("COMMIT").unwrap();
+                });
+                wait_locked.recv().unwrap();
+                set_key(&owner, &q("b"), true);
+                // Wait until the batch came back busy and waits on a timer.
+                let ops = owner
+                    .organization
+                    .favorites()
+                    .with(|s| s.borrow().ops.clone());
+                // `busy` stays set until a drain succeeds (after the lock).
+                while ops.lock().unwrap().busy == 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                // Meanwhile: another edit and a read of the saved list.
+                set_key(&owner, &q("c"), true);
+                resync(&owner);
+                holder.join().unwrap();
+                assert!(flush(&owner).await, "saved after the lock went");
+                let expected = [key(alpha, "a"), key(alpha, "b"), key(alpha, "c")];
+                assert_eq!(saved(&owner).await, expected);
+                for _ in 0..100 {
+                    if memory(&owner) == expected {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                assert_eq!(memory(&owner), expected);
+            })
+            .await
+            .expect("favorites scenario timed out");
+        });
+        assert!(owner.drain_services());
+    }
+
+    /// Edits waiting on a busy retry's timer when the owner resets are not
+    /// lost: a last drain on the writer lane commits them before the next
+    /// owner's first read.
+    #[test]
+    fn a_reset_commits_edits_waiting_on_a_busy_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let ports = crate::Ports::new(directory.path().into(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x59; 32]))
+        });
+        let owner = Rc::new(Runtime::new(ports));
+        owner.bind_tasks(
+            |task| drop(tokio::task::spawn_local(task)),
+            |duration| Box::pin(tokio::time::sleep(duration)),
+        );
+        owner.start_services();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let home = directory.path().to_owned();
+        tokio::task::LocalSet::new().block_on(&executor, async {
+            tokio::time::timeout(Duration::from_secs(40), async {
+                let alpha = playlist(&owner, "Alpha", &["a"]).await;
+                show_combined(&owner, &[alpha], &[(alpha, "a")]);
+                assert!(ensure_loaded(&owner).await);
+                let (locked, wait_locked) = std::sync::mpsc::channel();
+                let holder = std::thread::spawn(move || {
+                    let raw = raw(&home);
+                    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    locked.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(6_000));
+                    raw.execute_batch("COMMIT").unwrap();
+                });
+                wait_locked.recv().unwrap();
+                set_key(&owner, &qualified_key(alpha.0, "a"), true);
+                let ops = owner
+                    .organization
+                    .favorites()
+                    .with(|s| s.borrow().ops.clone());
+                // `busy` stays set until a drain succeeds (after the lock).
+                while ops.lock().unwrap().busy == 0 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                reset(&owner);
+                holder.join().unwrap();
+                show_combined(&owner, &[alpha], &[(alpha, "a")]);
+                assert!(ensure_loaded(&owner).await);
+                assert_eq!(memory(&owner), [key(alpha, "a")]);
+            })
+            .await
+            .expect("favorites scenario timed out");
+        });
+        assert!(owner.drain_services());
+    }
+
+    /// Only playlists with a successful update are counted, and a failed
+    /// update keeps the last count: missing means "not in the last catalog
+    /// that was installed", never "not seen during a refresh".
+    #[test]
+    fn missing_favorites_count_only_settled_catalogs_across_a_failed_update() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1"]).await;
+            let fresh = owner
+                .services()
+                .call(|store| {
+                    store.add_source(&iptv_providers::model::Source {
+                        name: "Generated never imported".into(),
+                        config: iptv_providers::model::SourceConfig::M3u(
+                            iptv_providers::model::M3uSourceConfig {
+                                location: iptv_providers::SecretUrl::new(
+                                    "https://example.invalid/fresh.m3u",
+                                ),
+                                user_agent: None,
+                                referrer: None,
+                            },
+                        ),
+                    })
+                })
+                .await
+                .unwrap();
+            owner
+                .services()
+                .call(move |store| {
+                    for (source, id) in [(alpha, "a1"), (alpha, "a-gone"), (fresh, "f1")] {
+                        store.set_favorite(
+                            source,
+                            &iptv_providers::ContentId::from_stored(id),
+                            true,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            show_combined(&owner, &[alpha, fresh], &[(alpha, "a1")]);
+            assert!(ensure_loaded(&owner).await);
+            let counted = async || {
+                count_missing(&owner);
+                for _ in 0..100 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    if !owner
+                        .organization
+                        .favorites()
+                        .with(|s| s.borrow().missing_pending)
+                    {
+                        break;
+                    }
+                }
+                missing(&owner)
+            };
+            let clear = || {
+                owner
+                    .organization
+                    .favorites()
+                    .with(|s| s.borrow_mut().missing.clear())
+            };
+            // The playlist still loading its first update counts nothing.
+            clear();
+            assert_eq!(counted().await, [key(alpha, "a-gone")]);
+            // An update that fails keeps the catalog, and the count.
+            owner
+                .services()
+                .call(move |store| {
+                    store.record_import_failure(alpha, crate::model::ImportErrorKind::Network)
+                })
+                .await
+                .unwrap();
+            // A fresh count, not the last one kept.
+            clear();
+            assert_eq!(counted().await, [key(alpha, "a-gone")]);
+        });
+    }
+
+    /// Remove missing favorites removes only those still missing: one
+    /// whose channel came back before the removal committed stays, in its
+    /// place, in memory and in the store.
+    #[test]
+    fn a_missing_favorite_that_came_back_is_not_removed() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1", "a2"]).await;
+            owner
+                .services()
+                .call(move |store| {
+                    for id in ["a1", "back", "a2"] {
+                        store.set_favorite(
+                            alpha,
+                            &iptv_providers::ContentId::from_stored(id),
+                            true,
+                        )?;
+                    }
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            show_combined(&owner, &[alpha], &[(alpha, "a1"), (alpha, "a2")]);
+            assert!(ensure_loaded(&owner).await);
+            let confirmed = vec![key(alpha, "back")];
+            owner.organization.favorites().with(|s| {
+                s.borrow_mut().missing = confirmed.clone();
+            });
+            // The update brought the channel back while the question was
+            // open: it is in the store's catalog, not yet on screen.
+            owner
+                .services()
+                .call(move |store| {
+                    let body = "#EXTM3U\n#EXTINF:-1,a1\nhttps://example.invalid/a1.ts\n\
+                                #EXTINF:-1,back\nhttps://example.invalid/back.ts\n\
+                                #EXTINF:-1,a2\nhttps://example.invalid/a2.ts\n";
+                    let mut parsed = iptv_providers::m3u::parse_m3u(body);
+                    for (channel, id) in parsed.channels.items.iter_mut().zip(["a1", "back", "a2"])
+                    {
+                        channel.id = iptv_providers::ContentId::from_stored(id);
+                    }
+                    store.replace_catalog(alpha, &parsed.groups, &parsed.channels.items, &[], &[])
+                })
+                .await
+                .unwrap();
+            let removal = remove_missing(&owner, confirmed);
+            // Removed at once in memory, as confirmed…
+            assert_eq!(memory(&owner), [key(alpha, "a1"), key(alpha, "a2")]);
+            assert!(removal.await);
+            // …and back in its place once the store kept it.
+            let expected = [key(alpha, "a1"), key(alpha, "back"), key(alpha, "a2")];
+            assert_eq!(saved(&owner).await, expected);
+            // Memory reads the list again and has it back in its place.
+            for _ in 0..100 {
+                if memory(&owner) == expected {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(memory(&owner), expected);
+        });
     }
 
     /// A favorite whose channel is missing from the playlist's last

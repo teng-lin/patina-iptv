@@ -1,0 +1,7 @@
+# The Sparkle EdDSA public key for macOS in-app updates (#511 Phase 5B):
+# one base64 Ed25519 public key on its own line, as `generate_keys -p` prints
+# it. Its private half is the SPARKLE_ED_KEY secret in the update-signing
+# environment; it is not the update manifest key (update-manifest-keys.txt).
+# While no key is here, packaging leaves Sparkle out and the update panel
+# offers the DMG link (docs/release.md, "macOS in-app updates").
+zECzsDzkeqjAvdF5xVU7Pclu54das+DgprTwoRHTvU8=

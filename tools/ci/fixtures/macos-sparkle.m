@@ -101,7 +101,7 @@ int main(int argc, const char **argv) {
             app.delegate = nil;
             return 0; // Parent observes normal process exit without WillTerminate.
         }
-        NSMutableDictionary *info = [@{@"PatinaSparkleEnabled":@YES,@"SUEnableAutomaticChecks":@NO,@"SUAllowsAutomaticUpdates":@NO,@"SUFeedURL":@"https://updates.example.test/appcast.xml",@"SUPublicEDKey":@"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="} mutableCopy];
+        NSMutableDictionary *info = [@{@"PatinaSparkleEnabled":@YES,@"SURequireSignedFeed":@YES,@"SUVerifyUpdateBeforeExtraction":@YES,@"SUEnableAutomaticChecks":@NO,@"SUAllowsAutomaticUpdates":@NO,@"SUFeedURL":@"https://updates.example.test/appcast.xml",@"SUPublicEDKey":@"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="} mutableCopy];
         assert(PatinaSparkleConfiguration(info));
         for (NSString *field in info.allKeys) {
             NSMutableDictionary *partial = [info mutableCopy]; [partial removeObjectForKey:field];
@@ -112,7 +112,8 @@ int main(int argc, const char **argv) {
             assert(!PatinaSparkleConfiguration(invalid));
         }
         background(^{ assert(!patina_sparkle_supported()); assert(patina_sparkle_start("0.2.0","failure") == 0); });
-        assert(!PatinaDeveloperIDProcess());
+        // The linker's ad hoc signature is a valid seal: ad hoc builds update (#511 Phase 5B).
+        assert(PatinaSignedProcess());
         __block NSUInteger cancellations = 0, installs = 0;
         uint64_t session = synthetic();
         PatinaSparkleUserDriver *driver = PatinaUpdaterController.userDriver;

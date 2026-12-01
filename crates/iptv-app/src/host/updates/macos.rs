@@ -1,5 +1,7 @@
-//! Sparkle owns authenticated replacement and relaunch of signed macOS bundles.
-//! Discovery and scheduling remain runtime-owned; preview builds use the DMG link.
+//! Sparkle owns authenticated replacement and relaunch of the macOS bundle,
+//! ad hoc signed builds included: its EdDSA key authorizes the bytes (#511).
+//! Discovery and scheduling remain runtime-owned; a build without Sparkle uses
+//! the DMG link.
 use super::UpdatePrompts;
 use iptv_core::message::key;
 use iptv_runtime::Runtime;

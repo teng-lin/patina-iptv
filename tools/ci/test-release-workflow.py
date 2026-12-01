@@ -457,10 +457,17 @@ class Workflow(unittest.TestCase):
         job = self.jobs["sign-manifest"]
         self.assertEqual(re.search(r"^    permissions:\n((?:      .*\n)+)", job, re.M)[1], "      contents: read\n")
         self.assertNotIn("id-token", job)
-        self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", job)), {"UPDATE_MANIFEST_KEY"})
+        # The update manifest key and Sparkle's own appcast key, nothing else.
+        self.assertEqual(set(re.findall(r"\bsecrets\.([A-Z0-9_]+)", job)), {"UPDATE_MANIFEST_KEY", "SPARKLE_ED_KEY"})
         for name, text in self.jobs.items():
             if name != "sign-manifest":
                 self.assertNotIn("UPDATE_MANIFEST_KEY", text, name)
+                self.assertNotIn("SPARKLE_ED_KEY", text, name)
+        appcast = self.step("sign-manifest", "sparkle-appcast.py sign ")
+        self.assertIn("SPARKLE_ED_KEY: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal) && "
+                      "secrets.SPARKLE_ED_KEY || '' }}", appcast)
+        self.assertIn("throwaway=(--throwaway)", appcast)
+        self.assertLess(job.index(self.step("sign-manifest", "on-master")), job.index(appcast))
         gate = re.search(r"^    if: (.*)$", job, re.M)[1]
         # always(): a promotion's skipped tests and package jobs must not skip it.
         self.assertTrue(gate.startswith("always() && "), gate)
@@ -504,6 +511,11 @@ class Workflow(unittest.TestCase):
         checksums = self.step("publish", "publish-release.py checksums")
         self.assertLess(publish.index(adopt), publish.index(checksums))
         self.assertIn("--rehearsal-key manifest/rehearsal-update-manifest.pub", adopt)
+        appcast = self.step("publish", "sparkle-appcast.py adopt")
+        # After update.json joins dist (the appcast is checked against it), before SHA256SUMS.
+        self.assertLess(publish.index(adopt), publish.index(appcast))
+        self.assertLess(publish.index(appcast), publish.index(checksums))
+        self.assertIn("--rehearsal-key manifest/rehearsal-sparkle-key.txt", appcast)
         stage = self.step("manifest", "sign-update-manifest.py stage")
         self.assertIn('>> "$GITHUB_OUTPUT"', stage)
         self.assertNotIn("permissions:", self.jobs["manifest"])

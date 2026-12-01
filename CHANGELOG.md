@@ -36,6 +36,11 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
+- macOS: Patina can update itself from **About → Check for updates**,
+  without a Developer ID signature, once releases publish a signed Sparkle
+  feed. **Download and update** shows the download, then **Install and
+  Relaunch**; relaunching waits for a recording in progress. The first
+  release with this is installed from its disk image as before.
 - A favorite whose channel is missing from its playlist's latest update is
   now pointed out. A line above Favorites says how many there are, and
   **Review**, the Favorites menu or, when no favorite is left to show, the

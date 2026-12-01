@@ -35,7 +35,7 @@ store forms.
   [update build settings](#native-update-checks),
   [app updates](#app-updates),
   [upgrade acceptance](#upgrade-acceptance),
-  [signed macOS updates](#signed-macos-updates)
+  [macOS in-app updates](#macos-in-app-updates)
 - Stores: [submission checklist](#mobile-store-submission),
   [privacy disclosures](#mobile-store-privacy-disclosures)
 
@@ -731,6 +731,14 @@ a key is listed, a release without a valid signature is not published.
    from the `release` environment and its Android keystore.
 4. Add the environment secret `UPDATE_MANIFEST_KEY` with the contents of
    `update-manifest.key`. The successor's secret key never goes to GitHub.
+   For macOS in-app updates, add `SPARKLE_ED_KEY` to the same environment: a
+   separate Ed25519 key made offline with the pinned Sparkle `generate_keys`
+   (`generate_keys --account patina-sparkle`, exported with
+   `-x sparkle.key`), the contents of `sparkle.key` as the secret, kept
+   offline with the same custody as `update-manifest.key`. Commit its public
+   half (`generate_keys --account patina-sparkle -p`) to
+   `tools/ci/sparkle-public-key.txt`. Never reuse one key for the other
+   ([macOS in-app updates](#macos-in-app-updates)).
 5. Add a tag ruleset that allows only the owner to create, update or delete
    `v*` tags. Any `v*` tag runs the release workflow of its own commit, and that
    workflow could drop the `origin/master` check, so the ruleset is what keeps
@@ -901,7 +909,7 @@ inside Patina requires additional authentication and platform capabilities:
 | --- | --- |
 | Direct Android APK | Opt-in builds download a manifest-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
 | Windows per-user setup | Builds with a manifest key download the manifest-authorized setup, hold it against change while checking its size and digest again, then ask to close Patina and start it; setup waits for Patina to exit. Unsigned previews install too. Smart App Control may block an unsigned setup. |
-| macOS app | Opt-in Developer ID builds use pinned Sparkle and its signed appcast for download, installation and relaunch. Current unsigned previews download the DMG manually. See [macOS configuration](#signed-macos-updates). |
+| macOS app | Builds with a committed Sparkle key use pinned Sparkle and its signed appcast for download, installation and relaunch, ad hoc signed builds included. Without the key, the DMG downloads manually. See [macOS in-app updates](#macos-in-app-updates). |
 | Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
 | Linux DEB, RPM, pacman | Download the matching package and apply it using the system package tool. GitHub availability does not promise availability from a configured package repository. |
 
@@ -947,12 +955,14 @@ cargo test --locked -p iptv-runtime --features test-support --lib app_updates::
 cargo test --locked -p iptv-app --features test-support --test app app_updates::
 cargo test --locked -p iptv-app --features test-support --lib screens::settings_view::updates::view::
 python3 tools/ci/test-macos-dmg.py
+python3 tools/ci/test-sparkle-appcast.py
 ```
 
-`python3 tools/ci/test-macos-dmg.py` checks absent and partial Sparkle
-configuration, transport and key validation, the pinned archive boundary, version
-preservation and disabled automatic installation. On macOS it also compiles the
-bridge against AppKit/Security and exercises preview refusal, version agreement,
+`python3 tools/ci/test-macos-dmg.py` checks the committed-key and local-override
+configuration, transport and key validation, the pinned archive boundary, the
+release version in `CFBundleVersion`, required signed feeds and disabled
+automatic installation. On macOS it also compiles the bridge against
+AppKit/Security and exercises the ad hoc seal check, version agreement,
 off-main-thread requests, shell-authorized relaunch, root disposal, cancellation
 and extraction races, prepared Skip replies, retry reauthorization, deferred
 recovery, and a child process that cancels Cocoa termination and exits normally.
@@ -977,7 +987,8 @@ before treating restoration of an older executable as recovery.
 - **AppImage:** cover interrupted downloads, insufficient space, read-only paths
   and a failed launch.
 - **DEB, RPM, pacman:** install over the previous version.
-- **macOS:** two Developer ID builds with the same updater key. Cancel one
+- **macOS:** two ad hoc builds with the same Sparkle key (N-1 installed from
+  its DMG, N from the appcast). Cancel one
   download, reject a tampered archive, complete the upgrade and verify the new
   version after relaunch, then reopen the library, keep recordings and exercise
   backup restore. Start a recording while the install dialog is open and verify
@@ -987,51 +998,83 @@ before treating restoration of an older executable as recovery.
   resumes only the selected version. Exercise an unwritable installation and an
   offline appcast.
 
-## Signed macOS updates
+## macOS in-app updates
 
-Patina includes an opt-in bridge to Sparkle **2.10.1**, pinned to the upstream
-archive SHA256 in `tools/ci/macos-sparkle.py`. Before enabling production
-updates, provision an Ed25519 update-signing key in the protected release
-publisher, establish the HTTPS appcast URL, and complete the Developer ID
-signing/notarization setup. The update key is separate from the Apple signing
-identity and the update manifest key used by other installer adapters. No production updater
-key, appcast URL or Developer ID credential is supplied by the repository. Do
-not generate a throwaway key for production or alter the preview signing policy
-to make capability checks pass.
+Patina updates itself on macOS through Sparkle **2.10.1**, pinned to the
+upstream archive SHA-256 in `tools/ci/macos-sparkle.py`. This works for today's
+ad hoc signed builds; Developer ID is not needed (#511 Phase 5).
 
-Set repository **variables** `PATINA_SPARKLE_FEED` and
-`PATINA_SPARKLE_PUBLIC_KEY` together. The unsigned macOS candidate job downloads
-the pinned upstream archive; bundling verifies its hash and framework signature,
-copies the framework and its license, and seals the public configuration inside
-the app. Partial configuration fails packaging. Neither variable is a secret.
+**Two signatures, two keys.**
+- The signed `update.json` decides which version is offered.
+- Sparkle's EdDSA key decides whether the bytes may replace the app. The
+  bridge refuses an appcast item whose version is not the one `update.json`
+  selected.
+- Sparkle's key is its own Ed25519 key, never the update manifest key.
 
-For a local candidate build, the equivalent command is:
+**What the app carries.** Once a public key is in
+`tools/ci/sparkle-public-key.txt`, packaging:
+- embeds the pinned framework and its license;
+- sets `CFBundleVersion` to the release version, which Sparkle compares with
+  the appcast's `sparkle:version`;
+- seals into `Info.plist`:
+  - the feed, `https://github.com/teng-lin/patina-iptv/releases/latest/download/appcast.xml`;
+  - the public key;
+  - `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction`;
+  - automatic checks, downloads and installs off.
 
-```sh
-PATINA_SPARKLE_ARCHIVE=/outside-checkout/Sparkle-2.10.1.tar.xz \
-PATINA_SPARKLE_FEED=https://updates.example.test/patina/appcast.xml \
-PATINA_SPARKLE_PUBLIC_KEY="$PATINA_PUBLIC_UPDATE_KEY" \
-bash tools/package-macos.sh
-```
+`tools/bundle-macos.py` then re-signs Sparkle's helpers with the app's ad hoc
+identity, inside out (`Downloader.xpc`, `Installer.xpc`, `Updater.app`,
+`Autoupdate`, the framework), keeping their entitlements and never using
+`--deep`. The app has no hardened runtime, so library validation does not
+apply; packaging fails if any of Sparkle's code has the hardened runtime.
 
-The protected signing stage must sign the nested Sparkle helper bundles inside
-out, preserving their entitlements, then sign and notarize the enclosing app and
-DMG. Patina enables the action only for a running Developer ID application with
-complete public configuration and the pinned bundled framework. An unsigned
-candidate remains manual even when it contains Sparkle.
+The app offers in-app installation only when:
+- its own signature is valid, whether ad hoc, a certificate or Developer ID;
+- the configuration is complete;
+- the bundled framework is the pinned one.
 
-After the final DMG is signed, notarized and verified, publish that immutable DMG
-to its GitHub release. Generate an appcast from those exact bytes using the
-**pinned** upstream `bin/generate_appcast`; use its `--ed-key-file` option with a
-protected file outside the checkout. Match `--download-url-prefix` to the exact
-GitHub release asset directory and include release notes beside the DMG. Publish
-the resulting appcast at `PATINA_SPARKLE_FEED` after the referenced assets exist.
-Retain the appcast and artifact hashes as release evidence. Never place the
-private key in repository variables, candidate artifacts, app resources or logs.
+While the key file is empty, Sparkle stays out and the update panel offers the
+DMG link.
 
-The release workflow does not publish an appcast. Missing or mismatched appcast
-entries fail installation; GitHub notes and the manual package route remain
-usable.
+**How a release is signed.** The appcast is a release asset made only from
+`update.json` and the DMG it names (`tools/ci/sparkle-appcast.py`):
+
+1. `sign-manifest` (the `update-signing` environment) receives
+   `SPARKLE_ED_KEY` beside `UPDATE_MANIFEST_KEY`, after the `origin/master`
+   check. It:
+   - checks the DMG's length and SHA-256 against `update.json`;
+   - signs the DMG (`sparkle:edSignature`);
+   - signs the feed (Sparkle's `<!-- sparkle-signatures: -->` block);
+   - verifies both.
+
+   A rehearsal uses a throwaway key. The same Ed25519 code signs
+   `update.json`, and a macOS test checks its output with the pinned upstream
+   `sign_update --verify`.
+2. `publish` verifies both signatures against the committed public key and
+   checks the appcast against the adopted `update.json` and the DMG, then adds
+   `appcast.xml` before `SHA256SUMS`.
+3. `verify-published` checks the public appcast again.
+
+With a key committed, a release whose appcast does not verify is not published.
+An appcast needs `update.json`, so it is signed only once an update manifest
+key is committed too.
+
+**Owner setup** (once; nothing in the repository creates these):
+
+1. Generate the key offline, for example with the pinned
+   `bin/generate_keys --account patina-sparkle`, then export it with
+   `generate_keys --account patina-sparkle -x sparkle.key`. Keep it offline,
+   with the same custody as the update manifest key.
+2. Add the environment secret `SPARKLE_ED_KEY` to `update-signing`, with the
+   contents of `sparkle.key` (the base64 seed).
+3. Commit the public key (`generate_keys --account patina-sparkle -p`) to
+   `tools/ci/sparkle-public-key.txt`.
+4. Run a [rehearsal](#release-rehearsal). The first release with Sparkle is
+   installed by hand; later ones update in the app.
+
+For a local test build with a synthetic key and feed, set
+`PATINA_SPARKLE_FEED` and `PATINA_SPARKLE_PUBLIC_KEY` together, and optionally
+`PATINA_SPARKLE_ARCHIVE` to an already downloaded pinned archive.
 
 Upstream references: [programmatic setup](https://sparkle-project.org/documentation/programmatic-setup/),
 [publishing](https://sparkle-project.org/documentation/publishing/), and
@@ -1040,8 +1083,7 @@ Upstream references: [programmatic setup](https://sparkle-project.org/documentat
 ### macOS lifecycle
 
 GitHub release discovery and release notes work independently of Sparkle.
-Ad hoc signed previews offer their matching DMG for manual installation; they
-cannot safely replace themselves through the signed channel.
+A build without Sparkle offers its matching DMG for manual installation.
 
 Sparkle supplies download progress, cancellation, Ed25519 verification,
 app replacement and relaunch. Patina owns check frequency and requires an
