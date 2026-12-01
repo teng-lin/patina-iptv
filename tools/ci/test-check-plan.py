@@ -51,6 +51,21 @@ class Parts(unittest.TestCase):
                 self.assertTrue(set(checks.APP_STACK_LINTS) <= set(whole))
                 self.assertFalse(set(checks.APP_STACK_LINTS) & set(core))
 
+    def test_macos_full_parts_partition_its_whole_tier(self):
+        # A master candidate runs them on two macOS runners (ci.yml split-macos, #336).
+        whole = [check["name"] for check in checks.plan(tier="full", host="macos")]
+        app = [check["name"] for check in checks.plan(tier="full", host="macos", part="app")]
+        core = [check["name"] for check in checks.plan(tier="full", host="macos", part="core")]
+        self.assertFalse(set(app) & set(core))
+        self.assertEqual(sorted(app + core),
+                         sorted([name for name in whole if name != "workspace-tests"] + ["app-tests", "core-tests"]))
+        self.assertEqual(app, ["app-tests", "busy-guide-navigation", "busy-store-reader"])
+        self.assertEqual(core[-1], "app-build")
+        argv = {check["name"]: check["argv"] for part in checks.PARTS
+                for check in checks.plan(tier="full", host="macos", part=part)}
+        self.assertEqual(sorted(selected_tests(argv["core-tests"]) + selected_tests(argv["app-tests"])),
+                         checks.integration_tests())
+
     def test_parts_build_the_same_graph_as_the_whole_test_step(self):
         whole = next(check["argv"] for check in checks.plan(tier="pr") if check["name"] == "workspace-tests")
         parts = {check["name"]: check["argv"] for part in checks.PARTS

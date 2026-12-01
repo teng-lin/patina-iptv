@@ -46,7 +46,12 @@ runner holds the macOS host checks; the aggregate requires its
 `host::MACOS` branches, run nowhere else (#466 reached master untested). A draft
 defers it as `macos_app`; documentation-only and other-host changes skip it.
 Nightly and release tiers also execute shared suites on macOS and Windows,
-covering filesystem, process and platform behavior beyond Linux. wasm output
+covering filesystem, process and platform behavior beyond Linux. A master
+candidate runs its macOS full tier on two parallel runners, split into the same
+`app` and `core` parts as Linux (`check-plan.py --part`). The application
+harness alone takes about 17 minutes there, and in one job it made the macOS
+host the slowest lane on master (#336). iOS compiles in the `core` part. The
+nightly run keeps one macOS runner for the host suite and the package. wasm output
 and ordinary doctests are checked once on Linux rather than on three hosts.
 Cargo manifest and workspace lockfile changes still run native compilation on
 all desktop hosts and Android. The desktop installer jobs run when the PR also

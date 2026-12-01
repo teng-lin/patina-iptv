@@ -81,7 +81,8 @@ class Workflows(unittest.TestCase):
     def test_standalone_lanes_do_not_emit_legacy_required_names(self):
         host = (ROOT / ".github/workflows/ci.yml").read_text()
         android = (ROOT / ".github/workflows/android.yml").read_text()
-        self.assertIn("name: host-tests (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }})", host)
+        self.assertIn("name: host-tests (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) || '' }}"
+                      "${{ matrix.macos-part && format(', {0}', matrix.macos-part) || '' }})", host)
         self.assertIn("name: android-packaging", android)
 
     def test_standalone_lanes_pass_prerequisite_options_to_setup(self):
@@ -134,7 +135,8 @@ class Workflows(unittest.TestCase):
         validation = (ROOT / ".github/workflows/validation.yml").read_text()
         host = (ROOT / ".github/workflows/ci.yml").read_text()
         packages = (ROOT / ".github/workflows/package-check.yml").read_text()
-        for job, workflow, platforms in (("host", host, "matrix.os == 'macos-15'"),
+        # A split macOS full tier compiles iOS once, in its core part (#336).
+        for job, workflow, platforms in (("host", host, "matrix.os == 'macos-15' && matrix.macos-part != 'app'"),
                                          ("packages", packages, "matrix.platform == 'macos'")):
             self.assertIn(f"ios: ${{{{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == '{job}' }}}}", validation)
             step = workflow.split("        id: ios\n", 1)[1].split("      - ", 1)[0]
@@ -240,12 +242,30 @@ class Workflows(unittest.TestCase):
         self.assertIn("skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}",
                       workflow)
         self.assertIn('host-linux', plan.REUSABLE)
+        self.assertIn("split-macos: ${{ needs.plan.outputs.tier == 'release' && needs.plan.outputs.macos_host == 'host' }}",
+                      workflow)
+        # Linux-only steps key on matrix.part, which a macOS part never sets.
+        for entry in re.findall(r'\{"os":"macos-15"[^}]*\}', host):
+            self.assertIn('"part":""', entry)
+        for step in ("Native macOS updater contracts", "Verify bootstrap prerequisites match the host runner"):
+            self.assertIn("matrix.macos-part != 'app'", host.split(f"- name: {step}\n", 1)[1].split("\n", 1)[0])
+        self.assertIn("cargo-cache-save: ${{ matrix.part != 'app' && matrix.macos-part != 'app' }}", host)
+        self.assertIn('if [ -n "$MACOS_PART" ]; then app_tests+=(--part "$MACOS_PART"); fi', host)
         matrix = re.search(r'matrix: \$\{\{ fromJSON\((.*)\) \}\}', host)[1]
-        for skip_linux, skip_macos, expected in ((False, False, ['core', 'app', '']), (True, False, ['']),
-                                                 (False, True, ['core', 'app'])):
-            with self.subTest(skip_linux=skip_linux, skip_macos=skip_macos):
-                value = expressions.evaluate(matrix, {'inputs': {'skip-linux': skip_linux, 'skip-macos': skip_macos}})
-                self.assertEqual([entry['part'] for entry in json.loads(value)['include']], expected)
+        for skip_linux, skip_macos, split, expected in (
+                (False, False, False, ['ubuntu-24.04 core', 'ubuntu-24.04 app', 'macos-15']),
+                (True, False, False, ['macos-15']),
+                (False, True, False, ['ubuntu-24.04 core', 'ubuntu-24.04 app']),
+                # A master candidate runs the macOS full tier as two parallel parts (#336).
+                (False, False, True, ['ubuntu-24.04 core', 'ubuntu-24.04 app', 'macos-15 core', 'macos-15 app']),
+                (True, False, True, ['macos-15 core', 'macos-15 app']),
+                (False, True, True, ['ubuntu-24.04 core', 'ubuntu-24.04 app'])):
+            with self.subTest(skip_linux=skip_linux, skip_macos=skip_macos, split=split):
+                value = expressions.evaluate(matrix, {'inputs': {'skip-linux': skip_linux, 'skip-macos': skip_macos,
+                                                                 'split-macos': split}})
+                legs = [' '.join(filter(None, (entry['os'], entry['part'] or entry.get('macos-part'))))
+                        for entry in json.loads(value)['include']]
+                self.assertEqual(legs, expected)
         # The seal re-qualifies a reused run; packaging and sealing never depend on reuse.
         seal = workflow.split('  seal-candidate:\n', 1)[1]
         self.assertIn('GH_TOKEN: ${{ github.token }}', seal.split('release-candidate.py seal', 1)[0])

@@ -190,6 +190,8 @@ jobs:
       skip-macos: ${{ needs.plan.outputs.macos_host != 'host' }}
       skip-linux: ${{ contains(fromJSON(needs.plan.outputs.reused_lanes || '[]'), 'host-linux') }}
       macos-app-tests: ${{ needs.plan.outputs.macos_app == 'true' && needs.plan.outputs.macos_host == 'host' }}
+      # A master candidate waits for the slowest lane; its macOS full tier runs on two runners (#336).
+      split-macos: ${{ needs.plan.outputs.tier == 'release' && needs.plan.outputs.macos_host == 'host' }}
       ios: ${{ needs.plan.outputs.ios_on_host == 'true' && needs.plan.outputs.macos_host == 'host' }}
       tier: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'full' }}
   ios:
