@@ -168,11 +168,14 @@ fn retained_package_does_not_hide_manual_check_progress_or_failure() {
         let retained_release = state.cached.clone();
         // A retained package must remain installable without replacing the
         // result of the explicit check the viewer just requested.
-        assert_eq!(status_for(&state, true, false, None, true), "Checking…");
+        assert_eq!(
+            status_for(&state, true, false, None, true, false),
+            "Checking…"
+        );
         state.checking = false;
         state.error = Some(CheckError::Network);
         assert_eq!(
-            status_for(&state, true, false, None, true),
+            status_for(&state, true, false, None, true, false),
             "Could not connect to GitHub. Check your connection and try again."
         );
         assert!(
@@ -182,12 +185,17 @@ fn retained_package_does_not_hide_manual_check_progress_or_failure() {
         assert_eq!(state.cached, retained_release);
         state.error = None;
         assert_eq!(
-            status_for(&state, true, false, None, true),
+            status_for(&state, true, false, None, true, false),
             "Update ready to install."
         );
         assert_eq!(
-            status_for(&state, true, true, Some((3, 9)), true),
+            status_for(&state, true, true, Some((3, 9)), true, false),
             "Downloading update: 33%"
+        );
+        // Handed to the system's installer: no longer "Checking…".
+        assert_eq!(
+            status_for(&state, true, true, None, true, true),
+            "Installing update…"
         );
     });
 }

@@ -123,6 +123,9 @@ internal class SessionInstaller : Installer {
             }
         val id = installer.createSession(params)
         created += id
+        // Current from the start: a failure below abandons it through the
+        // open session, which it also closes.
+        current = id
         try {
             val opened = installer.openSession(id)
             session = opened
@@ -134,7 +137,6 @@ internal class SessionInstaller : Installer {
             abandon(context, id)
             throw error
         }
-        current = id
         state = InstallStates.IDLE
         confirmation = null
         confirming = false
@@ -150,6 +152,8 @@ internal class SessionInstaller : Installer {
             stream?.write(bytes) != null
         } catch (_: IOException) {
             false
+        } catch (_: RuntimeException) {
+            false
         }
     }
 
@@ -162,6 +166,8 @@ internal class SessionInstaller : Installer {
             stream = null
             true
         } catch (_: IOException) {
+            false
+        } catch (_: RuntimeException) {
             false
         }
     }
