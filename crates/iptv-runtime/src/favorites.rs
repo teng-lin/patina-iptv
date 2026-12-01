@@ -158,7 +158,14 @@ pub(crate) struct State {
     /// A write queued on the store's writer lane failed since the last barrier
     /// (hosts without workers).
     failed: Arc<AtomicBool>,
+    /// Busy retries wait on this instead of the host's timer: a test drives
+    /// them by hand. It outlives a reset.
+    #[cfg(test)]
+    retry_clock: Option<RetryClock>,
 }
+
+#[cfg(test)]
+type RetryClock = Rc<dyn Fn(std::time::Duration) -> crate::LocalTask>;
 
 impl State {
     fn reset(&mut self) {
@@ -169,6 +176,8 @@ impl State {
         *self = Self {
             index: std::mem::take(&mut self.index),
             unsaved: self.unsaved.clone(),
+            #[cfg(test)]
+            retry_clock: self.retry_clock.take(),
             ..Self::default()
         };
     }
@@ -807,16 +816,11 @@ fn synthetic_op(op: &FavoriteOp) -> bool {
 /// The database was busy: drains again after a wait, without holding the
 /// writer lane meanwhile.
 fn retry_drain(owner: &Rc<super::Runtime>, attempt: u32) {
-    use crate::store_service::BUSY_BACKOFF_MS;
-    let wait = BUSY_BACKOFF_MS
-        .get(attempt.saturating_sub(1) as usize)
-        .copied()
-        .unwrap_or(800);
     let epoch = owner
         .organization
         .favorites()
         .with(|state| state.borrow().epoch.clone());
-    let delay = owner.delay(std::time::Duration::from_millis(wait));
+    let delay = retry_wait(owner, busy_backoff(attempt));
     let task_owner = owner.clone();
     owner.spawn(async move {
         delay.await;
@@ -830,6 +834,30 @@ fn retry_drain(owner: &Rc<super::Runtime>, attempt: u32) {
             on_lane(&owner, async move { LaneResult::Drain(drain.await) });
         }
     });
+}
+
+/// How long busy retry `attempt` (from 1) waits: the schedule's step, and
+/// its last step past the end. The store allows only as many retries as the
+/// schedule has steps, so the waits are bounded.
+fn busy_backoff(attempt: u32) -> std::time::Duration {
+    use crate::store_service::BUSY_BACKOFF_MS;
+    let index = (attempt.max(1) as usize - 1).min(BUSY_BACKOFF_MS.len() - 1);
+    std::time::Duration::from_millis(BUSY_BACKOFF_MS[index])
+}
+
+fn retry_wait(
+    owner: &Rc<super::Runtime>,
+    wait: std::time::Duration,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+    #[cfg(test)]
+    if let Some(clock) = owner
+        .organization
+        .favorites()
+        .with(|state| state.borrow().retry_clock.clone())
+    {
+        return clock(wait);
+    }
+    Box::pin(owner.delay(wait))
 }
 
 fn install_initial(state: &mut State, saved: Vec<FavoriteKey>) {
@@ -3061,11 +3089,76 @@ mod store_tests {
         assert!(owner.drain_services());
     }
 
+    /// Busy retries wait on this clock, which the test advances by hand:
+    /// each wait asked for is recorded, and ends when the test fires it.
+    #[derive(Clone, Default)]
+    struct ManualClock(Rc<std::cell::RefCell<Vec<RetryWait>>>);
+    type RetryWait = (Duration, Option<tokio::sync::oneshot::Sender<()>>);
+
+    impl ManualClock {
+        fn install(owner: &Runtime) -> Self {
+            let clock = Self::default();
+            let waits = clock.0.clone();
+            owner.organization.favorites().with(|state| {
+                state.borrow_mut().retry_clock = Some(Rc::new(move |wait| {
+                    let (fire, fired) = tokio::sync::oneshot::channel();
+                    waits.borrow_mut().push((wait, Some(fire)));
+                    Box::pin(async move {
+                        let _ = fired.await;
+                    })
+                }));
+            });
+            clock
+        }
+
+        fn waits(&self) -> Vec<Duration> {
+            self.0.borrow().iter().map(|(wait, _)| *wait).collect()
+        }
+
+        /// Until `count` retries have asked for their wait.
+        async fn asked(&self, count: usize) {
+            while self.0.borrow().len() < count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        fn fire(&self, index: usize) {
+            if let Some(fire) = self.0.borrow_mut()[index].1.take() {
+                let _ = fire.send(());
+            }
+        }
+    }
+
+    /// Another connection takes the store's write lock and holds it until
+    /// the returned sender is used: the store's own busy wait runs out.
+    fn hold_write_lock(
+        home: &std::path::Path,
+    ) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+        let home = home.to_owned();
+        let (locked, wait_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let raw = raw(&home);
+            raw.execute_batch("BEGIN IMMEDIATE").unwrap();
+            locked.send(()).unwrap();
+            let _ = released.recv();
+            raw.execute_batch("COMMIT").unwrap();
+        });
+        wait_locked.recv().unwrap();
+        (release, holder)
+    }
+
+    #[test]
+    fn busy_retry_waits_follow_the_schedule_and_stop_growing() {
+        let waits: Vec<u128> = (0..=7).map(|a| busy_backoff(a).as_millis()).collect();
+        assert_eq!(waits, [50, 50, 100, 200, 400, 800, 800, 800]);
+    }
+
     /// A busy database (another connection holds the write lock past the
     /// store's own wait): the batch goes back to the head of the queue and
-    /// is retried after a timer, without holding the writer lane. An edit
-    /// made meanwhile and a read of the list in between leave each edit
-    /// saved once, in memory and in the store.
+    /// is retried after the first step of the backoff, without holding the
+    /// writer lane. An edit made meanwhile and a read of the list in between
+    /// leave each edit saved once, in memory and in the store.
     #[test]
     fn a_busy_batch_is_retried_later_and_saved_once() {
         let directory = tempfile::tempdir().unwrap();
@@ -3078,6 +3171,7 @@ mod store_tests {
             |duration| Box::pin(tokio::time::sleep(duration)),
         );
         owner.start_services();
+        let clock = ManualClock::install(&owner);
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -3092,32 +3186,19 @@ mod store_tests {
                 let q = |id: &str| qualified_key(alpha.0, id);
                 set_key(&owner, &q("a"), true);
                 assert!(flush(&owner).await);
-                // Another connection holds the write lock past the store's
-                // 5 s wait.
-                let (locked, wait_locked) = std::sync::mpsc::channel();
-                let holder = std::thread::spawn(move || {
-                    let raw = raw(&home);
-                    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
-                    locked.send(()).unwrap();
-                    std::thread::sleep(Duration::from_millis(6_000));
-                    raw.execute_batch("COMMIT").unwrap();
-                });
-                wait_locked.recv().unwrap();
+                let (release, holder) = hold_write_lock(&home);
                 set_key(&owner, &q("b"), true);
-                // Wait until the batch came back busy and waits on a timer.
-                let ops = owner
-                    .organization
-                    .favorites()
-                    .with(|s| s.borrow().ops.clone());
-                // `busy` stays set until a drain succeeds (after the lock).
-                while ops.lock().unwrap().busy == 0 {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
+                // The batch came back busy: its retry waits on the clock.
+                clock.asked(1).await;
+                assert_eq!(clock.waits(), [Duration::from_millis(50)]);
                 // Meanwhile: another edit and a read of the saved list.
                 set_key(&owner, &q("c"), true);
                 resync(&owner);
+                release.send(()).unwrap();
                 holder.join().unwrap();
+                clock.fire(0);
                 assert!(flush(&owner).await, "saved after the lock went");
+                assert_eq!(clock.waits().len(), 1, "one retry saved both edits");
                 let expected = [key(alpha, "a"), key(alpha, "b"), key(alpha, "c")];
                 assert_eq!(saved(&owner).await, expected);
                 for _ in 0..100 {
@@ -3136,7 +3217,7 @@ mod store_tests {
 
     /// Edits waiting on a busy retry's timer when the owner resets are not
     /// lost: a last drain on the writer lane commits them before the next
-    /// owner's first read.
+    /// owner's first read, and the old timer drains nothing after it.
     #[test]
     fn a_reset_commits_edits_waiting_on_a_busy_retry() {
         let directory = tempfile::tempdir().unwrap();
@@ -3149,6 +3230,7 @@ mod store_tests {
             |duration| Box::pin(tokio::time::sleep(duration)),
         );
         owner.start_services();
+        let clock = ManualClock::install(&owner);
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -3159,29 +3241,21 @@ mod store_tests {
                 let alpha = playlist(&owner, "Alpha", &["a"]).await;
                 show_combined(&owner, &[alpha], &[(alpha, "a")]);
                 assert!(ensure_loaded(&owner).await);
-                let (locked, wait_locked) = std::sync::mpsc::channel();
-                let holder = std::thread::spawn(move || {
-                    let raw = raw(&home);
-                    raw.execute_batch("BEGIN IMMEDIATE").unwrap();
-                    locked.send(()).unwrap();
-                    std::thread::sleep(Duration::from_millis(6_000));
-                    raw.execute_batch("COMMIT").unwrap();
-                });
-                wait_locked.recv().unwrap();
+                let (release, holder) = hold_write_lock(&home);
                 set_key(&owner, &qualified_key(alpha.0, "a"), true);
-                let ops = owner
-                    .organization
-                    .favorites()
-                    .with(|s| s.borrow().ops.clone());
-                // `busy` stays set until a drain succeeds (after the lock).
-                while ops.lock().unwrap().busy == 0 {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
+                clock.asked(1).await;
+                // The last drain is queued now and waits for the lock.
                 reset(&owner);
+                release.send(()).unwrap();
                 holder.join().unwrap();
                 show_combined(&owner, &[alpha], &[(alpha, "a")]);
                 assert!(ensure_loaded(&owner).await);
                 assert_eq!(memory(&owner), [key(alpha, "a")]);
+                clock.fire(0);
+                assert!(flush(&owner).await);
+                assert_eq!(saved(&owner).await, [key(alpha, "a")]);
+                assert_eq!(memory(&owner), [key(alpha, "a")]);
+                assert_eq!(clock.waits().len(), 1);
             })
             .await
             .expect("favorites scenario timed out");
