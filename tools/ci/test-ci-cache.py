@@ -321,6 +321,9 @@ class AptInstall(unittest.TestCase):
         self.man_db.write_text("")
         sources = self.root / "apt"
         (sources / "sources.list.d").mkdir(parents=True)
+        self.archive_list = sources / "patina-archive-mirrors.txt"
+        # The first attempt: Canonical's archive, then kernel.org's independent mirror.
+        self.archive = f"mirror+file:{self.archive_list}"
         self.ubuntu = sources / "sources.list.d/ubuntu.sources"
         self.ubuntu.write_text(
             "Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble noble-updates\n"
@@ -384,7 +387,9 @@ class AptInstall(unittest.TestCase):
         result, calls, _ = self.install("false", github_actions="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(sum("--download-only" in call for call in calls), 1)
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
+        self.assertIn(f"URIs: {self.archive}\n", self.ubuntu.read_text())
+        self.assertEqual(self.archive_list.read_text(), "https://archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                                                        "https://mirrors.edge.kernel.org/ubuntu/\tpriority:2\n")
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", self.ubuntu.read_text())
         self.assertTrue((self.root / "state/ubuntu-archive").exists())
 
@@ -409,8 +414,9 @@ class AptInstall(unittest.TestCase):
             f"{apt} install -q --download-only generated-a generated-b",
             f"{apt} install -q --no-download generated-a generated-b",
         ])
-        self.assertIn(f"Using archive.ubuntu.com for {self.ubuntu}", result.stdout)
-        self.assertNotIn(f"Using archive.ubuntu.com for {self.legacy}", result.stdout.splitlines())
+        self.assertIn(f"Using archive.ubuntu.com and mirrors.edge.kernel.org for {self.ubuntu}", result.stdout)
+        self.assertNotIn(f"Using archive.ubuntu.com and mirrors.edge.kernel.org for {self.legacy}",
+                         result.stdout.splitlines())
         self.assertEqual((self.ubuntu.read_text(), self.legacy.read_text(), self.other.read_text()), original)
 
     def test_distro_source_cache_hit_still_installs_offline(self):
@@ -427,7 +433,7 @@ class AptInstall(unittest.TestCase):
         result, calls, _ = self.install("false", github_actions="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[0], "apt-get update -q -o APT::Update::Error-Mode=any")
-        self.assertEqual(self.legacy.read_text(), "deb https://archive.ubuntu.com/ubuntu/ noble main\n")
+        self.assertEqual(self.legacy.read_text(), f"deb {self.archive} noble main\n")
 
     def enable_deb_src(self, fail=""):
         script = ROOT / "tools/ci/enable-deb-src.sh"
@@ -448,7 +454,7 @@ class AptInstall(unittest.TestCase):
         result, _, _ = self.install("false", github_actions="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "apt/patina-configured/ubuntu.sources").read_text(), configured)
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
+        self.assertIn(f"URIs: {self.archive}\n", self.ubuntu.read_text())
         self.log.unlink()
         result, update = self.enable_deb_src()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -457,7 +463,24 @@ class AptInstall(unittest.TestCase):
         self.assertEqual(len(update), 1)
         changed = self.ubuntu.read_text()
         self.assertIn("URIs: mirror+file:/etc/apt/apt-mirrors.txt\n", changed)
-        self.assertNotIn("https://archive.ubuntu.com/ubuntu", changed)
+        self.assertNotIn(self.archive, changed)
+        self.assertEqual(changed.count("Types: deb deb-src\n"), 2)
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
+
+    def test_source_packages_also_use_kernel_org_after_the_runner_mirrors(self):
+        sources = self.ubuntu.parents[1]
+        (sources / "apt-mirrors.txt").write_text("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                                                 "https://archive.ubuntu.com/ubuntu/\tpriority:2\n")
+        result, update = self.enable_deb_src()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(update), 1)
+        self.assertEqual((sources / "patina-mirrors.txt").read_text(),
+                         "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                         "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                         "https://mirrors.edge.kernel.org/ubuntu/\tpriority:3\n")
+        changed = self.ubuntu.read_text()
+        # The security entry too: every Ubuntu archive mirror carries noble-security.
+        self.assertEqual(changed.count(f"URIs: mirror+file:{sources}/patina-mirrors.txt\n"), 2)
         self.assertEqual(changed.count("Types: deb deb-src\n"), 2)
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
 
@@ -494,7 +517,7 @@ class AptInstall(unittest.TestCase):
         result, calls, _ = self.install("true", github_actions="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, ["apt-get install -q --no-download generated-a generated-b"])
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
+        self.assertIn(f"URIs: {self.archive}\n", self.ubuntu.read_text())
         self.assertEqual((self.root / "install-output").read_text(), "refreshed=false\nsnapshot=false\n")
 
     def test_cache_hit_installs_without_contacting_the_mirror(self):
@@ -519,7 +542,7 @@ class AptInstall(unittest.TestCase):
                                  "apt-get update -q -o APT::Update::Error-Mode=any", "apt-get install -q --download-only generated-a generated-b",
                                  "apt-get install -q --no-download generated-a generated-b"])
         changed = self.ubuntu.read_text()
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", changed)
+        self.assertIn(f"URIs: {self.archive}\n", changed)
         self.assertIn("URIs: http://security.ubuntu.com/ubuntu\n", changed)
         self.assertIn("Suites: noble noble-updates\n", changed)
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
@@ -812,6 +835,8 @@ class SmokeImageMirrors(unittest.TestCase):
     RUNNER_LIST = ("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
                    "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
                    "https://security.ubuntu.com/ubuntu/\tpriority:3\n")
+    # Hosted apart from Canonical and Azure; after the runner's own mirrors.
+    KERNEL_ORG = "https://mirrors.edge.kernel.org/ubuntu/\tpriority:4\n"
     IMAGE_SOURCES = ("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble noble-updates noble-backports\n"
                      "Components: main universe restricted multiverse\n"
                      "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"
@@ -828,8 +853,18 @@ class SmokeImageMirrors(unittest.TestCase):
         self.sources = self.apt / "sources.list.d/ubuntu.sources"
         self.sources.write_text(self.IMAGE_SOURCES)
 
-    def helper(self, *arguments, stdin=""):
-        return subprocess.run(["sh", str(self.SCRIPT), *arguments], input=stdin, capture_output=True, text=True)
+    def helper(self, *arguments, stdin="", certificates=True):
+        bundle = self.root / "ca-certificates.crt"
+        bundle.write_text("generated certificate bundle\n" if certificates else "")
+        return subprocess.run(["sh", str(self.SCRIPT), *arguments], input=stdin, capture_output=True, text=True,
+                              env=os.environ | {"PATINA_CA_CERTIFICATES": str(bundle)})
+
+    def test_an_image_without_certificates_reaches_every_mirror_over_http(self):
+        result = self.helper("use", str(self.apt), stdin=self.RUNNER_LIST + self.KERNEL_ORG, certificates=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A bare ubuntu image cannot verify TLS; its archive keys still check every index.
+        self.assertEqual((self.apt / "patina-mirrors.txt").read_text(),
+                         (self.RUNNER_LIST + self.KERNEL_ORG).replace("https://", "http://"))
 
     def test_the_runner_list_keeps_only_ubuntu_archive_urls(self):
         listing = self.root / "apt-mirrors.txt"
@@ -837,9 +872,20 @@ class SmokeImageMirrors(unittest.TestCase):
                            "http://generated.example.test/other/\n$(touch /tmp/x)\n")
         result = self.helper("list", str(listing))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, self.RUNNER_LIST)
+        self.assertEqual(result.stdout, self.RUNNER_LIST + self.KERNEL_ORG)
         missing = self.helper("list", str(self.root / "absent.txt"))
         self.assertEqual((missing.returncode, missing.stdout), (0, ""))
+
+    def test_kernel_org_is_added_once_and_after_the_runner_mirrors(self):
+        listing = self.root / "apt-mirrors.txt"
+        listing.write_text(self.RUNNER_LIST + self.KERNEL_ORG)
+        self.assertEqual(self.helper("list", str(listing)).stdout, self.RUNNER_LIST + self.KERNEL_ORG)
+        listing.write_text("http://mirror.example.test/ubuntu/\n")
+        self.assertEqual(self.helper("list", str(listing)).stdout,
+                         "http://mirror.example.test/ubuntu/\nhttps://mirrors.edge.kernel.org/ubuntu/\n")
+        # No runner list: nothing, so a local container keeps the image's sources.
+        listing.write_text("")
+        self.assertEqual(self.helper("list", str(listing)).stdout, "")
 
     def test_every_image_source_uses_the_mirror_list_and_keeps_its_keys(self):
         result = self.helper("use", str(self.apt), stdin=self.RUNNER_LIST)
@@ -868,8 +914,155 @@ class SmokeImageMirrors(unittest.TestCase):
         self.assertLess(install.index("apt-mirrors.sh use"), install.index("apt-get update"))
         self.assertIn('ARG APT_MIRRORS=""', dockerfile)
         self.assertIn("COPY apt-mirrors.sh /usr/local/bin/apt-mirrors.sh", dockerfile)
+        images = (ROOT / "tools/ci/smoke-images.py").read_text()
+        self.assertIn('"apt-mirrors.sh"), "list"]', images)
+        self.assertIn('{"APT_MIRRORS": mirrors}', images)
+
+
+def load_smoke_images():
+    spec = importlib.util.spec_from_file_location("smoke_images", ROOT / "tools/ci/smoke-images.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SmokeImages(unittest.TestCase):
+    """Package jobs pull prebuilt smoke images that match their checkout, or build them."""
+
+    def setUp(self):
+        self.images = load_smoke_images()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        # A copy of the image inputs, so a test can change one without touching the tree.
+        root = Path(directory.name)
+        shutil.copytree(ROOT / "tools/ci", root / "tools/ci",
+                        ignore=lambda folder, names: [name for name in names if name in ("fixtures", "android")])
+        for name, value in (("ROOT", root), ("CONTEXT", root / "tools/ci")):
+            patcher = patch.object(self.images, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.context = root / "tools/ci"
+
+    def test_dependencies_are_the_ones_the_packages_declare(self):
+        rpm, pacman = self.images.depends("rpm"), self.images.depends("pacman")
+        self.assertEqual(rpm[:2], ["glibc >= 2.39", "gtk4 >= 4.14"])
+        self.assertIn("libpipewire-0.3.so.0()(64bit)", rpm)
+        self.assertEqual(pacman[:2], ["glibc>=2.39", "gtk4>=4.14"])
+        # fpm's other options are not dependencies.
+        self.assertNotIn("zstd", pacman)
+        self.assertNotIn("--pacman-compression", pacman)
+        self.assertEqual(self.images.build_args("rpm"), {"DEPENDS": "\n".join(rpm)})
+
+    def test_each_tag_follows_every_input_of_its_image(self):
+        tags = {name: self.images.digest(name) for name in self.images.IMAGES}
+        self.assertEqual(len(set(tags.values())), 3)
+        self.assertEqual([path.name for path in self.images.copied("appimage")], ["apt-mirrors.sh", "smoke-desktop.py"])
+
+        def changed(path, name, text):
+            original = path.read_text()
+            path.write_text(original.replace(*text))
+            try:
+                return self.images.digest(name) != tags[name]
+            finally:
+                path.write_text(original)
+
+        self.assertTrue(changed(self.context / "Dockerfile.rpm-smoke", "rpm", ("procps-ng", "procps")))
+        self.assertTrue(changed(self.context / "smoke-desktop.py", "pacman", ("import", "import  ")))
+        self.assertTrue(changed(self.context / "apt-mirrors.sh", "appimage", ("set -eu", "set -eux")))
+        self.assertTrue(changed(self.context / "package-linux.sh", "rpm", ("--depends gstreamer1 ", "")))
+        self.assertTrue(changed(self.context / "package-linux.sh", "pacman", ("--depends libva ", "")))
+        # A packaging change that leaves the dependencies alone keeps the published images.
+        self.assertFalse(changed(self.context / "package-linux.sh", "rpm", ("Patina IPTV player", "Patina player")))
+        self.assertFalse(changed(self.context / "package-linux.sh", "appimage", ("--depends gstreamer1 ", "")))
+
+    def test_the_reference_is_on_this_repository_s_registry(self):
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "Generated-Owner/Generated-Repo"}):
+            self.assertEqual(self.images.reference("rpm"),
+                             f"ghcr.io/generated-owner/generated-repo/smoke-rpm:{self.images.digest('rpm')}")
+
+    def run_prepare(self, pull_status=0, pull_timeout=False):
+        calls = []
+
+        def docker(*arguments, timeout=None):
+            calls.append(arguments)
+            if arguments[0] == "pull":
+                if pull_timeout:
+                    raise subprocess.TimeoutExpired("docker", timeout)
+                return subprocess.CompletedProcess(arguments, pull_status)
+            return subprocess.CompletedProcess(arguments, 0)
+
+        with patch.object(self.images, "docker", docker), redirect_stdout(io.StringIO()) as output:
+            self.images.main(["prepare", "pacman"])
+        return calls, output.getvalue()
+
+    def test_a_published_image_is_pulled_and_not_built(self):
+        calls, output = self.run_prepare()
+        reference = self.images.reference("pacman")
+        self.assertEqual(calls, [("pull", "--quiet", reference), ("tag", reference, "patina-pacman-smoke")])
+        self.assertIn("Using the prebuilt pacman smoke image", output)
+
+    def test_a_missing_or_unreachable_image_is_built_in_the_job(self):
+        for label, options in (("not published", {"pull_status": 1}), ("stalled", {"pull_timeout": True})):
+            with self.subTest(label):
+                calls, output = self.run_prepare(**options)
+                self.assertEqual(calls[0][0], "pull")
+                build = calls[1]
+                self.assertEqual(build[:3], ("build", "-f", str(self.context / "Dockerfile.pacman-smoke")))
+                self.assertIn("DEPENDS=" + "\n".join(self.images.depends("pacman")), build)
+                self.assertEqual(build[-3:], ("-t", "patina-pacman-smoke", str(self.context)))
+                self.assertNotIn("--pull", build)
+                self.assertEqual(len(calls), 2)
+                self.assertIn("building it from the distribution's mirrors", output)
+
+    def test_publishing_pushes_a_fresh_build_under_its_digest(self):
+        calls = []
+        with patch.object(self.images, "docker", lambda *arguments, timeout=None: calls.append(arguments)
+                          or subprocess.CompletedProcess(arguments, 0)), redirect_stdout(io.StringIO()):
+            self.images.main(["publish", "rpm"])
+        reference = self.images.reference("rpm")
+        self.assertEqual(calls[0][0], "build")
+        self.assertIn("--pull", calls[0])
+        self.assertIn(reference, calls[0])
+        self.assertTrue(any(value.startswith("org.opencontainers.image.source=https://github.com/") for value in calls[0]))
+        self.assertEqual(calls[1], ("push", reference))
+
+    def test_the_packages_install_offline_in_their_images(self):
+        for name, offline, keyword in (("rpm", "dnf install -y --disablerepo='*' /packages/*.rpm", "dnf install"),
+                                       ("pacman", "pacman -U --noconfirm /packages/*.pkg.tar.zst", "pacman -")):
+            with self.subTest(name):
+                dockerfile = (ROOT / f"tools/ci/Dockerfile.{name}-smoke").read_text()
+                self.assertIn('ARG DEPENDS=""', dockerfile)
+                install = dockerfile.split("RUN ", 1)[1]
+                self.assertTrue(install.startswith("printf '%s\\n' \"$DEPENDS\" | sed '/^$/d' | xargs -d '\\n' "),
+                                install)
+                entrypoint = dockerfile.split("ENTRYPOINT ", 1)[1]
+                # The first install is offline; a network one only follows its failure.
+                self.assertEqual(entrypoint.index(keyword), entrypoint.index(offline))
+                self.assertLess(entrypoint.index(offline), entrypoint.index("::warning::"))
+
+    def test_the_package_check_uses_the_prebuilt_images(self):
         script = (ROOT / "tools/ci/check-linux-packages.sh").read_text()
-        self.assertIn('--build-arg APT_MIRRORS="$(sh tools/ci/apt-mirrors.sh list)"', script)
+        self.assertIn("python3 tools/ci/smoke-images.py prepare appimage rpm pacman\n", script)
+        self.assertNotIn("docker build", script)
+        self.assertIn("patina-appimage-smoke \\\n", script)
+        self.assertIn('for format in rpm pacman; do\n  docker run --rm --init -v "$PWD/dist:/packages:ro" "patina-$format-smoke"',
+                      script)
+
+    def test_master_publishes_whenever_an_image_input_changes(self):
+        workflow = (ROOT / ".github/workflows/smoke-images.yml").read_text()
+        paths = re.findall(r"^      - (\S+)$", workflow.split("  schedule:", 1)[0], re.MULTILINE)
+        inputs = {"tools/ci/Dockerfile.*-smoke", "tools/ci/package-linux.sh", "tools/ci/smoke-images.py",
+                  ".github/workflows/smoke-images.yml"}
+        unpatched = load_smoke_images()
+        for name in unpatched.IMAGES:
+            inputs.update(path.relative_to(ROOT).as_posix() for path in unpatched.copied(name))
+        self.assertEqual(set(paths), inputs)
+        self.assertIn("branches: [master]", workflow)
+        self.assertIn("schedule:", workflow)
+        self.assertIn("permissions: {}", workflow)
+        self.assertIn("      packages: write\n", workflow)
+        self.assertIn("if: github.repository == 'teng-lin/patina-iptv' && github.ref == 'refs/heads/master'", workflow)
+        self.assertIn("python3 tools/ci/smoke-images.py publish appimage rpm pacman", workflow)
 
 
 if __name__ == "__main__":

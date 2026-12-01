@@ -518,7 +518,11 @@ Hosted runner setup must fail fast, not consume a job's whole timeout (#159).
 `.github/actions/setup` installs Linux packages through `tools/ci/apt-install.sh`.
 Each download attempt is bounded to four minutes, each list refresh or dpkg
 repair to 90 seconds, and each offline install to three minutes. On GitHub's
-Ubuntu runners, known cloud archive URLs use Canonical's HTTPS archive first.
+Ubuntu runners, known cloud archive URLs use Canonical's HTTPS archive first,
+with mirrors.edge.kernel.org behind it in the same mirror list
+(`/etc/apt/patina-archive-mirrors.txt`): kernel.org is hosted apart from both
+Canonical and GitHub's Azure mirror, so the first attempt survives an outage of
+the archive alone.
 Where the image keeps Ubuntu's entries in `ubuntu.sources`, the script and the
 source index refresh (`tools/ci/enable-deb-src.sh`) read that file alone: the
 jobs need only Ubuntu packages, and an outage of one of the image's vendor
@@ -530,13 +534,27 @@ back to them instead of to the archive again. Those entries use the runner's
 mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`: GitHub's Azure mirror,
 then archive.ubuntu.com, then security.ubuntu.com), where apt moves to the
 next mirror whenever one fails. Every other Ubuntu download in CI goes through
-that list from the start: the source package indexes and `apt-get source`
-downloads (`tools/ci/enable-deb-src.sh`, skipped entirely when the Linux
-source cache already holds every bundled version, docs/release.md) and the
-AppImage smoke container (`tools/ci/apt-mirrors.sh`). Only the historical
-`.dsc` fallback in `native-sources.py` names archive.ubuntu.com, over HTTPS
-for its transport trust, with Launchpad as its second host; the mpv runtime
-builders use a dated snapshot.ubuntu.com on purpose. apt refreshes signed
+that list, with mirrors.edge.kernel.org added last (`tools/ci/apt-mirrors.sh`),
+from the start: the source package indexes and `apt-get source` downloads
+(`tools/ci/enable-deb-src.sh`, skipped entirely when the Linux source cache
+already holds every bundled version, docs/release.md) and the AppImage smoke
+image, when a job has to build it (below). The historical `.dsc` fallback in
+`native-sources.py` fetches the `.dsc` itself only from archive.ubuntu.com or
+Launchpad, over HTTPS for its transport trust, since it is the only record of
+that version's checksums; the files it lists may also come from kernel.org. The
+mpv runtime builders use a dated snapshot.ubuntu.com on purpose.
+
+The Linux package smoke images (`tools/ci/Dockerfile.*-smoke`: Ubuntu, Fedora
+and Arch) are prebuilt on ghcr.io by the **Smoke images** workflow on master
+and weekly. Each tag is a digest of the image's Dockerfile, the files it copies
+and, for the RPM and pacman images, the dependencies `package-linux.sh`
+declares, which the image installs ahead of time (`tools/ci/smoke-images.py`).
+`check-linux-packages.sh` pulls the image for its checkout and installs the
+package in it offline, so a package job downloads nothing from a distribution
+mirror. When no image matches (a PR changing one of those inputs, until master
+publishes it) or ghcr.io does not answer within five minutes, the job builds
+the image itself from the mirrors, as it did before. The images are public
+packages of this repository, so jobs pull them without credentials. apt refreshes signed
 indexes and can reuse completed downloads across attempts. The install starts after the download
 finishes, and a failed install gets one offline retry after dpkg repair.
 apt gives up on a connection that sends nothing for 30 seconds.

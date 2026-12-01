@@ -3,14 +3,16 @@
 # sources of bundled libraries (tools/ci/native-sources.py). Run only on an
 # ephemeral Ubuntu runner or container: it edits the system's apt sources.
 #
-# apt-install.sh points a hosted runner at archive.ubuntu.com alone and keeps
+# apt-install.sh points a hosted runner at archive.ubuntu.com first and keeps
 # the image's own entries in patina-configured/. Those entries use the runner's
 # mirror list (mirror+file:/etc/apt/apt-mirrors.txt: GitHub's Azure mirror,
-# then archive.ubuntu.com, then security.ubuntu.com), and apt's mirror method
-# moves to the next mirror whenever one fails. The source indexes and every
-# `apt-get source` download go through that list, so neither depends on one
-# host (master run 46657729006, PR #539's run 46657234654).
+# then archive.ubuntu.com, then security.ubuntu.com); apt-mirrors.sh adds
+# mirrors.edge.kernel.org after them, and apt's mirror method moves to the next
+# mirror whenever one fails. The source indexes and every `apt-get source`
+# download go through that list, so neither depends on one host or provider
+# (master run 46657729006, PR #539's run 46657234654).
 set -euo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 sudo=()
 [ "$(id -u)" -eq 0 ] || sudo=(sudo)
 sources=${PATINA_APT_SOURCES:-/etc/apt}
@@ -24,6 +26,8 @@ if [ -f "$ubuntu_source" ]; then
     echo "Using the runner's configured Ubuntu mirrors for source packages"
     "${sudo[@]}" cp "$configured" "$ubuntu_source"
   fi
+  # Without a runner list (a local container) the sources stay as they are.
+  sh "$here/apt-mirrors.sh" list "$sources/apt-mirrors.txt" | "${sudo[@]}" sh "$here/apt-mirrors.sh" use "$sources"
   "${sudo[@]}" sed -i 's/^Types: deb$/Types: deb deb-src/' "$ubuntu_source"
   apt+=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o Dir::Etc::sourceparts=-)
 else

@@ -1,4 +1,11 @@
 FROM archlinux:base
-RUN pacman -Syu --noconfirm python xorg-xwininfo xorg-server-xvfb xorg-xauth dbus procps-ng
+# The package's own dependencies (smoke-images.py depends pacman) are installed
+# here, so the prebuilt image (smoke-images.py) installs the package with
+# pacman -U offline: the package job contacts no Arch mirror. pacman fetches a
+# dependency the image lacks online, refreshing its database if that fails.
+ARG DEPENDS=""
+RUN printf '%s\n' "$DEPENDS" | sed '/^$/d' | xargs -d '\n' pacman -Syu --noconfirm --needed \
+    python xorg-xwininfo xorg-server-xvfb xorg-xauth dbus procps-ng \
+    && pacman -Scc --noconfirm
 COPY smoke-desktop.py /smoke-desktop.py
-ENTRYPOINT ["bash", "-ec", "pacman -U --noconfirm /packages/*.pkg.tar.zst; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]
+ENTRYPOINT ["bash", "-ec", "pacman -U --noconfirm /packages/*.pkg.tar.zst || { echo '::warning::the smoke image lacks a dependency of the pacman package; resolving it from the Arch mirrors'; pacman -Syu --noconfirm; pacman -U --noconfirm /packages/*.pkg.tar.zst; }; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]

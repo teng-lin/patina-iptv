@@ -690,6 +690,37 @@ class Collecting(unittest.TestCase):
         description, _ = self.collect_linux(apt)
         self.assertIn(base + original, [row["url"] for row in description["components"][0]["sources"]])
 
+    def test_an_archive_outage_takes_members_from_kernel_org_and_the_description_from_launchpad(self):
+        files = self.source_files()
+        base = "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/synthetic-media/7:1.2-3/"
+        kernel = "https://mirrors.edge.kernel.org/ubuntu/pool/main/s/synthetic-media/"
+        dsc = "synthetic-media_1.2-3.dsc"
+        # archive.ubuntu.com answers nothing; kernel.org has every file, the .dsc included.
+        self.files = {kernel + name: data for name, data in files.items()}
+        self.files[base + dsc] = files[dsc]
+
+        def apt(arguments):
+            if arguments[-1] != "synthetic-media":
+                return subprocess.CompletedProcess(arguments, 100, "", "Version not found")
+            listing = f"'http://mirror.example.test/ubuntu/pool/main/s/synthetic-media/{dsc}' {dsc} 1 SHA256:{'0' * 64}\n"
+            return subprocess.CompletedProcess(arguments, 0, listing, "")
+
+        description, _ = self.collect_linux(apt)
+        component = description["components"][0]
+        self.assertEqual(component["origin"], "launchpad")
+        # The description is the root of trust: only Canonical's hosts serve it.
+        self.assertNotIn(kernel + dsc, self.attempts)
+        self.assertIn("https://archive.ubuntu.com/ubuntu/pool/main/s/synthetic-media/" + dsc, self.attempts)
+        members = [name for name in files if name != dsc]
+        for name in members:
+            self.assertIn(kernel + name, self.attempts)
+            self.assertNotIn(base + name, self.attempts)
+        self.assertEqual([row["url"] for row in component["sources"]], [base + name for name in files])
+        # The description still decides which bytes pass, whichever mirror sent them.
+        self.files[kernel + members[0]] = b"y" * len(files[members[0]])
+        with self.assertRaisesRegex(SystemExit, "checksum mismatch"):
+            self.collect_linux(apt)
+
     def test_missing_deb_src_configuration_is_not_papered_over(self):
         class Unconfigured:
             returncode, stdout, stderr = 100, "", "E: You must put some 'deb-src' URIs in your sources.list"

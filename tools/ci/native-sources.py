@@ -29,7 +29,8 @@ version `dpkg-query` reports (needs deb-src entries: enable-deb-src.sh). In CI
 package-linux.sh first upgrades the bundled packages to the archive's current
 builds, so their sources are normally in the signed index. A version that has
 left the archive index anyway uses its historical .dsc from the official
-Ubuntu archive or Launchpad. The exact version's .dsc checks each file.
+Ubuntu archive or Launchpad. The exact version's .dsc checks each file, which
+may come from the archive, mirrors.edge.kernel.org or Launchpad.
 With PATINA_NATIVE_SOURCE_CACHE, each verified source version is saved with a
 record of its files, and `linux-covered APPDIR` exits 0 when the cache holds
 every bundled version: the job then needs neither deb-src indexes nor network.
@@ -339,13 +340,22 @@ def launchpad_url(name, version, filename):
     return f"https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/{name}/{version}/{filename}"
 
 
+# Canonical's archive serves the historical .dsc: it is the only description
+# of that version's files, so it comes over Canonical's own HTTPS (or from
+# Launchpad). The files it lists are checked against it, so they may also come
+# from mirrors.edge.kernel.org, which is hosted apart from both Canonical and
+# GitHub's Azure mirror.
+UBUNTU_ARCHIVE = "https://archive.ubuntu.com/ubuntu"
+UBUNTU_MIRRORS = (UBUNTU_ARCHIVE, "https://mirrors.edge.kernel.org/ubuntu")
+
+
 def ubuntu_pool(name, listing):
-    """Only take the pool directory from APT. Fetch .dsc files over trusted Ubuntu HTTPS."""
+    """Only take the pool directory from APT; the hosts are UBUNTU_MIRRORS."""
     pattern = re.compile(r"(/pool/(?:main|universe|restricted|multiverse)/[a-z0-9]+/" + re.escape(name) + r"/)[^/]+$")
     for row in print_uris(listing, require_description=False):
         match = pattern.search(urlsplit(row["url"]).path)
         if match:
-            return "https://archive.ubuntu.com/ubuntu" + match[1]
+            return match[1]
     return None
 
 
@@ -585,8 +595,8 @@ def fetch_ubuntu_files(component, directory, run, download, cache):
                 pool = ubuntu_pool(name, current.stdout)
         description = dsc_name(name, version)
         description_url = launchpad_url(name, version, description)
-        if pool and download(pool + quote(description), directory / description):
-            description_url = pool + quote(description)
+        if pool and download(UBUNTU_ARCHIVE + pool + quote(description), directory / description):
+            description_url = UBUNTU_ARCHIVE + pool + quote(description)
             component["origin"] = "ubuntu-archive"
         elif download(description_url, directory / description):
             component["origin"] = "launchpad"
@@ -604,7 +614,7 @@ def fetch_ubuntu_files(component, directory, run, download, cache):
             destination = directory / row["name"]
             if cached_source(cache, row, destination):
                 continue
-            if pool and download(pool + quote(row["name"]), destination):
+            if pool and any(download(host + pool + quote(row["name"]), destination) for host in UBUNTU_MIRRORS):
                 continue
             if not download(row["url"], destination):
                 raise SystemExit(f"cannot fetch source of {label}: {row['name']}")

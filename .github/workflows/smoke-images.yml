@@ -1,0 +1,44 @@
+name: Smoke images
+# Prebuilds the Linux package smoke images (tools/ci/smoke-images.py) on
+# ghcr.io, so package jobs pull them instead of downloading Ubuntu, Fedora and
+# Arch packages on every run. Each tag is a digest of the image's inputs: a
+# change publishes a new tag on master, and until then jobs build that image
+# themselves. The weekly run refreshes the same tags with distribution updates.
+on:
+  push:
+    branches: [master]
+    paths:
+      - tools/ci/Dockerfile.*-smoke
+      - tools/ci/smoke-desktop.py
+      - tools/ci/apt-mirrors.sh
+      - tools/ci/smoke-images.py
+      - tools/ci/package-linux.sh
+      - .github/workflows/smoke-images.yml
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: smoke-images
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'teng-lin/patina-iptv' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push the smoke images
+        run: python3 tools/ci/smoke-images.py publish appimage rpm pacman
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io

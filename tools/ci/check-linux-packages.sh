@@ -17,12 +17,12 @@ python3 tools/ci/check-notices.py /opt/patina
 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py /usr/bin/patina
 chmod +x "$prefix.AppImage"
 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py "$prefix.AppImage"
-# The Ubuntu image installs through the runner's mirrors, not its own defaults.
-docker build -t patina-appimage-smoke --build-arg APT_MIRRORS="$(sh tools/ci/apt-mirrors.sh list)" \
-  -f tools/ci/Dockerfile.appimage-smoke tools/ci
+# Prebuilt on ghcr.io for these exact inputs, so neither the images nor the
+# package installs in them download from a distribution mirror; an image that
+# is not published yet is built here (tools/ci/smoke-images.py).
+python3 tools/ci/smoke-images.py prepare appimage rpm pacman
 docker run --rm --init -v "$PWD/dist:/packages:ro" patina-appimage-smoke \
   "/packages/Patina-$VERSION-linux-x86_64.AppImage"
 for format in rpm pacman; do
-  docker build -t "patina-$format-smoke" -f "tools/ci/Dockerfile.$format-smoke" tools/ci
   docker run --rm --init -v "$PWD/dist:/packages:ro" "patina-$format-smoke"
 done

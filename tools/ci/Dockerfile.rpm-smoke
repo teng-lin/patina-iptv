@@ -1,4 +1,11 @@
 FROM fedora:43
-RUN dnf install -y python3 xwininfo xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 procps-ng && dnf clean all
+# The package's own dependencies (smoke-images.py depends rpm) are installed
+# here, so the prebuilt image (smoke-images.py) installs the package with dnf
+# offline, against the installed system alone: the package job contacts no
+# Fedora mirror. A dependency the image lacks still resolves online.
+ARG DEPENDS=""
+RUN printf '%s\n' "$DEPENDS" | sed '/^$/d' | xargs -d '\n' dnf install -y \
+    python3 xwininfo xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 procps-ng \
+    && dnf clean all
 COPY smoke-desktop.py /smoke-desktop.py
-ENTRYPOINT ["bash", "-ec", "dnf install -y /packages/*.rpm; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]
+ENTRYPOINT ["bash", "-ec", "dnf install -y --disablerepo='*' /packages/*.rpm || { echo '::warning::the smoke image lacks a dependency of the RPM; resolving it from the Fedora mirrors'; dnf install -y /packages/*.rpm; }; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]

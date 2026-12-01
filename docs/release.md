@@ -116,14 +116,19 @@ empty temporary app state under Xvfb:
 
 - the DEB on the Ubuntu 24.04 runner itself;
 - the AppImage on the runner, and again in a minimal Ubuntu container that has
-  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`). That image
-  installs its few packages through the runner's own mirror list
-  (`tools/ci/apt-mirrors.sh`: GitHub's Azure mirror, then Canonical's archive),
-  so an outage of one archive host does not fail the package job;
+  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`);
 - the RPM in a Fedora 43 container (`Dockerfile.rpm-smoke`) and the pacman
   package in an Arch Linux container (`Dockerfile.pacman-smoke`). Each installs
   the package with the distribution's package manager, which resolves its
   dependencies, checks that the notices were installed, and launches the app.
+
+The three images are prebuilt on ghcr.io (`tools/ci/smoke-images.py`, see
+docs/ci.md). The Fedora and Arch images already hold the dependencies the
+packages declare, so dnf and pacman resolve them against the installed system
+without a download; the package job contacts no distribution mirror. An image
+whose inputs changed and is not yet published is built in the job, the Ubuntu
+one through the runner's own mirror list plus mirrors.edge.kernel.org
+(`tools/ci/apt-mirrors.sh`), so an outage of one archive host does not fail it.
 
 These containers have no GPU and no audio device, so they prove installation
 and start-up, not playback on real desktops.

@@ -8,7 +8,9 @@
 # including on a newer image of the same Ubuntu release. Any missing package
 # or version conflict falls through to the refreshed retry. Package
 # downloads are bounded independently of dpkg. GitHub's cloud mirrors use
-# Canonical's archive first and the original configuration as a fallback.
+# Canonical's archive first, then mirrors.edge.kernel.org (hosted apart from
+# both Canonical and GitHub's Azure mirror), and the original configuration as
+# a fallback.
 # PATINA_APT_INSTALL_OPTIONS adds apt-get options to the download and install
 # (package-linux.sh passes --no-remove when it upgrades bundled libraries).
 set -euo pipefail
@@ -59,11 +61,17 @@ original_sources=()
 # the archive: a later call in the job falls back to them, and the source
 # package refresh (enable-deb-src.sh) uses them.
 configured="$sources/patina-configured"
+# The first attempt's mirrors, in order: apt's mirror method moves to the next
+# one whenever a host fails, so an outage of Canonical's archive alone does not
+# fail the attempt either.
+archive_list="$sources/patina-archive-mirrors.txt"
+archive_mirrors=$'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://mirrors.edge.kernel.org/ubuntu/\tpriority:2'
 switch_mirror() {
   local source saved
   # Keep the distro, pockets and Signed-By from the image's original entries.
-  local mirror='https?://(azure|([a-z0-9-]+\.)?(ec2|gce))\.archive\.ubuntu\.com/ubuntu([[:space:]/]|$)'
+  local mirror='https?://(azure|([a-z0-9-]+\.)?(ec2|gce))\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)'
   local mirrorlist='mirror\+file:/{1,3}etc/apt/apt-mirrors\.txt([[:space:]]|$)'
+  printf '%s\n' "$archive_mirrors" | as_root tee "$archive_list" > /dev/null
   for source in "${source_files[@]}"; do
     saved="$configured/$(basename "$source")"
     if [ -f "$source" ] && [ -f "$saved" ] && ! cmp -s "$saved" "$source"; then
@@ -72,7 +80,7 @@ switch_mirror() {
       # runner's mirrors rather than to the archive again (run 46657234654).
       archive_sources+=("$source")
       original_sources+=("$(cat "$saved")")
-      echo "Using archive.ubuntu.com for $source (already selected)"
+      echo "Using archive.ubuntu.com and mirrors.edge.kernel.org for $source (already selected)"
       continue
     fi
     if [ -f "$source" ] && grep -Eq "$mirror|$mirrorlist" "$source"; then
@@ -81,9 +89,9 @@ switch_mirror() {
       as_root mkdir -p "$configured"
       as_root cp "$source" "$configured/$(basename "$source")"
       as_root sed -i -E \
-        -e "s@${mirror}@https://archive.ubuntu.com/ubuntu\\4@g" \
-        -e "s@${mirrorlist}@https://archive.ubuntu.com/ubuntu\\1@g" "$source"
-      echo "Using archive.ubuntu.com for $source"
+        -e "s@${mirror}@mirror+file:${archive_list}\\4@g" \
+        -e "s@${mirrorlist}@mirror+file:${archive_list}\\1@g" "$source"
+      echo "Using archive.ubuntu.com and mirrors.edge.kernel.org for $source"
     fi
   done
 }
@@ -171,7 +179,7 @@ if [ "$restored" != true ] || ! install_packages; then
       echo "::warning::apt fetch failed or timed out; trying the configured Ubuntu mirror"
       restore_mirror
     else
-      echo "::warning::apt fetch failed or timed out; trying the Ubuntu archive"
+      echo "::warning::apt fetch failed or timed out; trying the Ubuntu archive and kernel.org mirrors"
       switch_mirror
     fi
     fetch_packages || { status=$?; echo "::error::apt downloads failed after mirror retry ($status)"; exit "$status"; }
