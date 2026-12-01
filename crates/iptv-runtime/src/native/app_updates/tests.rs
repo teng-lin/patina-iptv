@@ -231,3 +231,13 @@ fn the_selected_package_carries_the_signed_summary_and_refuses_inconsistent_rele
     release["packages"].as_array_mut().unwrap().push(first);
     assert_eq!(selection::select(&release, installed()), None);
 }
+
+#[test]
+fn the_windows_installer_waits_on_the_mutex_patina_holds() {
+    let script = include_str!("../../../../../tools/ci/windows-installer.iss");
+    assert!(
+        script.contains(&format!("#define PatinaMutex \"{INSTALL_MUTEX}\"")),
+        "tools/ci/windows-installer.iss must wait on {INSTALL_MUTEX}"
+    );
+    assert!(script.contains("{param:PatinaUpdate|0}"));
+}

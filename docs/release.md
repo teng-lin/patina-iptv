@@ -837,15 +837,31 @@ the executable alone cannot reverse a database migration. A hard interruption
 can also leave a hidden `.patina-update-*` directory beside the chosen file.
 After restarting, inspect its contents before removing it.
 
-For a signed Windows rehearsal, set `PATINA_WINDOWS_PUBLISHER` at compile
-time to the exact subject distinguished name of the approved Authenticode
-publisher. Obtain it independently from the signing administrator. About offers
-setup only when the verified release record also reports a signed installer.
-The verifier checks Authenticode, the timestamp and the authorized SHA-256
-while holding the EXE open against replacement. After confirmation the helper
-waits for Patina to exit before starting the per-user wizard. Setup cannot ask
-Restart Manager to close another Patina session. Preview releases continue to
-show their release notes.
+A Windows installation from the per-user setup (its `patina-package` stamp
+reads `exe`) installs updates inside Patina once the build lists a manifest
+key; nothing else needs to be enabled, and unsigned preview installers are
+accepted. The signed manifest names the setup's exact length and SHA-256.
+Patina moves the downloaded setup into a fresh private directory under
+`%TEMP%` (`patina-setup-*`, with nothing beside it for setup to load), opens it
+denying writers and deletion, and hashes it again while held. After the viewer
+confirms, Patina starts that held file with
+`/PatinaUpdate=1 /NORESTART /NOCLOSEAPPLICATIONS` and closes. A failure to
+start setup is reported in Patina, which keeps running. Every Patina.exe
+holds the mutex `Local\com.hantekllc.iptvrs.running`; with `/PatinaUpdate=1`,
+setup waits up to 45 seconds for it to disappear, then asks the viewer to close
+Patina, as Inno Setup's `AppMutex` would. Setup never asks Restart Manager to
+close another Patina session. A running setup cannot be deleted, so the next
+launch removes the staged directories.
+
+The download comes from Patina's own HTTP client and carries no
+Mark-of-the-Web, so SmartScreen's download prompt does not apply. Windows 11's
+Smart App Control can block an unsigned setup and offers no per-app exception;
+it blocks a manual install of the same file too, so in-app updates do not make
+this worse. Patina then reports that the installer could not be opened. Such a
+viewer installs a signed build, or turns Smart App Control off in Windows
+Security (since April 2026 it can be turned back on without reinstalling
+Windows). An Authenticode publisher check returns with a code-signing
+certificate: verify it with `WinVerifyTrust` on the same held handle.
 
 ## App updates
 
@@ -884,7 +900,7 @@ inside Patina requires additional authentication and platform capabilities:
 | Installation | Behavior |
 | --- | --- |
 | Direct Android APK | Opt-in builds download a manifest-authorized APK, verify size and digest, then ask Android's installer to confirm its package, signing identity and higher version code. Store builds stay on their distribution channel. |
-| Windows per-user setup | Opt-in builds verify manifest authorization, Authenticode publisher and timestamp before asking to close Patina and start the installer. Unsigned previews use manual download. |
+| Windows per-user setup | Builds with a manifest key download the manifest-authorized setup, hold it against change while checking its size and digest again, then ask to close Patina and start it; setup waits for Patina to exit. Unsigned previews install too. Smart App Control may block an unsigned setup. |
 | macOS app | Opt-in Developer ID builds use pinned Sparkle and its signed appcast for download, installation and relaunch. Current unsigned previews download the DMG manually. See [macOS configuration](#signed-macos-updates). |
 | Linux AppImage | Opt-in builds verify the full image and ask before replacing a writable installation or saving elsewhere. The previous image remains available for recovery. Restart manually to use the replacement. |
 | Linux DEB, RPM, pacman | Download the matching package and apply it using the system package tool. GitHub availability does not promise availability from a configured package repository. |
@@ -898,7 +914,8 @@ Android, Windows and AppImage in-app downloads show progress and can be
 canceled. Closing the update panel lets an accepted download finish; the runtime
 retains the verified file and offers it again without downloading twice. Explicit
 cancellation removes their partial and retained stages. These runtime stages are
-private temporary files and do not survive app exit. Recording activity is checked
+private temporary files and do not survive app exit, except a Windows setup
+that was started, which the next launch removes. Recording activity is checked
 again before installer handoff. Deferring installation preserves the staged file;
 it does not silently stop a recording.
 
@@ -954,8 +971,9 @@ before treating restoration of an older executable as recovery.
 - **Android:** a phone in portrait and landscape, a tablet, and a TV using only
   the remote; two production-signed APKs on representative ARM hardware. Cover
   permission denial, return from Settings, confirm, cancel, retry and relaunch.
-- **Windows:** as a standard user, cover cancel, locked files and reopening the
-  library.
+- **Windows:** as a standard user on Windows 11, cover cancel, locked files,
+  a setup that waits while Patina takes long to close, a second Patina left
+  open, and reopening the library. Check Smart App Control on and off.
 - **AppImage:** cover interrupted downloads, insufficient space, read-only paths
   and a failed launch.
 - **DEB, RPM, pacman:** install over the previous version.

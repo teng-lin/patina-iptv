@@ -16,7 +16,7 @@ pub(crate) enum PackageAction {
     #[cfg(target_os = "linux")]
     AppImage(iptv_runtime::app_updates::ReleaseAsset),
     #[cfg(windows)]
-    Windows(iptv_runtime::app_updates::ReleaseAsset, &'static str),
+    Windows(iptv_runtime::app_updates::ReleaseAsset),
     Download(String),
 }
 
@@ -28,7 +28,7 @@ impl PackageAction {
             #[cfg(target_os = "linux")]
             Self::AppImage(_) => key("Update AppImage"),
             #[cfg(windows)]
-            Self::Windows(..) => key("Download and update"),
+            Self::Windows(_) => key("Download and update"),
             #[cfg(target_os = "android")]
             Self::Install(_) => key("Download and update"),
             Self::Download(_) => key("Download package"),
@@ -42,7 +42,7 @@ impl PackageAction {
             #[cfg(target_os = "linux")]
             Self::AppImage(asset) => super::linux::update(_owner, prompts, asset).await,
             #[cfg(windows)]
-            Self::Windows(asset, publisher) => {
+            Self::Windows(asset) => {
                 let owner = _owner;
                 if owner.recording_background_needed() {
                     return prompts.notify(key("Finish recording before installing the update."));
@@ -74,13 +74,7 @@ impl PackageAction {
                     prompts.notify(key("Verifying installer…"));
                     let Some(result) = until_update_cancelled(
                         prompts,
-                        owner.prepare_windows_setup(
-                            stage,
-                            asset.clone(),
-                            publisher,
-                            prompts
-                                .translate(key("The installer could not be verified or opened.")),
-                        ),
+                        owner.prepare_windows_setup(stage, asset.clone()),
                     )
                     .await
                     else {
@@ -134,7 +128,9 @@ impl PackageAction {
                     owner.retain_windows_setup(asset, setup);
                     return prompts.notify(key("Finish recording before installing the update."));
                 }
-                if setup.install_after_exit() {
+                // Setup waits for every Patina process to exit, so a
+                // failure to start is still reported here, not after exit.
+                if setup.start().is_ok() {
                     prompts.close_after_shutdown();
                 } else {
                     owner.start_recordings();
@@ -277,13 +273,7 @@ pub(crate) async fn action_for(
         return manual();
     }
     let verified = owner.check_app_update(installed(metadata)).await;
-    let UpdateResult::Available {
-        version,
-        preview: _preview,
-        asset,
-        ..
-    } = verified
-    else {
+    let UpdateResult::Available { version, asset, .. } = verified else {
         // Verification failure never falls back to an unverified installer.
         return Err(key("The update could not be verified. Try again."));
     };
@@ -297,12 +287,11 @@ pub(crate) async fn action_for(
     {
         return Ok(Some(PackageAction::AppImage(asset)));
     }
+    // The signed manifest authorizes the exact setup bytes. The installer
+    // itself carries no Authenticode signature yet, so a preview installs too.
     #[cfg(windows)]
-    if !_preview
-        && let Some(publisher) = option_env!("PATINA_WINDOWS_PUBLISHER").map(str::trim)
-        && !publisher.is_empty()
-    {
-        return Ok(Some(PackageAction::Windows(asset, publisher)));
+    if asset.url().ends_with("-windows-x86_64-setup.exe") {
+        return Ok(Some(PackageAction::Windows(asset)));
     }
     #[cfg(target_os = "android")]
     if option_env!("PATINA_APK_HANDOFF") == Some("1") && metadata.android_build.is_some() {
@@ -329,11 +318,16 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
             .and_then(|exe| std::fs::read_to_string(exe.parent()?.join("patina-package")).ok());
         appimage_install_enabled(option_env!("PATINA_APPIMAGE_HANDOFF"), format.as_deref())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
-        cfg!(windows)
-            && option_env!("PATINA_WINDOWS_PUBLISHER").is_some_and(|v| !v.trim().is_empty())
+        // Only the per-user setup stamps `exe`; a development build has no stamp.
+        let format = std::env::current_exe()
+            .ok()
+            .and_then(|exe| std::fs::read_to_string(exe.parent()?.join("patina-package")).ok());
+        format.is_some_and(|format| format.trim() == "exe")
     }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    false
 }
 
 #[cfg(any(

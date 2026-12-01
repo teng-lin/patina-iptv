@@ -1,103 +1,161 @@
-//! Verify the timestamped Authenticode publisher and launch the per-user setup.
-use super::ReleaseAsset;
-use super::verifier::{CancelOnDrop, Verification, verified};
+//! Stage the manifest-authorized per-user setup and start it as Patina closes.
+//!
+//! The setup is moved into a fresh private directory (nothing else beside it
+//! for setup to load), opened deny-write and re-hashed while held. It stays
+//! held until Windows has mapped it into the started setup process, so the
+//! bytes that run are the bytes the signed manifest named. Setup then waits
+//! for Patina's [`INSTALL_MUTEX`] to go away before it replaces any file
+//! (`tools/ci/windows-installer.iss`).
+use super::{INSTALL_MUTEX, ReleaseAsset};
+use sha2::{Digest, Sha256};
 use std::{
-    io::Write,
-    os::windows::{ffi::OsStringExt, process::CommandExt},
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
+    fs::File,
+    io::Read,
+    os::windows::{ffi::OsStringExt, fs::OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
-use tempfile::TempPath;
+use tempfile::{TempDir, TempPath};
 
-const VERIFIER: &str = concat!(
-    include_str!("windows-publisher.ps1"),
-    "\n",
-    include_str!("windows.ps1")
-);
+/// Arguments for the staged setup. `/PatinaUpdate=1` asks setup to wait
+/// silently for Patina to exit. Setup must not ask Restart Manager to close
+/// another Patina session, which may be recording.
+const SETUP_ARGUMENTS: [&str; 3] = ["/PatinaUpdate=1", "/NORESTART", "/NOCLOSEAPPLICATIONS"];
+
+/// Every staged setup lives in a directory with this prefix in the temporary
+/// directory. A started setup cannot delete itself, so a later launch sweeps.
+const STAGE_PREFIX: &str = "patina-setup-";
+
+const FILE_SHARE_READ: u32 = 0x1;
+
+/// Hold [`INSTALL_MUTEX`] for the rest of this process, so a started setup
+/// waits until this Patina, the app or a recorder launch, has exited.
+pub fn hold_install_mutex() {
+    let name: Vec<u16> = INSTALL_MUTEX.encode_utf16().chain([0]).collect();
+    // SAFETY: a null-terminated name and no security attributes. The handle
+    // is deliberately never closed; Windows releases it at process exit.
+    let _ = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
 
 pub struct PendingSetup {
-    child: Child,
-    _stage: TempPath,
-    armed: bool,
+    // Field order is drop order: release the lock, delete the file, then
+    // the directory.
+    held: File,
+    path: TempPath,
+    directory: TempDir,
 }
 
 impl PendingSetup {
-    /// The helper starts Setup only after this process has exited. Closing stdin cancels.
-    pub fn install_after_exit(&mut self) -> bool {
-        let armed = self
-            .child
-            .stdin
-            .take()
-            .is_some_and(|mut pipe| pipe.write_all(b"install\n").is_ok());
-        self.armed |= armed;
-        armed
-    }
-}
-
-impl Drop for PendingSetup {
-    fn drop(&mut self) {
-        if !self.armed {
-            // This also handles a verified result whose caller was cancelled
-            // before receiving it. Reap the helper before deleting locked bytes.
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+    /// Start the held setup. It waits for this process to exit before
+    /// installing, so the caller closes Patina next. On success the staged
+    /// files stay for a later launch's [`crate::Runtime::sweep_windows_setups`].
+    pub fn start(self) -> std::io::Result<()> {
+        let system = system_directory().ok_or(std::io::ErrorKind::NotFound)?;
+        Command::new(&self.path)
+            .args(SETUP_ARGUMENTS)
+            .current_dir(system)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        // Windows has mapped the image: its bytes can no longer change.
+        let Self {
+            held,
+            path,
+            directory,
+        } = self;
+        drop(held);
+        let _ = path.keep();
+        let _ = directory.keep();
+        Ok(())
     }
 }
 
 impl crate::Runtime {
-    /// The verifier holds a read lock on the approved bytes while the viewer decides.
+    /// Move a verified download into a fresh private directory and hold it
+    /// against change. `None` when its bytes no longer match the manifest.
     pub async fn prepare_windows_setup(
         &self,
         stage: TempPath,
         asset: ReleaseAsset,
-        publisher: &'static str,
-        failure_message: &'static str,
     ) -> Option<PendingSetup> {
-        self.prepare_windows_setup_with_script(stage, asset, publisher, failure_message, VERIFIER)
-            .await
-    }
-
-    async fn prepare_windows_setup_with_script(
-        &self,
-        stage: TempPath,
-        asset: ReleaseAsset,
-        publisher: &'static str,
-        failure_message: &'static str,
-        script: &'static str,
-    ) -> Option<PendingSetup> {
-        if publisher.trim().is_empty() {
-            return None;
-        }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
         self.services()
-            .spawn_blocking(move || {
-                prepare(
-                    stage,
-                    &asset.sha256,
-                    publisher,
-                    std::process::id(),
-                    failure_message,
-                    script,
-                    &cancelled,
-                )
-                .ok()
-            })
+            .spawn_blocking(move || prepare(stage, &asset).ok())
             .await
             .ok()
             .flatten()
+    }
+
+    /// Remove setups staged by earlier runs. A setup that is still running,
+    /// or still held by another Patina, cannot be deleted and stays.
+    pub async fn sweep_windows_setups(&self) {
+        let _ = self
+            .services()
+            .spawn_blocking(|| sweep(&std::env::temp_dir()))
+            .await;
+    }
+}
+
+fn prepare(stage: TempPath, asset: &ReleaseAsset) -> std::io::Result<PendingSetup> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let name = asset.url.rsplit('/').next().ok_or_else(invalid)?;
+    let parent = stage.parent().ok_or_else(invalid)?;
+    let directory = tempfile::Builder::new()
+        .prefix(STAGE_PREFIX)
+        .tempdir_in(parent)?;
+    let target = directory.path().join(name);
+    stage.persist(&target).map_err(|error| error.error)?;
+    let path = TempPath::try_from_path(target)?;
+    // Deny writers and deletion from here until setup has started.
+    let mut held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)?;
+    let mut hash = Sha256::new();
+    let mut length = 0u64;
+    let mut buffer = vec![0; 1 << 16];
+    loop {
+        let read = held.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        length += read as u64;
+        hash.update(&buffer[..read]);
+    }
+    if length != asset.length || format!("{:x}", hash.finalize()) != asset.sha256 {
+        return Err(invalid());
+    }
+    Ok(PendingSetup {
+        held,
+        path,
+        directory,
+    })
+}
+
+fn sweep(temporary: &Path) {
+    let Ok(entries) = std::fs::read_dir(temporary) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGE_PREFIX)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if stale {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    fn CreateMutexW(
+        attributes: *const std::ffi::c_void,
+        initial_owner: i32,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
 }
 
 fn system_directory() -> Option<PathBuf> {
@@ -108,61 +166,10 @@ fn system_directory() -> Option<PathBuf> {
         .then(|| PathBuf::from(std::ffi::OsString::from_wide(&buffer[..count])))
 }
 
-fn prepare(
-    stage: TempPath,
-    digest: &str,
-    publisher: &str,
-    parent: u32,
-    failure_message: &str,
-    script: &str,
-    cancelled: &AtomicBool,
-) -> Result<PendingSetup, Verification> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(Verification::Unavailable);
-    }
-    let system = system_directory().ok_or(Verification::Unavailable)?;
-    let interpreter = system.join(r"WindowsPowerShell\v1.0\powershell.exe");
-    let mut child = Command::new(interpreter)
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            script,
-        ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW for the verifier, installer has its own UI.
-        .env("PATINA_STAGED_SETUP", &stage)
-        .env("PATINA_UPDATE_PARENT", parent.to_string())
-        .env("PATINA_SETUP_ERROR", failure_message)
-        .env("PATINA_SETUP_DIGEST", digest)
-        .env(
-            "PSModulePath",
-            system.join(r"WindowsPowerShell\v1.0\Modules"),
-        )
-        .env("PATINA_SETUP_SUBJECT", publisher)
-        .current_dir(system)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Verification::Unavailable)?;
-    if let Err(reason) = verified(&mut child, Duration::from_secs(90), cancelled) {
-        // Release any verifier lock before the stage guard removes its file.
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(reason);
-    }
-    Ok(PendingSetup {
-        child,
-        _stage: stage,
-        armed: false,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
+    use std::io::Write;
 
     fn asset(bytes: &[u8]) -> ReleaseAsset {
         let index = serde_json::json!({
@@ -171,7 +178,7 @@ mod tests {
             "notes": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7",
             "packages": [{
                 "platform": "windows", "format": "exe", "architectures": ["x86_64"],
-                "minimum": {"windows": "10.0"}, "signing": "signed",
+                "minimum": {"windows": "10.0"}, "signing": "preview",
                 "url": "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-windows-x86_64-setup.exe",
                 "length": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes))
             }]
@@ -192,219 +199,120 @@ mod tests {
         asset
     }
 
-    /// A stand-in for the viewer whose exit the helper waits on: it runs
-    /// until its stdin closes. `cmd.exe` rather than a second PowerShell,
-    /// whose start can take a minute on a loaded runner (#496).
-    fn viewer(system: &std::path::Path) -> Child {
-        Command::new(system.join("cmd.exe"))
-            .args(["/d", "/c", "set /p _="])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn dropping_the_runtime_waiter_kills_the_held_verifier_before_cleaning_locked_bytes() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut stage = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
-        let bytes = b"synthetic installer";
-        stage.write_all(bytes).unwrap();
-        let stage = stage.into_temp_path();
-        let location = stage.to_path_buf();
-        let marker = PathBuf::from(format!("{}.waiting", location.display()));
-        let owner = crate::Runtime::default();
-        let mut waiter = Box::pin(owner.prepare_windows_setup_with_script(
-            stage,
-            asset(bytes),
-            "CN=Synthetic Patina",
-            "",
-            concat!(
-                "$held = [IO.File]::Open($env:PATINA_STAGED_SETUP, 'Open', 'Read', 'Read'); ",
-                "[IO.File]::WriteAllText($env:PATINA_STAGED_SETUP + '.waiting', 'locked'); ",
-                "[Threading.Thread]::Sleep(60000)"
-            ),
-        ));
-        // Wait for the verifier to hold the lock, however long PowerShell
-        // takes to start (#496); one that exits instead fails the test.
-        tokio::select! {
-            _ = &mut waiter => panic!("held verifier completed before it locked the stage"),
-            _ = async {
-                while !marker.exists() {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            } => {}
-        }
-        assert!(location.exists());
-        drop(waiter);
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while location.exists() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("cancellation must kill the verifier and clean its locked stage promptly");
-    }
-
-    #[test]
-    fn dropping_an_unarmed_successful_result_reaps_the_helper_and_removes_its_locked_stage() {
-        let directory = tempfile::tempdir().unwrap();
-        let stage = tempfile::NamedTempFile::new_in(directory.path())
-            .unwrap()
-            .into_temp_path();
-        let location = stage.to_path_buf();
-        let setup = prepare(
-            stage,
-            "",
-            "",
-            std::process::id(),
-            "",
-            concat!(
-                "$held = [IO.File]::Open($env:PATINA_STAGED_SETUP, 'Open', 'Read', 'Read'); ",
-                "[Console]::Out.WriteLine('verified'); [Console]::Out.Flush(); ",
-                "[Threading.Thread]::Sleep(60000)"
-            ),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        assert!(location.exists());
-        drop(setup);
-        assert!(
-            !location.exists(),
-            "the helper's read lock is released before deleting its stage"
-        );
-    }
-
-    #[test]
-    fn an_armed_handoff_survives_owner_drop_and_finishes_after_the_viewer_exits() {
-        let directory = tempfile::tempdir().unwrap();
-        let system = system_directory().unwrap();
-        let mut parent = viewer(&system);
-        let bytes = std::fs::read(system.join("whoami.exe")).unwrap();
+    fn download(directory: &Path, bytes: &[u8]) -> TempPath {
         let mut stage = tempfile::Builder::new()
+            .prefix("patina-update-")
             .suffix(".exe")
-            .tempfile_in(directory.path())
+            .tempfile_in(directory)
             .unwrap();
-        stage.write_all(&bytes).unwrap();
-        let stage = stage.into_temp_path();
-        let location = stage.to_path_buf();
-        let mut setup = prepare(
-            stage,
-            &format!("{:x}", Sha256::digest(&bytes)),
-            "",
-            parent.id(),
-            "",
-            concat!(
-                "function Test-PatinaPublisher { return $true }\n",
-                include_str!("windows.ps1")
-            ),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        assert!(setup.install_after_exit());
+        stage.write_all(bytes).unwrap();
+        stage.into_temp_path()
+    }
+
+    fn stages(directory: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(directory)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(STAGE_PREFIX)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holds_the_verified_setup_alone_in_a_private_directory_against_change() {
+        let temporary = tempfile::tempdir().unwrap();
+        let bytes = b"synthetic installer";
+        let downloaded = download(temporary.path(), bytes);
+        let original = downloaded.to_path_buf();
+        let setup = prepare(downloaded, &asset(bytes)).unwrap();
+        assert!(!original.exists(), "the download moved into its own stage");
+        assert_eq!(
+            setup.path.file_name().unwrap(),
+            "Patina-9.8.7-windows-x86_64-setup.exe"
+        );
+        let staged: Vec<_> = std::fs::read_dir(setup.directory.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(staged, [setup.path.to_path_buf()]);
+        assert!(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&setup.path)
+                .is_err(),
+            "the held setup refuses writers"
+        );
+        assert!(
+            std::fs::remove_file(&setup.path).is_err(),
+            "the held setup cannot be deleted or replaced"
+        );
+        assert_eq!(std::fs::read(&setup.path).unwrap(), bytes, "readers may");
         drop(setup);
         assert!(
-            location.exists(),
-            "the armed helper keeps its staged file locked"
+            stages(temporary.path()).is_empty(),
+            "an unused setup leaves nothing behind"
         );
-        drop(parent.stdin.take());
-        parent.wait().unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        while location.exists() {
+    }
+
+    #[test]
+    fn refuses_and_removes_bytes_that_differ_from_the_manifest() {
+        let temporary = tempfile::tempdir().unwrap();
+        for (bytes, expected) in [
+            (b"different".as_slice(), b"synthetic setup".as_slice()),
+            (b"synthetic setup!", b"synthetic setup"),
+            (b"synthetic", b"synthetic setup"),
+        ] {
+            let downloaded = download(temporary.path(), bytes);
+            assert!(prepare(downloaded, &asset(expected)).is_err());
+            assert!(
+                std::fs::read_dir(temporary.path())
+                    .unwrap()
+                    .next()
+                    .is_none(),
+                "nothing remains of a refused setup"
+            );
+        }
+    }
+
+    #[test]
+    fn a_started_setup_stays_until_a_later_sweep_after_it_exits() {
+        let temporary = tempfile::tempdir().unwrap();
+        // A harmless system executable stands in for setup; it rejects the
+        // setup arguments and exits.
+        let bytes = std::fs::read(system_directory().unwrap().join("whoami.exe")).unwrap();
+        let setup = prepare(download(temporary.path(), &bytes), &asset(&bytes)).unwrap();
+        let path = setup.path.to_path_buf();
+        setup.start().unwrap();
+        assert!(path.exists(), "a started setup is kept for its own run");
+        let unrelated = temporary.path().join("patina-update-unrelated.exe");
+        std::fs::write(&unrelated, b"other").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while path.exists() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "the armed handoff did not finish"
+                "the sweep did not remove the exited setup"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            sweep(temporary.path());
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        assert!(stages(temporary.path()).is_empty());
+        assert!(unrelated.exists(), "the sweep keeps other files");
     }
 
     #[test]
-    fn refuses_and_cleans_up_unsigned_or_changed_installer_bytes() {
-        let dir = tempfile::tempdir().unwrap();
-        for (expected, reason) in [
-            (b"synthetic setup".as_slice(), Verification::Signature),
-            (b"different", Verification::Digest),
-        ] {
-            let mut file = tempfile::Builder::new()
-                .suffix(".exe")
-                .tempfile_in(dir.path())
-                .unwrap();
-            file.write_all(b"synthetic setup").unwrap();
-            let path = file.into_temp_path();
-            let location = path.to_path_buf();
-            let digest = format!("{:x}", Sha256::digest(expected));
-            assert_eq!(
-                prepare(
-                    path,
-                    &digest,
-                    "CN=Synthetic Patina",
-                    std::process::id(),
-                    "",
-                    VERIFIER,
-                    &AtomicBool::new(false)
-                )
-                .err(),
-                Some(reason)
-            );
-            assert!(!location.exists());
-        }
-    }
-
-    #[test]
-    fn confirmation_waits_for_exit_and_cancellation_cleans_the_verified_file() {
-        // Exercise the production protocol, locking, process wait, launch and cleanup with
-        // a harmless system executable. Only the separate publisher predicate is synthetic.
-        let script = concat!(
-            "function Test-PatinaPublisher { return $true }\n",
-            include_str!("windows.ps1")
-        );
-        let dir = tempfile::tempdir().unwrap();
-        let system = system_directory().unwrap();
-        let bytes = std::fs::read(system.join("whoami.exe")).unwrap();
-        let digest = format!("{:x}", Sha256::digest(&bytes));
-        for confirm in [true, false] {
-            let mut parent = viewer(&system);
-            let mut stage = tempfile::Builder::new()
-                .suffix(".exe")
-                .tempfile_in(dir.path())
-                .unwrap();
-            stage.write_all(&bytes).unwrap();
-            let stage = stage.into_temp_path();
-            let location = stage.to_path_buf();
-            let mut setup = prepare(
-                stage,
-                &digest,
-                "",
-                parent.id(),
-                "",
-                script,
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            if confirm {
-                assert!(setup.install_after_exit());
-                assert!(setup.child.try_wait().unwrap().is_none());
-                assert!(location.exists());
-            } else {
-                drop(setup.child.stdin.take());
-            }
-            drop(parent.stdin.take());
-            parent.wait().unwrap();
-            let end = std::time::Instant::now() + Duration::from_secs(15);
-            let status = loop {
-                if let Some(status) = setup.child.try_wait().unwrap() {
-                    break status;
-                }
-                if std::time::Instant::now() >= end {
-                    let _ = setup.child.kill();
-                    let _ = setup.child.wait();
-                    panic!("installer handoff did not finish");
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            };
-            assert_eq!(status.success(), confirm);
-            assert!(!location.exists());
-        }
+    fn the_sweep_keeps_a_setup_another_patina_still_holds() {
+        let temporary = tempfile::tempdir().unwrap();
+        let bytes = b"synthetic installer";
+        let setup = prepare(download(temporary.path(), bytes), &asset(bytes)).unwrap();
+        sweep(temporary.path());
+        assert!(setup.path.exists());
+        drop(setup);
+        assert!(stages(temporary.path()).is_empty());
     }
 }

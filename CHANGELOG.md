@@ -9,6 +9,12 @@ is below 1.0, a minor release may change behavior.
 
 ### Changed
 
+- Windows installs updates from inside Patina. **Download and update**
+  downloads the setup the signed release manifest names, checks it, and,
+  once you confirm, closes Patina and opens the installer, which waits for
+  Patina to finish closing. No browser is needed. Before, Windows only
+  opened the release page. Windows 11's Smart App Control may block the
+  unsigned installer, as it blocks a manual install.
 - Closing the main window no longer closes the player windows on Linux,
   macOS and Windows. While a player window is open, the main window hides
   and stops its own playback, and the player windows play on. **New

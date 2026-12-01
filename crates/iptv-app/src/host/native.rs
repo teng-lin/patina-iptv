@@ -361,6 +361,9 @@ pub mod exports {
     /// Use a fresh explicit synthetic profile without changing the process home.
     #[cfg(feature = "test-support")]
     pub use super::platform_data::install_test_data_dir;
+    /// Every Patina.exe holds it: a started update setup waits for its exit.
+    #[cfg(windows)]
+    pub use iptv_runtime::app_updates::windows::hold_install_mutex;
     // Android's host registers its components in Kotlin.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", windows))]
     use iptv_player_mpv as mpv;
