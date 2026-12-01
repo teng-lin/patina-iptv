@@ -7,6 +7,8 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-01
+
 ### Changed
 
 - On Android 13 and later phones and tablets, Patina's card in the recent
@@ -102,13 +104,11 @@ is below 1.0, a minor release may change behavior.
   across playlists: reordering in one playlist or in All playlists keeps
   every other favorite in its place, including a hidden playlist's, which
   return to their places when it is shown again.
-
 - The play bar keeps its **Subtitles and tracks** (CC) button while a
   stream plays, even when the stream has no subtitles or other tracks to
   choose. It opens Subtitles, which then says "No subtitles available", and
   lists the stream's audio and video choices beneath, so the bar no longer
   shifts from channel to channel.
-
 - **Record** pressed in the last seconds of a program, or at the end of an
   hour on a channel without guide data, now records instead of ending at
   once as a missed recording with nothing captured. When the program has
@@ -879,7 +879,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/teng-lin/patina-iptv/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/teng-lin/patina-iptv/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/teng-lin/patina-iptv/compare/v0.1.11...v0.1.12
