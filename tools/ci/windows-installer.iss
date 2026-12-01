@@ -9,7 +9,7 @@
   #error OutputDir is required
 #endif
 ; Every running Patina.exe holds this mutex (INSTALL_MUTEX in
-; crates/iptv-runtime/src/native/app_updates/windows.rs).
+; crates/iptv-runtime/src/native/app_updates.rs).
 #define PatinaMutex "Local\com.hantekllc.iptvrs.running"
 [Setup]
 AppId=com.hantekllc.iptvrs
@@ -43,21 +43,28 @@ Filename: "{app}\Patina.exe"; Description: "Launch Patina"; Flags: nowait postin
 ; No UninstallDelete entries: playlists, settings and credentials are user data.
 [Code]
 // Patina starts its in-app update with /PatinaUpdate=1 and then closes.
-// Wait quietly for every Patina process to exit before installing; if one
-// is still open after 45 seconds, ask, as AppMutex would.
-function InitializeSetup(): Boolean;
+// Restart Manager is off for those runs (/NOCLOSEAPPLICATIONS), so setup
+// itself makes sure no Patina is running: once before the wizard, waiting
+// quietly for the closing Patina, and again just before files are replaced,
+// in case Patina was opened while the wizard was showing.
+function InPatinaUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:PatinaUpdate|0}') = '1';
+end;
+
+// True once no Patina holds the mutex. Waits quietly up to QuietMs, then
+// asks as AppMutex would: OK checks again, Cancel gives up.
+function PatinaClosed(QuietMs: Integer): Boolean;
 var
   Waited: Integer;
 begin
-  Result := True;
-  if ExpandConstant('{param:PatinaUpdate|0}') <> '1' then
-    Exit;
   Waited := 0;
-  while CheckForMutexes('{#PatinaMutex}') and (Waited < 45000) do
+  while CheckForMutexes('{#PatinaMutex}') and (Waited < QuietMs) do
   begin
     Sleep(250);
     Waited := Waited + 250;
   end;
+  Result := True;
   while CheckForMutexes('{#PatinaMutex}') do
     if SuppressibleMsgBox(FmtMessage(SetupMessage(msgSetupAppRunningError), ['Patina']),
         mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
@@ -65,4 +72,19 @@ begin
       Result := False;
       Exit;
     end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if InPatinaUpdate() then
+    Result := PatinaClosed(45000);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if InPatinaUpdate() then
+    if not PatinaClosed(0) then
+      Result := FmtMessage(SetupMessage(msgSetupAppRunningError), ['Patina']);
 end;

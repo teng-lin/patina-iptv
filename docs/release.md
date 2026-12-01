@@ -849,17 +849,22 @@ A Windows installation from the per-user setup (its `patina-package` stamp
 reads `exe`) installs updates inside Patina once the build lists a manifest
 key; nothing else needs to be enabled, and unsigned preview installers are
 accepted. The signed manifest names the setup's exact length and SHA-256.
-Patina moves the downloaded setup into a fresh private directory under
-`%TEMP%` (`patina-setup-*`, with nothing beside it for setup to load), opens it
-denying writers and deletion, and hashes it again while held. After the viewer
-confirms, Patina starts that held file with
-`/PatinaUpdate=1 /NORESTART /NOCLOSEAPPLICATIONS` and closes. A failure to
-start setup is reported in Patina, which keeps running. Every Patina.exe
+Patina downloads the setup into its own per-user directory beside the profile
+(`%LOCALAPPDATA%\Patina.app-update\setup`), never into `%TEMP%`, which TMP or
+TEMP may point at a folder other users can write. It moves the download into a
+fresh directory there (`patina-setup-*`, with nothing beside it for setup to
+load), opens it denying writers and deletion, and hashes it again while held.
+After the viewer confirms, Patina starts that held file with
+`/PatinaUpdate=1 /NORESTART /NOCLOSEAPPLICATIONS`, with TMP and TEMP set to
+the same per-user directory so Inno unpacks there too, and closes. A failure
+to start setup is reported in Patina, which keeps running and keeps the
+verified setup for another try; the Windows error is logged. Every Patina.exe
 holds the mutex `Local\com.hantekllc.iptvrs.running`; with `/PatinaUpdate=1`,
 setup waits up to 45 seconds for it to disappear, then asks the viewer to close
-Patina, as Inno Setup's `AppMutex` would. Setup never asks Restart Manager to
-close another Patina session. A running setup cannot be deleted, so the next
-launch removes the staged directories.
+Patina, as Inno Setup's `AppMutex` would. It checks again just before replacing
+files, in case Patina was opened while the wizard was showing. Setup never asks
+Restart Manager to close another Patina session. A running setup cannot be
+deleted, so the next launch removes the staged directories.
 
 The download comes from Patina's own HTTP client and carries no
 Mark-of-the-Web, so SmartScreen's download prompt does not apply. Windows 11's
@@ -934,8 +939,11 @@ key](#signed-update-manifest), [platform
 signing](#platform-signing) and [install-over-previous
 acceptance](#upgrade-acceptance). The unsigned macOS and Windows previews do not
 become signed merely by enabling this UI. Enable each platform's installation
-route only after its own acceptance passes. Build settings are under [native
-update checks](#native-update-checks).
+route only after its own acceptance passes. Windows has no separate switch: its
+per-user setup installs in-app as soon as a manifest key is committed, unsigned
+previews included, so pass the Windows [upgrade
+acceptance](#upgrade-acceptance) before committing the first key. Build settings
+are under [native update checks](#native-update-checks).
 
 ### Update verification
 

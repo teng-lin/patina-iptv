@@ -1,11 +1,16 @@
 //! Stage the manifest-authorized per-user setup and start it as Patina closes.
 //!
-//! The setup is moved into a fresh private directory (nothing else beside it
-//! for setup to load), opened deny-write and re-hashed while held. It stays
-//! held until Windows has mapped it into the started setup process, so the
-//! bytes that run are the bytes the signed manifest named. Setup then waits
-//! for Patina's [`INSTALL_MUTEX`] to go away before it replaces any file
-//! (`tools/ci/windows-installer.iss`).
+//! Setups are downloaded into Patina's own per-user directory beside the
+//! profile (`Patina.app-update\setup` in `%LOCALAPPDATA%`), never into
+//! `%TEMP%`, which TMP or TEMP may point at a folder other users can write.
+//! Each is moved into a fresh directory of its own (nothing else beside it for
+//! setup to load), opened deny-write and re-hashed while held. It stays held
+//! until Windows has mapped it into the started setup process, so the setup
+//! image that runs is the one the signed manifest named. Inno's loader reads
+//! its payload from that file again and unpacks into `{tmp}`; both stay in the
+//! per-user directory, because setup is started with TMP and TEMP set to it.
+//! Setup then waits for Patina's [`INSTALL_MUTEX`] to go away before it
+//! replaces any file (`tools/ci/windows-installer.iss`).
 use super::{INSTALL_MUTEX, ReleaseAsset};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +27,9 @@ use tempfile::{TempDir, TempPath};
 /// another Patina session, which may be recording.
 const SETUP_ARGUMENTS: [&str; 3] = ["/PatinaUpdate=1", "/NORESTART", "/NOCLOSEAPPLICATIONS"];
 
-/// Every staged setup lives in a directory with this prefix in the temporary
-/// directory. A started setup cannot delete itself, so a later launch sweeps.
+/// Every staged setup lives in a directory with this prefix in
+/// [`setup_root`]. A started setup cannot delete itself, so a later launch
+/// sweeps.
 const STAGE_PREFIX: &str = "patina-setup-";
 
 const FILE_SHARE_READ: u32 = 0x1;
@@ -34,7 +40,18 @@ pub fn hold_install_mutex() {
     let name: Vec<u16> = INSTALL_MUTEX.encode_utf16().chain([0]).collect();
     // SAFETY: a null-terminated name and no security attributes. The handle
     // is deliberately never closed; Windows releases it at process exit.
-    let _ = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        log::warn!(
+            "iptv updates: install mutex unavailable: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+/// Patina's own per-user directory for downloaded and staged setups.
+fn setup_root(data_dir: &Path) -> PathBuf {
+    crate::storage::sibling(data_dir, "app-update").join("setup")
 }
 
 pub struct PendingSetup {
@@ -49,15 +66,33 @@ impl PendingSetup {
     /// Start the held setup. It waits for this process to exit before
     /// installing, so the caller closes Patina next. On success the staged
     /// files stay for a later launch's [`crate::Runtime::sweep_windows_setups`].
-    pub fn start(self) -> std::io::Result<()> {
-        let system = system_directory().ok_or(std::io::ErrorKind::NotFound)?;
-        Command::new(&self.path)
-            .args(SETUP_ARGUMENTS)
-            .current_dir(system)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
+    /// When setup cannot start, the still-held setup comes back, so the
+    /// caller can keep it for another try without downloading it again.
+    pub fn start(self) -> Result<(), Self> {
+        let root = self.directory.path().parent().map(Path::to_owned);
+        let started = system_directory()
+            .zip(root)
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+            .and_then(|(system, root)| {
+                Command::new(&self.path)
+                    .args(SETUP_ARGUMENTS)
+                    .current_dir(system)
+                    // Inno unpacks into {tmp}: keep it out of a shared %TEMP%.
+                    .env("TMP", &root)
+                    .env("TEMP", &root)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            });
+        if let Err(error) = started {
+            log::warn!(
+                "iptv updates: setup did not start ({:?}, os error {:?})",
+                error.kind(),
+                error.raw_os_error()
+            );
+            return Err(self);
+        }
         // Windows has mapped the image: its bytes can no longer change.
         let Self {
             held,
@@ -72,6 +107,14 @@ impl PendingSetup {
 }
 
 impl crate::Runtime {
+    /// The per-user directory a Windows setup is downloaded into, created
+    /// on demand. Pass it to [`crate::Runtime::download_update`].
+    pub fn windows_setup_directory(&self) -> std::io::Result<PathBuf> {
+        let root = setup_root(self.data_dir());
+        std::fs::create_dir_all(&root)?;
+        Ok(root)
+    }
+
     /// Move a verified download into a fresh private directory and hold it
     /// against change. `None` when its bytes no longer match the manifest.
     pub async fn prepare_windows_setup(
@@ -80,7 +123,17 @@ impl crate::Runtime {
         asset: ReleaseAsset,
     ) -> Option<PendingSetup> {
         self.services()
-            .spawn_blocking(move || prepare(stage, &asset).ok())
+            .spawn_blocking(move || {
+                prepare(stage, &asset)
+                    .inspect_err(|error| {
+                        log::warn!(
+                            "iptv updates: setup could not be staged ({:?}, os error {:?})",
+                            error.kind(),
+                            error.raw_os_error()
+                        )
+                    })
+                    .ok()
+            })
             .await
             .ok()
             .flatten()
@@ -89,10 +142,8 @@ impl crate::Runtime {
     /// Remove setups staged by earlier runs. A setup that is still running,
     /// or still held by another Patina, cannot be deleted and stays.
     pub async fn sweep_windows_setups(&self) {
-        let _ = self
-            .services()
-            .spawn_blocking(|| sweep(&std::env::temp_dir()))
-            .await;
+        let root = setup_root(self.data_dir());
+        let _ = self.services().spawn_blocking(move || sweep(&root)).await;
     }
 }
 
@@ -132,8 +183,8 @@ fn prepare(stage: TempPath, asset: &ReleaseAsset) -> std::io::Result<PendingSetu
     })
 }
 
-fn sweep(temporary: &Path) {
-    let Ok(entries) = std::fs::read_dir(temporary) else {
+fn sweep(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
@@ -288,7 +339,7 @@ mod tests {
         let bytes = std::fs::read(system_directory().unwrap().join("whoami.exe")).unwrap();
         let setup = prepare(download(temporary.path(), &bytes), &asset(&bytes)).unwrap();
         let path = setup.path.to_path_buf();
-        setup.start().unwrap();
+        assert!(setup.start().is_ok(), "the stand-in setup starts");
         assert!(path.exists(), "a started setup is kept for its own run");
         let unrelated = temporary.path().join("patina-update-unrelated.exe");
         std::fs::write(&unrelated, b"other").unwrap();

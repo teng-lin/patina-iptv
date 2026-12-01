@@ -47,16 +47,18 @@ impl PackageAction {
                 if owner.recording_background_needed() {
                     return prompts.notify(key("Finish recording before installing the update."));
                 }
-                let mut setup = if let Some(setup) = owner.take_windows_setup(&asset) {
+                let setup = if let Some(setup) = owner.take_windows_setup(&asset) {
                     setup
                 } else {
                     prompts.notify(key("Downloading…"));
                     let stage = if let Some(stage) = owner.take_update_download(&asset) {
                         Some(stage)
+                    } else if let Ok(directory) = owner.windows_setup_directory() {
+                        // Patina's own per-user directory, not a %TEMP% that
+                        // TMP or TEMP may point at a folder others can write.
+                        owner.download_update(asset.clone(), directory).await
                     } else {
-                        owner
-                            .download_update(asset.clone(), std::env::temp_dir())
-                            .await
+                        None
                     };
                     let Some(stage) = stage else {
                         if prompts.cancelled() {
@@ -130,11 +132,14 @@ impl PackageAction {
                 }
                 // Setup waits for every Patina process to exit, so a
                 // failure to start is still reported here, not after exit.
-                if setup.start().is_ok() {
-                    prompts.close_after_shutdown();
-                } else {
-                    owner.start_recordings();
-                    prompts.notify(key("The installer could not be verified or opened."));
+                // The verified setup is kept for another try.
+                match setup.start() {
+                    Ok(()) => prompts.close_after_shutdown(),
+                    Err(setup) => {
+                        owner.start_recordings();
+                        owner.retain_windows_setup(asset, setup);
+                        prompts.notify(key("The installer could not be verified or opened."));
+                    }
                 }
             }
 

@@ -240,4 +240,8 @@ fn the_windows_installer_waits_on_the_mutex_patina_holds() {
         "tools/ci/windows-installer.iss must wait on {INSTALL_MUTEX}"
     );
     assert!(script.contains("{param:PatinaUpdate|0}"));
+    assert!(script.contains("CheckForMutexes('{#PatinaMutex}')"));
+    // Before the wizard, and again just before files are replaced.
+    assert!(script.contains("function InitializeSetup(): Boolean;"));
+    assert!(script.contains("function PrepareToInstall(var NeedsRestart: Boolean): String;"));
 }
