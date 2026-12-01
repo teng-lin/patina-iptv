@@ -8,9 +8,17 @@ runs:
       shell: bash
       run: |
         versions=$(python3 tools/ci/native-sources.py linux-cache-key target/Patina.AppDir)
-        prefix="linux-sources-v1-$(dpkg --print-architecture)-"
+        # v2 entries also hold each version's verified file list (native-sources.py).
+        # A v1 entry still supplies verified bytes, without letting the job skip apt.
+        architecture=$(dpkg --print-architecture)
+        prefix="linux-sources-v2-$architecture-"
         echo "key=$prefix$versions" >> "$GITHUB_OUTPUT"
-        echo "restore-prefix=$prefix" >> "$GITHUB_OUTPUT"
+        {
+          echo "restore-prefixes<<EOF"
+          echo "$prefix"
+          echo "linux-sources-v1-$architecture-"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: sources
       env:
@@ -18,14 +26,20 @@ runs:
       with:
         path: ${{ runner.temp }}/patina-linux-sources
         key: ${{ steps.identity.outputs.key }}
-        restore-keys: ${{ steps.identity.outputs.restore-prefix }}
+        restore-keys: ${{ steps.identity.outputs.restore-prefixes }}
     - name: Collect and verify sources
       shell: bash
       env:
         PATINA_NATIVE_SOURCE_CACHE: ${{ runner.temp }}/patina-linux-sources
       run: |
         : "${VERSION:?}"
-        bash tools/ci/enable-deb-src.sh
+        # A cache that holds every bundled version's verified files needs no
+        # archive index: only a new or missing version refreshes from the network.
+        if python3 tools/ci/native-sources.py linux-covered target/Patina.AppDir; then
+          echo "The source cache holds every bundled library's verified sources; no archive refresh"
+        else
+          bash tools/ci/enable-deb-src.sh
+        fi
         python3 tools/ci/native-sources.py linux target/Patina.AppDir \
           "target/native-sources/Patina-$VERSION-linux-native-sources.tar"
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

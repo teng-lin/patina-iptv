@@ -429,13 +429,63 @@ class AptInstall(unittest.TestCase):
         self.assertEqual(calls[0], "apt-get update -q -o APT::Update::Error-Mode=any")
         self.assertEqual(self.legacy.read_text(), "deb https://archive.ubuntu.com/ubuntu/ noble main\n")
 
-    def test_source_indexes_are_refreshed_from_the_distro_source_alone(self):
+    def enable_deb_src(self, fail=""):
         script = ROOT / "tools/ci/enable-deb-src.sh"
-        result = subprocess.run(["bash", str(script)], env=os.environ | self.environment, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(script)], env=os.environ | self.environment | {"FAKE_FAIL": fail},
+                                capture_output=True, text=True)
+        update = [line for line in self.log.read_text().splitlines() if " update" in line]
+        return result, update
+
+    def test_source_indexes_are_refreshed_from_the_distro_source_alone(self):
+        result, update = self.enable_deb_src()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Types: deb deb-src\n", self.ubuntu.read_text())
-        update = [line for line in self.log.read_text().splitlines() if line.endswith(" update")]
-        self.assertEqual(update, [f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=- update"])
+        self.assertEqual(update, [f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=- update"
+                                  " -o APT::Update::Error-Mode=any"])
+
+    def test_source_packages_use_the_runner_mirror_list_not_the_archive_alone(self):
+        configured = self.ubuntu.read_text()
+        result, _, _ = self.install("false", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "apt/patina-configured/ubuntu.sources").read_text(), configured)
+        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
+        self.log.unlink()
+        result, update = self.enable_deb_src()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("runner's configured Ubuntu mirrors", result.stdout)
+        # One refresh, already through the mirror list: no switch-and-retry.
+        self.assertEqual(len(update), 1)
+        changed = self.ubuntu.read_text()
+        self.assertIn("URIs: mirror+file:/etc/apt/apt-mirrors.txt\n", changed)
+        self.assertNotIn("https://archive.ubuntu.com/ubuntu", changed)
+        self.assertEqual(changed.count("Types: deb deb-src\n"), 2)
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
+
+    def test_a_failed_source_refresh_fails_without_another_attempt(self):
+        result, update = self.enable_deb_src(fail="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(update), 1)
+
+    def test_a_later_call_in_the_job_falls_back_to_the_runner_mirrors(self):
+        configured = self.ubuntu.read_text()
+        result, _, _ = self.install("false", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.log.unlink()
+        # package-linux.sh's second call finds the archive already selected; its
+        # failed fetch must restore the runner's entries, not try the archive again.
+        result, calls, _ = self.install("false", fail="2", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("(already selected)", result.stdout)
+        self.assertIn("trying the configured Ubuntu mirror", result.stdout)
+        self.assertNotIn("trying the Ubuntu archive", result.stdout)
+        self.assertEqual(self.ubuntu.read_text(), configured)
+        self.assertFalse((self.root / "apt/patina-configured/ubuntu.sources").exists())
+        self.assertFalse((self.root / "state/ubuntu-archive").exists())
+
+    def test_restoring_the_configured_mirror_forgets_the_saved_entries(self):
+        result, _, _ = self.install("false", fail="2", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "apt/patina-configured/ubuntu.sources").exists())
 
     def test_an_archive_cache_reuses_its_source_and_installs_offline(self):
         marker = self.root / "state/ubuntu-archive"
@@ -532,7 +582,15 @@ class AptInstall(unittest.TestCase):
         self.assertIn("apt-cache: ${{ matrix.platform == 'linux' && 'true' || 'false' }}", desktop)
         self.assertIn("uses: ./.github/actions/linux-sources", desktop)
         action = (ROOT / ".github/actions/linux-sources/action.yml").read_text()
-        self.assertIn("restore-keys: ${{ steps.identity.outputs.restore-prefix }}", action)
+        self.assertIn("restore-keys: ${{ steps.identity.outputs.restore-prefixes }}", action)
+        # Exact v2 entries carry the verified file records; v1 entries only supply bytes.
+        self.assertIn('prefix="linux-sources-v2-$architecture-"', action)
+        self.assertIn('echo "linux-sources-v1-$architecture-"', action)
+        # The archive refresh runs only when the cache does not cover the package.
+        collect = action.split("- name: Collect and verify sources", 1)[1]
+        self.assertLess(collect.index("native-sources.py linux-covered target/Patina.AppDir"),
+                        collect.index("bash tools/ci/enable-deb-src.sh"))
+        self.assertIn("else\n          bash tools/ci/enable-deb-src.sh\n        fi", collect)
 
     def test_image_refresh_can_restore_the_same_package_archives(self):
         script = SETUP.split("    - name: Identify the Linux packages\n", 1)[1]
@@ -745,6 +803,75 @@ def steps(text):
     if current is not None:
         found.append("\n".join(current))
     return found
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "the smoke image's mirror helper uses a POSIX shell")
+class SmokeImageMirrors(unittest.TestCase):
+    """The Ubuntu smoke image installs through the runner's mirror list (#539's outage class)."""
+    SCRIPT = ROOT / "tools/ci/apt-mirrors.sh"
+    RUNNER_LIST = ("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                   "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                   "https://security.ubuntu.com/ubuntu/\tpriority:3\n")
+    IMAGE_SOURCES = ("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble noble-updates noble-backports\n"
+                     "Components: main universe restricted multiverse\n"
+                     "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"
+                     "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: noble-security\n"
+                     "Components: main universe restricted multiverse\n"
+                     "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.apt = self.root / "apt"
+        (self.apt / "sources.list.d").mkdir(parents=True)
+        self.sources = self.apt / "sources.list.d/ubuntu.sources"
+        self.sources.write_text(self.IMAGE_SOURCES)
+
+    def helper(self, *arguments, stdin=""):
+        return subprocess.run(["sh", str(self.SCRIPT), *arguments], input=stdin, capture_output=True, text=True)
+
+    def test_the_runner_list_keeps_only_ubuntu_archive_urls(self):
+        listing = self.root / "apt-mirrors.txt"
+        listing.write_text(self.RUNNER_LIST + "ftp://generated.example.test/ubuntu/\n"
+                           "http://generated.example.test/other/\n$(touch /tmp/x)\n")
+        result = self.helper("list", str(listing))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.RUNNER_LIST)
+        missing = self.helper("list", str(self.root / "absent.txt"))
+        self.assertEqual((missing.returncode, missing.stdout), (0, ""))
+
+    def test_every_image_source_uses_the_mirror_list_and_keeps_its_keys(self):
+        result = self.helper("use", str(self.apt), stdin=self.RUNNER_LIST)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.apt / "patina-mirrors.txt").read_text(), self.RUNNER_LIST)
+        changed = self.sources.read_text()
+        self.assertEqual(changed.count(f"URIs: mirror+file:{self.apt}/patina-mirrors.txt\n"), 2)
+        self.assertNotIn("archive.ubuntu.com", changed)
+        self.assertNotIn("security.ubuntu.com", changed)
+        self.assertEqual(changed.count("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"), 2)
+        self.assertIn("Suites: noble-security\n", changed)
+        self.assertIn("azure.archive.ubuntu.com", result.stdout)
+
+    def test_without_a_list_the_image_keeps_its_own_sources(self):
+        for stdin in ("", "\n", "http://generated.example.test/other/\n"):
+            with self.subTest(stdin=stdin):
+                result = self.helper("use", str(self.apt), stdin=stdin)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.sources.read_text(), self.IMAGE_SOURCES)
+                self.assertFalse((self.apt / "patina-mirrors.txt").exists())
+
+    def test_the_smoke_image_build_passes_the_runner_list(self):
+        dockerfile = (ROOT / "tools/ci/Dockerfile.appimage-smoke").read_text()
+        install = dockerfile.split("RUN ", 1)[1]
+        self.assertTrue(install.startswith('printf \'%s\\n\' "$APT_MIRRORS" | sh /usr/local/bin/apt-mirrors.sh use'))
+        self.assertLess(install.index("apt-mirrors.sh use"), install.index("apt-get update"))
+        self.assertIn('ARG APT_MIRRORS=""', dockerfile)
+        self.assertIn("COPY apt-mirrors.sh /usr/local/bin/apt-mirrors.sh", dockerfile)
+        # linux-smoke-images.py builds the image (test-linux-smoke-images.py).
+        helper = (ROOT / "tools/ci/linux-smoke-images.py").read_text()
+        self.assertIn('"apt-mirrors.sh"), "list"]', helper)
+        self.assertIn('"--build-arg", f"APT_MIRRORS={mirrors}"', helper)
 
 
 if __name__ == "__main__":

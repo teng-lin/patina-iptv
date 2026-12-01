@@ -1,9 +1,11 @@
 {
   "schema": 1,
-  "url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-2fc49540977a2b099b68167c12c90aad2c8ca79b85bb5d8ac73806ca06a2af60/mpv-runtime-windows-x86_64.zip",
-  "sha256": "3be6365250af8ba4a4abb918c50729d47c78e5eba86d62b0f6507e2dd9b45f2e",
-  "dll_sha256": "a768dec6a3829e1b31559175db7b30bffd9a2b3ae100805d4dae07fcf3be5d99",
-  "source_url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-2fc49540977a2b099b68167c12c90aad2c8ca79b85bb5d8ac73806ca06a2af60/mpv-runtime-sources.tar.gz",
-  "source_sha256": "dae5dbcece517d2b5ca4f75766f8a6d8eb7eae3ab0bc9251ee66d94c2e522f4e",
-  "tag": "mpv-runtime-2fc49540977a2b099b68167c12c90aad2c8ca79b85bb5d8ac73806ca06a2af60"
+  "url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-52db12ef79a578dcc66ebbc8ab76f0231e4449542bba4cbeb6f83c13d1cb5d07/mpv-runtime-windows-x86_64.zip",
+  "sha256": "5ced62967ce118c8a4053c17f1d3b43cbfb689a3ee9b9a8c9ea25330e0506bf8",
+  "dll_sha256": "93c049e09f2708844715a42d3f66440c927237ae9f2623a64d4968cf87819e36",
+  "source_url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-52db12ef79a578dcc66ebbc8ab76f0231e4449542bba4cbeb6f83c13d1cb5d07/mpv-runtime-sources.tar.gz",
+  "source_sha256": "de65c3c7de379707dae26f43afcb31a4c7e71fc5a92d3cd0a5f9dd992792f6da",
+  "tag": "mpv-runtime-52db12ef79a578dcc66ebbc8ab76f0231e4449542bba4cbeb6f83c13d1cb5d07",
+  "egl_dll_sha256": "a3ebab6dbff90879e1ec52491bb977d249e4087ebf32f891c59d2f17456cf538",
+  "gles_dll_sha256": "ccd60e7bb9cfd834d83c716c837f85e92c5fb09a7b2e105ca3c1860c1236b46a"
 }

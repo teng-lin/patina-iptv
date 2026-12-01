@@ -12,7 +12,7 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | iOS device/simulator adapters | Compile shared production Rust/iOS input changes with verified MPVKit | Compile | Compile |
 | Production Linux credential broker | Credential/storage/build changes, isolated DBus and disposable keyring | Full | Full |
 | Portable crates and the Tizen core (`iptv-web`) built for wasm | Once, on Linux | Once, on Linux | Once, on Linux |
-| macOS/Windows | Compile all test targets, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
+| macOS/Windows | Clippy on all targets with warnings denied, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
 | Linux GTK PiP/context-loss and correlated first-render journeys | Ordinary host checks; no dependency on coverage | Full | Full |
 | Reader/writer/analysis independence gates | Exact isolated gates on Linux | Exact gates on every host | Exact gates on every host |
 | Android compile | Both ARM ABIs for production Rust/dependency/Android changes | Both ARM ABIs | Shipping package jobs compile both |
@@ -33,8 +33,11 @@ functional streaming, import, encryption, cancellation and storage tests stay in
 the ordinary suite. The stress lane uses the existing `memory` executable and
 `--include-ignored`, retaining the original allocation assertions.
 
-The PR native tier checks every test target, executes the native player suite
-and Windows chrome tests, and builds the production app without test-support.
+The PR native tier runs the full tier's workspace Clippy over every target with
+warnings denied, so a warning only macOS or Windows compiles (a field only
+Linux tests read, #537) fails the PR rather than master. It also executes the
+native player suite and Windows chrome tests, and builds the production app
+without test-support.
 On Windows it also runs the application integration harness, so a failure that
 only Windows shows is caught before merge. A ready PR that changes
 `crates/iptv-app`, `crates/iptv-player-mpv`, `crates/iptv-cast`,
@@ -523,7 +526,20 @@ Where the image keeps Ubuntu's entries in `ubuntu.sources`, the script and the
 source index refresh (`tools/ci/enable-deb-src.sh`) read that file alone: the
 jobs need only Ubuntu packages, and an outage of one of the image's vendor
 feeds would fail the refresh. A job needing a vendor package must change this.
-A failed fetch retries once with the configured mirror. apt refreshes signed
+A failed fetch retries once with the configured mirror. The script keeps the
+image's own entries in `/etc/apt/patina-configured/` while the archive is in
+use, so a later call in the same job (package-linux.sh after setup) also falls
+back to them instead of to the archive again. Those entries use the runner's
+mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`: GitHub's Azure mirror,
+then archive.ubuntu.com, then security.ubuntu.com), where apt moves to the
+next mirror whenever one fails. Every other Ubuntu download in CI goes through
+that list from the start: the source package indexes and `apt-get source`
+downloads (`tools/ci/enable-deb-src.sh`, skipped entirely when the Linux
+source cache already holds every bundled version, docs/release.md) and the
+AppImage smoke image's build (`tools/ci/apt-mirrors.sh`). Only the historical
+`.dsc` fallback in `native-sources.py` names archive.ubuntu.com, over HTTPS
+for its transport trust, with Launchpad as its second host; the mpv runtime
+builders use a dated snapshot.ubuntu.com on purpose. apt refreshes signed
 indexes and can reuse completed downloads across attempts. The install starts after the download
 finishes, and a failed install gets one offline retry after dpkg repair.
 apt gives up on a connection that sends nothing for 30 seconds.

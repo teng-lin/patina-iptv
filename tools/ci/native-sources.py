@@ -30,10 +30,15 @@ package-linux.sh first upgrades the bundled packages to the archive's current
 builds, so their sources are normally in the signed index. A version that has
 left the archive index anyway uses its historical .dsc from the official
 Ubuntu archive or Launchpad. The exact version's .dsc checks each file.
+With PATINA_NATIVE_SOURCE_CACHE, each verified source version is saved with a
+record of its files, and `linux-covered APPDIR` exits 0 when the cache holds
+every bundled version: the job then needs neither deb-src indexes nor network.
 
 Usage:
   native-sources.py macos APP OUTPUT.tar
   native-sources.py linux APPDIR OUTPUT.tar
+  native-sources.py linux-cache-key APPDIR
+  native-sources.py linux-covered APPDIR      (reads PATINA_NATIVE_SOURCE_CACHE)
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -477,11 +482,84 @@ def cached_source(cache, row, destination):
     return True
 
 
+# A cached component record: the files a previous run verified for one exact
+# source version, as the signed index (or the historical .dsc) listed them.
+RECORD_ORIGINS = ("apt", "ubuntu-archive", "launchpad")
+RECORD_FIELDS = ("url", "name", "size", "algorithm", "checksum")
+CACHE_ENTRY = re.compile(r"sha256-[0-9a-f]{64}|sha512-[0-9a-f]{128}|component-[0-9a-f]{64}\.json")
+
+
+def record_name(name, version):
+    return "component-" + hashlib.sha256(f"{name}={version}".encode()).hexdigest() + ".json"
+
+
+def cached_record(cache, name, version):
+    """The verified file list a previous run saved for this exact version, or None.
+
+    The cache is written only by master runs (.github/actions/linux-sources), so
+    a record is as trusted as the bytes it lists, which were checked against the
+    signed index or the historical .dsc before it was saved. Anything malformed
+    or for another version reads as absent and the job asks the archive.
+    """
+    if cache is None:
+        return None
+    path = cache / record_name(name, version)
+    try:
+        if path.is_symlink():
+            return None
+        record = json.loads(path.read_text())
+        files = record["files"]
+        valid = (record.get("schema") == 1 and record.get("name") == name and record.get("version") == version
+                 and record.get("origin") in RECORD_ORIGINS and isinstance(files, list) and files
+                 and any(row["name"].endswith(".dsc") for row in files))
+        for row in files:
+            valid = valid and (
+                set(row) == set(RECORD_FIELDS) and isinstance(row["url"], str) and isinstance(row["size"], int)
+                and isinstance(row["name"], str) and "/" not in row["name"] and not row["name"].startswith(".")
+                and re.fullmatch(r"sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128}",
+                                 f"{row['algorithm']}:{row['checksum']}") is not None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return record if valid else None
+
+
+def covered(package, cache):
+    """True when the cache holds a verified record and every file of each bundled source."""
+    description = json.loads((Path(package) / NOTICES["linux"] / "sources.json").read_text())
+    for component in description["components"]:
+        record = cached_record(cache, component["name"], component["version"])
+        if record is None:
+            print(f"{component['name']} {component['version']}: not in the source cache")
+            return False
+        for row in record["files"]:
+            entry = cache / f"{row['algorithm']}-{row['checksum']}"
+            if (entry.is_symlink() or not entry.is_file() or entry.stat().st_size != row["size"]
+                    or digest(entry, row["algorithm"]) != row["checksum"]):
+                print(f"{component['name']} {component['version']}: {row['name']} is not in the source cache")
+                return False
+    return True
+
+
 def fetch_ubuntu(component, stage, run=run, download=download, cache=None):
     name, version = component["name"], component["version"]
-    label = f"{name} {version}"
     directory = stage / f"{name}_{version.split(':', 1)[-1]}"
     directory.mkdir(parents=True, exist_ok=True)
+    record = cached_record(cache, name, version)
+    if record is not None and all(cached_source(cache, row, directory / row["name"]) for row in record["files"]):
+        # Every file a previous run verified for this exact version is cached:
+        # no archive index is needed, so no network either.
+        files = record["files"]
+        component["origin"] = record["origin"]
+    else:
+        shutil.rmtree(directory)
+        directory.mkdir()
+        files = fetch_ubuntu_files(component, directory, run, download, cache)
+    return verify_ubuntu(component, directory, files, cache)
+
+
+def fetch_ubuntu_files(component, directory, run, download, cache):
+    name, version = component["name"], component["version"]
+    label = f"{name} {version}"
     listed = run(["apt-get", "source", "--print-uris", f"{name}={version}"])
     if listed.returncode == 0:
         files = print_uris(listed.stdout)
@@ -530,6 +608,12 @@ def fetch_ubuntu(component, stage, run=run, download=download, cache=None):
                 continue
             if not download(row["url"], destination):
                 raise SystemExit(f"cannot fetch source of {label}: {row['name']}")
+    return files
+
+
+def verify_ubuntu(component, directory, files, cache):
+    name, version = component["name"], component["version"]
+    label = f"{name} {version}"
     component["sources"] = []
     for row in files:
         check_file(directory / row["name"], row, label)
@@ -553,6 +637,15 @@ def fetch_ubuntu(component, stage, run=run, download=download, cache=None):
             pending = Path(temporary) / entry.name
             shutil.copyfile(directory / row["name"], pending)
             pending.replace(entry)
+    # Saved after its files, so a record never names bytes the cache lacks.
+    record = {"schema": 1, "name": name, "version": version, "origin": component["origin"],
+              "files": [{field: row[field] for field in RECORD_FIELDS} for row in files]}
+    entry = cache / record_name(name, version)
+    entries.append(entry.name)
+    with tempfile.TemporaryDirectory(dir=cache) as temporary:
+        pending = Path(temporary) / entry.name
+        pending.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        pending.replace(entry)
     return entries
 
 
@@ -628,7 +721,7 @@ def collect(platform, package, output, fetch=None, scratch=None, source_cache=No
     if platform == "linux" and source_cache is not None:
         # A fallback snapshot can carry old digests. Save only this package's sources.
         for entry in source_cache.iterdir():
-            if (entry.name not in used_entries and re.fullmatch(r"sha256-[0-9a-f]{64}|sha512-[0-9a-f]{128}", entry.name)
+            if (entry.name not in used_entries and CACHE_ENTRY.fullmatch(entry.name)
                     and (entry.is_file() or entry.is_symlink())):
                 entry.unlink(missing_ok=True)
     files = sum(len(component["sources"]) for component in description["components"])
@@ -640,6 +733,9 @@ def collect(platform, package, output, fetch=None, scratch=None, source_cache=No
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "linux-cache-key":
         print(linux_cache_key(sys.argv[2]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "linux-covered":
+        cache = os.environ.get("PATINA_NATIVE_SOURCE_CACHE")
+        sys.exit(0 if cache and Path(cache).is_dir() and covered(sys.argv[2], Path(cache)) else 1)
     elif len(sys.argv) == 4 and sys.argv[1] in NOTICES:
         cache = os.environ.get("PATINA_NATIVE_SOURCE_CACHE")
         collect(sys.argv[1], sys.argv[2], sys.argv[3], source_cache=Path(cache) if cache else None)

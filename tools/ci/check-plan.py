@@ -151,10 +151,14 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
     app_build = step("app-build", "cargo", "build", "--locked", "-p", "iptv-app", "--timings",
                      *(["--release"] if release else []))
     app_build_steps = [] if skip_app_build else [app_build]
+    # Every tier lints every target with warnings denied: a plain `cargo check`
+    # let a test field only Linux reads pass the macOS and Windows PR runs and
+    # then fail master's clippy (#536, #537). Clippy costs about what check did.
+    workspace_clippy = step("workspace-clippy", "cargo", "clippy", "--locked", "--workspace", "--all-targets",
+                            "--features", COVERAGE_FEATURES, "--", "-D", "warnings")
     if tier == "native":
         return [
-            step("native-test-compilation", "cargo", "check", "--locked", "--timings", "--workspace", "--all-targets",
-                 "--features", COVERAGE_FEATURES),
+            workspace_clippy,
             step("native-player-tests", "cargo", "test", "--locked", "--timings", "-p", "iptv-player-mpv", "--lib",
                  "--", "--format=pretty"),
             *([step("windows-updater-tests", "cargo", "test", "--locked", "--timings",
@@ -192,8 +196,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
                  "--", *workspace_test_options),
         ]
     steps = [
-        step("workspace-clippy", "cargo", "clippy", "--locked", "--workspace", "--all-targets",
-             "--features", COVERAGE_FEATURES, "--", "-D", "warnings"),
+        workspace_clippy,
         *tests,
         step("repair-display-independence", "cargo", "test", *test_args,
              "--lib", REPAIR, "--", "--ignored", "--exact", "--format=pretty"),

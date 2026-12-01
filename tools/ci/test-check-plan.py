@@ -393,7 +393,7 @@ class Plan(unittest.TestCase):
     def test_native_tier_compiles_tests_and_runs_only_platform_suites(self):
         for host in ("macos", "windows"):
             native = {step["name"]: step["argv"] for step in checks.plan(tier="native", host=host)}
-            expected = {"native-test-compilation", "native-player-tests", "app-build"}
+            expected = {"workspace-clippy", "native-player-tests", "app-build"}
             if host == "windows":
                 expected.add("windows-updater-tests")
                 self.assertIn("app_updates::windows::tests", native["windows-updater-tests"])
@@ -404,7 +404,11 @@ class Plan(unittest.TestCase):
                                  list(checks.APP_HARNESSES))
                 self.assertNotIn("--skip", app)
             self.assertEqual(set(native), expected)
-            self.assertIn("--all-targets", native["native-test-compilation"])
+            # The same lint as the full tier, warnings denied (#537).
+            full_steps = {step["name"]: step["argv"] for step in checks.plan(tier="full", host=host)}
+            self.assertEqual(native["workspace-clippy"], full_steps["workspace-clippy"])
+            self.assertEqual(native["workspace-clippy"][-3:], ["--", "-D", "warnings"])
+            self.assertIn("--all-targets", native["workspace-clippy"])
             self.assertNotIn("--features", native["app-build"])
             full = checks.plan(tier="full", host=host)
             self.assertTrue(any(step["name"] == "workspace-tests" for step in full))
@@ -416,7 +420,7 @@ class Plan(unittest.TestCase):
         native = checks.plan(tier="native", host="macos")
         selected = checks.plan(tier="native", host="macos", app_tests=True)
         names = [step["name"] for step in selected]
-        self.assertEqual(names, ["native-test-compilation", "native-player-tests", "macos-app-tests", "app-build"])
+        self.assertEqual(names, ["workspace-clippy", "native-player-tests", "macos-app-tests", "app-build"])
         self.assertEqual([step for step in selected if step["name"] != "macos-app-tests"], native)
         windows = {step["name"]: step["argv"] for step in checks.plan(tier="native", host="windows")}
         # One test executable per harness, already compiled by every full tier: no new link.

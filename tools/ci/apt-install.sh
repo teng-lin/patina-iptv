@@ -55,15 +55,31 @@ fi
 
 archive_sources=()
 original_sources=()
+# The image's own entries (the runner's mirror list) while a source points at
+# the archive: a later call in the job falls back to them, and the source
+# package refresh (enable-deb-src.sh) uses them.
+configured="$sources/patina-configured"
 switch_mirror() {
-  local source
+  local source saved
   # Keep the distro, pockets and Signed-By from the image's original entries.
   local mirror='https?://(azure|([a-z0-9-]+\.)?(ec2|gce))\.archive\.ubuntu\.com/ubuntu([[:space:]/]|$)'
   local mirrorlist='mirror\+file:/{1,3}etc/apt/apt-mirrors\.txt([[:space:]]|$)'
   for source in "${source_files[@]}"; do
+    saved="$configured/$(basename "$source")"
+    if [ -f "$source" ] && [ -f "$saved" ] && ! cmp -s "$saved" "$source"; then
+      # An earlier call in this job (setup, then package-linux.sh) already
+      # moved it to the archive. Track it, so a failed fetch falls back to the
+      # runner's mirrors rather than to the archive again (run 46657234654).
+      archive_sources+=("$source")
+      original_sources+=("$(cat "$saved")")
+      echo "Using archive.ubuntu.com for $source (already selected)"
+      continue
+    fi
     if [ -f "$source" ] && grep -Eq "$mirror|$mirrorlist" "$source"; then
       archive_sources+=("$source")
       original_sources+=("$(cat "$source")")
+      as_root mkdir -p "$configured"
+      as_root cp "$source" "$configured/$(basename "$source")"
       as_root sed -i -E \
         -e "s@${mirror}@https://archive.ubuntu.com/ubuntu\\4@g" \
         -e "s@${mirrorlist}@https://archive.ubuntu.com/ubuntu\\1@g" "$source"
@@ -76,6 +92,7 @@ restore_mirror() {
   local i
   for i in "${!archive_sources[@]}"; do
     printf '%s\n' "${original_sources[i]}" | as_root tee "${archive_sources[i]}" > /dev/null
+    as_root rm -f "$configured/$(basename "${archive_sources[i]}")"
   done
   archive_sources=()
   original_sources=()

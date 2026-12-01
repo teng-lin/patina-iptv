@@ -557,6 +557,9 @@ fn player_content(
     // older day must not hold that day for a window that opens elsewhere
     // (`pages::bind_window`).
     let mut focus = parent.guide.focus.get_untracked();
+    // The cursor with it, as `jump_to_now` moves both: never a program
+    // outside the time the guide shows.
+    focus.cursor = focus.now;
     focus.window = crate::guide::home_window(focus.now);
     local.guide.focus.set(focus);
     local.guide.list.set(parent.guide.list.get_untracked());

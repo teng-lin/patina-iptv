@@ -116,7 +116,10 @@ empty temporary app state under Xvfb:
 
 - the DEB on the Ubuntu 24.04 runner itself;
 - the AppImage on the runner, and again in a minimal Ubuntu container that has
-  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`);
+  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`). Building that
+  image installs its few packages through the runner's own mirror list
+  (`tools/ci/apt-mirrors.sh`: GitHub's Azure mirror, then Canonical's archive),
+  so an outage of one archive host does not fail the build;
 - the RPM in a Fedora 43 container (`Dockerfile.rpm-smoke`) and the pacman
   package in an Arch Linux container (`Dockerfile.pacman-smoke`). Each installs
   the package with the distribution's package manager, which checks its
@@ -469,7 +472,11 @@ How the per-release archives of the remaining system libraries are produced:
    the signed archive index. A version that has left the index (a newer update
    was published after the runner image was built) uses the historical `.dsc`
    from the official Ubuntu HTTPS archive or Launchpad. Each source file must
-   match the size and checksum in that exact version’s description.
+   match the size and checksum in that exact version’s description. The
+   source cache (`.github/actions/linux-sources`, saved only by master runs)
+   keeps each verified file with a record of that version's file list; when it
+   holds every bundled version, the job checks the cached files against those
+   records and contacts no archive.
 3. **The archive and a `.json` manifest are released** next to the packages and
    listed in `SHA256SUMS`. The manifest names every file with its address and
    SHA-256; the archive contains the same manifest, `SOURCE.txt` and, on macOS,

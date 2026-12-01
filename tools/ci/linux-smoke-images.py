@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -97,6 +98,11 @@ def build(name: str, image: str, *, pull: bool) -> None:
                "--file", str(dockerfile(name)), str(CONTEXT)]
     if pull:
         command[2:2] = ["--pull", "--no-cache"]
+    if re.search(r"(?m)^ARG APT_MIRRORS\b", dockerfile(name).read_text()):
+        # Ubuntu images install through the runner's apt mirrors (apt-mirrors.sh).
+        mirrors = subprocess.run(["sh", str(CONTEXT / "apt-mirrors.sh"), "list"], capture_output=True,
+                                 text=True, check=True).stdout
+        command[2:2] = ["--build-arg", f"APT_MIRRORS={mirrors}"]
     if not run(command):
         raise SystemExit(f"Could not build the {name} smoke image")
 

@@ -3,11 +3,11 @@
   "repository": "teng-lin/patina-iptv",
   "platforms": {
     "windows": {
-      "tag": "mpv-runtime-2fc49540977a2b099b68167c12c90aad2c8ca79b85bb5d8ac73806ca06a2af60",
-      "run_id": 43637609565,
-      "source_commit": "b417a1e1b7fb03fa8213d28513e73ada7bbabbb7",
-      "artifact_id": 14130478469,
-      "artifact_sha256": "ef854432a135e7ac3c6bb431d23789839fe7ea0ab8413555b98fa26aa0744d30"
+      "tag": "mpv-runtime-52db12ef79a578dcc66ebbc8ab76f0231e4449542bba4cbeb6f83c13d1cb5d07",
+      "run_id": 46650254391,
+      "source_commit": "800f213d209facc8f1b7d25eb0f283292162a045",
+      "artifact_id": 15490034030,
+      "artifact_sha256": "d79654d08a2f58177cde84503c62050946cbe1ad046d78b767d3f7b826b32832"
     },
     "macos": {
       "tag": "mpv-runtime-macos-a58e38daa58dbb5f38cb343c21c2477509e828af2ca218fb198af3ba13444120",

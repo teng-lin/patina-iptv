@@ -3,8 +3,10 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -513,12 +515,20 @@ class Collecting(unittest.TestCase):
         stale.write_bytes(b"superseded archive")
         unrelated = cache / "unrelated.txt"
         unrelated.touch()
+        stale_record = cache / sources.record_name("synthetic-media", "7:1.2-2")
+        stale_record.write_text("{}")
         calls.clear()
-        self.collect_linux(apt, cache)
-        self.assertEqual([call[2] for call in calls], ["--print-uris"])
+        # The cache holds this exact version's verified record and files: no apt call at all.
+        self.assertTrue(sources.covered(self.linux_package(), cache))
+        offline, _ = self.collect_linux(apt, cache)
+        self.assertEqual(calls, [])
+        self.assertEqual(offline["components"][0]["sources"], component["sources"])
+        self.assertEqual(offline["components"][0]["origin"], "apt")
         self.assertFalse(stale.exists())
+        self.assertFalse(stale_record.exists())
         self.assertTrue(unrelated.is_file())
         next(cache.glob("sha512-*")).write_bytes(b"invalid cache entry")
+        self.assertFalse(sources.covered(self.linux_package(), cache))
         calls.clear()
         self.collect_linux(apt, cache)
         self.assertEqual([call[2] for call in calls], ["--print-uris", "--download-only"])
@@ -536,6 +546,76 @@ class Collecting(unittest.TestCase):
         self.setUp()
         with self.assertRaisesRegex(SystemExit, "checksum mismatch"):
             self.collect_linux(tampering)
+
+    def test_a_cached_record_is_used_only_for_its_exact_valid_version(self):
+        files = self.source_files()
+        calls = []
+
+        class Result:
+            def __init__(self, returncode=0, stdout="", stderr=""):
+                self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+        def apt(arguments, cwd=None):
+            calls.append(arguments[2])
+            if arguments[2] == "--print-uris":
+                return Result(stdout="".join(
+                    f"'http://archive.example.test/pool/{name}' {name} {len(data)} SHA256:{hashlib.sha256(data).hexdigest()}\n"
+                    for name, data in files.items()))
+            for name, data in files.items():
+                (Path(cwd) / name).write_bytes(data)
+            return Result()
+
+        cache = self.root / "cache"
+        self.collect_linux(apt, cache)
+        record_path = cache / sources.record_name("synthetic-media", "7:1.2-3")
+        record = json.loads(record_path.read_text())
+        self.assertEqual(record["origin"], "apt")
+        self.assertEqual(sorted(row["name"] for row in record["files"]), sorted(files))
+        self.assertIsNotNone(sources.cached_record(cache, "synthetic-media", "7:1.2-3"))
+        self.assertIsNone(sources.cached_record(cache, "synthetic-media", "7:1.2-4"))
+        self.assertIsNone(sources.cached_record(None, "synthetic-media", "7:1.2-3"))
+        tampered = {
+            "another version": {**record, "version": "7:1.2-4"},
+            "a path in a name": {**record, "files": [{**record["files"][0], "name": "../escape.dsc"}]},
+            "an unknown origin": {**record, "origin": "mirror"},
+            "no description": {**record, "files": [row for row in record["files"] if not row["name"].endswith(".dsc")]},
+            "a short checksum": {**record, "files": [{**row, "checksum": "ab"} for row in record["files"]]},
+            "an extra field": {**record, "files": [{**row, "trusted": True} for row in record["files"]]},
+        }
+        for label, value in tampered.items():
+            with self.subTest(label):
+                record_path.write_text(json.dumps(value))
+                self.assertIsNone(sources.cached_record(cache, "synthetic-media", "7:1.2-3"))
+                self.assertFalse(sources.covered(self.linux_package(), cache))
+        record_path.write_text("not json")
+        self.assertFalse(sources.covered(self.linux_package(), cache))
+        # An unusable record falls back to the signed index and is replaced.
+        calls.clear()
+        self.collect_linux(apt, cache)
+        self.assertEqual(calls, ["--print-uris"])
+        self.assertTrue(sources.covered(self.linux_package(), cache))
+        # A record naming bytes the cache lacks also asks the archive.
+        for entry in cache.glob("sha256-*"):
+            entry.unlink()
+        self.assertFalse(sources.covered(self.linux_package(), cache))
+        calls.clear()
+        self.collect_linux(apt, cache)
+        self.assertEqual(calls, ["--print-uris", "--download-only"])
+
+    def test_the_covered_command_needs_a_cache(self):
+        package = self.linux_package()
+        script = Path(sources.__file__)
+        environment = {key: value for key, value in os.environ.items() if key != "PATINA_NATIVE_SOURCE_CACHE"}
+        result = subprocess.run([sys.executable, str(script), "linux-covered", str(package)],
+                                env=environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        empty = self.root / "empty-cache"
+        empty.mkdir()
+        result = subprocess.run([sys.executable, str(script), "linux-covered", str(package)],
+                                env=environment | {"PATINA_NATIVE_SOURCE_CACHE": str(empty)},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("synthetic-media 7:1.2-3: not in the source cache", result.stdout)
 
     def test_superseded_version_falls_back_to_launchpad_and_its_description(self):
         files = self.source_files()

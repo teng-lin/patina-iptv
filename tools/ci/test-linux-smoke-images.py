@@ -123,6 +123,18 @@ class Prepare(unittest.TestCase):
         images.prepare("rpm")
         self.assertEqual(self.calls, ["pull", "image", "build"])
 
+    def test_ubuntu_image_builds_through_the_runner_mirrors(self):
+        commands = []
+        images.run = lambda command, quiet=False: commands.append(command) or True
+        images.build = self.original[1]
+        for name in ("appimage", "rpm"):
+            images.build(name, "image", pull=True)
+        appimage, rpm = commands
+        self.assertEqual(appimage[2], "--build-arg")
+        self.assertTrue(appimage[3].startswith("APT_MIRRORS="))
+        self.assertNotIn("--build-arg", rpm)
+        self.assertIn("--pull", rpm)
+
     def test_publish_if_missing_skips_an_existing_tag(self):
         self.fake({"manifest", "push"})
         with contextlib.redirect_stderr(io.StringIO()):
