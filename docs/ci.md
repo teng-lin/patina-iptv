@@ -45,6 +45,12 @@ runner holds the macOS host checks; the aggregate requires its
 `macos-app-verified` evidence. macOS-only paths, such as the File menu and
 `host::MACOS` branches, run nowhere else (#466 reached master untested). A draft
 defers it as `macos_app`; documentation-only and other-host changes skip it.
+When a PR also builds the macOS package, the package and the host checks run
+on two macOS runners in parallel. In one job, the host suite (about 25 minutes
+with the harness) ran after the package build (about 20). That made the job about
+50 minutes, the last to finish in most such runs (#334). The nightly full tier
+still runs both on the package runner, saving a runner where wall time matters
+less.
 Nightly and release tiers also execute shared suites on macOS and Windows,
 covering filesystem, process and platform behavior beyond Linux. wasm output
 and ordinary doctests are checked once on Linux rather than on three hosts.

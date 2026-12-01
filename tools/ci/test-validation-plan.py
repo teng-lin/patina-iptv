@@ -762,10 +762,12 @@ class Selection(unittest.TestCase):
         self.assertTrue(plan["fuzz"])
         self.assertTrue(plan["stress"])
 
-    def test_macos_host_uses_packaging_only_when_both_checks_are_selected(self):
+    def test_macos_host_uses_packaging_only_in_the_full_tier_when_both_are_selected(self):
         cases = (
             (["Cargo.lock"], "pr", "host"),
-            (["hosts/macos/Synthetic.swift"], "pr", "packages"),
+            # A PR runs both on parallel runners: the serial job ended last (#334).
+            (["hosts/macos/Synthetic.swift"], "pr", "host"),
+            ([".github/actions/setup/action.yml"], "pr", "host"),
             (["crates/iptv-core/src/guide.rs"], "pr", "host"),
             (["hosts/android/app/build.gradle.kts"], "pr", "skip"),
             (["hosts/ios/Synthetic.swift"], "pr", "skip"),
@@ -778,6 +780,13 @@ class Selection(unittest.TestCase):
                 self.assertEqual(v.select(paths, tier)["macos_host"], job)
         self.assertFalse(v.select(["hosts/ios/Synthetic.swift"])["ios_on_host"])
         self.assertTrue(v.select(["Cargo.lock"])["ios_on_host"])
+        # The macOS package still builds, and the host job carries the app harness and iOS.
+        plan = v.select(["Cargo.lock", "tools/package-macos.sh"])
+        self.assertIn({"platform": "macos", "os": "macos-15"}, plan["package_matrix"]["include"])
+        self.assertTrue(plan["host"] and plan["macos_app"] and plan["ios_on_host"])
+        needs = Aggregate.successful_needs(plan)
+        self.assertEqual(v.gate(plan, needs), [])
+        self.assertIn("macOS host routing is missing or invalid", v.gate({**plan, "macos_host": "packages"}, needs))
 
     def test_rust_sources_and_tests_select_coverage_but_docs_and_manifests_do_not(self):
         for path in ("crates/iptv-app/src/screens/recordings_view.rs", "crates/iptv-app/tests/app/recordings.rs",
@@ -988,7 +997,7 @@ class Aggregate(unittest.TestCase):
         # Fast lanes are unchanged, and macOS host checks move off the deferred packaging job.
         for lane in ("host", "windows", "android", "ios", "credentials", "stress", "fuzz"):
             self.assertEqual(draft[lane], ready[lane], lane)
-        self.assertEqual(ready["macos_host"], "packages")
+        self.assertEqual(ready["macos_host"], "host")
         self.assertEqual(draft["macos_host"], "host")
         # Every selected lane passing still fails a draft, naming what it deferred, so a
         # draft's result can never satisfy required checks on the commit once it is ready.
@@ -1053,13 +1062,18 @@ class Aggregate(unittest.TestCase):
         self.assertIn("macOS application harness selection is missing or invalid",
                       v.gate({**docs, "macos_app": True}, self.successful_needs(docs)))
 
-    def test_mac_and_ios_evidence_must_come_from_the_selected_package_runner(self):
-        plan = v.select(["Cargo.lock", "tools/package-macos.sh"])
-        needs = self.successful_needs(plan)
-        self.assertEqual(v.gate(plan, needs), [])
-        needs["host"]["outputs"].update(needs["packages"].pop("outputs"))
-        self.assertIn("macOS host checks did not report success", v.gate(plan, needs))
-        self.assertIn("selected ios: missing successful host verification", v.gate(plan, needs))
+    def test_mac_and_ios_evidence_must_come_from_the_selected_runner(self):
+        # The full tier collocates them on the package runner; a PR on the host runner.
+        for plan, selected, other in ((v.select([], "full"), "packages", "host"),
+                                      (v.select(["Cargo.lock", "tools/package-macos.sh"]), "host", "packages")):
+            with self.subTest(tier=plan["tier"]):
+                self.assertEqual(plan["macos_host"], selected)
+                self.assertTrue(plan["ios_on_host"])
+                needs = self.successful_needs(plan)
+                self.assertEqual(v.gate(plan, needs), [])
+                needs[other].setdefault("outputs", {}).update(needs[selected].pop("outputs"))
+                self.assertIn("macOS host checks did not report success", v.gate(plan, needs))
+                self.assertIn("selected ios: missing successful host verification", v.gate(plan, needs))
 
     def test_dependency_pr_requires_native_evidence_with_both_installers_skipped(self):
         plan = v.select(["Cargo.toml", "Cargo.lock"])

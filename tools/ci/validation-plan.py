@@ -321,7 +321,10 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         for lane in DRAFT_DEFERRED:
             result[lane] = False
     macos_package = any(entry["platform"] == "macos" for entry in result["package_matrix"]["include"])
-    result["macos_host"] = ("packages" if macos_package else "host") if macos_host else "skip"
+    # The nightly full tier saves a macOS runner by running its host suite after
+    # the package build. A PR waits for whatever ends last, and that serial job
+    # did (#334), so a PR runs the two on parallel macOS runners.
+    result["macos_host"] = ("packages" if macos_package and tier == "full" else "host") if macos_host else "skip"
     if incremental is not None:
         result["incremental"] = incremental
     if reuse is not None:
@@ -463,7 +466,7 @@ def gate(plan, needs):
     macos_host = plan.get("macos_host")
     if (macos_host not in ("skip", "host", "packages")
             or (macos_host != "skip" and plan["host"] is not True)
-            or (macos_host == "packages" and (plan["packages"] is not True or tier == "release"))
+            or (macos_host == "packages" and (plan["packages"] is not True or tier != "full"))
             or (tier in ("full", "release") and macos_host == "skip")):
         errors.append("macOS host routing is missing or invalid")
     elif macos_host != "skip" and needs.get(macos_host, {}).get("outputs", {}).get("macos-host-verified") != "true":
