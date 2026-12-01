@@ -542,7 +542,6 @@ def covered(package, cache):
 
 def fetch_ubuntu(component, stage, run=run, download=download, cache=None):
     name, version = component["name"], component["version"]
-    label = f"{name} {version}"
     directory = stage / f"{name}_{version.split(':', 1)[-1]}"
     directory.mkdir(parents=True, exist_ok=True)
     record = cached_record(cache, name, version)
