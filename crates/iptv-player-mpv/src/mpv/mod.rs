@@ -208,6 +208,8 @@ struct State {
     url: Option<String>,
     token: i64,
     seek_id: u64,
+    #[cfg(windows)]
+    last_seekable_ms: Option<u64>,
     first_rendered: bool,
     /// The source is a live channel (bridged, see [`worker`]).
     live: bool,
@@ -342,6 +344,8 @@ impl Inner {
                 url: None,
                 token: 0,
                 seek_id: 0,
+                #[cfg(windows)]
+                last_seekable_ms: None,
                 first_rendered: false,
                 live: false,
                 headers: Vec::new(),
@@ -573,6 +577,10 @@ impl Inner {
             st.token = token;
             if changed {
                 st.seek_id = 0;
+                #[cfg(windows)]
+                {
+                    st.last_seekable_ms = None;
+                }
                 st.first_rendered = false;
             }
             st.live = live;
@@ -1061,9 +1069,13 @@ impl Inner {
                 duration,
                 seekable,
             } => {
-                let state = self.state.borrow();
+                let mut state = self.state.borrow_mut();
                 if self.current(&state) && !state.live && state.token as u64 == token {
                     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+                    #[cfg(windows)]
+                    if seekable {
+                        state.last_seekable_ms = Some(ms);
+                    }
                     let duration_ms = duration.map(|value| (value * 1000.0).round() as u64);
                     out.push(
                         PlayerEvent::Timeline {

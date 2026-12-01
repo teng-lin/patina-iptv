@@ -194,6 +194,8 @@ pub(super) struct Video {
     ctx: ComponentContext,
     tick: Cell<Instant>,
     dirty: Cell<bool>,
+    /// Pending fresh-frame `(token, frame_generation)` waiting to be drawn to Direct2D.
+    pending_first_render: Cell<Option<(i64, u64)>>,
     angle: RefCell<Option<win_angle::AngleContext>>,
     frame: RefCell<Frame>,
 }
@@ -215,6 +217,7 @@ impl Video {
             ctx,
             tick: Cell::new(Instant::now()),
             dirty: Cell::new(true),
+            pending_first_render: Cell::new(None),
             angle: RefCell::new(None),
             frame: RefCell::default(),
         }
@@ -300,16 +303,26 @@ impl Inner {
             }
         }
         *self.video.angle.borrow_mut() = None;
+        self.video.pending_first_render.set(None);
         if self.create_software_render() {
-            let reopen = {
+            let (reopen, resume_seek) = {
                 let st = self.state.borrow();
-                st.url.is_some() && !st.suspended
+                let reopen = st.url.is_some() && !st.suspended;
+                let resume_seek = (reopen && !st.live)
+                    .then_some(st.last_seekable_ms)
+                    .flatten()
+                    .filter(|&ms| ms > 0)
+                    .map(|ms| (st.seek_id, ms));
+                (reopen, resume_seek)
             };
             if reopen {
                 // Freeing the active OpenGL render context tears down `vo_libmpv`
                 // and fails the active video track; reopen the source on the new
-                // software render context.
+                // software render context and restore seekable position if known.
                 self.open(false);
+                if let Some((id, ms)) = resume_seek {
+                    self.send(super::worker::Cmd::Seek { id, ms });
+                }
             } else {
                 self.video.dirty.set(true);
                 self.video.ctx.redraw();
@@ -317,6 +330,26 @@ impl Inner {
         } else {
             let mut st = self.state.borrow_mut();
             st.deferred = st.url.is_some();
+        }
+        // Release any retired shared ANGLE display held by idle/shuttered sibling
+        // players so its refcount drops to 0 and `eglTerminate` runs promptly.
+        let siblings: Vec<_> = super::PLAYERS.with(|p| {
+            p.borrow()
+                .values()
+                .filter_map(Weak::upgrade)
+                .filter(|other| other.id != self.id)
+                .collect()
+        });
+        for sibling in siblings {
+            let retired = sibling
+                .video
+                .angle
+                .borrow()
+                .as_ref()
+                .is_some_and(win_angle::AngleContext::is_display_retired);
+            if retired {
+                sibling.fallback_to_software("shared_display_retired");
+            }
         }
     }
 
@@ -454,12 +487,13 @@ impl Inner {
                 );
             }
         }
-        let (shutter, playing, pending_evidence, deferred, suspended) = {
+        let (shutter, playing, pending_evidence, current_token, deferred, suspended) = {
             let st = self.state.borrow();
             (
                 st.shutter,
                 st.playing,
                 !st.first_rendered && st.token > 0,
+                st.token,
                 st.deferred,
                 st.suspended,
             )
@@ -485,8 +519,7 @@ impl Inner {
         // GPU path: triple-buffered ANGLE D3D11 shared texture wrapped as a Direct2D bitmap.
         if is_gpu {
             let mut gpu_failed: Option<&'static str> = None;
-            let mut first_render_result = (false, false);
-            let mut drew_bitmap = false;
+            let mut drew_generation: Option<u64> = None;
             {
                 let mut angle_guard = self.video.angle.borrow_mut();
                 if let Some(angle) = angle_guard.as_mut() {
@@ -518,7 +551,11 @@ impl Inner {
                             };
                             if rc >= 0 {
                                 angle.finish_and_flip();
-                                first_render_result = (true, fresh);
+                                if fresh && let Some(gen_id) = angle.front_generation() {
+                                    self.video
+                                        .pending_first_render
+                                        .set(Some((current_token, gen_id)));
+                                }
                             }
                         } else {
                             gpu_failed = Some("begin_frame");
@@ -544,7 +581,7 @@ impl Inner {
                                         None,
                                     );
                                 }
-                                drew_bitmap = true;
+                                drew_generation = angle.front_generation();
                             }
                             Ok(None) => {}
                             Err(()) => {
@@ -554,8 +591,12 @@ impl Inner {
                     }
                 }
             }
-            if drew_bitmap && gpu_failed.is_none() {
-                self.mark_first_render_if_fresh(first_render_result.0, first_render_result.1);
+            if gpu_failed.is_none()
+                && let Some(gen_id) = drew_generation
+                && self.video.pending_first_render.get() == Some((current_token, gen_id))
+            {
+                self.video.pending_first_render.set(None);
+                self.mark_first_render_if_fresh(true, true);
             }
             if let Some(reason) = gpu_failed {
                 self.fallback_to_software(reason);
@@ -566,7 +607,6 @@ impl Inner {
         // Software fallback: render into CPU buffer and reuse a persistent D2D bitmap.
         let mut frame = self.video.frame.borrow_mut();
         let changed = (frame.width, frame.height) != (width, height);
-        let mut sw_first_render = (false, false);
         if playing && (self.video.dirty.replace(false) || changed) {
             if changed {
                 frame.bitmaps.clear();
@@ -596,7 +636,11 @@ impl Inner {
             let rc = unsafe { ffi::mpv_render_context_render(render, params.as_mut_ptr()) };
             if rc >= 0 {
                 frame.generation = frame.generation.wrapping_add(1);
-                sw_first_render = (true, fresh);
+                if fresh {
+                    self.video
+                        .pending_first_render
+                        .set(Some((current_token, frame.generation)));
+                }
             }
         }
         if frame.pixels.is_empty() {
@@ -617,7 +661,7 @@ impl Inner {
             {
                 *generation = fgen;
             }
-            Some(bmp.clone())
+            Some((*generation, bmp.clone()))
         } else {
             let properties = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -642,12 +686,13 @@ impl Inner {
                 )
             }
             .ok()
-            .inspect(|bmp| {
+            .map(|bmp| {
                 frame.bitmaps.insert(dc_key, (fw, fh, fgen, bmp.clone()));
+                (fgen, bmp)
             })
         };
         drop(frame);
-        if let Some(bitmap) = bitmap {
+        if let Some((bmp_gen, bitmap)) = bitmap {
             let rect = D2D_RECT_F {
                 left: 0.0,
                 top: 0.0,
@@ -665,7 +710,10 @@ impl Inner {
                     None,
                 );
             }
-            self.mark_first_render_if_fresh(sw_first_render.0, sw_first_render.1);
+            if self.video.pending_first_render.get() == Some((current_token, bmp_gen)) {
+                self.video.pending_first_render.set(None);
+                self.mark_first_render_if_fresh(true, true);
+            }
         }
     }
 }

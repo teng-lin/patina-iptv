@@ -585,6 +585,20 @@ impl AngleContext {
         t.has_frame.then_some((t.width, t.height))
     }
 
+    pub fn front_generation(&self) -> Option<u64> {
+        let t = self.targets.as_ref()?;
+        t.has_frame.then_some(t.slots[t.front].generation)
+    }
+
+    pub fn is_display_retired(&self) -> bool {
+        let state = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+        state.retired
+            && state
+                .current
+                .as_ref()
+                .is_some_and(|c| c.display == self.display)
+    }
+
     fn create_slot(&mut self, width: i32, height: i32) -> Option<SharedTarget> {
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width as u32,
