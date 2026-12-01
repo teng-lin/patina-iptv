@@ -63,6 +63,7 @@ python3 tools/ci/test-publish-release.py
 python3 tools/ci/test-rehearsal.py
 python3 tools/ci/test-release-workflow.py
 python3 tools/ci/test-sign-update-manifest.py
+python3 tools/ci/test-sparkle-appcast.py
 python3 tools/ci/test-sign-android.py
 python3 tools/ci/test-sbom.py
 python3 tools/ci/test-coverage-floors.py

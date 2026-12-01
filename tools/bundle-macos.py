@@ -199,6 +199,39 @@ def record_sources(prefixes, notices, version):
     return description
 
 
+def sign_sparkle(app):
+    """Re-sign an embedded Sparkle (tools/ci/macos-sparkle.py) with the app's
+    ad hoc identity, inside out: its helper executables, then the bundles
+    around them deepest first, then the framework. Entitlements are kept and
+    nothing is signed with --deep. With no hardened runtime on the app,
+    library validation does not apply, so the app loads the framework; check
+    that the runtime flag stays off, since an ad hoc app with it could not."""
+    framework = os.path.join(app, "Contents", "Frameworks", "Sparkle.framework")
+    if not os.path.isdir(framework):
+        return
+    current = os.path.join(framework, "Versions", "B")
+    executables = [os.path.join(current, "Autoupdate")]
+    bundles = []
+    for dirpath, dirnames, _ in os.walk(current):
+        for name in dirnames:
+            if name.endswith((".app", ".xpc")):
+                bundles.append(os.path.join(dirpath, name))
+    for bundle in bundles:
+        info = plistlib.loads(Path(bundle, "Contents", "Info.plist").read_bytes())
+        executables.append(os.path.join(bundle, "Contents", "MacOS", info["CFBundleExecutable"]))
+    sign = ("codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements")
+    for path in executables:
+        run(*sign, path)
+    for bundle in sorted(bundles, key=lambda p: p.count(os.sep), reverse=True):
+        run(*sign, bundle)
+    run(*sign, framework)
+    for path in [*executables, *bundles, framework]:
+        details = subprocess.run(["codesign", "--display", "--verbose=2", path],
+                                 capture_output=True, text=True).stderr
+        if "(runtime)" in details:
+            sys.exit(f"{path} has the hardened runtime: an ad hoc app could not load Sparkle")
+
+
 def main():
     global RUNTIME
     arguments = sys.argv[1:]
@@ -333,9 +366,10 @@ def main():
         except ValueError as error:
             sys.exit(str(error))
 
-    # Signatures: the dylibs, then the app around them.
+    # Signatures: the dylibs, Sparkle, then the app around them.
     for dest in sorted(copies.values()):
         run("codesign", "--force", "--sign", "-", dest)
+    sign_sparkle(app)
     run("codesign", "--force", "--sign", "-", app)
 
     # Nothing outside the system and the bundle is left.

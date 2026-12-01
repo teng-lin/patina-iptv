@@ -32,6 +32,8 @@ static const NSInteger PatinaInstalling = 2;
 
 static BOOL PatinaSparkleConfiguration(NSDictionary *info) {
     if (![info[@"PatinaSparkleEnabled"] isEqual:@YES] ||
+        ![info[@"SURequireSignedFeed"] isEqual:@YES] ||
+        ![info[@"SUVerifyUpdateBeforeExtraction"] isEqual:@YES] ||
         ![info[@"SUEnableAutomaticChecks"] isEqual:@NO] ||
         ![info[@"SUAllowsAutomaticUpdates"] isEqual:@NO]) return NO;
     id feed = info[@"SUFeedURL"], key = info[@"SUPublicEDKey"];
@@ -42,21 +44,17 @@ static BOOL PatinaSparkleConfiguration(NSDictionary *info) {
         !url.user && !url.password && !url.fragment && publicKey.length == 32;
 }
 
-static BOOL PatinaDeveloperIDProcess(void) {
+static BOOL PatinaSignedProcess(void) {
     SecCodeRef code = NULL;
-    SecRequirementRef requirement = NULL;
-    // A locally ad-hoc signed preview is intentionally not self-updating.
-    // Validate the running code, without walking/hashing the entire media
-    // runtime and resource tree synchronously on the UI thread.
+    // The running app's own seal, whatever signed it: ad hoc (today's
+    // builds), a certificate, or Developer ID (#511 Phase 5). The seal covers
+    // Info.plist and its feed and EdDSA key; that key, not the code signature,
+    // authorizes an update. Validate the running code only, without walking
+    // or hashing the media runtime and resources on the UI thread.
     OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, &code);
     if (status == errSecSuccess) {
-        status = SecRequirementCreateWithString(CFSTR("anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"),
-                                                kSecCSDefaultFlags, &requirement);
+        status = SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL);
     }
-    if (status == errSecSuccess) {
-        status = SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement);
-    }
-    if (requirement) CFRelease(requirement);
     if (code) CFRelease(code);
     return status == errSecSuccess;
 }
@@ -68,7 +66,7 @@ bool patina_sparkle_supported(void) {
     NSBundle *framework = [NSBundle bundleWithURL:path];
     return [framework.bundleIdentifier isEqual:@"org.sparkle-project.Sparkle"] &&
         [framework.infoDictionary[@"CFBundleShortVersionString"] isEqual:@"2.10.1"] &&
-        PatinaDeveloperIDProcess();
+        PatinaSignedProcess();
 }
 
 @interface PatinaSparkleDelegate : NSObject

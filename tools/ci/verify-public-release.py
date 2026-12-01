@@ -21,6 +21,10 @@ VERSION_SPEC = importlib.util.spec_from_file_location("release_version", Path(__
 versioning = importlib.util.module_from_spec(VERSION_SPEC)
 VERSION_SPEC.loader.exec_module(versioning)
 
+APPCAST_SPEC = importlib.util.spec_from_file_location("sparkle_appcast", Path(__file__).with_name("sparkle-appcast.py"))
+appcast = importlib.util.module_from_spec(APPCAST_SPEC)
+APPCAST_SPEC.loader.exec_module(appcast)
+
 
 def release_commit(directory, repository, tag, publisher, ref):
     if ref == f"refs/tags/{tag}":
@@ -90,8 +94,9 @@ def main():
         if args.update_record:
             commit = release_commit(directory, repository, args.tag, args.commit, args.ref)
             record = package_record(directory, repository, args.tag, commit, args.signing_directory)
-            check_manifest(directory, repository, args.tag, commit, args.signing_directory,
-                           update_manifest.read_keys())
+            value = check_manifest(directory, repository, args.tag, commit, args.signing_directory,
+                                   update_manifest.read_keys())
+            appcast.check_public(directory, value, appcast.committed_key())
             args.update_record.write_text(json.dumps(record, indent=2) + "\n")
     return 0
 

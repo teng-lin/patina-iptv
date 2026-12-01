@@ -22,6 +22,14 @@ is below 1.0, a minor release may change behavior.
   could not be verified" rather than offered. Versions 0.1.14 and older keep
   checking GitHub as before.
 
+### Added
+
+- macOS: Patina can update itself from **About → Check for updates**,
+  without a Developer ID signature, once releases publish a signed Sparkle
+  feed. **Download and update** shows the download, then **Install and
+  Relaunch**; relaunching waits for a recording in progress. The first
+  release with this is installed from its disk image as before.
+
 ### Fixed
 
 - A playlist unchecked in the guide's **All playlists** menu can be checked

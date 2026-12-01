@@ -387,8 +387,9 @@ jobs:
           path: manifest/update.json
           if-no-files-found: error
   sign-manifest:
-    # The only job given the update manifest key (update-signing environment:
-    # v* tags, and master for a plan-verified promotion). It can read, never
+    # The only job given the update manifest key and the Sparkle key
+    # (update-signing environment: v* tags, and master for a plan-verified
+    # promotion). It can read, never
     # write, and requests no identity token. A rehearsal signs with a key made
     # in memory and never receives the real one.
     needs: [plan, manifest]
@@ -435,12 +436,33 @@ jobs:
           fi
           python3 tools/ci/sign-update-manifest.py sign manifest/update.json "$TAG" \
             --minisign "$RUNNER_TEMP/minisign/minisign" "${throwaway[@]}"
+      # The macOS DMG, for the appcast's EdDSA signature (none in a release
+      # without macOS, and then no appcast).
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: packages-macos
+          merge-multiple: true
+          path: dist
+      # Sparkle's feed for macOS in-app updates, from update.json and the DMG
+      # it names, with Sparkle's own key (never the manifest key). Nothing to
+      # sign until a Sparkle public key is committed (sparkle-public-key.txt).
+      - name: Sign appcast.xml
+        env:
+          SPARKLE_ED_KEY: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal) && secrets.SPARKLE_ED_KEY || '' }}
+        run: |
+          throwaway=()
+          if [ "$REHEARSAL" = true ]; then
+            throwaway=(--throwaway)
+          fi
+          python3 tools/ci/sparkle-appcast.py sign manifest/update.json dist manifest "${throwaway[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: update-manifest-signature
           path: |
             manifest/update.json.minisig
             manifest/rehearsal-update-manifest.pub
+            manifest/appcast.xml
+            manifest/rehearsal-sparkle-key.txt
           if-no-files-found: error
   publish:
     if: always() && needs.plan.result == 'success' && needs.sign.result == 'success' && needs.windows-sign.result == 'success' && needs.verify-windows.result == 'success' && (needs.package.result == 'success' || needs.plan.outputs.candidate != '') && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || needs.plan.outputs.commit != ''))) && needs.manifest.result == 'success' && (needs.sign-manifest.result == 'success' || (needs.sign-manifest.result == 'skipped' && needs.manifest.outputs.sign == 'false'))
@@ -492,6 +514,17 @@ jobs:
           fi
           python3 tools/ci/sign-update-manifest.py adopt dist manifest "$TAG" signing-status \
             --repository "$GH_REPO" --commit "${PROMOTED_COMMIT:-$GITHUB_SHA}" "${rehearsal_key[@]}"
+      # With a committed Sparkle key: appcast.xml must verify and describe
+      # exactly the adopted update.json and its DMG.
+      - name: Adopt the signed appcast
+        env:
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+        run: |
+          rehearsal_key=()
+          if [ "$REHEARSAL" = true ] && [ -f manifest/rehearsal-sparkle-key.txt ]; then
+            rehearsal_key=(--rehearsal-key manifest/rehearsal-sparkle-key.txt)
+          fi
+          python3 tools/ci/sparkle-appcast.py adopt dist manifest "${rehearsal_key[@]}"
       # A public release is never written to again (tools/ci/publish-release.py).
       - name: Refuse to replace a public release, then write SHA256SUMS
         run: python3 tools/ci/publish-release.py checksums dist "$TAG"

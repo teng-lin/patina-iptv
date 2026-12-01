@@ -102,46 +102,68 @@ class Verification(unittest.TestCase):
 
 
 class SparkleConfiguration(unittest.TestCase):
-    def environment(self, archive="/generated/Sparkle.tar.xz"):
-        return dict(zip(SPARKLE.CONFIG, (archive, "https://updates.example.test/appcast.xml",
-                                        base64.b64encode(bytes(32)).decode())))
+    KEY = base64.b64encode(bytes(32)).decode()
 
-    def test_unconfigured_and_partial_configuration_fail_closed(self):
-        self.assertIsNone(SPARKLE.configuration({}))
-        complete = self.environment()
-        for name in SPARKLE.CONFIG:
-            partial = complete.copy()
-            del partial[name]
-            with self.subTest(missing=name), self.assertRaises(ValueError):
-                SPARKLE.configuration(partial)
+    def key_file(self, directory, text=""):
+        path = Path(directory) / "sparkle-public-key.txt"
+        path.write_text("# comment\n\n" + text)
+        return path
 
-    def test_transport_and_public_key_validation(self):
-        for value in ("http://updates.example.test/a", "https://user@updates.example.test/a",
-                      "https://@updates.example.test/a", "https://updates.example.test/a#",
-                      "https://updates.example.test/a#fragment", "https:///a"):
-            environment = self.environment()
-            environment["PATINA_SPARKLE_FEED"] = value
-            with self.subTest(feed=value), self.assertRaises(ValueError):
-                SPARKLE.configuration(environment)
-        for value in ("not base64", base64.b64encode(bytes(31)).decode()):
-            environment = self.environment()
-            environment["PATINA_SPARKLE_PUBLIC_KEY"] = value
-            with self.subTest(key=value), self.assertRaises(ValueError):
-                SPARKLE.configuration(environment)
-
-    def test_unconfigured_preview_does_not_modify_bundle(self):
+    def test_no_committed_key_leaves_sparkle_out(self):
         with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(SPARKLE.configuration({}, self.key_file(directory)))
             app = Path(directory) / "Patina.app"
-            self.assertFalse(SPARKLE.configure(app, {}))
+            self.assertFalse(SPARKLE.configure(app, {}, self.key_file(directory)))
             self.assertFalse(app.exists())
 
-    def test_pinned_bundle_preserves_version_and_requires_user_confirmation(self):
+    def test_committed_key_uses_the_release_feed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = self.key_file(directory, self.KEY + "\n")
+            self.assertEqual(SPARKLE.configuration({}, key_file), (None, SPARKLE.FEED, self.KEY))
+            self.assertEqual(SPARKLE.FEED, "https://github.com/teng-lin/patina-iptv/releases/latest/download/appcast.xml")
+            archive = SPARKLE.configuration({"PATINA_SPARKLE_ARCHIVE": "/generated/a.tar.xz"}, key_file)[0]
+            self.assertEqual(archive, Path("/generated/a.tar.xz"))
+            with self.assertRaisesRegex(ValueError, "one public key"):
+                SPARKLE.configuration({}, self.key_file(directory, self.KEY + "\n" + self.KEY + "\n"))
+
+    def test_the_real_key_file_parses(self):
+        # Empty until the owner commits a key; a key there must be well formed.
+        key = SPARKLE.committed_key()
+        if key is not None:
+            SPARKLE.public_key(key)
+
+    def test_local_overrides_come_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = self.key_file(directory)
+            feed = "https://updates.example.test/appcast.xml"
+            both = {"PATINA_SPARKLE_FEED": feed, "PATINA_SPARKLE_PUBLIC_KEY": self.KEY}
+            self.assertEqual(SPARKLE.configuration(both, key_file), (None, feed, self.KEY))
+            for name in SPARKLE.OVERRIDES:
+                partial = dict(both)
+                del partial[name]
+                with self.subTest(missing=name), self.assertRaises(ValueError):
+                    SPARKLE.configuration(partial, key_file)
+
+    def test_transport_and_public_key_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = self.key_file(directory)
+            for value in ("http://updates.example.test/a", "https://user@updates.example.test/a",
+                          "https://@updates.example.test/a", "https://updates.example.test/a#",
+                          "https://updates.example.test/a#fragment", "https:///a"):
+                environment = {"PATINA_SPARKLE_FEED": value, "PATINA_SPARKLE_PUBLIC_KEY": self.KEY}
+                with self.subTest(feed=value), self.assertRaises(ValueError):
+                    SPARKLE.configuration(environment, key_file)
+            for value in ("not base64", base64.b64encode(bytes(31)).decode()):
+                with self.subTest(key=value), self.assertRaises(ValueError):
+                    SPARKLE.configuration({}, self.key_file(directory, value))
+
+    def test_pinned_bundle_carries_the_version_and_requires_signed_feeds(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             app = root / "Patina.app"
             (app / "Contents").mkdir(parents=True)
             path = app / "Contents/Info.plist"
-            path.write_bytes(plistlib.dumps({"CFBundleVersion": "42", "CFBundleShortVersionString": "0.2.0"}))
+            path.write_bytes(plistlib.dumps({"CFBundleVersion": "1", "CFBundleShortVersionString": "0.2.0"}))
             archive = root / "Sparkle.tar.xz"
             fields = {"Sparkle.framework/Versions/B/Resources/Info.plist": plistlib.dumps({
                 "CFBundleIdentifier": "org.sparkle-project.Sparkle", "CFBundleShortVersionString": SPARKLE.VERSION}),
@@ -155,19 +177,24 @@ class SparkleConfiguration(unittest.TestCase):
                 link.type = tarfile.SYMTYPE
                 link.linkname = "Versions/B/Resources"
                 stream.addfile(link)
-            environment = self.environment(str(archive))
+            key_file = self.key_file(directory, self.KEY)
+            environment = {"PATINA_SPARKLE_ARCHIVE": str(archive)}
             with self.assertRaisesRegex(ValueError, "checksum"):
-                SPARKLE.configure(app, environment)
+                SPARKLE.configure(app, environment, key_file)
             self.assertNotIn("PatinaSparkleEnabled", plistlib.loads(path.read_bytes()))
             with patch.object(SPARKLE, "SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()), \
                     patch.object(SPARKLE.subprocess, "run") as verify:
-                self.assertTrue(SPARKLE.configure(app, environment))
+                self.assertTrue(SPARKLE.configure(app, environment, key_file))
             verify.assert_called_once()
             self.assertEqual(verify.call_args.args[0][:4], ["codesign", "--verify", "--deep", "--strict"])
             info = plistlib.loads(path.read_bytes())
-            self.assertEqual(info["CFBundleVersion"], "42")
+            # Sparkle compares sparkle:version with CFBundleVersion.
+            self.assertEqual(info["CFBundleVersion"], "0.2.0")
             self.assertEqual(info["CFBundleShortVersionString"], "0.2.0")
             self.assertTrue(info["PatinaSparkleEnabled"])
+            self.assertEqual((info["SUFeedURL"], info["SUPublicEDKey"]), (SPARKLE.FEED, self.KEY))
+            for key in ("SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction"):
+                self.assertIs(info[key], True)
             for key in ("SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates", "SUAutomaticallyUpdate", "SUEnableJavaScript"):
                 self.assertFalse(info[key])
             self.assertEqual((app / "Contents/Resources/notices/sparkle/LICENSE").read_bytes(), b"Synthetic upstream license")
