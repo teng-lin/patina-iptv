@@ -953,6 +953,8 @@ type Routes = Arc<Mutex<std::collections::HashMap<String, (u16, Vec<u8>)>>>;
 
 /// A loopback release host serving the signed manifest fixtures by path.
 struct Releases {
+    // Only the Linux AppImage scenarios fetch an asset by its full address.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     base: String,
     routes: Routes,
     requests: Arc<Mutex<Vec<String>>>,
