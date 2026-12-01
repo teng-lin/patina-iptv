@@ -525,10 +525,18 @@ jobs need only Ubuntu packages, and an outage of one of the image's vendor
 feeds would fail the refresh. A job needing a vendor package must change this.
 A failed fetch retries once with the configured mirror. The script keeps the
 image's own entries in `/etc/apt/patina-configured/` while the archive is in
-use, and the later source index refresh falls back to them the same way when
-the archive does not answer. That refresh is skipped entirely when the Linux
-source cache already holds every bundled version (docs/release.md). apt
-refreshes signed
+use, so a later call in the same job (package-linux.sh after setup) also falls
+back to them instead of to the archive again. Those entries use the runner's
+mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`: GitHub's Azure mirror,
+then archive.ubuntu.com, then security.ubuntu.com), where apt moves to the
+next mirror whenever one fails. Every other Ubuntu download in CI goes through
+that list from the start: the source package indexes and `apt-get source`
+downloads (`tools/ci/enable-deb-src.sh`, skipped entirely when the Linux
+source cache already holds every bundled version, docs/release.md) and the
+AppImage smoke container (`tools/ci/apt-mirrors.sh`). Only the historical
+`.dsc` fallback in `native-sources.py` names archive.ubuntu.com, over HTTPS
+for its transport trust, with Launchpad as its second host; the mpv runtime
+builders use a dated snapshot.ubuntu.com on purpose. apt refreshes signed
 indexes and can reuse completed downloads across attempts. The install starts after the download
 finishes, and a failed install gets one offline retry after dpkg repair.
 apt gives up on a connection that sends nothing for 30 seconds.

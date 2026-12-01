@@ -3,10 +3,13 @@
 # sources of bundled libraries (tools/ci/native-sources.py). Run only on an
 # ephemeral Ubuntu runner or container: it edits the system's apt sources.
 #
-# apt-install.sh points a hosted runner at archive.ubuntu.com and keeps the
-# image's own entries (its Azure mirror) in patina-configured/. When the
-# archive does not answer this refresh, it is repeated once against those
-# entries instead of failing the package job on one host's outage.
+# apt-install.sh points a hosted runner at archive.ubuntu.com alone and keeps
+# the image's own entries in patina-configured/. Those entries use the runner's
+# mirror list (mirror+file:/etc/apt/apt-mirrors.txt: GitHub's Azure mirror,
+# then archive.ubuntu.com, then security.ubuntu.com), and apt's mirror method
+# moves to the next mirror whenever one fails. The source indexes and every
+# `apt-get source` download go through that list, so neither depends on one
+# host (master run 46657729006, PR #539's run 46657234654).
 set -euo pipefail
 sudo=()
 [ "$(id -u)" -eq 0 ] || sudo=(sudo)
@@ -14,29 +17,20 @@ sources=${PATINA_APT_SOURCES:-/etc/apt}
 ubuntu_source="$sources/sources.list.d/ubuntu.sources"
 configured="$sources/patina-configured/ubuntu.sources"
 apt=(apt-get)
-add_source_types() {
-  "${sudo[@]}" sed -i 's/^Types: deb$/Types: deb deb-src/' "$ubuntu_source"
-}
-# Every index must arrive: an unreachable host is an error to act on, not an
-# ignored index that leaves `apt-get source` without the packages.
-refresh() {
-  "${sudo[@]}" timeout --kill-after=15 120 "${apt[@]}" update -o APT::Update::Error-Mode=any
-}
 if [ -f "$ubuntu_source" ]; then
   # Ubuntu 24.04 and later: one deb822 file. Refresh it alone, so an outage of
   # one of the runner image's vendor feeds cannot fail the collection.
-  add_source_types
-  apt+=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o Dir::Etc::sourceparts=-)
-  if ! refresh; then
-    [ -f "$configured" ] || exit 1
-    echo "::warning::the source index refresh failed; refreshing from the runner's configured Ubuntu mirror"
+  if [ -f "$configured" ]; then
+    echo "Using the runner's configured Ubuntu mirrors for source packages"
     "${sudo[@]}" cp "$configured" "$ubuntu_source"
-    add_source_types
-    refresh
   fi
+  "${sudo[@]}" sed -i 's/^Types: deb$/Types: deb deb-src/' "$ubuntu_source"
+  apt+=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o Dir::Etc::sourceparts=-)
 else
   "${sudo[@]}" sed -i -E 's/^# *(deb-src .*)$/\1/' "$sources/sources.list"
-  refresh
 fi
+# Every index must arrive: an unreachable index is an error, not an ignored
+# one that leaves `apt-get source` without the packages.
+"${sudo[@]}" timeout --kill-after=15 120 "${apt[@]}" update -o APT::Update::Error-Mode=any
 # Fails when no source index is configured after all.
 timeout 30 apt-get source --print-uris base-files > /dev/null

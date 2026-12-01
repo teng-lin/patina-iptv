@@ -443,28 +443,44 @@ class AptInstall(unittest.TestCase):
         self.assertEqual(update, [f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=- update"
                                   " -o APT::Update::Error-Mode=any"])
 
-    def test_a_stalled_archive_refreshes_source_indexes_from_the_configured_mirror(self):
+    def test_source_packages_use_the_runner_mirror_list_not_the_archive_alone(self):
         configured = self.ubuntu.read_text()
         result, _, _ = self.install("false", github_actions="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "apt/patina-configured/ubuntu.sources").read_text(), configured)
         self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
         self.log.unlink()
-        # The archive refresh fails (a stall ends in timeout's nonzero status).
-        result, update = self.enable_deb_src(fail="1")
+        result, update = self.enable_deb_src()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("refreshing from the runner's configured Ubuntu mirror", result.stdout)
-        self.assertEqual(len(update), 2)
+        self.assertIn("runner's configured Ubuntu mirrors", result.stdout)
+        # One refresh, already through the mirror list: no switch-and-retry.
+        self.assertEqual(len(update), 1)
         changed = self.ubuntu.read_text()
         self.assertIn("URIs: mirror+file:/etc/apt/apt-mirrors.txt\n", changed)
-        self.assertNotIn("archive.ubuntu.com/ubuntu\n", changed.split("security")[0])
+        self.assertNotIn("https://archive.ubuntu.com/ubuntu", changed)
         self.assertEqual(changed.count("Types: deb deb-src\n"), 2)
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
 
-    def test_a_failed_source_refresh_without_a_configured_mirror_fails(self):
+    def test_a_failed_source_refresh_fails_without_another_attempt(self):
         result, update = self.enable_deb_src(fail="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(update), 1)
+
+    def test_a_later_call_in_the_job_falls_back_to_the_runner_mirrors(self):
+        configured = self.ubuntu.read_text()
+        result, _, _ = self.install("false", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.log.unlink()
+        # package-linux.sh's second call finds the archive already selected; its
+        # failed fetch must restore the runner's entries, not try the archive again.
+        result, calls, _ = self.install("false", fail="2", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("(already selected)", result.stdout)
+        self.assertIn("trying the configured Ubuntu mirror", result.stdout)
+        self.assertNotIn("trying the Ubuntu archive", result.stdout)
+        self.assertEqual(self.ubuntu.read_text(), configured)
+        self.assertFalse((self.root / "apt/patina-configured/ubuntu.sources").exists())
+        self.assertFalse((self.root / "state/ubuntu-archive").exists())
 
     def test_restoring_the_configured_mirror_forgets_the_saved_entries(self):
         result, _, _ = self.install("false", fail="2", github_actions="true")
