@@ -789,5 +789,72 @@ def steps(text):
     return found
 
 
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "the smoke image's mirror helper uses a POSIX shell")
+class SmokeImageMirrors(unittest.TestCase):
+    """The Ubuntu smoke image installs through the runner's mirror list (#539's outage class)."""
+    SCRIPT = ROOT / "tools/ci/apt-mirrors.sh"
+    RUNNER_LIST = ("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                   "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                   "https://security.ubuntu.com/ubuntu/\tpriority:3\n")
+    IMAGE_SOURCES = ("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble noble-updates noble-backports\n"
+                     "Components: main universe restricted multiverse\n"
+                     "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"
+                     "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: noble-security\n"
+                     "Components: main universe restricted multiverse\n"
+                     "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.apt = self.root / "apt"
+        (self.apt / "sources.list.d").mkdir(parents=True)
+        self.sources = self.apt / "sources.list.d/ubuntu.sources"
+        self.sources.write_text(self.IMAGE_SOURCES)
+
+    def helper(self, *arguments, stdin=""):
+        return subprocess.run(["sh", str(self.SCRIPT), *arguments], input=stdin, capture_output=True, text=True)
+
+    def test_the_runner_list_keeps_only_ubuntu_archive_urls(self):
+        listing = self.root / "apt-mirrors.txt"
+        listing.write_text(self.RUNNER_LIST + "ftp://generated.example.test/ubuntu/\n"
+                           "http://generated.example.test/other/\n$(touch /tmp/x)\n")
+        result = self.helper("list", str(listing))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, self.RUNNER_LIST)
+        missing = self.helper("list", str(self.root / "absent.txt"))
+        self.assertEqual((missing.returncode, missing.stdout), (0, ""))
+
+    def test_every_image_source_uses_the_mirror_list_and_keeps_its_keys(self):
+        result = self.helper("use", str(self.apt), stdin=self.RUNNER_LIST)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.apt / "patina-mirrors.txt").read_text(), self.RUNNER_LIST)
+        changed = self.sources.read_text()
+        self.assertEqual(changed.count(f"URIs: mirror+file:{self.apt}/patina-mirrors.txt\n"), 2)
+        self.assertNotIn("archive.ubuntu.com", changed)
+        self.assertNotIn("security.ubuntu.com", changed)
+        self.assertEqual(changed.count("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"), 2)
+        self.assertIn("Suites: noble-security\n", changed)
+        self.assertIn("azure.archive.ubuntu.com", result.stdout)
+
+    def test_without_a_list_the_image_keeps_its_own_sources(self):
+        for stdin in ("", "\n", "http://generated.example.test/other/\n"):
+            with self.subTest(stdin=stdin):
+                result = self.helper("use", str(self.apt), stdin=stdin)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.sources.read_text(), self.IMAGE_SOURCES)
+                self.assertFalse((self.apt / "patina-mirrors.txt").exists())
+
+    def test_the_smoke_image_build_passes_the_runner_list(self):
+        dockerfile = (ROOT / "tools/ci/Dockerfile.appimage-smoke").read_text()
+        install = dockerfile.split("RUN ", 1)[1]
+        self.assertTrue(install.startswith('printf \'%s\\n\' "$APT_MIRRORS" | sh /usr/local/bin/apt-mirrors.sh use'))
+        self.assertLess(install.index("apt-mirrors.sh use"), install.index("apt-get update"))
+        self.assertIn('ARG APT_MIRRORS=""', dockerfile)
+        self.assertIn("COPY apt-mirrors.sh /usr/local/bin/apt-mirrors.sh", dockerfile)
+        script = (ROOT / "tools/ci/check-linux-packages.sh").read_text()
+        self.assertIn('--build-arg APT_MIRRORS="$(sh tools/ci/apt-mirrors.sh list)"', script)
+
+
 if __name__ == "__main__":
     unittest.main()

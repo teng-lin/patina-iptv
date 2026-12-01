@@ -116,7 +116,10 @@ empty temporary app state under Xvfb:
 
 - the DEB on the Ubuntu 24.04 runner itself;
 - the AppImage on the runner, and again in a minimal Ubuntu container that has
-  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`);
+  no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`). That image
+  installs its few packages through the runner's own mirror list
+  (`tools/ci/apt-mirrors.sh`: GitHub's Azure mirror, then Canonical's archive),
+  so an outage of one archive host does not fail the package job;
 - the RPM in a Fedora 43 container (`Dockerfile.rpm-smoke`) and the pacman
   package in an Arch Linux container (`Dockerfile.pacman-smoke`). Each installs
   the package with the distribution's package manager, which resolves its

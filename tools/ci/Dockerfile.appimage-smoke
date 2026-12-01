@@ -1,6 +1,12 @@
 # This image deliberately has no system GTK, mpv or GStreamer installation.
 FROM ubuntu:24.04
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+# The runner's mirror list (tools/ci/apt-mirrors.sh), so an outage of
+# archive.ubuntu.com or its Azure mirror alone does not fail the image.
+ARG APT_MIRRORS=""
+COPY apt-mirrors.sh /usr/local/bin/apt-mirrors.sh
+RUN printf '%s\n' "$APT_MIRRORS" | sh /usr/local/bin/apt-mirrors.sh use \
+    && apt-get update -o APT::Update::Error-Mode=any \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     python3 xvfb x11-utils xauth dbus-x11 fonts-dejavu-core \
     libegl1 libgles2 libgl1 libgl1-mesa-dri libglx-mesa0 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
