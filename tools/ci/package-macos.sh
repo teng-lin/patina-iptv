@@ -39,10 +39,10 @@ if [ -n "${MACOS_CERTIFICATE:-}" ]; then
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
 fi
-python3 tools/ci/verify-macos-dmg.py "$dmg"
 mount="$PWD/target/dmg-mounted"
 mkdir -p "$mount"
-hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+# Verifies and attaches under a shared lock, after any exclusive holder closes it.
+python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"
 trap 'hdiutil detach "$mount"' EXIT
 app="$mount/Patina.app"
 python3 tools/ci/check-notices.py "$app" mpv-runtime/components.json

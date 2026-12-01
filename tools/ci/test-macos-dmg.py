@@ -22,84 +22,110 @@ SPEC.loader.exec_module(VERIFY)
 SPARKLE_SPEC = importlib.util.spec_from_file_location("macos_sparkle", Path(__file__).with_name("macos-sparkle.py"))
 SPARKLE = importlib.util.module_from_spec(SPARKLE_SPEC)
 SPARKLE_SPEC.loader.exec_module(SPARKLE)
-IMAGE = "/generated/Patina test image.dmg"
-TRANSIENT = (
-    f'hdiutil: verify: unable to recognize "{IMAGE}" as a disk image. (Resource temporarily unavailable)\n'
-    "hdiutil: verify failed - Resource temporarily unavailable\n"
-)
-
-
 class Verification(unittest.TestCase):
-    def run_verify(self, responses):
+    """hdiutil runs once, under a shared lock, after any exclusive holder closes the image."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.image = str(Path(directory.name) / "Patina test image.dmg")
+        Path(self.image).write_bytes(b"generated image")
+        self.calls = []
+
+    def exclusive_is_refused(self):
+        with open(self.image, "rb") as other:
+            try:
+                VERIFY.fcntl.flock(other, VERIFY.fcntl.LOCK_EX | VERIFY.fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+
+    def fake_run(self, statuses):
+        statuses = dict(statuses)
+
+        def run(argv, **kwargs):
+            self.assertEqual(kwargs["env"]["LC_ALL"], "C")
+            self.calls.append(argv)
+            if argv[0] == "lsof":
+                return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\ngenerated-holder 42 image\n", "")
+            # No process can take the image exclusively while hdiutil reads it.
+            self.assertTrue(self.exclusive_is_refused())
+            code = statuses.get(argv[1], 0)
+            return subprocess.CompletedProcess(argv, code, f"{argv[1]} output\n", "failed\n" if code else "")
+        return run
+
+    def run_main(self, argv, statuses=(), sleep=None):
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.object(VERIFY.subprocess, "run", side_effect=responses) as run, \
-                patch.object(VERIFY.time, "sleep") as sleep, \
+        with patch.object(VERIFY.subprocess, "run", side_effect=self.fake_run(statuses)), \
+                patch.object(VERIFY.time, "sleep", side_effect=sleep or (lambda seconds: None)), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = VERIFY.main([IMAGE])
-        for call in run.call_args_list:
-            self.assertEqual(call.args, (["hdiutil", "verify", IMAGE],))
-            self.assertEqual(call.kwargs["env"]["LC_ALL"], "C")
-        return code, run, sleep, stdout.getvalue(), stderr.getvalue()
+            code = VERIFY.main(argv)
+        return code, stdout.getvalue(), stderr.getvalue()
 
-    def result(self, code=0, error="", output=""):
-        return subprocess.CompletedProcess(["hdiutil", "verify", IMAGE], code, output, error)
+    def hdiutil_calls(self):
+        return [argv for argv in self.calls if argv[0] == "hdiutil"]
 
-    def test_success_verifies_once_and_preserves_output(self):
-        code, run, sleep, output, error = self.run_verify([
-            self.result(output="verified checksum\n"),
-        ])
+    def test_an_unlocked_image_is_verified_once(self):
+        code, output, error = self.run_main([self.image])
         self.assertEqual(code, 0)
-        self.assertEqual(run.call_count, 1)
-        sleep.assert_not_called()
-        self.assertIn("verified checksum\n", output)
-        self.assertIn("attempt 1/4", output)
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "verify", self.image]])
+        self.assertIn("verify output\n", output)
         self.assertEqual(error, "")
+        self.assertFalse(self.exclusive_is_refused())
 
-    def test_transient_failure_retries_full_verification_then_succeeds(self):
-        code, run, sleep, output, error = self.run_verify([
-            self.result(1, TRANSIENT), self.result(1, TRANSIENT),
-            self.result(output="verified checksum\n"),
-        ])
+    def test_verification_waits_for_an_exclusive_holder_and_names_it(self):
+        holder = open(self.image, "rb")
+        self.addCleanup(holder.close)
+        VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_EX)
+        waits = []
+
+        def release(seconds):
+            waits.append(seconds)
+            # hdiutil has not run while the holder had the image.
+            self.assertEqual(self.hdiutil_calls(), [])
+            holder.close()
+
+        code, _, error = self.run_main([self.image], sleep=release)
         self.assertEqual(code, 0)
-        self.assertEqual(run.call_count, 3)
-        self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,)])
-        self.assertIn("attempt 3/4", output)
-        self.assertIn("verified checksum", output)
-        self.assertEqual(error.count(TRANSIENT), 2)
+        self.assertEqual(waits, [VERIFY.POLL])
+        self.assertIn("locked exclusively by another process", error)
+        self.assertIn("generated-holder 42", error)
+        self.assertIn("was released after", error)
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "verify", self.image]])
 
-    def test_permanent_failure_fails_immediately_with_original_status(self):
-        code, run, sleep, _, error = self.run_verify([
-            self.result(7, "hdiutil: verify failed - checksum mismatch\n"),
-        ])
+    def test_a_holder_that_never_closes_fails_with_its_name_without_running_hdiutil(self):
+        holder = open(self.image, "rb")
+        self.addCleanup(holder.close)
+        VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_EX)
+        ticks = iter(range(0, 1000, 30))
+        with patch.object(VERIFY.time, "monotonic", side_effect=lambda: next(ticks)), \
+                self.assertRaisesRegex(SystemExit, "stayed locked exclusively for 60s(.|\n)*generated-holder 42"):
+            self.run_main([self.image])
+        self.assertEqual(self.hdiutil_calls(), [])
+
+    def test_a_failed_verification_is_not_retried_or_attached(self):
+        code, _, error = self.run_main([self.image, "--attach", "/generated/mount"], {"verify": 7})
         self.assertEqual(code, 7)
-        self.assertEqual(run.call_count, 1)
-        sleep.assert_not_called()
-        self.assertIn("checksum mismatch", error)
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "verify", self.image]])
+        self.assertIn("could not verify the image", error)
+        self.assertIn("generated-holder 42", error)
 
-    def test_transient_retries_are_bounded_and_keep_last_failure_status(self):
-        code, run, sleep, output, _ = self.run_verify([
-            self.result(status, TRANSIENT) for status in (1, 1, 1, 9)
+    def test_attach_follows_verification_under_the_same_lock(self):
+        code, output, _ = self.run_main([self.image, "--attach", "/generated/mount"], {"attach": 3})
+        self.assertEqual(code, 3)
+        self.assertEqual(self.hdiutil_calls(), [
+            ["hdiutil", "verify", self.image],
+            ["hdiutil", "attach", self.image, "-readonly", "-nobrowse", "-mountpoint", "/generated/mount"],
         ])
-        self.assertEqual(code, 9)
-        self.assertEqual(run.call_count, 4)
-        self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,), (3,)])
-        self.assertIn("attempt 4/4", output)
+        self.assertIn("attach output\n", output)
 
-    def test_extra_corruption_diagnostic_is_not_retried(self):
-        code, run, sleep, _, _ = self.run_verify([
-            self.result(1, "checksum mismatch\n" + TRANSIENT),
-        ])
-        self.assertEqual(code, 1)
-        self.assertEqual(run.call_count, 1)
-        sleep.assert_not_called()
+    def test_package_script_verifies_and_attaches_through_the_lock(self):
+        script = (Path(__file__).parents[2] / "tools/ci/package-macos.sh").read_text()
+        self.assertIn('python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"', script)
+        self.assertNotIn('hdiutil attach', script)
+        self.assertNotIn('hdiutil verify', script)
 
-    def test_permanent_error_after_transient_stops_without_exhausting_attempts(self):
-        code, run, sleep, _, _ = self.run_verify([
-            self.result(1, TRANSIENT), self.result(2, "No such file or directory\n"),
-        ])
-        self.assertEqual(code, 2)
-        self.assertEqual(run.call_count, 2)
-        sleep.assert_called_once_with(1)
+
 
 
 class SparkleConfiguration(unittest.TestCase):
