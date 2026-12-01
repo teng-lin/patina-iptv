@@ -27,6 +27,7 @@ The release workflow calls each step from its own job:
 import argparse
 import datetime
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -38,7 +39,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -174,13 +177,46 @@ def on_master(arguments):
     print(f"{commit} is on origin/master")
 
 
-def install_minisign(arguments):
+# A release download redirects to a short-lived signed asset URL; its CDN has
+# answered with 5xx, 403 and an expired-token 618 for a moment. Each attempt
+# is a fresh request, so GitHub re-resolves the redirect and signs a new URL.
+# 404 and 410 mean the asset is gone: no retry.
+DOWNLOAD_DELAYS = (5, 15, 45)
+PERMANENT_STATUS = frozenset((404, 410))
+
+
+def download(url, opener=urllib.request.urlopen, sleep=time.sleep):
+    """The bytes at url, retrying transient failures with a fresh request."""
+    for delay in (*DOWNLOAD_DELAYS, None):
+        request = urllib.request.Request(url, headers={"User-Agent": "Patina-release-tools/1"})
+        try:
+            with opener(request, timeout=60) as response:
+                if not response.geturl().startswith("https://"):
+                    raise SystemExit(f"{url} redirected away from HTTPS")
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if delay is None or error.code in PERMANENT_STATUS:
+                raise
+            error.close()
+            failure = error
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as error:
+            if delay is None:
+                raise
+            failure = error
+        # stdout carries only the installed path.
+        print(f"Download of {url} failed ({failure}); retrying in {delay} seconds", file=sys.stderr)
+        sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def install_minisign(arguments, fetch=download):
     key = (platform.system(), platform.machine())
     if key not in MINISIGN:
         raise SystemExit(f"no pinned minisign for {key}")
     name, expected, member = MINISIGN[key]
-    with urllib.request.urlopen(MINISIGN_RELEASE + name, timeout=60) as response:
-        data = response.read()
+    data = fetch(MINISIGN_RELEASE + name)
+    # The pin decides, whichever attempt delivered the bytes: a mismatch is
+    # never retried.
     if hashlib.sha256(data).hexdigest() != expected:
         raise SystemExit(f"{name} does not match its pinned SHA-256")
     if name.endswith(".zip"):

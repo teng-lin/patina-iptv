@@ -9,7 +9,9 @@ binary fails the run; only a local run without minisign skips those checks.
 read (crates/iptv-runtime/tests/fixtures/update-manifest), which this test
 otherwise requires to be byte-for-byte what the signer writes.
 """
+import argparse
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -20,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import update_manifest as manifest  # noqa: E402
@@ -449,6 +452,77 @@ class Workflow(unittest.TestCase):
                                 result.stderr)
         git("update-ref", "-d", "refs/remotes/origin/master")
         self.assertNotEqual(check(merged).returncode, 0, "no origin/master fails closed")
+
+    def test_minisign_download_retries_transient_failures_with_a_fresh_request(self):
+        import email.message
+        import io as stream_io
+        import urllib.error
+        tool = module("sign-update-manifest")
+        url = tool.MINISIGN_RELEASE + "minisign-0.12-linux.tar.gz"
+
+        class Response(stream_io.BytesIO):
+            def __init__(self, data, final="https://release-assets.githubusercontent.com/asset"):
+                super().__init__(data)
+                self.final = final
+
+            def geturl(self):
+                return self.final
+
+        def failing(code):
+            return urllib.error.HTTPError(url, code, "jwt:expired" if code == 618 else "error",
+                                          email.message.Message(), None)
+
+        def opener(outcomes):
+            requests = []
+
+            def open_url(request, timeout):
+                requests.append((request, timeout))
+                outcome = outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+            return open_url, requests
+
+        # Run 46565787112: the signed asset URL answered 618 jwt:expired.
+        open_url, requests = opener([failing(618), TimeoutError("read timed out"), Response(b"archive")])
+        sleeps = []
+        with contextlib.redirect_stderr(stream_io.StringIO()) as log:
+            self.assertEqual(tool.download(url, open_url, sleeps.append), b"archive")
+        self.assertEqual(sleeps, [5, 15])
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(len({id(request) for request, _ in requests}), 3, "each attempt is a new request")
+        self.assertTrue(all(request.full_url == url and timeout == 60 for request, timeout in requests))
+        self.assertIn("618", log.getvalue())
+
+        for code in (404, 410):
+            open_url, requests = opener([failing(code)])
+            with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError) as raised:
+                tool.download(url, open_url, sleeps.append)
+            raised.exception.close()
+            self.assertEqual(len(requests), 1)
+
+        open_url, requests = opener([failing(503)] * 4)
+        sleeps = []
+        with contextlib.redirect_stderr(stream_io.StringIO()), self.assertRaises(urllib.error.HTTPError) as raised:
+            tool.download(url, open_url, sleeps.append)
+        raised.exception.close()
+        self.assertEqual((len(requests), sleeps), (4, [5, 15, 45]))
+
+        open_url, _ = opener([Response(b"archive", final="http://example.test/asset")])
+        with self.assertRaisesRegex(SystemExit, "away from HTTPS"):
+            tool.download(url, open_url, sleeps.append)
+
+    def test_installed_minisign_must_match_its_pin_whatever_the_attempt(self):
+        tool = module("sign-update-manifest")
+        calls = []
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(tool.platform, "system", return_value="Linux"), \
+                mock.patch.object(tool.platform, "machine", return_value="x86_64"):
+            arguments = argparse.Namespace(dest=str(Path(directory) / "minisign"))
+            with self.assertRaisesRegex(SystemExit, "pinned SHA-256"):
+                tool.install_minisign(arguments, fetch=lambda url: calls.append(url) or b"not the pinned archive")
+            self.assertEqual(calls, [tool.MINISIGN_RELEASE + "minisign-0.12-linux.tar.gz"])
+            self.assertFalse(Path(arguments.dest).exists())
 
     def test_install_minisign_pins_each_supported_runner(self):
         tool = module("sign-update-manifest")
