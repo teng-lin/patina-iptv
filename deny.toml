@@ -10,13 +10,6 @@ ignore = [
   # Used for local-time/DST conversion in recording schedules and by NSH.
   # Revisit by 2026-12-17: migrate these callers and NSH together to jiff.
   { id = "RUSTSEC-2026-0543", reason = "chrono maintenance advisory accepted for v0.1.5; coordinate local-time/DST migration with NSH before the next release." },
-  # curve25519-dalek 4.1.3 reaches us only through NSH's nsh-updater
-  # (ed25519-dalek 2.2). The bug is in the AVX-512 backend, which 4.1.3 uses
-  # only on nightly or with a backend override: we build on stable, set no
-  # curve25519_dalek_backend, +avx512ifma or target-cpu=native, and ship
-  # ARM builds that have no AVX-512. The fix is 5.1.0 (ed25519-dalek 3.0),
-  # an NSH change that goes upstream first.
-  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend not built: stable toolchain, no backend override or AVX-512 target features. Upgrade NSH's nsh-updater to ed25519-dalek 3 (curve25519-dalek 5.1)." },
 ]
 
 [licenses]
