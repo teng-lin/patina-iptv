@@ -35,6 +35,10 @@ impl Api {
                 "IPTV_TEST_UPDATE_API",
                 format!("http://{}/releases", listener.local_addr().unwrap()),
             );
+            // These scenarios exercise the GitHub release check, which the
+            // app uses while it embeds no manifest key. With the committed
+            // keys it would read the real releases/latest update.json instead.
+            std::env::set_var("IPTV_TEST_UPDATE_KEYS", "");
         }
         let state = Arc::new(Mutex::new(Response {
             status: 200,
