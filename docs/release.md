@@ -731,6 +731,14 @@ a key is listed, a release without a valid signature is not published.
    from the `release` environment and its Android keystore.
 4. Add the environment secret `UPDATE_MANIFEST_KEY` with the contents of
    `update-manifest.key`. The successor's secret key never goes to GitHub.
+   For macOS in-app updates, add `SPARKLE_ED_KEY` to the same environment: a
+   separate Ed25519 key made offline with the pinned Sparkle `generate_keys`
+   (`generate_keys --account patina-sparkle`, exported with
+   `-x sparkle.key`), the contents of `sparkle.key` as the secret, kept
+   offline with the same custody as `update-manifest.key`. Commit its public
+   half (`generate_keys --account patina-sparkle -p`) to
+   `tools/ci/sparkle-public-key.txt`. Never reuse one key for the other
+   ([macOS in-app updates](#macos-in-app-updates)).
 5. Add a tag ruleset that allows only the owner to create, update or delete
    `v*` tags. Any `v*` tag runs the release workflow of its own commit, and that
    workflow could drop the `origin/master` check, so the ruleset is what keeps

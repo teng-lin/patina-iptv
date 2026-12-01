@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 from pathlib import Path
+import shutil
 import subprocess
 import plistlib
 import sys
@@ -198,6 +199,56 @@ class SparkleConfiguration(unittest.TestCase):
             for key in ("SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates", "SUAutomaticallyUpdate", "SUEnableJavaScript"):
                 self.assertFalse(info[key])
             self.assertEqual((app / "Contents/Resources/notices/sparkle/LICENSE").read_bytes(), b"Synthetic upstream license")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires native AppKit/Security")
+    def test_the_seal_check_accepts_an_intact_ad_hoc_app_and_refuses_a_tampered_one(self):
+        # The bridge's own PatinaSignedProcess(), running inside a synthetic
+        # ad hoc app: exit 0 accepts, 3 refuses (fixtures/macos-sparkle-seal.m).
+        source = Path(__file__).with_name("fixtures") / "macos-sparkle-seal.m"
+        with tempfile.TemporaryDirectory() as directory:
+            built = Path(directory) / "Seal.app"
+            (built / "Contents/MacOS").mkdir(parents=True)
+            (built / "Contents/Resources").mkdir()
+            subprocess.run(["clang", "-fobjc-arc", "-Werror", str(source), "-framework", "AppKit",
+                            "-framework", "Security", "-o", str(built / "Contents/MacOS/Seal")], check=True)
+            # A nested helper, signed on its own first, as Sparkle's are.
+            helper = built / "Contents/MacOS/Helper"
+            shutil.copyfile("/usr/bin/true", helper)
+            helper.chmod(0o755)
+            (built / "Contents/Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleExecutable": "Seal", "CFBundleIdentifier": "org.example.synthetic-seal",
+                "SUFeedURL": "https://updates.example.test/appcast.xml"}))
+            (built / "Contents/Resources/notice.txt").write_text("synthetic notice\n")
+            subprocess.run(["codesign", "--force", "--sign", "-", str(helper)], check=True, capture_output=True)
+            subprocess.run(["codesign", "--force", "--sign", "-", str(built)], check=True, capture_output=True)
+
+            def verdict(change=None):
+                app = Path(directory) / "case" / "Seal.app"
+                if app.parent.exists():
+                    shutil.rmtree(app.parent)
+                app.parent.mkdir()
+                shutil.copytree(built, app, symlinks=True)
+                if change:
+                    change(app)
+                return subprocess.run([str(app / "Contents/MacOS/Seal")], timeout=60).returncode
+
+            def edit(name, old, new):
+                def change(app):
+                    path = app / "Contents" / name
+                    path.write_bytes(path.read_bytes().replace(old, new))
+                return change
+
+            self.assertEqual(verdict(), 0)
+            cases = {
+                "Info.plist feed": edit("Info.plist", b"updates.example.test", b"attacker.example.test"),
+                "resource edited": edit("Resources/notice.txt", b"synthetic", b"replaced"),
+                "resource added": lambda app: (app / "Contents/Resources/added.txt").write_text("x"),
+                "resource removed": lambda app: (app / "Contents/Resources/notice.txt").unlink(),
+                "nested helper replaced": lambda app: shutil.copyfile("/usr/bin/false", app / "Contents/MacOS/Helper"),
+            }
+            for name, change in cases.items():
+                with self.subTest(name):
+                    self.assertEqual(verdict(change), 3)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires native AppKit/Security")
     def test_native_version_and_recording_restart_fences(self):

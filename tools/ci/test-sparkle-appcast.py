@@ -183,8 +183,8 @@ class Appcast(unittest.TestCase):
     def test_the_real_key_file_parses(self):
         APPCAST.committed_key()
 
-    @unittest.skipUnless(sys.platform == "darwin", "the pinned sign_update is a macOS tool")
-    def test_the_pinned_sign_update_verifies_both_signatures(self):
+    def pinned_sparkle(self, *members):
+        """Extract `members` of the pinned Sparkle archive, or skip."""
         archive = Path(os.environ.get("PATINA_SPARKLE_ARCHIVE")
                        or HERE.parents[1] / "target/sparkle/Sparkle-2.10.1.tar.xz")
         sparkle = importlib.util.spec_from_file_location("macos_sparkle", HERE / "macos-sparkle.py")
@@ -197,7 +197,37 @@ class Appcast(unittest.TestCase):
         self.assertEqual(manifest.digest(archive), module.SHA256)
         tools = Path(self.directory.name) / "sparkle"
         with tarfile.open(archive, "r:xz") as source:
-            source.extractall(tools, members=[source.getmember("./bin/sign_update")], filter="data")
+            chosen = [member for member in source.getmembers()
+                      if any(member.name.removeprefix("./").startswith(prefix) for prefix in members)]
+            source.extractall(tools, members=chosen, filter="data")
+        return tools
+
+    @unittest.skipUnless(sys.platform == "darwin", "the pinned framework is a macOS binary")
+    def test_sparkle_orders_release_versions_numerically(self):
+        # CFBundleVersion and sparkle:version are both the release version
+        # (macos-sparkle.py, render()); Sparkle's own comparator must order it.
+        tools = self.pinned_sparkle("Sparkle.framework")
+        program = Path(self.directory.name) / "versions"
+        subprocess.run(["clang", "-fobjc-arc", "-Werror", str(HERE / "fixtures/sparkle-versions.m"),
+                        "-framework", "Foundation", "-o", str(program)], check=True)
+        pairs = [("0.1.9", "0.1.10", -1), ("0.1.13", "0.1.14", -1), ("0.9.9", "0.10.0", -1),
+                 ("0.99.99", "1.0.0", -1), ("1.2.10", "1.10.2", -1), ("0.1.14", "0.1.14", 0),
+                 ("0.1.10", "0.1.9", 1),
+                 # Builds before Sparkle say CFBundleVersion 1: they never see an
+                 # 0.x item as newer, so the first Sparkle release is installed by hand.
+                 ("1", "0.1.15", 1)]
+        output = subprocess.run([str(program), str(tools / "Sparkle.framework"),
+                                 *[value for a, b, _ in pairs for value in (a, b)]],
+                                check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual([int(value) for value in output], [order for _, _, order in pairs])
+        # Release versions are plain MAJOR.MINOR.PATCH (update_manifest.VERSION).
+        for older, newer, _ in pairs[:-1]:
+            self.assertIsNotNone(manifest.VERSION.fullmatch(older))
+            self.assertIsNotNone(manifest.VERSION.fullmatch(newer))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the pinned sign_update is a macOS tool")
+    def test_the_pinned_sign_update_verifies_both_signatures(self):
+        tools = self.pinned_sparkle("bin/sign_update")
         sign_update = tools / "bin/sign_update"
         key = Path(self.directory.name) / "key"
         key.write_text(base64.b64encode(SEED).decode())

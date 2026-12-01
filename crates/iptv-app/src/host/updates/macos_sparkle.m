@@ -46,15 +46,25 @@ static BOOL PatinaSparkleConfiguration(NSDictionary *info) {
 
 static BOOL PatinaSignedProcess(void) {
     SecCodeRef code = NULL;
+    SecStaticCodeRef bundle = NULL;
     // The running app's own seal, whatever signed it: ad hoc (today's
-    // builds), a certificate, or Developer ID (#511 Phase 5). The seal covers
-    // Info.plist and its feed and EdDSA key; that key, not the code signature,
-    // authorizes an update. Validate the running code only, without walking
-    // or hashing the media runtime and resources on the UI thread.
+    // builds), a certificate, or Developer ID (#511 Phase 5). Sparkle's EdDSA
+    // key, not the code signature, authorizes an update; this refuses a
+    // bundle whose seal is broken. The running code first (it covers
+    // Info.plist, which holds the feed and the key), then the bundle on disk:
+    // every resource and nested code, Sparkle's helpers included. That walk
+    // takes about 0.1 s for the whole app with its media runtime.
     OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, &code);
     if (status == errSecSuccess) {
         status = SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL);
     }
+    if (status == errSecSuccess) {
+        status = SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &bundle);
+    }
+    if (status == errSecSuccess) {
+        status = SecStaticCodeCheckValidity(bundle, kSecCSCheckNestedCode | kSecCSStrictValidate | kSecCSCheckAllArchitectures, NULL);
+    }
+    if (bundle) CFRelease(bundle);
     if (code) CFRelease(code);
     return status == errSecSuccess;
 }
