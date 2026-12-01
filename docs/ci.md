@@ -12,7 +12,7 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | iOS device/simulator adapters | Compile shared production Rust/iOS input changes with verified MPVKit | Compile | Compile |
 | Production Linux credential broker | Credential/storage/build changes, isolated DBus and disposable keyring | Full | Full |
 | Portable crates and the Tizen core (`iptv-web`) built for wasm | Once, on Linux | Once, on Linux | Once, on Linux |
-| macOS/Windows | Compile all test targets, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
+| macOS/Windows | Clippy on all targets with warnings denied, native player tests, Windows chrome and application tests, production app build; ready PRs reaching macOS app paths also run the macOS application harnesses | Full host suites | Full host suites |
 | Linux GTK PiP/context-loss and correlated first-render journeys | Ordinary host checks; no dependency on coverage | Full | Full |
 | Reader/writer/analysis independence gates | Exact isolated gates on Linux | Exact gates on every host | Exact gates on every host |
 | Android compile | Both ARM ABIs for production Rust/dependency/Android changes | Both ARM ABIs | Shipping package jobs compile both |
@@ -33,8 +33,11 @@ functional streaming, import, encryption, cancellation and storage tests stay in
 the ordinary suite. The stress lane uses the existing `memory` executable and
 `--include-ignored`, retaining the original allocation assertions.
 
-The PR native tier checks every test target, executes the native player suite
-and Windows chrome tests, and builds the production app without test-support.
+The PR native tier runs the full tier's workspace Clippy over every target with
+warnings denied, so a warning only macOS or Windows compiles (a field only
+Linux tests read, #537) fails the PR rather than master. It also executes the
+native player suite and Windows chrome tests, and builds the production app
+without test-support.
 On Windows it also runs the application integration harness, so a failure that
 only Windows shows is caught before merge. A ready PR that changes
 `crates/iptv-app`, `crates/iptv-player-mpv`, `crates/iptv-cast`,
