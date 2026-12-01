@@ -1069,12 +1069,15 @@ impl Inner {
                 duration,
                 seekable,
             } => {
-                let mut state = self.state.borrow_mut();
-                if self.current(&state) && !state.live && state.token as u64 == token {
+                let matches = {
+                    let state = self.state.borrow();
+                    self.current(&state) && !state.live && state.token as u64 == token
+                };
+                if matches {
                     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
                     #[cfg(windows)]
                     if seekable {
-                        state.last_seekable_ms = Some(ms);
+                        self.state.borrow_mut().last_seekable_ms = Some(ms);
                     }
                     let duration_ms = duration.map(|value| (value * 1000.0).round() as u64);
                     out.push(
