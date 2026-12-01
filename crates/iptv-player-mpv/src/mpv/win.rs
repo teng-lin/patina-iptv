@@ -482,10 +482,11 @@ impl Inner {
             return;
         }
 
-        // GPU path: double-buffered ANGLE D3D11 shared texture wrapped as a Direct2D bitmap.
+        // GPU path: triple-buffered ANGLE D3D11 shared texture wrapped as a Direct2D bitmap.
         if is_gpu {
             let mut gpu_failed: Option<&'static str> = None;
             let mut first_render_result = (false, false);
+            let mut drew_bitmap = false;
             {
                 let mut angle_guard = self.video.angle.borrow_mut();
                 if let Some(angle) = angle_guard.as_mut() {
@@ -543,6 +544,7 @@ impl Inner {
                                         None,
                                     );
                                 }
+                                drew_bitmap = true;
                             }
                             Ok(None) => {}
                             Err(()) => {
@@ -552,7 +554,9 @@ impl Inner {
                     }
                 }
             }
-            self.mark_first_render_if_fresh(first_render_result.0, first_render_result.1);
+            if drew_bitmap && gpu_failed.is_none() {
+                self.mark_first_render_if_fresh(first_render_result.0, first_render_result.1);
+            }
             if let Some(reason) = gpu_failed {
                 self.fallback_to_software(reason);
             }
@@ -597,7 +601,6 @@ impl Inner {
         }
         if frame.pixels.is_empty() {
             drop(frame);
-            self.mark_first_render_if_fresh(sw_first_render.0, sw_first_render.1);
             return;
         }
         let (fw, fh, fgen) = (frame.width, frame.height, frame.generation);
@@ -644,7 +647,6 @@ impl Inner {
             })
         };
         drop(frame);
-        self.mark_first_render_if_fresh(sw_first_render.0, sw_first_render.1);
         if let Some(bitmap) = bitmap {
             let rect = D2D_RECT_F {
                 left: 0.0,
@@ -663,6 +665,7 @@ impl Inner {
                     None,
                 );
             }
+            self.mark_first_render_if_fresh(sw_first_render.0, sw_first_render.1);
         }
     }
 }

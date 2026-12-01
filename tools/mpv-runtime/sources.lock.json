@@ -190,6 +190,15 @@
       ]
     },
     {
+      "name": "abseil-cpp",
+      "version": "a6a88630c7d0613aa8d4d8bd55455d1530326d40",
+      "url": "https://github.com/abseil/abseil-cpp/archive/a6a88630c7d0613aa8d4d8bd55455d1530326d40.tar.gz",
+      "sha256": "68a97ba7e7d019f3cea5134d9132fc76ec3791f563d7ff59acd011a689d4ca80",
+      "license_files": [
+        "LICENSE"
+      ]
+    },
+    {
       "name": "angle-bin",
       "version": "2026-11-29",
       "url": "https://github.com/mmozeiko/build-angle/releases/download/2026-11-29/angle-x64-2026-11-29.zip",

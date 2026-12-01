@@ -468,6 +468,10 @@ pub struct AngleContext {
     next_gen: u64,
     /// Per-(Direct2D context, host D3D11 device, slot generation) cached bitmaps.
     d2d_cache: HashMap<(usize, usize, u64), ID2D1Bitmap1>,
+    /// Cached host `ID3D11Device` per Direct2D context so non-bitmap targets
+    /// (such as `ID2D1CommandList` during NSH modal transitions or filter layers)
+    /// reuse the known device instead of falsely falling back to software.
+    host_d3d_cache: HashMap<usize, ID3D11Device>,
     logged_d2d_error: bool,
 }
 
@@ -536,6 +540,7 @@ impl AngleContext {
             targets: None,
             next_gen: 1,
             d2d_cache: HashMap::new(),
+            host_d3d_cache: HashMap::new(),
             logged_d2d_error: false,
         })
     }
@@ -572,6 +577,7 @@ impl AngleContext {
 
     pub fn clear_d2d_cache(&mut self) {
         self.d2d_cache.clear();
+        self.host_d3d_cache.clear();
     }
 
     pub fn target_size(&self) -> Option<(i32, i32)> {
@@ -748,44 +754,34 @@ impl AngleContext {
         }
         let front = &targets.slots[targets.front];
 
+        let dc_key = dc.as_raw() as usize;
         // Obtain NSH's D3D11 device from the Direct2D context's current DXGI target.
-        // SAFETY: `dc` is a live Direct2D device context on the UI thread.
-        let d2d_target = match unsafe { dc.GetTarget() } {
-            Ok(t) => t,
-            Err(err) => {
-                self.log_d2d_err("GetTarget", err);
-                return Err(());
-            }
-        };
-        let target_bmp: ID2D1Bitmap1 = match d2d_target.cast() {
-            Ok(b) => b,
-            Err(err) => {
-                self.log_d2d_err("cast::<ID2D1Bitmap1>", err);
-                return Err(());
-            }
-        };
-        // SAFETY: `target_bmp` is a live Direct2D target bitmap.
-        let target_surf: IDXGISurface = match unsafe { target_bmp.GetSurface() } {
-            Ok(s) => s,
-            Err(err) => {
-                self.log_d2d_err("GetSurface", err);
-                return Err(());
-            }
-        };
-        // SAFETY: `target_surf` is a live DXGI surface backed by NSH's D3D11 device.
-        let host_d3d: ID3D11Device = match unsafe { target_surf.GetDevice() } {
-            Ok(d) => d,
-            Err(err) => {
-                self.log_d2d_err("GetDevice::<ID3D11Device>", err);
-                return Err(());
-            }
+        // When NSH draws into a non-bitmap target (e.g. `ID2D1CommandList` for modal
+        // transitions or filter/blend layers), reuse the cached device for `dc` (or
+        // skip this pass with `Ok(None)`) rather than permanently falling back to SW.
+        let target_d3d: Option<ID3D11Device> =
+            // SAFETY: `dc` is a live Direct2D device context on the UI thread.
+            unsafe { dc.GetTarget() }
+                .ok()
+                .and_then(|t| t.cast::<ID2D1Bitmap1>().ok())
+                .and_then(|bmp| {
+                    // SAFETY: `bmp` is a live Direct2D target bitmap.
+                    unsafe { bmp.GetSurface() }.ok()
+                })
+                .and_then(|surf| {
+                    // SAFETY: `surf` is a live DXGI surface backed by NSH's D3D11 device.
+                    unsafe { surf.GetDevice::<ID3D11Device>() }.ok()
+                });
+        let host_d3d = if let Some(dev) = target_d3d {
+            self.host_d3d_cache.insert(dc_key, dev.clone());
+            dev
+        } else if let Some(cached) = self.host_d3d_cache.get(&dc_key) {
+            cached.clone()
+        } else {
+            return Ok(None);
         };
 
-        let cache_key = (
-            dc.as_raw() as usize,
-            host_d3d.as_raw() as usize,
-            front.generation,
-        );
+        let cache_key = (dc_key, host_d3d.as_raw() as usize, front.generation);
         if let Some(bmp) = self.d2d_cache.get(&cache_key) {
             return Ok(Some(bmp.clone()));
         }
@@ -1128,5 +1124,20 @@ mod tests {
         // SAFETY: live D2D1 bitmap.
         let sr = unsafe { rebuilt.GetPixelSize() };
         assert_eq!((sr.width, sr.height), (320, 180));
+
+        // Non-bitmap target (e.g. ID2D1CommandList during NSH modal transitions or
+        // filter/blend layers) must reuse the cached host D3D11 device instead of
+        // returning Err(()) and triggering a permanent software fallback.
+        // SAFETY: live D2D1 device context.
+        let cmd_list = unsafe { dc_main.CreateCommandList() }.expect("command list");
+        // SAFETY: live D2D1 device context and command list.
+        unsafe { dc_main.SetTarget(&cmd_list) };
+        let on_cmd_list = angle
+            .d2d_bitmap(&dc_main)
+            .expect("d2d_bitmap must not fail on ID2D1CommandList")
+            .expect("reused cached host D3D11 device");
+        // SAFETY: live D2D1 bitmap.
+        let sc = unsafe { on_cmd_list.GetPixelSize() };
+        assert_eq!((sc.width, sc.height), (320, 180));
     }
 }
