@@ -259,6 +259,7 @@ class Workflows(unittest.TestCase):
         step = workflow.split('      - name: Select validation for this commit\n', 1)[1].split('      - name:', 1)[0]
         switch = re.search(r'INCREMENTAL_PR_PLAN: \$\{\{(.*?)\}\}', step)[1]
         token = re.search(r'GH_TOKEN: \$\{\{(.*?)\}\}', step)[1]
+        draft_switch = re.search(r'DRAFT_READY_REUSE: \$\{\{(.*?)\}\}', step)[1]
         for event, variable, expected_switch, expected_token in (
                 ('pull_request', 'true', 'true', True),
                 ('pull_request', None, 'true', True),
@@ -268,11 +269,16 @@ class Workflows(unittest.TestCase):
                 ('push', 'true', '', True),
                 ('merge_group', 'true', '', False),
                 ('schedule', 'true', '', False)):
-            context = {'github': {'event_name': event, 'ref': 'refs/heads/master', 'token': 'synthetic-token'},
-                       'inputs': {'tier': ''}, 'vars': {'VALIDATION_INCREMENTAL_PR_PLAN': variable}}
-            with self.subTest(event=event, variable=variable):
-                self.assertEqual(expressions.evaluate(switch, context) or '', expected_switch)
-                self.assertEqual(bool(expressions.evaluate(token, context)), expected_token)
+            # Each switch is independent; the plan step reads runs while either is on.
+            for name, expression, other in (('VALIDATION_INCREMENTAL_PR_PLAN', switch, 'VALIDATION_DRAFT_READY_REUSE'),
+                                            ('VALIDATION_DRAFT_READY_REUSE', draft_switch, 'VALIDATION_INCREMENTAL_PR_PLAN')):
+                for other_value in ('false', None):
+                    context = {'github': {'event_name': event, 'ref': 'refs/heads/master', 'token': 'synthetic-token'},
+                               'inputs': {'tier': ''}, 'vars': {name: variable, other: other_value}}
+                    with self.subTest(event=event, switch=name, variable=variable, other=other_value):
+                        self.assertEqual(expressions.evaluate(expression, context) or '', expected_switch)
+                        self.assertEqual(bool(expressions.evaluate(token, context)),
+                                         expected_token or (event == 'pull_request' and other_value is None))
         for name, expression in (('PR_ACTION', 'github.event.action'), ('PR_NUMBER', 'github.event.pull_request.number'),
                                  ('HEAD_REF', 'github.head_ref'),
                                  ('HEAD_REPOSITORY', 'github.event.pull_request.head.repo.full_name')):
