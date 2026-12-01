@@ -231,8 +231,6 @@ iptv-runtime/src/credential_store.rs	cannot inspect existing database
 iptv-runtime/src/credential_store.rs	pending restore cannot be read
 iptv-runtime/src/credential_store.rs	secure random generator failed
 iptv-runtime/src/store_service/favorites_repo.rs	recent favorite edits are not saved
-iptv-runtime/src/favorites.rs	the favorites list changed during editing
-iptv-runtime/src/favorites.rs	the favorites order was not saved
 iptv-runtime/src/imports.rs	cannot create document identity
 iptv-runtime/src/imports.rs	cannot create private document directory
 iptv-runtime/src/imports.rs	import blocked by parental controls

@@ -168,6 +168,10 @@ const MESSAGE_CALLS_IN: &[(&str, &[&str])] = &[
 /// `key(…)` constant, a helper's label, a backup error's text, a notice,
 /// a built-in list's name. A new one needs the same before it is listed.
 const CARRIED_MESSAGES: &[(&str, &str)] = &[
+    // Favorite-edit notices: key-marked constants in the same file.
+    ("iptv-runtime/src/favorites.rs", "notice"),
+    ("iptv-runtime/src/favorites.rs", "CHANGE_NOT_SAVED"),
+    ("iptv-runtime/src/favorites.rs", "MISSING_NOT_REMOVED"),
     // Update prompts accept catalog keys marked where the host requests them.
     ("iptv-app/src/screens/settings_view/updates/view.rs", "key"),
     // App-owned schema summaries are key-marked at their declaration. The

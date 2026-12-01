@@ -18,7 +18,7 @@ use nsh_core::{Checked, prelude::*};
 use std::collections::{HashMap, HashSet};
 
 pub use iptv_library::OrganizationScope as Kind;
-pub use iptv_presentation::organization::Open;
+pub use iptv_presentation::organization::{Open, Scope};
 
 async fn items(source: SourceId, kind: &Kind, order: Option<Sort>) -> Result<Items, Error> {
     iptv_runtime::commands::organization_editor(
@@ -129,24 +129,53 @@ pub fn open_group_reorder(ui: Ui, source: SourceId, focus: Option<String>, list:
     });
 }
 
-pub fn open_context_reorder(
-    ui: Ui,
-    source: SourceId,
-    kind: Kind,
-    focus: Option<String>,
-    list: ListId,
-) {
+/// Opens the draft order of `scope` inline in the guide, on `focus`. All
+/// playlists' Favorites list the favorites on screen, keyed by combined
+/// channel key.
+pub fn open_context_reorder(ui: Ui, scope: Scope, focus: Option<String>, list: ListId) {
     batch(|| {
         let from_player = leave_fullscreen_for_reorder(ui);
         let placement = guide_reorder_placement(ui, list.clone());
+        let keys = guide_order_keys(ui, &scope, &list);
         if from_player
             && let Some(id) = &focus
-            && let Some(&channel) = guide_order_keys(ui, source, &list).get(id)
+            && let Some(&channel) = keys.get(id)
         {
             let now = ui.guide.focus.with_untracked(|f| f.now);
             crate::guide::lists::tap(ui, channel, now);
         }
         crate::playback::browse_playback::hold(ui);
+        let Scope::Playlist(source, kind) = scope else {
+            let catalog = crate::wiring::runtime_owner::schedule();
+            let rows = crate::guide::favorites::ordered_keys()
+                .into_iter()
+                .filter_map(|id| {
+                    let name = catalog.channel_name(*keys.get(&id)?);
+                    Some(Item {
+                        id,
+                        name,
+                        hidden: false,
+                    })
+                })
+                .collect();
+            ui.screens
+                .organization
+                .open(Open::all_favorites(Mode::Reorder, placement));
+            update(ui.screens, |state| {
+                state.load(
+                    Items {
+                        rows,
+                        sort: Sort::Manual,
+                        blocks: Default::default(),
+                    },
+                    focus,
+                    Mode::Reorder,
+                    None,
+                    Some(&keys),
+                );
+            });
+            return;
+        };
         open_with(ui, source, kind, focus, Mode::Reorder, None, placement);
     });
 }
@@ -234,9 +263,9 @@ fn open_with(
                 }
                 update(ui.screens, |state| {
                     let guide_keys = match &state.placement {
-                        Placement::Guide { list, .. } if mode == Mode::Reorder => {
-                            Some(guide_order_keys(ui, source, list))
-                        }
+                        Placement::Guide { list, .. } if mode == Mode::Reorder => Some(
+                            guide_order_keys(ui, &Scope::Playlist(source, kind.clone()), list),
+                        ),
                         _ => None,
                     };
                     state.load(loaded, focus, mode, initial, guide_keys.as_ref());
@@ -563,13 +592,9 @@ fn persist_order(ui: Ui) {
                 }
                 result
             }
-            OrderSave::Pending {
-                source,
-                kind: Kind::Favorites,
-                original,
-                order,
-                ..
-            } => owner.save_favorite_order(source, original, order).await,
+            OrderSave::Favorites { playlist, order } => {
+                owner.save_favorite_order(playlist, order).await
+            }
             OrderSave::Pending {
                 source,
                 kind,
@@ -671,7 +696,25 @@ fn apply_edit(ui: Ui, edit: Edit) {
     let Some(s) = state(ui.screens, |s| (!s.saving).then(|| s.clone())).flatten() else {
         return;
     };
-    let Some((source, scope_kind)) = s.scope.clone() else {
+    if s.favorites() && matches!(edit, Edit::Earlier | Edit::Later | Edit::First | Edit::Last) {
+        let Some(item) = s.editor.focused().cloned() else {
+            return;
+        };
+        let keys = crate::guide::favorites::ordered_keys();
+        let Some(at) = keys.iter().position(|key| key == &item.id) else {
+            return;
+        };
+        let to = match edit {
+            Edit::Earlier => at.saturating_sub(1),
+            Edit::Later => (at + 1).min(keys.len().saturating_sub(1)),
+            Edit::First => 0,
+            _ => keys.len().saturating_sub(1),
+        };
+        crate::guide::favorites::reorder(ui, &item.id, to);
+        finish(ui, &s, generation, Ok(()));
+        return;
+    }
+    let Some((source, scope_kind)) = s.playlist() else {
         return;
     };
     if let Edit::Sort(sort) = edit {
@@ -736,41 +779,25 @@ fn apply_edit(ui: Ui, edit: Edit) {
         update(ui.screens, |s| s.editor.toggle_selection());
         return;
     }
-    if scope_kind == Kind::Favorites
-        && matches!(edit, Edit::Earlier | Edit::Later | Edit::First | Edit::Last)
-    {
-        let keys = crate::guide::favorites::ordered_keys();
-        let Some(at) = keys.iter().position(|key| key == &item.id) else {
-            return;
-        };
-        let to = match edit {
-            Edit::Earlier => at.saturating_sub(1),
-            Edit::Later => (at + 1).min(keys.len().saturating_sub(1)),
-            Edit::First => 0,
-            _ => keys.len().saturating_sub(1),
-        };
-        crate::guide::favorites::reorder(ui, &item.id, to);
-        finish(ui, &s, generation, Ok(()));
-        return;
-    }
     if scope_kind == Kind::Favorites && edit == Edit::ResetOrder {
+        // One place assignment: the playlist's favorites take the
+        // provider's order among their own places.
+        let owner = crate::wiring::runtime_owner::runtime();
         let keys = crate::guide::favorites::ordered_keys();
-        let ordered = iptv_runtime::commands::favorite_provider_order(
-            &crate::wiring::runtime_owner::runtime(),
-            source,
-            keys,
-        );
+        let ordered = iptv_runtime::commands::favorite_provider_order(&owner, source, keys);
+        update(ui.screens, Open::begin_save);
         crate::wiring::tasks::spawn_in_app(async move {
-            let ordered = ordered.await;
-            if !still_open(ui.screens, generation) {
-                return;
+            let result = match ordered.await {
+                Ok(keys) => owner.save_favorite_order(Some(source), keys).await,
+                Err(error) => Err(error),
+            };
+            if still_open(ui.screens, generation) {
+                finish(ui, &s, generation, result);
+            } else if result.is_err() {
+                crate::kit::toast::notify(tr(
+                    "The change could not be saved. Reopen the list and try again.",
+                ));
             }
-            let result = ordered.map(|keys| {
-                for (at, key) in keys.iter().enumerate() {
-                    crate::guide::favorites::reorder(ui, key, at);
-                }
-            });
-            finish(ui, &s, generation, result);
         });
         return;
     }
@@ -831,7 +858,7 @@ fn apply_edit(ui: Ui, edit: Edit) {
     });
 }
 fn store_sort(ui: Ui, s: &Open, generation: u64, sort: Sort) {
-    let Some((source, kind)) = s.scope.clone() else {
+    let Some((source, kind)) = s.playlist() else {
         return;
     };
     let result = iptv_runtime::commands::set_organization_sort(
@@ -867,7 +894,7 @@ fn finish(ui: Ui, s: &Open, generation: u64, result: Result<(), Error>) {
         ));
         return;
     }
-    let Some((source, kind)) = s.scope.clone() else {
+    let Some((source, kind)) = s.playlist() else {
         return;
     };
     if matches!(s.placement, Placement::RenameGroup { .. }) {
@@ -908,7 +935,7 @@ fn commit(ui: Ui) {
         crate::kit::toast::notify(tr("Enter a group name."));
         return;
     }
-    let Some((source, kind)) = s.scope.clone() else {
+    let Some((source, kind)) = s.playlist() else {
         return;
     };
     let result = iptv_runtime::commands::rename_organization_item(
@@ -1447,29 +1474,43 @@ pub(crate) fn guide_order_focus(screens: crate::ScreensUi) -> Option<(usize, boo
     .flatten()
 }
 
-pub(crate) fn guide_order_scope(screens: crate::ScreensUi) -> Option<(SourceId, ListId)> {
+pub(crate) fn guide_order_scope(screens: crate::ScreensUi) -> Option<(Scope, ListId)> {
     state(screens, |s| {
         let Placement::Guide { list, .. } = &s.placement else {
             return None;
         };
-        Some((s.scope.as_ref()?.0, list.clone()))
+        Some((s.scope.clone()?, list.clone()))
     })
     .flatten()
 }
 
-pub(crate) fn guide_order_keys(ui: Ui, source: SourceId, list: &ListId) -> HashMap<String, usize> {
+/// The draft's row ids on the guide list on screen, by catalog channel:
+/// a playlist's channel ids, or All playlists' combined channel keys.
+pub(crate) fn guide_order_keys(ui: Ui, scope: &Scope, list: &ListId) -> HashMap<String, usize> {
     ui.app.data_version.get();
     let catalog = crate::wiring::runtime_owner::schedule();
     ui.guide.list.with(|channels| {
-        if &ListId::of(channels.entry(), &*catalog) != list {
+        // A draft whose view went away (All playlists turned on or off)
+        // holds no rows and closes.
+        let combined =
+            crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime());
+        let view_gone = match scope {
+            Scope::AllFavorites => !combined,
+            Scope::Playlist(_, Kind::Favorites) => combined,
+            Scope::Playlist(..) => false,
+        };
+        if view_gone || &ListId::of(channels.entry(), &*catalog) != list {
             return HashMap::new();
         }
         channels
             .channels()
             .iter()
-            .filter_map(|&ch| {
-                let target = crate::screens::parental_view::live_target(ui.app, ch)?;
-                (target.source == source.0).then_some((target.id, ch))
+            .filter_map(|&ch| match scope {
+                Scope::Playlist(source, _) => {
+                    let target = crate::screens::parental_view::live_target(ui.app, ch)?;
+                    (target.source == source.0).then_some((target.id, ch))
+                }
+                Scope::AllFavorites => Some((catalog.channel_key(ch)?, ch)),
             })
             .collect()
     })
@@ -1496,6 +1537,7 @@ pub(crate) fn guide_order(
 }
 
 pub(crate) fn invalidate_changed_guide_order(ui: Ui, keys: &HashMap<String, usize>) {
+    let favorites = state(ui.screens, |s| s.favorites()) == Some(true);
     let stale = state(ui.screens, |s| {
         matches!(s.placement, Placement::Guide { .. })
             && !s.saving
@@ -1507,12 +1549,93 @@ pub(crate) fn invalidate_changed_guide_order(ui: Ui, keys: &HashMap<String, usiz
                         .any(|item| !keys.contains_key(&item.id))
             })
     }) == Some(true);
-    if stale {
+    if stale && favorites && rebase_favorites_order(ui.screens, keys) {
+        return;
+    }
+    if stale && favorites {
+        // Fewer than two rows left: nothing to order.
+        close(ui);
+    } else if stale {
         close(ui);
         crate::kit::toast::notify(tr(
             "The list could not be reloaded. Reopen it and try again.",
         ));
     }
+}
+
+/// The favorites changed under an open Favorites draft (a star elsewhere,
+/// a refresh, a playlist shown or hidden): the draft keeps its order and
+/// takes the change, as saving it would. Favorites that joined keep their
+/// places, new ones are last, and rows that left are dropped. False when
+/// fewer than two rows are left: the draft then closes.
+fn rebase_favorites_order(screens: crate::ScreensUi, keys: &HashMap<String, usize>) -> bool {
+    let owner = crate::wiring::runtime_owner::runtime();
+    let catalog = crate::wiring::runtime_owner::schedule();
+    // Rows the draft already has keep their item, so the focused and
+    // picked-up row is followed by identity; new ones take the catalog's.
+    let known: HashMap<String, Item> = state(screens, |s| {
+        s.editor
+            .items
+            .iter()
+            .chain(s.editor.reorder.iter().flat_map(|order| order.items()))
+            .map(|item| (item.id.clone(), item.clone()))
+            .collect()
+    })
+    .unwrap_or_default();
+    let item = |id: String| {
+        if let Some(item) = known.get(&id) {
+            return item.clone();
+        }
+        let name = keys
+            .get(&id)
+            .map(|&ch| catalog.channel_name(ch))
+            .unwrap_or_default();
+        Item {
+            id,
+            name,
+            hidden: false,
+        }
+    };
+    let Some(draft) = state(screens, |s| {
+        s.editor.reorder.as_ref().map(|order| {
+            order
+                .items()
+                .iter()
+                .map(|item| item.id.clone())
+                .collect::<Vec<_>>()
+        })
+    })
+    .flatten() else {
+        return true;
+    };
+    let shown = |ids: Vec<String>| -> Vec<Item> {
+        ids.into_iter()
+            .filter(|id| keys.contains_key(id))
+            .map(item)
+            .collect()
+    };
+    let rebased = shown(owner.rebased_favorite_order(&draft));
+    let live = shown(crate::guide::favorites::ordered_keys());
+    if rebased.len() < 2 {
+        return false;
+    }
+    update(screens, |s| s.editor.rebase_reorder(live, rebased));
+    true
+}
+
+/// While the draft order of All playlists' Favorites is open in the guide:
+/// the playlist channel `channel` belongs to, by name. Its rows carry it,
+/// so channels with the same name in two playlists can be told apart.
+pub(crate) fn draft_playlist(screens: crate::ScreensUi, channel: usize) -> Option<String> {
+    let all_favorites = state(screens, |s| {
+        s.scope == Some(Scope::AllFavorites) && matches!(s.placement, Placement::Guide { .. })
+    });
+    if all_favorites != Some(true) {
+        return None;
+    }
+    crate::wiring::runtime_owner::schedule()
+        .channel_playlist(channel)
+        .map(str::to_owned)
 }
 
 pub(crate) fn guide_order_open(screens: crate::ScreensUi) -> bool {
@@ -1800,8 +1923,7 @@ pub fn layer(ui: Ui) -> impl IntoElement {
         }
         if let Some((source, kind)) = untracked(|| {
             state(ui.screens, |s| {
-                s.scope
-                    .clone()
+                s.playlist()
                     .filter(|_| !s.saving && s.editor.reorder.is_none())
             })
             .flatten()

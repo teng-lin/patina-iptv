@@ -871,7 +871,7 @@ impl App {
         };
         let focused = order.focused().cloned();
         if let reorder::Outcome::Done(Exit::Saved(keys)) = order.commit() {
-            self.favorites.apply_order(&keys);
+            self.favorites.place(&keys);
             self.save_lists();
         }
         let Some(s) = self.schedule.clone() else {

@@ -7,12 +7,15 @@
 
 use nsh_core::PayloadValue;
 use nsh_core::keymap::{KeyMatch, Keymap, Keystroke};
+use nsh_core::picker::{Pick, PickedFile};
 use nsh_core::{EventKind, EventPayload, KeyEvent, ROOT_ID, TextEngine};
 use nsh_engine::EngineConfig;
 use nsh_testing::Screen;
 use nsh_tv::RemoteKey;
 use std::ops::{Deref, DerefMut};
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// A raw remote key phase ([`Headless::remote_phase`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +26,29 @@ pub enum KeyPhase {
 }
 
 /// A wrapper around [`nsh_testing::Headless`] that scales scenario wait timeouts.
-pub struct Headless(nsh_testing::Headless, bool);
+pub struct Headless(nsh_testing::Headless, bool, Option<Arc<Picker>>);
+
+/// What the user picks for a pick the app asks for ([`Headless::on_pick`]).
+type PickHandler = Box<dyn FnMut(&Pick) -> Vec<PickedFile> + Send>;
+
+/// The files the user picks ([`Headless::on_pick`]), and how many picks they
+/// answered.
+pub struct Picker {
+    handler: Mutex<PickHandler>,
+    answered: AtomicUsize,
+}
+
+impl Picker {
+    fn answer(&self, pick: &Pick) -> Vec<PickedFile> {
+        self.answered.fetch_add(1, Ordering::SeqCst);
+        (self.handler.lock().unwrap_or_else(|e| e.into_inner()))(pick)
+    }
+
+    /// A pick the app asked for that nobody answered yet.
+    fn pending(&self, screen: &Screen) -> bool {
+        screen.picks().len() > self.answered.load(Ordering::SeqCst)
+    }
+}
 
 impl Headless {
     /// Observe initial mounts normally, but wait for the splash before input.
@@ -330,12 +355,12 @@ impl Headless {
 
     /// Starts the headless application runner with `config`.
     pub fn start(config: EngineConfig) -> std::io::Result<Self> {
-        nsh_testing::Headless::start(config).map(|inner| Self(inner, false))
+        nsh_testing::Headless::start(config).map(|inner| Self(inner, false, None))
     }
 
     /// Starts the headless application runner opening `url`.
     pub fn start_with_link(config: EngineConfig, url: &str) -> std::io::Result<Self> {
-        nsh_testing::Headless::start_with_link(config, url).map(|inner| Self(inner, false))
+        nsh_testing::Headless::start_with_link(config, url).map(|inner| Self(inner, false, None))
     }
 
     /// Starts the headless runner using a custom text engine.
@@ -345,29 +370,72 @@ impl Headless {
         F: FnOnce() -> M + Send + 'static,
     {
         nsh_testing::Headless::start_with_text_engine(config, factory)
-            .map(|inner| Self(inner, false))
+            .map(|inner| Self(inner, false, None))
+    }
+
+    /// The user picks the files `handler` returns whenever the app asks
+    /// (`Picker.pickFiles`), as [`nsh_testing::Headless::on_pick`]. A step
+    /// answers only a pick asked for before it settles, and the app asks from
+    /// a task that may run later; the waits below answer such a late pick.
+    pub fn on_pick(&mut self, handler: impl FnMut(&Pick) -> Vec<PickedFile> + Send + 'static) {
+        let picker = Arc::new(Picker {
+            handler: Mutex::new(Box::new(handler)),
+            // Picks asked for before this one were answered already.
+            answered: AtomicUsize::new(self.0.picks().len()),
+        });
+        let steps = picker.clone();
+        self.0.on_pick(move |pick| steps.answer(pick));
+        self.2 = Some(picker);
+    }
+
+    /// Waits up to `timeout` for `done`, answering every pick the app asks
+    /// for meanwhile ([`Headless::on_pick`]). The time left: the caller's own
+    /// wait then checks `done` (and reports it) as it would have.
+    fn answering_picks(&mut self, timeout: Duration, done: impl Fn(&Screen) -> bool) -> Duration {
+        let Some(picker) = self.2.clone() else {
+            return timeout;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let waited = self
+                .0
+                .wait_until("a pick or the condition", left, |screen| {
+                    picker.pending(screen) || done(screen)
+                });
+            if waited.is_err() || !picker.pending(self.0.screen()) {
+                return deadline.saturating_duration_since(Instant::now());
+            }
+            let Some(pick) = self.0.pending_pick() else {
+                return deadline.saturating_duration_since(Instant::now());
+            };
+            let files = picker.answer(&pick);
+            if self.0.answer_pick(files).is_err() {
+                return deadline.saturating_duration_since(Instant::now());
+            }
+        }
     }
 
     /// The step `waitFor(<selector>)`: applies batches until a view on
     /// screen matches `selector`, waiting scaled [`nsh_testing::WAIT`] at most.
     pub fn wait_for(&mut self, selector: &str) -> Result<(), String> {
-        self.0.wait_for_within(
-            selector,
-            crate::isolated::scaled_duration(nsh_testing::WAIT),
-        )
+        self.wait_for_within(selector, nsh_testing::WAIT)
     }
 
     /// [`Headless::wait_for`], waiting scaled `timeout` at most.
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        self.0
-            .wait_for_within(selector, crate::isolated::scaled_duration(timeout))
+        let timeout = crate::isolated::scaled_duration(timeout);
+        let left = self.answering_picks(timeout, |screen| screen.matches(selector).unwrap_or(true));
+        self.0.wait_for_within(selector, left)
     }
 
     /// The step `waitFor(<selector>, gone)`: applies batches until no view
     /// on screen matches `selector`, waiting scaled `timeout` at most.
     pub fn wait_for_gone(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        self.0
-            .wait_for_gone(selector, crate::isolated::scaled_duration(timeout))
+        let timeout = crate::isolated::scaled_duration(timeout);
+        let left =
+            self.answering_picks(timeout, |screen| !screen.matches(selector).unwrap_or(false));
+        self.0.wait_for_gone(selector, left)
     }
 
     /// Applies batches until `done` holds for the screen, scaled `timeout` at most.
@@ -377,8 +445,9 @@ impl Headless {
         timeout: Duration,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        self.0
-            .wait_until(what, crate::isolated::scaled_duration(timeout), done)
+        let timeout = crate::isolated::scaled_duration(timeout);
+        let left = self.answering_picks(timeout, &done);
+        self.0.wait_until(what, left, done)
     }
 
     /// Pumps work from other threads while leaving the manual clock fixed.

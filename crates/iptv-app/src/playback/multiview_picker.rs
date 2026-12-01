@@ -225,6 +225,16 @@ pub fn layer(ui: Ui) -> impl IntoElement {
             untracked(|| refresh_catalog(ui));
         }
     });
+    // A favorite starred, unstarred or moved elsewhere: the Favorites shown
+    // follow, keeping the picker's selection.
+    effect(move || {
+        ui.app.list_version.get();
+        untracked(|| {
+            if is_open(ui.playback) {
+                refresh(ui);
+            }
+        });
+    });
     let categories = computed(move || {
         crate::guide::lists::category_preferences(&crate::wiring::settings_wiring::read(ui.app))
     });
@@ -325,10 +335,20 @@ fn screen(ui: Ui) -> impl IntoElement {
                         .child(when(
                             move || state(ui.playback, |p| p.channels().is_empty()).unwrap_or(false),
                             move || ui_kit::body(size, move || {
-                                if state(ui.playback, |p| p.query().trim().is_empty()).unwrap_or(true) {
-                                    tr("No channels in this group. Choose another group.")
+                                let catalog = catalog(ui.playback);
+                                let favorites = state(ui.playback, |p| {
+                                    ListId::of(p.entry(&*catalog), &*catalog) == ListId::Favorites
+                                })
+                                .unwrap_or(false);
+                                if !state(ui.playback, |p| p.query().trim().is_empty()).unwrap_or(true) {
+                                    tr("No matching channels. Clear the search or choose another group.").to_owned()
+                                } else if let Some(text) = favorites
+                                    .then(crate::guide::missing_favorites::empty_list_text)
+                                    .flatten()
+                                {
+                                    text
                                 } else {
-                                    tr("No matching channels. Clear the search or choose another group.")
+                                    tr("No channels in this group. Choose another group.").to_owned()
                                 }
                             }),
                         ))

@@ -28,10 +28,38 @@ pub enum Placement {
     },
 }
 
+/// What an organization editor edits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// One playlist's groups or channels.
+    Playlist(SourceId, Kind),
+    /// The order of the Favorites shown with All playlists: one list across
+    /// playlists, so order only. Rows are keyed by combined channel keys.
+    AllFavorites,
+}
+
+impl Scope {
+    pub fn kind(&self) -> &Kind {
+        match self {
+            Scope::Playlist(_, kind) => kind,
+            Scope::AllFavorites => &Kind::Favorites,
+        }
+    }
+
+    /// The playlist it edits, if it edits one.
+    pub fn playlist(&self) -> Option<(SourceId, &Kind)> {
+        match self {
+            Scope::Playlist(source, kind) => Some((*source, kind)),
+            Scope::AllFavorites => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
-    /// A source-scoped organization editor, or the whole playlist library.
-    pub scope: Option<(SourceId, Kind)>,
+    /// A playlist's or All playlists' Favorites organization editor, or
+    /// (`None`) the whole playlist library.
+    pub scope: Option<Scope>,
     pub editor: Editor,
     pub saving: bool,
     pub blocks: Blocks,
@@ -43,6 +71,14 @@ pub struct Open {
 }
 pub enum OrderSave {
     Unchanged,
+    /// The Favorites view's new order (its channel keys), saved by place
+    /// assignment: those favorites trade places and every other one keeps
+    /// its own.
+    Favorites {
+        /// The playlist whose Favorites it orders; `None` for All playlists.
+        playlist: Option<SourceId>,
+        order: Vec<String>,
+    },
     Playlists {
         ids: Vec<SourceId>,
         already_saved: bool,
@@ -61,14 +97,17 @@ impl Open {
     pub fn new(source: SourceId, kind: Kind, mode: Mode, placement: Placement) -> Self {
         let mut editor = Editor::new(Vec::new(), None);
         editor.mode = mode;
-        Self::with_editor(Some((source, kind)), editor, placement)
+        Self::with_editor(Some(Scope::Playlist(source, kind)), editor, placement)
     }
 
-    pub fn with_editor(
-        scope: Option<(SourceId, Kind)>,
-        editor: Editor,
-        placement: Placement,
-    ) -> Self {
+    /// The order of the Favorites shown with All playlists.
+    pub fn all_favorites(mode: Mode, placement: Placement) -> Self {
+        let mut editor = Editor::new(Vec::new(), None);
+        editor.mode = mode;
+        Self::with_editor(Some(Scope::AllFavorites), editor, placement)
+    }
+
+    pub fn with_editor(scope: Option<Scope>, editor: Editor, placement: Placement) -> Self {
         Self {
             scope,
             editor,
@@ -83,7 +122,18 @@ impl Open {
     }
 
     pub fn kind(&self) -> Option<&Kind> {
-        self.scope.as_ref().map(|(_, kind)| kind)
+        self.scope.as_ref().map(Scope::kind)
+    }
+
+    /// The playlist this editor edits, if it edits one.
+    pub fn playlist(&self) -> Option<(SourceId, Kind)> {
+        let (source, kind) = self.scope.as_ref()?.playlist()?;
+        Some((source, kind.clone()))
+    }
+
+    /// The Favorites order: one playlist's or All playlists'.
+    pub fn favorites(&self) -> bool {
+        self.kind() == Some(&Kind::Favorites)
     }
 
     pub fn load(
@@ -123,6 +173,13 @@ impl Open {
     }
 
     fn configure_actions(&mut self) {
+        if self.scope == Some(Scope::AllFavorites) {
+            // Order only: visibility, blocking and restoring the provider
+            // order belong to one playlist.
+            self.editor
+                .set_actions(vec![Edit::Earlier, Edit::Later, Edit::First, Edit::Last]);
+            return;
+        }
         if self.kind() == Some(&Kind::Groups) {
             self.editor.set_sorts(GROUP_SORTS);
         }
@@ -272,7 +329,12 @@ impl Open {
         {
             return Some(OrderSave::Unchanged);
         }
-        let Some((source, kind)) = self.scope.clone() else {
+        if self.favorites() {
+            self.begin_save();
+            let playlist = self.playlist().map(|(source, _)| source);
+            return Some(OrderSave::Favorites { playlist, order });
+        }
+        let Some((source, kind)) = self.playlist() else {
             let ids = order
                 .iter()
                 .map(|id| id.parse().ok().map(SourceId))

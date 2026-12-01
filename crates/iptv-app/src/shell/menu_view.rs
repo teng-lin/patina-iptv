@@ -121,6 +121,8 @@ fn label(item: MenuItem, favorite: bool, blocked: bool) -> &'static str {
         ManageBlocked => tr("Manage blocked channels…"),
         ManageHidden => tr("Manage hidden channels…"),
         ReorderChannels => tr("Reorder channel"),
+        RemoveMissingFavorites => tr("Remove missing favorites…"),
+        DismissMissingFavorites => tr("Hide the missing favorites notice"),
         SortChannels => tr("Channel order"),
         CopyChannels => tr("Copy channels to a group…"),
         CreateGroup => tr("New group…"),
@@ -222,10 +224,9 @@ fn program_rows(ui: Ui, origin: Origin, program: crate::guide::Program, list: &L
         recording,
         |item| match item {
             MenuItem::Record | MenuItem::StopRecording | MenuItem::CancelRecording => true,
-            MenuItem::ManageHidden | MenuItem::ManageBlocked | MenuItem::ReorderChannels => {
-                scope.is_some()
-            }
-            MenuItem::GroupOptions => scope.is_some(),
+            MenuItem::ManageHidden | MenuItem::ManageBlocked => scope.is_some(),
+            MenuItem::ReorderChannels => can_reorder_channels(list, scope.as_ref()),
+            MenuItem::GroupOptions => scope.is_some() || all_favorites(list),
             MenuItem::SortChannels => scope
                 .as_ref()
                 .is_some_and(|(_, kind)| *kind != Kind::Favorites),
@@ -308,9 +309,13 @@ fn channel_rows(ui: Ui, origin: Origin, list: &ListId, current: bool) -> Vec<Row
             .flatten(),
         new_window,
         |item| {
-            scope.as_ref().is_some_and(|(_, kind)| {
-                item == MenuItem::ReorderChannels || *kind != Kind::Favorites
-            })
+            if item == MenuItem::ReorderChannels {
+                can_reorder_channels(list, scope.as_ref())
+            } else {
+                scope
+                    .as_ref()
+                    .is_some_and(|(_, kind)| *kind != Kind::Favorites)
+            }
         },
     );
     leave_out_main_window_only(&mut rows, ui.playback.player_surface);
@@ -517,6 +522,26 @@ fn channel_scope(app: crate::SharedUi, list: &ListId) -> Option<(SourceId, Kind)
     }
 }
 
+/// The Favorites shown with All playlists: one order across playlists.
+pub(crate) fn all_favorites(list: &ListId) -> bool {
+    *list == ListId::Favorites
+        && crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime())
+}
+
+/// A Favorites view can be reordered once it shows two favorites.
+fn favorites_reorderable() -> bool {
+    crate::wiring::runtime_owner::runtime().visible_favorite_count() >= 2
+}
+
+/// Whether Reorder channel acts in `list` with `scope`.
+fn can_reorder_channels(list: &ListId, scope: Option<&(SourceId, Kind)>) -> bool {
+    match scope {
+        Some((_, Kind::Favorites)) => favorites_reorderable(),
+        Some(_) => true,
+        None => all_favorites(list) && favorites_reorderable(),
+    }
+}
+
 fn open_channel_editor(ui: Ui, channel: usize, mode: Mode, scope: Option<(SourceId, Kind)>) {
     let Some(target) = crate::screens::parental_view::live_target(ui.app, channel) else {
         return;
@@ -538,7 +563,10 @@ pub fn has_group_options(app: crate::SharedUi, entry: usize) -> bool {
         return false;
     }
     let list = ListId::of(entry, &*schedule);
-    heading_playlist(&list).is_some() || playlist_menu(&list) || channel_scope(app, &list).is_some()
+    heading_playlist(&list).is_some()
+        || playlist_menu(&list)
+        || all_favorites(&list)
+        || channel_scope(app, &list).is_some()
 }
 
 /// A focused group is actionable even when none of its channels are visible.
@@ -698,6 +726,15 @@ fn group_option_rows(ui: Ui, list: &ListId) -> Option<Vec<Row>> {
                 enabled: true,
             })
             .collect()
+    } else if entry.is_some() && all_favorites(list) {
+        // One order across playlists: reorder only, and remove favorites
+        // missing from their playlists' latest updates.
+        let mut rows = vec![Row::Action {
+            item: ReorderChannels,
+            enabled: favorites_reorderable(),
+        }];
+        push_missing_favorites(ui.app, ui.guide, ui.screens, &mut rows);
+        return Some(rows);
     } else {
         kind?;
         Vec::new()
@@ -732,10 +769,43 @@ fn group_option_rows(ui: Ui, list: &ListId) -> Option<Vec<Row>> {
                 item: ResetGroupName,
                 enabled: renamed,
             },
+            Row::Action {
+                item: ReorderChannels,
+                ..
+            } => Row::Action {
+                item: ReorderChannels,
+                enabled: can_reorder_channels(list, scope.as_ref()),
+            },
             row => row,
         }),
     );
+    if kind == Some(&Kind::Favorites) {
+        push_missing_favorites(ui.app, ui.guide, ui.screens, &mut rows);
+    }
     Some(rows)
+}
+
+/// The Favorites group menu's missing-favorites actions: what the banner
+/// offers, for a remote.
+fn push_missing_favorites(
+    app: crate::SharedUi,
+    guide: crate::GuideUi,
+    screens: crate::ScreensUi,
+    rows: &mut Vec<Row>,
+) {
+    if crate::guide::favorites::missing().is_empty() {
+        return;
+    }
+    rows.push(Row::Action {
+        item: MenuItem::RemoveMissingFavorites,
+        enabled: true,
+    });
+    if crate::guide::missing_favorites::banner_shown(app, guide, screens) {
+        rows.push(Row::Action {
+            item: MenuItem::DismissMissingFavorites,
+            enabled: true,
+        });
+    }
 }
 
 fn playlist_by_id(id: SourceId) -> Option<crate::wiring::data::Playlist> {

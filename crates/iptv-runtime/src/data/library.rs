@@ -285,7 +285,17 @@ pub(super) async fn edit_guides(
 
 pub(super) async fn delete(owner: &Rc<crate::Runtime>, id: SourceId) -> Result<(), StoreError> {
     cancel_running(owner, id);
-    crate::library::delete_source(owner, id).await?;
+    // Every favorite edit made before the delete reaches the store before
+    // the playlist's favorites go with it; meanwhile they show nowhere.
+    if !crate::favorites::begin_leaving(owner, id).await {
+        crate::favorites::end_leaving(owner, id, false);
+        return Err(
+            crate::error::AdapterError::Unavailable(crate::favorites::DELETE_NOT_DONE).into(),
+        );
+    }
+    let deleted = crate::library::delete_source(owner, id).await;
+    crate::favorites::end_leaving(owner, id, deleted.is_ok());
+    deleted?;
     refresh_after_commit(owner, |snapshot| {
         snapshot.playlists.retain(|p| p.id != id);
         snapshot.details.remove(&id);

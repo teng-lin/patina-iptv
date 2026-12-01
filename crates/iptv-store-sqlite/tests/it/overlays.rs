@@ -95,8 +95,11 @@ fn orphaned_overlays_are_kept_reported_and_reapplied() {
     assert_eq!(s.load_channels(src, &favorites()).unwrap().len(), 2);
     assert_eq!(s.channel_count(src, &favorites()).unwrap(), 2);
 
-    // Reordering while it is gone keeps its slot relative to neighbors.
-    s.move_favorite(src, &cat.channels[4].id, 0).unwrap();
+    // Reordering while it is gone keeps its exact place.
+    place_favorites(
+        &mut s,
+        &[(src, &cat.channels[4].id), (src, &cat.channels[0].id)],
+    );
 
     replace(&mut s, src, &cat);
     assert!(s.orphaned_overlays(Some(src)).unwrap().is_empty());
@@ -106,8 +109,8 @@ fn orphaned_overlays_are_kept_reported_and_reapplied() {
         ids(&s.load_channels(src, &favorites()).unwrap()),
         [
             cat.channels[4].id.as_str(),
-            cat.channels[0].id.as_str(),
-            gone.as_str()
+            gone.as_str(),
+            cat.channels[0].id.as_str()
         ]
     );
 
@@ -131,9 +134,9 @@ fn favorites_toggle_and_reorder() {
         ids(&s.load_channels(src, &favorites()).unwrap()),
         [c(3).as_str(), c(0).as_str(), c(2).as_str()]
     );
-    assert!(s.move_favorite(src, &c(2), 0).unwrap());
-    assert!(s.move_favorite(src, &c(3), 9).unwrap());
-    assert!(!s.move_favorite(src, &c(4), 0).unwrap());
+    place_favorites(&mut s, &[(src, &c(2)), (src, &c(3)), (src, &c(0))]);
+    // Not a favorite: ignored.
+    place_favorites(&mut s, &[(src, &c(4)), (src, &c(0)), (src, &c(3))]);
     assert_eq!(
         ids(&s.load_channels(src, &favorites()).unwrap()),
         [c(2).as_str(), c(0).as_str(), c(3).as_str()]
@@ -279,4 +282,151 @@ fn overlays_need_an_existing_source_but_not_a_present_channel() {
     assert_eq!(s.orphaned_overlays(Some(src)).unwrap().len(), 1);
     assert!(s.set_favorite(SourceId(42), &future, true).is_err());
     assert!(s.set_hidden(SourceId(42), &future, true).is_err());
+}
+
+fn uid(store: &Store, source: SourceId) -> String {
+    store
+        .source_uids()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _)| *id == source)
+        .map(|(_, uid)| uid)
+        .expect("every playlist has a uid")
+}
+
+/// One favorites order across playlists: a new favorite goes to the end of
+/// the whole list, and a reorder trades places among the favorites it
+/// names, leaving every other one (another playlist's, a missing
+/// channel's) in place.
+#[test]
+fn favorites_keep_one_order_across_playlists() {
+    let (mut s, alpha, cat) = setup(4, 1);
+    let beta = s.add_source(&m3u_source("Beta")).unwrap();
+    replace(&mut s, beta, &cat);
+    let c = |i: usize| cat.channels[i].id.clone();
+    s.set_favorite(alpha, &c(0), true).unwrap();
+    s.set_favorite(beta, &c(0), true).unwrap();
+    s.set_favorite(alpha, &c(1), true).unwrap();
+    s.set_favorite(alpha, &ContentId::from_stored("generated-missing"), true)
+        .unwrap();
+    let key = |source, id: &ContentId| (source, id.as_str().to_owned());
+    let missing = (alpha, "generated-missing".to_owned());
+    assert_eq!(
+        s.all_favorites().unwrap(),
+        [
+            key(alpha, &c(0)),
+            key(beta, &c(0)),
+            key(alpha, &c(1)),
+            missing.clone()
+        ]
+    );
+    // Alpha's view shows a0, a1: moving a1 first keeps b0 in place.
+    place_favorites(&mut s, &[(alpha, &c(1)), (alpha, &c(0))]);
+    // The combined view moves b0 first.
+    place_favorites(&mut s, &[(beta, &c(0)), (alpha, &c(1)), (alpha, &c(0))]);
+    assert_eq!(
+        s.all_favorites().unwrap(),
+        [
+            key(beta, &c(0)),
+            key(alpha, &c(1)),
+            key(alpha, &c(0)),
+            missing.clone()
+        ]
+    );
+    // Each playlist's favorites keep the relative order.
+    assert_eq!(
+        ids(&s.load_channels(alpha, &favorites()).unwrap()),
+        [c(1).as_str(), c(0).as_str()]
+    );
+    // A new favorite of either playlist is last.
+    s.set_favorite(alpha, &c(2), true).unwrap();
+    assert_eq!(s.all_favorites().unwrap().last(), Some(&key(alpha, &c(2))));
+    assert!(s.missing_favorites(&[beta]).unwrap().is_empty());
+    // Missing favorites come in the one order, across playlists.
+    s.set_favorite(beta, &ContentId::from_stored("generated-beta-gone"), true)
+        .unwrap();
+    let beta_missing = (beta, "generated-beta-gone".to_owned());
+    place_favorites(
+        &mut s,
+        &[
+            (beta, &ContentId::from_stored("generated-beta-gone")),
+            (alpha, &ContentId::from_stored("generated-missing")),
+        ],
+    );
+    assert_eq!(
+        s.missing_favorites(&[alpha, beta]).unwrap(),
+        [beta_missing, missing]
+    );
+}
+
+/// A batch's edits for a deleted playlist, for a playlist whose id was
+/// reused, and for unknown channels are no-ops: the rest commits.
+#[test]
+fn favorite_edits_are_fenced_by_the_playlists_uid() {
+    let (mut s, alpha, cat) = setup(3, 1);
+    let c = |i: usize| cat.channels[i].id.as_str().to_owned();
+    let doomed = s.add_source(&m3u_source("Generated doomed")).unwrap();
+    let doomed_uid = uid(&s, doomed);
+    let alpha_uid = uid(&s, alpha);
+    assert_ne!(doomed_uid, alpha_uid);
+    // Editing the playlist's address keeps its uid.
+    s.update_source(doomed, &m3u_source("Generated doomed, edited"))
+        .unwrap();
+    assert_eq!(uid(&s, doomed), doomed_uid);
+    assert!(s.delete_source(doomed).unwrap());
+    // The id comes back for a new playlist, with a new uid.
+    let reused = s.add_source(&m3u_source("Generated reused")).unwrap();
+    assert_eq!(reused, doomed);
+    assert_ne!(uid(&s, reused), doomed_uid);
+    let set = |source, uid: &str, channel: String| iptv_store_sqlite::FavoriteOp::Set {
+        source,
+        uid: Some(uid.to_owned()),
+        channel,
+        on: true,
+    };
+    let skipped = s
+        .apply_favorite_ops(&[
+            set(alpha, &alpha_uid, c(0)),
+            set(doomed, &doomed_uid, c(1)),
+            set(SourceId(404), "generated-unknown", c(1)),
+            set(alpha, &alpha_uid, c(2)),
+            iptv_store_sqlite::FavoriteOp::Place {
+                view: vec![
+                    (doomed, Some(doomed_uid.clone()), c(1)),
+                    (
+                        alpha,
+                        Some(alpha_uid.clone()),
+                        "generated-not-a-favorite".into(),
+                    ),
+                    (alpha, Some(alpha_uid.clone()), c(2)),
+                    (alpha, Some(alpha_uid.clone()), c(0)),
+                ],
+            },
+        ])
+        .unwrap();
+    assert_eq!(skipped, [doomed, SourceId(404)]);
+    assert_eq!(
+        s.all_favorites().unwrap(),
+        [(alpha, c(2)), (alpha, c(0))],
+        "nothing reached the new playlist"
+    );
+}
+
+/// Hidden and blocked channels are stored, so they never count as missing.
+#[test]
+fn hidden_channels_are_not_missing_favorites() {
+    let (mut s, src, cat) = setup(3, 1);
+    let c = |i: usize| cat.channels[i].id.clone();
+    s.set_favorite(src, &c(0), true).unwrap();
+    s.set_favorite(src, &c(1), true).unwrap();
+    s.set_hidden(src, &c(0), true).unwrap();
+    s.set_blocked(src, &c(1), true).unwrap();
+    assert!(s.missing_favorites(&[src]).unwrap().is_empty());
+    let mut without = catalog(3, 1, XT_PASSWORD);
+    without.channels.remove(1);
+    replace(&mut s, src, &without);
+    assert_eq!(
+        s.missing_favorites(&[src]).unwrap(),
+        [(src, c(1).as_str().to_owned())]
+    );
 }

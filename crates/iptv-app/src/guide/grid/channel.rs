@@ -81,7 +81,13 @@ pub(super) fn cell(
         .accessible(true)
         .label(move || {
             ui.guide_data();
-            channel.get().map(channel_name).unwrap_or_default()
+            let Some(ch) = channel.get() else {
+                return String::new();
+            };
+            match crate::library_ui::organization_view::draft_playlist(ui.screens, ch) {
+                Some(playlist) => format!("{}, {playlist}", channel_name(ch)),
+                None => channel_name(ch),
+            }
         })
         .on_long_press(move || {
             if crate::library_ui::organization_view::guide_order_open(ui.screens) {
@@ -183,7 +189,12 @@ pub(super) fn cell(
                     return String::new();
                 };
                 let star = ui.app.favorites.with(|f| f.contains(&ch));
-                let name = format!("{}{}", if star { "★ " } else { "" }, channel_name(ch));
+                let mut name = format!("{}{}", if star { "★ " } else { "" }, channel_name(ch));
+                if let Some(playlist) =
+                    crate::library_ui::organization_view::draft_playlist(ui.screens, ch)
+                {
+                    name = format!("{name} · {playlist}");
+                }
                 let scale = size.get();
                 crate::kit::fonts::fit(
                     &name,

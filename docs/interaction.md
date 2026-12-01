@@ -251,6 +251,27 @@ visible entry point for touch and pointer users.
   channel. Up and Down move it one row, and Left and Right move it to either
   end. Touch and mouse users can drag the handles and choose Save or Cancel.
   The playing channel keeps its player surface throughout the edit.
+- **Now:** Favorites keep one order across playlists. Each Favorites view (a
+  playlist's, or All playlists') shows that order filtered to the favorites
+  it can show, and a reorder there trades places among those favorites only:
+  another playlist's, a hidden playlist's or a missing channel's favorite
+  keeps its place. A new favorite goes last. With All playlists on,
+  **Reorder channel** is offered from the Favorites group menu, **Group
+  options…** and a channel's menu, once two favorites are shown; the draft
+  order there is order only, and each row names its playlist ("Shared ·
+  Alpha", spoken "Shared, Alpha"). A Favorites draft follows changes made
+  while it is open (a star elsewhere, a refresh, a playlist shown or
+  hidden) instead of closing, and closes only below two rows.
+- **Now:** a favorite whose channel is not in its playlist's latest update
+  is kept in its place and comes back with the channel. A line above the
+  Favorites channels says how many there are, with **Review** and a dismiss
+  button; it is never a row, so focus, zapping and the draft never land on
+  it. When every favorite a view would show is missing, the empty Favorites
+  say so and offer **Remove missing favorites…**, which OK reaches with a
+  remote. The Favorites group menu offers it too, and hides the line for a
+  remote; the player's channel list and the multiview picker say the same
+  when they have no favorite to show. Its question keeps the favorites
+  unless **Remove** is chosen, and removes exactly those named.
 - **Reorder groups** in a group's menu uses the same controls in the guide's
   groups column. It starts on the group whose menu you opened.
 - **Show favorites only** filters that group. **Guide time offset** corrects

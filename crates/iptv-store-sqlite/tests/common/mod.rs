@@ -231,3 +231,19 @@ pub fn catalog_stage(store: &Store, dir: &std::path::Path) -> iptv_store_sqlite:
     iptv_store_sqlite::CatalogStage::create_in_with(dir, |path| store.open_staging_connection(path))
         .unwrap()
 }
+
+/// Reorders favorites by place assignment, with no playlist `uid` check.
+#[allow(dead_code)]
+pub fn place_favorites(
+    store: &mut iptv_store_sqlite::Store,
+    view: &[(iptv_store_sqlite::SourceId, &iptv_providers::ContentId)],
+) {
+    store
+        .apply_favorite_ops(&[iptv_store_sqlite::FavoriteOp::Place {
+            view: view
+                .iter()
+                .map(|(source, id)| (*source, None, id.as_str().to_owned()))
+                .collect(),
+        }])
+        .unwrap();
+}

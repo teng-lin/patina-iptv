@@ -92,7 +92,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
         order_scope.with(|scope| {
             scope
                 .as_ref()
-                .map(|(source, list)| organization_view::guide_order_keys(ui, *source, list))
+                .map(|(scope, list)| organization_view::guide_order_keys(ui, scope, list))
         })
     });
     effect(move || {
@@ -235,10 +235,68 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
         )
         .child(empty_state(ui, size))
         .child(hint_card(ui));
+    // Favorites missing from their playlists' latest updates: a line above
+    // the channels, never a row (`missing_favorites`).
+    let missing = computed(move || {
+        crate::guide::missing_favorites::banner_missing(ui.app, ui.guide, ui.screens)
+    });
+    let missing_text = move || {
+        missing.with(|m| {
+            m.as_deref()
+                .map(crate::guide::missing_favorites::summary)
+                .unwrap_or_default()
+        })
+    };
+    let missing_banner = when(
+        move || missing.with(Option::is_some),
+        move || {
+            view()
+                .test_id("missing-favorites-banner")
+                .flex_row()
+                .items_center()
+                .gap(move || size.px(12.0))
+                .px(move || size.px(16.0))
+                .py(move || size.px(6.0))
+                .child(crate::kit::ui_kit::caption(size, missing_text).flex_1())
+                // On a TV with a remote, the Favorites group menu has these.
+                .child(when(
+                    move || ui.back_controls(),
+                    move || {
+                        view()
+                            .flex_row()
+                            .gap(move || size.px(12.0))
+                            .child(
+                                crate::kit::ui_kit::button(
+                                    ui,
+                                    size,
+                                    move || tr("Review"),
+                                    || false,
+                                    move || {
+                                        crate::guide::missing_favorites::confirm_removal(ui.screens)
+                                    },
+                                )
+                                .test_id("missing-favorites-review"),
+                            )
+                            .child(
+                                crate::kit::ui_kit::button(
+                                    ui,
+                                    size,
+                                    "×",
+                                    || false,
+                                    move || crate::guide::missing_favorites::dismiss(ui.app),
+                                )
+                                .label(move || tr("Dismiss"))
+                                .test_id("missing-favorites-dismiss"),
+                            )
+                    },
+                ))
+        },
+    );
     view()
         .flex_1()
         .bg(move || ui.surface(ui.app.theme.with(|t| t.background.window)))
         .child(ruler::ruler(ui, size, column, pan, now_x, width))
+        .child(missing_banner)
         .child(if crate::host::is_tui_mode() {
             // `nsh-platform-tui` does not implement `StickyCells`, which
             // `wheel::trackball` relies on to pin the grid inside its
@@ -253,12 +311,20 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
 fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
     let empty = move || ui.guide.list.with(|l| l.is_empty());
     let settings = computed(move || crate::wiring::navigation::empty_group_settings_available(ui));
-    let message = move || match ui.guide.list.with(|l| l.entry()) {
+    let remove_missing =
+        computed(move || crate::guide::missing_favorites::empty_offers_removal(ui.app, ui.guide));
+    let message = move || {
+        match ui.guide.list.with(|l| l.entry()) {
+        FAVORITES if remove_missing.get() => crate::guide::missing_favorites::empty_text(
+            &crate::guide::favorites::missing(),
+        ),
         FAVORITES => tr(
             "No favorite channels yet. Hold OK (or press Menu) on a channel and choose “Add to favorites”, or star channels with “Manage favorites…”.",
-        ),
-        RECENT => tr("Channels you watch will appear here."),
-        _ => tr("This group has no channels."),
+        )
+        .to_owned(),
+        RECENT => tr("Channels you watch will appear here.").to_owned(),
+        _ => tr("This group has no channels.").to_owned(),
+    }
     };
     view()
         .absolute()
@@ -270,7 +336,7 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
         .accessibility_elements_hidden(move || !empty())
         .opacity(move || if empty() { 1.0_f32 } else { 0.0 })
         .pointer_events(move || {
-            if settings.get() {
+            if settings.get() || remove_missing.get() {
                 PointerEvents::BoxNone
             } else {
                 PointerEvents::None
@@ -283,7 +349,20 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
                 .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
         )
         .child(when(
-            move || settings.get(),
+            move || remove_missing.get(),
+            move || {
+                crate::kit::ui_kit::button(
+                    ui,
+                    size,
+                    move || tr("Remove missing favorites…"),
+                    move || ui.guide.focus.with(|f| f.pane == Pane::Guide),
+                    move || crate::guide::missing_favorites::confirm_removal(ui.screens),
+                )
+                .test_id("missing-favorites-remove")
+            },
+        ))
+        .child(when(
+            move || settings.get() && !remove_missing.get(),
             move || {
                 crate::kit::ui_kit::button(
                     ui,

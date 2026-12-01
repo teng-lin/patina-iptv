@@ -91,6 +91,7 @@ if name == 'ffmpeg':
         HLS_DEMUXER MPEGTS_DEMUXER MOV_DEMUXER MATROSKA_DEMUXER RTSP_DEMUXER
         HTTP_PROTOCOL HTTPS_PROTOCOL TCP_PROTOCOL TLS_PROTOCOL CRYPTO_PROTOCOL PATINA_RELAY_GUARD_V1_PROTOCOL
         H264_DECODER HEVC_DECODER MPEG2VIDEO_DECODER LIBDAV1D_DECODER
+        D3D11VA DXVA2 H264_D3D11VA_HWACCEL HEVC_D3D11VA_HWACCEL MPEG2_D3D11VA_HWACCEL
         AAC_DECODER MP2_DECODER AC3_DECODER EAC3_DECODER
         SUBRIP_DECODER WEBVTT_DECODER ASS_DECODER
         MPEG2VIDEO_ENCODER MP2_ENCODER RAWVIDEO_DEMUXER PCM_S16LE_DEMUXER
@@ -98,7 +99,11 @@ if name == 'ffmpeg':
     disabled = ['GPL', 'VERSION3', 'NONFREE']
     prefix = 'CONFIG_'
 else:
-    enabled = ['WASAPI', 'WIN32_THREADS', 'LIBASS', 'LIBPLACEBO', 'FFMPEG', 'LIBAVDEVICE', 'ZLIB']
+    enabled = [
+        'WASAPI', 'WIN32_THREADS', 'LIBASS', 'LIBPLACEBO', 'FFMPEG',
+        'LIBAVDEVICE', 'ZLIB', 'GL', 'GL_WIN32', 'D3D_HWACCEL', 'EGL_ANGLE',
+        'EGL_ANGLE_WIN32',
+    ]
     disabled = ['GPL', 'LIBCURL']
     prefix = 'HAVE_'
 errors = []
@@ -175,6 +180,7 @@ mkdir -p "$build/ffmpeg"
         --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib -static" \
         --disable-autodetect --disable-gpl --disable-version3 --disable-nonfree \
         --disable-shared --enable-static --enable-libdav1d --enable-zlib \
+        --enable-d3d11va --enable-dxva2 \
         --enable-schannel --enable-w32threads --disable-pthreads \
         --disable-doc --disable-debug --disable-ffplay --disable-ffprobe
     verify_features ffmpeg
@@ -186,16 +192,36 @@ mkdir -p "$build/ffmpeg"
     cp config.h "$output/logs/ffmpeg-config.h"
     cp ffbuild/config.mak "$output/logs/ffmpeg-config.mak"
 )
+# Install ANGLE's EGL/KHR headers so mpv enables its ANGLE D3D11 hwdec interop
+# (`hwdec_d3d11egl`) without linking libEGL at build time.
+mkdir -p "$prefix/include/EGL" "$prefix/include/KHR"
+cp -a "$sources/angle/include/EGL/." "$prefix/include/EGL/"
+cp -a "$sources/angle/include/KHR/." "$prefix/include/KHR/"
 meson_build mpv -Ddefault_library=shared -Dauto_features=disabled \
+    "-Dc_args=['-I$prefix/include']" \
     "-Dc_link_args=['-static', '-lc++']" \
-    -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dgl=disabled -Dwasapi=enabled \
+    -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dgl=enabled -Dgl-win32=enabled \
+    -Dd3d-hwaccel=enabled -Degl-angle=enabled -Degl-angle-win32=enabled -Dwasapi=enabled \
     -Dwin32-threads=enabled -Dlibavdevice=enabled -Dzlib=enabled -Dlua=disabled -Dlibcurl=disabled
 
 install -m 644 "$prefix/bin/libmpv-2.dll" "$output/libmpv-2.dll"
 install -m 755 "$prefix/bin/ffmpeg.exe" "$output/ffmpeg.exe"
+# Verify the pinned ANGLE binary release matches the pinned ANGLE source commit.
+angle_commit=$(tr -d '[:space:]' < "$sources/angle-bin/commit.txt")
+if [[ "$angle_commit" != "b81797b082d5a001f84654a5294aeaa396773b02" ]]; then
+    echo "ANGLE binary commit mismatch: got $angle_commit" >&2
+    exit 1
+fi
+install -m 644 "$sources/angle-bin/bin/libEGL.dll" "$output/libEGL.dll"
+install -m 644 "$sources/angle-bin/bin/libGLESv2.dll" "$output/libGLESv2.dll"
 # Keep import dependencies visible for the Windows smoke/package checks.
 "$toolchain/bin/llvm-readobj" --coff-imports "$output/libmpv-2.dll" \
     > "$output/logs/libmpv-imports.txt"
 "$toolchain/bin/llvm-readobj" --coff-imports "$output/ffmpeg.exe" \
     > "$output/logs/ffmpeg-imports.txt"
-sha256sum "$output/libmpv-2.dll" "$output/ffmpeg.exe" > "$output/logs/binaries.sha256"
+"$toolchain/bin/llvm-readobj" --coff-imports "$output/libEGL.dll" \
+    > "$output/logs/libEGL-imports.txt"
+"$toolchain/bin/llvm-readobj" --coff-imports "$output/libGLESv2.dll" \
+    > "$output/logs/libGLESv2-imports.txt"
+sha256sum "$output/libmpv-2.dll" "$output/ffmpeg.exe" "$output/libEGL.dll" "$output/libGLESv2.dll" \
+    > "$output/logs/binaries.sha256"

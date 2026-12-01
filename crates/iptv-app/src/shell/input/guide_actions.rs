@@ -34,7 +34,8 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
                 .guide
                 .focus
                 .with(|f| matches!(f.pane, Pane::Guide | Pane::Groups))
-                || !crate::shell::menu_view::open_empty_group_settings(ui)
+                || !(crate::guide::missing_favorites::open_from_empty(ui.app, ui.guide, ui.screens)
+                    || crate::shell::menu_view::open_empty_group_settings(ui))
             {
                 crate::guide::lists::ok(ui);
             }

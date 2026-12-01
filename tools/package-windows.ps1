@@ -20,6 +20,12 @@ try {
     [IO.File]::WriteAllText((Join-Path $stage 'patina-package'), 'exe')
     Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'Patina.exe')
     Copy-Item -LiteralPath (Join-Path $root 'target/mpv/libmpv-2.dll') -Destination $stage
+    foreach ($angleDll in @('libEGL.dll', 'libGLESv2.dll')) {
+        $src = Join-Path $root "target/mpv/$angleDll"
+        if (Test-Path $src) {
+            Copy-Item -LiteralPath $src -Destination $stage
+        }
+    }
     Copy-Item -LiteralPath (Join-Path $root 'crates/iptv-app/icon.ico') -Destination $stage
     # App-local VC runtime: installation must not require Visual Studio or elevation.
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

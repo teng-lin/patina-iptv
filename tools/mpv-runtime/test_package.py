@@ -94,6 +94,38 @@ class PackagingTests(unittest.TestCase):
             self.lock.write_text(json.dumps(data), encoding="utf-8")
             self.assertNotEqual(second, package.recipe_digest(self.lock))
 
+    def _add_angle_dlls(self, names=("libEGL.dll", "libGLESv2.dll")):
+        for name in names:
+            (self.build / name).write_bytes(b"MZ synthetic angle " + name.encode())
+            report = "libEGL-imports.txt" if name == "libEGL.dll" else "libGLESv2-imports.txt"
+            (self.logs / report).write_text("Import {\n  Name: KERNEL32.dll\n}\nImport {\n  Name: dxgi.dll\n}\n", encoding="utf-8")
+        all_bins = ["libmpv-2.dll", "ffmpeg.exe", *names]
+        (self.logs / "binaries.sha256").write_text("".join(f"{prepare.digest(self.build / n)}  /build/{n}\n" for n in all_bins), encoding="utf-8")
+
+    def test_angle_dlls_packaged_and_hashed(self):
+        self._add_angle_dlls()
+        self.run_package()
+        manifest = json.loads((self.output / "runtime.json").read_text())
+        self.assertEqual(manifest["egl_dll_sha256"], prepare.digest(self.build / "libEGL.dll"))
+        self.assertEqual(manifest["gles_dll_sha256"], prepare.digest(self.build / "libGLESv2.dll"))
+        with zipfile.ZipFile(self.output / package.RUNTIME) as archive:
+            self.assertEqual(archive.read("libEGL.dll"), (self.build / "libEGL.dll").read_bytes())
+            self.assertEqual(archive.read("libGLESv2.dll"), (self.build / "libGLESv2.dll").read_bytes())
+            components = json.loads(archive.read("components.json"))
+            self.assertEqual(components["build"]["egl_dll_sha256"], manifest["egl_dll_sha256"])
+            self.assertEqual(components["build"]["gles_dll_sha256"], manifest["gles_dll_sha256"])
+
+    def test_incomplete_angle_pair_rejected(self):
+        self._add_angle_dlls(names=("libEGL.dll",))
+        with self.assertRaisesRegex(ValueError, "Incomplete ANGLE runtime"):
+            self.run_package()
+
+    def test_angle_non_system_import_rejected(self):
+        self._add_angle_dlls()
+        (self.logs / "libGLESv2-imports.txt").write_text("Import {\n  Name: thirdparty.dll\n}\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Non-system DLL import"):
+            self.run_package()
+
 
 if __name__ == "__main__":
     unittest.main()

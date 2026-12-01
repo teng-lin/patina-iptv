@@ -111,7 +111,7 @@ fn favorites_group_and_playlist_orders_are_independent_and_survive_reimport() {
     for i in [0, 2, 4] {
         s.set_favorite(src, &id(i), true).unwrap();
     }
-    s.move_favorite(src, &id(4), 0).unwrap();
+    place_favorites(&mut s, &[(src, &id(4)), (src, &id(0)), (src, &id(2))]);
     s.move_channel(src, &OrderScope::Group(group.clone()), &id(2), 0)
         .unwrap();
     s.move_channel(src, &OrderScope::All, &id(5), 0).unwrap();

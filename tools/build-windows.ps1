@@ -20,6 +20,22 @@ try {
     }
     & "$PSScriptRoot/fetch-mpv-windows.ps1"
     $env:PATH = "$(Join-Path $root 'target/mpv');$env:PATH"
+    $profile = if ($Release) { 'release' } else { 'debug' }
+    $output = Join-Path $root "target/$profile"
+    $stageDirs = @($output)
+    if ($Check) { $stageDirs += (Join-Path $output 'deps') }
+    foreach ($dir in $stageDirs) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        foreach ($angleDll in @('libEGL.dll', 'libGLESv2.dll')) {
+            $src = Join-Path $root "target/mpv/$angleDll"
+            $dst = Join-Path $dir $angleDll
+            if (Test-Path $src) {
+                Copy-Item -LiteralPath $src -Destination $dst
+            } elseif (Test-Path $dst) {
+                Remove-Item -LiteralPath $dst -Force
+            }
+        }
+    }
     if ($Check) {
         # The shared Rust plan selects the same features, ignored scenarios and
         # named libtest output as tools/check.sh. Platform extras stay here.
@@ -33,13 +49,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Shared Rust validation failed' }
     }
     $buildArgs = @('build', '--locked', '--timings', '-p', 'iptv-app')
-    $profile = 'debug'
-    if ($Release) { $buildArgs += '--release'; $profile = 'release' }
+    if ($Release) { $buildArgs += '--release' }
     if (!$Check) {
         & cargo @buildArgs
         if ($LASTEXITCODE -ne 0) { throw 'Windows app build failed' }
     }
-    $output = Join-Path $root "target/$profile"
     Copy-Item -LiteralPath (Join-Path $root 'target/mpv/libmpv-2.dll') -Destination $output
     Write-Host "Built $output/iptv-app.exe"
     if ($Run) { & (Join-Path $output 'iptv-app.exe') }

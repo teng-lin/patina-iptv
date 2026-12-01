@@ -1,8 +1,10 @@
-//! Windows composition: libmpv's software render API supplies BGRA frames
-//! drawn as ordinary Direct2D content. No child HWND can cover the guide.
-//! Each player retains its render context across layout changes. A player
-//! window's `tv.pip` (one per window, its `surface` prop naming the surface
-//! it shows) reads the same player's frames, never opening another stream.
+//! Windows composition: prefers ANGLE (OpenGL ES on D3D11) rendering into
+//! double-buffered shared `ID3D11Texture2D` surfaces wrapped as Direct2D
+//! bitmaps, with automatic fallback to libmpv's software render API. No child
+//! HWND can cover the guide. Each player retains its render context across
+//! layout changes. A player window's `tv.pip` (one per window, its `surface`
+//! prop naming the surface it shows) reads the same player's frames, never
+//! opening another stream.
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -10,7 +12,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Inner, NAME, ffi, find, on_frame, param, pip};
+use super::{Inner, NAME, ffi, find, on_frame, param, pip, win_angle};
+use crate::PlayerEvent;
 pub use nsh_platform_windows::ComponentContext;
 use nsh_platform_windows::{Components, NativeComponent, windows};
 use serde_json::Value;
@@ -22,12 +25,13 @@ use windows::Win32::{
                 D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
             },
             D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
-            ID2D1DeviceContext,
+            ID2D1Bitmap1, ID2D1DeviceContext,
         },
         Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
     },
     UI::WindowsAndMessaging::SetTimer,
 };
+use windows::core::Interface;
 
 // mpv/render.h: the stable software render parameters.
 const SW_SIZE: i32 = 17;
@@ -177,6 +181,10 @@ pub(super) fn pip_sync() {
     let players: Vec<_> =
         super::PLAYERS.with(|p| p.borrow().values().filter_map(Weak::upgrade).collect());
     for player in players {
+        if let Some(angle) = player.video.angle.borrow_mut().as_mut() {
+            angle.clear_d2d_cache();
+        }
+        player.video.frame.borrow_mut().bitmaps.clear();
         player.video.dirty.set(true);
         player.video.ctx.redraw();
     }
@@ -186,6 +194,9 @@ pub(super) struct Video {
     ctx: ComponentContext,
     tick: Cell<Instant>,
     dirty: Cell<bool>,
+    /// Pending fresh-frame `(token, frame_generation)` waiting to be drawn to Direct2D.
+    pending_first_render: Cell<Option<(i64, u64)>>,
+    angle: RefCell<Option<win_angle::AngleContext>>,
     frame: RefCell<Frame>,
 }
 #[derive(Default)]
@@ -193,6 +204,8 @@ struct Frame {
     pixels: Vec<PixelBlock>,
     width: i32,
     height: i32,
+    generation: u64,
+    bitmaps: HashMap<usize, (i32, i32, u64, ID2D1Bitmap1)>,
 }
 // libmpv requests 64-byte aligned rows and pointers for SIMD scaling.
 #[repr(C, align(64))]
@@ -204,6 +217,8 @@ impl Video {
             ctx,
             tick: Cell::new(Instant::now()),
             dirty: Cell::new(true),
+            pending_first_render: Cell::new(None),
+            angle: RefCell::new(None),
             frame: RefCell::default(),
         }
     }
@@ -214,12 +229,31 @@ impl Video {
         // `tv.pip` showing this player too.
         self.ctx.redraw();
     }
-    pub(super) fn make_current(&self) {} // Software contexts have no thread-local GPU state.
+    pub(super) fn make_current(&self) -> bool {
+        if let Some(angle) = self.angle.borrow().as_ref() {
+            angle.make_current()
+        } else {
+            true
+        }
+    }
+}
+
+fn force_software_render() -> bool {
+    std::env::var("IPTV_RS_WIN_RENDER")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("sw"))
 }
 
 impl Inner {
-    fn create_render(&self) -> bool {
+    fn create_software_render(&self) -> bool {
         let Some(mpv) = &self.mpv else { return false };
+        if std::env::var("IPTV_RS_HWDEC")
+            .ok()
+            .is_none_or(|v| v.trim().is_empty())
+        {
+            // Software rendering cannot use zero-copy `d3d11va`; prefer copy-back hwdec.
+            mpv.set("hwdec", "auto-copy-safe");
+        }
         let mut params = [
             param(ffi::MPV_RENDER_PARAM_API_TYPE, c"sw".as_ptr().cast_mut()),
             param(
@@ -235,6 +269,7 @@ impl Inner {
             log::error!("iptv mpv: no software render context ({result})");
             return false;
         }
+        log::info!("iptv mpv: using software render context");
         self.render.set(render);
         // SAFETY: waker stays alive until free_render removes this callback.
         unsafe {
@@ -247,8 +282,185 @@ impl Inner {
         true
     }
 
+    fn fallback_to_software(&self, reason: &str) {
+        log::warn!("iptv mpv: ANGLE runtime failure ({reason}); falling back to software renderer");
+        let old_render = self.render.replace(std::ptr::null_mut());
+        if !old_render.is_null() {
+            let current = self.video.make_current();
+            if !current {
+                log::warn!(
+                    "iptv mpv: ANGLE context could not be made current during fallback; freeing render context unbound"
+                );
+            }
+            // SAFETY: `old_render` is owned by `self`. Either the original ANGLE
+            // context is current, or `make_current()` explicitly unbound on failure
+            // (e.g. `EGL_CONTEXT_LOST`) so ANGLE's GL cleanup calls are safe no-ops
+            // while still satisfying libmpv's requirement to free the render context
+            // before creating a replacement or destroying the mpv handle.
+            unsafe {
+                ffi::mpv_render_context_set_update_callback(old_render, None, std::ptr::null_mut());
+                ffi::mpv_render_context_free(old_render);
+            }
+        }
+        *self.video.angle.borrow_mut() = None;
+        self.video.pending_first_render.set(None);
+        if self.create_software_render() {
+            let (reopen, resume_seek) = {
+                let st = self.state.borrow();
+                let reopen = st.url.is_some() && !st.suspended;
+                let resume_seek = (reopen && !st.live)
+                    .then_some(st.last_seekable_ms)
+                    .flatten()
+                    .filter(|&ms| ms > 0)
+                    .map(|ms| (st.seek_id, ms));
+                (reopen, resume_seek)
+            };
+            if reopen {
+                // Freeing the active OpenGL render context tears down `vo_libmpv`
+                // and fails the active video track; reopen the source on the new
+                // software render context and restore seekable position if known.
+                self.open(false);
+                if let Some((id, ms)) = resume_seek {
+                    self.send(super::worker::Cmd::Seek { id, ms });
+                }
+            } else {
+                self.video.dirty.set(true);
+                self.video.ctx.redraw();
+            }
+        } else {
+            let mut st = self.state.borrow_mut();
+            st.deferred = st.url.is_some();
+        }
+        // Release any retired shared ANGLE display held by idle/shuttered sibling
+        // players so its refcount drops to 0 and `eglTerminate` runs promptly.
+        let siblings: Vec<_> = super::PLAYERS.with(|p| {
+            p.borrow()
+                .values()
+                .filter_map(Weak::upgrade)
+                .filter(|other| other.id != self.id)
+                .collect()
+        });
+        for sibling in siblings {
+            let retired = sibling
+                .video
+                .angle
+                .borrow()
+                .as_ref()
+                .is_some_and(win_angle::AngleContext::is_display_retired);
+            if retired {
+                sibling.fallback_to_software("shared_display_retired");
+            }
+        }
+    }
+
+    fn next_frame_is_fresh(
+        &self,
+        render: *mut ffi::mpv_render_context,
+        pending_evidence: bool,
+    ) -> bool {
+        // SAFETY: `render` is a live render context owned by this UI thread.
+        let update = unsafe { ffi::mpv_render_context_update(render) };
+        if !pending_evidence || update & ffi::MPV_RENDER_UPDATE_FRAME == 0 {
+            return false;
+        }
+        let mut frame = ffi::mpv_render_frame_info {
+            flags: 0,
+            target_time: 0,
+        };
+        // SAFETY: `frame` is a valid writable `mpv_render_frame_info`.
+        let info = unsafe {
+            ffi::mpv_render_context_get_info(
+                render,
+                param(ffi::MPV_RENDER_PARAM_NEXT_FRAME_INFO, &mut frame),
+            )
+        };
+        info >= 0
+            && frame.flags & ffi::MPV_RENDER_FRAME_INFO_PRESENT != 0
+            && frame.flags & (ffi::MPV_RENDER_FRAME_INFO_REDRAW | ffi::MPV_RENDER_FRAME_INFO_REPEAT)
+                == 0
+    }
+
+    fn mark_first_render_if_fresh(&self, rendered: bool, fresh: bool) {
+        if !rendered || !fresh {
+            return;
+        }
+        let token = {
+            let mut st = self.state.borrow_mut();
+            if self.current(&st)
+                && st.playing
+                && !st.suspended
+                && !st.first_rendered
+                && st.token > 0
+            {
+                st.first_rendered = true;
+                Some(st.token as u64)
+            } else {
+                None
+            }
+        };
+        if let Some(token) = token {
+            self.emit(vec![PlayerEvent::FirstRender { token }.wire()]);
+        }
+    }
+
+    fn create_render(&self) -> bool {
+        let Some(mpv) = &self.mpv else { return false };
+        if !force_software_render()
+            && let Some(angle) = win_angle::AngleContext::new()
+        {
+            let mut init = ffi::mpv_opengl_init_params {
+                get_proc_address: Some(win_angle::get_proc_address),
+                get_proc_address_ctx: std::ptr::null_mut(),
+            };
+            let mut params = [
+                param(
+                    ffi::MPV_RENDER_PARAM_API_TYPE,
+                    c"opengl".as_ptr().cast_mut(),
+                ),
+                param(ffi::MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &mut init),
+                param(
+                    ffi::MPV_RENDER_PARAM_INVALID,
+                    std::ptr::null_mut::<c_void>(),
+                ),
+            ];
+            let mut render = std::ptr::null_mut();
+            // SAFETY: live mpv handle, current ANGLE EGL context, terminated param array.
+            let result =
+                unsafe { ffi::mpv_render_context_create(&mut render, mpv.0, params.as_mut_ptr()) };
+            if result >= 0 && !render.is_null() {
+                log::info!("iptv mpv: using ANGLE D3D11 GPU render context");
+                *self.video.angle.borrow_mut() = Some(angle);
+                self.render.set(render);
+                // SAFETY: waker stays alive until free_render removes this callback.
+                unsafe {
+                    ffi::mpv_render_context_set_update_callback(
+                        render,
+                        Some(on_frame),
+                        Arc::as_ptr(&self.waker) as *mut c_void,
+                    )
+                };
+                return true;
+            }
+            log::warn!(
+                "iptv mpv: ANGLE OpenGL render context failed ({result}), falling back to sw"
+            );
+        }
+
+        self.create_software_render()
+    }
+
     fn draw_windows(&self, dc: &ID2D1DeviceContext, size: (f32, f32), pip_view: bool) {
-        let Some((width, height)) = output_size(size, pip_view, shown_elsewhere(self.id)) else {
+        let is_gpu = self.video.angle.borrow().is_some();
+        let (mut dpi_x, mut dpi_y) = (96.0f32, 96.0f32);
+        // SAFETY: live Direct2D device context on the UI thread.
+        unsafe { dc.GetDpi(&mut dpi_x, &mut dpi_y) };
+        let phys_size = (
+            size.0 * (dpi_x / 96.0).max(1.0),
+            size.1 * (dpi_y / 96.0).max(1.0),
+        );
+        let Some((width, height)) =
+            output_size_capped(phys_size, pip_view, shown_elsewhere(self.id), is_gpu)
+        else {
             return;
         };
         // The shutter stays opaque while tuning, stopped, or without a frame.
@@ -275,16 +487,131 @@ impl Inner {
                 );
             }
         }
-        let (shutter, playing) = {
+        let (shutter, playing, pending_evidence, current_token, deferred, suspended) = {
             let st = self.state.borrow();
-            (st.shutter, st.playing)
+            (
+                st.shutter,
+                st.playing,
+                !st.first_rendered && st.token > 0,
+                st.token,
+                st.deferred,
+                st.suspended,
+            )
         };
-        if shutter || self.render.get().is_null() {
+        let mut render = self.render.get();
+        if render.is_null()
+            && self.mpv.is_some()
+            && !is_gpu
+            && !suspended
+            && (deferred || playing)
+            && self.create_software_render()
+        {
+            render = self.render.get();
+            if deferred || self.state.borrow().url.is_some() {
+                self.open(false);
+                return;
+            }
+        }
+        if shutter || render.is_null() {
             return;
         }
+
+        // GPU path: triple-buffered ANGLE D3D11 shared texture wrapped as a Direct2D bitmap.
+        if is_gpu {
+            let mut gpu_failed: Option<&'static str> = None;
+            let mut drew_generation: Option<u64> = None;
+            {
+                let mut angle_guard = self.video.angle.borrow_mut();
+                if let Some(angle) = angle_guard.as_mut() {
+                    let size_changed = angle.target_size() != Some((width, height));
+                    if playing && (size_changed || self.video.dirty.get()) {
+                        if angle.begin_frame(width, height) {
+                            self.video.dirty.set(false);
+                            let fresh = self.next_frame_is_fresh(render, pending_evidence);
+                            let mut fbo = ffi::mpv_opengl_fbo {
+                                fbo: 0,
+                                w: width,
+                                h: height,
+                                internal_format: 0,
+                            };
+                            let mut flip = 0i32;
+                            let mut block = 0i32;
+                            let mut params = [
+                                param(ffi::MPV_RENDER_PARAM_OPENGL_FBO, &mut fbo),
+                                param(ffi::MPV_RENDER_PARAM_FLIP_Y, &mut flip),
+                                param(ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &mut block),
+                                param(
+                                    ffi::MPV_RENDER_PARAM_INVALID,
+                                    std::ptr::null_mut::<c_void>(),
+                                ),
+                            ];
+                            // SAFETY: ANGLE EGL context with back shared D3D11 pbuffer is current on this UI thread.
+                            let rc = unsafe {
+                                ffi::mpv_render_context_render(render, params.as_mut_ptr())
+                            };
+                            if rc >= 0 {
+                                angle.finish_and_flip();
+                                if fresh && let Some(gen_id) = angle.front_generation() {
+                                    self.video
+                                        .pending_first_render
+                                        .set(Some((current_token, gen_id)));
+                                }
+                            }
+                        } else {
+                            gpu_failed = Some("begin_frame");
+                        }
+                    }
+                    if gpu_failed.is_none() {
+                        match angle.d2d_bitmap(dc) {
+                            Ok(Some(bitmap)) => {
+                                let rect = D2D_RECT_F {
+                                    left: 0.0,
+                                    top: 0.0,
+                                    right: size.0,
+                                    bottom: size.1,
+                                };
+                                // SAFETY: `bitmap` belongs to `dc`'s D3D11 device and `rect` is finite.
+                                unsafe {
+                                    dc.DrawBitmap(
+                                        &bitmap,
+                                        Some(&rect),
+                                        1.0,
+                                        D2D1_INTERPOLATION_MODE_LINEAR,
+                                        None,
+                                        None,
+                                    );
+                                }
+                                drew_generation = angle.front_generation();
+                            }
+                            Ok(None) => {}
+                            Err(()) => {
+                                gpu_failed = Some("d2d_bitmap");
+                            }
+                        }
+                    }
+                }
+            }
+            if gpu_failed.is_none()
+                && let Some(gen_id) = drew_generation
+                && self.video.pending_first_render.get() == Some((current_token, gen_id))
+            {
+                self.video.pending_first_render.set(None);
+                self.mark_first_render_if_fresh(true, true);
+            }
+            if let Some(reason) = gpu_failed {
+                self.fallback_to_software(reason);
+            }
+            return;
+        }
+
+        // Software fallback: render into CPU buffer and reuse a persistent D2D bitmap.
         let mut frame = self.video.frame.borrow_mut();
         let changed = (frame.width, frame.height) != (width, height);
         if playing && (self.video.dirty.replace(false) || changed) {
+            if changed {
+                frame.bitmaps.clear();
+            }
+            let fresh = self.next_frame_is_fresh(render, pending_evidence);
             frame.width = width;
             frame.height = height;
             // 64-byte aligned stride is accepted by the software renderer.
@@ -306,38 +633,74 @@ impl Inner {
                 ),
             ];
             // SAFETY: buffer covers stride * height bytes; renderer is used only on this UI thread.
-            unsafe { ffi::mpv_render_context_render(self.render.get(), params.as_mut_ptr()) };
+            let rc = unsafe { ffi::mpv_render_context_render(render, params.as_mut_ptr()) };
+            if rc >= 0 {
+                frame.generation = frame.generation.wrapping_add(1);
+                if fresh {
+                    self.video
+                        .pending_first_render
+                        .set(Some((current_token, frame.generation)));
+                }
+            }
         }
         if frame.pixels.is_empty() {
+            drop(frame);
             return;
         }
-        let properties = D2D1_BITMAP_PROPERTIES1 {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_IGNORE,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-            ..Default::default()
-        };
-        // SAFETY: pixels live through the synchronous upload; dc is NSH's current draw context.
-        unsafe {
-            if let Ok(bitmap) = dc.CreateBitmap(
-                D2D_SIZE_U {
-                    width: frame.width as u32,
-                    height: frame.height as u32,
+        let (fw, fh, fgen) = (frame.width, frame.height, frame.generation);
+        let pixels_ptr = frame.pixels.as_ptr().cast();
+        let stride = (fw as u32 * 4 + 63) & !63;
+        let dc_key = dc.as_raw() as usize;
+        let bitmap = if let Some((bw, bh, generation, bmp)) = frame.bitmaps.get_mut(&dc_key)
+            && *bw == fw
+            && *bh == fh
+        {
+            if *generation != fgen
+                // SAFETY: `pixels_ptr` holds `stride * fh` valid BGRA bytes for the synchronous copy.
+                && unsafe { bmp.CopyFromMemory(None, pixels_ptr, stride) }.is_ok()
+            {
+                *generation = fgen;
+            }
+            Some((*generation, bmp.clone()))
+        } else {
+            let properties = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
                 },
-                Some(frame.pixels.as_ptr().cast()),
-                (frame.width as u32 * 4 + 63) & !63,
-                &properties,
-            ) {
-                let rect = D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: size.0,
-                    bottom: size.1,
-                };
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                ..Default::default()
+            };
+            // SAFETY: `pixels_ptr` lives through the synchronous upload; `dc` is NSH's draw context.
+            unsafe {
+                dc.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: fw as u32,
+                        height: fh as u32,
+                    },
+                    Some(pixels_ptr),
+                    stride,
+                    &properties,
+                )
+            }
+            .ok()
+            .map(|bmp| {
+                frame.bitmaps.insert(dc_key, (fw, fh, fgen, bmp.clone()));
+                (fgen, bmp)
+            })
+        };
+        drop(frame);
+        if let Some((bmp_gen, bitmap)) = bitmap {
+            let rect = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: size.0,
+                bottom: size.1,
+            };
+            // SAFETY: `bitmap` belongs to `dc` and `rect` is finite.
+            unsafe {
                 dc.DrawBitmap(
                     &bitmap,
                     Some(&rect),
@@ -347,6 +710,10 @@ impl Inner {
                     None,
                 );
             }
+            if self.video.pending_first_render.get() == Some((current_token, bmp_gen)) {
+                self.video.pending_first_render.set(None);
+                self.mark_first_render_if_fresh(true, true);
+            }
         }
     }
 }
@@ -355,7 +722,12 @@ impl Inner {
 // one shows the player, else the player's own view. Reusing the main
 // window's old letterboxed frame in a differently shaped window would
 // stretch it.
-fn output_size(size: (f32, f32), pip_view: bool, in_pip: bool) -> Option<(i32, i32)> {
+fn output_size_capped(
+    size: (f32, f32),
+    pip_view: bool,
+    in_pip: bool,
+    gpu: bool,
+) -> Option<(i32, i32)> {
     if pip_view != in_pip
         || !size.0.is_finite()
         || !size.1.is_finite()
@@ -364,11 +736,21 @@ fn output_size(size: (f32, f32), pip_view: bool, in_pip: bool) -> Option<(i32, i
     {
         return None;
     }
-    let scale = (1920.0 / size.0).min(1080.0 / size.1).min(1.0);
+    let (max_w, max_h) = if gpu {
+        (3840.0, 2160.0)
+    } else {
+        (1920.0, 1080.0)
+    };
+    let scale = (max_w / size.0).min(max_h / size.1).min(1.0);
     Some((
         (size.0 * scale).round().max(1.0) as i32,
         (size.1 * scale).round().max(1.0) as i32,
     ))
+}
+
+#[cfg(test)]
+fn output_size(size: (f32, f32), pip_view: bool, in_pip: bool) -> Option<(i32, i32)> {
+    output_size_capped(size, pip_view, in_pip, false)
 }
 
 struct Player(Rc<Inner>);
@@ -445,6 +827,15 @@ mod tests {
             output_size((3840.0, 2160.0), false, false),
             Some((1920, 1080))
         );
+        // GPU path preserves native 4K physical pixels instead of capping at 1080p.
+        assert_eq!(
+            output_size_capped((3840.0, 2160.0), false, false, true),
+            Some((3840, 2160))
+        );
+        assert_eq!(
+            output_size_capped((7680.0, 4320.0), false, false, true),
+            Some((3840, 2160))
+        );
     }
 
     #[test]
@@ -515,5 +906,104 @@ mod tests {
                 .iter()
                 .all(|p| p[..3] == [0, 0, 0])
         );
+    }
+
+    #[test]
+    fn angle_opengl_render_context_survives_multiview_drop_and_resize() {
+        let _guard = win_angle::test_lock();
+        let Some(mut angle1) = win_angle::AngleContext::new() else {
+            return;
+        };
+        let Some(mpv1) = super::super::handle::Mpv::new() else {
+            return;
+        };
+        let mut init = ffi::mpv_opengl_init_params {
+            get_proc_address: Some(win_angle::get_proc_address),
+            get_proc_address_ctx: std::ptr::null_mut(),
+        };
+        let mut create = [
+            param(
+                ffi::MPV_RENDER_PARAM_API_TYPE,
+                c"opengl".as_ptr().cast_mut(),
+            ),
+            param(ffi::MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &mut init),
+            param(
+                ffi::MPV_RENDER_PARAM_INVALID,
+                std::ptr::null_mut::<c_void>(),
+            ),
+        ];
+        let mut render1 = std::ptr::null_mut();
+        // SAFETY: live mpv handle, current ANGLE context, terminated param array.
+        let rc1 =
+            unsafe { ffi::mpv_render_context_create(&mut render1, mpv1.0, create.as_mut_ptr()) };
+        if rc1 == ffi::MPV_ERROR_NOT_IMPLEMENTED {
+            // Older libmpv-2.dll compiled with -Dgl=disabled has no OpenGL render backend.
+            return;
+        }
+        assert_eq!(rc1, 0, "ANGLE OpenGL render context creation failed");
+        assert!(!render1.is_null(), "ANGLE OpenGL render context was null");
+
+        // Open a second multiview player, render both, then drop the second.
+        let mut angle2 = win_angle::AngleContext::new().expect("second ANGLE context");
+        let mpv2 = super::super::handle::Mpv::new().expect("second mpv handle");
+        let mut render2 = std::ptr::null_mut();
+        // SAFETY: live mpv handle, current ANGLE context, terminated param array.
+        let rc2 =
+            unsafe { ffi::mpv_render_context_create(&mut render2, mpv2.0, create.as_mut_ptr()) };
+        assert_eq!(rc2, 0);
+        assert!(angle2.begin_frame(320, 180));
+        let mut fbo2 = ffi::mpv_opengl_fbo {
+            fbo: 0,
+            w: 320,
+            h: 180,
+            internal_format: 0,
+        };
+        let (mut flip, mut block) = (0i32, 0i32);
+        let mut rp2 = [
+            param(ffi::MPV_RENDER_PARAM_OPENGL_FBO, &mut fbo2),
+            param(ffi::MPV_RENDER_PARAM_FLIP_Y, &mut flip),
+            param(ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &mut block),
+            param(
+                ffi::MPV_RENDER_PARAM_INVALID,
+                std::ptr::null_mut::<c_void>(),
+            ),
+        ];
+        // SAFETY: `angle2` back buffer is current and `rp2` is terminated.
+        let r2 = unsafe { ffi::mpv_render_context_render(render2, rp2.as_mut_ptr()) };
+        assert_eq!(r2, 0);
+        angle2.finish_and_flip();
+        angle2.make_current();
+        // SAFETY: `render2` belongs to this test and `angle2` is current.
+        unsafe { ffi::mpv_render_context_free(render2) };
+        drop(mpv2);
+        drop(angle2);
+
+        // First player resizes (PiP -> fullscreen) and renders cleanly after player 2 dropped.
+        for (w, h) in [(480, 270), (1280, 720)] {
+            assert!(angle1.begin_frame(w, h));
+            let mut fbo1 = ffi::mpv_opengl_fbo {
+                fbo: 0,
+                w,
+                h,
+                internal_format: 0,
+            };
+            let mut rp1 = [
+                param(ffi::MPV_RENDER_PARAM_OPENGL_FBO, &mut fbo1),
+                param(ffi::MPV_RENDER_PARAM_FLIP_Y, &mut flip),
+                param(ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &mut block),
+                param(
+                    ffi::MPV_RENDER_PARAM_INVALID,
+                    std::ptr::null_mut::<c_void>(),
+                ),
+            ];
+            // SAFETY: `angle1` back buffer is current and `rp1` is terminated.
+            let r1 = unsafe { ffi::mpv_render_context_render(render1, rp1.as_mut_ptr()) };
+            assert_eq!(r1, 0);
+            angle1.finish_and_flip();
+            assert_eq!(angle1.target_size(), Some((w, h)));
+        }
+        angle1.make_current();
+        // SAFETY: `render1` belongs to this test and `angle1` is current.
+        unsafe { ffi::mpv_render_context_free(render1) };
     }
 }

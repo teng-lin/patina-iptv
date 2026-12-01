@@ -178,6 +178,34 @@
         "LICENSES/Apache-2.0.txt",
         "LICENSES/MIT.txt"
       ]
+    },
+    {
+      "name": "angle",
+      "version": "b81797b082d5a001f84654a5294aeaa396773b02",
+      "url": "https://github.com/google/angle/archive/b81797b082d5a001f84654a5294aeaa396773b02.tar.gz",
+      "sha256": "62ac9aa1e5fe0ccd0cfba044012284c99607127fa221c52767993366def30bae",
+      "license_files": [
+        "LICENSE",
+        "src/common/third_party/xxhash/src/LICENSE"
+      ]
+    },
+    {
+      "name": "abseil-cpp",
+      "version": "a6a88630c7d0613aa8d4d8bd55455d1530326d40",
+      "url": "https://github.com/abseil/abseil-cpp/archive/a6a88630c7d0613aa8d4d8bd55455d1530326d40.tar.gz",
+      "sha256": "68a97ba7e7d019f3cea5134d9132fc76ec3791f563d7ff59acd011a689d4ca80",
+      "license_files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "angle-bin",
+      "version": "2026-11-29",
+      "url": "https://github.com/mmozeiko/build-angle/releases/download/2026-11-29/angle-x64-2026-11-29.zip",
+      "sha256": "f2dc99445f37f39e7d7d37a692ee46dd96fd663ffdce4d2695332d38f94073ad",
+      "license_files": [
+        "commit.txt"
+      ]
     }
   ]
 }
