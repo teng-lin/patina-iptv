@@ -226,9 +226,11 @@ impl Video {
         // `tv.pip` showing this player too.
         self.ctx.redraw();
     }
-    pub(super) fn make_current(&self) {
+    pub(super) fn make_current(&self) -> bool {
         if let Some(angle) = self.angle.borrow().as_ref() {
-            angle.make_current();
+            angle.make_current()
+        } else {
+            true
         }
     }
 }
@@ -242,7 +244,10 @@ fn force_software_render() -> bool {
 impl Inner {
     fn create_software_render(&self) -> bool {
         let Some(mpv) = &self.mpv else { return false };
-        if std::env::var_os("IPTV_RS_HWDEC").is_none() {
+        if std::env::var("IPTV_RS_HWDEC")
+            .ok()
+            .is_none_or(|v| v.trim().is_empty())
+        {
             // Software rendering cannot use zero-copy `d3d11va`; prefer copy-back hwdec.
             mpv.set("hwdec", "auto-copy-safe");
         }
@@ -278,8 +283,17 @@ impl Inner {
         log::warn!("iptv mpv: ANGLE runtime failure ({reason}); falling back to software renderer");
         let old_render = self.render.replace(std::ptr::null_mut());
         if !old_render.is_null() {
-            self.video.make_current();
-            // SAFETY: `old_render` is owned by `self` and ANGLE context is current.
+            let current = self.video.make_current();
+            if !current {
+                log::warn!(
+                    "iptv mpv: ANGLE context could not be made current during fallback; freeing render context unbound"
+                );
+            }
+            // SAFETY: `old_render` is owned by `self`. Either the original ANGLE
+            // context is current, or `make_current()` explicitly unbound on failure
+            // (e.g. `EGL_CONTEXT_LOST`) so ANGLE's GL cleanup calls are safe no-ops
+            // while still satisfying libmpv's requirement to free the render context
+            // before creating a replacement or destroying the mpv handle.
             unsafe {
                 ffi::mpv_render_context_set_update_callback(old_render, None, std::ptr::null_mut());
                 ffi::mpv_render_context_free(old_render);
@@ -287,8 +301,22 @@ impl Inner {
         }
         *self.video.angle.borrow_mut() = None;
         if self.create_software_render() {
-            self.video.dirty.set(true);
-            self.video.ctx.redraw();
+            let reopen = {
+                let st = self.state.borrow();
+                st.url.is_some() && !st.suspended
+            };
+            if reopen {
+                // Freeing the active OpenGL render context tears down `vo_libmpv`
+                // and fails the active video track; reopen the source on the new
+                // software render context.
+                self.open(false);
+            } else {
+                self.video.dirty.set(true);
+                self.video.ctx.redraw();
+            }
+        } else {
+            let mut st = self.state.borrow_mut();
+            st.deferred = st.url.is_some();
         }
     }
 
@@ -426,11 +454,30 @@ impl Inner {
                 );
             }
         }
-        let (shutter, playing, pending_evidence) = {
+        let (shutter, playing, pending_evidence, deferred, suspended) = {
             let st = self.state.borrow();
-            (st.shutter, st.playing, !st.first_rendered && st.token > 0)
+            (
+                st.shutter,
+                st.playing,
+                !st.first_rendered && st.token > 0,
+                st.deferred,
+                st.suspended,
+            )
         };
-        let render = self.render.get();
+        let mut render = self.render.get();
+        if render.is_null()
+            && self.mpv.is_some()
+            && !is_gpu
+            && !suspended
+            && (deferred || playing)
+            && self.create_software_render()
+        {
+            render = self.render.get();
+            if deferred || self.state.borrow().url.is_some() {
+                self.open(false);
+                return;
+            }
+        }
         if shutter || render.is_null() {
             return;
         }
@@ -838,10 +885,12 @@ mod tests {
         // SAFETY: live mpv handle, current ANGLE context, terminated param array.
         let rc1 =
             unsafe { ffi::mpv_render_context_create(&mut render1, mpv1.0, create.as_mut_ptr()) };
-        if rc1 < 0 || render1.is_null() {
-            // Older libmpv-2.dll compiled with -Dgl=disabled: fallback path is exercised instead.
+        if rc1 == ffi::MPV_ERROR_NOT_IMPLEMENTED {
+            // Older libmpv-2.dll compiled with -Dgl=disabled has no OpenGL render backend.
             return;
         }
+        assert_eq!(rc1, 0, "ANGLE OpenGL render context creation failed");
+        assert!(!render1.is_null(), "ANGLE OpenGL render context was null");
 
         // Open a second multiview player, render both, then drop the second.
         let mut angle2 = win_angle::AngleContext::new().expect("second ANGLE context");

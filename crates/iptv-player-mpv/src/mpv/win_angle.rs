@@ -305,7 +305,17 @@ unsafe impl Send for SharedDisplay {}
 // SAFETY: as above.
 unsafe impl Sync for SharedDisplay {}
 
-static SHARED_DISPLAY: Mutex<Option<SharedDisplay>> = Mutex::new(None);
+struct SharedDisplayState {
+    current: Option<SharedDisplay>,
+    active_contexts: usize,
+    retired: bool,
+}
+
+static SHARED_DISPLAY: Mutex<SharedDisplayState> = Mutex::new(SharedDisplayState {
+    current: None,
+    active_contexts: 0,
+    retired: false,
+});
 
 fn init_shared_display() -> Option<SharedDisplay> {
     let a = lib()?;
@@ -381,24 +391,69 @@ fn init_shared_display() -> Option<SharedDisplay> {
     })
 }
 
-fn shared_display() -> Option<SharedDisplay> {
-    let mut guard = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = guard.as_ref() {
+fn acquire_shared_display() -> Option<SharedDisplay> {
+    let mut state = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = state.current.as_ref() {
         // SAFETY: `GetDeviceRemovedReason` is safe to query on a live `ID3D11Device`.
-        if unsafe { existing.d3d11_device.GetDeviceRemovedReason() }.is_ok() {
-            return Some(existing.clone());
+        let healthy = unsafe { existing.d3d11_device.GetDeviceRemovedReason() }.is_ok();
+        if healthy && !state.retired {
+            let shared = existing.clone();
+            state.active_contexts += 1;
+            return Some(shared);
         }
-        log::warn!("iptv mpv angle: D3D11 device removed; reinitializing shared ANGLE display");
-        *guard = None;
+        state.retired = true;
+        if state.active_contexts > 0 {
+            // Other players still hold contexts on this lost display; wait until
+            // they release it before calling `eglTerminate` and reinitializing.
+            log::warn!(
+                "iptv mpv angle: D3D11 device removed; waiting for {} active player(s) to release display",
+                state.active_contexts
+            );
+            return None;
+        }
+        if let Some(old) = state.current.take() {
+            log::warn!("iptv mpv angle: terminating lost shared ANGLE display before reinit");
+            // SAFETY: no active contexts remain on `old.display`.
+            unsafe { (old.lib.terminate)(old.display) };
+        }
+        state.retired = false;
     }
     let created = init_shared_display()?;
-    *guard = Some(created.clone());
+    state.current = Some(created.clone());
+    state.active_contexts = 1;
+    state.retired = false;
     Some(created)
 }
 
-fn invalidate_shared_display() {
-    let mut guard = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = None;
+fn release_shared_display(display: EglDisplay) {
+    let mut state = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    let matches_current = state
+        .current
+        .as_ref()
+        .is_some_and(|cur| cur.display == display);
+    if !matches_current {
+        return;
+    }
+    state.active_contexts = state.active_contexts.saturating_sub(1);
+    if state.active_contexts == 0 && state.retired {
+        if let Some(old) = state.current.take() {
+            log::info!("iptv mpv angle: terminating retired shared ANGLE display");
+            // SAFETY: last active context on `old.display` has already been destroyed.
+            unsafe { (old.lib.terminate)(old.display) };
+        }
+        state.retired = false;
+    }
+}
+
+fn retire_shared_display(display: EglDisplay) {
+    let mut state = SHARED_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if state
+        .current
+        .as_ref()
+        .is_some_and(|cur| cur.display == display)
+    {
+        state.retired = true;
+    }
 }
 
 /// One player's ANGLE D3D11 context and double-buffered shared render targets.
@@ -418,7 +473,7 @@ pub struct AngleContext {
 
 impl AngleContext {
     pub fn new() -> Option<Self> {
-        let shared = shared_display()?;
+        let shared = acquire_shared_display()?;
         let a = shared.lib;
         let display = shared.display;
         let config = shared.config;
@@ -433,8 +488,9 @@ impl AngleContext {
             let err = unsafe { (a.get_error)() };
             log::warn!("iptv mpv angle: eglCreateContext failed (0x{err:x})");
             if err == EGL_CONTEXT_LOST {
-                invalidate_shared_display();
+                retire_shared_display(display);
             }
+            release_shared_display(display);
             return None;
         }
 
@@ -448,6 +504,7 @@ impl AngleContext {
             log::warn!("iptv mpv angle: dummy pbuffer failed (0x{err:x})");
             // SAFETY: `context` was created on `display` and is not current.
             unsafe { (a.destroy_context)(display, context) };
+            release_shared_display(display);
             return None;
         }
 
@@ -457,11 +514,15 @@ impl AngleContext {
             // SAFETY: `eglGetError` has no preconditions.
             let err = unsafe { (a.get_error)() };
             log::warn!("iptv mpv angle: eglMakeCurrent failed (0x{err:x})");
+            if err == EGL_CONTEXT_LOST {
+                retire_shared_display(display);
+            }
             // SAFETY: `dummy_surface` and `context` belong to `display`.
             unsafe {
                 (a.destroy_surface)(display, dummy_surface);
                 (a.destroy_context)(display, context);
             }
+            release_shared_display(display);
             return None;
         }
 
@@ -605,10 +666,11 @@ impl AngleContext {
     /// Ensures double-buffered shared `ID3D11Texture2D` targets exist at
     /// `width`×`height` and makes the **back** buffer current as FBO 0.
     pub fn begin_frame(&mut self, width: i32, height: i32) -> bool {
-        if width <= 0 || height <= 0 || self.is_device_lost() {
-            if self.is_device_lost() {
-                invalidate_shared_display();
-            }
+        if width <= 0 || height <= 0 {
+            return false;
+        }
+        if self.is_device_lost() {
+            retire_shared_display(self.display);
             return false;
         }
         let matches = self
@@ -653,7 +715,7 @@ impl AngleContext {
             let err = unsafe { (self.lib.get_error)() };
             log::warn!("iptv mpv angle: make_current(back) failed (0x{err:x})");
             if err == EGL_CONTEXT_LOST {
-                invalidate_shared_display();
+                retire_shared_display(self.display);
             }
             return false;
         }
@@ -778,7 +840,8 @@ impl Drop for AngleContext {
     fn drop(&mut self) {
         self.destroy_targets();
         // SAFETY: unbind current context, then destroy only this player's
-        // dummy surface and context (never terminating the shared `EGLDisplay`).
+        // dummy surface and context. `release_shared_display` terminates the
+        // shared display only once it is retired and zero contexts remain.
         unsafe {
             (self.lib.make_current)(
                 self.display,
@@ -789,6 +852,7 @@ impl Drop for AngleContext {
             (self.lib.destroy_surface)(self.display, self.dummy_surface);
             (self.lib.destroy_context)(self.display, self.context);
         }
+        release_shared_display(self.display);
     }
 }
 
@@ -936,16 +1000,12 @@ mod tests {
         assert_eq!(p1.target_size(), Some((640, 360)));
 
         // Verify exact BGRA byte order and vertical orientation on DXGI_FORMAT_B8G8R8A8_UNORM:
-        // D3D11 row 0 is top of image (ANGLE maps GL y=0 -> D3D11 row 0 when pbuffer is
-        // client-buffer backed, matching `FLIP_Y = 0` in win.rs).
+        // GL y=0..h/2 was cleared red and y=h/2..h blue; ANGLE's D3D11 client-buffer pbuffer
+        // maps GL y=0 to D3D11 row 0 (top), which is why win.rs passes `FLIP_Y = 0` to libmpv.
         let top = read_front_pixel_bgra(&p1, 10, 10);
         let bottom = read_front_pixel_bgra(&p1, 10, 350);
-        assert_ne!(top, bottom, "expected asymmetric vertical split");
-        assert!(
-            (top == [0, 0, 255, 255] && bottom == [255, 0, 0, 255])
-                || (top == [255, 0, 0, 255] && bottom == [0, 0, 255, 255]),
-            "unexpected BGRA colors: top={top:?} bottom={bottom:?}"
-        );
+        assert_eq!(top, [0, 0, 255, 255], "expected red top row as BGRA");
+        assert_eq!(bottom, [255, 0, 0, 255], "expected blue bottom row as BGRA");
     }
 
     #[test]

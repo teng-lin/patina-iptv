@@ -43,8 +43,11 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'target/mpv/libmpv-2.dll') -Destination $output
     foreach ($angleDll in @('libEGL.dll', 'libGLESv2.dll')) {
         $src = Join-Path $root "target/mpv/$angleDll"
+        $dst = Join-Path $output $angleDll
         if (Test-Path $src) {
-            Copy-Item -LiteralPath $src -Destination $output
+            Copy-Item -LiteralPath $src -Destination $dst
+        } elseif (Test-Path $dst) {
+            Remove-Item -LiteralPath $dst -Force
         }
     }
     Write-Host "Built $output/iptv-app.exe"

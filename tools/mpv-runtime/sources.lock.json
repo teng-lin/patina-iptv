@@ -185,7 +185,8 @@
       "url": "https://github.com/google/angle/archive/b81797b082d5a001f84654a5294aeaa396773b02.tar.gz",
       "sha256": "62ac9aa1e5fe0ccd0cfba044012284c99607127fa221c52767993366def30bae",
       "license_files": [
-        "LICENSE"
+        "LICENSE",
+        "src/common/third_party/xxhash/src/LICENSE"
       ]
     },
     {

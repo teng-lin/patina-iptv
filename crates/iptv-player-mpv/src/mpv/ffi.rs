@@ -38,6 +38,8 @@ pub const MPV_ERROR_OPTION_NOT_FOUND: c_int = -5;
 pub const MPV_ERROR_LOADING_FAILED: c_int = -13;
 pub const MPV_ERROR_NOTHING_TO_PLAY: c_int = -16;
 pub const MPV_ERROR_UNKNOWN_FORMAT: c_int = -17;
+#[cfg(all(windows, test))]
+pub const MPV_ERROR_NOT_IMPLEMENTED: c_int = -19;
 
 pub const MPV_RENDER_PARAM_INVALID: c_int = 0;
 pub const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
