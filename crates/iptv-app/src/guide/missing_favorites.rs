@@ -72,14 +72,22 @@ pub(crate) fn empty_text(missing: &[Key]) -> String {
 pub(crate) fn question(missing: &[Key]) -> String {
     match one_playlist(missing) {
         Some(playlist) => trf(
-            "{count, plural, one {Remove # favorite that isn't in {playlist}'s latest update? If the provider brings it back, it won't be a favorite.} other {Remove # favorites that aren't in {playlist}'s latest update? If the provider brings these channels back, they won't be favorites.}}",
+            "{count, plural, \
+             one {Remove # favorite that isn't in {playlist}'s latest update? \
+             If the provider brings it back, it won't be a favorite.} \
+             other {Remove # favorites that aren't in {playlist}'s latest update? \
+             If the provider brings these channels back, they won't be favorites.}}",
             &[
                 ("count", count(missing).into()),
                 ("playlist", playlist.as_str().into()),
             ],
         ),
         None => trf(
-            "{count, plural, one {Remove # favorite that isn't in its playlist's latest update? If the provider brings it back, it won't be a favorite.} other {Remove # favorites that aren't in their playlists' latest updates? If the provider brings these channels back, they won't be favorites.}}",
+            "{count, plural, \
+             one {Remove # favorite that isn't in its playlist's latest update? \
+             If the provider brings it back, it won't be a favorite.} \
+             other {Remove # favorites that aren't in their playlists' latest updates? \
+             If the provider brings these channels back, they won't be favorites.}}",
             &[("count", count(missing).into())],
         ),
     }
