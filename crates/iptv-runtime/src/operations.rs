@@ -150,8 +150,8 @@ impl Runtime {
         &self,
     ) -> impl Future<Output = Result<std::path::PathBuf, crate::Error>> + use<> {
         // The store is replaced: the favorites read from it, and edits
-        // queued for it, go with it.
-        crate::favorites::reset(self);
+        // queued for it, go with it, unwritten.
+        crate::favorites::discard(self);
         let services = self.services();
         async move {
             let worker = services.clone();
@@ -191,8 +191,8 @@ impl Runtime {
         use crate::backup::{RecoveryRestoreError, error::Error as BackupError};
         use iptv_core::message::key;
         // The store is replaced: the favorites read from it, and edits
-        // queued for it, go with it.
-        crate::favorites::reset(self);
+        // queued for it, go with it, unwritten.
+        crate::favorites::discard(self);
         let services = self.services();
         let worker = services.clone();
         let recovered = worker

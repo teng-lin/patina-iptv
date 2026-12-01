@@ -43,6 +43,23 @@ pub enum FavoriteOp {
     Place {
         view: Vec<(SourceId, Option<String>, String)>,
     },
+    /// Removes a favorite whose channel is missing from the playlist's
+    /// stored catalog. One whose channel is back by the time this commits
+    /// is kept, and reported ([`FavoriteBatch::kept`]).
+    RemoveMissing {
+        source: SourceId,
+        uid: Option<String>,
+        channel: String,
+    },
+}
+
+/// What [`Store::apply_favorite_ops`] did besides what it was asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FavoriteBatch {
+    /// Playlists whose edits were no-ops: gone, or with another `uid`.
+    pub skipped: Vec<SourceId>,
+    /// Favorites a [`FavoriteOp::RemoveMissing`] kept: their channel is back.
+    pub kept: Vec<(SourceId, String)>,
 }
 
 fn all_favorite_rows(conn: &Connection) -> Result<Vec<(SourceId, String, i64)>> {
@@ -324,17 +341,19 @@ impl Store {
     }
 
     /// Applies favorite edits in order, in one transaction. An edit for a
-    /// playlist that is gone or whose `uid` differs, a channel that is not
-    /// a favorite, or an unknown channel is a no-op, never an error, so it
-    /// cannot undo the rest. Returns the playlists whose edits were skipped
-    /// because the playlist is gone or its `uid` differs.
-    pub fn apply_favorite_ops(&mut self, ops: &[FavoriteOp]) -> Result<Vec<SourceId>> {
+    /// playlist that is gone or whose `uid` differs is a no-op, never an
+    /// error, so it cannot undo the rest; so is a reorder naming a channel
+    /// that is not a favorite, or an unstar of one. Starring a channel the
+    /// catalog lacks is not refused: favorites outlive catalogs. Reports the
+    /// playlists whose edits were skipped and the missing favorites kept.
+    pub fn apply_favorite_ops(&mut self, ops: &[FavoriteOp]) -> Result<FavoriteBatch> {
         let now = self.now();
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut known = std::collections::HashMap::new();
         let mut skipped = Vec::new();
+        let mut kept = Vec::new();
         let mut skip = |source: SourceId| {
             if !skipped.contains(&source) {
                 skipped.push(source);
@@ -355,20 +374,45 @@ impl Store {
                     }
                 }
                 FavoriteOp::Place { view } => {
-                    let mut kept = Vec::with_capacity(view.len());
+                    let mut named = Vec::with_capacity(view.len());
                     for (source, uid, channel) in view {
                         if source_matches(&tx, &mut known, *source, uid)? {
-                            kept.push((*source, channel.clone()));
+                            named.push((*source, channel.clone()));
                         } else {
                             skip(*source);
                         }
                     }
-                    place_favorites(&tx, &kept)?;
+                    place_favorites(&tx, &named)?;
+                }
+                FavoriteOp::RemoveMissing {
+                    source,
+                    uid,
+                    channel,
+                } => {
+                    if !source_matches(&tx, &mut known, *source, uid)? {
+                        skip(*source);
+                        continue;
+                    }
+                    let removed = tx.execute(
+                        "DELETE FROM favorites WHERE source_id = ?1 AND channel_id = ?2
+                         AND NOT EXISTS (SELECT 1 FROM channels c
+                                         WHERE c.source_id = ?1 AND c.id = ?2)",
+                        params![source.0, channel],
+                    )?;
+                    let still: bool = tx.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM favorites
+                                        WHERE source_id = ?1 AND channel_id = ?2)",
+                        params![source.0, channel],
+                        |r| r.get(0),
+                    )?;
+                    if removed == 0 && still {
+                        kept.push((*source, channel.clone()));
+                    }
                 }
             }
         }
         tx.commit()?;
-        Ok(skipped)
+        Ok(FavoriteBatch { skipped, kept })
     }
 
     /// The favorites of `sources` whose channel is not in the playlist's

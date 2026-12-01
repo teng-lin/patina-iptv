@@ -75,6 +75,13 @@ pub(crate) enum FavoriteOp {
     Place {
         view: Vec<(SourceId, Option<String>, String)>,
     },
+    /// Removes a favorite whose channel is still missing when it commits;
+    /// one whose channel came back is kept.
+    RemoveMissing {
+        source: SourceId,
+        uid: Option<String>,
+        channel: String,
+    },
 }
 
 impl FavoriteOp {
@@ -92,6 +99,15 @@ impl FavoriteOp {
                 on,
             },
             FavoriteOp::Place { view } => iptv_store_sqlite::FavoriteOp::Place { view },
+            FavoriteOp::RemoveMissing {
+                source,
+                uid,
+                channel,
+            } => iptv_store_sqlite::FavoriteOp::RemoveMissing {
+                source,
+                uid,
+                channel,
+            },
         }
     }
 }
@@ -103,8 +119,20 @@ pub(crate) type FavoriteKey = (SourceId, String);
 #[derive(Default)]
 pub(crate) struct OpQueue {
     pub ops: std::collections::VecDeque<(u64, FavoriteOp)>,
-    /// A drain is queued on the writer lane and has not taken the edits yet.
+    /// A drain is queued on the writer lane and has not taken the edits yet,
+    /// or one is waiting to retry a busy database.
     pub draining: bool,
+    /// The last edit committed, as the writer lane saw it.
+    pub committed: u64,
+    /// Busy attempts at the edits at the head of the queue.
+    pub busy: u32,
+    /// A drain waits on a timer to retry a busy database: no other timer.
+    pub retry_pending: bool,
+    /// The queue's owner is going (shutdown, reset): its last drain makes
+    /// one attempt (SQLite's own busy wait), and no edit waits on a timer.
+    pub finishing: bool,
+    /// The store it was for was replaced: nothing in it is ever written.
+    pub discarded: bool,
 }
 
 /// What became of the favorite edits a drain took.
@@ -115,13 +143,21 @@ pub(crate) enum Settled {
     Committed {
         through: u64,
         skipped: Vec<SourceId>,
+        /// Missing favorites a removal kept: their channel is back.
+        kept: Vec<FavoriteKey>,
+        /// With `kept`: the saved list, read right after the commit.
+        saved: Option<Loaded>,
     },
+    /// The database was busy: the edits are back at the head of the queue,
+    /// for another drain after `attempt`'s wait (0: a timer already waits).
+    /// Nothing committed.
+    Busy { attempt: u32 },
     /// The edits up to `through` that were not committed are dropped.
     /// `snapshot` is the saved list read right after, on the same lane,
     /// so nothing queued later had committed: `None` if it could not be read.
     Failed {
         through: u64,
-        snapshot: Option<Vec<FavoriteKey>>,
+        snapshot: Option<Loaded>,
     },
 }
 
@@ -129,9 +165,23 @@ pub(crate) enum Settled {
 pub(crate) struct Loaded {
     pub favorites: Vec<FavoriteKey>,
     pub uids: Vec<(SourceId, String)>,
+    /// The last edit committed when it was read: later ones are replayed.
+    pub committed: u64,
 }
 
-const BUSY_RETRIES: u32 = 4;
+/// The saved list and the playlists' uids, read on the writer lane, which
+/// has every edit through `committed`. `None` when it cannot be read.
+fn saved_list(store: &Store, committed: u64) -> Option<Loaded> {
+    Some(Loaded {
+        favorites: store.all_favorites().ok()?,
+        uids: store.source_uids().ok()?,
+        committed,
+    })
+}
+
+/// Waits before the next attempt when the database is busy. The writer lane
+/// is not held meanwhile: other writes run.
+pub(crate) const BUSY_BACKOFF_MS: [u64; 5] = [50, 100, 200, 400, 800];
 
 pub(crate) struct FavoritesRepo {
     pub(super) services: Services,
@@ -258,47 +308,116 @@ impl FavoritesRepo {
 
     /// Reads the whole favorites list on the writer lane, after every
     /// write queued before it.
-    pub(crate) fn load(self) -> impl Future<Output = Result<Loaded, StoreError>> + use<> {
-        self.services.call(|store| {
+    pub(crate) fn load(
+        self,
+        queue: Arc<std::sync::Mutex<OpQueue>>,
+    ) -> impl Future<Output = Result<Loaded, StoreError>> + use<> {
+        self.services.call(move |store| {
+            let committed = queue.lock().unwrap_or_else(|e| e.into_inner()).committed;
             Ok(Loaded {
                 favorites: store.all_favorites()?,
                 uids: store.source_uids()?,
+                committed,
             })
         })
     }
 
     /// Commits the favorite edits queued when it runs, in one transaction.
-    /// Contention is retried a few times; any other failure drops the
-    /// edits, and the saved list is read back at once on the same lane.
+    /// A busy database puts them back at the head of the queue for a later
+    /// drain (the lane is not held while waiting), a few times; any other
+    /// failure drops them, and the saved list is read back at once on the
+    /// same lane.
     pub(crate) fn drain(
         self,
         queue: Arc<std::sync::Mutex<OpQueue>>,
+        from_timer: bool,
     ) -> impl Future<Output = Result<Option<Settled>, StoreError>> + use<> {
         self.services.call(move |store| {
-            let taken: Vec<_> = {
+            let (taken, finishing) = {
                 let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+                if queue.discarded {
+                    queue.ops.clear();
+                    return Ok(None);
+                }
+                if queue.retry_pending && !from_timer && !queue.finishing {
+                    // The edits wait for their retry's timer, which alone
+                    // drains them: the wait is kept, and no other drain
+                    // takes them in between (`draining` stays set).
+                    return Ok(None);
+                }
                 queue.draining = false;
-                queue.ops.drain(..).collect()
+                queue.retry_pending = false;
+                (queue.ops.drain(..).collect::<Vec<_>>(), queue.finishing)
             };
             let Some(&(through, _)) = taken.last() else {
                 return Ok(None);
             };
             let ops: Vec<iptv_store_sqlite::FavoriteOp> =
-                taken.into_iter().map(|(_, op)| op.stored()).collect();
-            let mut attempt = 0;
-            loop {
-                match store.apply_favorite_ops(&ops) {
-                    Ok(skipped) => return Ok(Some(Settled::Committed { through, skipped })),
-                    Err(error) if error.retryable_write() && attempt < BUSY_RETRIES => {
-                        attempt += 1;
-                        #[cfg(not(target_family = "wasm"))]
-                        std::thread::sleep(std::time::Duration::from_millis(25 << attempt));
+                taken.iter().map(|(_, op)| op.clone().stored()).collect();
+            // A last drain (`finishing`) makes one attempt: SQLite's own busy
+            // wait bounds it, inside the teardown's deadline.
+            let result = store.apply_favorite_ops(&ops);
+            let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+            match result {
+                Ok(batch) => {
+                    queue.committed = through;
+                    queue.busy = 0;
+                    drop(queue);
+                    // A removal kept a favorite whose channel came back:
+                    // memory removed it. The saved list, read now on the
+                    // same lane, has it in its place.
+                    let saved = if batch.kept.is_empty() {
+                        None
+                    } else {
+                        saved_list(store, through)
+                    };
+                    Ok(Some(Settled::Committed {
+                        through,
+                        skipped: batch.skipped,
+                        kept: batch.kept,
+                        saved,
+                    }))
+                }
+                Err(error) if queue.discarded => {
+                    // Its store was replaced meanwhile: nothing goes back.
+                    log::info!("iptv favorites: edits for a replaced store dropped ({error})");
+                    Ok(None)
+                }
+                Err(error) if !finishing && queue.finishing && error.retryable_write() => {
+                    // The owner began finishing during this attempt: the
+                    // last drain, queued after this one, takes them.
+                    for edit in taken.into_iter().rev() {
+                        queue.ops.push_front(edit);
                     }
-                    Err(error) => {
-                        log::warn!("iptv favorites: could not save ({error})");
-                        let snapshot = store.all_favorites().ok();
-                        return Ok(Some(Settled::Failed { through, snapshot }));
+                    Ok(Some(Settled::Busy { attempt: 0 }))
+                }
+                Err(error)
+                    if !finishing
+                        && error.retryable_write()
+                        && (queue.retry_pending
+                            || (queue.busy as usize) < BUSY_BACKOFF_MS.len()) =>
+                {
+                    for edit in taken.into_iter().rev() {
+                        queue.ops.push_front(edit);
                     }
+                    queue.draining = true;
+                    if queue.retry_pending {
+                        // A timer already waits to drain them.
+                        return Ok(Some(Settled::Busy { attempt: 0 }));
+                    }
+                    queue.busy += 1;
+                    queue.retry_pending = true;
+                    Ok(Some(Settled::Busy {
+                        attempt: queue.busy,
+                    }))
+                }
+                Err(error) => {
+                    queue.busy = 0;
+                    let queue_committed = queue.committed;
+                    drop(queue);
+                    log::warn!("iptv favorites: could not save ({error})");
+                    let snapshot = saved_list(store, queue_committed);
+                    Ok(Some(Settled::Failed { through, snapshot }))
                 }
             }
         })

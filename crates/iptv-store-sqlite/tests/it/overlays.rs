@@ -404,7 +404,7 @@ fn favorite_edits_are_fenced_by_the_playlists_uid() {
             },
         ])
         .unwrap();
-    assert_eq!(skipped, [doomed, SourceId(404)]);
+    assert_eq!(skipped.skipped, [doomed, SourceId(404)]);
     assert_eq!(
         s.all_favorites().unwrap(),
         [(alpha, c(2)), (alpha, c(0))],
@@ -428,5 +428,32 @@ fn hidden_channels_are_not_missing_favorites() {
     assert_eq!(
         s.missing_favorites(&[src]).unwrap(),
         [(src, c(1).as_str().to_owned())]
+    );
+}
+
+/// Removing missing favorites removes only those whose channel is still
+/// missing when it commits: one that came back meanwhile is kept, in place.
+#[test]
+fn removing_missing_favorites_keeps_one_whose_channel_came_back() {
+    let (mut s, src, cat) = setup(3, 1);
+    let c = |i: usize| cat.channels[i].id.clone();
+    for i in 0..3 {
+        s.set_favorite(src, &c(i), true).unwrap();
+    }
+    s.set_favorite(src, &ContentId::from_stored("generated-gone"), true)
+        .unwrap();
+    let remove = |channel: &str| iptv_store_sqlite::FavoriteOp::RemoveMissing {
+        source: src,
+        uid: None,
+        channel: channel.to_owned(),
+    };
+    // c(1) was confirmed missing, but the latest update has it again.
+    let batch = s
+        .apply_favorite_ops(&[remove("generated-gone"), remove(c(1).as_str())])
+        .unwrap();
+    assert_eq!(batch.kept, [(src, c(1).as_str().to_owned())]);
+    assert_eq!(
+        s.all_favorites().unwrap(),
+        [0, 1, 2].map(|i| (src, c(i).as_str().to_owned()))
     );
 }
