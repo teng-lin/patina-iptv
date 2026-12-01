@@ -46,9 +46,10 @@ def copied_sources(text: str) -> list[str]:
     """Context paths named by COPY/ADD instructions, in order."""
     sources = []
     for line in text.replace("\\\n", " ").splitlines():
-        instruction, _, rest = line.strip().partition(" ")
-        if instruction.upper() not in ("COPY", "ADD"):
+        parts = line.split(None, 1)
+        if len(parts) < 2 or parts[0].upper() not in ("COPY", "ADD"):
             continue
+        rest = parts[1]
         words = shlex.split(rest, comments=True)
         flags = [word for word in words if word.startswith("--")]
         arguments = [word for word in words if not word.startswith("--")]
@@ -60,7 +61,8 @@ def copied_sources(text: str) -> list[str]:
         for source in arguments[:-1]:
             if "://" in source or any(character in source for character in "*?["):
                 raise SystemExit(f"Smoke images may copy only plain context files, not {source!r}")
-            sources.append(source)
+            # Docker reads absolute sources from the context root too.
+            sources.append(source.lstrip("/"))
     return sources
 
 

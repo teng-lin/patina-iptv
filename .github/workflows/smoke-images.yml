@@ -17,7 +17,9 @@ on:
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: linux-smoke-images
+  # One pending run per event, so a master push never replaces a queued weekly
+  # rebuild (pushes skip tags that already exist).
+  group: linux-smoke-images-${{ github.event_name }}
   cancel-in-progress: false
 jobs:
   publish:

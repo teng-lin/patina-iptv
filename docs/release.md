@@ -124,8 +124,9 @@ empty temporary app state under Xvfb:
   notices were installed, and launches the app.
 
 The containers are prebuilt images pulled from ghcr.io and run without a
-network, so a distribution mirror outage cannot fail the check (see
-`docs/ci.md`, Runner setup and re-runs).
+network, so once an image is published a distribution mirror outage cannot
+fail the check. An image not published yet is built locally from the mirrors
+(see `docs/ci.md`, Runner setup and re-runs).
 
 These containers have no GPU and no audio device, so they prove installation
 and start-up, not playback on real desktops.

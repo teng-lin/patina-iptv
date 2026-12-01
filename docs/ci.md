@@ -563,8 +563,8 @@ and every Sunday rebuilds every tag from fresh base images, refreshing
 distribution updates under the same names.
 `check-linux-packages.sh` pulls the tag and runs each container with
 `--network=none`: the images already hold every runtime dependency that
-`package-linux.sh` declares, so a distribution mirror outage cannot fail the
-smoke. `test-linux-smoke-images.py` requires the images to install exactly
+`package-linux.sh` declares, so once an image is published a distribution
+mirror outage cannot fail the smoke. `test-linux-smoke-images.py` requires the images to install exactly
 the declared dependencies plus the smoke tools, so adding or dropping a
 dependency means editing the Dockerfile too. A tag that cannot be pulled uses
 a local copy if there is one, or else is built locally with a warning; that

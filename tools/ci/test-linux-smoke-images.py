@@ -86,7 +86,8 @@ class Tags(unittest.TestCase):
         text = ("FROM a AS b\nCOPY --chown=0:0 one.sh \\\n  two.sh /dst/\nADD three.txt /x\n"
                 "COPY --from=b /built /built\nRUN echo COPY not.sh /x\n# COPY comment.sh /x\n")
         self.assertEqual(images.copied_sources(text), ["one.sh", "two.sh", "three.txt"])
-        self.assertEqual(images.copied_sources('COPY --chmod=755 ["a b.sh", "c.sh", "/dst/"]\n'), ["a b.sh", "c.sh"])
+        self.assertEqual(images.copied_sources('COPY --chmod=755 ["a b.sh", "/c.sh", "/dst/"]\n'), ["a b.sh", "c.sh"])
+        self.assertEqual(images.copied_sources('COPY\t["d.sh", "/dst/"]\n\n'), ["d.sh"])
         for source in ("*.sh", "https://example.invalid/file"):
             with self.subTest(source=source), self.assertRaises(SystemExit):
                 images.copied_sources(f"COPY {source} /x\n")
