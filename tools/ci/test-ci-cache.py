@@ -231,7 +231,8 @@ class ToolCache(unittest.TestCase):
             self.assertIn("if: inputs.cache == 'true'", text)
         # The Linux app part builds a subset of the core part's dependencies.
         host = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("cargo-cache-save: ${{ matrix.part != 'app' }}", host)
+        # Only a core part saves: Linux core, or a split macOS full tier's core (#336).
+        self.assertIn("cargo-cache-save: ${{ matrix.part != 'app' && matrix.macos-part != 'app' }}", host)
         for workflow in ("ci", "windows", "coverage"):
             text = (ROOT / f".github/workflows/{workflow}.yml").read_text()
             self.assertIn("cache-on-failure: 'true'", text)
