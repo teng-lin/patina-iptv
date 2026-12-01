@@ -119,8 +119,13 @@ empty temporary app state under Xvfb:
   no system GTK, mpv or GStreamer (`Dockerfile.appimage-smoke`);
 - the RPM in a Fedora 43 container (`Dockerfile.rpm-smoke`) and the pacman
   package in an Arch Linux container (`Dockerfile.pacman-smoke`). Each installs
-  the package with the distribution's package manager, which resolves its
-  dependencies, checks that the notices were installed, and launches the app.
+  the package with the distribution's package manager, which checks its
+  declared dependencies against those the image already holds, checks that the
+  notices were installed, and launches the app.
+
+The containers are prebuilt images pulled from ghcr.io and run without a
+network, so a distribution mirror outage cannot fail the check (see
+`docs/ci.md`, Runner setup and re-runs).
 
 These containers have no GPU and no audio device, so they prove installation
 and start-up, not playback on real desktops.

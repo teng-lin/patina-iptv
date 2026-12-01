@@ -552,6 +552,21 @@ If the exact cache misses, it can restore the previous archive snapshot. Apt
 downloads the missing files and the collector verifies each file against the
 source metadata. The saved snapshot holds only the files used by this build.
 
+The Linux package smoke containers (Ubuntu for the AppImage, Fedora for the
+RPM, Arch for the pacman package) are prebuilt images on ghcr.io, not the
+Actions cache. `.github/workflows/smoke-images.yml` builds each
+`tools/ci/Dockerfile.<name>-smoke` when it changes on master and every Sunday,
+and pushes `ghcr.io/teng-lin/patina-smoke:<name>-<hash>`. The hash covers the
+Dockerfile and the files it copies (`tools/ci/linux-smoke-images.py`), so the
+weekly rebuild refreshes distribution updates under the same tag.
+`check-linux-packages.sh` pulls the tag and runs each container with
+`--network=none`: the images already hold every runtime dependency that
+`package-linux.sh` declares, so a distribution mirror outage cannot fail the
+smoke. A dependency added there must also be added to the image, which
+`test-linux-smoke-images.py` checks. A pull request that changes a Dockerfile,
+or a run before the new tag is pushed, builds the image locally with a warning.
+The `patina-smoke` package must stay public so runs can pull it without signing in.
+
 The Android smoke build caches dependencies for the generated NSH runner
 workspace using the committed runner lock, NSH pin, compiler, NDK, host library
 versions, ABI, and profile. The generic pinned NSH runtime has a separate cache.

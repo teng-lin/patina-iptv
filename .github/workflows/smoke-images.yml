@@ -1,0 +1,49 @@
+name: Linux smoke images
+# Publishes the Ubuntu, Fedora and Arch package smoke images to ghcr.io, so
+# package checks pull them instead of downloading distribution packages on every
+# run. Tags follow each Dockerfile's contents (tools/ci/linux-smoke-images.py);
+# the weekly rebuild refreshes the same tags with current distribution updates.
+on:
+  push:
+    branches: [master]
+    paths:
+      - tools/ci/Dockerfile.*-smoke
+      - tools/ci/linux-smoke-images.py
+      - .github/workflows/smoke-images.yml
+  schedule:
+    - cron: '23 4 * * 0'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: linux-smoke-images
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'teng-lin/patina-iptv' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      # A mirror outage in one distribution keeps the other images refreshing;
+      # its previous image stays in use.
+      fail-fast: false
+      matrix:
+        image: [appimage, rpm, pacman]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Sign in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push the ${{ matrix.image }} image
+        timeout-minutes: 25
+        run: python3 tools/ci/linux-smoke-images.py publish "$IMAGE"
+        env:
+          IMAGE: ${{ matrix.image }}
+      - name: Sign out
+        if: always()
+        run: docker logout ghcr.io

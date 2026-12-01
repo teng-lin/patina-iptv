@@ -1,4 +1,11 @@
+# Prebuilt and pulled from ghcr.io (linux-smoke-images.py). Patina's runtime
+# dependencies from package-linux.sh are installed here, so the smoke installs
+# the RPM with the network disabled; a new dependency fails it until added here.
 FROM fedora:43
-RUN dnf install -y python3 xwininfo xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 procps-ng && dnf clean all
-COPY smoke-desktop.py /smoke-desktop.py
-ENTRYPOINT ["bash", "-ec", "dnf install -y /packages/*.rpm; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]
+RUN dnf install -y python3 xwininfo xorg-x11-server-Xvfb xorg-x11-xauth dbus-x11 procps-ng \
+    gtk4 dbus-libs 'libfontconfig.so.1()(64bit)' 'libva-drm.so.2()(64bit)' 'libssl.so.3()(64bit)' \
+    'libva.so.2()(64bit)' 'libasound.so.2()(64bit)' 'libpipewire-0.3.so.0()(64bit)' \
+    'libpulse.so.0()(64bit)' 'libstdc++.so.6()(64bit)' libglvnd-gles gstreamer1 gstreamer1-plugins-base \
+    && dnf clean all
+# check-linux-packages.sh mounts /packages and /smoke-desktop.py.
+ENTRYPOINT ["bash", "-ec", "dnf install -y --disablerepo='*' /packages/*.rpm; test -s /opt/patina/notices/THIRD-PARTY.html; test -s /opt/patina/notices/runner-components.json; timeout 90 xvfb-run -a dbus-run-session -- python3 /smoke-desktop.py /usr/bin/patina"]
