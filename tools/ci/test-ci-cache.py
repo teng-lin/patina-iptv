@@ -429,13 +429,47 @@ class AptInstall(unittest.TestCase):
         self.assertEqual(calls[0], "apt-get update -q -o APT::Update::Error-Mode=any")
         self.assertEqual(self.legacy.read_text(), "deb https://archive.ubuntu.com/ubuntu/ noble main\n")
 
-    def test_source_indexes_are_refreshed_from_the_distro_source_alone(self):
+    def enable_deb_src(self, fail=""):
         script = ROOT / "tools/ci/enable-deb-src.sh"
-        result = subprocess.run(["bash", str(script)], env=os.environ | self.environment, capture_output=True, text=True)
+        result = subprocess.run(["bash", str(script)], env=os.environ | self.environment | {"FAKE_FAIL": fail},
+                                capture_output=True, text=True)
+        update = [line for line in self.log.read_text().splitlines() if " update" in line]
+        return result, update
+
+    def test_source_indexes_are_refreshed_from_the_distro_source_alone(self):
+        result, update = self.enable_deb_src()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Types: deb deb-src\n", self.ubuntu.read_text())
-        update = [line for line in self.log.read_text().splitlines() if line.endswith(" update")]
-        self.assertEqual(update, [f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=- update"])
+        self.assertEqual(update, [f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=- update"
+                                  " -o APT::Update::Error-Mode=any"])
+
+    def test_a_stalled_archive_refreshes_source_indexes_from_the_configured_mirror(self):
+        configured = self.ubuntu.read_text()
+        result, _, _ = self.install("false", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "apt/patina-configured/ubuntu.sources").read_text(), configured)
+        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu\n", self.ubuntu.read_text())
+        self.log.unlink()
+        # The archive refresh fails (a stall ends in timeout's nonzero status).
+        result, update = self.enable_deb_src(fail="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("refreshing from the runner's configured Ubuntu mirror", result.stdout)
+        self.assertEqual(len(update), 2)
+        changed = self.ubuntu.read_text()
+        self.assertIn("URIs: mirror+file:/etc/apt/apt-mirrors.txt\n", changed)
+        self.assertNotIn("archive.ubuntu.com/ubuntu\n", changed.split("security")[0])
+        self.assertEqual(changed.count("Types: deb deb-src\n"), 2)
+        self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", changed)
+
+    def test_a_failed_source_refresh_without_a_configured_mirror_fails(self):
+        result, update = self.enable_deb_src(fail="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(update), 1)
+
+    def test_restoring_the_configured_mirror_forgets_the_saved_entries(self):
+        result, _, _ = self.install("false", fail="2", github_actions="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "apt/patina-configured/ubuntu.sources").exists())
 
     def test_an_archive_cache_reuses_its_source_and_installs_offline(self):
         marker = self.root / "state/ubuntu-archive"
@@ -532,7 +566,15 @@ class AptInstall(unittest.TestCase):
         self.assertIn("apt-cache: ${{ matrix.platform == 'linux' && 'true' || 'false' }}", desktop)
         self.assertIn("uses: ./.github/actions/linux-sources", desktop)
         action = (ROOT / ".github/actions/linux-sources/action.yml").read_text()
-        self.assertIn("restore-keys: ${{ steps.identity.outputs.restore-prefix }}", action)
+        self.assertIn("restore-keys: ${{ steps.identity.outputs.restore-prefixes }}", action)
+        # Exact v2 entries carry the verified file records; v1 entries only supply bytes.
+        self.assertIn('prefix="linux-sources-v2-$architecture-"', action)
+        self.assertIn('echo "linux-sources-v1-$architecture-"', action)
+        # The archive refresh runs only when the cache does not cover the package.
+        collect = action.split("- name: Collect and verify sources", 1)[1]
+        self.assertLess(collect.index("native-sources.py linux-covered target/Patina.AppDir"),
+                        collect.index("bash tools/ci/enable-deb-src.sh"))
+        self.assertIn("else\n          bash tools/ci/enable-deb-src.sh\n        fi", collect)
 
     def test_image_refresh_can_restore_the_same_package_archives(self):
         script = SETUP.split("    - name: Identify the Linux packages\n", 1)[1]

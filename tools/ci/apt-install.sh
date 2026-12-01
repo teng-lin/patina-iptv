@@ -55,6 +55,9 @@ fi
 
 archive_sources=()
 original_sources=()
+# The image's own entries while a source points at the archive, for a later
+# refresh in the job (enable-deb-src.sh) to fall back to when the archive stalls.
+configured="$sources/patina-configured"
 switch_mirror() {
   local source
   # Keep the distro, pockets and Signed-By from the image's original entries.
@@ -64,6 +67,8 @@ switch_mirror() {
     if [ -f "$source" ] && grep -Eq "$mirror|$mirrorlist" "$source"; then
       archive_sources+=("$source")
       original_sources+=("$(cat "$source")")
+      as_root mkdir -p "$configured"
+      as_root cp "$source" "$configured/$(basename "$source")"
       as_root sed -i -E \
         -e "s@${mirror}@https://archive.ubuntu.com/ubuntu\\4@g" \
         -e "s@${mirrorlist}@https://archive.ubuntu.com/ubuntu\\1@g" "$source"
@@ -76,6 +81,7 @@ restore_mirror() {
   local i
   for i in "${!archive_sources[@]}"; do
     printf '%s\n' "${original_sources[i]}" | as_root tee "${archive_sources[i]}" > /dev/null
+    as_root rm -f "$configured/$(basename "${archive_sources[i]}")"
   done
   archive_sources=()
   original_sources=()

@@ -460,7 +460,11 @@ How the per-release archives of the remaining system libraries are produced:
    the signed archive index. A version that has left the index (a newer update
    was published after the runner image was built) uses the historical `.dsc`
    from the official Ubuntu HTTPS archive or Launchpad. Each source file must
-   match the size and checksum in that exact version’s description.
+   match the size and checksum in that exact version’s description. The
+   source cache (`.github/actions/linux-sources`, saved only by master runs)
+   keeps each verified file with a record of that version's file list; when it
+   holds every bundled version, the job checks the cached files against those
+   records and contacts no archive.
 3. **The archive and a `.json` manifest are released** next to the packages and
    listed in `SHA256SUMS`. The manifest names every file with its address and
    SHA-256; the archive contains the same manifest, `SOURCE.txt` and, on macOS,

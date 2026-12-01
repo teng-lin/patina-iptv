@@ -523,7 +523,12 @@ Where the image keeps Ubuntu's entries in `ubuntu.sources`, the script and the
 source index refresh (`tools/ci/enable-deb-src.sh`) read that file alone: the
 jobs need only Ubuntu packages, and an outage of one of the image's vendor
 feeds would fail the refresh. A job needing a vendor package must change this.
-A failed fetch retries once with the configured mirror. apt refreshes signed
+A failed fetch retries once with the configured mirror. The script keeps the
+image's own entries in `/etc/apt/patina-configured/` while the archive is in
+use, and the later source index refresh falls back to them the same way when
+the archive does not answer. That refresh is skipped entirely when the Linux
+source cache already holds every bundled version (docs/release.md). apt
+refreshes signed
 indexes and can reuse completed downloads across attempts. The install starts after the download
 finishes, and a failed install gets one offline retry after dpkg repair.
 apt gives up on a connection that sends nothing for 30 seconds.
