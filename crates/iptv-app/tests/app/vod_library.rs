@@ -1409,8 +1409,14 @@ fn exercise_admission(
     );
     assert_eq!(iptv_app::player_opens(0), opens, "Back opens no stream");
     step(app.press("id:vod-continue"));
+    // Aurora is already on the movies shelf, so wait for the shelf to
+    // become Continue watching's single title, not for Aurora's text.
+    step(app.wait_until(
+        "Continue watching shows only the movie played",
+        Duration::from_secs(5),
+        |screen| screen.count("id:vod-title") == Ok(1),
+    ));
     step(app.wait_for("text:/^Generated Aurora/"));
-    assert_eq!(app.screen().count("id:vod-title").unwrap(), 1);
     step(app.press("id:vod-screen >> label:Close"));
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
     step(app.wait_for("id:vod-screen"));
