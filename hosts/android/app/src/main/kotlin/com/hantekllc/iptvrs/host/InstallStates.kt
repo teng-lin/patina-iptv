@@ -30,8 +30,21 @@ internal object InstallStates {
     /** Android asked for confirmation but no system installer can show it. */
     const val UNAVAILABLE = 19
 
-    /** Room for the session's copy of the APK plus what installing it unpacks. */
-    fun spaceNeeded(length: Long): Long = length + maxOf(64L * 1024 * 1024, length / 2)
+    // The commit: handed to Android, or not.
+    const val COMMITTED = 0
+    const val COMMIT_FAILED = 1
+
+    /** A recording started meanwhile: the session is kept, not committed. */
+    const val COMMIT_RECORDING = 2
+
+    /**
+     * Room for the session's copy of the APK plus what installing it unpacks;
+     * with the APK already [staged] in a kept session, only the latter.
+     */
+    fun spaceNeeded(
+        length: Long,
+        staged: Boolean = false,
+    ): Long = (if (staged) 0L else length) + maxOf(64L * 1024 * 1024, length / 2)
 
     fun prepared(
         recording: Boolean,
@@ -40,6 +53,7 @@ internal object InstallStates {
         length: Long,
         code: Long,
         installed: Long,
+        staged: Boolean = false,
         // Queried last: the permission dialog polls this while it waits.
         allocatable: () -> Long,
     ): Int =
@@ -48,7 +62,7 @@ internal object InstallStates {
             !installer -> NO_INSTALLER
             code <= installed -> NOT_NEWER
             !permitted -> NEEDS_PERMISSION
-            allocatable() < spaceNeeded(length) -> NO_SPACE
+            allocatable() < spaceNeeded(length, staged) -> NO_SPACE
             else -> READY
         }
 

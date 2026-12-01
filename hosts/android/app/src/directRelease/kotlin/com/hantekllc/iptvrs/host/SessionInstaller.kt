@@ -43,15 +43,26 @@ internal class SessionInstaller : Installer {
     /** The confirmation was shown; Android may never answer a Back press. */
     @Volatile private var confirming = false
 
+    /** For abandoning a committed session from the result's thread. */
+    @Volatile private var appContext: Context? = null
+
     @Synchronized override fun cleanup(context: Context) {
         if (cleaned) return
         cleaned = true
         val installer = context.packageManager.packageInstaller
-        for (info in installer.mySessions) {
+        val sessions =
+            try {
+                installer.mySessions
+            } catch (_: RuntimeException) {
+                return
+            }
+        for (info in sessions) {
             if (info.sessionId in created) continue
+            // Runs at every launch: a session in an odd state must not stop
+            // Patina from starting.
             try {
                 installer.abandonSession(info.sessionId)
-            } catch (_: SecurityException) {
+            } catch (_: RuntimeException) {
             }
         }
     }
@@ -60,6 +71,7 @@ internal class SessionInstaller : Installer {
         context: Context,
         length: Long,
         code: Long,
+        staged: Boolean,
     ): Int {
         val manager = context.packageManager
 
@@ -71,6 +83,7 @@ internal class SessionInstaller : Installer {
             installer = systemInstaller(manager) != null,
             permitted = manager.canRequestPackageInstalls(),
             length = length,
+            staged = staged,
             code = code,
             installed = installed,
         ) {
@@ -88,6 +101,12 @@ internal class SessionInstaller : Installer {
         length: Long,
     ): Int {
         if (current != -1) abandon(context, current)
+        // An earlier attempt's session that Android still waits on (its
+        // confirmation left unanswered) holds a full copy of the APK: a new
+        // attempt replaces it. One Android is installing is left alone.
+        if (committed != -1 && state != InstallStates.WAITING) {
+            abandonCommitted(context)
+        }
         val installer = context.packageManager.packageInstaller
         val params =
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -153,6 +172,7 @@ internal class SessionInstaller : Installer {
     ): Boolean {
         val open = this.session
         if (session != current || stream != null || open == null) return false
+        appContext = context.applicationContext
         val result = Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName)
         // The installer adds the status and confirmation extras: mutable, and
         // explicit (required for a mutable PendingIntent from API 34).
@@ -233,10 +253,12 @@ internal class SessionInstaller : Installer {
                 } catch (_: RuntimeException) {
                     false
                 }
-            if (gone) {
-                confirming = false
-                state = InstallStates.DECLINED
-            }
+            // Gone: declined. Still there, with no answer: the confirmation
+            // was left (Home, or Back on a version that sends none). Either
+            // way the attempt is over; a new one replaces the session.
+            confirming = false
+            if (gone) committed = -1
+            state = InstallStates.DECLINED
         }, 3_000)
     }
 
@@ -257,6 +279,7 @@ internal class SessionInstaller : Installer {
         }
         if (confirm == null) {
             state = InstallStates.UNAVAILABLE
+            abandonCommitted(activity ?: appContext)
             return
         }
         state = InstallStates.CONFIRMING
@@ -275,6 +298,7 @@ internal class SessionInstaller : Installer {
             target.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0
         ) {
             state = InstallStates.UNAVAILABLE
+            abandonCommitted(activity)
             return
         }
         try {
@@ -282,7 +306,27 @@ internal class SessionInstaller : Installer {
             confirming = true
         } catch (_: RuntimeException) {
             state = InstallStates.UNAVAILABLE
+            abandonCommitted(activity)
         }
+    }
+
+    /**
+     * Abandons the committed session that can no longer be confirmed, so its
+     * copy of the APK does not stay until the next launch. Its late results
+     * no longer match [committed] and are ignored.
+     */
+    @Synchronized private fun abandonCommitted(context: Context?) {
+        val session = committed
+        if (session == -1) return
+        committed = -1
+        confirmation = null
+        confirming = false
+        if (context == null) return
+        try {
+            context.packageManager.packageInstaller.abandonSession(session)
+        } catch (_: RuntimeException) {
+        }
+        created -= session
     }
 
     /** The OS package installer; some boxes strip it. */

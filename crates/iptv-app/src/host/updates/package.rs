@@ -309,7 +309,11 @@ pub(crate) fn can_cancel_install(_owner: &Runtime) -> bool {
     return super::macos::cancelable();
     #[cfg(target_os = "linux")]
     return !_owner.app_update_file_commit_active();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    // Android holds a committed update until it answers: its confirmation
+    // would still appear after a cancel.
+    #[cfg(target_os = "android")]
+    return !super::android::committed_pending();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     true
 }
 
@@ -319,7 +323,11 @@ pub(crate) fn try_cancel_current(_owner: &Runtime) -> bool {
     return super::macos::try_cancel_current();
     #[cfg(target_os = "linux")]
     return !_owner.app_update_file_commit_active();
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    // Android holds a committed update until it answers: its confirmation
+    // would still appear after a cancel.
+    #[cfg(target_os = "android")]
+    return !super::android::committed_pending();
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
     true
 }
 

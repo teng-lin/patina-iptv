@@ -52,6 +52,17 @@ class InstallStatesTest {
         assertEquals(600L * 1024 * 1024, InstallStates.spaceNeeded(400L * 1024 * 1024))
     }
 
+    @Test fun aKeptDownloadNeedsOnlyRoomToInstallIt() {
+        // The APK is already in the kept session: its space is not counted twice.
+        val staged = InstallStates.spaceNeeded(apk, staged = true)
+        assertEquals(64L * 1024 * 1024, staged)
+        val state = { allocatable: Long ->
+            InstallStates.prepared(false, true, true, apk, 1_000_116, 1_000_115, staged = true) { allocatable }
+        }
+        assertEquals(InstallStates.READY, state(staged))
+        assertEquals(InstallStates.NO_SPACE, state(staged - 1))
+    }
+
     @Test fun everyInstallerStatusHasAPlainState() {
         val cases =
             mapOf(

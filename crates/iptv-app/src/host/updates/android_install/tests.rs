@@ -10,6 +10,10 @@ struct FakeDevice {
     begins: Cell<bool>,
     commits: Cell<bool>,
     settings: Cell<bool>,
+    /// The commit finds a recording started meanwhile.
+    recording_at_commit: Cell<bool>,
+    /// What each check was told: is the APK already staged in a kept session?
+    staged: RefCell<Vec<bool>>,
     kept: RefCell<Option<FakeSession>>,
     /// Session events: "begin", "commit", "abandon", "settings", "keep".
     log: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
@@ -56,7 +60,8 @@ impl FakeDevice {
 impl Device for FakeDevice {
     type Session = FakeSession;
 
-    fn prepare(&self, _: u64, _: u64) -> Prepared {
+    fn prepare(&self, _: u64, _: u64, staged: bool) -> Prepared {
+        self.staged.borrow_mut().push(staged);
         let mut prepared = self.prepared.borrow_mut();
         // The last answer stands for every later check.
         if prepared.len() > 1 {
@@ -66,22 +71,31 @@ impl Device for FakeDevice {
         }
     }
 
-    fn begin(&self, _: u64) -> Option<FakeSession> {
+    fn begin(&self, _: u64) -> Boxed<'_, Option<FakeSession>> {
         self.log.lock().unwrap().push("begin");
-        self.begins.get().then(|| FakeSession {
+        let session = self.begins.get().then(|| FakeSession {
             log: self.log.clone(),
             committed: false,
-        })
+        });
+        Box::pin(async move { session })
     }
 
-    fn commit(&self, mut session: FakeSession) -> bool {
+    fn commit(&self, mut session: FakeSession) -> Commit<FakeSession> {
+        if self.recording_at_commit.get() {
+            self.log.lock().unwrap().push("commit deferred");
+            return Commit::Recording(session);
+        }
         session.committed = self.commits.get();
         self.log.lock().unwrap().push(if session.committed {
             "commit"
         } else {
             "commit refused"
         });
-        session.committed
+        if session.committed {
+            Commit::Committed
+        } else {
+            Commit::Failed
+        }
     }
 
     fn open_settings(&self) -> bool {
@@ -209,15 +223,19 @@ fn a_ready_device_streams_commits_and_waits_for_android_s_confirmation() {
 }
 
 #[test]
-fn a_failed_download_abandons_the_session_and_never_commits() {
+fn a_failed_download_abandons_the_session_and_offers_try_again() {
     let device = FakeDevice::new(&[Prepared::Ready]);
-    let screen = FakeScreen::new(&[]);
+    let screen = FakeScreen::new(&[Answer::Dismissed]);
     run(&device, &screen, false);
     assert_eq!(device.log(), ["begin", "abandon"]);
+    assert_eq!(screen.notices(), ["Downloading…"]);
+    let dialogs = screen.dialogs.borrow();
+    assert_eq!(dialogs[0].title, "Update failed");
     assert_eq!(
-        screen.notices(),
-        ["Downloading…", "Update download failed. Try again."]
+        dialogs[0].body,
+        Text::from("Update download failed. Try again.")
     );
+    assert_eq!(dialogs[0].actions, [("retry", "Try again")]);
 }
 
 #[test]
@@ -228,10 +246,43 @@ fn closing_the_panel_during_the_download_keeps_the_verified_session_for_later() 
     assert_eq!(run(&device, &screen, true), 1);
     assert_eq!(device.log(), ["begin", "keep"]);
     // Asked again: no second download, straight to Android's confirmation.
+    device.staged.borrow_mut().clear();
     let screen = FakeScreen::new(&[]);
     assert_eq!(run(&device, &screen, true), 0);
     assert_eq!(device.log(), ["begin", "keep", "commit"]);
     assert!(!screen.notices().contains(&"Downloading…"));
+    // The space check knew the APK was already staged: not counted twice.
+    assert!(device.staged.borrow()[0]);
+}
+
+#[test]
+fn a_kept_session_goes_back_when_the_attempt_stops_before_using_it() {
+    let device = FakeDevice::new(&[Prepared::Ready]);
+    let screen = FakeScreen::new(&[]);
+    screen.closed.set(true);
+    run(&device, &screen, true);
+    // Asked again, and a recording has started meanwhile.
+    device
+        .prepared
+        .replace([Prepared::Recording].into_iter().collect());
+    let screen = FakeScreen::new(&[]);
+    run(&device, &screen, true);
+    assert_eq!(device.log(), ["begin", "keep", "keep"]);
+    assert!(device.kept.borrow().is_some(), "still kept, not abandoned");
+}
+
+#[test]
+fn a_recording_that_starts_at_the_commit_keeps_the_verified_session() {
+    let device = FakeDevice::new(&[Prepared::Ready]);
+    device.recording_at_commit.set(true);
+    let screen = FakeScreen::new(&[]);
+    run(&device, &screen, true);
+    assert_eq!(device.log(), ["begin", "commit deferred", "keep"]);
+    assert_eq!(screen.notices().last(), Some(&RECORDING));
+    assert!(
+        screen.dialogs.borrow().is_empty(),
+        "not reported as a failure"
+    );
 }
 
 #[test]
@@ -282,13 +333,19 @@ fn without_a_settings_screen_the_dialog_shows_plain_steps() {
 fn show_steps_then_try_again_checks_the_permission_again() {
     let device = FakeDevice::new(&[Prepared::NeedsPermission, Prepared::Ready])
         .outcomes(&[Outcome::Declined]);
-    let screen = FakeScreen::new(&[Answer::Action("steps"), Answer::Action("retry")]);
+    let screen = FakeScreen::new(&[
+        Answer::Action("steps"),
+        Answer::Action("retry"),
+        Answer::Dismissed,
+    ]);
     run(&device, &screen, true);
     assert_eq!(device.log(), ["begin", "commit"]);
-    assert_eq!(
-        screen.notices().last(),
-        Some(&"The installation was cancelled.")
-    );
+    // Declined on Android's screen: said so, with Try again.
+    let dialogs = screen.dialogs.borrow();
+    let declined = dialogs.last().unwrap();
+    assert_eq!(declined.title, "Update cancelled");
+    assert_eq!(declined.body, Text::from("The installation was cancelled."));
+    assert_eq!(declined.actions, [("retry", "Try again")]);
 }
 
 #[test]

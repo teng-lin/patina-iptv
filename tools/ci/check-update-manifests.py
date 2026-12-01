@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 PERMISSION = "android.permission.REQUEST_INSTALL_PACKAGES"
-ACTIVITY = "com.hantekllc.iptvrs.host.DirectUpdateActivity"
+RECEIVER = "com.hantekllc.iptvrs.host.InstallResultReceiver"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
@@ -17,9 +17,11 @@ def check(apk, aab):
     manifest = ET.fromstring(subprocess.check_output([analyzer, "manifest", "print", apk]))
     if not any(p.get(ANDROID + "name") == PERMISSION for p in manifest.findall("uses-permission")):
         raise ValueError("direct APK lacks install permission")
-    activities = [a for a in manifest.findall("application/activity") if a.get(ANDROID + "name") == ACTIVITY]
-    if len(activities) != 1 or activities[0].get(ANDROID + "exported") != "false":
-        raise ValueError("direct APK installer must be private")
+    # The PackageInstaller session's result: only our explicit PendingIntent
+    # may reach it.
+    receivers = [r for r in manifest.findall("application/receiver") if r.get(ANDROID + "name") == RECEIVER]
+    if len(receivers) != 1 or receivers[0].get(ANDROID + "exported") != "false":
+        raise ValueError("direct APK install result receiver must be private")
     with zipfile.ZipFile(aab) as bundle:
         # AAPT2's protobuf XmlNode stores element and attribute strings as UTF-8.
         # Requiring the base manifest and a known cleartext permission also
@@ -30,7 +32,7 @@ def check(apk, aab):
         for name in bundle.namelist():
             if name.endswith("/manifest/AndroidManifest.xml"):
                 data = bundle.read(name)
-                if PERMISSION.encode() in data or b"DirectUpdateActivity" in data:
+                if PERMISSION.encode() in data or b"InstallResultReceiver" in data:
                     raise ValueError(f"store module contains direct install capability: {name}")
 
 

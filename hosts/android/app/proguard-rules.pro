@@ -56,11 +56,11 @@
 }
 
 -keepclassmembers,allowoptimization class com.hantekllc.iptvrs.host.UpdateHost {
-    static int prepare(long, long);
+    static int prepare(long, long, boolean);
     static int begin(long);
     static boolean write(int, byte[]);
     static boolean finish(int);
-    static boolean commit(int);
+    static int commit(int);
     static void abandon(int);
     static boolean openSettings();
     static int installState();

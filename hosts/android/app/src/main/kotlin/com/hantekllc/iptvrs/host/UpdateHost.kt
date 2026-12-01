@@ -11,10 +11,12 @@ internal interface Installer {
     /** Once per process: abandon sessions an earlier process left behind. */
     fun cleanup(context: Context)
 
+    /** With [staged], the APK is already in a kept session: only room to install it counts. */
     fun prepare(
         context: Context,
         length: Long,
         code: Long,
+        staged: Boolean,
     ): Int
 
     /** A new session's id, or -1. */
@@ -84,7 +86,11 @@ internal object UpdateHost {
                     .newInstance() as Installer
             }.getOrNull()
         installer = found
-        found?.cleanup(activity.applicationContext)
+        try {
+            found?.cleanup(activity.applicationContext)
+        } catch (_: RuntimeException) {
+            // A launch must never fail on the previous attempt's leftovers.
+        }
         // The handoff before PackageInstaller sessions staged APKs here.
         val cache = activity.cacheDir
         Thread {
@@ -134,11 +140,12 @@ internal object UpdateHost {
     @JvmStatic fun prepare(
         length: Long,
         code: Long,
+        staged: Boolean,
     ): Int {
         val context = application ?: return InstallStates.NO_INSTALLER
         val installer = installer ?: return InstallStates.NO_INSTALLER
         return try {
-            installer.prepare(context, length, code)
+            installer.prepare(context, length, code, staged)
         } catch (_: RuntimeException) {
             InstallStates.NO_INSTALLER
         }
@@ -163,10 +170,16 @@ internal object UpdateHost {
     @JvmStatic fun finish(session: Int): Boolean = installer?.finish(session) ?: false
 
     // Android's confirmation opens now, or when Patina is next in front.
-    @JvmStatic fun commit(session: Int): Boolean {
-        val context = application ?: return false
-        if (RecordingHost.updateMustWait()) return false
-        return installer?.commit(context, session) ?: false
+    // [InstallStates.COMMITTED], [InstallStates.COMMIT_RECORDING] (the
+    // session is kept for later) or [InstallStates.COMMIT_FAILED].
+    @JvmStatic fun commit(session: Int): Int {
+        val context = application ?: return InstallStates.COMMIT_FAILED
+        if (RecordingHost.updateMustWait()) return InstallStates.COMMIT_RECORDING
+        return if (installer?.commit(context, session) == true) {
+            InstallStates.COMMITTED
+        } else {
+            InstallStates.COMMIT_FAILED
+        }
     }
 
     @JvmStatic fun abandon(session: Int) {

@@ -5,7 +5,7 @@ use jni::{
 };
 use std::sync::OnceLock;
 
-use super::android_install::{Device, Outcome, Prepared};
+use super::android_install::{Boxed, Commit, Device, Outcome, Prepared};
 use iptv_runtime::app_updates::UpdateSink;
 
 static HOST: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
@@ -20,16 +20,31 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_UpdateHost_initialize(
     }
 }
 
+/// Calls into `UpdateHost`. The thread stays attached (a download's every
+/// chunk comes from the blocking pool), so each call runs in a local frame
+/// that frees its references, also when it fails.
 fn with_host<T>(
     call: impl FnOnce(&mut jni::JNIEnv, &JClass) -> jni::errors::Result<T>,
 ) -> Option<T> {
     let (vm, class) = HOST.get()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let result = call(&mut env, class.as_obj().into());
+    let mut env = vm.attach_current_thread_permanently().ok()?;
+    let result = env.with_local_frame(8, |env| call(env, class.as_obj().into()));
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
     }
     result.ok()
+}
+
+/// Whether Android holds a committed update whose answer is still to come:
+/// it can no longer be cancelled from Patina.
+pub(super) fn committed_pending() -> bool {
+    // `InstallStates.WAITING` and `CONFIRMING`.
+    matches!(
+        with_host(|env, class| env
+            .call_static_method(class, "installState", "()I", &[])?
+            .i()),
+        Some(11 | 12)
+    )
 }
 
 fn long(value: u64) -> Option<i64> {
@@ -54,16 +69,13 @@ impl UpdateSink for Session {
         let id = self.id;
         let written = with_host(|env, class| {
             let array = env.byte_array_from_slice(bytes)?;
-            let written = env
-                .call_static_method(
-                    class,
-                    "write",
-                    "(I[B)Z",
-                    &[JValue::Int(id), JValue::Object(&array)],
-                )?
-                .z();
-            env.delete_local_ref(array)?;
-            written
+            env.call_static_method(
+                class,
+                "write",
+                "(I[B)Z",
+                &[JValue::Int(id), JValue::Object(&array)],
+            )?
+            .z()
         });
         if written == Some(true) {
             Ok(())
@@ -99,7 +111,7 @@ impl Drop for Session {
 impl Device for AndroidDevice<'_> {
     type Session = Session;
 
-    fn prepare(&self, length: u64, code: u64) -> Prepared {
+    fn prepare(&self, length: u64, code: u64, staged: bool) -> Prepared {
         let (Some(length), Some(code)) = (long(length), long(code)) else {
             return Prepared::NoInstaller;
         };
@@ -107,34 +119,52 @@ impl Device for AndroidDevice<'_> {
             env.call_static_method(
                 class,
                 "prepare",
-                "(JJ)I",
-                &[JValue::Long(length), JValue::Long(code)],
+                "(JJZ)I",
+                &[
+                    JValue::Long(length),
+                    JValue::Long(code),
+                    JValue::Bool(staged.into()),
+                ],
             )?
             .i()
         });
         Prepared::from_code(state.unwrap_or(-1))
     }
 
-    fn begin(&self, length: u64) -> Option<Session> {
-        let length = long(length)?;
-        let id = with_host(|env, class| {
-            env.call_static_method(class, "begin", "(J)I", &[JValue::Long(length)])?
-                .i()
-        })?;
-        (id >= 0).then_some(Session {
-            id,
-            committed: false,
+    fn begin(&self, length: u64) -> Boxed<'_, Option<Session>> {
+        Box::pin(async move {
+            let length = long(length)?;
+            tokio::task::spawn_blocking(move || {
+                let id = with_host(|env, class| {
+                    env.call_static_method(class, "begin", "(J)I", &[JValue::Long(length)])?
+                        .i()
+                })?;
+                (id >= 0).then_some(Session {
+                    id,
+                    committed: false,
+                })
+            })
+            .await
+            .ok()
+            .flatten()
         })
     }
 
-    fn commit(&self, mut session: Session) -> bool {
+    fn commit(&self, mut session: Session) -> Commit<Session> {
         let id = session.id;
-        session.committed = with_host(|env, class| {
-            env.call_static_method(class, "commit", "(I)Z", &[JValue::Int(id)])?
-                .z()
-        })
-        .unwrap_or(false);
-        session.committed
+        // `InstallStates.COMMITTED` / `COMMIT_RECORDING` / `COMMIT_FAILED`.
+        match with_host(|env, class| {
+            env.call_static_method(class, "commit", "(I)I", &[JValue::Int(id)])?
+                .i()
+        }) {
+            Some(0) => {
+                session.committed = true;
+                Commit::Committed
+            }
+            Some(2) => Commit::Recording(session),
+            // Dropped uncommitted: abandoned.
+            _ => Commit::Failed,
+        }
     }
 
     fn open_settings(&self) -> bool {

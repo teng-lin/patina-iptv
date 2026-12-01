@@ -63,13 +63,27 @@ impl Outcome {
     }
 }
 
+/// What became of a commit (`UpdateHost.commit`).
+pub(super) enum Commit<S> {
+    /// Android has it: its confirmation follows.
+    Committed,
+    /// A recording started meanwhile: the verified session comes back.
+    Recording(S),
+    /// Android could not take it; the session was abandoned.
+    Failed,
+}
+
 pub(super) trait Device {
     /// Dropping it unfinished abandons the session.
     type Session: UpdateSink;
-    fn prepare(&self, length: u64, code: u64) -> Prepared;
-    fn begin(&self, length: u64) -> Option<Self::Session>;
-    /// Hands the verified session to Android; false means it was abandoned.
-    fn commit(&self, session: Self::Session) -> bool;
+    /// With `staged`, the APK is already in a kept session: only the room
+    /// to install it counts.
+    fn prepare(&self, length: u64, code: u64, staged: bool) -> Prepared;
+    /// Creates the session, off the UI thread: Android allocates the APK's
+    /// whole length before it returns.
+    fn begin(&self, length: u64) -> Boxed<'_, Option<Self::Session>>;
+    /// Hands the verified session to Android.
+    fn commit(&self, session: Self::Session) -> Commit<Self::Session>;
     fn open_settings(&self) -> bool;
     fn outcome(&self) -> Outcome;
     /// Keeps the verified, uncommitted session for this device's asset
@@ -183,6 +197,21 @@ pub(super) fn space_needed(length: u64) -> u64 {
     length + (64 * 1024 * 1024).max(length / 2)
 }
 
+/// A session kept from an earlier attempt, taken for this one: whatever this
+/// attempt does not use goes back to be kept.
+struct Kept<'d, D: Device> {
+    device: &'d D,
+    session: Option<D::Session>,
+}
+
+impl<D: Device> Drop for Kept<'_, D> {
+    fn drop(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.device.retain(session);
+        }
+    }
+}
+
 /// Installs the verified update, again for as long as a failure's dialog is
 /// answered with Try again. `download` streams the verified asset into the
 /// session and returns it only when the length and SHA-256 matched.
@@ -217,12 +246,21 @@ where
     F: Fn(D::Session) -> Fut,
     Fut: Future<Output = Option<D::Session>>,
 {
-    let permitted = || device.prepare(length, code) != Prepared::NeedsPermission;
+    // A download finished while the panel was closed is offered without a
+    // second one, and its space is not counted twice.
+    let mut kept = Kept {
+        device,
+        session: device.take(),
+    };
+    let staged = kept.session.is_some();
+    let permitted = || device.prepare(length, code, staged) != Prepared::NeedsPermission;
     'prepare: loop {
         if screen.cancelled() {
+            // Cancelling abandons a kept session too.
+            drop(kept.session.take());
             return false;
         }
-        match device.prepare(length, code) {
+        match device.prepare(length, code, staged) {
             Prepared::Ready => break,
             Prepared::Recording => {
                 screen.notify(RECORDING);
@@ -266,22 +304,26 @@ where
         }
     }
     let failed = |body: &'static str| retry_or_close(key("Update failed"), body);
-    // A download finished after the panel closed is offered without a second one.
-    let session = if let Some(session) = device.take() {
+    let session = if let Some(session) = kept.session.take() {
         session
     } else {
         screen.notify(key("Downloading…"));
-        let Some(session) = device.begin(length) else {
+        let Some(session) = device.begin(length).await else {
             let dialog = failed(key(
                 "Android could not prepare the installation. Try again.",
             ));
             return screen.ask(dialog, None).await == Answer::Action("retry");
         };
-        let Some(session) = download(session).await else {
-            if !screen.cancelled() {
-                screen.notify(key("Update download failed. Try again."));
-            }
+        // Cancelled while Android allocated it: abandoned.
+        if screen.cancelled() {
             return false;
+        }
+        let Some(session) = download(session).await else {
+            if screen.cancelled() {
+                return false;
+            }
+            let dialog = failed(key("Update download failed. Try again."));
+            return screen.ask(dialog, None).await == Answer::Action("retry");
         };
         session
     };
@@ -293,14 +335,23 @@ where
         device.retain(session);
         return false;
     }
-    if device.prepare(length, code) == Prepared::Recording {
+    if device.prepare(length, code, true) == Prepared::Recording {
         device.retain(session);
         screen.notify(RECORDING);
         return false;
     }
-    if !device.commit(session) {
-        let dialog = failed(key("Android could not open the installer. Try again."));
-        return screen.ask(dialog, None).await == Answer::Action("retry");
+    match device.commit(session) {
+        Commit::Committed => {}
+        // A recording started at the last moment: kept, as above.
+        Commit::Recording(session) => {
+            device.retain(session);
+            screen.notify(RECORDING);
+            return false;
+        }
+        Commit::Failed => {
+            let dialog = failed(key("Android could not open the installer. Try again."));
+            return screen.ask(dialog, None).await == Answer::Action("retry");
+        }
     }
     screen.notify(key("Confirm the installation on the Android screen."));
     loop {
@@ -318,10 +369,10 @@ where
                 screen.notify(key("Update installed. Patina will restart."));
                 return false;
             }
-            Outcome::Declined => {
-                screen.notify(key("The installation was cancelled."));
-                return false;
-            }
+            Outcome::Declined => retry_or_close(
+                key("Update cancelled"),
+                key("The installation was cancelled."),
+            ),
             Outcome::Refused => failed(key("Android refused this update package.")),
             Outcome::Storage => failed(key(
                 "There was not enough space to install the update. Free up space, then try again.",
@@ -354,11 +405,13 @@ impl<P: super::UpdatePrompts> Screen for PromptScreen<'_, P> {
                 .title(prompts.translate(dialog.title))
                 .description(description)
                 .close_on_escape(true);
-            for (id, label) in &dialog.actions {
-                options = options.action(*id, prompts.translate(label));
-            }
+            // NSH makes the last button Android's positive one, which Android
+            // focuses for a remote: the cancel first, the main action last.
             let (cancel, label) = dialog.cancel;
             options = options.cancel(cancel, prompts.translate(label));
+            for (id, label) in dialog.actions.iter().rev() {
+                options = options.action(*id, prompts.translate(label));
+            }
             let shown = options.show();
             let closer = shown.closer();
             let resolved = std::cell::Cell::new(false);
