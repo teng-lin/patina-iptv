@@ -3,8 +3,9 @@
 //! in the video layer's view (`video.rs`): a `GtkGLArea` on Linux
 //! ([`gtk`]), an `NSView` backed by a `CAOpenGLLayer` on macOS ([`mac`]),
 //! a `UIView` whose layer is a `CAEAGLLayer` on iOS and iPadOS ([`ios`],
-//! OpenGL ES 3, MPVKit's libmpv). Windows uses the software render API
-//! and composes its frames with Direct2D ([`win`]).
+//! OpenGL ES 3, MPVKit's libmpv). Windows uses ANGLE (OpenGL ES on D3D11)
+//! with shared `ID3D11Texture2D` surfaces composed via Direct2D ([`win`],
+//! [`win_angle`]), falling back to the software render API if unavailable.
 //! In-process; the app's UI draws above it as above any view. Layout
 //! changes resize the view; the mpv instance lives as long as the
 //! component. Nothing is process-wide but the registry mpv's threads find
@@ -62,6 +63,8 @@ mod map;
 mod pip;
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+mod win_angle;
 mod worker;
 #[cfg(windows)]
 use win as platform;
@@ -205,6 +208,8 @@ struct State {
     url: Option<String>,
     token: i64,
     seek_id: u64,
+    #[cfg(windows)]
+    last_seekable_ms: Option<u64>,
     first_rendered: bool,
     /// The source is a live channel (bridged, see [`worker`]).
     live: bool,
@@ -339,6 +344,8 @@ impl Inner {
                 url: None,
                 token: 0,
                 seek_id: 0,
+                #[cfg(windows)]
+                last_seekable_ms: None,
                 first_rendered: false,
                 live: false,
                 headers: Vec::new(),
@@ -570,6 +577,10 @@ impl Inner {
             st.token = token;
             if changed {
                 st.seek_id = 0;
+                #[cfg(windows)]
+                {
+                    st.last_seekable_ms = None;
+                }
                 st.first_rendered = false;
             }
             st.live = live;
@@ -1058,9 +1069,16 @@ impl Inner {
                 duration,
                 seekable,
             } => {
-                let state = self.state.borrow();
-                if self.current(&state) && !state.live && state.token as u64 == token {
+                let matches = {
+                    let state = self.state.borrow();
+                    self.current(&state) && !state.live && state.token as u64 == token
+                };
+                if matches {
                     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+                    #[cfg(windows)]
+                    if seekable {
+                        self.state.borrow_mut().last_seekable_ms = Some(ms);
+                    }
                     let duration_ms = duration.map(|value| (value * 1000.0).round() as u64);
                     out.push(
                         PlayerEvent::Timeline {

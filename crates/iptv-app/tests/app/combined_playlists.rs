@@ -2918,3 +2918,329 @@ fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
         step(app.wait_for_gone(checkbox, Duration::from_secs(5)));
     }
 }
+
+/// Two playlists, Alpha and Beta, each with "Shared" and "Only <name>",
+/// shown together, with favorites starred in the order `favorites` names
+/// them, as (playlist, channel name). Returns the app, the store's path and
+/// the playlists' ids.
+fn favorites_fixture(
+    home: &crate::isolated::Home,
+    favorites: &[(&str, &str)],
+    prepare: impl FnOnce(&mut Store, SourceId, SourceId),
+) -> (Headless, std::path::PathBuf, SourceId, SourceId) {
+    let dir = crate::isolated::data_dir(home.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut settings = Settings::new();
+    settings
+        .set("guide.stay_on_guide", Value::Bool(true))
+        .unwrap();
+    settings
+        .set("general.resume_last_channel", Value::Bool(false))
+        .unwrap();
+    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
+    let path = dir.join("iptv.sqlite");
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let alpha = seed(&mut store, home.path(), "Alpha");
+    let beta = seed(&mut store, home.path(), "Beta");
+    for (playlist, name) in favorites {
+        let source = if *playlist == "Alpha" { alpha } else { beta };
+        let id = channel_id(&store, source, name);
+        store.set_favorite(source, &id, true).unwrap();
+    }
+    prepare(&mut store, alpha, beta);
+    drop(store);
+    let app = Headless::start(EngineConfig {
+        viewport: Size::new(px(1920.0), px(1080.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    })
+    .unwrap();
+    (app, path, alpha, beta)
+}
+
+fn channel_id(store: &Store, source: SourceId, name: &str) -> iptv_providers::ContentId {
+    store
+        .load_channels(source, &ChannelQuery::default())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == name)
+        .unwrap_or_else(|| panic!("no channel {name}"))
+        .channel
+        .id
+}
+
+/// The saved favorites, as (playlist, channel name), in their one order.
+fn saved_favorites(path: &Path, alpha: SourceId) -> Vec<(String, String)> {
+    let store = crate::isolated::open_database(path).unwrap();
+    store
+        .all_favorites()
+        .unwrap()
+        .into_iter()
+        .map(|(source, id)| {
+            let name = store
+                .channel(source, &iptv_providers::ContentId::from_stored(id.clone()))
+                .unwrap()
+                .map_or(id, |row| row.name);
+            let playlist = if source == alpha { "Alpha" } else { "Beta" };
+            (playlist.to_owned(), name)
+        })
+        .collect()
+}
+
+fn named(favorites: &[(&str, &str)]) -> Vec<(String, String)> {
+    favorites
+        .iter()
+        .map(|(playlist, name)| ((*playlist).to_owned(), (*name).to_owned()))
+        .collect()
+}
+
+/// The guide's rows show these channels (starred), in this order.
+#[track_caller]
+fn rows_in_order(app: &mut Headless, names: &[&str]) {
+    for (index, name) in names.iter().enumerate() {
+        step(app.wait_for(&format!("id:guide-row >> nth={index} >> text:★ {name}")));
+    }
+}
+
+#[track_caller]
+fn open_favorites(app: &mut Headless) {
+    step(app.wait_for_within("id:guide-row", Duration::from_secs(20)));
+    crate::personalization::group(app, "Favorites");
+    step(app.wait_for("role:grid[Favorites]"));
+}
+
+/// With All playlists on, Favorites reorder like any group (#509): the
+/// draft order labels each row with its playlist, and saving it keeps
+/// one order across the playlists.
+#[test]
+fn all_playlists_favorites_reorder_as_one_list() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, path, alpha, _) = favorites_fixture(
+        &home,
+        &[
+            ("Alpha", "Shared"),
+            ("Beta", "Only Beta"),
+            ("Alpha", "Only Alpha"),
+        ],
+        |_, _, _| {},
+    );
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Shared", "Only Beta", "Only Alpha"]);
+    crate::personalization::menu(&mut app, "Reorder channel");
+    step(app.wait_for("id:guide-reorder-handle"));
+    // Same-named channels of two playlists are told apart in the draft.
+    step(app.wait_for("id:guide-row >> text:★ Shared · Alpha"));
+    step(app.wait_for("id:guide-row >> text:★ Only Beta · Beta"));
+    step(app.wait_for("id:guide-ui >> label:Only Beta, Beta"));
+    step(app.drag(
+        "id:guide-row >> nth=2 >> id:guide-reorder-handle",
+        nsh_core::geometry::point(px(0.0), px(-105.0)),
+    ));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Only Alpha · Alpha"));
+    step(app.press("id:organization-screen >> text:Save"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    rows_in_order(&mut app, &["Only Alpha", "Shared", "Only Beta"]);
+    // The player's channel list numbers them in the same order.
+    for row in ["1  Only Alpha", "2  Shared", "3  Only Beta"] {
+        step(app.wait_for(&format!("id:channel-list >> text:{row}")));
+    }
+    let expected = named(&[
+        ("Alpha", "Only Alpha"),
+        ("Alpha", "Shared"),
+        ("Beta", "Only Beta"),
+    ]);
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the order saved",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha) == expected,
+    ));
+}
+
+/// The Favorites group menu and Group options… offer Reorder channel with
+/// All playlists on, once two favorites are shown (#509).
+#[test]
+fn all_playlists_favorites_offer_reorder_from_the_group_menus() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _, _, _) = favorites_fixture(
+        &home,
+        &[("Alpha", "Shared"), ("Beta", "Only Beta")],
+        |_, _, _| {},
+    );
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Shared", "Only Beta"]);
+    let reorder = "id:menu-panel >> role:menuitem[Reorder channel]";
+    // The Favorites group's own menu.
+    step(app.open_guide_groups());
+    step(app.long_press("id:guide-groups >> text:Favorites"));
+    step(app.wait_for(reorder));
+    assert!(!app.screen().accessibility_state(reorder).unwrap().disabled);
+    step(app.press(reorder));
+    step(app.wait_for("id:guide-reorder-handle"));
+    step(app.press("id:organization-screen >> text:Cancel"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    // Group options… from a program's menu.
+    crate::personalization::open_program_menu(&mut app);
+    step(app.press("id:menu-panel >> text:Group options…"));
+    step(app.wait_for(reorder));
+    assert!(!app.screen().accessibility_state(reorder).unwrap().disabled);
+    step(app.back());
+    step(app.wait_for_gone(reorder, Duration::from_secs(5)));
+    // One favorite left: nothing to reorder.
+    crate::personalization::menu(&mut app, "Manage favorites…");
+    step(app.press("text:Only Beta"));
+    step(app.press("text:Done"));
+    rows_in_order(&mut app, &["Shared"]);
+    step(app.wait_for_gone("id:guide-row >> nth=1", Duration::from_secs(5)));
+    crate::personalization::open_program_menu(&mut app);
+    assert!(app.screen().accessibility_state(reorder).unwrap().disabled);
+}
+
+/// A hidden playlist's favorites keep their places through a reorder of
+/// the others, and are back in them, at once, when it is shown again.
+#[test]
+fn a_hidden_playlists_favorites_keep_their_places_through_a_reorder() {
+    let Some(home) = isolated!() else { return };
+    let gamma_home = home.path().to_owned();
+    let (mut app, path, alpha, beta) = favorites_fixture(
+        &home,
+        &[
+            ("Alpha", "Shared"),
+            ("Beta", "Only Beta"),
+            ("Alpha", "Only Alpha"),
+        ],
+        move |store, _, beta| {
+            seed(store, &gamma_home, "Gamma");
+            store
+                .set_source_policy(
+                    beta,
+                    SourcePolicy {
+                        enabled: false,
+                        refresh_on_start: false,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            store.set_all_playlists(true).unwrap();
+        },
+    );
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Shared", "Only Alpha"]);
+    crate::personalization::menu(&mut app, "Reorder channel");
+    step(app.wait_for("id:guide-reorder-handle"));
+    step(app.drag(
+        "id:guide-row >> nth=1 >> id:guide-reorder-handle",
+        nsh_core::geometry::point(px(0.0), px(-60.0)),
+    ));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Only Alpha · Alpha"));
+    step(app.press("id:organization-screen >> text:Save"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    rows_in_order(&mut app, &["Only Alpha", "Shared"]);
+    // Beta's favorite kept its place, the second.
+    let expected = named(&[
+        ("Alpha", "Only Alpha"),
+        ("Beta", "Only Beta"),
+        ("Alpha", "Shared"),
+    ]);
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the order saved",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha) == expected,
+    ));
+    // Shown again (from Settings): back in its place, without a restart.
+    playlists(&mut app);
+    step(app.press(&row("Beta")));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "Beta shown",
+        Duration::from_secs(5),
+        || {
+            crate::isolated::open_database(&path)
+                .unwrap()
+                .source_policy(beta)
+                .unwrap()
+                .enabled
+        },
+    ));
+    step(app.press("id:settings-content >> role:button[Close]"));
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Only Alpha", "Only Beta", "Shared"]);
+}
+
+/// A favorite whose channel the playlist's latest update no longer has is
+/// kept and said so above the Favorites; the person can remove it, after
+/// a question that keeps it by default (#509).
+#[test]
+fn missing_favorites_are_shown_and_removed_on_request() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, path, alpha, _) = favorites_fixture(
+        &home,
+        &[("Alpha", "Shared"), ("Beta", "Only Beta")],
+        |store, alpha, _| {
+            store
+                .set_favorite(
+                    alpha,
+                    &iptv_providers::ContentId::from_stored("generated-gone"),
+                    true,
+                )
+                .unwrap();
+        },
+    );
+    open_favorites(&mut app);
+    rows_in_order(&mut app, &["Shared", "Only Beta"]);
+    let banner = "id:missing-favorites-banner";
+    step(app.wait_for(&format!(
+        "{banner} >> text:1 favorite isn't in Alpha's latest update"
+    )));
+    // Not a row: the list holds the two channels only.
+    assert_eq!(app.screen().count("id:guide-row").unwrap(), 2);
+    // The question keeps them unless the person says otherwise.
+    step(app.press("id:missing-favorites-review"));
+    step(app.wait_for(
+        "text:Remove 1 favorite that isn't in Alpha's latest update? If the provider brings it back, it won't be a favorite.",
+    ));
+    step(app.press("id:chooser-layer >> text:Keep favorites"));
+    step(app.wait_for(banner));
+    assert_eq!(saved_favorites(&path, alpha).len(), 3);
+    step(app.press("id:missing-favorites-review"));
+    step(app.press("id:chooser-layer >> text:Remove 1"));
+    step(app.wait_for_gone(banner, Duration::from_secs(5)));
+    let expected = named(&[("Alpha", "Shared"), ("Beta", "Only Beta")]);
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the missing favorite removed",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha) == expected,
+    ));
+    rows_in_order(&mut app, &["Shared", "Only Beta"]);
+}
+
+/// Every favorite missing: the empty Favorites say so, with the removal
+/// at hand, also with a remote.
+#[test]
+fn an_empty_favorites_view_of_missing_favorites_offers_their_removal() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, path, alpha, _) = favorites_fixture(&home, &[], |store, alpha, _| {
+        store
+            .set_favorite(
+                alpha,
+                &iptv_providers::ContentId::from_stored("generated-gone"),
+                true,
+            )
+            .unwrap();
+    });
+    step(app.wait_for_within("id:guide-row", Duration::from_secs(20)));
+    crate::personalization::group(&mut app, "Favorites");
+    step(app.wait_for("text:Your favorite from Alpha isn't in its latest update."));
+    assert!(!app.shows("id:missing-favorites-banner"));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:chooser-layer >> text:Remove 1"));
+    step(app.press("id:chooser-layer >> text:Remove 1"));
+    step(app.wait_for("text:/^No favorite channels yet/"));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "the missing favorite removed",
+        Duration::from_secs(5),
+        || saved_favorites(&path, alpha).is_empty(),
+    ));
+}

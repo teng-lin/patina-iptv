@@ -168,6 +168,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "retire_scheduled_recordings",
         sql: include_str!("../migrations/0028_retire_scheduled_recordings.sql"),
     },
+    Migration {
+        version: 29,
+        name: "one_favorites_order",
+        sql: include_str!("../migrations/0029_one_favorites_order.sql"),
+    },
 ];
 
 /// The schema version this build writes.

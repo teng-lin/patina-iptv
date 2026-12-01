@@ -38,7 +38,10 @@ pub(crate) use catalog_repo::{
     save_combined_channel, save_last_channel,
 };
 pub(crate) use epg_repo::{EpgRepo, RebuiltSchedule};
-pub(crate) use favorites_repo::{Counted, FavoriteWrite, FavoritesRepo, UNSAVED_EDITS};
+pub(crate) use favorites_repo::{
+    Counted, FavoriteKey, FavoriteOp, FavoriteWrite, FavoritesRepo, Loaded as FavoritesLoaded,
+    OpQueue, Settled, UNSAVED_EDITS,
+};
 pub(crate) use parental_repo::ParentalRepo;
 #[cfg(feature = "native")]
 pub(crate) use recording_repo::RecordingRepo;

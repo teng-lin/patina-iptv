@@ -20,6 +20,9 @@ pub enum Kind {
     History,
     /// No or Yes before leaving the app.
     Leave,
+    /// Keep or Remove before removing the favorites missing from their
+    /// playlists' latest updates (the removal's value names them).
+    RemoveMissing,
 }
 
 /// The open chooser.

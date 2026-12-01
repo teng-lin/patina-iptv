@@ -15,6 +15,12 @@ is below 1.0, a minor release may change behavior.
   Patina to finish closing. No browser is needed. Before, Windows only
   opened the release page. Windows 11's Smart App Control may block the
   unsigned installer, as it blocks a manual install.
+- Windows video playback now uses GPU hardware decoding (`d3d11va`) when
+  supported and Direct3D 11 ANGLE rendering at native display resolution up to
+  3840×2160 when bundled with the GPU-enabled Windows runtime instead of CPU
+  software decoding and scaling, significantly reducing CPU usage and improving
+  sharpness on HiDPI screens (with automatic software fallback when GPU
+  acceleration is unavailable or a stream has no supported hardware decoder).
 - Closing the main window no longer closes the player windows on Linux,
   macOS and Windows. While a player window is open, the main window hides
   and stops its own playback, and the player windows play on. **New
@@ -28,6 +34,15 @@ is below 1.0, a minor release may change behavior.
   could not be verified" rather than offered. Versions 0.1.14 and older keep
   checking GitHub as before.
 
+### Added
+
+- A favorite whose channel is missing from its playlist's latest update is
+  now pointed out. A line above Favorites says how many there are, and
+  **Review**, the Favorites menu or, when no favorite is left to show, the
+  empty Favorites offer to remove them after asking. They are still kept
+  until you remove them, and come back if the provider restores the
+  channel.
+
 ### Fixed
 
 - A playlist unchecked in the guide's **All playlists** menu can be checked
@@ -38,6 +53,12 @@ is below 1.0, a minor release may change behavior.
   allows more streams at once. Before, for up to a second after a refresh
   raised the allowance, adding a tile could still say "Your account allows
   1 stream at once".
+- Favorites can be reordered with All playlists on, from the Favorites
+  menu, **Group options…** or a channel's menu. Favorites keep one order
+  across playlists: reordering in one playlist or in All playlists keeps
+  every other favorite in its place, including a hidden playlist's, which
+  return to their places when it is shown again.
+
 - The play bar keeps its **Subtitles and tracks** (CC) button while a
   stream plays, even when the stream has no subtitles or other tracks to
   choose. It opens Subtitles, which then says "No subtitles available", and

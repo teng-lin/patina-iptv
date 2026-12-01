@@ -60,6 +60,18 @@ try {
     $runtimeInventory = Get-Content -LiteralPath (Join-Path $installed 'notices/libmpv/components.json') -Raw | ConvertFrom-Json
     $dllHash = (Get-FileHash -LiteralPath (Join-Path $installed 'libmpv-2.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($dllHash -ne $runtimePin.dll_sha256 -or $dllHash -ne $runtimeInventory.build.dll_sha256) { throw 'Installed libmpv does not match pinned source inventory.' }
+    foreach ($pair in @(@('libEGL.dll', 'egl_dll_sha256'), @('libGLESv2.dll', 'gles_dll_sha256'))) {
+        $name, $key = $pair[0], $pair[1]
+        $expected = $runtimePin.$key
+        $installedPath = Join-Path $installed $name
+        if ($expected) {
+            if (!(Test-Path -LiteralPath $installedPath)) { throw "Installed file missing: $name" }
+            $actual = (Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected -or $actual -ne $runtimeInventory.build.$key) { throw "Installed $name does not match pinned source inventory." }
+        } elseif (Test-Path -LiteralPath $installedPath) {
+            throw "Unexpected unpinned $name in installed package."
+        }
+    }
     & python "$PSScriptRoot/check-windows-icon.py" (Join-Path $installed 'Patina.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Installed icon is missing.' }
     $env:LOCALAPPDATA = $profile

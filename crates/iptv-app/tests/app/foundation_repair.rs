@@ -92,6 +92,15 @@ fn pin(t: &mut T, digits: &str) {
     t.press("id:parental-layer >> text:Continue");
 }
 
+/// "Preview guide changes", until its preview is on screen. A preview
+/// shown already keeps "Apply guide changes" there while the new one is
+/// made, and the screen ignores presses until it is ("Loading…").
+fn previewed(t: &mut T) {
+    t.press("text:Preview guide changes");
+    t.gone("id:guide-repair-screen >> text:Loading…", 10);
+    t.wait("text:Apply guide changes", 10);
+}
+
 fn lock(t: &mut T, player: NodeId) {
     t.app.engine().control().dispatch_event(
         player,
@@ -369,8 +378,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
     t.wait("text:/Synthetic Birch Program/", 10);
     t.press("text:Add this guide choice");
     t.wait("id:guide-repair-screen", 5);
-    t.press("text:Preview guide changes");
-    t.wait("text:Apply guide changes", 10);
+    previewed(&mut t);
     assert_playback_unchanged(&t, &observed, player, &ancestry, command_count, opens);
     assert!(
         crate::isolated::open_database(directory.join("iptv.sqlite"))
@@ -398,8 +406,7 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
         t.press("id:parental-cancel");
         assert_eq!(durable(), before);
         // Re-preview is still read-only and available while locked.
-        t.press("text:Preview guide changes");
-        t.wait("text:Apply guide changes", 10);
+        previewed(&mut t);
         assert!(!t.shows("id:parental-layer >> text:Enter parental PIN"));
         t.press("text:Apply guide changes");
         t.wait("id:parental-layer >> text:Enter parental PIN", 20);

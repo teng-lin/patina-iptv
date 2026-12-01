@@ -300,9 +300,14 @@ fn recording_favorite_and_custom_order_mutations_wait_for_the_other_writer() {
     assert_eq!(scheduled.unwrap(), JobId(101));
 
     let other = hold(&path);
-    let moved = mutation.move_favorite(source, first, 1);
+    let moved = mutation.apply_favorite_ops(&[iptv_store_sqlite::FavoriteOp::Place {
+        view: vec![
+            (source, None, second.as_str().to_owned()),
+            (source, None, first.as_str().to_owned()),
+        ],
+    }]);
     other.join().unwrap();
-    assert!(moved.unwrap());
+    assert_eq!(moved.unwrap(), []);
     let favorites = mutation
         .load_channels(
             source,

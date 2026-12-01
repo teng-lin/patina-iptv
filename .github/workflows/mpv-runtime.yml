@@ -101,6 +101,16 @@ jobs:
           Expand-Archive "$dist/test-tools.zip" "$dist/test-tools"
           if ((Get-FileHash "$dist/runtime/libmpv-2.dll" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.dll_sha256) { throw 'Runtime DLL hash mismatch' }
           $components = Get-Content "$dist/runtime/components.json" -Raw | ConvertFrom-Json
+          foreach ($pair in @(@('libEGL.dll', 'egl_dll_sha256'), @('libGLESv2.dll', 'gles_dll_sha256'))) {
+            $name, $key = $pair[0], $pair[1]
+            $expected = $manifest.$key
+            if ($expected) {
+              $actual = (Get-FileHash "$dist/runtime/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actual -ne $expected -or $actual -ne $components.build.$key) { throw "$name hash mismatch" }
+              python -c "import ctypes, sys; ctypes.WinDLL(sys.argv[1])" "$dist/runtime/$name"
+              if ($LASTEXITCODE -ne 0) { throw "Failed to load $name" }
+            }
+          }
           if ((Get-FileHash "$dist/test-tools/ffmpeg.exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $components.build.ffmpeg_sha256) { throw 'Synthetic media generator hash mismatch' }
           python tools/mpv-runtime/smoke.py --dll "$dist/runtime/libmpv-2.dll" --ffmpeg "$dist/test-tools/ffmpeg.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic TS/HLS runtime smoke failed' }

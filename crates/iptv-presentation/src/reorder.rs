@@ -332,6 +332,28 @@ impl<T: Clone + Eq> Reorder<T> {
         }
     }
 
+    /// The list changed under the draft: `items` is the draft's order
+    /// applied to the list as it is now, and `original` the list's saved
+    /// order. Focus stays on its item, or moves to the nearest remaining
+    /// row when its item left, ending a pickup.
+    pub fn rebase(&mut self, items: Vec<T>, original: Vec<T>) {
+        if let Some(focus) = self.focus.clone()
+            && !items.contains(&focus)
+        {
+            let at = self.items.iter().position(|x| *x == focus).unwrap_or(0);
+            let nearest = self.items[at..]
+                .iter()
+                .chain(self.items[..at].iter().rev())
+                .find(|x| items.contains(x))
+                .cloned();
+            self.focus = nearest.or_else(|| items.first().cloned());
+            self.selected = false;
+        }
+        self.items = items;
+        self.original = original;
+        self.dirty = self.items != self.original;
+    }
+
     /// Records the current row order as saved while related settings still need saving.
     pub fn mark_saved(&mut self) {
         self.original.clone_from(&self.items);
@@ -385,6 +407,24 @@ mod tests {
 
     fn mode(n: u32) -> Reorder<u32> {
         Reorder::new(ids(n), None)
+    }
+
+    #[test]
+    fn a_rebase_keeps_the_draft_and_moves_focus_off_a_row_that_left() {
+        let mut order = Reorder::new(vec!["a", "b", "c"], Some(&"b"));
+        order.toggle_selection();
+        order.key(Key::Up);
+        assert_eq!(order.items(), ["b", "a", "c"]);
+        // "d" joined at the end; nothing left: the pickup stays.
+        order.rebase(vec!["b", "a", "c", "d"], vec!["a", "b", "c", "d"]);
+        assert_eq!(order.selected(), Some(&"b"));
+        assert!(order.is_dirty());
+        // The picked-up row left: focus moves to the nearest row, the
+        // pickup ends.
+        order.rebase(vec!["a", "c", "d"], vec!["a", "c", "d"]);
+        assert_eq!(order.focused(), Some(&"a"));
+        assert_eq!(order.selected(), None);
+        assert!(!order.is_dirty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Identity-based organization editor. Imported items are never deleted.
 
 mod open;
-pub use open::{Items, Open, OrderSave, Placement};
+pub use open::{Items, Open, OrderSave, Placement, Scope};
 
 use crate::reorder::{LeaveChoice, Reorder};
 use iptv_core::organization::{Edit, Item, Sort};
@@ -148,6 +148,18 @@ impl Editor {
             .collect();
         self.reorder = Some(Reorder::new(items, focused));
         self.leave_choice = LeaveChoice::Save;
+    }
+
+    /// The list changed under an open draft that keeps itself current (the
+    /// Favorites order): `live` is the list as saved now and `rebased` the
+    /// draft's order applied to it.
+    pub fn rebase_reorder(&mut self, live: Vec<Item>, rebased: Vec<Item>) {
+        let Some(order) = &mut self.reorder else {
+            return;
+        };
+        order.rebase(rebased, live.clone());
+        self.focus = order.focused().map(|item| item.id.clone());
+        self.items = live;
     }
 
     /// Merges the reordered rows back into the complete list. Any rows

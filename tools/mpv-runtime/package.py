@@ -39,7 +39,11 @@ def validate_build(build):
         if name in hashes:
             raise ValueError("Duplicate build binary checksum evidence")
         hashes[name] = match[1]
-    for binary, report in [("libmpv-2.dll", "libmpv-imports.txt"), ("ffmpeg.exe", "ffmpeg-imports.txt")]:
+    checks = [("libmpv-2.dll", "libmpv-imports.txt"), ("ffmpeg.exe", "ffmpeg-imports.txt")]
+    for dll_name, report in [("libEGL.dll", "libEGL-imports.txt"), ("libGLESv2.dll", "libGLESv2-imports.txt")]:
+        if (build / dll_name).is_file():
+            checks.append((dll_name, report))
+    for binary, report in checks:
         if hashes.get(binary) != prepare.digest(build / binary):
             raise ValueError(f"Build binary checksum mismatch: {binary}")
         imports = re.findall(r"^\s*Name:\s*(\S+)\s*$", (logs / report).read_text(encoding="utf-8"), re.MULTILINE)
@@ -89,7 +93,11 @@ def package(lock, work, build, output, repository):
     base = f"https://github.com/{repository}/releases/download/{tag}/"
     source_url = base + SOURCES
     dll, ffmpeg = build / "libmpv-2.dll", build / "ffmpeg.exe"
-    for binary in (dll, ffmpeg):
+    egl_dll, gles_dll = build / "libEGL.dll", build / "libGLESv2.dll"
+    angle_dlls = [p for p in (egl_dll, gles_dll) if p.is_file()]
+    if len(angle_dlls) == 1:
+        raise ValueError("Incomplete ANGLE runtime: expected both libEGL.dll and libGLESv2.dll")
+    for binary in (dll, ffmpeg, *angle_dlls):
         if not binary.is_file():
             raise ValueError(f"Missing Windows binary: {binary}")
         with binary.open("rb") as stream:
@@ -100,10 +108,16 @@ def package(lock, work, build, output, repository):
     components["build"] = {"tag": tag, "recipe_sha256": recipe_digest(lock), "dll_sha256": prepare.digest(dll), "ffmpeg_sha256": prepare.digest(ffmpeg), "source_url": source_url, "source_sha256": prepare.digest(source_archive)}
     files = {
         "libmpv-2.dll": dll.read_bytes(),
-        "components.json": (json.dumps(components, indent=2) + "\n").encode(),
+        "components.json": b"",
         "sources.lock.json": (work / "sources.lock.json").read_bytes(),
         "SOURCE.txt": ("Patina Windows libmpv runtime\n\nExact corresponding sources, toolchain inputs, licenses and build scripts:\n" + source_url + "\nSHA-256: " + prepare.digest(source_archive) + "\n\nDependency release: " + tag + "\n").encode(),
     }
+    if angle_dlls:
+        components["build"]["egl_dll_sha256"] = prepare.digest(egl_dll)
+        components["build"]["gles_dll_sha256"] = prepare.digest(gles_dll)
+        files["libEGL.dll"] = egl_dll.read_bytes()
+        files["libGLESv2.dll"] = gles_dll.read_bytes()
+    files["components.json"] = (json.dumps(components, indent=2) + "\n").encode()
     notices = ["Native dependency notices", "", "The accompanying licenses directory contains the exact notices recorded below.", "See SOURCE.txt for the retained corresponding-source archive.", ""]
     for item in components["components"]:
         notices.append(f"{item['name']} {item['version']} ({item['role']})")
@@ -116,6 +130,8 @@ def package(lock, work, build, output, repository):
     files["NOTICE.txt"] = ("\n".join(notices) + "\n").encode()
     logs = build / "logs"
     required = ["cross.ini", "ffmpeg-config.h", "ffmpeg-config.mak", "mpv-options.json", "libmpv-imports.txt", "ffmpeg-imports.txt"]
+    if angle_dlls:
+        required.extend(["libEGL-imports.txt", "libGLESv2-imports.txt"])
     for name in required:
         if not (logs / name).is_file():
             raise ValueError(f"Missing build configuration evidence: {name}")
@@ -126,6 +142,9 @@ def package(lock, work, build, output, repository):
     # ffmpeg is a test executable, intentionally excluded from the app runtime.
     make_zip(output / "test-tools.zip", {"ffmpeg.exe": ffmpeg.read_bytes()})
     manifest = {"schema": 1, "url": base + RUNTIME, "sha256": prepare.digest(output / RUNTIME), "dll_sha256": prepare.digest(dll), "source_url": source_url, "source_sha256": prepare.digest(source_archive), "tag": tag}
+    if angle_dlls:
+        manifest["egl_dll_sha256"] = prepare.digest(egl_dll)
+        manifest["gles_dll_sha256"] = prepare.digest(gles_dll)
     (output / "runtime.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (output / "SHA256SUMS").write_text("".join(f"{prepare.digest(output / name)}  {name}\n" for name in [RUNTIME, SOURCES, "runtime.json"]), encoding="utf-8")
     print(json.dumps(manifest, indent=2))

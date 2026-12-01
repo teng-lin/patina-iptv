@@ -262,6 +262,45 @@ fn custom_group_preferences_share_the_canonical_guide_id() {
     );
 }
 
+/// Schema 29 keeps one favorites order across playlists. Upgrading keeps
+/// the order a cold load showed: by playlist position, then each
+/// playlist's own order, including hidden playlists' favorites and channels
+/// missing from the catalog. Every playlist gains a distinct uid.
+#[test]
+fn upgrading_joins_the_favorites_orders_in_the_order_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("generated-v28.db");
+    build_old_file(&path, HISTORY.iter().find(|v| v.version == 28).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    // Playlist 2 comes first; playlist 1 is hidden. Positions per playlist.
+    conn.execute_batch(
+        "UPDATE sources SET position = CASE id WHEN 2 THEN 0 ELSE 1 END;
+         INSERT INTO favorites (source_id, channel_id, position, added_at) VALUES
+             (2, 'generated-b1', 1, 1700000500),
+             (2, 'generated-b0', 0, 1700000500);
+         INSERT INTO source_policy (source_id, enabled) VALUES (1, 0)
+             ON CONFLICT(source_id) DO UPDATE SET enabled = 0;",
+    )
+    .unwrap();
+    drop(conn);
+    let store = Store::open(&path).unwrap();
+    let key = |source, id: &str| (SourceId(source), id.to_owned());
+    assert_eq!(
+        store.all_favorites().unwrap(),
+        [
+            key(2, "generated-b0"),
+            key(2, "generated-b1"),
+            key(1, "xt:live:102"),
+            key(1, "xt:live:999"),
+            key(1, "xt:live:101"),
+        ]
+    );
+    let uids = store.source_uids().unwrap();
+    assert_eq!(uids.len(), 2);
+    assert_ne!(uids[0].1, uids[1].1);
+    assert_eq!(uids[0].1.len(), 32);
+}
+
 /// Schema 28 retires scheduled recording. A file from 0.1.8 (schema 27),
 /// and one from a release before it (schema 26, skipping 0.1.8), opens with
 /// nothing left to run: pending jobs are canceled and listed once, repeating
@@ -899,6 +938,73 @@ const HISTORY: &[Version] = &[
             "data_v25.sql",
             "data_v26.sql",
             "data_v27.sql",
+        ],
+    },
+    Version {
+        version: 28,
+        data: &[
+            "data_v1.sql",
+            "data_v2.sql",
+            "data_v3.sql",
+            "data_v4.sql",
+            "data_v5.sql",
+            "data_v6.sql",
+            "data_v7.sql",
+            "data_v8.sql",
+            "data_v9.sql",
+            "data_v10.sql",
+            "data_v11.sql",
+            "data_v12.sql",
+            "data_v13.sql",
+            "data_v14.sql",
+            "data_v15.sql",
+            "data_v16.sql",
+            "data_v17.sql",
+            "data_v18.sql",
+            "data_v19.sql",
+            "data_v20.sql",
+            "data_v21.sql",
+            "data_v22.sql",
+            "data_v23.sql",
+            "data_v24.sql",
+            "data_v25.sql",
+            "data_v26.sql",
+            "data_v27.sql",
+            "data_v28.sql",
+        ],
+    },
+    Version {
+        version: 29,
+        data: &[
+            "data_v1.sql",
+            "data_v2.sql",
+            "data_v3.sql",
+            "data_v4.sql",
+            "data_v5.sql",
+            "data_v6.sql",
+            "data_v7.sql",
+            "data_v8.sql",
+            "data_v9.sql",
+            "data_v10.sql",
+            "data_v11.sql",
+            "data_v12.sql",
+            "data_v13.sql",
+            "data_v14.sql",
+            "data_v15.sql",
+            "data_v16.sql",
+            "data_v17.sql",
+            "data_v18.sql",
+            "data_v19.sql",
+            "data_v20.sql",
+            "data_v21.sql",
+            "data_v22.sql",
+            "data_v23.sql",
+            "data_v24.sql",
+            "data_v25.sql",
+            "data_v26.sql",
+            "data_v27.sql",
+            "data_v28.sql",
+            "data_v29.sql",
         ],
     },
 ];

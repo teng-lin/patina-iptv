@@ -72,7 +72,12 @@ impl Mpv {
         let mpv = Mpv::create()?;
         let h = mpv.0;
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let hwdec = env("IPTV_RS_HWDEC").unwrap_or_else(|| "auto-copy-safe".to_owned());
+        let default_hwdec = if cfg!(windows) {
+            "auto-safe"
+        } else {
+            "auto-copy-safe"
+        };
+        let hwdec = env("IPTV_RS_HWDEC").unwrap_or_else(|| default_hwdec.to_owned());
         let mut options = vec![
             ("vo", "libmpv".to_owned()),
             ("idle", "yes".to_owned()),
@@ -294,7 +299,12 @@ mod tests {
         );
         assert_eq!(mpv.get_f64(c"network-timeout"), Some(15.0));
         if std::env::var_os("IPTV_RS_HWDEC").is_none() {
-            assert_eq!(mpv.get(c"hwdec").as_deref(), Some("auto-copy-safe"));
+            let expected = if cfg!(windows) {
+                "auto-safe"
+            } else {
+                "auto-copy-safe"
+            };
+            assert_eq!(mpv.get(c"hwdec").as_deref(), Some(expected));
         }
         // Numbers parse as C's whatever the user's locale.
         assert!(mpv.command(&["set", "volume", "50.5"]));

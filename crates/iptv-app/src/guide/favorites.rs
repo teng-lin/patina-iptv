@@ -49,3 +49,8 @@ pub fn flush() -> impl std::future::Future<Output = bool> {
 pub fn flush_on_shutdown() -> bool {
     crate::wiring::runtime_owner::runtime().flush_favorites_on_shutdown()
 }
+/// The favorites of the view on screen missing from their playlists' latest
+/// updates: (playlist, channel id), in the favorites order.
+pub fn missing() -> Vec<(iptv_runtime::model::SourceId, String)> {
+    crate::wiring::runtime_owner::runtime().missing_favorites()
+}

@@ -20,6 +20,23 @@ for dll in (runtime / "libmpv-2.dll", stage / "libmpv-2.dll"):
     actual = sha256(dll)
     if actual != pin["dll_sha256"] or actual != inventory["build"]["dll_sha256"]:
         raise RuntimeError("Installer libmpv DLL does not match its pinned source inventory")
+egl_expected = pin.get("egl_dll_sha256")
+gles_expected = pin.get("gles_dll_sha256")
+if bool(egl_expected) != bool(gles_expected):
+    raise RuntimeError("Incomplete ANGLE DLL pins in runtime.json")
+for name, expected, key in (
+    ("libEGL.dll", egl_expected, "egl_dll_sha256"),
+    ("libGLESv2.dll", gles_expected, "gles_dll_sha256"),
+):
+    if expected:
+        for dll in (runtime / name, stage / name):
+            if not dll.is_file():
+                raise RuntimeError(f"Missing pinned {name}: {dll}")
+            actual = sha256(dll)
+            if actual != expected or actual != inventory["build"].get(key):
+                raise RuntimeError(f"Installer {name} does not match its pinned source inventory")
+    elif (stage / name).exists():
+        raise RuntimeError(f"Unexpected unpinned {name} in installer stage")
 if any(inventory["build"].get(key) != pin[key] for key in ("tag", "source_url", "source_sha256")):
     raise RuntimeError("libmpv inventory does not match retained source release")
 lock = json.loads((runtime / "sources.lock.json").read_text(encoding="utf-8"))
