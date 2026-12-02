@@ -493,13 +493,11 @@ fn newer_release_without_matching_package_is_not_reported_as_up_to_date() {
     assert!(!app.screen().matches("text:Patina is up to date.").unwrap());
 }
 
-/// The launch notice floats over the guide without a scrim, so it must
-/// stand apart from it: drawn in the saved palette, its edge 3:1 or more
-/// from every guide surface under it (`theme.rs` checks every palette the
-/// same way) and anchored at the bottom center across form factors.
+/// The launch notice uses the saved palette and sits at the bottom center
+/// across form factors. The palette test in `theme.rs` checks edge contrast.
 #[test]
-fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
-    use iptv_app::theme::{ACCENTS, BACKGROUNDS, Theme, contrast};
+fn the_launch_notice_uses_the_saved_palette_and_sits_at_the_bottom_center() {
+    use iptv_app::theme::{ACCENTS, BACKGROUNDS, Theme};
     use nsh_core::platform::Idiom;
     use nsh_core::prelude::{Size, px};
     let Some(home) = isolated!() else { return };
@@ -519,8 +517,7 @@ fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
     let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.wait_for("id:app-update-notice"));
-    let guide = theme.guide();
-    let expected = theme.notice();
+    let surface = theme.notice().surface;
     let sizes = [
         (1920.0, 1080.0, Idiom::Desktop),
         (960.0, 540.0, Idiom::Tv),
@@ -531,20 +528,13 @@ fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
         step(app.set_viewport(Size::new(px(width), px(height))));
         app.idle(Duration::from_millis(100)).unwrap();
         let screen = app.screen();
-        let surface = screen
-            .view_style("id:app-update-notice")
-            .unwrap()
-            .and_then(|style| style.background_color)
-            .expect("an opaque surface")
-            >> 8;
-        assert_eq!(surface, expected.surface);
-        let edge = expected.edge;
-        for under in [guide.window, guide.cell, guide.row_cell, guide.separator] {
-            assert!(
-                contrast(edge, under) >= 3.0,
-                "edge {edge:06X} on guide surface {under:06X}"
-            );
-        }
+        assert_eq!(
+            screen
+                .view_style("id:app-update-notice")
+                .unwrap()
+                .and_then(|style| style.background_color),
+            Some((surface << 8) | 0xff)
+        );
         assert_ne!(surface, theme.background.panel, "not the guide cells' tone");
         let nodes = screen.layout_nodes();
         let bounds = |id: &str| {
@@ -1417,6 +1407,9 @@ fn serve_signed_9_8_7(releases: &Releases) {
 #[cfg(target_os = "linux")]
 #[test]
 fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
+    const URL: &str = "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb";
+    const INSTRUCTIONS: &str = "id:app-update-panel >> role:button[Installation instructions]";
+    const FALLBACK: &str = "id:app-update-prompt >> text:Release notes and downloads";
     let Some(home) = isolated!() else { return };
     // SAFETY: isolated! gives this scenario a fresh process; nothing reads
     // the environment yet.
@@ -1431,7 +1424,7 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
-    step(app.press("id:app-update-panel >> text:Installation instructions"));
+    step(app.press(INSTRUCTIONS));
     step(app.wait_for("id:app-update-prompt >> text:Update available"));
     let command = "sudo apt install ./Patina-9.8.7-linux-x86_64.deb";
     let description = prompt_description(app);
@@ -1446,28 +1439,26 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     step(app.press("id:app-update-prompt >> role:button[Copy command]"));
     step(app.wait_for("text:Copied install command."));
     assert_eq!(app.screen().clipboard(), Some(command));
-    // Download from the same prompt after copying.
+    // Download from the same prompt after copying. If the browser refuses
+    // the link, the fallback shows the package address for manual use.
+    step(app.fail_open_urls(URL));
     step(app.press("id:app-update-prompt >> role:button[Download package]"));
+    step(app.wait_for(FALLBACK));
+    assert_eq!(prompt_description(app), URL);
+    assert_eq!(app.screen().opened_urls(), [URL]);
+    step(app.press("id:app-update-prompt >> role:button[Close]"));
     step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
-    let url = "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb";
-    step(app.wait_until(
-        "the package address opens",
-        Duration::from_secs(5),
-        |screen| screen.opened_urls() == [url],
-    ));
     releases.serve(
         "/releases/download/v9.8.7/update.json.minisig",
         200,
         b"invalid signature".to_vec(),
     );
-    step(app.press("id:app-update-panel >> role:button[Installation instructions]"));
+    step(app.press(INSTRUCTIONS));
     step(app.wait_for("id:app-update-panel >> text:The update could not be verified. Try again."));
     step(app.press("id:app-update-panel >> role:button[Download package]"));
-    step(app.wait_until(
-        "manual package download after verification fails",
-        Duration::from_secs(5),
-        |screen| screen.opened_urls() == [url, url],
-    ));
+    step(app.wait_for(FALLBACK));
+    assert_eq!(prompt_description(app), URL);
+    assert_eq!(app.screen().opened_urls(), [URL, URL]);
     let requests = releases.requests();
     assert!(
         requests
