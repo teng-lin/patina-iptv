@@ -1,6 +1,6 @@
 # Patina IPTV
 
-![Patina — the patina wordmark on a vintage TV set with rabbit-ear antennas](art/icon/banner.svg)
+<img src="art/icon/banner.svg" width="732" alt="Patina — the patina wordmark on a vintage TV set with rabbit-ear antennas">
 
 **Keep watching. Find what’s next.**
 
