@@ -201,14 +201,15 @@ fn schedule(owner: &Rc<Runtime>, commit: &Commit, after: Option<crate::library::
     let owner = owner.clone();
     owner.clone().spawn(async move {
         // Coalesce consecutive batches before acquiring any network connection.
+        let debounce = owner.delay(Duration::from_secs(2));
         #[cfg(feature = "test-support")]
         owner
             .services()
             .service()
             .hooks
             .repair_refreshes_scheduled
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        owner.delay(Duration::from_secs(2)).await;
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        debounce.await;
         if cancel.is_canceled() {
             return;
         }

@@ -508,7 +508,7 @@ impl HostHandle {
             service
                 .hooks
                 .repair_refreshes_scheduled
-                .load(std::sync::atomic::Ordering::Relaxed)
+                .load(std::sync::atomic::Ordering::Acquire)
         })
     }
 

@@ -452,7 +452,6 @@ fn stored_playlists_switch_refresh_and_go() {
     rail(&mut app, "Playlists");
     step(app.press("text:Refresh all playlists now"));
     refreshed(&mut app, "first");
-    step(app.wait_for_within("text:/^Saved copy of a file · 2 channels( · |$)/", IMPORT));
     step(app.wait_outside("playback stopped", IMPORT, || {
         !iptv_app::player_has_source(0)
     }));

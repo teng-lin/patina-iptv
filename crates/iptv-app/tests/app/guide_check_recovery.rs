@@ -56,6 +56,8 @@ const LONGEST: Duration = Duration::from_secs(6 * 3600 + 1);
 /// and of a check that is still due: an hour each.
 const BACKOFF: Duration = Duration::from_secs(3601);
 const BUSY: &str = "text:Too many playlists are updating. Try again shortly.";
+/// Shown by the wizard when a failed Add drains past `PROGRESS_FRAME` (100 ms);
+/// callers use `wait_for_within` so the manual clock advances that throttle.
 const NOT_A_PLAYLIST: &str = "text:This is not a playlist the app can read. Check the address.";
 
 #[derive(Default)]
@@ -237,6 +239,9 @@ impl Scenario {
             self.app
                 .wait_outside(what, IMPORT, || iptv_app::guide_check_pending(source)),
         );
+        // `schedule_check` marks `guide_checks` before its spawned `owner.delay`
+        // polls; settle so a following `fast_forward` cannot jump ahead of it.
+        self.settle();
     }
 
     /// Waits for the guide request after the first `asked` to arrive.
