@@ -142,23 +142,11 @@ pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[
 #[cfg(all(target_family = "wasm", feature = "browser-package"))]
 pub(crate) const FONT_FILES: &[(&str, &[u8])] = &[];
 
-/// The startup splash's artwork: Patina's own, embedded so startup needs
-/// no file or network access; a browser package's own file
-/// (`assets/banner.png`), which keeps it out of the module.
-pub(crate) fn splash_artwork() -> String {
-    #[cfg(not(all(target_family = "wasm", feature = "browser-package")))]
-    {
-        use base64::Engine;
-        format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD
-                .encode(include_bytes!("../../../art/icon/banner.png")),
-        )
-    }
-    #[cfg(all(target_family = "wasm", feature = "browser-package"))]
-    {
-        "asset:/banner.png".to_owned()
-    }
+/// The startup splash's artwork: Patina's TV wordmark (`art/icon/splash.svg`),
+/// a vector drawn on the window's own background, embedded so startup needs
+/// no file or network access.
+pub(crate) fn splash_artwork() -> nsh_core::element::ImageSrc {
+    nsh_core::element::ImageSrc::svg_markup(include_str!("../../../art/icon/splash.svg"))
 }
 
 /// The host's public entry points, re-exported at the crate root (a

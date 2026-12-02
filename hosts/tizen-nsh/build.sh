@@ -130,10 +130,9 @@ if [[ -n "${NSH_INFO_LOGS:-}" ]]; then
 fi
 cp "$root/art/icon/play-512.png" "$stage/icon.png"
 # iptv-app's data as package files (its `browser-package` feature): the
-# splash, the fonts the page loads (patina-host.js) and one file of
-# messages per interface language, read when the language is shown.
-mkdir -p "$stage/assets" "$stage/fonts"
-cp "$root/art/icon/banner.png" "$stage/assets/banner.png"
+# fonts the page loads (patina-host.js) and one file of messages per
+# interface language, read when the language is shown.
+mkdir -p "$stage/fonts"
 cp "$root"/crates/iptv-app/fonts/*.woff2 "$stage/fonts/"
 python3 "$here/catalog.py" "$root/crates/iptv-presentation/src/i18n/messages.tsv" \
     "$root/crates/iptv-presentation/src/i18n.rs" "$stage/i18n"

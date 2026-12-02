@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-15 -15 130 130">
+  <title>Patina</title>
+  <rect x="-15" y="-15" width="130" height="130" fill="#F5F3EE"/>
+  <rect x="16" y="30" width="68" height="54" rx="11" fill="none" stroke="#141C21" stroke-width="5"/>
+  <g fill="none" stroke="#141C21" stroke-width="5" stroke-linecap="round">
+    <path d="M28 84L24 92"/>
+    <path d="M72 84L76 92"/>
+  </g>
+  <g fill="none" stroke="#285575" stroke-width="3.5" stroke-linecap="round">
+    <path d="M50 27L37 10"/>
+    <path d="M50 27L65 6"/>
+  </g>
+  <circle cx="37" cy="10" r="2.8" fill="#285575"/>
+  <circle cx="65" cy="6" r="2.8" fill="#285575"/>
+  <path d="M44.5 27.5A5.5 5.5 0 0 1 55.5 27.5Z" fill="#141C21"/>
+  <g transform="translate(38.15 40.647) scale(0.237)" fill="none" stroke="#141C21" stroke-width="14">
+    <circle cx="50" cy="50" r="43"/>
+    <path d="M7 0V145"/>
+  </g>
+  <circle cx="75" cy="75" r="3" fill="#285575"/>
+</svg>

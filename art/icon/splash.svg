@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="710" height="390" viewBox="-80 -175 710 390">
+  <title>Patina</title>
+  <rect x="-55" y="-55" width="665" height="225" rx="44" fill="none" stroke="#E8EDF0" stroke-width="10"/>
+  <g fill="none" stroke="#E8EDF0" stroke-width="10" stroke-linecap="round">
+    <path d="M60 170L42 200"/>
+    <path d="M495 170L513 200"/>
+  </g>
+  <g fill="none" stroke="#9CCBEB" stroke-width="10" stroke-linecap="round">
+    <path d="M277 -62L222 -140"/>
+    <path d="M277 -62L345 -158"/>
+  </g>
+  <circle cx="222" cy="-140" r="8" fill="#9CCBEB"/>
+  <circle cx="345" cy="-158" r="8" fill="#9CCBEB"/>
+  <path d="M259 -55A18 18 0 0 1 295 -55Z" fill="#E8EDF0"/>
+  <g fill="none" stroke="#E8EDF0" stroke-width="14">
+    <circle cx="50" cy="50" r="43"/><path d="M7 0V145"/>
+    <circle cx="172" cy="50" r="43"/><path d="M215 0V100"/>
+    <path d="M247 -30V68Q247 93 272 93H282"/><path d="M233 7H279"/>
+    <path d="M305 0V100"/>
+    <path d="M341 100V50A43 43 0 0 1 427 50V100"/>
+    <circle cx="506" cy="50" r="43"/><path d="M549 0V100"/>
+  </g>
+  <circle cx="305" cy="-24" r="10" fill="#9CCBEB"/>
+</svg>

@@ -1,25 +1,35 @@
-# App icon and banner masters
+# App icon, banner and splash masters
 
-The metal P comes from a Gemini render chosen for the product name
-*Patina*. Two files were cut out of that render:
+Patina's mark is a vintage TV set: rounded screen, feet and rabbit-ear
+antennas tipped in the Blue accent. The masters are SVG, drawn in the
+default theme's colors (Dark ground `#141C21`, text `#E8EDF0`, Blue accent
+`#9CCBEB`; `crates/iptv-app/src/theme.rs`):
 
-- `p-overlay.png`: the P with its shadows, transparent elsewhere, placed in
-  a 593 px tile;
-- `ground.png`: the tile's navy ground (a smooth fit, no P).
-
-`banner.png` (732×412) is Gemini's banner render with its wordmark's own
-"P" removed: the big metal P is the word's first letter and "atina" (the
-render's lettering, same size) moved up to it. The background where the
-wordmark was is filled back in, dot screen included.
+- `glyph.svg`: the set with a lowercase "p" on screen and the power light
+  in the corner, transparent, in a 100×100 box. Every app icon draws it.
+- `banner.svg`: the Android TV banner (320×180): the whole wordmark on the
+  set, on the Dark ground.
+- `splash.svg`: the same wordmark on a transparent ground. The startup
+  splash draws it as a vector (`host::splash_artwork`) centered on the
+  window's color: on a TV, 28% of the screen's width (270 dp of 960);
+  elsewhere 60% of a narrow screen's width and at most 360 dp wide (on
+  screens over about 1540 dp, 23.4% of the width: 450 dp at 1920). It
+  keeps its shape on every screen and orientation.
+- `variants/`: the icon on the Blue and light grounds, for use outside
+  the app.
 
 `tools/make-icons.py` builds every icon from them (desktop, iOS, Android
 adaptive and themed layers, TV banner, `play-512.png` for the Play
-listing). The 593 px tile is the limit on sharpness: the 1024 px desktop
-icon is drawn about 1.3× up. A larger render of the same P can replace
-`p-overlay.png` and `ground.png` (same tile layout) without other changes.
+listing), rendering each size from the vectors with `rsvg-convert`:
+
+    uv run --no-project --with pillow python -I tools/make-icons.py
+
+The Android themed icon is a VectorDrawable converted from `glyph.svg`, so
+keep that file to rectangles, circles, paths and groups whose transform is
+`translate(...) scale(...)`.
 
 iOS packages use `crates/iptv-app/icon-ios.png`, an opaque 1024×1024 tile
 with no inset or corner mask; iPadOS supplies the mask. The desktop icon's
 transparent margins must not be used for iOS. Rebuild only this asset with
-`uv run --no-project --with numpy --with pillow python tools/make-icons.py --only ios`.
-The release preparation script selects it with `--icon icon-ios.png`.
+`--only ios`. The release preparation script selects it with
+`--icon icon-ios.png`.

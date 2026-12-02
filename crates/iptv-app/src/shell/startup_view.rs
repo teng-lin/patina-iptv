@@ -6,26 +6,66 @@ use iptv_presentation::library_recovery::{
 
 pub(crate) use crate::kit::ui_kit::APP_NAME;
 
-/// Patina's startup splash over its artwork (`host::splash_artwork`).
+/// Widest the splash's wordmark is drawn, in dp, on a phone, tablet or
+/// desktop window of ordinary size: there it stays a mark in the middle of
+/// the screen rather than filling it.
+const SPLASH_MAX_WIDTH: f32 = 360.0;
+/// Share of a narrow screen's width the wordmark takes (a phone, a small
+/// window), where the cap above is not reached.
+const SPLASH_WIDTH: f32 = 0.6;
+/// Least share of the screen's width the wordmark takes, over the cap: a
+/// large screen (1920 dp wide: 450 dp) draws it bigger, as its 360 dp would
+/// look lost there. Below about 1540 dp this is under the cap and changes
+/// nothing.
+const SPLASH_MIN_WIDTH: f32 = 450.0 / 1920.0;
+/// Share of a TV's width the wordmark takes (270 dp of an Android TV's
+/// 960): seen from the couch the whole screen is in view, so a smaller
+/// mark reads as large as the others. A share, so every TV resolution
+/// draws it the same.
+const SPLASH_TV_WIDTH: f32 = 270.0 / 960.0;
+
+/// Patina's startup splash: its TV wordmark (`host::splash_artwork`), a
+/// vector, centered on the default theme's window color. On a TV it takes
+/// [`SPLASH_TV_WIDTH`] of the screen; elsewhere its width follows the screen
+/// ([`SPLASH_WIDTH`], at most [`SPLASH_MAX_WIDTH`] unless
+/// [`SPLASH_MIN_WIDTH`] of a large screen is more). Its height follows its
+/// width, so it keeps its shape on every screen and orientation.
 pub(crate) fn splash() -> impl nsh_core::prelude::IntoElement {
+    use iptv_core::capabilities::FormFactor;
+    use nsh_core::platform::Idiom;
     use nsh_core::prelude::*;
-    let artwork = crate::host::splash_artwork();
+    // Android reports the TV idiom with NSH's first environment, before the
+    // device observer (which mounts with the app) reports its form factor;
+    // a browser TV package is a TV from its build.
+    let tv =
+        move || idiom() == Idiom::Tv || crate::wiring::device::host().form_factor == FormFactor::Tv;
+    let wordmark = || {
+        svg(crate::host::splash_artwork())
+            .accessible(true)
+            .label(APP_NAME)
+            .aspect_ratio(710.0 / 390.0)
+    };
     view()
         .test_id("startup-splash")
         .absolute()
         .inset_0()
+        .items_center()
+        .justify_center()
         .bg(crate::tint(
             crate::theme::Theme::default().background.window,
             0xff,
         ))
-        .child(
-            image(artwork)
-                .accessible(true)
-                .label(APP_NAME)
-                .w_full()
-                .h_full()
-                .object_fit(ResizeMode::Contain),
-        )
+        .child(dynamic(move || {
+            if tv() {
+                wordmark().w(percentage(SPLASH_TV_WIDTH)).into_element()
+            } else {
+                wordmark()
+                    .w(percentage(SPLASH_WIDTH))
+                    .max_w(px(SPLASH_MAX_WIDTH))
+                    .min_w(percentage(SPLASH_MIN_WIDTH))
+                    .into_element()
+            }
+        }))
 }
 
 #[derive(Clone, PartialEq, Eq)]
