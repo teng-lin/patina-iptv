@@ -7,15 +7,10 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-02
+
 ### Added
 
-- On Android, the player's frame-rate badge now also shows for live channels
-  that declare no frame rate: Patina measures the rate from the video itself
-  within a few seconds. When a channel declares a rate and the video plays at
-  another, the badge shows the measured one.
-- On Android, the info card shows the display's refresh rate beside the
-  stream's frame rate, for example "59.94 fps · display 29.97 Hz", so you can
-  see when the two do not match.
 - Android TV: **Match the content's frame rate** (Settings → Advanced, off by
   default) switches the TV's refresh rate to suit the live channel's frame
   rate (50 or 59.94 frames a second, for example), so motion is smooth on a
@@ -30,9 +25,18 @@ is below 1.0, a minor release may change behavior.
   at the same rate, and the TV's own rate returns when you leave live TV or
   turn the setting off. If the TV's **Match content frame rate** setting is **Never**,
   Patina does not switch.
+- On Android, the player's frame-rate badge now also shows for live channels
+  that declare no frame rate: Patina measures the rate from the video itself
+  within a few seconds. When a channel declares a rate and the video plays at
+  another, the badge shows the measured one.
+- On Android, the info card shows the display's refresh rate beside the
+  stream's frame rate, for example "59.94 fps · display 29.97 Hz", so you can
+  see when the two do not match.
 
 ### Changed
 
+- Android playback avoids queueing duplicate video frames for the same
+  display refresh.
 - On Mac, video decoded by the hardware decoder now stays on the graphics
   processor instead of being copied to memory and back for every frame, so
   playback uses less CPU and battery. If a stream cannot be shown that way,
@@ -40,6 +44,10 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Patina's dialogs on Android TV focus the main button, so a single press
+  of OK selects it. Dialogs for destructive actions focus Cancel.
+  The in-app update also leaves Android's installation confirmation clear
+  of Patina's own prompt.
 - Play/Pause works while casting is connecting or the TV is still answering
   an earlier press. Before, such a press was ignored. Now the button shows
   your choice at once, and Patina applies it when the TV is ready, or to this
@@ -164,10 +172,6 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
-- On Android TV and with a remote, Patina's dialogs open with their main
-  button focused, so one OK presses it. Before, the first OK only moved
-  focus onto the buttons. A dialog whose main action deletes or removes
-  something focuses Cancel instead.
 - A player window's guide scrolled back to an older day no longer loses
   that day's programs when the main window's guide returns to now.
 - **Streams at once** shows in **Settings → Playlists** again. Since it
@@ -962,7 +966,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/teng-lin/patina-iptv/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/teng-lin/patina-iptv/compare/v0.1.12...v0.1.13
