@@ -213,7 +213,10 @@ fn header(ui: Ui, size: Scale) -> impl IntoElement {
                 .child(button(ui, size, "Clear", |ui| {
                     apply(ui, SearchAction::Clear)
                 }))
-                .child(button(ui, size, "Close", close)),
+                .child(when(
+                    move || ui.back_controls(),
+                    move || button(ui, size, "Close", close),
+                )),
         )
 }
 

@@ -69,11 +69,11 @@ impl Notice {
 }
 
 /// The main window's notice line.
-pub(crate) fn layer() -> impl IntoElement {
+pub(crate) fn layer(top: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     let state = Notice::new();
     register(0, Some(state));
     set_active(0);
-    line("app-notice", move || state.text.get())
+    line_at("app-notice", move || state.text.get(), top)
 }
 
 /// A player window's own notice line (the window on `surface`): what is
@@ -95,27 +95,40 @@ pub(crate) fn line(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
 ) -> impl IntoElement {
+    line_at(id, text, || false)
+}
+
+fn line_at(
+    id: &'static str,
+    text: impl Fn() -> Option<String> + Copy + 'static,
+    top: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
     let size = Scale::new();
     when(
         move || text().is_some(),
         move || {
-            view()
-                .test_id(id)
-                .role(AccessibilityRole::Alert)
-                .absolute()
-                .left(px(0.0))
-                .w_full()
-                .bottom(move || size.px(28.0))
-                .items_center()
-                .pointer_events(PointerEvents::None)
-                .child(
-                    ui_kit::body(size, move || text().unwrap_or_default())
-                        .px(move || size.px(18.0))
-                        .py(move || size.px(12.0))
-                        .rounded(px(RADIUS))
-                        .text_color(rgb(LIST_TEXT))
-                        .bg(tint(0x000000, 0xC0)),
-                )
+            let message = move || {
+                view()
+                    .test_id(id)
+                    .role(AccessibilityRole::Alert)
+                    .absolute()
+                    .w_full()
+                    .left(px(0.0))
+                    .items_center()
+                    .pointer_events(PointerEvents::None)
+                    .child(
+                        ui_kit::body(size, move || text().unwrap_or_default())
+                            .px(move || size.px(18.0))
+                            .py(move || size.px(12.0))
+                            .rounded(px(RADIUS))
+                            .text_color(rgb(LIST_TEXT))
+                            .bg(tint(0x000000, 0xC0)),
+                    )
+            };
+            when(top, move || {
+                message().pt_safe_area().top(move || size.px(28.0))
+            })
+            .otherwise(move || message().bottom(move || size.px(28.0)))
         },
     )
 }

@@ -329,6 +329,8 @@ impl ChromeUi {
     /// always on tablets and desktops, including after a keyboard is used;
     /// on TVs and terminals only once touch or a pointer is used.
     pub(crate) fn back_controls(&self) -> bool {
+        // NSH's idiom is untracked. Re-evaluate when the window changes form.
+        let _ = crate::kit::viewport::size();
         let remote_back = matches!(
             idiom(),
             nsh_core::platform::Idiom::Tv | nsh_core::platform::Idiom::Terminal

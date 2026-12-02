@@ -10,6 +10,7 @@ struct FakeDevice {
     begins: Cell<bool>,
     commits: Cell<bool>,
     settings: Cell<bool>,
+    tv: bool,
     /// The commit finds a recording started meanwhile.
     recording_at_commit: Cell<bool>,
     /// What each check was told: is the APK already staged in a kept session?
@@ -103,6 +104,10 @@ impl Device for FakeDevice {
         self.settings.get()
     }
 
+    fn is_tv(&self) -> bool {
+        self.tv
+    }
+
     fn outcome(&self) -> Outcome {
         self.outcomes
             .borrow_mut()
@@ -167,6 +172,10 @@ impl Screen for FakeScreen {
         self.notices.borrow_mut().push(key);
     }
 
+    fn downloading(&self) {
+        self.notify("Downloading…");
+    }
+
     fn tick(&self) -> Boxed<'_, ()> {
         Box::pin(async {})
     }
@@ -182,6 +191,23 @@ impl Screen for FakeScreen {
 
 const APK: u64 = 87 * 1024 * 1024;
 const URL: &str = "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7";
+
+#[test]
+fn explicit_dismissal_wins_when_install_permission_resolves_at_the_same_time() {
+    use std::future::{pending, ready};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    assert_eq!(
+        runtime.block_on(answer_or_permission(ready(None), ready(()))),
+        Answer::Dismissed
+    );
+    assert_eq!(
+        runtime.block_on(answer_or_permission(pending(), ready(()))),
+        Answer::Resolved
+    );
+}
 
 /// Runs the flow; how many downloads it started.
 fn run(device: &FakeDevice, screen: &FakeScreen, download_ok: bool) -> usize {
@@ -309,18 +335,19 @@ fn the_permission_dialog_opens_settings_then_continues_by_itself_once_allowed() 
         "Open settings has focus"
     );
     assert_eq!(dialogs[0], dialogs[1], "the same dialog stays up meanwhile");
-    assert_eq!(dialogs[0].cancel.0, "cancel", "Back cancels");
+    assert_eq!(dialogs[0].dismiss, "Cancel");
 }
 
 #[test]
 fn without_a_settings_screen_the_dialog_shows_plain_steps() {
     // Fire OS builds that hide the app from the list, and uncertified boxes.
-    let device = FakeDevice::new(&[Prepared::NeedsPermission, Prepared::NeedsPermission]);
+    let mut device = FakeDevice::new(&[Prepared::NeedsPermission, Prepared::NeedsPermission]);
+    device.tv = true;
     let screen = FakeScreen::new(&[Answer::Action("settings"), Answer::Dismissed]);
     run(&device, &screen, true);
     assert_eq!(device.log(), ["settings"]);
     let dialogs = screen.dialogs.borrow();
-    assert_eq!(dialogs[1], steps());
+    assert_eq!(dialogs[1], steps(true));
     assert!(dialogs[1].body.0.contains("Fire TV:") && dialogs[1].body.0.contains("Android TV:"));
     assert_eq!(dialogs[1].actions, [("retry", "Try again")]);
 }
@@ -338,6 +365,7 @@ fn show_steps_then_try_again_checks_the_permission_again() {
     assert_eq!(device.log(), ["begin", "commit"]);
     // Declined on Android's screen: said so, with Try again.
     let dialogs = screen.dialogs.borrow();
+    assert_eq!(dialogs[1].body, Text::from(HANDHELD_STEPS));
     let declined = dialogs.last().unwrap();
     assert_eq!(declined.title, "Update cancelled");
     assert_eq!(declined.body, Text::from("The installation was cancelled."));

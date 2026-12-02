@@ -7,6 +7,22 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Changed
+
+- Patina's update notices and dialogs sit near the bottom center, with centered
+  messages and actions. On TV remotes, Back replaces redundant Close buttons
+  on screens such as Search and Recordings.
+
+### Fixed
+
+- The focused button in Patina's Android TV update prompts stays readable.
+- Android phones and tablets show their own installation permission steps.
+- On Linux, Copy command keeps the verified package instructions open so you
+  can download the package next. A browser download remains available if
+  verification fails.
+
 ## [0.1.16] - 2026-12-02
 
 ### Added
@@ -966,7 +982,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...v0.2.0
 [0.1.16]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/teng-lin/patina-iptv/compare/v0.1.13...v0.1.14

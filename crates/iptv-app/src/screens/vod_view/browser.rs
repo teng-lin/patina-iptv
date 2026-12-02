@@ -55,25 +55,28 @@ fn navigation(ui: Ui, size: Scale) -> View {
         .bg(move || rgb(ui.app.theme.with(|t| t.background.panel)))
         .py(move || size.px(24.0))
         .gap(move || size.px(10.0))
-        .child(
-            view()
-                .size(move || size.px(ui_kit::TOUCH))
-                .items_center()
-                .justify_center()
-                .role(AccessibilityRole::Button)
-                .label(tr("Close"))
-                .on_press(move || {
-                    ui.touched();
-                    close(ui);
-                })
-                .child(
-                    svg(crate::kit::ui_kit::icons::src(
-                        crate::kit::ui_kit::icons::Icon::Close,
-                    ))
-                    .size(move || size.px(24.0))
-                    .text_color(rgb(crate::theme::LIST_TEXT)),
-                ),
-        )
+        .child(when(
+            move || ui.back_controls(),
+            move || {
+                view()
+                    .size(move || size.px(ui_kit::TOUCH))
+                    .items_center()
+                    .justify_center()
+                    .role(AccessibilityRole::Button)
+                    .label(tr("Close"))
+                    .on_press(move || {
+                        ui.touched();
+                        close(ui);
+                    })
+                    .child(
+                        svg(crate::kit::ui_kit::icons::src(
+                            crate::kit::ui_kit::icons::Icon::Close,
+                        ))
+                        .size(move || size.px(24.0))
+                        .text_color(rgb(crate::theme::LIST_TEXT)),
+                    )
+            },
+        ))
         .child(view().flex_1())
         .children(
             [

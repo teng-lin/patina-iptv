@@ -85,6 +85,7 @@ pub(super) trait Device {
     /// Hands the verified session to Android.
     fn commit(&self, session: Self::Session) -> Commit<Self::Session>;
     fn open_settings(&self) -> bool;
+    fn is_tv(&self) -> bool;
     fn outcome(&self) -> Outcome;
     /// Keeps the verified, uncommitted session for this device's asset
     /// (in the runtime, which abandons it on replacement or cancellation).
@@ -109,8 +110,8 @@ pub(super) struct Dialog {
     pub body: Text,
     /// The first action has focus.
     pub actions: Vec<(&'static str, &'static str)>,
-    /// Also what Back does.
-    pub cancel: (&'static str, &'static str),
+    /// The label for dismissing with a button. Back always dismisses.
+    pub dismiss: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +129,7 @@ pub(super) trait Screen {
     /// Shows `dialog`; with `until`, also closes it once `until()` holds.
     fn ask<'a>(&'a self, dialog: Dialog, until: Option<&'a dyn Fn() -> bool>) -> Boxed<'a, Answer>;
     fn notify(&self, key: &'static str);
+    fn downloading(&self);
     /// About a quarter of a second.
     fn tick(&self) -> Boxed<'_, ()>;
     fn cancelled(&self) -> bool;
@@ -141,7 +143,7 @@ fn retry_or_close(title: &'static str, body: impl Into<Text>) -> Dialog {
         title,
         body: body.into(),
         actions: vec![("retry", key("Try again"))],
-        cancel: ("close", key("Close")),
+        dismiss: key("Close"),
     }
 }
 
@@ -155,7 +157,7 @@ fn unsupported(url: &str) -> Dialog {
             vec![("url", url.to_owned())],
         ),
         actions: Vec::new(),
-        cancel: ("close", key("Close")),
+        dismiss: key("Close"),
     }
 }
 
@@ -170,21 +172,24 @@ fn permission() -> Dialog {
             ("settings", key("Open settings")),
             ("steps", key("Show steps")),
         ],
-        cancel: ("cancel", key("Cancel")),
+        dismiss: key("Cancel"),
     }
 }
 
 // Under rustfmt's 200-byte line limit: the Try again button says what follows.
-const STEPS: &str = key(
+const TV_STEPS: &str = key(
     "Android TV: Settings > Apps > Security & restrictions > Unknown sources > Patina. Fire TV: Settings > My Fire TV > Developer options > Install unknown apps > Patina.",
 );
+const HANDHELD_STEPS: &str = key(
+    "In Android Settings, search for Install unknown apps. Select Patina and turn on Allow from this source. Return to Patina to continue.",
+);
 
-fn steps() -> Dialog {
+fn steps(tv: bool) -> Dialog {
     Dialog {
         title: key("Allow Patina to install updates"),
-        body: STEPS.into(),
+        body: if tv { TV_STEPS } else { HANDHELD_STEPS }.into(),
         actions: vec![("retry", key("Try again"))],
-        cancel: ("cancel", key("Cancel")),
+        dismiss: key("Cancel"),
     }
 }
 
@@ -296,7 +301,7 @@ where
                         Answer::Resolved | Answer::Action("retry") => continue 'prepare,
                         // Stay on this dialog: it closes once Patina is allowed.
                         Answer::Action("settings") if device.open_settings() => {}
-                        Answer::Action("settings" | "steps") => dialog = steps(),
+                        Answer::Action("settings" | "steps") => dialog = steps(device.is_tv()),
                         _ => return false,
                     }
                 }
@@ -307,7 +312,7 @@ where
     let session = if let Some(session) = kept.session.take() {
         session
     } else {
-        screen.notify(key("Downloading…"));
+        screen.downloading();
         let Some(session) = device.begin(length).await else {
             let dialog = failed(key(
                 "Android could not prepare the installation. Try again.",
@@ -386,8 +391,25 @@ where
     }
 }
 
-/// The update panel's prompts as a [`Screen`]: native alert dialogs, which
-/// take the D-pad's focus on their first action and close on Back.
+/// An explicit response wins if it arrives as the permission becomes ready.
+#[cfg(any(target_os = "android", test))]
+async fn answer_or_permission(
+    answer: impl Future<Output = Option<&'static str>>,
+    permission: impl Future<Output = ()>,
+) -> Answer {
+    let mut answer = std::pin::pin!(answer);
+    let mut permission = std::pin::pin!(permission);
+    std::future::poll_fn(move |context| {
+        if let std::task::Poll::Ready(choice) = answer.as_mut().poll(context) {
+            return std::task::Poll::Ready(choice.map_or(Answer::Dismissed, Answer::Action));
+        }
+        permission.as_mut().poll(context).map(|()| Answer::Resolved)
+    })
+    .await
+}
+
+/// The update panel's prompts as a [`Screen`], with permission polling while
+/// Android settings are open.
 #[cfg(target_os = "android")]
 pub(super) struct PromptScreen<'a, P>(pub &'a P);
 
@@ -402,66 +424,33 @@ impl<P: super::UpdatePrompts> Screen for PromptScreen<'_, P> {
             } else {
                 prompts.format(body, values)
             };
-            let mut options = nsh_base::alert_dialog()
-                .title(prompts.translate(dialog.title))
-                .description(description)
-                .close_on_escape(true);
-            // NSH makes the last button Android's positive one and focuses it
-            // for a remote: the cancel first, the main action last.
-            let (cancel, label) = dialog.cancel;
-            options = options.cancel(cancel, prompts.translate(label));
-            for (id, label) in dialog.actions.iter().rev() {
-                options = options.action(*id, prompts.translate(label));
-            }
-            let shown = options.show();
-            let closer = shown.closer();
-            let resolved = std::cell::Cell::new(false);
             let watch = async {
                 let Some(until) = until else {
                     return std::future::pending::<()>().await;
                 };
-                loop {
+                while !until() {
                     self.tick().await;
-                    if until() {
-                        resolved.set(true);
-                        if let Some(closer) = &closer {
-                            closer.close();
-                        }
-                        return;
-                    }
                 }
             };
-            let answer = {
-                let mut shown = std::pin::pin!(shown);
-                let mut watch = std::pin::pin!(watch);
-                std::future::poll_fn(|context| {
-                    if let std::task::Poll::Ready(answer) = shown.as_mut().poll(context) {
-                        return std::task::Poll::Ready(Some(answer));
-                    }
-                    watch.as_mut().poll(context).map(|()| None)
-                })
-                .await
-            };
-            if resolved.get() {
-                return Answer::Resolved;
-            }
-            match answer
-                .and_then(Result::ok)
-                .and_then(|answer| answer.action)
-                .and_then(|id| {
-                    dialog
-                        .actions
-                        .iter()
-                        .find(|(action, _)| *action == id.as_ref())
-                }) {
-                Some((id, _)) => Answer::Action(id),
-                None => Answer::Dismissed,
-            }
+            answer_or_permission(
+                prompts.ask(super::Prompt {
+                    title: dialog.title,
+                    description,
+                    actions: dialog.actions.into_iter().map(Into::into).collect(),
+                    dismiss: dialog.dismiss,
+                }),
+                watch,
+            )
+            .await
         })
     }
 
     fn notify(&self, key: &'static str) {
         self.0.notify(key);
+    }
+
+    fn downloading(&self) {
+        self.0.stage(key("Downloading…"));
     }
 
     fn tick(&self) -> Boxed<'_, ()> {

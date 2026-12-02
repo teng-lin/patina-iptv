@@ -13,7 +13,11 @@ pub(crate) enum PackageAction {
     MacOS(String),
     /// The verified APK, and the release page for a device that cannot install it.
     #[cfg(target_os = "android")]
-    Install(iptv_runtime::app_updates::ReleaseAsset, String),
+    Install {
+        asset: iptv_runtime::app_updates::ReleaseAsset,
+        url: String,
+        tv: bool,
+    },
     #[cfg(target_os = "linux")]
     AppImage {
         asset: iptv_runtime::app_updates::ReleaseAsset,
@@ -29,22 +33,6 @@ pub(crate) enum PackageAction {
 }
 
 impl PackageAction {
-    pub(crate) fn label(&self) -> &'static str {
-        match *self {
-            #[cfg(target_os = "macos")]
-            Self::MacOS(_) => key("Download and update"),
-            #[cfg(target_os = "linux")]
-            Self::AppImage { .. } => key("Update AppImage"),
-            #[cfg(target_os = "linux")]
-            Self::Instructions(_) => key("Download package"),
-            #[cfg(windows)]
-            Self::Windows(_) => key("Download and update"),
-            #[cfg(target_os = "android")]
-            Self::Install(..) => key("Download and update"),
-            Self::Download(_) => key("Download package"),
-        }
-    }
-
     pub(crate) async fn run(self, _owner: &Rc<Runtime>, prompts: &impl UpdatePrompts) {
         match self {
             #[cfg(target_os = "macos")]
@@ -64,7 +52,7 @@ impl PackageAction {
                 let setup = if let Some(setup) = owner.take_windows_setup(&asset) {
                     setup
                 } else {
-                    prompts.notify(key("Downloading…"));
+                    prompts.stage(key("Downloading…"));
                     let stage = if let Some(stage) = owner.take_update_download(&asset) {
                         Some(stage)
                     } else if let Ok(directory) = owner.windows_setup_directory() {
@@ -87,7 +75,7 @@ impl PackageAction {
                         owner.retain_update_download(asset, stage);
                         return;
                     }
-                    prompts.notify(key("Verifying installer…"));
+                    prompts.stage(key("Verifying installer…"));
                     let Some(result) = until_update_cancelled(
                         prompts,
                         owner.prepare_windows_setup(stage, asset.clone()),
@@ -112,20 +100,20 @@ impl PackageAction {
                     owner.retain_windows_setup(asset, setup);
                     return;
                 }
-                let confirmed = nsh_base::alert_dialog()
-                    .title(prompts.translate(key("Install update?")))
-                    .description(
-                        prompts.translate(key("Patina will close before the installer opens.")),
-                    )
-                    .action("install", prompts.translate(key("Install update")))
-                    .cancel("close", prompts.translate(key("Cancel")))
-                    .close_on_escape(true)
-                    .show()
+                let confirmed = prompts
+                    .ask(super::Prompt {
+                        title: key("Install update?"),
+                        description: prompts
+                            .translate(key("Patina will close before the installer opens."))
+                            .to_owned(),
+                        actions: vec![("install", key("Install update")).into()],
+                        dismiss: key("Cancel"),
+                    })
                     .await;
                 if prompts.cancelled() {
                     return;
                 }
-                if confirmed.ok().and_then(|r| r.action).as_deref() != Some("install") {
+                if confirmed != Some("install") {
                     owner.retain_windows_setup(asset, setup);
                     return;
                 }
@@ -161,7 +149,7 @@ impl PackageAction {
                 prompts.open_url(&url).await;
             }
             #[cfg(target_os = "android")]
-            Self::Install(asset, url) => {
+            Self::Install { asset, url, tv } => {
                 let owner = _owner;
                 let Some(code) = asset.android_code() else {
                     return prompts.notify(key("Update check failed. Try again."));
@@ -170,6 +158,7 @@ impl PackageAction {
                 let device = super::android::AndroidDevice {
                     owner,
                     asset: asset.clone(),
+                    tv,
                 };
                 super::android_install::install(
                     &device,
@@ -285,10 +274,11 @@ pub(crate) async fn action_for(
     // The direct APK; the Play build has no direct-build identity.
     #[cfg(target_os = "android")]
     if metadata.android_build.is_some() {
-        return Ok(Some(PackageAction::Install(
+        return Ok(Some(PackageAction::Install {
             asset,
-            check.release.url.clone(),
-        )));
+            url: check.release.url.clone(),
+            tv: metadata.form_factor == iptv_core::capabilities::FormFactor::Tv,
+        }));
     }
     manual()
 }
@@ -323,7 +313,7 @@ pub(crate) fn automatic_install_supported(metadata: Metadata) -> bool {
 
 /// Whether a deb, rpm or pacman install with a manifest key is shown the
 /// verified package and its install command.
-fn verified_instructions_supported() -> bool {
+pub(crate) fn verified_instructions_supported() -> bool {
     #[cfg(target_os = "linux")]
     {
         verified_updates(None)
@@ -391,6 +381,7 @@ mod tests {
     fn android_discovery_waits_for_the_channel_and_direct_package_identity() {
         let mut metadata = Metadata {
             platform: Platform::Android,
+            form_factor: iptv_core::capabilities::FormFactor::Tv,
             direct_apk: None,
             android_build: None,
         };

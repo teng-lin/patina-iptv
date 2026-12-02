@@ -1,11 +1,10 @@
 //! A viewer-confirmed full AppImage upgrade. The current process keeps running.
 //! A deb, rpm or pacman install is shown the verified package and the command
 //! that installs it: Patina never installs those itself.
-use super::UpdatePrompts;
+use super::{Prompt, PromptAction, UpdatePrompts};
 use iptv_core::message::key;
 use iptv_runtime::Runtime;
 use iptv_runtime::app_updates::ReleaseAsset;
-use nsh_base::alert_dialog;
 use nsh_core::{element::pick_save_path, file_dialog::SaveDialog};
 use std::rc::Rc;
 
@@ -19,25 +18,31 @@ pub(super) async fn update(
     if prompts.cancelled() || !prompts.is_open() {
         return;
     }
-    // The signed release summary, then the file a replacement would change.
-    let description = match &image {
-        Some(image) => format!("{summary}\n\n{}", image.path().display()),
-        None => summary.to_owned(),
+    let resuming = image.is_some() && owner.pending_app_update_asset().as_ref() == Some(&asset);
+    let answer = if resuming {
+        // Choosing Install update for a retained replacement goes straight to confirmation.
+        Some("replace")
+    } else {
+        let mut actions = vec![("save", key("Save as…")).into()];
+        let description = if let Some(image) = &image {
+            actions.push(("replace", key("Replace installed file")).into());
+            format!("{summary}\n\n{}", image.path().display())
+        } else {
+            summary.to_owned()
+        };
+        prompts
+            .ask(Prompt {
+                title: key("Update AppImage"),
+                description,
+                actions,
+                dismiss: key("Cancel"),
+            })
+            .await
     };
-    let mut prompt = alert_dialog()
-        .title(prompts.translate(key("Update AppImage")))
-        .description(description)
-        .cancel("cancel", prompts.translate(key("Cancel")))
-        .action("save", prompts.translate(key("Save as…")))
-        .close_on_escape(true);
-    if image.is_some() {
-        prompt = prompt.action("replace", prompts.translate(key("Replace installed file")));
-    }
-    let answer = prompt.show().await.ok().and_then(|r| r.action);
     if prompts.cancelled() {
         return;
     }
-    if answer.as_deref() == Some("save") {
+    if answer == Some("save") {
         let Some(name) = asset.url().rsplit('/').next() else {
             return;
         };
@@ -64,7 +69,7 @@ pub(super) async fn update(
         let Some(directory) = directory else {
             return prompts.notify(key("Choose a writable location and a new file name."));
         };
-        prompts.notify(key("Downloading…"));
+        prompts.stage(key("Downloading…"));
         let file = owner.download_appimage(asset, directory).await;
         if prompts.cancelled() {
             return;
@@ -82,7 +87,7 @@ pub(super) async fn update(
         }
         return;
     }
-    if answer.as_deref() != Some("replace") {
+    if answer != Some("replace") {
         return;
     }
     let Some(image) = image else { return };
@@ -101,7 +106,7 @@ pub(super) async fn update(
         if prompts.cancelled() {
             return;
         }
-        prompts.notify(key("Downloading…"));
+        prompts.stage(key("Downloading…"));
         owner.download_appimage(asset.clone(), directory).await
     };
     let Some(file) = file else {
@@ -123,18 +128,18 @@ pub(super) async fn update(
         owner.retain_appimage(asset, file);
         return prompts.notify(key("Finish recording before installing the update."));
     }
-    let confirm = alert_dialog()
-        .title(prompts.translate(key("Install update?")))
-        .description(image.path().display().to_string())
-        .cancel("close", prompts.translate(key("Close")))
-        .action("install", prompts.translate(key("Install update")))
-        .close_on_escape(true)
-        .show()
+    let confirm = prompts
+        .ask(Prompt {
+            title: key("Install update?"),
+            description: image.path().display().to_string(),
+            actions: vec![("install", key("Install update")).into()],
+            dismiss: key("Close"),
+        })
         .await;
     if prompts.cancelled() {
         return;
     }
-    if confirm.ok().and_then(|r| r.action).as_deref() != Some("install") {
+    if confirm != Some("install") {
         owner.retain_appimage(asset, file);
         return;
     }
@@ -148,17 +153,20 @@ pub(super) async fn update(
     let Some(previous) = previous else {
         return prompts.notify(key("Could not replace the AppImage. Try Save as…"));
     };
-    let _ = alert_dialog()
-        .title(prompts.translate(key("Restart Patina to use the update.")))
-        .description(format!(
-            "{}\n{}",
-            prompts.translate(key("Previous AppImage")),
-            previous.display()
-        ))
-        .cancel("close", prompts.translate(key("Close")))
-        .close_on_escape(true)
-        .show()
+    const RESTART: &str = key("Restart Patina to use the update.");
+    prompts
+        .ask(Prompt {
+            title: RESTART,
+            description: format!(
+                "{}\n{}",
+                prompts.translate(key("Previous AppImage")),
+                previous.display()
+            ),
+            actions: Vec::new(),
+            dismiss: key("Close"),
+        })
         .await;
+    prompts.notify(RESTART);
 }
 
 /// The verified package for a deb, rpm or pacman install, and the command
@@ -194,25 +202,22 @@ impl Instructions {
             )),
             self.command,
         );
-        let answer = alert_dialog()
-            .title(prompts.translate(key("Update available")))
-            .description(description)
-            .cancel("close", prompts.translate(key("Close")))
-            .action("copy", prompts.translate(key("Copy command")))
-            .action("download", prompts.translate(key("Download package")))
-            .close_on_escape(true)
-            .show()
+        let answer = prompts
+            .ask(Prompt {
+                title: key("Update available"),
+                description,
+                actions: vec![
+                    PromptAction::CopyCommand(self.command),
+                    ("download", key("Download package")).into(),
+                ],
+                dismiss: key("Close"),
+            })
             .await;
         if prompts.cancelled() {
             return;
         }
-        match answer.ok().and_then(|r| r.action).as_deref() {
-            Some("copy") => {
-                nsh_core::prelude::set_clipboard(self.command);
-                prompts.notify(key("Copied install command."));
-            }
-            Some("download") => prompts.open_url(&self.url).await,
-            _ => {}
+        if answer == Some("download") {
+            prompts.open_url(&self.url).await;
         }
     }
 }
