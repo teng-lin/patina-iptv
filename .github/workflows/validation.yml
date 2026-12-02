@@ -190,6 +190,28 @@ jobs:
           "$RUNNER_TEMP/helper-linters/bin/pip" install ruff==0.11.13 shellcheck-py==0.10.0.1
           "$RUNNER_TEMP/helper-linters/bin/ruff" check tools/
           git ls-files -z '*.sh' | xargs -0 "$RUNNER_TEMP/helper-linters/bin/shellcheck"
+      # A native pin merges before its release exists (pull requests fetch the
+      # tested artifact), and promote-native.yml publishes it after the merge.
+      # Unsigned candidate and release packaging fetch only the public release,
+      # so require it everywhere but ordinary pull requests: a release (version
+      # bump) PR, every master push and the nightly run. A master push skips the
+      # pins it changed itself, which are being published at the same time.
+      - name: Require every native pin to be published
+        if: >-
+          (github.event_name != 'pull_request' && github.event_name != 'merge_group') ||
+          fromJSON(needs.plan.outputs.plan).version_only == true
+        timeout-minutes: 5
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $EVENT == push && -n $BEFORE ]]; then
+            # A base that cannot be fetched (a force push) checks every pin.
+            git fetch --quiet --no-tags --depth=1 origin "$BEFORE" || true
+            python3 tools/ci/native-pins-published.py --unchanged-since "$BEFORE"
+          else
+            python3 tools/ci/native-pins-published.py
+          fi
 
   host:
     needs: plan

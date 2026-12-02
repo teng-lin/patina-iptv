@@ -52,6 +52,11 @@ jobs:
           PROMOTE_TAG: ${{ inputs.promote_tag }}
           VALIDATION_RUN: ${{ inputs.validation_run }}
         run: python3 tools/ci/release-plan.py
+      # Packaging fetches only published native releases: stop here, naming
+      # the pin, rather than deep in a build.
+      - name: Require every native pin to be published
+        timeout-minutes: 5
+        run: python3 tools/ci/native-pins-published.py
       - name: Select and verify an exact trusted candidate
         id: candidate
         env:

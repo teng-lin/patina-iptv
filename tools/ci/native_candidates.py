@@ -86,6 +86,72 @@ def download(url, stream):
         time.sleep(delay)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def asset_status(url, opener=None):
+    """The HTTP status of a release asset URL for an anonymous client.
+
+    GitHub answers a public asset with a redirect to its storage and an asset of
+    a draft, or of no release, with 404. The redirect is not followed, so no
+    bytes are downloaded, and no credentials are sent: a token would see drafts.
+    """
+    opener = opener or urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Patina-native-pins/1"})
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            with opener.open(request, timeout=60) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            error.close()
+            if delay is None or error.code not in TRANSIENT_STATUS:
+                return error.code
+            failure = error
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as error:
+            if delay is None:
+                raise
+            failure = error
+        print(f"Native asset check failed ({failure}); retrying in {delay} seconds", file=sys.stderr)
+        time.sleep(delay)
+
+
+def commit_available(commit, root=ROOT):
+    if not re.fullmatch(r"[a-f0-9]{40}", commit or "") or not commit.strip("0"):
+        return False
+    return subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode == 0
+
+
+def committed_pin(platform, commit, root=ROOT):
+    """The pin at an available commit, or None where that commit has no pin for platform."""
+    shown = subprocess.run(["git", "-C", str(root), "show", f"{commit}:{SPECS[platform][0]}"], capture_output=True, text=True)
+    return json.loads(shown.stdout) if shown.returncode == 0 else None
+
+
+def unpublished(root=ROOT, unchanged_since=None, status=asset_status):
+    """Committed pins whose runtime or source asset is not public.
+
+    With unchanged_since, a pin that differs from that commit's is skipped: the
+    push that changed it is the one promote-native.yml publishes it for, at the
+    same time as this check. Returns (missing, skipped); missing holds
+    (platform, url, HTTP status).
+    """
+    registry = load_registry(root)
+    missing, skipped = [], []
+    for platform in sorted(SPECS):
+        pin = load_pin(platform, root)
+        validate_pin(platform, pin, registry["repository"])
+        if unchanged_since is not None and committed_pin(platform, unchanged_since, root) != pin:
+            skipped.append(platform)
+            continue
+        for field in ("url", "source_url"):
+            code = status(pin[field])
+            if not 200 <= code < 400:
+                missing.append((platform, pin[field], code))
+    return missing, skipped
+
+
 def gh_json(endpoint):
     result = subprocess.run(["gh", "api", endpoint], capture_output=True, text=True)
     if result.returncode:

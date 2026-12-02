@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -261,6 +262,132 @@ class DraftRelease(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "refusing to overwrite"):
                         self.module.promote("windows", registry, root, True)
                     command.assert_not_called()
+
+
+class Published(unittest.TestCase):
+    """native-pins-published.py: anonymous checks that every committed pin's release is public."""
+
+    repository = "generated-owner/generated-repository"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.git("init", "-q")
+        registry = self.root / "tools/ci/native-candidates.json"
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({"schema": 1, "repository": self.repository, "platforms": {}}))
+        self.pins = {platform: self.write_pin(platform, "a") for platform in native.SPECS}
+        self.base = self.commit("generated pins")
+        self.public = {url for pin in self.pins.values() for url in (pin["url"], pin["source_url"])}
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", str(self.root), "-c", "user.name=generated", "-c", "user.email=generated@example.invalid",
+                               *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def write_pin(self, platform, digit):
+        tag = "mpv-runtime-" + ("" if platform == "windows" else platform + "-") + digit * 64
+        base = f"https://github.com/{self.repository}/releases/download/{tag}/"
+        pin = {"schema": 1, "tag": tag, "url": base + native.SPECS[platform][1], "sha256": "b" * 64,
+               "source_url": base + native.SPECS[platform][2], "source_sha256": "c" * 64}
+        path = self.root / native.SPECS[platform][0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(pin))
+        return pin
+
+    def status(self, url):
+        return 302 if url in self.public else 404
+
+    def test_every_public_pin_passes(self):
+        self.assertEqual(native.unpublished(self.root, status=self.status), ([], []))
+
+    def test_an_unpublished_runtime_or_source_is_reported(self):
+        self.public -= {self.pins["macos"]["url"], self.pins["linux"]["source_url"]}
+        missing, skipped = native.unpublished(self.root, status=self.status)
+        self.assertEqual(skipped, [])
+        self.assertEqual(missing, [("linux", self.pins["linux"]["source_url"], 404), ("macos", self.pins["macos"]["url"], 404)])
+
+    def test_a_pin_changed_since_the_base_is_left_to_its_promotion(self):
+        # The pushed pin is being published by promote-native.yml right now, but a
+        # pin that was already on master before this push must be public.
+        self.pins["macos"] = self.write_pin("macos", "d")
+        self.commit("generated new macOS pin")
+        self.public -= {self.pins["windows"]["url"]}
+        missing, skipped = native.unpublished(self.root, unchanged_since=self.base, status=self.status)
+        self.assertEqual(skipped, ["macos"])
+        self.assertEqual(missing, [("windows", self.pins["windows"]["url"], 404)])
+        # Without the base (schedule, release), the new pin is checked too.
+        missing, _ = native.unpublished(self.root, status=self.status)
+        self.assertIn(("macos", self.pins["macos"]["url"], 404), missing)
+
+    def test_a_platform_without_a_pin_at_the_base_counts_as_changed(self):
+        (self.root / native.SPECS["ios"][0]).unlink()
+        base = self.commit("generated without iOS")
+        self.pins["ios"] = self.write_pin("ios", "e")
+        self.commit("generated iOS pin")
+        self.assertEqual(native.unpublished(self.root, unchanged_since=base, status=self.status), ([], ["ios"]))
+
+    def test_only_a_present_full_commit_is_a_base(self):
+        self.assertTrue(native.commit_available(self.base, self.root))
+        for commit in ("0" * 40, "", None, self.base[:12], "f" * 40):
+            self.assertFalse(native.commit_available(commit, self.root), commit)
+
+    def test_cli_fails_on_a_missing_pin_and_checks_everything_without_a_base(self):
+        spec = importlib.util.spec_from_file_location("native_pins_published", Path(__file__).with_name("native-pins-published.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        missing = [("macos", self.pins["macos"]["url"], 404)]
+        for argv, since in ((["--unchanged-since", "0" * 40], None), (["--unchanged-since", self.base], self.base), ([], None)):
+            with mock.patch.object(module.sys, "argv", ["native-pins-published.py", *argv]), \
+                    mock.patch.object(native, "commit_available", side_effect=lambda commit: commit == self.base), \
+                    mock.patch.object(native, "unpublished", return_value=(missing, [])) as check, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(module.main(), 1)
+                check.assert_called_once_with(unchanged_since=since)
+                self.assertIn("::error::The macos native pin is not published (HTTP 404)", output.getvalue())
+        with mock.patch.object(module.sys, "argv", ["native-pins-published.py"]), \
+                mock.patch.object(native, "unpublished", return_value=([], ["macos"])), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(module.main(), 0)
+            self.assertIn("::notice::The macos native pin changed in this push", output.getvalue())
+
+
+class AssetStatus(unittest.TestCase):
+    url = "https://github.com/generated/repository/releases/download/generated/asset.tar.gz"
+
+    def answer(self, *outcomes):
+        opener = mock.Mock()
+        opener.open.side_effect = outcomes
+        with mock.patch.object(native.time, "sleep") as sleep, mock.patch.object(native.sys, "stderr", new_callable=io.StringIO):
+            code = native.asset_status(self.url, opener)
+        self.requests = [call.args[0] for call in opener.open.call_args_list]
+        self.delays = [call.args[0] for call in sleep.call_args_list]
+        return code
+
+    def error(self, code):
+        return urllib.error.HTTPError(self.url, code, "generated", None, None)
+
+    def test_a_public_asset_redirect_is_reported_without_following_it(self):
+        self.assertEqual(self.answer(self.error(302)), 302)
+        (request,) = self.requests
+        self.assertEqual(request.get_method(), "HEAD")
+        self.assertNotIn("Authorization", request.headers)
+        self.assertIsNone(native._NoRedirect().redirect_request(request, None, 302, "Found", {}, "https://generated.invalid/"))
+
+    def test_a_draft_or_absent_release_is_404_at_once(self):
+        self.assertEqual(self.answer(self.error(404)), 404)
+        self.assertEqual(self.delays, [])
+
+    def test_refusals_are_retried_and_a_persistent_refusal_is_its_status(self):
+        self.assertEqual(self.answer(self.error(503), urllib.error.URLError("generated reset"), self.error(302)), 302)
+        self.assertEqual(self.delays, [5, 15])
+        self.assertEqual(self.answer(*[self.error(429)] * 4), 429)
+        self.assertEqual(self.delays, list(native.RETRY_DELAYS))
 
 
 if __name__ == "__main__":

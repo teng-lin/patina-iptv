@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/ci/native-candidates.json'
       - 'tools/ci/native_candidates.py'
+      - 'tools/ci/native-pins-published.py'
       - 'tools/ci/promote-native-candidates.py'
       - 'tools/mpv-runtime/runtime.json'
       - 'tools/mpv-runtime-unix/runtime-*.json'
@@ -31,3 +32,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/promote-native-candidates.py --publish
+      # What packaging will see: every pin downloadable without credentials.
+      - name: Require every committed pin to be public
+        timeout-minutes: 5
+        run: python3 tools/ci/native-pins-published.py
+  # Until a pin is public, unsigned candidate and release packaging cannot fetch
+  # it, and nothing else runs them soon after a merge: report a failed
+  # promotion at once in one bot-owned issue, and close it on the next success.
+  # Validation's published-pin check also turns master red on the next push or
+  # nightly run, which catches a promotion that never starts.
+  report:
+    needs: promote
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && (needs.promote.result == 'failure' || needs.promote.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the promotion failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.promote.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='CI: native dependency promotion failed'
+          issue=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "[.[] | select(.title == \"$title\" and .pull_request == null)][0].number // empty")
+          if [[ $RESULT == success ]]; then
+            if [[ -n $issue ]]; then
+              gh issue close "$issue" --comment "[Promotion run]($RUN) for $GITHUB_SHA succeeded; every committed native pin is public."
+            fi
+            exit 0
+          fi
+          body="[Promotion run]($RUN) failed for $GITHUB_SHA. Until every committed native pin is public, unsigned candidate and release packaging cannot fetch it. Read the run, fix the cause and re-run it, or publish the verified draft release (docs/ci.md, Native dependency publication)."
+          if [[ -n $issue ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

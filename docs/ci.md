@@ -717,6 +717,38 @@ The [master observer](#master-failure-signal-and-bounded-infrastructure-retry)
 maintains a tracking issue for scheduled and master push failures. Account notification settings
 remain the maintainer's choice.
 
+## Native dependency publication
+
+A native runtime pin (`tools/mpv-runtime/runtime.json`,
+`tools/mpv-runtime-unix/runtime-*.json`, `tools/mpv-runtime-ios/runtime-ios.json`)
+merges before its release exists. Pull request packaging fetches the tested
+`mpv-runtime.yml` artifact recorded in `tools/ci/native-candidates.json`, and
+[`promote-native.yml`](../.github/workflows/promote-native.yml) publishes the
+exact bytes as the pin's release after the merge. Unsigned candidate and release
+packaging fetch only the published release, which also carries the
+corresponding sources. A pin whose promotion failed therefore showed up only
+when a release was cut, hours after the merge (the 0.1.16 macOS candidate).
+
+`tools/ci/native-pins-published.py` requests every pin's runtime and source
+asset without credentials (a token would also see drafts) and fails on anything
+but a redirect to public storage. It runs:
+
+- in Validation's `helpers` job on every master push, the nightly run, manual
+  and release-called runs, and a version-only (release) pull request. A master
+  push skips the pins it changed itself, since `promote-native.yml` publishes
+  them at the same time; the next master run or the nightly run checks them. A
+  failure turns master red, and the
+  [master observer](#master-failure-signal-and-bounded-infrastructure-retry)
+  reports it;
+- after promotion in `promote-native.yml`, whose `report` job opens a
+  `CI: native dependency promotion failed` issue on failure and closes it on
+  the next success;
+- at the start of the Release workflow, before anything is built.
+
+To recover, read the failed promotion run, fix its cause and re-run it, or
+publish the verified draft release. The tag ruleset must allow the promotion to
+create `mpv-runtime-*` tags.
+
 ## Dependency update candidates
 
 Cargo has no Dependabot version-update entry, because Dependabot cannot fetch the

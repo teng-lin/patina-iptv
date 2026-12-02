@@ -657,19 +657,49 @@ class NativeDependencyWorkflow(unittest.TestCase):
                                          {expected[platform]} if publish and not refused else set())
 
 
+class NativePinsPublished(unittest.TestCase):
+    def test_a_release_requires_public_native_pins_before_it_selects_or_builds(self):
+        plan = jobs()["plan"]
+        check = plan.index("run: python3 tools/ci/native-pins-published.py\n")
+        self.assertLess(check, plan.index("name: Select and verify an exact trusted candidate"))
+        # Every pin, unconditionally: no base commit and no `if`.
+        step = plan[plan.rindex("- name:", 0, check):check]
+        self.assertNotIn("if:", step)
+
+    def test_validation_checks_them_outside_ordinary_pull_requests(self):
+        helpers = jobs(ROOT / ".github/workflows/validation.yml")["helpers"]
+        step = helpers[helpers.index("- name: Require every native pin to be published"):]
+        self.assertIn("github.event_name != 'pull_request' && github.event_name != 'merge_group'", step)
+        self.assertIn("fromJSON(needs.plan.outputs.plan).version_only == true", step)
+        self.assertIn('native-pins-published.py --unchanged-since "$BEFORE"', step)
+        self.assertIn("            python3 tools/ci/native-pins-published.py\n", step)
+
+
 class NativePromotionWorkflow(unittest.TestCase):
     def test_promotion_only_runs_after_a_master_push(self):
         workflow = ROOT / ".github/workflows/promote-native.yml"
         native = jobs(workflow)
-        self.assertEqual(set(native), {"promote"})
+        self.assertEqual(set(native), {"promote", "report"})
         condition = re.search(r"^    if: (.+)$", native["promote"], re.M)[1]
+        report = re.search(r"^    if: (.+)$", native["report"], re.M)[1]
         for event in ("push", "pull_request", "workflow_dispatch", "pull_request_target"):
             for ref in ("refs/heads/master", "refs/heads/synthetic", "refs/pull/56/merge"):
                 with self.subTest(event=event, ref=ref):
                     context = {"github": {"event_name": event, "ref": ref}}
                     self.assertEqual(bool(evaluate(condition, context)), event == "push" and ref == "refs/heads/master")
+                    # A promotion that ran reports its result; a skipped or cancelled one does not.
+                    for result in ("success", "failure", "skipped", "cancelled"):
+                        context["needs"] = {"promote": {"result": result}}
+                        self.assertEqual(bool(evaluate(report, context)),
+                                         event == "push" and ref == "refs/heads/master" and result in ("success", "failure"))
         self.assertIn("python3 tools/ci/promote-native-candidates.py --publish", native["promote"])
         self.assertIn("persist-credentials: false", native["promote"])
+        # Promotion ends by checking what packaging will fetch, anonymously.
+        self.assertIn("python3 tools/ci/native-pins-published.py", native["promote"])
+        # The reporter can write issues and nothing else; it runs no repository code.
+        self.assertIn("    needs: promote\n", native["report"])
+        self.assertEqual(re.findall(r"^      ([a-z-]+): (read|write)$", native["report"], re.M), [("issues", "write")])
+        self.assertNotIn("actions/checkout", native["report"])
 
 
 if __name__ == "__main__":
