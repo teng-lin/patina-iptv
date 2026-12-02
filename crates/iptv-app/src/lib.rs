@@ -105,6 +105,11 @@ pub fn wizard_reports_delivered() -> usize {
     host::host_handle().map_or(0, |owner| owner.wizard_reports_delivered())
 }
 
+#[cfg(feature = "test-support")]
+pub fn repair_refreshes_scheduled() -> usize {
+    host::host_handle().map_or(0, |owner| owner.repair_refreshes_scheduled())
+}
+
 #[doc(hidden)]
 pub use iptv_runtime::execution::recovering_worker_spawn;
 

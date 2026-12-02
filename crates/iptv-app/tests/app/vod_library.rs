@@ -2155,8 +2155,7 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
     iptv_app::hold_reports(true);
     rail(&mut app, "Playlists");
     act(&mut app, "Generated provider", "Refresh now");
-    // `cov_data::until` moves a manual clock; this app runs on the
-    // system's, and the report comes from off the UI thread.
+    // The report arrives from off the UI thread.
     step(crate::isolated::wait_outside(
         &mut app,
         "refresh report held",

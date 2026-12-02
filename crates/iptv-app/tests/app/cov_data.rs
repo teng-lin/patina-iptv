@@ -226,23 +226,6 @@ pub(super) fn to_guide(app: &mut Headless) {
     panic!("screens stay open");
 }
 
-/// Moves the clock until `done` holds (work off the UI thread takes real
-/// time): `limit` of real time at most.
-pub(super) fn until(
-    app: &mut Headless,
-    what: &str,
-    limit: Duration,
-    done: impl Fn(&Headless) -> bool,
-) {
-    let limit = crate::isolated::scaled_duration(limit);
-    let start = std::time::Instant::now();
-    while !done(app) {
-        assert!(start.elapsed() < limit, "{what} never happened");
-        step(app.run_for(Duration::from_millis(100)));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 pub(super) fn store(data: &Path) -> Store {
     crate::isolated::open_database(data.join("iptv.sqlite")).unwrap()
 }
@@ -468,10 +451,11 @@ fn stored_playlists_switch_refresh_and_go() {
     .unwrap();
     rail(&mut app, "Playlists");
     step(app.press("text:Refresh all playlists now"));
+    refreshed(&mut app, "first");
     step(app.wait_for_within("text:/^Saved copy of a file · 2 channels( · |$)/", IMPORT));
-    until(&mut app, "playback stopped", IMPORT, |_| {
+    step(app.wait_outside("playback stopped", IMPORT, || {
         !iptv_app::player_has_source(0)
-    });
+    }));
 
     // Rename the second.
     act(&mut app, "second", "Rename");
@@ -486,9 +470,9 @@ fn stored_playlists_switch_refresh_and_go() {
     };
     act(&mut app, "first", "User-Agent");
     enter_text(&mut app, "SyntheticAgent/1.0");
-    until(&mut app, "the agent saved", IMPORT, |_| {
+    step(app.wait_outside("the agent saved", IMPORT, || {
         agent(&data).as_deref() == Some("SyntheticAgent/1.0")
-    });
+    }));
     // With the file broken, another one fails its check: not saved.
     replace_copy(&data, &first_copy, "not a playlist").unwrap();
     act(&mut app, "first", "User-Agent");
@@ -512,9 +496,9 @@ fn stored_playlists_switch_refresh_and_go() {
     .unwrap();
     std::fs::rename(&guide_a, home.path().join("away.xml")).unwrap();
     act(&mut app, "first", "Refresh now");
-    until(&mut app, "the guide's failure noted", IMPORT, |_| {
+    step(app.wait_outside("the guide's failure noted", IMPORT, || {
         guide_failed(&data, first_id)
-    });
+    }));
     std::fs::rename(home.path().join("away.xml"), &guide_a).unwrap();
 
     // Its guide source switched off: once the edits settle the guide is
@@ -583,9 +567,9 @@ fn stored_playlists_switch_refresh_and_go() {
     // The next periodic check (hours later) finds no guide stored and
     // downloads it, which fails without its file: noted in the store.
     step(app.fast_forward(Duration::from_secs(7 * 3600)));
-    until(&mut app, "the timer's failure noted", IMPORT, |_| {
+    step(app.wait_outside("the timer's failure noted", IMPORT, || {
         guide_failed(&data, first_id)
-    });
+    }));
     // With the file back, "Update the guide now" brings it, and the checks
     // start again.
     std::fs::write(&guide_a, guide("Again", &["a1", "a2"])).unwrap();

@@ -123,6 +123,7 @@ pub(crate) struct Hooks {
     refusals: std::sync::atomic::AtomicUsize,
     reports: Mutex<(bool, usize)>,
     pub(crate) wizard_reports_delivered: std::sync::atomic::AtomicUsize,
+    pub(crate) repair_refreshes_scheduled: std::sync::atomic::AtomicUsize,
     released: Condvar,
     publication: Mutex<Option<Arc<crate::testing::GateState>>>,
     source_preparation: Mutex<Option<Arc<crate::testing::GateState>>>,

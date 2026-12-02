@@ -43,7 +43,7 @@ use nsh_core::picker::PickedFile;
 
 use super::cov_data::{
     IMPORT, act, copy_of, enter_text, guide, playlist, rail, refreshed, replace_copy, start, step,
-    store, to_guide, until,
+    store, to_guide,
 };
 
 /// Longer than the retry a check waits (`MIN_WAIT`, one minute).
@@ -56,6 +56,7 @@ const LONGEST: Duration = Duration::from_secs(6 * 3600 + 1);
 /// and of a check that is still due: an hour each.
 const BACKOFF: Duration = Duration::from_secs(3601);
 const BUSY: &str = "text:Too many playlists are updating. Try again shortly.";
+const NOT_A_PLAYLIST: &str = "text:This is not a playlist the app can read. Check the address.";
 
 #[derive(Default)]
 struct Served {
@@ -232,17 +233,21 @@ impl Scenario {
 
     fn until_pending(&mut self, what: &str) {
         let source = self.source;
-        until(&mut self.app, what, IMPORT, |_| {
-            iptv_app::guide_check_pending(source)
-        });
+        step(
+            self.app
+                .wait_outside(what, IMPORT, || iptv_app::guide_check_pending(source)),
+        );
     }
 
     /// Waits for the guide request after the first `asked` to arrive.
     fn until_asked(&mut self, asked: usize) {
         let server = self.server.clone();
-        until(&mut self.app, "the guide was asked for", IMPORT, |_| {
-            server.requests() > asked
-        });
+        step(
+            self.app
+                .wait_outside("the guide was asked for", IMPORT, || {
+                    server.requests() > asked
+                }),
+        );
     }
 
     /// From the guide: "Delete stored guide data", confirmed.
@@ -268,11 +273,9 @@ impl Scenario {
         step(self.app.wait_for("text:/^Delete guide data for /"));
         step(self.app.press("text:Delete"));
         step(self.app.wait_for_within("text:Guide data deleted", IMPORT));
-        until(
-            &mut self.app,
-            "the stored guide was deleted",
-            IMPORT,
-            |_| guide().is_none(),
+        step(
+            self.app
+                .wait_outside("the stored guide was deleted", IMPORT, || guide().is_none()),
         );
     }
 
@@ -458,9 +461,12 @@ fn a_guide_check_due_during_a_refresh_waits_for_it() {
     playlist.hold();
     let asked = playlist.requests();
     s.refresh();
-    until(&mut s.app, "the playlist was asked for", IMPORT, |_| {
-        playlist.requests() > asked
-    });
+    step(
+        s.app
+            .wait_outside("the playlist was asked for", IMPORT, || {
+                playlist.requests() > asked
+            }),
+    );
     to_guide(&mut s.app);
     // The update waits for the guide, then loses it to the deletion.
     s.server.hold();
@@ -558,11 +564,15 @@ fn a_failed_add_keeps_the_guide_timer_of_the_playlist_on_screen() {
     enter_text(&mut s.app, &second.link);
     step(s.app.press("text:Add playlist"));
     let asked = second.clone();
-    until(&mut s.app, "the new playlist was asked for", IMPORT, |_| {
-        asked.requests() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the new playlist was asked for", IMPORT, || {
+                asked.requests() > 0
+            }),
+    );
     assert!(!s.pending(), "the Add owns the guide: no timer meanwhile");
     second.serve("not a playlist".to_owned());
+    step(s.app.wait_for_within(NOT_A_PLAYLIST, IMPORT));
     s.until_pending("the failed Add kept the shown playlist a guide check");
     // Out of the wizard (its form, then its first page).
     for _ in 0..3 {
@@ -681,9 +691,9 @@ fn manual_guide_updates_keep_the_backoff_that_refused_work_canceled() {
     step(s.app.fast_forward(BACKOFF));
     step(s.app.wait_for_within("text:Fresh Now", IMPORT));
     let source = s.source;
-    until(&mut s.app, "the check answered", IMPORT, |_| {
+    step(s.app.wait_outside("the check answered", IMPORT, || {
         !iptv_app::guide_check_pending(source)
-    });
+    }));
     step(s.app.fast_forward(LATER));
     step(s.app.run_for(Duration::from_secs(1)));
     assert!(!s.pending(), "no periodic check with updates on request");
@@ -695,9 +705,9 @@ fn a_catalog_refresh_closes_the_open_channel_menu() {
     let mut s = Scenario::start(&home, false, false);
     iptv_app::hold_reports(true);
     s.refresh();
-    until(&mut s.app, "refresh report held", IMPORT, |_| {
+    step(s.app.wait_outside("refresh report held", IMPORT, || {
         iptv_app::reports_waiting() > 0
-    });
+    }));
     to_guide(&mut s.app);
     step(s.app.open_guide_groups());
     step(s.app.press_key("right"));
@@ -720,9 +730,12 @@ fn a_refresh_reporting_after_the_guide_was_deleted_does_not_show_it_again() {
     // The refresh has read the guide and waits to report.
     iptv_app::hold_reports(true);
     s.refresh();
-    until(&mut s.app, "the refresh read its guide", IMPORT, |_| {
-        iptv_app::reports_waiting() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the refresh read its guide", IMPORT, || {
+                iptv_app::reports_waiting() > 0
+            }),
+    );
     to_guide(&mut s.app);
     assert!(s.shows("text:Alpha Now"), "the stored guide is on screen");
     s.delete_guide_data();
@@ -811,13 +824,10 @@ fn a_guide_chosen_during_an_update_is_downloaded_after_it() {
     s.server.serve(guide("Chosen", &["a1", "a2"]));
     step(s.app.wait_for_gone("text:/^Guide data for /", IMPORT));
     // Both channels show it: the one that had no guide data again too.
-    let shown = |app: &Headless| app.screen().count("text:Chosen Now").unwrap() >= 2;
-    until(
-        &mut s.app,
-        "both channels show the new guide",
-        IMPORT,
-        shown,
-    );
+    s.app
+        .wait_until_fixed_clock("both channels show the new guide", IMPORT, |screen| {
+            screen.count("text:Chosen Now").unwrap() >= 2
+        });
     s.until_pending("the update set the next check");
 }
 
@@ -861,20 +871,27 @@ fn manual_guide_updates_keep_a_backoff_asked_for_during_a_failed_add() {
     second.hold();
     s.add_playlist(&second.link);
     let adding = second.clone();
-    until(&mut s.app, "the new playlist was asked for", IMPORT, |_| {
-        adding.requests() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the new playlist was asked for", IMPORT, || {
+                adding.requests() > 0
+            }),
+    );
     assert!(!s.pending(), "no timer so far");
     // The update fails under the Add's generation: its back-off waits.
     s.server.serve("not a guide".to_owned());
     let (data, source) = (s.data.clone(), s.source);
-    until(&mut s.app, "the failed download was noted", IMPORT, |_| {
-        let noted = store(&data).epg_guide(source).unwrap();
-        noted.is_some_and(|guide| guide.last_error.is_some())
-    });
+    step(
+        s.app
+            .wait_outside("the failed download was noted", IMPORT, || {
+                let noted = store(&data).epg_guide(source).unwrap();
+                noted.is_some_and(|guide| guide.last_error.is_some())
+            }),
+    );
     s.settle();
     assert!(!s.pending(), "not set under the Add's generation");
     second.serve("not a playlist".to_owned());
+    step(s.app.wait_for_within(NOT_A_PLAYLIST, IMPORT));
     s.until_pending("the failed Add left the back-off the update asked for");
     s.leave_wizard(&second.link);
     // A timer, not the read of the stored guide that follows a failed Add.
@@ -905,15 +922,18 @@ fn manual_guide_updates_keep_no_check_the_update_answered_during_a_failed_add() 
     second.hold();
     s.add_playlist(&second.link);
     let adding = second.clone();
-    until(&mut s.app, "the new playlist was asked for", IMPORT, |_| {
-        adding.requests() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the new playlist was asked for", IMPORT, || {
+                adding.requests() > 0
+            }),
+    );
     s.server.serve(guide("Fresh", &["a1", "a2"]));
     let (data, source) = (s.data.clone(), s.source);
-    until(&mut s.app, "the guide was stored", IMPORT, |_| {
+    step(s.app.wait_outside("the guide was stored", IMPORT, || {
         let noted = store(&data).epg_guide(source).unwrap();
         noted.is_some_and(|guide| guide.last_error.is_none() && guide.replaced_at.is_some())
-    });
+    }));
     s.settle();
     second.serve("not a playlist".to_owned());
     s.leave_wizard(&second.link);
@@ -946,28 +966,38 @@ fn manual_guide_updates_keep_the_backoff_across_a_failed_refresh_and_a_failed_ad
     playlist.hold();
     let asked = playlist.requests();
     s.refresh();
-    until(&mut s.app, "the playlist was asked for", IMPORT, |_| {
-        playlist.requests() > asked
-    });
+    step(
+        s.app
+            .wait_outside("the playlist was asked for", IMPORT, || {
+                playlist.requests() > asked
+            }),
+    );
     to_guide(&mut s.app);
     let second = Server::start("second.m3u", "audio/x-mpegurl", String::new());
     second.hold();
     s.add_playlist(&second.link);
     let adding = second.clone();
-    until(&mut s.app, "the new playlist was asked for", IMPORT, |_| {
-        adding.requests() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the new playlist was asked for", IMPORT, || {
+                adding.requests() > 0
+            }),
+    );
     // The refresh fails under the Add's generation.
     playlist.serve("#EXTM3U\n".to_owned());
     let (data, source) = (s.data.clone(), s.source);
-    until(&mut s.app, "the failed refresh was noted", IMPORT, |_| {
-        let sources = store(&data).sources().unwrap();
-        let noted = sources.iter().find(|stored| stored.id == source);
-        noted.is_some_and(|stored| stored.import.last_error.is_some())
-    });
+    step(
+        s.app
+            .wait_outside("the failed refresh was noted", IMPORT, || {
+                let sources = store(&data).sources().unwrap();
+                let noted = sources.iter().find(|stored| stored.id == source);
+                noted.is_some_and(|stored| stored.import.last_error.is_some())
+            }),
+    );
     s.settle();
     assert!(!s.pending(), "not set under the Add's generation");
     second.serve("not a playlist".to_owned());
+    step(s.app.wait_for_within(NOT_A_PLAYLIST, IMPORT));
     s.until_pending("the failed Add left the playlist its back-off");
     s.leave_wizard(&second.link);
     s.settle();
@@ -991,12 +1021,13 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
     // failed update. Wait for the action that belongs to that result.
     let retry = "id:guide-sources-screen >> text:Retry";
     let source = s.source;
-    until(
-        &mut s.app,
-        "the failed download set its back-off and showed Retry",
-        IMPORT,
-        |app| iptv_app::guide_check_pending(source) && app.screen().matches(retry).unwrap(),
+    step(
+        s.app
+            .wait_outside("the failed download set its back-off", IMPORT, || {
+                iptv_app::guide_check_pending(source)
+            }),
     );
+    step(s.app.wait_for_within_fixed_clock(retry, IMPORT));
     let asked = s.server.requests();
     // The update waits for the store; the workers refuse the Add, then it.
     iptv_app::occupy_writer(Duration::from_secs(3));
@@ -1034,12 +1065,16 @@ fn a_refused_restore_after_a_failed_add_says_nothing() {
     second.hold();
     s.add_playlist(&second.link);
     let adding = second.clone();
-    until(&mut s.app, "the new playlist was asked for", IMPORT, |_| {
-        adding.requests() > 0
-    });
+    step(
+        s.app
+            .wait_outside("the new playlist was asked for", IMPORT, || {
+                adding.requests() > 0
+            }),
+    );
     // The next work the app asks of its workers is that read.
     iptv_app::refuse_work(1);
     second.serve("not a playlist".to_owned());
+    step(s.app.wait_for_within(NOT_A_PLAYLIST, IMPORT));
     s.until_pending("the failed Add kept the shown playlist a guide check");
     s.settle();
     assert!(!s.shows(BUSY), "a read nobody asked for says nothing");

@@ -501,6 +501,17 @@ impl HostHandle {
         })
     }
 
+    /// Number of staged guide-repair refreshes whose debounce timer has armed.
+    #[cfg(feature = "test-support")]
+    pub fn repair_refreshes_scheduled(&self) -> usize {
+        self.0.upgrade().map_or(0, |service| {
+            service
+                .hooks
+                .repair_refreshes_scheduled
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
     /// Pause a FIFO writer job; the returned gate acknowledges actual entry.
     #[cfg(feature = "test-support")]
     pub fn hold_writer(&self) -> Option<TestGate> {
