@@ -7,10 +7,12 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
 ### Added
 
-- Play clear MPEG-DASH (`.mpd`) channels from M3U playlists on Android,
-  iPhone, iPad, and desktop.
+- Play compatible clear MPEG-DASH (`.mpd`) channels from M3U playlists on
+  Android, iPhone, iPad, and desktop.
 - Chromecast can use Patina’s HTTP relay for compatible MPEG-DASH channels
   when direct provider playback is disabled or unavailable.
 - Chromecast can play a live channel from its provider on desktop and on
@@ -1008,7 +1010,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/teng-lin/patina-iptv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...v0.2.0
 [0.1.16]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/teng-lin/patina-iptv/compare/v0.1.14...v0.1.15
