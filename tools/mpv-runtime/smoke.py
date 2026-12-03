@@ -75,6 +75,7 @@ class Runtime:
             "mpv_create": (C.c_void_p, []),
             "mpv_initialize": (C.c_int, [C.c_void_p]),
             "mpv_terminate_destroy": (None, [C.c_void_p]),
+            "mpv_set_property_string": (C.c_int, [C.c_void_p, C.c_char_p, C.c_char_p]),
             "mpv_set_option_string": (C.c_int, [C.c_void_p, C.c_char_p, C.c_char_p]),
             "mpv_command": (C.c_int, [C.c_void_p, C.POINTER(C.c_char_p)]),
             "mpv_get_property": (C.c_int, [C.c_void_p, C.c_char_p, C.c_int, C.c_void_p]),
@@ -147,6 +148,7 @@ class Runtime:
             positions, frames, tracks = [], set(), set()
             deadline = time.monotonic() + timeout
             seeking = False
+            saw_seek = False
             while time.monotonic() < deadline:
                 while True:
                     event = self.dll.mpv_wait_event(handle, 0).contents
@@ -154,6 +156,16 @@ class Runtime:
                         break
                     if event.error < 0:
                         raise RuntimeError(f"libmpv event failed: {event.error}")
+                    if seeking and event.event_id == 20:
+                        saw_seek = True
+                    if seeking and saw_seek and event.event_id == 21:
+                        position = self.position(handle)
+                        if position is None or abs(position - seek_to) > 0.15:
+                            raise RuntimeError(f"DASH seek landed at {position}, expected {seek_to}")
+                        self.check(self.dll.mpv_set_property_string(handle, b"pause", b"no"), "resume after seek")
+                        seeking = False
+                        seek_to = None
+                        frames.clear()
                     if event.event_id == 7 and event.data:
                         ending = C.cast(event.data, C.POINTER(EndFile)).contents
                         if ending.error < 0:
@@ -166,15 +178,13 @@ class Runtime:
                         frames.add(hashlib.sha256(frame[0::4] + frame[1::4] + frame[2::4]).hexdigest())
                 position = self.position(handle)
                 if position is not None:
-                    if seek_to is not None and not seeking:
-                        if not frames:
-                            continue
-                        seek = (C.c_char_p * 4)(b"seek", str(seek_to).encode(), b"absolute+exact", None)
-                        self.check(self.dll.mpv_command(handle, seek), "seek in synthetic media")
-                        seeking = True
-                        frames.clear()
-                        continue
-                    if seek_to is None or position >= seek_to - 0.15:
+                    if seek_to is not None:
+                        if not seeking and frames:
+                            self.check(self.dll.mpv_set_property_string(handle, b"pause", b"yes"), "pause before seek")
+                            seek = (C.c_char_p * 4)(b"seek", str(seek_to).encode(), b"absolute+exact", None)
+                            self.check(self.dll.mpv_command(handle, seek), "seek in synthetic media")
+                            seeking = True
+                    else:
                         positions.append(position)
                 count = self.text(handle, "track-list/count")
                 if count:

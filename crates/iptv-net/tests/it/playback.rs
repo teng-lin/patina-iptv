@@ -272,15 +272,19 @@ async fn media3_consumes_the_classified_root_on_one_dash_retry() {
 #[tokio::test]
 async fn media3_requires_a_clock_for_live_dash() {
     let server = TestServer::http(|request| {
-        let clock = if request.path == "/clocked.mpd" {
-            r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#
-        } else {
-            ""
+        let clock = match request.path.as_str() {
+            "/clocked.mpd" => r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
+            "/prefixed.mpd" => r#"<m:UTCTiming xmlns:m="urn:mpeg:dash:schema:mpd:2011" schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
+            _ => "",
         };
         Resp::ok(format!(r#"<MPD type="dynamic"><Period/>{clock}</MPD>"#))
     })
     .await;
-    for (path, status) in [("/unclocked.mpd", 502), ("/clocked.mpd", 200)] {
+    for (path, status) in [
+        ("/unclocked.mpd", 502),
+        ("/prefixed.mpd", 502),
+        ("/clocked.mpd", 200),
+    ] {
         let relay = PlaybackRelay::start_media3(
             &server.url(path),
             &[],

@@ -180,6 +180,20 @@ fn relay_reference(
     let mapped = resolve(prefix, base, value)?;
     let relative = Url::parse(value) == Err(url::ParseError::RelativeUrlWithoutBase);
     if relative {
+        // A descendant or alternative can place this reference at a
+        // different depth, where parent traversal escapes the origin and
+        // the loopback capability would no longer encode the selected CDN.
+        let path = value.split(['?', '#']).next().unwrap_or_default();
+        if may_inherit_other_base
+            && (path.starts_with(['/', '\\'])
+                || path.split(['/', '\\']).any(|part| {
+                    ["..", ".%2e", "%2e.", "%2e%2e"]
+                        .iter()
+                        .any(|parent| part.eq_ignore_ascii_case(parent))
+                }))
+        {
+            return Err(invalid("DASH reference requires an ambiguous base"));
+        }
         let local_base = resolve(prefix, base, "")?;
         if Url::parse(&local_base)
             .and_then(|base| base.join(value))
@@ -283,9 +297,16 @@ pub(super) fn rewrite_dash(
             }
             Event::Start(ref start) | Event::Empty(ref start) => {
                 let dash = dash_element(&reader, start);
-                let clock = match (dash, start.local_name().as_ref()) {
+                let local = start.local_name();
+                // FFmpeg matches timeline names case-insensitively and
+                // without their namespaces. Apply the same work limit.
+                let timeline_entry = local.as_ref().eq_ignore_ascii_case("S");
+                let segment_info = ["SegmentTemplate", "SegmentList"]
+                    .iter()
+                    .any(|name| local.as_ref().eq_ignore_ascii_case(name));
+                let clock = match (dash, local.as_ref()) {
                     (true, "UTCTiming") if names.len() == 1 => {
-                        has_clock = true;
+                        has_clock |= start.name().as_ref() == "UTCTiming";
                         clock_value(start, base, prefix, &mut clocks)?
                     }
                     (true, "ContentSteering") => {
@@ -322,8 +343,8 @@ pub(super) fn rewrite_dash(
                     if names.is_empty() && key == "type" {
                         dynamic = value == "dynamic";
                     }
-                    if dash && start.local_name().as_ref() == "S" {
-                        match key {
+                    if timeline_entry {
+                        match attribute_name.as_ref().to_ascii_lowercase().as_str() {
                             "r" => {
                                 let repeat = value
                                     .trim()
@@ -346,6 +367,24 @@ pub(super) fn rewrite_dash(
                                 return Err(invalid("DASH timeline duration exceeds limit"));
                             }
                             _ => {}
+                        }
+                    }
+                    if segment_info {
+                        let bounds = match attribute_name.as_ref().to_ascii_lowercase().as_str() {
+                            "timescale" => Some(1..=1_000_000_000),
+                            "startnumber" | "presentationtimeoffset" => {
+                                Some(0..=100_000_000_000_000_000)
+                            }
+                            "duration" => Some(1..=10_000_000_000),
+                            _ => None,
+                        };
+                        if let Some(bounds) = bounds
+                            && !value
+                                .trim()
+                                .parse::<u64>()
+                                .is_ok_and(|number| bounds.contains(&number))
+                        {
+                            return Err(invalid("DASH segment timing exceeds limit"));
                         }
                     }
                     let rewritten;
@@ -377,7 +416,7 @@ pub(super) fn rewrite_dash(
                     };
                     changed.push_attribute((key, value));
                 }
-                if dash && start.local_name().as_ref() == "S" {
+                if timeline_entry {
                     expanded_timeline = expanded_timeline.saturating_add(1);
                     if expanded_timeline > 100_000 {
                         return Err(invalid("DASH timeline exceeds limit"));
@@ -496,6 +535,11 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
             <SegmentTemplate media="/segments/$Number$.m4s"/>
             <Representation id="video"><BaseURL>https://cdn.example.test/media/</BaseURL></Representation>
         </AdaptationSet></Period></MPD>"#);
+        refused(br#"<MPD>
+            <BaseURL>https://first.example.test/more/deep/</BaseURL>
+            <BaseURL>https://second.example.test/</BaseURL>
+            <Period><AdaptationSet><SegmentTemplate media="../segment-$Number$.m4s"/></AdaptationSet></Period>
+        </MPD>"#);
     }
 
     #[test]
@@ -508,6 +552,19 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
         ] {
             refused(format!("<MPD><Period><SegmentTemplate><SegmentTimeline><S {attributes}/></SegmentTimeline></SegmentTemplate></Period></MPD>").as_bytes());
         }
+    }
+
+    #[test]
+    fn timeline_limits_also_cover_native_name_matching() {
+        refused(
+            br#"<MPD xmlns:other="urn:example">
+          <Period><segmenttemplate><segmenttimeline>
+            <other:s d="2000" other:R="100000"/>
+          </segmenttimeline></segmenttemplate></Period></MPD>"#,
+        );
+        refused(
+            br#"<MPD><Period><segmenttemplate TIMESCALE="9223372036854775807"/></Period></MPD>"#,
+        );
     }
 
     #[test]
