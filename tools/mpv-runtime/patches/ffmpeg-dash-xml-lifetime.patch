@@ -1,6 +1,6 @@
 --- a/libavformat/dashdec.c
 +++ b/libavformat/dashdec.c
-@@ -1399,7 +1399,6 @@
+@@ -1399,8 +1399,7 @@
  cleanup:
          /*free the document */
          xmlFreeDoc(doc);
@@ -8,3 +8,4 @@
          xmlFreeNode(mpd_baseurl_node);
      }
  
+     av_bprint_finalize(&buf, NULL);

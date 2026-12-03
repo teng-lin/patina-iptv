@@ -97,7 +97,7 @@
              av_log(pls->parent, AV_LOG_VERBOSE, "old fragment: cur[%"PRId64"] min[%"PRId64"] max[%"PRId64"]\n", (int64_t)pls->cur_seq_no, min_seq_no, max_seq_no);
              pls->cur_seq_no = calc_cur_seg_no(pls->parent, pls);
          } else if (pls->cur_seq_no > max_seq_no) {
-@@ -2082,6 +2111,7 @@
+@@ -2082,7 +2111,8 @@
      if ((ret = ffio_copy_url_options(s->pb, &c->avio_opts)) < 0)
          return ret;
  
@@ -105,3 +105,4 @@
      if ((ret = parse_manifest(s, s->url, s->pb)) < 0)
          return ret;
  
+     /* If this isn't a live stream, fill the total duration of the
