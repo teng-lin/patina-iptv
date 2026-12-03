@@ -7,6 +7,8 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Changed
 
 - A new look for Patina: the app icon is a vintage TV set with rabbit-ear
@@ -17,10 +19,6 @@ is below 1.0, a minor release may change behavior.
   centered on the app's background, on phones, tablets, desktops and TVs,
   instead of a widescreen picture with bars around it on screens of
   another shape.
-## [0.2.0] - 2026-12-02
-
-### Changed
-
 - Patina's update notices and dialogs sit near the bottom center, with centered
   messages and actions. On TV remotes, Back replaces redundant Close buttons
   on screens such as Search and Recordings.
