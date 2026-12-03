@@ -44,6 +44,7 @@ pub enum Load {
     ExpectRelay,
     FetchRelay,
     Refuse,
+    RefuseKeepApp,
     /// Acknowledge LOAD as loading, then leave every later media request
     /// unanswered, like a receiver that cannot fetch the stream.
     Hang,
@@ -57,6 +58,8 @@ pub enum Event {
     Stop,
     /// The sender closed the media receiver application.
     AppStopped,
+    /// The receiver acknowledged the request and kept the application running.
+    AppStopRequested,
 }
 
 pub struct Receiver {
@@ -260,8 +263,12 @@ impl ReceiverState {
             Some("STOP") => {
                 assert_eq!(request["sessionId"], TRANSPORT);
                 assert!(self.state.is_none(), "closed the app under active media");
-                self.note(Event::AppStopped);
-                self.running = false;
+                if self.load == Load::RefuseKeepApp {
+                    self.note(Event::AppStopRequested);
+                } else {
+                    self.note(Event::AppStopped);
+                    self.running = false;
+                }
             }
             Some("GET_STATUS") => {}
             _ => panic!("unexpected receiver request"),
@@ -285,7 +292,7 @@ impl ReceiverState {
                     entry["media"] = request["media"].clone();
                     return Ok(json!({"type":"MEDIA_STATUS","status":[entry]}));
                 }
-                if self.load == Load::Refuse {
+                if matches!(self.load, Load::Refuse | Load::RefuseKeepApp) {
                     return Ok(json!({"type":"LOAD_FAILED"}));
                 }
                 self.media = request["media"].clone();

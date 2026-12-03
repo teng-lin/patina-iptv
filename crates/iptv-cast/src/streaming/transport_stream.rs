@@ -188,6 +188,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unsupported_program_is_rejected_from_its_tables() {
+        // PAT and PMT packets from a generated H.264 and MP2 stream.
+        let tables = include_bytes!("tests/mp2-tables.ts");
+        assert!(TransportStream::new().push(tables).is_err());
+    }
+
+    #[test]
+    fn video_with_reordered_timestamps_is_rejected() {
+        let mut context = Context::default();
+        let mut video = Consumer {
+            track: Track::Video,
+            unit: None,
+            discontinuity: false,
+        };
+        // A video PES with PTS 1 and DTS 0.
+        let mut bytes = [
+            0, 0, 1, 0xe0, 0, 14, 0x80, 0xc0, 10, 0x31, 0, 1, 0, 3, 0x11, 0, 1, 0, 1, 42,
+        ];
+        video.begin_packet(&mut context, pes::PesHeader::from_bytes(&bytes).unwrap());
+        assert!(context.unsupported);
+        assert!(video.unit.is_none());
+
+        context.unsupported = false;
+        bytes[13] = 1;
+        video.begin_packet(&mut context, pes::PesHeader::from_bytes(&bytes).unwrap());
+        assert!(!context.unsupported);
+        video.end_packet(&mut context);
+        assert_eq!(context.units[0].pts, 0);
+    }
+
+    #[test]
+    fn a_pes_stops_accumulating_after_reaching_the_size_limit() {
+        let mut context = Context::default();
+        let mut video = Consumer {
+            track: Track::Video,
+            unit: Some(Unit {
+                track: Track::Video,
+                pts: 0,
+                payload: vec![0; MAX_PES_BYTES - 1],
+                discontinuity: false,
+            }),
+            discontinuity: false,
+        };
+        video.continue_packet(&mut context, &[1]);
+        assert!(!context.unsupported);
+        assert_eq!(video.unit.as_ref().unwrap().payload.len(), MAX_PES_BYTES);
+        video.continue_packet(&mut context, &[2]);
+        assert!(context.unsupported);
+        assert!(video.unit.is_none());
+    }
+
+    #[test]
+    fn a_pes_without_a_presentation_timestamp_never_emits_a_frame() {
+        let mut context = Context::default();
+        let mut audio = Consumer {
+            track: Track::Audio,
+            unit: None,
+            discontinuity: false,
+        };
+        let audio_without_timestamp = [0, 0, 1, 0xc0, 0, 4, 0x80, 0, 0, 42];
+        let padding = [0, 0, 1, 0xbe, 0, 4, 0xff, 0xff, 0xff, 0xff];
+        for bytes in [audio_without_timestamp, padding] {
+            audio.begin_packet(&mut context, pes::PesHeader::from_bytes(&bytes).unwrap());
+            audio.end_packet(&mut context);
+            assert!(context.units.is_empty());
+        }
+        assert!(!context.unsupported);
+    }
+
+    #[test]
     fn continuity_gap_discards_the_partial_pes_and_marks_the_next_unit() {
         let mut context = Context::default();
         let mut video = Consumer {

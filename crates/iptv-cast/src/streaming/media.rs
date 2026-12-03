@@ -261,6 +261,11 @@ impl Audio {
 mod tests {
     use super::*;
 
+    // One generated silent AAC-LC frame with a 48 kHz mono ADTS header.
+    const SILENT_ADTS: [u8; 11] = [
+        0xff, 0xf1, 0x4c, 0x40, 0x01, 0x7f, 0xfc, 0x01, 0x18, 0x20, 0x07,
+    ];
+
     #[test]
     fn audio_config_keeps_all_three_adts_channel_bits() {
         // AAC-LC, 48 kHz, channel configuration 6 (5.1).
@@ -269,10 +274,6 @@ mod tests {
 
     #[test]
     fn aac_frames_in_one_packet_keep_their_sample_spacing() {
-        // One generated silent AAC-LC frame with a 48 kHz mono ADTS header.
-        let adts = [
-            0xff, 0xf1, 0x4c, 0x40, 0x01, 0x7f, 0xfc, 0x01, 0x18, 0x20, 0x07,
-        ];
         let mut media = Media::new();
         media.origin = Some((0, Duration::ZERO));
         let mut frames = Vec::new();
@@ -281,7 +282,7 @@ mod tests {
                 Unit {
                     track: Track::Audio,
                     pts: TS_CLOCK,
-                    payload: adts.repeat(2),
+                    payload: SILENT_ADTS.repeat(2),
                     discontinuity: false,
                 },
                 &mut frames,
@@ -294,6 +295,96 @@ mod tests {
         assert!(frames.iter().all(|frame| {
             matches!(&frame.data, FrameData::Audio(samples) if samples.len() == 1024)
         }));
+    }
+
+    #[test]
+    fn audio_rejects_truncated_frames_or_format_changes() {
+        let mut media = Media::new();
+        let mut frames = Vec::new();
+        let audio = |payload: &[u8]| Unit {
+            track: Track::Audio,
+            pts: 0,
+            payload: payload.to_vec(),
+            discontinuity: false,
+        };
+        assert!(media.audio(audio(&SILENT_ADTS[..6]), &mut frames).is_err());
+        assert!(media.audio(audio(&SILENT_ADTS[..8]), &mut frames).is_err());
+        assert!(media.audio(audio(&SILENT_ADTS), &mut frames).is_ok());
+        let mut changed = SILENT_ADTS;
+        changed[2] = 0x50; // 44.1 kHz.
+        assert!(media.audio(audio(&changed), &mut frames).is_err());
+        let mut multiple_blocks = SILENT_ADTS;
+        multiple_blocks[6] |= 1;
+        assert!(media.audio(audio(&multiple_blocks), &mut frames).is_err());
+        assert!(frames.is_empty());
+    }
+
+    #[test]
+    fn video_waits_for_a_keyframe_and_rejects_missing_parameter_sets() {
+        let mut media = Media::new();
+        let mut frames = Vec::new();
+        let video = |payload: &[u8]| Unit {
+            track: Track::Video,
+            pts: 0,
+            payload: payload.to_vec(),
+            discontinuity: false,
+        };
+        assert!(media.video(video(&[0, 0, 1, 9, 0xf0]), &mut frames).is_ok());
+        assert!(
+            media
+                .video(video(&[0, 0, 1, 0x41, 0x80]), &mut frames)
+                .is_ok()
+        );
+        assert!(frames.is_empty());
+        assert!(
+            media
+                .video(video(&[0, 0, 1, 0x65, 0x80]), &mut frames)
+                .is_err()
+        );
+        assert!(media.video(video(&[0, 0, 1, 0x67]), &mut frames).is_err());
+    }
+
+    #[test]
+    fn video_rejects_out_of_bounds_sizes_and_midstream_size_changes() {
+        // SPS NAL units generated from solid-color H.264 test images.
+        const SMALL: &[u8] = &[
+            103, 66, 192, 10, 218, 16, 155, 1, 16, 0, 0, 3, 0, 16, 0, 0, 3, 3, 32, 241, 34, 106,
+        ];
+        const TALL: &[u8] = &[
+            103, 66, 192, 42, 218, 16, 2, 3, 176, 17, 0, 0, 3, 0, 1, 0, 0, 3, 0, 50, 15, 24, 50,
+            160,
+        ];
+        const WIDE: &[u8] = &[
+            103, 66, 192, 42, 218, 0, 64, 123, 1, 16, 0, 0, 3, 0, 16, 0, 0, 3, 3, 32, 241, 131, 42,
+        ];
+        let video = |sps: &[u8]| Unit {
+            track: Track::Video,
+            pts: 0,
+            payload: [
+                &[0, 0, 1],
+                sps,
+                &[0, 0, 1, 104, 206, 15, 200, 0, 0, 1, 0x65, 0x80],
+            ]
+            .concat(),
+            discontinuity: false,
+        };
+        let mut media = Media::new();
+        let mut frames = Vec::new();
+        assert!(media.video(video(TALL), &mut frames).is_err());
+        assert!(media.video(video(WIDE), &mut frames).is_err());
+        media.video(video(SMALL), &mut frames).unwrap();
+        assert_eq!(media.video, Some((64, 64, 25)));
+        let non_keyframe = Unit {
+            track: Track::Video,
+            pts: 3600,
+            payload: vec![0, 0, 1, 0x41, 0x80],
+            discontinuity: true,
+        };
+        assert!(media.video(non_keyframe, &mut frames).is_ok());
+        let mut resized = SMALL.to_vec();
+        resized[5] = 24;
+        assert!(media.video(video(&resized), &mut frames).is_err());
+        assert_eq!(frames.len(), 1);
     }
 
     #[test]

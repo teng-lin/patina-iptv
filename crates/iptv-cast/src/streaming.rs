@@ -260,6 +260,8 @@ mod tests {
     use futures_util::stream;
     use std::net::TcpListener;
 
+    mod receiver;
+
     #[test]
     fn queued_frames_alone_cannot_confirm_streaming_startup() {
         let mut window = FeedbackWindow::default();
@@ -293,6 +295,17 @@ mod tests {
         let mut sender = Streaming::start(receiver.local_addr().unwrap(), stream::pending());
         assert!(sender.stop().await);
         assert_eq!(sender.state(), StreamingState::Ended);
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_worker_never_reports_active_playback() {
+        let receiver = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut sender = Streaming::start(receiver.local_addr().unwrap(), stream::pending());
+        let worker = sender.worker.take().unwrap();
+        worker.abort();
+        assert!(worker.await.unwrap_err().is_cancelled());
+        assert!(!sender.ready().await);
+        assert_eq!(sender.state(), StreamingState::Failed);
     }
 }
 

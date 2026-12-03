@@ -144,6 +144,39 @@ async fn stop_can_reconcile_a_late_load_reply_after_cancellation() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_load_rejection_confirms_there_is_nothing_to_stop() {
+    let (wire, mut receiver, socket) = session_pair();
+    let mut cast = CastDriver::new(wire).unwrap();
+    let dispatch = Dispatch::default();
+    let sender = async {
+        assert!(
+            timeout(
+                Duration::from_millis(100),
+                cast.load(Media::live(URL).unwrap(), &dispatch),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(cast.stop().await.unwrap(), StopOutcome::AlreadyEnded);
+        cast.close().await;
+    };
+    let peer = async {
+        let (_, load) = next_request(&mut receiver).await;
+        assert_eq!(load["type"], "LOAD");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        answer(
+            &mut receiver,
+            TRANSPORT,
+            json!({"type":"LOAD_FAILED", "requestId":load["requestId"]}),
+        )
+        .await;
+        assert_only_heartbeats_until_closed(&mut receiver).await;
+    };
+    tokio::join!(sender, peer);
+    socket.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn absent_load_reply_never_stops_another_sender_at_the_same_url() {
     for include_own_tag in [false, true] {
         let (wire, mut receiver, socket) = session_pair();
@@ -398,6 +431,11 @@ async fn idle_observations_never_authorize_more_commands_or_confirm_stop() {
 async fn terminal_report_dispositions_are_distinct() {
     let (wire, _receiver, socket) = session_pair();
     let mut cast = CastDriver::new(wire).unwrap();
+    let error = cast.observe().await.err().unwrap();
+    assert_eq!(
+        (error.kind(), error.stage()),
+        (ErrorKind::Unavailable, Stage::Observe)
+    );
     for (state, reason) in [
         ("IDLE", "FINISHED"),
         ("IDLE", "CANCELLED"),
@@ -423,7 +461,47 @@ async fn terminal_report_dispositions_are_distinct() {
         snap(cast.snapshot(&takeover, 7), true).playback(),
         Playback::OwnershipLost
     ));
+    let reused_id = json!({"status":[{
+        "mediaSessionId":7,"playerState":"PLAYING","media":{"customData":{"castRsLoad":"foreign"}},
+    }]});
+    assert!(matches!(
+        snap(cast.snapshot(&reused_id, 7), true).playback(),
+        Playback::OwnershipLost
+    ));
     cast.close().await;
+    socket.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_an_absent_item_keeps_the_new_receivers_item_playing() {
+    let (wire, mut receiver, socket) = session_pair();
+    let mut cast = CastDriver::new(wire).unwrap();
+    let dispatch = Dispatch::default();
+    let sender = async {
+        cast.load(Media::live(URL).unwrap(), &dispatch)
+            .await
+            .unwrap();
+        let error = cast.stop().await.unwrap_err();
+        assert_eq!(
+            (error.kind(), error.delivery()),
+            (ErrorKind::OwnershipLost, Delivery::NotSent)
+        );
+        cast.close().await;
+    };
+    let peer = async {
+        let (_, load) = next_request(&mut receiver).await;
+        answer(
+            &mut receiver,
+            TRANSPORT,
+            status(&load, json!([owned(&load, 17, "PLAYING")])),
+        )
+        .await;
+        let (_, query) = next_request(&mut receiver).await;
+        let other = json!({"mediaSessionId":18,"playerState":"PLAYING"});
+        answer(&mut receiver, TRANSPORT, status(&query, json!([other]))).await;
+        assert_only_heartbeats_until_closed(&mut receiver).await;
+    };
+    tokio::join!(sender, peer);
     socket.await.unwrap();
 }
 
@@ -780,6 +858,32 @@ async fn a_refused_load_on_an_attached_app_closes_the_idle_app_when_ended() {
         .unwrap();
     // The connection did not launch the application, but nothing remains on it.
     assert_eq!(receiver.events(), [Event::Load, Event::AppStopped]);
+}
+
+#[tokio::test]
+async fn an_acknowledged_media_rejection_does_not_depend_on_closing_the_app() {
+    use crate::test_support::{Event, Load, Receiver};
+
+    let keys = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let receiver = Receiver::start(
+        Load::RefuseKeepApp,
+        keys.cert.der().to_vec(),
+        keys.key_pair.serialize_der(),
+    )
+    .await;
+    let (_cast, connection) = launched_route(&receiver).await;
+    let session = connection.load(Media::live(URL).unwrap()).unwrap();
+    let mut updates = session.subscribe();
+    timeout(Duration::from_secs(5), async {
+        while !matches!(
+            updates.next().await.unwrap().playback(),
+            Playback::Failed(_)
+        ) {}
+    })
+    .await
+    .unwrap();
+    assert_eq!(session.end().await.unwrap(), StopOutcome::AlreadyEnded);
+    assert_eq!(receiver.events(), [Event::Load, Event::AppStopRequested]);
 }
 
 #[tokio::test]
