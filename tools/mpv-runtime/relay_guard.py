@@ -128,12 +128,12 @@ def main():
                 child = {**env, "http_proxy": f"http://127.0.0.1:{proxy.server_port}", "https_proxy": f"http://127.0.0.1:{proxy.server_port}", **variant}
                 if args.baseline:
                     child["no_proxy"] = "127.0.0.1"
-                for name in ["foreign-key"] if args.baseline else ["generated", "encrypted", *cases]:
+                for name in ["foreign-key"] if args.baseline else ["generated", "generated.mpd", "encrypted", *cases]:
                     before = (forbidden.connections, proxy.connections)
-                    success = name in ("generated", "encrypted")
+                    success = name in ("generated", "generated.mpd", "encrypted")
                     command = [str(args.probe.resolve())] if args.probe else [sys.executable, str(Path(__file__).resolve()), "--native-child", str(args.library.resolve())]
                     result = subprocess.run(
-                        [*command, prefix + name + ".m3u8", prefix, "unguarded" if args.baseline else "guarded", "success" if success else "refusal"],
+                        [*command, prefix + (name if name.endswith(".mpd") else name + ".m3u8"), prefix, "unguarded" if args.baseline else "guarded", "success" if success else "refusal"],
                         env=child,
                         capture_output=True,
                         text=True,

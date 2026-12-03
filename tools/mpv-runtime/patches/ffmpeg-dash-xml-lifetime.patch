@@ -1,0 +1,10 @@
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -1399,7 +1399,6 @@
+ cleanup:
+         /*free the document */
+         xmlFreeDoc(doc);
+-        xmlCleanupParser();
+         xmlFreeNode(mpd_baseurl_node);
+     }
+ 

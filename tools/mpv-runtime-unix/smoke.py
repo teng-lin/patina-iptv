@@ -50,6 +50,8 @@ def main():
                 print(f"PASS {filename}: {runtime.play(f'{base}/{filename}')}")
             if "/generated.m3u8" not in requests or not any(path.startswith("/segment-") for path in requests):
                 raise RuntimeError("HLS playback did not request its playlist and segments")
+            smoke.check_dash(runtime, base, requests)
+            smoke.check_live_dash(runtime, base, requests, args.ffmpeg.resolve(), directory)
         finally:
             server.shutdown()
             server.server_close()

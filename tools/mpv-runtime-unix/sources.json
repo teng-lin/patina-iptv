@@ -5,7 +5,7 @@
     "linux": {
       "shared": [
         "mpv", "libplacebo", "fast_float", "jinja", "markupsafe", "Vulkan-Headers",
-        "libass", "freetype", "harfbuzz", "fribidi", "zlib", "dav1d", "ffmpeg"
+        "libass", "freetype", "harfbuzz", "fribidi", "zlib", "dav1d", "libxml2", "ffmpeg"
       ],
       "sources": [
         {
@@ -23,7 +23,7 @@
     "macos": {
       "shared": [
         "mpv", "libplacebo", "fast_float", "jinja", "markupsafe", "Vulkan-Headers",
-        "libass", "freetype", "harfbuzz", "fribidi", "zlib", "dav1d", "ffmpeg"
+        "libass", "freetype", "harfbuzz", "fribidi", "zlib", "dav1d", "libxml2", "ffmpeg"
       ],
       "sources": [
         {

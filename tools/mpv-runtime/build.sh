@@ -88,7 +88,7 @@ for header in headers:
 if name == 'ffmpeg':
     enabled = '''SCHANNEL NETWORK W32THREADS ZLIB LIBDAV1D
         AVCODEC AVFORMAT AVFILTER AVUTIL SWRESAMPLE SWSCALE
-        HLS_DEMUXER MPEGTS_DEMUXER MOV_DEMUXER MATROSKA_DEMUXER RTSP_DEMUXER
+        LIBXML2 DASH_DEMUXER HLS_DEMUXER MPEGTS_DEMUXER MOV_DEMUXER MATROSKA_DEMUXER RTSP_DEMUXER
         HTTP_PROTOCOL HTTPS_PROTOCOL TCP_PROTOCOL TLS_PROTOCOL CRYPTO_PROTOCOL PATINA_RELAY_GUARD_V1_PROTOCOL
         H264_DECODER HEVC_DECODER MPEG2VIDEO_DECODER LIBDAV1D_DECODER
         D3D11VA DXVA2 H264_D3D11VA_HWACCEL HEVC_D3D11VA_HWACCEL MPEG2_D3D11VA_HWACCEL
@@ -96,7 +96,7 @@ if name == 'ffmpeg':
         SUBRIP_DECODER WEBVTT_DECODER ASS_DECODER
         MPEG2VIDEO_ENCODER MP2_ENCODER RAWVIDEO_DEMUXER PCM_S16LE_DEMUXER
         HLS_MUXER MPEGTS_MUXER'''.split()
-    disabled = ['GPL', 'VERSION3', 'NONFREE']
+    disabled = ['GPL', 'VERSION3', 'NONFREE', 'IMF_DEMUXER']
     prefix = 'CONFIG_'
 else:
     enabled = [
@@ -155,6 +155,7 @@ meson_build harfbuzz -Dauto_features=disabled -Dtests=disabled \
     -Dutilities=disabled -Dfreetype=enabled
 meson_build fribidi -Ddocs=false -Dbin=false -Dtests=false
 meson_build libass -Dauto_features=disabled -Ddirectwrite=enabled -Dasm=enabled
+meson_build libxml2 -Dauto_features=disabled -Dminimum=true -Dthreads=enabled
 meson_build dav1d -Dauto_features=disabled -Denable_tools=false \
     -Denable_examples=false -Denable_tests=false -Denable_docs=false
 
@@ -179,7 +180,8 @@ mkdir -p "$build/ffmpeg"
         --pkg-config="$PKG_CONFIG" --pkg-config-flags=--static \
         --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib -static" \
         --disable-autodetect --disable-gpl --disable-version3 --disable-nonfree \
-        --disable-shared --enable-static --enable-libdav1d --enable-zlib \
+        --disable-demuxer=imf \
+        --disable-shared --enable-static --enable-libdav1d --enable-libxml2 --enable-zlib \
         --enable-d3d11va --enable-dxva2 \
         --enable-schannel --enable-w32threads --disable-pthreads \
         --disable-doc --disable-debug --disable-ffplay --disable-ffprobe

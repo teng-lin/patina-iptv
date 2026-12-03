@@ -138,7 +138,7 @@ class EvidenceTests(unittest.TestCase):
     def test_license_switches_must_be_off(self):
         on = runtime.config_defines(defines(FFMPEG_ON, runtime.REQUIRED_OFF["ffmpeg"]))
         self.assertEqual(runtime.check_features("linux", "ffmpeg", on), [])
-        gpl = runtime.config_defines(defines(FFMPEG_ON + ["CONFIG_GPL"], ["CONFIG_VERSION3", "CONFIG_NONFREE"]))
+        gpl = runtime.config_defines(defines(FFMPEG_ON + ["CONFIG_GPL"], ["CONFIG_VERSION3", "CONFIG_NONFREE", "CONFIG_IMF_DEMUXER"]))
         self.assertEqual(runtime.check_features("linux", "ffmpeg", gpl), ["CONFIG_GPL: expected 0, got 1"])
         missing = runtime.config_defines(defines(FFMPEG_ON[1:], runtime.REQUIRED_OFF["ffmpeg"]))
         self.assertEqual(runtime.check_features("linux", "ffmpeg", missing), [f"{FFMPEG_ON[0]}: expected 1, got missing"])

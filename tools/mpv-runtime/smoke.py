@@ -1,6 +1,7 @@
 """Exercise the exact Windows libmpv DLL with generated MPEG-TS and local HLS."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import array
 import ctypes as C
 import functools
@@ -59,6 +60,9 @@ def generate(ffmpeg, directory):
          "-hls_list_size", "0", "-hls_playlist_type", "vod", "-hls_segment_filename", "segment-%03d.ts", "generated.m3u8"])
     if not (directory / "generated.m3u8").read_text().startswith("#EXTM3U"):
         raise RuntimeError("ffmpeg did not generate an HLS playlist")
+    run(["-i", "generated.ts", "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-tag:v", "mp4v",
+         "-c:a", "aac", "-f", "dash", "-seg_duration", "1",
+         "-adaptation_sets", "id=0,streams=v id=1,streams=a", "generated.mpd"])
 
 
 class Runtime:
@@ -103,14 +107,19 @@ class Runtime:
             return None
         return value.value
 
-    def play(self, url):
+    def play(self, url, *, progress=1.0, timeout=30, relay_prefix=None):
         handle, context = self.dll.mpv_create(), C.c_void_p()
         if not handle:
             raise RuntimeError("mpv_create returned null")
         try:
-            for key, value in {"config": "no", "load-scripts": "no", "input-default-bindings": "no",
+            options = {"config": "no", "load-scripts": "no", "input-default-bindings": "no",
                                "input-terminal": "no", "terminal": "no", "vo": "libmpv", "ao": "null",
-                               "hwdec": "no", "idle": "yes", "keep-open": "yes", "audio-display": "no"}.items():
+                               "hwdec": "no", "idle": "yes", "keep-open": "yes", "audio-display": "no"}
+            if relay_prefix:
+                options.update({"demuxer": "lavf", "demuxer-lavf-propagate-opts": "yes",
+                                "demuxer-lavf-o": f"patina_http_prefix={relay_prefix}",
+                                "stream-lavf-o": f"patina_http_prefix={relay_prefix}"})
+            for key, value in options.items():
                 result = self.dll.mpv_set_option_string(handle, key.encode(), value.encode())
                 # Builds without Lua/JavaScript expose no load-scripts option.
                 if key != 'load-scripts' or result != -5:
@@ -133,7 +142,7 @@ class Runtime:
                 RenderParam(19, C.cast(C.byref(stride), C.c_void_p)),
                 RenderParam(20, pixels), RenderParam(12, C.cast(C.byref(block), C.c_void_p)), RenderParam(0, None))
             positions, frames, tracks = [], set(), set()
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 while True:
                     event = self.dll.mpv_wait_event(handle, 0).contents
@@ -158,7 +167,7 @@ class Runtime:
                 if count:
                     tracks = {self.text(handle, f"track-list/{index}/type") for index in range(int(count))}
                 audio_ready = self.text(handle, "audio-params/samplerate") == "48000"
-                if len(frames) >= 3 and positions and max(positions) - min(positions) >= 1.0 and {"audio", "video"} <= tracks and audio_ready:
+                if len(frames) >= 3 and positions and max(positions) - min(positions) >= progress and {"audio", "video"} <= tracks and audio_ready:
                     return {"distinct_nonblack_frames": len(frames), "advanced_seconds": round(max(positions) - min(positions), 2), "tracks": sorted(tracks)}
                 time.sleep(0.01)
             raise RuntimeError(f"Playback did not produce advancing video/audio: frames={len(frames)}, positions={positions[-3:]}, tracks={tracks}")
@@ -166,6 +175,54 @@ class Runtime:
             if context:
                 self.dll.mpv_render_context_free(context)
             self.dll.mpv_terminate_destroy(handle)
+
+
+def check_dash(runtime, base, requests):
+    # Multiple mpv handles share libxml2's process-wide state.
+    with ThreadPoolExecutor(max_workers=2) as players:
+        tasks = [players.submit(runtime.play, f"{base}/generated.mpd", relay_prefix=f"{base}/") for _ in range(2)]
+        results = [task.result() for task in tasks]
+    if requests.count("/generated.mpd") < 2 or not any(path.endswith(".m4s") for path in requests):
+        raise RuntimeError("DASH playback did not request its manifest and segments")
+    print(f"PASS concurrent generated.mpd: {results}")
+
+
+def check_live_dash(runtime, base, requests, ffmpeg, directory):
+    """Exercise the served MPD across multiple real publication windows."""
+    output = directory / "live"
+    output.mkdir()
+    command = [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-stream_loop", "-1", "-re", "-i", str(directory / "generated.ts"), "-t", "55",
+        "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-tag:v", "mp4v", "-c:a", "aac",
+        "-f", "dash", "-seg_duration", "2", "-window_size", "8", "-extra_window_size", "10",
+        "-adaptation_sets", "id=0,streams=v id=1,streams=a",
+        str(output / "index.mpd"),
+    ]
+    with tempfile.TemporaryFile() as encoder_errors:
+        encoder = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=encoder_errors)
+        try:
+            deadline = time.monotonic() + 20
+            while len(list(output.glob("chunk-stream0-*.m4s"))) < 4:
+                if time.monotonic() >= deadline or encoder.poll() is not None:
+                    encoder_errors.seek(0)
+                    raise RuntimeError("Rolling DASH encoder did not publish segments: " + encoder_errors.read(2048).decode())
+                time.sleep(0.1)
+            manifest = (output / "index.mpd").read_text()
+            if 'type="dynamic"' not in manifest or 'minimumUpdatePeriod="PT2S"' not in manifest:
+                raise RuntimeError("Unexpected rolling DASH fixture profile")
+            minimum = time.monotonic()
+            before = requests.count("/live/index.mpd")
+            media = runtime.play(f"{base}/live/index.mpd", progress=30, timeout=45, relay_prefix=f"{base}/")
+            seconds = time.monotonic() - minimum
+            polls = requests.count("/live/index.mpd") - before
+            if not 2 <= polls <= math.ceil(seconds / 2) + 2:
+                raise RuntimeError(f"Rolling DASH fetched {polls} MPDs in {seconds:.1f} s")
+            print(f"PASS live DASH: {media}, {polls} manifest requests in {seconds:.1f} s")
+        finally:
+            if encoder.poll() is None:
+                encoder.terminate()
+            encoder.wait(timeout=10)
 
 
 def main():
@@ -199,6 +256,8 @@ def main():
                 print(f"PASS {filename}: {result}")
             if "/generated.m3u8" not in requests or not any(path.startswith("/segment-") for path in requests):
                 raise RuntimeError("HLS playback did not request its playlist and segments")
+            check_dash(runtime, base, requests)
+            check_live_dash(runtime, base, requests, args.ffmpeg.resolve(), directory)
         finally:
             server.shutdown()
             server.server_close()

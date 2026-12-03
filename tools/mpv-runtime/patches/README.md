@@ -27,3 +27,19 @@ AES playback, refused foreign keys/segments, redirects, foreign protocols and
 other sessions under several inherited proxy environments. Forbidden and proxy
 servers must accept zero connections. `--baseline` reproduces the old native
 bypass using a stock runtime; it is not a passing guard check.
+
+## DASH and libxml2
+
+The DASH demuxer releases each MPD document after parsing. Global libxml2
+cleanup belongs to process shutdown and is unsafe while other player surfaces
+are using the parser. The patch drops the per-manifest global cleanup.
+
+Live DASH keeps the segment number absolute across rolling MPDs and converts
+it to a relative index only while traversing the timeline. Refreshes use a
+monotonic clock and the MPD update period, with a one-second floor. Polling at
+the edge waits interruptibly and counts attempts only when a new MPD can be
+fetched.
+
+The pinned libxml2 tarball already carries its release version. Its Meson
+recipe uses that version directly so the offline build needs no Git executable
+and does not inherit a Git description from the surrounding workspace.

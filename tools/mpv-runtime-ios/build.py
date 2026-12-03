@@ -43,7 +43,24 @@ def build_archive(work, arch, simulator):
     directory = work / "build" / (arch + ("-simulator" if simulator else "-device"))
     directory.mkdir(parents=True, exist_ok=True)
     compiler = output(["xcrun", "--sdk", sdk, "--find", "clang"])
-    flags = f"-target {triple(arch, simulator)} -isysroot {sdk_path(sdk)} -ffile-prefix-map={work}=/patina-native"
+    sdk_root = Path(sdk_path(sdk))
+    flags = f"-target {triple(arch, simulator)} -isysroot {sdk_root} -ffile-prefix-map={work}=/patina-native"
+    # Use the same SDK library that MPVKit and the app link. Keep the
+    # configure probe away from any host libxml2 installed by Homebrew.
+    pkgconfig = directory / "pkgconfig"
+    pkgconfig.mkdir(exist_ok=True)
+    headers = sdk_root / "usr/include/libxml2"
+    version = re.search(r'^#define LIBXML_DOTTED_VERSION "([^"]+)"',
+                        (headers / "libxml/xmlversion.h").read_text(), re.MULTILINE)
+    if version is None:
+        raise ValueError("The pinned iOS SDK is missing libxml2 version metadata")
+    (pkgconfig / "libxml-2.0.pc").write_text(
+        "Name: libxml2\nDescription: libxml2 from the pinned iOS SDK\n"
+        f"Version: {version[1]}\n"
+        f'Libs: -lxml2\nCflags: -I"{headers}"\n'
+    )
+    environment = {**os.environ, "PKG_CONFIG_LIBDIR": str(pkgconfig), "PKG_CONFIG_PATH": "",
+                   "PKG_CONFIG_SYSROOT_DIR": ""}
     run(
         [
             work / "sources/ffmpeg/configure",
@@ -67,6 +84,8 @@ def build_archive(work, arch, simulator):
             "--enable-network",
             "--enable-securetransport",
             "--enable-zlib",
+            "--enable-libxml2",
+            "--disable-demuxer=imf",
             "--disable-programs",
             "--disable-doc",
             "--disable-debug",
@@ -75,10 +94,14 @@ def build_archive(work, arch, simulator):
             "--disable-demuxer=fits",
         ],
         cwd=directory,
+        env=environment,
     )
-    configured = (directory / "config_components.h").read_text()
-    if "#define CONFIG_PATINA_RELAY_GUARD_V1_PROTOCOL 1" not in configured:
-        raise ValueError("The iOS build did not enable the native guard marker")
+    config = (directory / "config.h").read_text()
+    components = (directory / "config_components.h").read_text()
+    for header, feature in ((config, "LIBXML2 1"), (components, "DASH_DEMUXER 1"),
+                            (components, "IMF_DEMUXER 0"), (components, "PATINA_RELAY_GUARD_V1_PROTOCOL 1")):
+        if f"#define CONFIG_{feature}" not in header.splitlines():
+            raise ValueError(f"Unexpected iOS FFmpeg feature, expected CONFIG_{feature}")
     run(["make", "-j", os.environ.get("JOBS", "4"), "libavformat/libavformat.a"], cwd=directory)
     return directory / "libavformat/libavformat.a"
 
@@ -166,7 +189,7 @@ def zip_bundle(directory, destination):
 
 
 def recipe_files():
-    paths = [HERE / "build.py", HERE / "sources.lock.json", BASE / "prepare.py", BASE / "relay_guard.py", BASE / "relay_guard_probe.c",
+    paths = [HERE / "build.py", HERE / "sources.lock.json", BASE / "prepare.py", BASE / "relay_guard.py", BASE / "relay_guard_probe.c", BASE / "smoke.py",
              ROOT / "tools/mpv-runtime-unix/macos/xcode-version", ROOT / "tools/ci/mpvkit-licenses.json"]
     return paths + sorted((BASE / "patches").glob("*.patch"))
 

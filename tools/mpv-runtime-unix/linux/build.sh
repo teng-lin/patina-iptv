@@ -75,6 +75,7 @@ meson_build fribidi -Ddocs=false -Dbin=false -Dtests=false
 # Fontconfig finds the host's fonts for text subtitles.
 meson_build libass -Dauto_features=disabled -Dfontconfig=enabled \
     -Drequire-system-font-provider=true -Dasm=enabled
+meson_build libxml2 -Dauto_features=disabled -Dminimum=true -Dthreads=enabled
 meson_build dav1d -Dauto_features=disabled -Denable_tools=false \
     -Denable_examples=false -Denable_tests=false -Denable_docs=false
 
@@ -97,8 +98,9 @@ mkdir -p "$build/ffmpeg"
         --pkg-config="$PKG_CONFIG" --pkg-config-flags=--static \
         --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" \
         --disable-autodetect --disable-gpl --disable-version3 --disable-nonfree \
+        --disable-demuxer=imf \
         --disable-shared --enable-static --enable-pic \
-        --enable-libdav1d --enable-zlib --enable-openssl --enable-pthreads \
+        --enable-libdav1d --enable-libxml2 --enable-zlib --enable-openssl --enable-pthreads \
         --enable-vaapi --enable-ffnvcodec --enable-nvdec \
         --disable-doc --disable-debug --disable-ffplay --disable-ffprobe
     cp ffbuild/config.log "$output/logs/ffmpeg-configure.log"

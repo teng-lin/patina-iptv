@@ -386,7 +386,7 @@ jobs:
           developer="/Applications/Xcode_$(tr -d '[:space:]' < tools/mpv-runtime-unix/macos/xcode-version).app/Contents/Developer"
           test -d "$developer"
           echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
-          brew install ffmpeg
+          brew install ffmpeg pkgconf
       - name: Build device and simulator archives and exercise the native iOS player
         run: |
           python3 tools/mpv-runtime-ios/build.py --work target/mpv-runtime-ios-work \
