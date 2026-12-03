@@ -217,14 +217,16 @@ def check_live_dash(runtime, base, requests, ffmpeg, directory):
     output.mkdir()
     command = [
         str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-stream_loop", "-1", "-re", "-i", str(directory / "dash-source.mp4"), "-t", "55",
+        "-stream_loop", "-1", "-re", "-i", "../dash-source.mp4", "-t", "55",
         "-map", "0", "-c", "copy",
         "-f", "dash", "-seg_duration", "2", "-window_size", "8", "-extra_window_size", "10",
         "-adaptation_sets", "id=0,streams=v id=1,streams=a",
-        str(output / "index.mpd"),
+        "index.mpd",
     ]
     with tempfile.TemporaryFile() as encoder_errors:
-        encoder = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=encoder_errors)
+        # FFmpeg's DASH muxer finds the output directory using '/', even
+        # on Windows. Use a plain filename in the fixture directory.
+        encoder = subprocess.Popen(command, cwd=output, stdout=subprocess.DEVNULL, stderr=encoder_errors)
         try:
             deadline = time.monotonic() + 20
             while len(list(output.glob("chunk-stream0-*.m4s"))) < 4:

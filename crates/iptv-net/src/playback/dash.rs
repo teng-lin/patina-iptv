@@ -14,6 +14,7 @@ use quick_xml::{
     name::ResolveResult,
 };
 use reqwest::Url;
+use std::time::Duration;
 
 /// Refuses a manifest whose bytes a parser that honors the XML declaration
 /// could read as another text than this rewriter does: one that is not
@@ -131,6 +132,37 @@ impl BaseScope {
     }
 }
 
+pub(super) fn parse_duration(value: &str) -> Option<Duration> {
+    let value = value.strip_prefix('P')?;
+    let (days, clock) = value.split_once('T').unwrap_or((value, ""));
+    if days.is_empty() && clock.is_empty() {
+        return None;
+    }
+    let mut seconds = 0.0;
+    if !days.is_empty() {
+        let days = days.strip_suffix('D')?.parse::<u32>().ok()?;
+        seconds += f64::from(days) * 86_400.0;
+    }
+    let mut rest = clock;
+    for (unit, scale) in [('H', 3600.0), ('M', 60.0), ('S', 1.0)] {
+        if let Some((part, remaining)) = rest.split_once(unit) {
+            if part.is_empty()
+                || !part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (byte == b'.' && unit == 'S'))
+            {
+                return None;
+            }
+            seconds += part.parse::<f64>().ok()? * scale;
+            rest = remaining;
+        }
+    }
+    if !rest.is_empty() || seconds > 31_536_000.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
 fn base_elements(body: &[u8]) -> Result<(bool, usize), FetchError> {
     let mut reader = NsReader::from_reader(body);
     let mut depth = 0usize;
@@ -185,7 +217,8 @@ fn relay_reference(
         // the loopback capability would no longer encode the selected CDN.
         let path = value.split(['?', '#']).next().unwrap_or_default();
         if may_inherit_other_base
-            && (path.starts_with(['/', '\\'])
+            && (path.bytes().any(|byte| byte.is_ascii_whitespace())
+                || path.starts_with(['/', '\\'])
                 || path.split(['/', '\\']).any(|part| {
                     ["..", ".%2e", "%2e.", "%2e%2e"]
                         .iter()
@@ -301,11 +334,11 @@ pub(super) fn rewrite_dash(
                 // FFmpeg matches timeline names case-insensitively and
                 // without their namespaces. Apply the same work limit.
                 let timeline_entry = local.as_ref().eq_ignore_ascii_case("S");
-                let segment_info = ["SegmentTemplate", "SegmentList"]
+                let segment_info = ["SegmentTemplate", "SegmentList", "SegmentBase"]
                     .iter()
                     .any(|name| local.as_ref().eq_ignore_ascii_case(name));
                 // Media3 compares the raw clock name without namespace
-                // processing. A same-named foreign element could override
+                // processing in Media3 1.11.1. A same-named foreign element could override
                 // an earlier, qualified clock in that parser.
                 if names.len() == 1 && start.name().as_ref() == "UTCTiming" && !dash {
                     return Err(invalid("Foreign DASH clock"));
@@ -349,10 +382,25 @@ pub(super) fn rewrite_dash(
                     if names.is_empty() && key == "type" {
                         dynamic = value == "dynamic";
                     }
+                    let normalized_name = attribute_name.as_ref().to_ascii_lowercase();
+                    let duration_field = (names.is_empty()
+                        && matches!(
+                            normalized_name.as_str(),
+                            "minimumupdateperiod"
+                                | "timeshiftbufferdepth"
+                                | "minbuffertime"
+                                | "suggestedpresentationdelay"
+                                | "mediapresentationduration"
+                        ))
+                        || (local.as_ref().eq_ignore_ascii_case("Period")
+                            && matches!(normalized_name.as_str(), "duration" | "start"));
+                    if duration_field && parse_duration(&value).is_none() {
+                        return Err(invalid("DASH duration exceeds limit"));
+                    }
                     if timeline_entry {
                         // Leave room for the full timeline and FFmpeg's
                         // conversion to milliseconds during seek.
-                        match attribute_name.as_ref().to_ascii_lowercase().as_str() {
+                        match normalized_name.as_str() {
                             "r" => {
                                 let repeat = value
                                     .trim()
@@ -378,7 +426,7 @@ pub(super) fn rewrite_dash(
                         }
                     }
                     if segment_info {
-                        let bounds = match attribute_name.as_ref().to_ascii_lowercase().as_str() {
+                        let bounds = match normalized_name.as_str() {
                             "timescale" => Some(1..=1_000_000_000),
                             "startnumber" | "presentationtimeoffset" => {
                                 Some(0..=100_000_000_000_000_000)
@@ -548,6 +596,9 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
             <BaseURL>https://second.example.test/</BaseURL>
             <Period><AdaptationSet><SegmentTemplate media="../segment-$Number$.m4s"/></AdaptationSet></Period>
         </MPD>"#);
+        refused(br#"<MPD><BaseURL>https://first.example.test/more/deep/</BaseURL>
+            <Period><AdaptationSet><SegmentTemplate media="..&#x9;/segment-$Number$.m4s"/></AdaptationSet></Period>
+        </MPD>"#);
     }
 
     #[test]
@@ -574,6 +625,16 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
         refused(
             br#"<MPD><Period><segmenttemplate TIMESCALE="9223372036854775807"/></Period></MPD>"#,
         );
+    }
+
+    #[test]
+    fn manifest_durations_are_finite_and_bounded() {
+        assert_eq!(
+            parse_duration("P1DT1H2M3.5S"),
+            Some(Duration::from_millis(90_123_500))
+        );
+        refused(br#"<MPD minBufferTime="PT99999999999999S"><Period/></MPD>"#);
+        refused(br#"<MPD type="dynamic"><Period duration="PTinfS"/></MPD>"#);
     }
 
     #[test]
