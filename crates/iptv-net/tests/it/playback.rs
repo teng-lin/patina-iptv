@@ -270,6 +270,61 @@ async fn media3_consumes_the_classified_root_on_one_dash_retry() {
 }
 
 #[tokio::test]
+async fn a_later_hls_root_clears_the_dash_hint_and_retry_body() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let first = AtomicBool::new(true);
+    let server = TestServer::http(move |_| {
+        if first.swap(false, Ordering::Relaxed) {
+            Resp::ok("<MPD><Period/></MPD>")
+        } else {
+            Resp::ok("#EXTM3U\n#EXTINF:2,\nsegment.ts\n")
+        }
+    })
+    .await;
+    let relay = PlaybackRelay::start_media3(
+        &server.url("/watch"),
+        &[],
+        PlaybackPolicy {
+            public_only: false,
+            ..PlaybackPolicy::default()
+        },
+    )
+    .unwrap();
+    let client = reqwest::Client::new();
+    let response = client.get(relay.url()).send().await.unwrap();
+    assert_eq!(response.headers()["content-type"], "application/dash+xml");
+    assert!(relay.observed_dash());
+
+    let response = client.head(relay.url()).send().await.unwrap();
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/vnd.apple.mpegurl"
+    );
+    assert!(relay.observed_dash());
+
+    let response = client.get(relay.url()).send().await.unwrap();
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/vnd.apple.mpegurl"
+    );
+    assert!(!relay.observed_dash());
+    assert!(!relay.prepare_dash_retry());
+    assert!(
+        client
+            .get(relay.url())
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+            .starts_with("#EXTM3U")
+    );
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
 async fn media3_requires_a_clock_for_live_dash() {
     let server = TestServer::http(|request| {
         let clock = match request.path.as_str() {
@@ -1461,10 +1516,19 @@ async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
             <UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{clock_url}"/>
           </MPD>"#)),
         "/assets/video/part-video-32000-00004.m4s" => {
-            assert_eq!(request.header("range"), Some("bytes=0-3"));
             assert_eq!(request.header("authorization"), Some("synthetic-identity"));
-            Resp { status: 206, ..Resp::ok([0, 1, 2, 3]) }.header("Content-Range", "bytes 0-3/12")
+            match request.header("range") {
+                Some("bytes=0-3") => Resp { status: 206, ..Resp::ok([0, 1, 2, 3]) }.header("Content-Range", "bytes 0-3/12"),
+                Some("bytes=-4") => Resp { status: 206, ..Resp::ok("tail") }.header("Content-Range", "bytes 8-11/12"),
+                None => Resp::ok([0, 1, 2, 3, 4, 5, 6, 7, b't', b'a', b'i', b'l']),
+                range => panic!("Unexpected range {range:?}"),
+            }
         }
+        "/assets/video/part-video-32000-00005.m4s" => match request.header("range") {
+            Some("bytes=-4") => Resp { status: 206, ..Resp::ok("MPD>") }.header("Content-Range", "bytes 16-19/20"),
+            None => Resp::ok("<MPD><Period/></MPD>"),
+            range => panic!("Unexpected range {range:?}"),
+        },
         "/assets/video/init-video.mp4" => Resp::ok([0, 1, 2, 3]),
         _ => Resp::status(404),
     }).await;
@@ -1521,15 +1585,32 @@ async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
     assert_eq!(denied.status(), 404);
     assert_eq!(origin.requests().len(), 3);
 
-    let media = client
+    let response = client
         .get(media.replace("$Number$", "4"))
         .header("Range", "bytes=0-3")
         .send()
         .await
         .unwrap();
-    assert_eq!(media.status(), 206);
-    assert_eq!(media.headers()["Content-Range"], "bytes 0-3/12");
-    assert_eq!(media.bytes().await.unwrap().as_ref(), &[0, 1, 2, 3]);
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["Content-Range"], "bytes 0-3/12");
+    assert_eq!(response.bytes().await.unwrap().as_ref(), &[0, 1, 2, 3]);
+
+    let suffix = client
+        .get(media.replace("$Number$", "4"))
+        .header("Range", "bytes=-4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(suffix.status(), 206);
+    assert_eq!(suffix.headers()["Content-Range"], "bytes 8-11/12");
+    assert_eq!(suffix.bytes().await.unwrap().as_ref(), b"tail");
+    let disguised = client
+        .get(media.replace("$Number$", "5"))
+        .header("Range", "bytes=-4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(disguised.status(), 415);
     assert_eq!(
         client
             .get(clock_alias)

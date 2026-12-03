@@ -46,7 +46,7 @@ pub(super) fn declares_this_text(declaration: &BytesDecl, body: &[u8]) -> bool {
     }
 }
 
-const MAX_CLOCKS: usize = 8;
+pub(super) const MAX_CLOCKS: usize = 8;
 
 pub(super) struct RewrittenDash {
     pub(super) body: Vec<u8>,

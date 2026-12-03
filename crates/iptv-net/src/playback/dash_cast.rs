@@ -1,5 +1,5 @@
 //! Narrow DASH profile for receivers that may request only opaque relay routes.
-use super::{MAX_OPAQUE_URL, invalid, resolve_target};
+use super::{MAX_OPAQUE_BYTES, MAX_OPAQUE_URL, dash::MAX_CLOCKS, invalid, resolve_target};
 use crate::FetchError;
 use quick_xml::{
     NsReader, Writer,
@@ -8,7 +8,10 @@ use quick_xml::{
 };
 use reqwest::Url;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque, hash_map::RandomState},
+    collections::{
+        BTreeMap, HashMap, VecDeque,
+        hash_map::{Entry, RandomState},
+    },
     hash::BuildHasher,
     time::Duration,
 };
@@ -18,6 +21,7 @@ const DASH_NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 const MAX_NODES: usize = 8_192;
 const MAX_REPRESENTATIONS: usize = 48;
 const MAX_SNAPSHOTS: usize = 4;
+const MAX_SNAPSHOT_BYTES: usize = MAX_OPAQUE_BYTES / MAX_SNAPSHOTS;
 const MAX_SEGMENTS: u64 = 100_000;
 const GRACE: Duration = Duration::from_secs(20);
 
@@ -25,6 +29,7 @@ const GRACE: Duration = Duration::from_secs(20);
 pub(super) struct Routes {
     hash: RandomState,
     snapshots: VecDeque<Snapshot>,
+    completed_root: u64,
 }
 
 struct Snapshot {
@@ -99,7 +104,7 @@ impl LiveDuration {
         let begin = to_ticks(age.saturating_sub(self.depth), self.timescale)? / self.delta;
         let mut end = to_ticks(age, self.timescale)? / self.delta;
         if let Some(duration) = self.duration {
-            end = end.min(to_ticks(duration, self.timescale)?.div_ceil(self.delta));
+            end = end.min(segment_count(duration, self.timescale, self.delta)?);
         }
         duration_window(self.first, begin, end, self.delta)
     }
@@ -116,6 +121,12 @@ impl Availability {
 
 fn to_ticks(value: Duration, timescale: u64) -> Option<u64> {
     u64::try_from(value.as_nanos() * u128::from(timescale) / 1_000_000_000).ok()
+}
+
+fn segment_count(value: Duration, timescale: u64, delta: u64) -> Option<u64> {
+    let numerator = value.as_nanos() * u128::from(timescale);
+    let denominator = u128::from(delta) * 1_000_000_000;
+    u64::try_from(numerator.div_ceil(denominator)).ok()
 }
 
 fn duration_window(first: u64, begin: u64, end: u64, delta: u64) -> Option<Window> {
@@ -151,6 +162,16 @@ impl Window {
 }
 
 impl Routes {
+    /// Order completions by when the root fetch started. An old response
+    /// cannot publish or retire a newer window, even after that window expires.
+    fn complete_root(&mut self, request: u64) -> bool {
+        if request <= self.completed_root {
+            return false;
+        }
+        self.completed_root = request;
+        true
+    }
+
     pub(super) fn lookup(&mut self, path: &str) -> Option<(Url, bool)> {
         let now = Instant::now();
         self.expire(now);
@@ -192,7 +213,7 @@ impl Routes {
         });
     }
 
-    pub(super) fn retire_current(&mut self) {
+    fn retire_current(&mut self) {
         if let Some(current) = self.snapshots.front_mut()
             && current.replaced.is_none()
         {
@@ -200,16 +221,53 @@ impl Routes {
         }
     }
 
-    pub(super) fn rewrite(
+    pub(super) fn reject_root(&mut self, request: u64) -> bool {
+        if !self.complete_root(request) {
+            return false;
+        }
+        self.retire_current();
+        true
+    }
+
+    pub(super) fn rewrite_root(
         &mut self,
+        request: u64,
+        body: &[u8],
+        base: &Url,
+        prefix: &str,
+    ) -> Option<Result<Vec<u8>, FetchError>> {
+        if !self.complete_root(request) {
+            return None;
+        }
+        let result = self.rewrite(body, base, prefix);
+        if result.is_err() {
+            self.retire_current();
+        }
+        Some(result)
+    }
+
+    pub(super) fn preview_root(
+        &self,
         body: &[u8],
         base: &Url,
         prefix: &str,
     ) -> Result<Vec<u8>, FetchError> {
+        self.render(body, base, prefix)
+            .map(|(manifest, _)| manifest)
+    }
+
+    fn render(
+        &self,
+        body: &[u8],
+        base: &Url,
+        prefix: &str,
+    ) -> Result<(Vec<u8>, HashMap<String, Target>), FetchError> {
         let mut root = parse(body)?;
         let mut batch = Batch {
             hash: &self.hash,
             routes: HashMap::new(),
+            bytes: 0,
+            clocks: 0,
         };
         rewrite_root(&mut root, base, prefix, &mut batch)?;
         let mut writer = Writer::new(Vec::new());
@@ -218,9 +276,13 @@ impl Routes {
         if output.len() > super::MAX_MANIFEST {
             return Err(invalid("DASH manifest exceeds limit"));
         }
+        Ok((output, batch.routes))
+    }
+
+    fn rewrite(&mut self, body: &[u8], base: &Url, prefix: &str) -> Result<Vec<u8>, FetchError> {
         // Publish only a complete snapshot. The most recent remains usable
         // until a successful refresh. Keep a bounded set of older windows.
-        let routes = batch.routes;
+        let (output, routes) = self.render(body, base, prefix)?;
         let now = Instant::now();
         self.expire(now);
         if let Some(current) = self.snapshots.front_mut() {
@@ -241,6 +303,8 @@ impl Routes {
 struct Batch<'a> {
     hash: &'a RandomState,
     routes: HashMap<String, Target>,
+    bytes: usize,
+    clocks: usize,
 }
 
 impl Batch<'_> {
@@ -250,10 +314,28 @@ impl Batch<'_> {
         target: Target,
     ) -> Result<String, FetchError> {
         let id = format!("{:016x}", self.hash.hash_one(identity));
-        if let Some(previous) = self.routes.insert(id.clone(), target)
-            && previous != self.routes[&id]
-        {
-            return Err(invalid("DASH playback link collision"));
+        match self.routes.entry(id.clone()) {
+            Entry::Occupied(entry) if *entry.get() != target => {
+                return Err(invalid("DASH playback link collision"));
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(entry) => {
+                let bytes = match &target {
+                    Target::Media(url) | Target::Clock(url) => url.as_str().len(),
+                    Target::Segments(route) => {
+                        route.base.as_str().len()
+                            + route.template.head.len()
+                            + route.template.tail.len()
+                    }
+                };
+                let clocks = self.clocks + usize::from(matches!(target, Target::Clock(_)));
+                if self.bytes + bytes > MAX_SNAPSHOT_BYTES || clocks > MAX_CLOCKS {
+                    return Err(invalid("DASH playback links exceed limit"));
+                }
+                self.bytes += bytes;
+                self.clocks = clocks;
+                entry.insert(target);
+            }
         }
         Ok(id)
     }
@@ -977,9 +1059,8 @@ fn window(
                 }));
             }
             let duration = presentation.duration.ok_or_else(malformed)?;
-            let ticks = to_ticks(duration, timescale).ok_or_else(malformed)?;
-            window =
-                duration_window(first, 0, ticks.div_ceil(delta), delta).ok_or_else(malformed)?;
+            let count = segment_count(duration, timescale, delta).ok_or_else(malformed)?;
+            window = duration_window(first, 0, count, delta).ok_or_else(malformed)?;
         }
         _ => return Err(malformed()),
     }
@@ -1055,6 +1136,149 @@ mod tests {
         routes.expire(later);
         assert!(routes.lookup(&url).is_none());
         assert_eq!(routes.snapshots.len(), 1);
+    }
+
+    #[test]
+    fn out_of_order_root_completions_cannot_change_the_newest_routes() {
+        let prefix = "http://localhost/cap/";
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        let mut routes = Routes::default();
+        let body = snapshot(3);
+        let latest = routes
+            .rewrite_root(4, body.as_bytes(), &upstream, prefix)
+            .unwrap()
+            .unwrap();
+        // The same snapshot still advances the completion watermark.
+        assert_eq!(
+            routes
+                .rewrite_root(6, body.as_bytes(), &upstream, prefix)
+                .unwrap()
+                .unwrap(),
+            latest
+        );
+        assert!(
+            routes
+                .rewrite_root(5, snapshot(5).as_bytes(), &upstream, prefix)
+                .is_none()
+        );
+        assert!(
+            routes
+                .rewrite_root(2, b"<invalid/>", &upstream, prefix)
+                .is_none()
+        );
+        assert!(!routes.reject_root(3));
+        assert_eq!(routes.snapshots.len(), 1);
+        assert!(routes.snapshots[0].replaced.is_none());
+        assert!(routes.lookup(&request_path(&latest, prefix, 3)).is_some());
+
+        let preview = routes
+            .preview_root(snapshot(7).as_bytes(), &upstream, prefix)
+            .unwrap();
+        assert!(routes.lookup(&request_path(&preview, prefix, 7)).is_none());
+        assert!(routes.snapshots[0].replaced.is_none());
+        assert_eq!(routes.completed_root, 6);
+
+        assert!(routes.reject_root(8));
+        routes.expire(Instant::now() + GRACE + Duration::from_secs(1));
+        assert!(
+            routes
+                .rewrite_root(7, body.as_bytes(), &upstream, prefix)
+                .is_none()
+        );
+        assert!(routes.snapshots.is_empty());
+        let next = routes
+            .rewrite_root(9, snapshot(9).as_bytes(), &upstream, prefix)
+            .unwrap()
+            .unwrap();
+        assert!(routes.lookup(&request_path(&next, prefix, 9)).is_some());
+    }
+
+    #[test]
+    fn fractional_duration_keeps_the_overlapping_final_segment_only() {
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        let prefix = "http://localhost/cap/";
+        let now = Instant::now();
+        for (seconds, last) in [("6.5", 4), ("6", 3)] {
+            let mut routes = Routes::default();
+            let body = format!(
+                r#"<MPD mediaPresentationDuration="PT{seconds}S"><Period><AdaptationSet>
+                <SegmentTemplate initialization="init.mp4" media="part-$Number$.m4s" duration="2"/>
+                <Representation id="v" bandwidth="7000"/>
+                </AdaptationSet></Period></MPD>"#
+            );
+            let manifest = routes.rewrite(body.as_bytes(), &upstream, prefix).unwrap();
+            assert!(
+                routes
+                    .lookup(&request_path(&manifest, prefix, last))
+                    .is_some()
+            );
+            assert!(
+                routes
+                    .lookup(&request_path(&manifest, prefix, last + 1))
+                    .is_none()
+            );
+
+            let live = LiveDuration {
+                observed_at: now,
+                observed_age: Duration::from_secs(10),
+                depth: Duration::from_secs(10),
+                duration: super::super::dash::parse_duration(&format!("PT{seconds}S")),
+                timescale: 1,
+                delta: 2,
+                first: 1,
+            };
+            let window = live.window(now).unwrap();
+            assert!(window.contains(Field::Number, last));
+            assert!(!window.contains(Field::Number, last + 1));
+        }
+    }
+
+    #[test]
+    fn resolved_route_bytes_and_distinct_clocks_are_bounded() {
+        let hash = RandomState::new();
+        let mut batch = Batch {
+            hash: &hash,
+            routes: HashMap::new(),
+            bytes: 0,
+            clocks: 0,
+        };
+        let base = Url::parse(&format!(
+            "https://origin.test/{}/index.mpd",
+            "a".repeat(15_000)
+        ))
+        .unwrap();
+        let url = base.join("p000.m4s").unwrap();
+        let limit = MAX_SNAPSHOT_BYTES / url.as_str().len();
+        for number in 0..limit {
+            let url = base.join(&format!("p{number:03}.m4s")).unwrap();
+            batch.direct(url, false).unwrap();
+        }
+        batch.direct(url, false).unwrap();
+        assert_eq!(batch.routes.len(), limit);
+        assert!(
+            batch
+                .direct(base.join("overflow.m4s").unwrap(), false)
+                .is_err()
+        );
+        assert_eq!(batch.routes.len(), limit);
+
+        let mut batch = Batch {
+            hash: &hash,
+            routes: HashMap::new(),
+            bytes: 0,
+            clocks: 0,
+        };
+        for number in 0..MAX_CLOCKS {
+            let url = base.join(&format!("clock{number}")).unwrap();
+            batch.direct(url.clone(), true).unwrap();
+            batch.direct(url, true).unwrap();
+        }
+        assert!(
+            batch
+                .direct(base.join("overflow-clock").unwrap(), true)
+                .is_err()
+        );
+        assert_eq!(batch.routes.len(), MAX_CLOCKS);
     }
 
     #[test]
