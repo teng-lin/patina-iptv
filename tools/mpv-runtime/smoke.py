@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import array
 import ctypes as C
+from datetime import datetime, timedelta, timezone
 import functools
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 
 
 WIDTH, HEIGHT, FPS, SECONDS = 160, 96, 25, 8
@@ -211,44 +213,100 @@ def check_dash(runtime, base, requests):
     print(f"PASS concurrent generated.mpd: {results}, seek: {seek_result}")
 
 
-def check_live_dash(runtime, base, requests, ffmpeg, directory):
-    """Exercise the served MPD across multiple real publication windows."""
+def check_live_dash(runtime, ffmpeg, directory):
+    """Serve a rotating MPD over pre-encoded media, with a real live clock."""
     output = directory / "live"
     output.mkdir()
     command = [
         str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-stream_loop", "-1", "-re", "-i", "../dash-source.mp4", "-t", "55",
-        "-map", "0", "-c", "copy",
-        "-f", "dash", "-seg_duration", "2", "-window_size", "8", "-extra_window_size", "10",
-        "-adaptation_sets", "id=0,streams=v id=1,streams=a",
-        "index.mpd",
+        "-stream_loop", "-1", "-i", "../dash-source.mp4", "-t", "56",
+        "-map", "0", "-c", "copy", "-f", "dash", "-seg_duration", "2",
+        "-adaptation_sets", "id=0,streams=v id=1,streams=a", "source.mpd",
     ]
-    with tempfile.TemporaryFile() as encoder_errors:
-        # FFmpeg's DASH muxer finds the output directory using '/', even
-        # on Windows. Use a plain filename in the fixture directory.
-        encoder = subprocess.Popen(command, cwd=output, stdout=subprocess.DEVNULL, stderr=encoder_errors)
-        try:
-            deadline = time.monotonic() + 20
-            while len(list(output.glob("chunk-stream0-*.m4s"))) < 4:
-                if time.monotonic() >= deadline or encoder.poll() is not None:
-                    encoder_errors.seek(0)
-                    raise RuntimeError("Rolling DASH encoder did not publish segments: " + encoder_errors.read(2048).decode())
-                time.sleep(0.1)
-            manifest = (output / "index.mpd").read_text()
-            if 'type="dynamic"' not in manifest or 'minimumUpdatePeriod="PT2S"' not in manifest:
-                raise RuntimeError("Unexpected rolling DASH fixture profile")
-            minimum = time.monotonic()
-            before = requests.count("/live/index.mpd")
-            media = runtime.play(f"{base}/live/index.mpd", progress=30, timeout=45, relay_prefix=f"{base}/")
-            seconds = time.monotonic() - minimum
-            polls = requests.count("/live/index.mpd") - before
-            if not 2 <= polls <= math.ceil(seconds / 2) + 2:
-                raise RuntimeError(f"Rolling DASH fetched {polls} MPDs in {seconds:.1f} s")
-            print(f"PASS live DASH: {media}, {polls} manifest requests in {seconds:.1f} s")
-        finally:
-            if encoder.poll() is None:
-                encoder.terminate()
-            encoder.wait(timeout=10)
+    generated = subprocess.run(command, cwd=output, capture_output=True, text=True, timeout=60)
+    if generated.returncode:
+        raise RuntimeError("Synthetic live DASH encoding failed: " + generated.stderr[-4000:])
+
+    # Pre-encode so HTTP cannot race the encoder replacing an open manifest
+    # on Windows. The server still advertises only a moving media window.
+    namespace = "urn:mpeg:dash:schema:mpd:2011"
+    ET.register_namespace("", namespace)
+    tag = "{" + namespace + "}"
+    tree = ET.parse(output / "source.mpd").getroot()
+    templates = tree.findall(".//" + tag + "SegmentTemplate")
+    if len(templates) != 2:
+        raise RuntimeError("Synthetic live DASH lacks separate audio and video templates")
+    streams = []
+    for template in templates:
+        timeline = template.find(tag + "SegmentTimeline")
+        if timeline is None:
+            raise RuntimeError("Synthetic live DASH lacks a segment timeline")
+        points, current = [], 0
+        for segment in timeline:
+            current = int(segment.get("t", current))
+            duration = int(segment.attrib["d"])
+            for _ in range(int(segment.get("r", "0")) + 1):
+                points.append((current, duration))
+                current += duration
+        streams.append((int(template.attrib["timescale"]), int(template.get("startNumber", "1")), points))
+    tree.attrib.pop("mediaPresentationDuration", None)
+    tree.set("type", "dynamic")
+    tree.set("minimumUpdatePeriod", "PT2S")
+    tree.set("timeShiftBufferDepth", "PT16S")
+    start_offset = 9
+    epoch = datetime.now(timezone.utc) - timedelta(seconds=start_offset)
+    tree.set("availabilityStartTime", epoch.isoformat(timespec="seconds"))
+    source = ET.tostring(tree, encoding="utf-8")
+    start_time = time.monotonic() - start_offset
+    requests = []
+
+    def snapshot():
+        mpd = ET.fromstring(source)
+        elapsed = time.monotonic() - start_time
+        for template, (scale, first_number, points) in zip(mpd.findall(".//" + tag + "SegmentTemplate"), streams):
+            end = sum((position + length) <= elapsed * scale for position, length in points)
+            first = max(0, end - 8)
+            template.set("startNumber", str(first_number + first))
+            timeline = template.find(tag + "SegmentTimeline")
+            timeline.clear()
+            for position, length in points[first:end]:
+                ET.SubElement(timeline, tag + "S", t=str(position), d=str(length))
+        return ET.tostring(mpd, encoding="utf-8", xml_declaration=True)
+
+    class LiveHandler(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            if self.path == "/index.mpd":
+                body = snapshot()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/dash+xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                super().do_GET()
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(LiveHandler, directory=str(output)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        media = runtime.play(f"{base}/index.mpd", progress=30, timeout=45, relay_prefix=f"{base}/")
+        seconds = time.monotonic() - started
+        polls = requests.count("/index.mpd")
+        if not 2 <= polls <= math.ceil(seconds / 2) + 2:
+            raise RuntimeError(f"Rolling DASH fetched {polls} MPDs in {seconds:.1f} s")
+        print(f"PASS live DASH: {media}, {polls} manifest requests in {seconds:.1f} s")
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}; last synthetic requests: {requests[-18:]}") from error
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def main():
@@ -283,7 +341,7 @@ def main():
             if "/generated.m3u8" not in requests or not any(path.startswith("/segment-") for path in requests):
                 raise RuntimeError("HLS playback did not request its playlist and segments")
             check_dash(runtime, base, requests)
-            check_live_dash(runtime, base, requests, args.ffmpeg.resolve(), directory)
+            check_live_dash(runtime, args.ffmpeg.resolve(), directory)
         finally:
             server.shutdown()
             server.server_close()
