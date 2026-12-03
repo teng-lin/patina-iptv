@@ -1,6 +1,8 @@
 //! Tries a provider URL, then Patina's streaming and relay transports.
+#[cfg(target_os = "android")]
+use std::net::SocketAddr;
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -35,7 +37,7 @@ pub(super) fn provider_media(source: &PlaySource) -> Option<Media> {
 pub(super) struct Handoff {
     pub cast: Cast,
     pub route: Route,
-    pub remote: SocketAddr,
+    pub loopback: bool,
     pub source: PlaySource,
     pub provider: Option<Media>,
     pub relay_port: Result<u16, Error>,
@@ -71,7 +73,7 @@ impl Prepared for Handoff {
                     Err(_) => log::debug!("Chromecast could not play the provider URL"),
                 }
             }
-            if self.remote.ip().is_loopback() {
+            if self.loopback {
                 return self.use_relay(authorization).await;
             }
             match self.open(authorization).await {
@@ -150,17 +152,32 @@ impl Handoff {
     }
 
     async fn open(&self, authorization: &Authorization) -> Result<Admitted, Error> {
+        let current = self.guard.as_deref();
+        let remote = authorization
+            .while_current(async {
+                #[cfg(target_os = "android")]
+                super::android::require_topology(&self.topology)?;
+                #[cfg(target_os = "android")]
+                let _multicast = super::android::Multicast::acquire()?;
+                tokio::select! {
+                    biased;
+                    () = obsolete(current) => Err(Error::Denied),
+                    result = self.cast.streaming_address(&self.route) => {
+                        result.map_err(|error| map_error(&error))
+                    }
+                }
+            })
+            .await?;
         #[cfg(target_os = "android")]
         let mut service = authorization
             .while_current(async {
                 super::android::require_topology(&self.topology)?;
-                let addr = local_address(self.remote)?;
+                let addr = local_address(remote)?;
                 super::android::PlaybackLease::start(addr, &self.topology).await
             })
             .await?;
         #[cfg(target_os = "android")]
         let mut service_state = service.state();
-        let current = self.guard.as_deref();
         let mut flow = authorization
             .while_current(async {
                 if current.is_some_and(|current| !current()) {
@@ -178,7 +195,7 @@ impl Handoff {
                         reader.next().await.ok().map(|chunk| (chunk, reader))
                     });
                 Ok(Flow {
-                    stream: Streaming::start(self.remote, chunks),
+                    stream: Streaming::start(remote, chunks),
                     input: Some(input),
                 })
             })

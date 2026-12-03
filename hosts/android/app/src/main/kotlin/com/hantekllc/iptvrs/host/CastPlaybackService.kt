@@ -148,7 +148,7 @@ class CastPlaybackService : Service() {
             }
             val lan = CastLanNetwork.select(CastHost.lanNetworks(this), request)
             if (lan == null) {
-                CastHost.playbackEvent(id, CastHost.STOP)
+                CastHost.playbackEvent(id, CastHost.START_FAILED)
                 if (leases.isEmpty()) stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -162,7 +162,7 @@ class CastPlaybackService : Service() {
             leases[id] = Lease(lan, request.address)
             CastHost.playbackEvent(id, CastHost.READY)
         } catch (_: RuntimeException) {
-            CastHost.playbackEvent(id, CastHost.STOP)
+            CastHost.playbackEvent(id, CastHost.START_FAILED)
             if (leases.isEmpty()) stopSelf(startId)
         }
         return START_NOT_STICKY

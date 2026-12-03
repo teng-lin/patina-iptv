@@ -245,8 +245,10 @@ impl PlaybackLease {
             state.wait_for(|state| *state != ServiceState::Pending),
         )
         .await;
-        if !matches!(acknowledged, Ok(Ok(state)) if *state == ServiceState::Ready) {
-            return Err(Error::Unavailable);
+        match acknowledged {
+            Ok(Ok(state)) if *state == ServiceState::Ready => {}
+            Ok(Ok(state)) if *state == ServiceState::Stopped => return Err(Error::Cancelled),
+            _ => return Err(Error::Unavailable),
         }
         Ok(lease)
     }

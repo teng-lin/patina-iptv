@@ -23,6 +23,7 @@ internal object CastHost {
     const val STOP = 1
     const val PLAY = 2
     const val PAUSE = 3
+    const val START_FAILED = 4
 
     @JvmStatic private external fun initialize()
 

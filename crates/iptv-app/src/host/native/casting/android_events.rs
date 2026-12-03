@@ -7,6 +7,7 @@ pub(super) enum ServiceState {
     Pending,
     Ready,
     Stopped,
+    StartFailed,
 }
 
 pub(super) struct HostEvents {
@@ -38,6 +39,15 @@ impl HostEvents {
                 };
                 let _ = self.commands.try_send(command);
             }
+            4 => {
+                self.state.send_if_modified(|state| {
+                    if *state != ServiceState::Pending {
+                        return false;
+                    }
+                    *state = ServiceState::StartFailed;
+                    true
+                });
+            }
             _ => {}
         }
     }
@@ -45,6 +55,19 @@ impl HostEvents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lease_startup_failure_is_distinct_from_stop() {
+        let (state, status) = watch::channel(ServiceState::Pending);
+        let (commands, _) = mpsc::channel(1);
+        let events = HostEvents { state, commands };
+        events.notify(4);
+        events.notify(0);
+        assert_eq!(*status.borrow(), ServiceState::StartFailed);
+        events.notify(1);
+        events.notify(4);
+        assert_eq!(*status.borrow(), ServiceState::Stopped);
+    }
 
     #[test]
     fn host_stop_survives_a_full_command_queue_and_a_late_ready() {

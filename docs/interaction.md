@@ -1048,8 +1048,9 @@ paths. Turn off **Settings → General → Let
 Chromecast use provider URLs** to keep the original URL on the sender.
 
 When provider playback fails to start, Patina tries Google Cast Streaming for
-compatible H.264 and AAC channels. Use the TV remote to adjust volume during
-this mode. Both methods work without inbound access to Patina's HTTP relay.
+H.264 and AAC transport streams with a stable program and complete ADTS frames
+in each PES packet. Use the TV remote to adjust volume during this mode. Both
+methods work without inbound access to Patina's HTTP relay.
 
 When Google Cast Streaming cannot start, Patina tries its HTTP relay.
 Turn on **Settings → General → Chromecast HTTP relay** to use the relay for

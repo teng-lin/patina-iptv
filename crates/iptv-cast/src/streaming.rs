@@ -32,7 +32,8 @@ pub enum StreamingState {
 pub struct Streaming {
     cancel: CancellationToken,
     state: watch::Receiver<StreamingState>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<bool>>,
+    cleaned_up: bool,
 }
 
 impl Streaming {
@@ -46,13 +47,15 @@ impl Streaming {
         let signal = cancel.clone();
         let (publish, state) = watch::channel(StreamingState::Starting);
         let worker = tokio::spawn(async move {
-            let state = run(receiver, input, &signal, &publish).await;
+            let (state, cleaned_up) = run(receiver, input, &signal, &publish).await;
             publish.send_replace(state);
+            cleaned_up
         });
         Self {
             cancel,
             state,
             worker: Some(worker),
+            cleaned_up: false,
         }
     }
 
@@ -84,14 +87,14 @@ impl Streaming {
         self.state.clone()
     }
 
-    /// Stops the packet sender and joins its cleanup even if a waiter was canceled.
+    /// Stops the packet sender and reports whether local cleanup was joined.
     pub async fn stop(&mut self) -> bool {
         self.cancel.cancel();
         if let Some(worker) = self.worker.as_mut() {
-            let _ = worker.await;
+            self.cleaned_up = worker.await.unwrap_or(false);
             self.worker = None;
         }
-        self.state() == StreamingState::Ended
+        self.cleaned_up
     }
 }
 
@@ -106,7 +109,7 @@ async fn run<S>(
     input: S,
     signal: &CancellationToken,
     state: &watch::Sender<StreamingState>,
-) -> StreamingState
+) -> (StreamingState, bool)
 where
     S: Stream<Item = Arc<[u8]>>,
 {
@@ -225,16 +228,21 @@ where
         _ = send => false,
     };
     let closed = match stream {
-        Some(stream) => tokio::task::spawn_blocking(move || stream.stop().is_ok())
-            .await
-            .unwrap_or(false),
+        Some(stream) => tokio::task::spawn_blocking(move || {
+            // tvpipe joins its sender threads even when it returns an earlier
+            // playback error. Local cleanup completes when this task joins.
+            let _ = stream.stop();
+        })
+        .await
+        .is_ok(),
         None => true,
     };
-    if stopped && closed {
+    let playback = if stopped && closed {
         StreamingState::Ended
     } else {
         StreamingState::Failed
-    }
+    };
+    (playback, closed)
 }
 
 #[derive(Default)]
@@ -282,7 +290,8 @@ mod tests {
         );
         assert!(!sender.ready().await);
         assert_eq!(sender.state(), StreamingState::Failed);
-        assert!(!sender.stop().await);
+        assert!(sender.stop().await);
+        assert!(sender.stop().await);
         assert_eq!(
             receiver.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock

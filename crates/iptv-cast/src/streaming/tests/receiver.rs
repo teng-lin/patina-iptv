@@ -245,7 +245,7 @@ async fn a_receiver_that_accepts_control_but_never_answers_rtp_fails_startup() {
     assert!(!cast.ready().await);
     assert!(receiver.received_both_tracks());
     assert_eq!(cast.state(), StreamingState::Failed);
-    assert!(!cast.stop().await);
+    assert!(cast.stop().await);
 }
 
 #[tokio::test]
@@ -264,7 +264,7 @@ async fn an_explicit_launch_rejection_fails_without_opening_the_media_path() {
 #[tokio::test]
 async fn a_playing_stream_ends_when_receiver_feedback_stops() {
     let receiver = Receiver::start(Mode::Playing).await;
-    let cast = Streaming::start(receiver.addr, pictures());
+    let mut cast = Streaming::start(receiver.addr, pictures());
     assert!(cast.ready().await);
     let mut state = cast.subscribe();
     receiver.feedback.store(false, Ordering::Relaxed);
@@ -276,6 +276,7 @@ async fn a_playing_stream_ends_when_receiver_feedback_stops() {
     .unwrap()
     .unwrap();
     assert_eq!(cast.state(), StreamingState::Failed);
+    assert!(cast.stop().await);
 }
 
 #[tokio::test]

@@ -435,7 +435,7 @@ impl Port for Sender {
                     return Ok(Box::new(direct::Handoff {
                         cast,
                         route,
-                        remote,
+                        loopback: remote.ip().is_loopback(),
                         source,
                         provider,
                         relay_port,

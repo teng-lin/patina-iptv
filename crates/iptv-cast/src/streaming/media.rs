@@ -39,6 +39,7 @@ pub(super) struct Media {
     input: TransportStream,
     audio: Option<Audio>,
     video: Option<(u32, u32, u32)>,
+    parameter_sets: Vec<u8>,
     origin: Option<(u64, Duration)>,
     last_video: Option<Duration>,
     waiting_for_keyframe: bool,
@@ -50,6 +51,7 @@ impl Media {
             input: TransportStream::new(),
             audio: None,
             video: None,
+            parameter_sets: Vec::new(),
             origin: None,
             last_video: None,
             waiting_for_keyframe: false,
@@ -122,6 +124,7 @@ impl Media {
         let mut has_pps = false;
         let mut has_picture = false;
         let mut dims = None;
+        let mut parameter_sets = Vec::new();
         let mut units = nal_units(&unit.payload).peekable();
         while let Some(start) = units.next() {
             let end = units
@@ -146,9 +149,19 @@ impl Media {
                         return Err(());
                     }
                     let fps = sps.fps().unwrap_or(30.0).round().clamp(1.0, 60.0) as u32;
-                    dims = Some((width, height, fps));
+                    let format = (width, height, fps);
+                    if self.video.is_some_and(|previous| previous != format) {
+                        return Err(());
+                    }
+                    dims = Some(format);
+                    parameter_sets.extend_from_slice(&[0, 0, 0, 1]);
+                    parameter_sets.extend_from_slice(nal);
                 }
-                Some(8) => has_pps = true,
+                Some(8) => {
+                    has_pps = true;
+                    parameter_sets.extend_from_slice(&[0, 0, 0, 1]);
+                    parameter_sets.extend_from_slice(nal);
+                }
                 _ => {}
             }
         }
@@ -156,10 +169,17 @@ impl Media {
         if !has_picture {
             return Ok(());
         }
+        let mut data = unit.payload;
         if keyframe {
-            let dims = dims.filter(|_| has_pps).ok_or(())?;
-            if self.video.replace(dims).is_some_and(|prior| prior != dims) {
-                return Err(());
+            if dims.is_some() || has_pps || self.video.is_none() {
+                self.video = Some(dims.filter(|_| has_pps).ok_or(())?);
+                self.parameter_sets = parameter_sets;
+            } else {
+                // The sender can start after the configured IDR if audio
+                // announced its format later.
+                let mut configured = self.parameter_sets.clone();
+                configured.append(&mut data);
+                data = configured;
             }
         } else if self.video.is_none() {
             return Ok(());
@@ -169,10 +189,7 @@ impl Media {
         };
         frames.push(Frame {
             pts,
-            data: FrameData::Video {
-                data: unit.payload,
-                keyframe,
-            },
+            data: FrameData::Video { data, keyframe },
         });
         Ok(())
     }
@@ -374,9 +391,38 @@ mod tests {
         assert!(media.video(video(WIDE), &mut frames).is_err());
         media.video(video(SMALL), &mut frames).unwrap();
         assert_eq!(media.video, Some((64, 64, 25)));
+        assert!(media.format().is_none());
+        media
+            .audio(
+                Unit {
+                    track: Track::Audio,
+                    pts: 0,
+                    payload: SILENT_ADTS.to_vec(),
+                    discontinuity: false,
+                },
+                &mut Vec::new(),
+            )
+            .unwrap();
+        assert!(media.format().is_some());
+        media
+            .video(
+                Unit {
+                    track: Track::Video,
+                    pts: 3600,
+                    payload: vec![0, 0, 1, 0x65, 0x80],
+                    discontinuity: false,
+                },
+                &mut frames,
+            )
+            .unwrap();
+        assert_eq!(frames.len(), 2);
+        assert!(
+            matches!(&frames[1].data, FrameData::Video { data, keyframe: true }
+            if data.starts_with(&[0, 0, 0, 1, 103]) && data.ends_with(&[0, 0, 1, 0x65, 0x80]))
+        );
         let non_keyframe = Unit {
             track: Track::Video,
-            pts: 3600,
+            pts: 7200,
             payload: vec![0, 0, 1, 0x41, 0x80],
             discontinuity: true,
         };
@@ -384,7 +430,7 @@ mod tests {
         let mut resized = SMALL.to_vec();
         resized[5] = 24;
         assert!(media.video(video(&resized), &mut frames).is_err());
-        assert_eq!(frames.len(), 1);
+        assert_eq!(frames.len(), 2);
     }
 
     #[test]
