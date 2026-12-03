@@ -29,6 +29,7 @@ fn fixture(url: &str) -> (PlaybackRelay, ExternalAdmission) {
         Some(ExternalNetwork {
             listen: "127.0.0.1:0".parse().unwrap(),
             peer: None,
+            format: super::CastRelayFormat::Hls,
         }),
     )
     .unwrap()

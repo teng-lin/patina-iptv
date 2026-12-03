@@ -22,7 +22,7 @@ use std::time::Duration;
 /// feed and carriage return. XML 1.0 allows none of those, and the escape
 /// among them is what switches character sets in the ISO-2022 encodings.
 /// (A declared encoding is checked where the declaration is read.)
-fn same_text_for_every_parser(body: &[u8]) -> Result<(), FetchError> {
+pub(super) fn same_text_for_every_parser(body: &[u8]) -> Result<(), FetchError> {
     if std::str::from_utf8(body).is_err() {
         return Err(invalid("DASH manifest is not UTF-8"));
     }
@@ -37,7 +37,7 @@ fn same_text_for_every_parser(body: &[u8]) -> Result<(), FetchError> {
 
 /// Whether the XML declaration names an encoding that reads these bytes as
 /// UTF-8 does: UTF-8 itself, or US-ASCII for a body that is ASCII.
-fn declares_this_text(declaration: &BytesDecl, body: &[u8]) -> bool {
+pub(super) fn declares_this_text(declaration: &BytesDecl, body: &[u8]) -> bool {
     match declaration.encoding() {
         None => true,
         Some(Ok(name)) if name.eq_ignore_ascii_case("utf-8") => true,

@@ -21,7 +21,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr, TcpListener},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -98,10 +98,35 @@ pub struct PlaybackRelay {
     write_timeouts: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// Manifest type advertised to a Cast receiver before upstream admission.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CastRelayFormat {
+    #[default]
+    Hls,
+    Dash,
+}
+
+impl CastRelayFormat {
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Self::Hls => "application/x-mpegURL",
+            Self::Dash => "application/dash+xml",
+        }
+    }
+
+    fn root_path(self) -> &'static str {
+        match self {
+            Self::Hls => "stream.m3u8",
+            Self::Dash => "stream.mpd",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ExternalNetwork {
     listen: SocketAddr,
     peer: Option<IpAddr>,
+    format: CastRelayFormat,
 }
 
 struct Session {
@@ -118,6 +143,7 @@ struct Session {
     dash_clocks: Mutex<Vec<Url>>,
     media3: bool,
     opaque: Option<Mutex<OpaqueRoutes>>,
+    dash_cast: Option<Mutex<dash_cast::Routes>>,
     external_gate: Option<ExternalGate>,
     headers: Arc<Mutex<HeaderMap>>,
     error: Arc<Mutex<Option<FetchErrorKind>>>,
@@ -134,7 +160,16 @@ struct DashRoot {
     observed: bool,
     save_for_retry: bool,
     saved: Option<DashRetry>,
+    local_source: Option<LocalDashSource>,
 }
+
+struct LocalDashSource {
+    url: String,
+    headers: Vec<(String, String)>,
+    public_only: bool,
+}
+
+static LOCAL_DASH_ROOTS: Mutex<Vec<Weak<Mutex<DashRoot>>>> = Mutex::new(Vec::new());
 
 struct DashRetry {
     until: Instant,
@@ -650,7 +685,7 @@ impl PlaybackRelay {
         Self::start_gated(url, headers, policy, None)
     }
 
-    /// Serves opaque HLS routes on the interface of an established Cast connection.
+    /// Serves opaque media routes on the interface of an established Cast connection.
     /// Only the selected receiver is admitted. The caller grants upstream access
     /// after the receiver's authenticated media request and policy revalidation.
     pub fn start_cast(
@@ -659,6 +694,7 @@ impl PlaybackRelay {
         policy: PlaybackPolicy,
         listen: SocketAddr,
         receiver: IpAddr,
+        format: CastRelayFormat,
     ) -> Result<(Self, ExternalAdmission), FetchError> {
         if listen.ip().is_unspecified()
             || listen.ip().is_multicast()
@@ -675,6 +711,7 @@ impl PlaybackRelay {
             Some(ExternalNetwork {
                 listen,
                 peer: Some(receiver),
+                format,
             }),
         )
     }
@@ -697,7 +734,11 @@ impl PlaybackRelay {
             url,
             headers,
             policy,
-            Some(ExternalNetwork { listen, peer: None }),
+            Some(ExternalNetwork {
+                listen,
+                peer: None,
+                format: CastRelayFormat::Hls,
+            }),
         )
     }
 
@@ -781,8 +822,8 @@ impl PlaybackRelay {
                 .or_insert(auth.clone());
         }
         let source_url = url.to_owned();
-        let url = if cast.is_some() {
-            format!("{prefix}stream.m3u8")
+        let url = if let Some(network) = cast {
+            format!("{prefix}{}", network.format.root_path())
         } else if external_gate.is_some() {
             format!("{prefix}stream{}", media_suffix(&root))
         } else {
@@ -791,11 +832,23 @@ impl PlaybackRelay {
         let error = Arc::new(Mutex::new(None));
         let dash_root = Arc::new(Mutex::new(DashRoot {
             save_for_retry: media3 && !is_dash_url(&source_url),
+            local_source: external_gate.is_none().then(|| LocalDashSource {
+                url: source_url.clone(),
+                headers: headers.to_vec(),
+                public_only: policy.public_only,
+            }),
             ..DashRoot::default()
         }));
         #[cfg(any(test, feature = "test-support"))]
         let write_timeouts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        if external_gate.is_none()
+            && let Ok(mut roots) = LOCAL_DASH_ROOTS.lock()
+        {
+            roots.retain(|root| root.strong_count() != 0);
+            roots.push(Arc::downgrade(&dash_root));
+        }
+        let cast_dash = cast.is_some_and(|network| network.format == CastRelayFormat::Dash);
         let session = Arc::new(Session {
             requests: requests.clone(),
             lan: cast.is_some(),
@@ -806,9 +859,9 @@ impl PlaybackRelay {
             root,
             dash_clocks: Mutex::default(),
             media3,
-            opaque: external_gate
-                .as_ref()
-                .map(|_| Mutex::new(OpaqueRoutes::default())),
+            opaque: (!cast_dash && external_gate.is_some())
+                .then(|| Mutex::new(OpaqueRoutes::default())),
+            dash_cast: cast_dash.then(|| Mutex::new(dash_cast::Routes::default())),
             external_gate,
             headers: fields.clone(),
             client,
@@ -901,6 +954,7 @@ impl PlaybackRelay {
     /// Ordinary player drops remain nonblocking; unsupported shared-input probes
     /// use this acknowledgement so they cannot transiently exceed a limit.
     pub async fn shutdown(mut self) {
+        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -911,6 +965,7 @@ impl PlaybackRelay {
 
     /// A native thread can join retirement without a Tokio executor.
     pub fn shutdown_blocking(mut self) {
+        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -950,6 +1005,35 @@ impl PlaybackRelay {
         self.dash_root.lock().is_ok_and(|root| root.observed)
     }
 
+    /// Format hint from a currently owned local relay with the exact source
+    /// identity. The caller must also match its current channel and account.
+    pub fn observed_local_dash(url: &str, headers: &[(String, String)], public_only: bool) -> bool {
+        LOCAL_DASH_ROOTS.lock().is_ok_and(|mut roots| {
+            let mut observed = false;
+            roots.retain(|root| {
+                let Some(root) = root.upgrade() else {
+                    return false;
+                };
+                observed |= root.lock().is_ok_and(|root| {
+                    root.observed
+                        && root.local_source.as_ref().is_some_and(|source| {
+                            source.url == url
+                                && source.headers == headers
+                                && source.public_only == public_only
+                        })
+                });
+                true
+            });
+            observed
+        })
+    }
+
+    fn clear_local_dash(&self) {
+        if let Ok(mut root) = self.dash_root.lock() {
+            root.local_source = None;
+        }
+    }
+
     /// Select DASH for one retry on this relay. The next root GET consumes
     /// the saved MPD if it is still fresh.
     pub fn prepare_dash_retry(&self) -> bool {
@@ -980,7 +1064,9 @@ impl PlaybackRelay {
         }
         let mut headers = self.headers.lock().map_err(|_| io_error("lock"))?;
         if *headers != fields {
-            self.dash_root.lock().map_err(|_| io_error("lock"))?.saved = None;
+            let mut root = self.dash_root.lock().map_err(|_| io_error("lock"))?;
+            root.saved = None;
+            root.local_source = None;
             *headers = fields;
         }
         Ok(())
@@ -1009,6 +1095,7 @@ static TEST_KEY_REQUESTS: std::sync::LazyLock<
 
 impl Drop for PlaybackRelay {
     fn drop(&mut self) {
+        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -1134,7 +1221,28 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     };
     let mut opaque_route = None;
     let mut dash_clock = false;
-    let (raw_key, target) = if let Some(routes) = &session.opaque {
+    let (raw_key, target) = if let Some(routes) = &session.dash_cast {
+        let (id, _) = target.split_once('?').unwrap_or((target, ""));
+        let root = id == CastRelayFormat::Dash.root_path();
+        opaque_route = Some((id, root));
+        if root {
+            (false, session.root.clone())
+        } else {
+            let resolved = routes.lock().ok().and_then(|mut routes| routes.lookup(id));
+            let Some((url, clock)) = resolved else {
+                return answer(
+                    session,
+                    &mut socket,
+                    head_only,
+                    404,
+                    b"Unknown playback link",
+                )
+                .await;
+            };
+            dash_clock = clock;
+            (false, url)
+        }
+    } else if let Some(routes) = &session.opaque {
         let (id, query) = target.split_once('?').unwrap_or((target, ""));
         let suffix = if session.lan {
             ".m3u8"
@@ -1190,12 +1298,15 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         };
         (is_key, url)
     };
+    if dash_clock && !(method == "GET" || session.lan && method == "OPTIONS") {
+        return answer(session, &mut socket, head_only, 404, b"Unknown DASH clock").await;
+    }
     if dash_clock
-        && (method != "GET"
-            || !session
-                .dash_clocks
-                .lock()
-                .is_ok_and(|clocks| clocks.contains(&target)))
+        && session.dash_cast.is_none()
+        && !session
+            .dash_clocks
+            .lock()
+            .is_ok_and(|clocks| clocks.contains(&target))
     {
         return answer(session, &mut socket, head_only, 404, b"Unknown DASH clock").await;
     }
@@ -1308,7 +1419,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     let mut upstream_length = content_length(&response);
     // HLS key URIs are opaque bytes, even when a valid key is all printable.
     // This context is minted only while rewriting an EXT-X-KEY attribute.
-    if session.opaque.is_some() && !response.status().is_success() {
+    if session.external_gate.is_some() && !response.status().is_success() {
         return external_failure(session, &mut socket, &response, head_only).await;
     }
     if raw_key || !response.status().is_success() {
@@ -1372,7 +1483,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         }
         response = full;
         upstream_length = full_length;
-        if session.opaque.is_some() && !response.status().is_success() {
+        if session.external_gate.is_some() && !response.status().is_success() {
             return external_failure(session, &mut socket, &response, head_only).await;
         }
         if !response.status().is_success() {
@@ -1402,7 +1513,16 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     let hls = kind == Manifest::Hls;
     let dash = kind == Manifest::Xml;
     let final_url = response.url().clone();
-    if kind == Manifest::Unsupported || (cast_root && !hls) {
+    let wrong_cast_format = if session.dash_cast.is_some() {
+        if cast_root {
+            !dash
+        } else {
+            kind != Manifest::Binary
+        }
+    } else {
+        cast_root && !hls
+    };
+    if kind == Manifest::Unsupported || wrong_cast_format {
         if let Ok(mut error) = session.error.lock() {
             *error = Some(FetchErrorKind::Unsupported);
         }
@@ -1488,6 +1608,11 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
             } else {
                 rewrite_hls(hls_body, &final_url, &session.prefix)
             }
+        } else if let Some(routes) = &session.dash_cast {
+            routes
+                .lock()
+                .map_err(|_| io_error("lock"))
+                .and_then(|mut routes| routes.rewrite(&body, &final_url, &session.prefix))
         } else if session.opaque.is_some() {
             Err(invalid("DASH is unavailable in external players"))
         } else {
@@ -2024,6 +2149,7 @@ mod hls;
 use hls::rewrite_hls;
 
 mod dash;
+mod dash_cast;
 use dash::rewrite_dash;
 
 /// The manifest rewriters as `fuzz/fuzz_targets/manifests.rs` calls them.
@@ -2403,6 +2529,7 @@ mod tests {
             PlaybackPolicy::default(),
             SocketAddr::from(([127, 0, 0, 1], 0)),
             IpAddr::from([127, 0, 0, 1]),
+            CastRelayFormat::Hls,
         )
         .unwrap();
         let preflight = raw_local_request("OPTIONS", relay.url().into()).await;

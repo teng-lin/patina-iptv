@@ -12,7 +12,7 @@ use iptv_cast::{
     streaming::{Streaming, StreamingState},
 };
 use iptv_core::{cast::NetworkProtocol, playback::PlaySource};
-use iptv_net::live::LiveInput;
+use iptv_net::{live::LiveInput, playback::CastRelayFormat};
 
 use super::{
     Admitted, Authorization, Command, Controls, Error, Prepared, Ready, Remote, RemoteState,
@@ -22,14 +22,17 @@ use super::{
 
 const PROVIDER_STARTUP: Duration = Duration::from_secs(8);
 
-pub(super) fn provider_media(source: &PlaySource) -> Option<Media> {
-    let path = source.url.split(['?', '#']).next()?;
-    let mime = match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "m3u8" => "application/x-mpegURL",
-        "mp4" => "video/mp4",
-        "ts" => "video/mp2t",
-        "mpd" => "application/dash+xml",
-        _ => return None,
+pub(super) fn provider_media(source: &PlaySource, format: CastRelayFormat) -> Option<Media> {
+    let mime = if format == CastRelayFormat::Dash {
+        format.content_type()
+    } else {
+        let path = source.url.split(['?', '#']).next()?;
+        match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+            "m3u8" => "application/x-mpegURL",
+            "mp4" => "video/mp4",
+            "ts" => "video/mp2t",
+            _ => return None,
+        }
     };
     Media::live(&source.url).ok()?.with_content_type(mime).ok()
 }
@@ -39,6 +42,7 @@ pub(super) struct Handoff {
     pub route: Route,
     pub loopback: bool,
     pub source: PlaySource,
+    pub format: CastRelayFormat,
     pub provider: Option<Media>,
     pub relay_port: Result<u16, Error>,
     pub last_peer: Arc<Mutex<Option<IpAddr>>>,
@@ -73,7 +77,7 @@ impl Prepared for Handoff {
                     Err(_) => log::debug!("Chromecast could not play the provider URL"),
                 }
             }
-            if self.loopback {
+            if self.loopback || self.format == CastRelayFormat::Dash {
                 return self.use_relay(authorization).await;
             }
             match self.open(authorization).await {
@@ -283,6 +287,7 @@ impl Handoff {
             listen,
             remote,
             protocol: NetworkProtocol::GoogleCast,
+            format: self.format,
             #[cfg(target_os = "android")]
             topology: self.topology,
         }));

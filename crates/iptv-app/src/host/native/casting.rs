@@ -8,7 +8,7 @@ use iptv_core::{
     cast::{Command, Controls, Error, NetworkProtocol, Receiver, RemoteState},
     playback::PlaySource,
 };
-use iptv_net::playback::{ExternalAdmission, PlaybackRelay};
+use iptv_net::playback::{CastRelayFormat, ExternalAdmission, PlaybackRelay, is_dash_url};
 use iptv_runtime::cast::{
     Admitted, AirPlayMode, Authorization, DiscoveryProgress, GoogleCastMode, PairingPrompt, Port,
     Prepared, Remote, Retirement, Task,
@@ -418,10 +418,16 @@ impl Port for Sender {
                 .google_cast_mode
                 .lock()
                 .map_err(|_| Error::Unavailable)?;
+            let format =
+                if receiver.protocol == NetworkProtocol::GoogleCast && is_dash_url(&source.url) {
+                    CastRelayFormat::Dash
+                } else {
+                    CastRelayFormat::Hls
+                };
             if receiver.protocol == NetworkProtocol::GoogleCast && mode != GoogleCastMode::HttpRelay
             {
                 let provider = if mode == GoogleCastMode::PreferProvider && configured_provider {
-                    direct::provider_media(&source)
+                    direct::provider_media(&source, format)
                 } else {
                     None
                 };
@@ -437,6 +443,7 @@ impl Port for Sender {
                         route,
                         loopback: remote.ip().is_loopback(),
                         source,
+                        format,
                         provider,
                         relay_port,
                         last_peer: self.last_peer.clone(),
@@ -514,6 +521,7 @@ impl Port for Sender {
                 listen,
                 remote,
                 protocol: receiver.protocol,
+                format,
                 #[cfg(target_os = "android")]
                 topology,
             })) as Box<dyn Prepared>)
@@ -568,6 +576,7 @@ struct Ready {
     listen: SocketAddr,
     remote: SocketAddr,
     protocol: NetworkProtocol,
+    format: CastRelayFormat,
     #[cfg(target_os = "android")]
     topology: String,
 }
@@ -678,6 +687,7 @@ impl Prepared for Handoff {
                 listen,
                 remote,
                 protocol,
+                format,
                 #[cfg(target_os = "android")]
                 topology,
             } = self.ready.take().ok_or(Error::Unknown)?;
@@ -698,6 +708,7 @@ impl Prepared for Handoff {
                     super::transport::policy(source.public_only),
                     listen,
                     remote.ip(),
+                    format,
                 )
             })
             .await
@@ -725,7 +736,7 @@ impl Prepared for Handoff {
                 return Err(Error::Unavailable);
             }
             let media = Media::live(relay.url())
-                .and_then(|media| media.with_content_type("application/x-mpegURL"));
+                .and_then(|media| media.with_content_type(format.content_type()));
             let pending = Pending::submit(connection, relay, gate, media).await?;
             let mut updates = pending.session.subscribe();
             let pending = self.pending.insert(pending);
