@@ -31,6 +31,7 @@ class RelayGuardTest {
             "${prefix}http://origin.test/live/list.m3u8",
             "${prefix}https://origin.test/live/seg001.ts?token=synthetic&n=1",
             "${prefix}key/https://origin.test/live/key.bin",
+            "${prefix}dash-clock/https://clock.test/iso",
             "${prefix}http://origin.test/dash/manifest.mpd",
             "${prefix}http://origin.test/dash/chunk-\$Number\$.m4s",
             "${prefix}http://origin.test/a/b?path=../x",
@@ -66,6 +67,8 @@ class RelayGuardTest {
             "${prefix}http://origin.test/a/%2E%2E/x",
             "${prefix}http://origin.test/./a",
             "${prefix}key/../http://origin.test/a",
+            "${prefix}dash-clock/../http://origin.test/a",
+            "${prefix}dash-clock/key/https://origin.test/a",
             // Not an address the relay fetches.
             prefix,
             "${prefix}key/",

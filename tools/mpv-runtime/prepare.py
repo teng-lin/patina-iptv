@@ -284,7 +284,7 @@ def bundle(lock_path, work, output):
             files.append((path, f"licenses/{item['name']}/{license_info['path']}"))
     scripts = Path(__file__).resolve().parent
     for path in sorted(scripts.rglob("*")):
-        if path.is_file() and "__pycache__" not in path.parts and path.name != "runtime.json" and (path.suffix in {".py", ".sh", ".ps1", ".json", ".cmake", ".patch", ".md", ".txt", ".c", ".h"} or path.name in {"Dockerfile", "Makefile"}):
+        if path.is_file() and "__pycache__" not in path.parts and path.name != "runtime.json" and (path.suffix in {".py", ".sh", ".ps1", ".json", ".cmake", ".patch", ".md", ".txt", ".c", ".h"} or path.name in {"Dockerfile", "Makefile", "smoke-h264.mp4"}):
             files.append((path, "build-scripts/" + path.relative_to(scripts).as_posix()))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:

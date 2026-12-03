@@ -1,4 +1,4 @@
-"""Exercise the exact Windows libmpv DLL with generated MPEG-TS and local HLS."""
+"""Exercise the exact Windows libmpv DLL with generated MPEG-TS and local HLS and DASH."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -60,8 +60,11 @@ def generate(ffmpeg, directory):
          "-hls_list_size", "0", "-hls_playlist_type", "vod", "-hls_segment_filename", "segment-%03d.ts", "generated.m3u8"])
     if not (directory / "generated.m3u8").read_text().startswith("#EXTM3U"):
         raise RuntimeError("ffmpeg did not generate an HLS playlist")
-    run(["-i", "generated.ts", "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-tag:v", "mp4v",
-         "-c:a", "aac", "-f", "dash", "-seg_duration", "1",
+    # The retained FFmpeg has a H.264 decoder but no software H.264 encoder.
+    # Use generated color bands and create the AAC tone with that FFmpeg.
+    run(["-i", str(Path(__file__).with_name("smoke-h264.mp4")), "-f", "s16le", "-ar", "48000",
+         "-ac", "1", "-i", str(audio), "-c:v", "copy", "-c:a", "aac", "dash-source.mp4"])
+    run(["-i", "dash-source.mp4", "-map", "0", "-c", "copy", "-f", "dash", "-seg_duration", "1",
          "-adaptation_sets", "id=0,streams=v id=1,streams=a", "generated.mpd"])
 
 
@@ -107,7 +110,7 @@ class Runtime:
             return None
         return value.value
 
-    def play(self, url, *, progress=1.0, timeout=30, relay_prefix=None):
+    def play(self, url, *, progress=1.0, timeout=30, relay_prefix=None, seek_to=None):
         handle, context = self.dll.mpv_create(), C.c_void_p()
         if not handle:
             raise RuntimeError("mpv_create returned null")
@@ -143,6 +146,7 @@ class Runtime:
                 RenderParam(20, pixels), RenderParam(12, C.cast(C.byref(block), C.c_void_p)), RenderParam(0, None))
             positions, frames, tracks = [], set(), set()
             deadline = time.monotonic() + timeout
+            seeking = False
             while time.monotonic() < deadline:
                 while True:
                     event = self.dll.mpv_wait_event(handle, 0).contents
@@ -162,7 +166,16 @@ class Runtime:
                         frames.add(hashlib.sha256(frame[0::4] + frame[1::4] + frame[2::4]).hexdigest())
                 position = self.position(handle)
                 if position is not None:
-                    positions.append(position)
+                    if seek_to is not None and not seeking:
+                        if not frames:
+                            continue
+                        seek = (C.c_char_p * 4)(b"seek", str(seek_to).encode(), b"absolute+exact", None)
+                        self.check(self.dll.mpv_command(handle, seek), "seek in synthetic media")
+                        seeking = True
+                        frames.clear()
+                        continue
+                    if seek_to is None or position >= seek_to - 0.15:
+                        positions.append(position)
                 count = self.text(handle, "track-list/count")
                 if count:
                     tracks = {self.text(handle, f"track-list/{index}/type") for index in range(int(count))}
@@ -182,9 +195,10 @@ def check_dash(runtime, base, requests):
     with ThreadPoolExecutor(max_workers=2) as players:
         tasks = [players.submit(runtime.play, f"{base}/generated.mpd", relay_prefix=f"{base}/") for _ in range(2)]
         results = [task.result() for task in tasks]
+    seek_result = runtime.play(f"{base}/generated.mpd", relay_prefix=f"{base}/", seek_to=4)
     if requests.count("/generated.mpd") < 2 or not any(path.endswith(".m4s") for path in requests):
         raise RuntimeError("DASH playback did not request its manifest and segments")
-    print(f"PASS concurrent generated.mpd: {results}")
+    print(f"PASS concurrent generated.mpd: {results}, seek: {seek_result}")
 
 
 def check_live_dash(runtime, base, requests, ffmpeg, directory):
@@ -193,8 +207,8 @@ def check_live_dash(runtime, base, requests, ffmpeg, directory):
     output.mkdir()
     command = [
         str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-stream_loop", "-1", "-re", "-i", str(directory / "generated.ts"), "-t", "55",
-        "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-tag:v", "mp4v", "-c:a", "aac",
+        "-stream_loop", "-1", "-re", "-i", str(directory / "dash-source.mp4"), "-t", "55",
+        "-map", "0", "-c", "copy",
         "-f", "dash", "-seg_duration", "2", "-window_size", "8", "-extra_window_size", "10",
         "-adaptation_sets", "id=0,streams=v id=1,streams=a",
         str(output / "index.mpd"),

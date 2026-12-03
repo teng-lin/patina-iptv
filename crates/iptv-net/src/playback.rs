@@ -116,6 +116,7 @@ struct Session {
     path: String,
     root: Url,
     dash_clocks: Mutex<Vec<Url>>,
+    media3: bool,
     opaque: Option<Mutex<OpaqueRoutes>>,
     external_gate: Option<ExternalGate>,
     headers: Arc<Mutex<HeaderMap>>,
@@ -638,7 +639,7 @@ impl PlaybackRelay {
         headers: &[(String, String)],
         policy: PlaybackPolicy,
     ) -> Result<Self, FetchError> {
-        Self::start_inner(url, headers, policy, None, None, !is_dash_url(url))
+        Self::start_inner(url, headers, policy, None, None, true)
     }
 
     pub fn start_external(
@@ -724,7 +725,7 @@ impl PlaybackRelay {
         policy: PlaybackPolicy,
         external_gate: Option<ExternalGate>,
         cast: Option<ExternalNetwork>,
-        save_dash_for_retry: bool,
+        media3: bool,
     ) -> Result<Self, FetchError> {
         let mut root = Url::parse(url).map_err(|_| invalid("Invalid playback URL"))?;
         if !matches!(root.scheme(), "http" | "https") {
@@ -789,7 +790,7 @@ impl PlaybackRelay {
         };
         let error = Arc::new(Mutex::new(None));
         let dash_root = Arc::new(Mutex::new(DashRoot {
-            save_for_retry: save_dash_for_retry,
+            save_for_retry: media3 && !is_dash_url(&source_url),
             ..DashRoot::default()
         }));
         #[cfg(any(test, feature = "test-support"))]
@@ -804,6 +805,7 @@ impl PlaybackRelay {
             path,
             root,
             dash_clocks: Mutex::default(),
+            media3,
             opaque: external_gate
                 .as_ref()
                 .map(|_| Mutex::new(OpaqueRoutes::default())),
@@ -1490,6 +1492,11 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
             Err(invalid("DASH is unavailable in external players"))
         } else {
             rewrite_dash(&body, &final_url, &session.prefix).and_then(|dash| {
+                // Without UTCTiming Media3 starts its own SNTP client, outside
+                // the authorized HTTP transport.
+                if session.media3 && dash.dynamic_without_clock {
+                    return Err(invalid("Live DASH requires a supported UTC clock"));
+                }
                 *session.dash_clocks.lock().map_err(|_| io_error("lock"))? = dash.clocks;
                 Ok(dash.body)
             })

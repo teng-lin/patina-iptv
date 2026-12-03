@@ -50,6 +50,7 @@ const MAX_CLOCKS: usize = 8;
 pub(super) struct RewrittenDash {
     pub(super) body: Vec<u8>,
     pub(super) clocks: Vec<Url>,
+    pub(super) dynamic_without_clock: bool,
 }
 
 fn clock_value(
@@ -130,24 +131,26 @@ impl BaseScope {
     }
 }
 
-fn has_root_base(body: &[u8]) -> Result<bool, FetchError> {
+fn base_elements(body: &[u8]) -> Result<(bool, usize), FetchError> {
     let mut reader = NsReader::from_reader(body);
     let mut depth = 0usize;
+    let mut root_base = false;
+    let mut count = 0usize;
     loop {
-        match reader
+        let event = reader
             .read_event()
-            .map_err(|_| invalid("Invalid DASH manifest"))?
+            .map_err(|_| invalid("Invalid DASH manifest"))?;
+        if let Event::Start(ref element) | Event::Empty(ref element) = event
+            && dash_element(&reader, element)
+            && element.local_name().as_ref() == "BaseURL"
         {
-            Event::Start(ref element) | Event::Empty(ref element)
-                if depth == 1
-                    && dash_element(&reader, element)
-                    && element.local_name().as_ref() == "BaseURL" =>
-            {
-                return Ok(true);
-            }
+            root_base |= depth == 1;
+            count += 1;
+        }
+        match event {
             Event::Start(_) => depth += 1,
             Event::End(_) => depth = depth.saturating_sub(1),
-            Event::Eof => return Ok(false),
+            Event::Eof => return Ok((root_base, count)),
             _ => {}
         }
     }
@@ -168,7 +171,12 @@ fn write_default_base(
 /// Keep relative references in the output when URL joining gives the same
 /// answer in the relay URL space. DASH templates inherited by a player then
 /// use the representation's base, including the player's choice of CDN.
-fn relay_reference(prefix: &str, base: &Url, value: &str) -> Result<String, FetchError> {
+fn relay_reference(
+    prefix: &str,
+    base: &Url,
+    value: &str,
+    may_inherit_other_base: bool,
+) -> Result<String, FetchError> {
     let mapped = resolve(prefix, base, value)?;
     let relative = Url::parse(value) == Err(url::ParseError::RelativeUrlWithoutBase);
     if relative {
@@ -178,6 +186,9 @@ fn relay_reference(prefix: &str, base: &Url, value: &str) -> Result<String, Fetc
             .is_ok_and(|joined| joined.as_str() == mapped)
         {
             return Ok(value.to_owned());
+        }
+        if may_inherit_other_base {
+            return Err(invalid("DASH reference requires an ambiguous base"));
         }
     }
     Ok(mapped)
@@ -193,13 +204,17 @@ pub(super) fn rewrite_dash(
     let mut first = true;
     let mut writer = Writer::new(Vec::new());
     let mut bases = vec![BaseScope::new(base.clone())];
-    let mut default_base = (!has_root_base(body)?)
+    let (has_root_base, base_count) = base_elements(body)?;
+    let mut default_base = (!has_root_base)
         .then(|| resolve(prefix, base, ""))
         .transpose()?;
     let mut base_tag = String::from("BaseURL");
     let mut clocks = Vec::new();
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut root_seen = false;
+    let mut dynamic = false;
+    let mut has_clock = false;
+    let mut expanded_timeline = 0_u32;
     loop {
         let event = reader
             .read_event()
@@ -247,7 +262,7 @@ pub(super) fn rewrite_dash(
                     let rewritten = if names.len() == 1 {
                         resolve(prefix, &scope.inherited, value)?
                     } else {
-                        relay_reference(prefix, &scope.inherited, value)?
+                        relay_reference(prefix, &scope.inherited, value, base_count > 1)?
                     };
                     scope.first_base.get_or_insert(resolved);
                     rewritten
@@ -269,7 +284,10 @@ pub(super) fn rewrite_dash(
             Event::Start(ref start) | Event::Empty(ref start) => {
                 let dash = dash_element(&reader, start);
                 let clock = match (dash, start.local_name().as_ref()) {
-                    (true, "UTCTiming") => clock_value(start, base, prefix, &mut clocks)?,
+                    (true, "UTCTiming") if names.len() == 1 => {
+                        has_clock = true;
+                        clock_value(start, base, prefix, &mut clocks)?
+                    }
                     (true, "ContentSteering") => {
                         return Err(invalid("DASH content steering is unsupported"));
                     }
@@ -301,6 +319,35 @@ pub(super) fn rewrite_dash(
                     let value = attr
                         .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .map_err(|_| invalid("Invalid DASH attribute"))?;
+                    if names.is_empty() && key == "type" {
+                        dynamic = value == "dynamic";
+                    }
+                    if dash && start.local_name().as_ref() == "S" {
+                        match key {
+                            "r" => {
+                                let repeat = value
+                                    .trim()
+                                    .parse::<u32>()
+                                    .map_err(|_| invalid("Unsupported DASH timeline repeat"))?;
+                                expanded_timeline = expanded_timeline.saturating_add(repeat);
+                            }
+                            "t" if !value
+                                .trim()
+                                .parse::<u64>()
+                                .is_ok_and(|ticks| ticks <= 100_000_000_000_000_000) =>
+                            {
+                                return Err(invalid("DASH timeline start exceeds limit"));
+                            }
+                            "d" if !value
+                                .trim()
+                                .parse::<u64>()
+                                .is_ok_and(|ticks| (1..=10_000_000_000).contains(&ticks)) =>
+                            {
+                                return Err(invalid("DASH timeline duration exceeds limit"));
+                            }
+                            _ => {}
+                        }
+                    }
                     let rewritten;
                     let resource_attribute = xlink
                         || (dash
@@ -323,12 +370,18 @@ pub(super) fn rewrite_dash(
                         && !value.is_empty()
                         && value != "urn:mpeg:dash:resolve-to-zero:2013"
                     {
-                        rewritten = relay_reference(prefix, &inherited, &value)?;
+                        rewritten = relay_reference(prefix, &inherited, &value, base_count > 0)?;
                         rewritten.as_str()
                     } else {
                         &value
                     };
                     changed.push_attribute((key, value));
+                }
+                if dash && start.local_name().as_ref() == "S" {
+                    expanded_timeline = expanded_timeline.saturating_add(1);
+                    if expanded_timeline > 100_000 {
+                        return Err(invalid("DASH timeline exceeds limit"));
+                    }
                 }
                 if matches!(event, Event::Start(_)) {
                     bases.push(BaseScope::new(inherited));
@@ -379,6 +432,7 @@ pub(super) fn rewrite_dash(
     Ok(RewrittenDash {
         body: writer.into_inner(),
         clocks,
+        dynamic_without_clock: dynamic && !has_clock,
     })
 }
 
@@ -433,6 +487,26 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
             r#"ref:href="http://127.0.0.1:1/cap/https://origin.example.test/linked.xml""#,
         ] {
             assert!(out.contains(fragment), "{fragment}: {out}");
+        }
+    }
+
+    #[test]
+    fn origin_relative_templates_cannot_override_representation_bases() {
+        refused(br#"<MPD><Period><AdaptationSet>
+            <SegmentTemplate media="/segments/$Number$.m4s"/>
+            <Representation id="video"><BaseURL>https://cdn.example.test/media/</BaseURL></Representation>
+        </AdaptationSet></Period></MPD>"#);
+    }
+
+    #[test]
+    fn native_timeline_work_is_bounded() {
+        for attributes in [
+            r#"d="2000" r="-1""#,
+            r#"d="2000" r="100000""#,
+            r#"d="9223372036854775807""#,
+            r#"t="9223372036854775807" d="2000""#,
+        ] {
+            refused(format!("<MPD><Period><SegmentTemplate><SegmentTimeline><S {attributes}/></SegmentTimeline></SegmentTemplate></Period></MPD>").as_bytes());
         }
     }
 

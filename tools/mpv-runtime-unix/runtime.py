@@ -152,7 +152,7 @@ def write_lock(platform, output, selection_path=HERE / "sources.json"):
 def recipe_files(platform):
     """Every script that shapes a platform's runtime, by its name in the recipe."""
     files = [("base/" + name, BASE / name) for name in
-             ("prepare.py", "smoke.py", "relay_guard.py", "relay_guard_probe.c")]
+             ("prepare.py", "smoke.py", "smoke-h264.mp4", "relay_guard.py", "relay_guard_probe.c")]
     for path in sorted((BASE / "patches").glob("*.patch")):
         files.append(("base/patches/" + path.name, path))
     for path in sorted(HERE.glob("*.py")):

@@ -171,6 +171,7 @@ meson_build libplacebo -Dauto_features=disabled -Ddemos=false -Dtests=false
 mkdir -p "$build/ffmpeg"
 (
     cd "$build/ffmpeg"
+    trap 'cp ffbuild/config.log "$output/logs/ffmpeg-configure.log"' EXIT
     "$sources/ffmpeg/configure" \
         --prefix="$prefix" --libdir="$prefix/lib" \
         --target-os=mingw32 --arch=x86_64 --enable-cross-compile \
@@ -190,7 +191,6 @@ mkdir -p "$build/ffmpeg"
     # resulting ffmpeg.exe can generate fixtures without GPL encoder libraries.
     make -j "$jobs"
     make install
-    cp ffbuild/config.log "$output/logs/ffmpeg-configure.log"
     cp config.h "$output/logs/ffmpeg-config.h"
     cp ffbuild/config.mak "$output/logs/ffmpeg-config.mak"
 )

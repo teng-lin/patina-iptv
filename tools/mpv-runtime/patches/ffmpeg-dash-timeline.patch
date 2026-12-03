@@ -1,9 +1,15 @@
 --- a/libavformat/dashdec.c
 +++ b/libavformat/dashdec.c
-@@ -264,2 +264,3 @@
+@@ -264,2 +264,4 @@
  
-+    cur_seq_no -= pls->first_seq_no;
++    if (cur_seq_no != INT64_MAX)
++        cur_seq_no -= pls->first_seq_no;
      if (pls->n_timelines) {
+@@ -276,2 +278,4 @@
+             if (pls->timelines[i]->repeat == -1) {
++                if (cur_seq_no == INT64_MAX)
++                    goto finish;
+                 start_time = pls->timelines[i]->duration * cur_seq_no;
 @@ -319,3 +320,3 @@
  finish:
 -    return num;

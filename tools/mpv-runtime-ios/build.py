@@ -189,7 +189,7 @@ def zip_bundle(directory, destination):
 
 
 def recipe_files():
-    paths = [HERE / "build.py", HERE / "sources.lock.json", BASE / "prepare.py", BASE / "relay_guard.py", BASE / "relay_guard_probe.c", BASE / "smoke.py",
+    paths = [HERE / "build.py", HERE / "sources.lock.json", BASE / "prepare.py", BASE / "relay_guard.py", BASE / "relay_guard_probe.c", BASE / "smoke.py", BASE / "smoke-h264.mp4",
              ROOT / "tools/mpv-runtime-unix/macos/xcode-version", ROOT / "tools/ci/mpvkit-licenses.json"]
     return paths + sorted((BASE / "patches").glob("*.patch"))
 

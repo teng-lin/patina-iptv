@@ -12,8 +12,7 @@ import java.io.IOException
  * Media3 loads only through its player's playback relay, as mpv does on the
  * desktops: every address the player opens is `http://127.0.0.1:<port>/<token>/`
  * (the relay's capability, [PlaybackTransport.prefix]) followed by the
- * upstream address the relay fetches, or `key/` and that address for an HLS
- * key. Anything else (an address a manifest rewriter missed, a relative
+ * upstream address, with a typed prefix for an HLS key or DASH clock. Anything else (an address a manifest rewriter missed, a relative
  * reference that climbed out of the capability, a closed relay's) fails with
  * [Refused] instead of reaching the network without the relay's checks.
  */
@@ -33,7 +32,12 @@ internal object RelayGuard {
     /** Whether the player may open `uri` while the relay at `prefix` (null: none) is open. */
     fun allows(prefix: String?, uri: String): Boolean {
         if (prefix == null || !uri.startsWith(prefix)) return false
-        val target = uri.substring(prefix.length).removePrefix("key/")
+        val route = uri.substring(prefix.length)
+        val target = when {
+            route.startsWith("key/") -> route.removePrefix("key/")
+            route.startsWith("dash-clock/") -> route.removePrefix("dash-clock/")
+            else -> route
+        }
         if (!target.startsWith("http://") && !target.startsWith("https://")) return false
         // The relay's own addresses never have dot segments (it and Media3
         // resolve them away), so one here is an attempt to leave the token.

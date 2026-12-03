@@ -11,3 +11,9 @@
  
  # install paths
  dir_prefix = get_option('prefix')
+@@ -580,4 +576,5 @@
+     name: 'libXML',
+     subdirs:  [meson.project_name()],
++    extra_cflags: dep_args,
+     variables: 'modules=' + want_modules.to_string('1', '0'),
+ )
