@@ -21,7 +21,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr, TcpListener},
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -160,16 +160,7 @@ struct DashRoot {
     observed: bool,
     save_for_retry: bool,
     saved: Option<DashRetry>,
-    local_source: Option<LocalDashSource>,
 }
-
-struct LocalDashSource {
-    url: String,
-    headers: Vec<(String, String)>,
-    public_only: bool,
-}
-
-static LOCAL_DASH_ROOTS: Mutex<Vec<Weak<Mutex<DashRoot>>>> = Mutex::new(Vec::new());
 
 struct DashRetry {
     until: Instant,
@@ -832,22 +823,11 @@ impl PlaybackRelay {
         let error = Arc::new(Mutex::new(None));
         let dash_root = Arc::new(Mutex::new(DashRoot {
             save_for_retry: media3 && !is_dash_url(&source_url),
-            local_source: external_gate.is_none().then(|| LocalDashSource {
-                url: source_url.clone(),
-                headers: headers.to_vec(),
-                public_only: policy.public_only,
-            }),
             ..DashRoot::default()
         }));
         #[cfg(any(test, feature = "test-support"))]
         let write_timeouts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        if external_gate.is_none()
-            && let Ok(mut roots) = LOCAL_DASH_ROOTS.lock()
-        {
-            roots.retain(|root| root.strong_count() != 0);
-            roots.push(Arc::downgrade(&dash_root));
-        }
         let cast_dash = cast.is_some_and(|network| network.format == CastRelayFormat::Dash);
         let session = Arc::new(Session {
             requests: requests.clone(),
@@ -954,7 +934,6 @@ impl PlaybackRelay {
     /// Ordinary player drops remain nonblocking; unsupported shared-input probes
     /// use this acknowledgement so they cannot transiently exceed a limit.
     pub async fn shutdown(mut self) {
-        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -965,7 +944,6 @@ impl PlaybackRelay {
 
     /// A native thread can join retirement without a Tokio executor.
     pub fn shutdown_blocking(mut self) {
-        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -1005,35 +983,6 @@ impl PlaybackRelay {
         self.dash_root.lock().is_ok_and(|root| root.observed)
     }
 
-    /// Format hint from a currently owned local relay with the exact source
-    /// identity. The caller must also match its current channel and account.
-    pub fn observed_local_dash(url: &str, headers: &[(String, String)], public_only: bool) -> bool {
-        LOCAL_DASH_ROOTS.lock().is_ok_and(|mut roots| {
-            let mut observed = false;
-            roots.retain(|root| {
-                let Some(root) = root.upgrade() else {
-                    return false;
-                };
-                observed |= root.lock().is_ok_and(|root| {
-                    root.observed
-                        && root.local_source.as_ref().is_some_and(|source| {
-                            source.url == url
-                                && source.headers == headers
-                                && source.public_only == public_only
-                        })
-                });
-                true
-            });
-            observed
-        })
-    }
-
-    fn clear_local_dash(&self) {
-        if let Ok(mut root) = self.dash_root.lock() {
-            root.local_source = None;
-        }
-    }
-
     /// Select DASH for one retry on this relay. The next root GET consumes
     /// the saved MPD if it is still fresh.
     pub fn prepare_dash_retry(&self) -> bool {
@@ -1066,7 +1015,6 @@ impl PlaybackRelay {
         if *headers != fields {
             let mut root = self.dash_root.lock().map_err(|_| io_error("lock"))?;
             root.saved = None;
-            root.local_source = None;
             *headers = fields;
         }
         Ok(())
@@ -1095,7 +1043,6 @@ static TEST_KEY_REQUESTS: std::sync::LazyLock<
 
 impl Drop for PlaybackRelay {
     fn drop(&mut self) {
-        self.clear_local_dash();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -1523,6 +1470,12 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         cast_root && !hls
     };
     if kind == Manifest::Unsupported || wrong_cast_format {
+        if cast_root
+            && let Some(routes) = &session.dash_cast
+            && let Ok(mut routes) = routes.lock()
+        {
+            routes.retire_current();
+        }
         if let Ok(mut error) = session.error.lock() {
             *error = Some(FetchErrorKind::Unsupported);
         }
@@ -1612,7 +1565,13 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
             routes
                 .lock()
                 .map_err(|_| io_error("lock"))
-                .and_then(|mut routes| routes.rewrite(&body, &final_url, &session.prefix))
+                .and_then(|mut routes| {
+                    let result = routes.rewrite(&body, &final_url, &session.prefix);
+                    if result.is_err() {
+                        routes.retire_current();
+                    }
+                    result
+                })
         } else if session.opaque.is_some() {
             Err(invalid("DASH is unavailable in external players"))
         } else {

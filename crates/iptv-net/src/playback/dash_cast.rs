@@ -44,16 +44,33 @@ struct SegmentRoute {
     base: Url,
     template: SegmentTemplate,
     origin: url::Origin,
-    window: Window,
+    window: Availability,
 }
 
 #[derive(Debug, PartialEq, Eq)]
+enum Availability {
+    Listed(Window),
+    Live(LiveDuration),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LiveDuration {
+    observed_at: Instant,
+    observed_age: Duration,
+    depth: Duration,
+    duration: Option<Duration>,
+    timescale: u64,
+    delta: u64,
+    first: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Window {
     first_number: u64,
     runs: Vec<Run>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Run {
     start: u64,
     delta: u64,
@@ -74,6 +91,50 @@ struct SegmentTemplate {
     width: usize,
 }
 
+impl LiveDuration {
+    fn window(&self, now: Instant) -> Option<Window> {
+        let age = self
+            .observed_age
+            .checked_add(now.saturating_duration_since(self.observed_at))?;
+        let begin = to_ticks(age.saturating_sub(self.depth), self.timescale)? / self.delta;
+        let mut end = to_ticks(age, self.timescale)? / self.delta;
+        if let Some(duration) = self.duration {
+            end = end.min(to_ticks(duration, self.timescale)?.div_ceil(self.delta));
+        }
+        duration_window(self.first, begin, end, self.delta)
+    }
+}
+
+impl Availability {
+    fn bounds(&self, now: Instant) -> Option<std::borrow::Cow<'_, Window>> {
+        match self {
+            Self::Listed(window) => Some(std::borrow::Cow::Borrowed(window)),
+            Self::Live(window) => window.window(now).map(std::borrow::Cow::Owned),
+        }
+    }
+}
+
+fn to_ticks(value: Duration, timescale: u64) -> Option<u64> {
+    u64::try_from(value.as_nanos() * u128::from(timescale) / 1_000_000_000).ok()
+}
+
+fn duration_window(first: u64, begin: u64, end: u64, delta: u64) -> Option<Window> {
+    let count = end
+        .checked_sub(begin)
+        .filter(|count| (1..=MAX_SEGMENTS).contains(count))?;
+    let first_number = first.checked_add(begin)?;
+    first_number.checked_add(count)?;
+    let start = begin.checked_mul(delta)?;
+    Some(Window {
+        first_number,
+        runs: vec![Run {
+            start,
+            delta,
+            count,
+        }],
+    })
+}
+
 impl Window {
     fn contains(&self, field: Field, value: u64) -> bool {
         match field {
@@ -91,7 +152,8 @@ impl Window {
 
 impl Routes {
     pub(super) fn lookup(&mut self, path: &str) -> Option<(Url, bool)> {
-        self.expire(Instant::now());
+        let now = Instant::now();
+        self.expire(now);
         let (id, value) = path
             .split_once('/')
             .map_or((path, None), |(id, value)| (id, Some(value)));
@@ -101,13 +163,19 @@ impl Routes {
                 (Some(Target::Clock(url)), None) => return Some((url.clone(), true)),
                 (Some(Target::Segments(route)), Some(value)) => {
                     let index = digits(value.strip_suffix(".m4s")?)?;
-                    if !route.window.contains(route.template.field, index) {
+                    if !route
+                        .window
+                        .bounds(now)
+                        .is_some_and(|window| window.contains(route.template.field, index))
+                    {
                         continue;
                     }
                     let address = route.template.expand(index);
                     return resolve_target(&route.base, &address)
                         .ok()
-                        .filter(|url| url.origin() == route.origin)
+                        .filter(|url| {
+                            url.as_str().len() <= MAX_OPAQUE_URL && url.origin() == route.origin
+                        })
                         .map(|url| (url, false));
                 }
                 _ => {}
@@ -122,6 +190,14 @@ impl Routes {
                 .replaced
                 .is_none_or(|replaced| now.duration_since(replaced) <= GRACE)
         });
+    }
+
+    pub(super) fn retire_current(&mut self) {
+        if let Some(current) = self.snapshots.front_mut()
+            && current.replaced.is_none()
+        {
+            current.replaced = Some(Instant::now());
+        }
     }
 
     pub(super) fn rewrite(
@@ -148,10 +224,10 @@ impl Routes {
         let now = Instant::now();
         self.expire(now);
         if let Some(current) = self.snapshots.front_mut() {
-            if current.routes == routes {
+            if current.routes == routes && current.replaced.is_none() {
                 return Ok(output);
             }
-            current.replaced = Some(now);
+            current.replaced.get_or_insert(now);
         }
         self.snapshots.push_front(Snapshot {
             routes,
@@ -319,7 +395,7 @@ fn parse(body: &[u8]) -> Result<Node, FetchError> {
             Event::Text(text) => {
                 let value = text.as_ref();
                 if let Some(node) = stack.last_mut().filter(|node| node.name == "BaseURL") {
-                    node.text.push_str(&value);
+                    node.text.push_str(value);
                 } else if !value.trim().is_empty() {
                     return Err(malformed());
                 }
@@ -652,12 +728,15 @@ fn rewrite_representation(
         field,
         width,
     };
-    let window = window(&template, presentation)?;
-    state.runs += window.runs.len();
-    if state.runs > MAX_NODES {
-        return Err(malformed());
-    }
-    let (first, last) = window.limits(field).ok_or_else(malformed)?;
+    let window = window(&template, presentation, field)?;
+    let (first, last) = {
+        let bounds = window.bounds(Instant::now()).ok_or_else(malformed)?;
+        state.runs += bounds.runs.len();
+        if state.runs > MAX_NODES {
+            return Err(malformed());
+        }
+        bounds.limits(field).ok_or_else(malformed)?
+    };
     let origin = resolve_target(&base, &segment.expand(first))?.origin();
     for sample in [first, last] {
         let url = resolve_target(&base, &segment.expand(sample))?;
@@ -671,6 +750,8 @@ fn rewrite_representation(
         &segment.tail,
         width,
         field.placeholder(),
+        id,
+        state.representations,
     ));
     let media = state.batch.add(
         identity,
@@ -771,6 +852,7 @@ fn expand_template(
 
 #[derive(Clone)]
 struct Presentation {
+    observed_at: Instant,
     live_age: Option<Duration>,
     time_shift: Option<Duration>,
     duration: Option<Duration>,
@@ -794,6 +876,7 @@ impl Presentation {
             None
         };
         Ok(Self {
+            observed_at: Instant::now(),
             live_age,
             time_shift: duration(root, "timeShiftBufferDepth")?,
             duration: duration(root, "mediaPresentationDuration")?,
@@ -817,32 +900,8 @@ impl Presentation {
 fn duration(node: &Node, name: &str) -> Result<Option<Duration>, FetchError> {
     node.attrs
         .get(name)
-        .map(|value| parse_duration(value))
+        .map(|value| super::dash::parse_duration(value).ok_or_else(malformed))
         .transpose()
-}
-
-fn parse_duration(value: &str) -> Result<Duration, FetchError> {
-    // DASH durations in the qualified profile are expressed in hours,
-    // minutes and seconds, with fractions permitted for seconds.
-    let mut rest = value.strip_prefix("PT").ok_or_else(malformed)?;
-    let mut result = 0.0;
-    for (suffix, multiplier) in [('H', 3600.0), ('M', 60.0), ('S', 1.0)] {
-        if let Some((part, tail)) = rest.split_once(suffix) {
-            if part.is_empty()
-                || !part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (byte == b'.' && suffix == 'S'))
-            {
-                return Err(malformed());
-            }
-            result += part.parse::<f64>().map_err(|_| malformed())? * multiplier;
-            rest = tail;
-        }
-    }
-    if !rest.is_empty() || value == "PT" || result > 31_536_000.0 {
-        return Err(malformed());
-    }
-    Duration::try_from_secs_f64(result).map_err(|_| malformed())
 }
 
 fn number(node: &Node, name: &str, default: u64) -> Result<u64, FetchError> {
@@ -851,7 +910,11 @@ fn number(node: &Node, name: &str, default: u64) -> Result<u64, FetchError> {
         .map_or(Ok(default), |text| digits(text).ok_or_else(malformed))
 }
 
-fn window(template: &Node, presentation: &Presentation) -> Result<Window, FetchError> {
+fn window(
+    template: &Node,
+    presentation: &Presentation,
+    field: Field,
+) -> Result<Availability, FetchError> {
     let first = number(template, "startNumber", 1)?;
     let mut window = Window {
         first_number: first,
@@ -897,37 +960,30 @@ fn window(template: &Node, presentation: &Presentation) -> Result<Window, FetchE
             if delta == 0 {
                 return Err(malformed());
             }
-            let to_ticks = |value: Duration| {
-                let ticks = value.as_nanos() * u128::from(timescale) / 1_000_000_000;
-                u64::try_from(ticks).map_err(|_| malformed())
-            };
-            let (begin, end) = if let Some(age) = presentation.live_age {
-                let span = presentation.time_shift.ok_or_else(malformed)?;
-                let begin = to_ticks(age.saturating_sub(span))? / delta;
-                let end = to_ticks(age)? / delta;
-                (begin, end)
-            } else {
-                let duration = presentation.duration.ok_or_else(malformed)?;
-                (0, to_ticks(duration)?.div_ceil(delta))
-            };
-            let count = end
-                .checked_sub(begin)
-                .filter(|count| (1..=MAX_SEGMENTS).contains(count))
-                .ok_or_else(malformed)?;
-            window.first_number = first.checked_add(begin).ok_or_else(malformed)?;
-            if window.first_number.checked_add(count).is_none() {
+            // The supported duration-only Time profile uses zero offset.
+            // Receivers differ on the Time substitution for a nonzero PTO.
+            if field == Field::Time && number(template, "presentationTimeOffset", 0)? != 0 {
                 return Err(malformed());
             }
-            let start = begin.checked_mul(delta).ok_or_else(malformed)?;
-            window.runs.push(Run {
-                start,
-                delta,
-                count,
-            });
+            if let Some(age) = presentation.live_age {
+                return Ok(Availability::Live(LiveDuration {
+                    observed_at: presentation.observed_at,
+                    observed_age: age,
+                    depth: presentation.time_shift.ok_or_else(malformed)?,
+                    duration: presentation.duration,
+                    timescale,
+                    delta,
+                    first,
+                }));
+            }
+            let duration = presentation.duration.ok_or_else(malformed)?;
+            let ticks = to_ticks(duration, timescale).ok_or_else(malformed)?;
+            window =
+                duration_window(first, 0, ticks.div_ceil(delta), delta).ok_or_else(malformed)?;
         }
         _ => return Err(malformed()),
     }
-    Ok(window)
+    Ok(Availability::Listed(window))
 }
 
 impl Window {
@@ -1021,6 +1077,72 @@ mod tests {
         for invalid in ["11", "70", "999999999999999999999", "../other"] {
             assert!(routes.lookup(&path.replace("$Time$", invalid)).is_none());
         }
+    }
+
+    #[test]
+    fn duration_live_availability_advances_without_an_mpd_reload() {
+        let now = Instant::now();
+        let availability = Availability::Live(LiveDuration {
+            observed_at: now,
+            observed_age: Duration::from_secs(12),
+            depth: Duration::from_secs(6),
+            duration: None,
+            timescale: 1000,
+            delta: 2000,
+            first: 1,
+        });
+        let before = availability.bounds(now).unwrap();
+        assert!(before.contains(Field::Number, 4));
+        assert!(!before.contains(Field::Number, 7));
+        let after = availability.bounds(now + Duration::from_secs(2)).unwrap();
+        assert!(!after.contains(Field::Number, 4));
+        assert!(after.contains(Field::Number, 7));
+        assert!(after.contains(Field::Time, 12000));
+        assert!(!after.contains(Field::Time, 14000));
+    }
+
+    #[test]
+    fn same_resource_templates_keep_separate_representation_windows() {
+        let prefix = "http://localhost/cap/";
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        let mut routes = Routes::default();
+        let mpd = snapshot(1).replace(
+            r#"<Representation id="v" bandwidth="7000"/>"#,
+            r#"<Representation id="v" bandwidth="7000"/>
+               <Representation id="v2" bandwidth="9000">
+                  <SegmentTemplate startNumber="10"/>
+               </Representation>"#,
+        );
+        let bytes = routes.rewrite(mpd.as_bytes(), &upstream, prefix).unwrap();
+        let manifest = String::from_utf8(bytes).unwrap();
+        let aliases: Vec<_> = manifest
+            .split(" media=\"")
+            .skip(1)
+            .map(|tail| {
+                tail.split_once('"')
+                    .unwrap()
+                    .0
+                    .strip_prefix(prefix)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(aliases.len(), 2);
+        assert_ne!(aliases[0], aliases[1]);
+        assert!(
+            routes
+                .lookup(&aliases[0].replace("$Number$", "1"))
+                .is_some()
+        );
+        assert!(
+            routes
+                .lookup(&aliases[0].replace("$Number$", "10"))
+                .is_none()
+        );
+        assert!(
+            routes
+                .lookup(&aliases[1].replace("$Number$", "10"))
+                .is_some()
+        );
     }
 
     #[test]

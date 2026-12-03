@@ -1480,18 +1480,20 @@ async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
     assert!(!admission.received_request());
     assert!(origin.requests().is_empty());
 
-    let other = tokio::net::TcpSocket::new_v4().unwrap();
-    other.bind(([127, 0, 0, 2], 0).into()).unwrap();
-    let relay_url = reqwest::Url::parse(relay.url()).unwrap();
-    let address = relay_url.socket_addrs(|| None).unwrap()[0];
-    let mut wrong_peer = other.connect(address).await.unwrap();
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let request = format!("GET {} HTTP/1.0\r\n\r\n", relay_url.path());
-    let _ = wrong_peer.write_all(request.as_bytes()).await;
-    let mut refused = Vec::new();
-    let _ = wrong_peer.read_to_end(&mut refused).await;
-    assert!(refused.is_empty());
-    assert!(!admission.received_request());
+    use iptv_net::playback::CastRelayFormat;
+    let (blocked, blocked_admission) = PlaybackRelay::start_cast(
+        &origin.url("/entry"),
+        &headers,
+        PlaybackPolicy::default(),
+        ([127, 0, 0, 1], 0).into(),
+        [127, 0, 0, 2].into(),
+        CastRelayFormat::Dash,
+    )
+    .unwrap();
+    assert!(client.get(blocked.url()).send().await.is_err());
+    assert!(!blocked_admission.received_request());
+    assert!(origin.requests().is_empty());
+    blocked.shutdown().await;
 
     let url = relay.url().to_owned();
     let get = tokio::spawn(async move { reqwest::get(url).await.unwrap() });
@@ -1545,22 +1547,4 @@ async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
     relay.shutdown().await;
     assert!(client.get(dead_url).send().await.is_err());
     assert_eq!(origin.requests().len(), count);
-}
-
-#[tokio::test]
-async fn cast_hint_lives_only_with_the_matching_local_relay() {
-    let origin = TestServer::http(|_| Resp::ok("<MPD><Period/></MPD>")).await;
-    let source = origin.url("/entry");
-    let headers = identity();
-    let relay = fixture_relay(&source, &headers);
-    let observed = |headers| PlaybackRelay::observed_local_dash(&source, headers, true);
-    assert!(!observed(&headers));
-    assert_eq!(reqwest::get(relay.url()).await.unwrap().status(), 200);
-    assert!(observed(&headers));
-    assert!(!observed(&[]));
-    relay.update_headers(&[]).unwrap();
-    assert!(!observed(&headers));
-    assert!(!observed(&[]));
-    relay.shutdown().await;
-    assert!(!observed(&headers));
 }

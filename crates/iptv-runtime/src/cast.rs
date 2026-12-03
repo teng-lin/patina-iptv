@@ -296,6 +296,23 @@ impl Runtime {
             .map_err(|_| Error::Unavailable)?
     }
 
+    /// Use observations from the current local viewing lease for this same
+    /// channel, provider account and resolved stream.
+    pub fn viewing_cast_format(
+        &self,
+        channel: &str,
+        source: &PlaySource,
+        authority: &iptv_guide::playback::ResolutionAuthority,
+    ) -> SourceFormat {
+        #[cfg(feature = "native")]
+        if self.viewing_observed_dash(channel, source, authority) {
+            return SourceFormat::Dash;
+        }
+        #[cfg(not(feature = "native"))]
+        let _ = (channel, source, authority);
+        SourceFormat::Unknown
+    }
+
     pub async fn prepare_cast(
         &self,
         ticket: u64,

@@ -514,6 +514,34 @@ impl Runtime {
             .and_then(|lease| lease.input.as_ref())
             .is_some_and(|input| input.input.url() == source.url)
     }
+    pub(crate) fn viewing_observed_dash(
+        &self,
+        channel: &str,
+        source: &PlaySource,
+        authority: &iptv_guide::playback::ResolutionAuthority,
+    ) -> bool {
+        if self.recordings.is_detached() {
+            return false;
+        }
+        let mut expected = source.clone();
+        let network = crate::native::network::adapter_config(&self.network_config());
+        expected.default_header("User-Agent", &network.user_agent);
+        let data = self.recordings.shared().lock();
+        data.viewers.get(&0)
+            .and_then(|lease| lease.input.as_ref())
+            .is_some_and(|incoming| {
+                incoming.identity.source == authority.source()
+                    && incoming.identity.incarnation == authority.incarnation()
+                    && incoming.identity.channel == channel
+                    && &incoming.config == authority.config()
+                    && incoming.source == expected
+                    && data.available(incoming.id)
+                    && matches!(&incoming.input, Transport::Passthrough(input)
+                        if input.relay.lock().is_ok_and(|relay|
+                            relay.as_ref().is_some_and(iptv_net::playback::PlaybackRelay::observed_dash)))
+            })
+    }
+
     pub fn prepare_live_source(
         &self,
         surface: usize,

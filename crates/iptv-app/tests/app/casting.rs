@@ -2823,3 +2823,117 @@ fn multiview_adds_a_second_tile_at_the_default_streams_at_once() {
             .unwrap()
     );
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
+    use iptv_cast::test_support::{Event, Load, Receiver};
+    use nsh_core::MountItem;
+    use std::io::{Read, Write};
+
+    let Some(home) = isolated!() else { return };
+    let runtime = cast_fixture_runtime();
+    let (certificate, key) = cast_fixture_keys();
+    let receiver = runtime.block_on(Receiver::start(Load::FetchDashRelay, certificate, key));
+    iptv_app::install_test_loopback_cast(receiver.address());
+    let origin = crate::support::Server::start(&[(
+        "/generated",
+        r#"<MPD mediaPresentationDuration="PT6S"><Period><AdaptationSet mimeType="video/mp4">
+          <SegmentTemplate media="chunk-$Number$.m4s" initialization="init.mp4" duration="2"/>
+          <Representation id="v" bandwidth="7000"/>
+        </AdaptationSet></Period></MPD>"#
+            .into(),
+    )]);
+    let channel = origin.url("/generated");
+    let playlist = format!("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{channel}\n");
+    let source = Arc::new(Mutex::new(None::<String>));
+    let observed = source.clone();
+    let mut settings = Settings::new();
+    settings
+        .set("guide.after_choosing", Value::choice("stay"))
+        .unwrap();
+    settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    settings
+        .set("playlists.max_connections", Value::Int(1))
+        .unwrap();
+    settings
+        .set("general.chromecast_provider_url", Value::Bool(false))
+        .unwrap();
+    let mut fixture = personalization::launch_playlist(
+        home,
+        settings,
+        false,
+        &playlist,
+        |_, _| {},
+        |_| {},
+        move |app| {
+            app.observe(move |_, batch| {
+                for item in &batch.items {
+                    if let MountItem::ComponentProps { props, .. } = item {
+                        for (name, value) in props {
+                            if name.as_ref() == "source" {
+                                let url = value.as_ref().and_then(|value| value["url"].as_str());
+                                if url.is_some() {
+                                    *observed.lock().unwrap() = url.map(str::to_owned);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        },
+    );
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press_key("right"));
+    browse_fixture::choose_fullscreen(app);
+    step(app.wait_outside(
+        "a native viewing capability",
+        Duration::from_secs(10),
+        || {
+            source
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|url| iptv_app::original_player_source(url).is_some())
+        },
+    ));
+    let local = source.lock().unwrap().clone().unwrap();
+    let (address, path) = local
+        .strip_prefix("http://")
+        .unwrap()
+        .split_once('/')
+        .unwrap();
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /{path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut manifest = String::new();
+    stream.read_to_string(&mut manifest).unwrap();
+    assert!(manifest.starts_with("HTTP/1.1 200") && manifest.contains("<MPD"));
+
+    open_cast(app);
+    step(app.wait_for("id:chooser-items >> text:Generated Chromecast"));
+    step(app.press("id:chooser-items >> text:Generated Chromecast"));
+    step(app.wait_outside(
+        "typed DASH load from the receiver",
+        Duration::from_secs(12),
+        || {
+            receiver.events().contains(&Event::FetchedRelay)
+                && !iptv_app::cast_busy()
+                && !iptv_app::player_has_source(0)
+        },
+    ));
+    open_cast(app);
+    step(app.press("id:chooser-items >> text:This device"));
+    step(
+        app.wait_outside("retire the DASH cast", Duration::from_secs(10), || {
+            receiver.events().contains(&Event::Stop) && iptv_app::player_has_source(0)
+        }),
+    );
+}

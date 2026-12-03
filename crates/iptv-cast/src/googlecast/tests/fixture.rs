@@ -43,6 +43,7 @@ pub enum Load {
     ProviderError(&'static str),
     ExpectRelay,
     FetchRelay,
+    FetchDashRelay,
     Refuse,
     RefuseKeepApp,
     /// Acknowledge LOAD as loading, then leave every later media request
@@ -319,8 +320,16 @@ impl ReceiverState {
                         "mediaSessionId":MEDIA_ID, "playerState":"BUFFERING", "media":self.media,
                     }]}));
                 }
-                if self.load == Load::FetchRelay {
-                    fetch_relay(self.media["contentId"].as_str().unwrap()).await?;
+                if matches!(self.load, Load::FetchRelay | Load::FetchDashRelay) {
+                    let url = self.media["contentId"].as_str().unwrap();
+                    let expected: &[u8] = if self.load == Load::FetchDashRelay {
+                        assert!(url.ends_with("/stream.mpd"));
+                        assert_eq!(self.media["contentType"], "application/dash+xml");
+                        b"<MPD"
+                    } else {
+                        b"#EXTM3U"
+                    };
+                    fetch_relay(url, expected).await?;
                     self.note(Event::FetchedRelay);
                 }
                 self.state = Some("PLAYING");
@@ -369,7 +378,7 @@ impl ReceiverState {
     }
 }
 
-async fn fetch_relay(url: &str) -> io::Result<()> {
+async fn fetch_relay(url: &str, expected: &[u8]) -> io::Result<()> {
     let url = url::Url::parse(url).map_err(io::Error::other)?;
     let address = SocketAddr::new(
         url.host_str()
@@ -394,7 +403,11 @@ async fn fetch_relay(url: &str) -> io::Result<()> {
         .await?;
     let mut reply = Vec::new();
     socket.read_to_end(&mut reply).await?;
-    if !reply.starts_with(b"HTTP/1.1 200") || !reply.windows(7).any(|line| line == b"#EXTM3U") {
+    if !reply.starts_with(b"HTTP/1.1 200")
+        || !reply
+            .windows(expected.len())
+            .any(|prefix| prefix == expected)
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
