@@ -516,7 +516,6 @@ impl Runtime {
     }
     pub(crate) fn viewing_observed_dash(
         &self,
-        channel: &str,
         source: &PlaySource,
         authority: &iptv_guide::playback::ResolutionAuthority,
     ) -> bool {
@@ -532,7 +531,7 @@ impl Runtime {
             .is_some_and(|incoming| {
                 incoming.identity.source == authority.source()
                     && incoming.identity.incarnation == authority.incarnation()
-                    && incoming.identity.channel == channel
+                    && incoming.identity.channel == authority.channel().id.as_str()
                     && &incoming.config == authority.config()
                     && incoming.source == expected
                     && data.available(incoming.id)

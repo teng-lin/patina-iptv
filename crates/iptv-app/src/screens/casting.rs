@@ -315,7 +315,7 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                         network.clone(),
                         iptv_runtime::cast::Source {
                             media: source.clone(),
-                            format: owner.viewing_cast_format(&key, &source, &authority),
+                            format: owner.viewing_cast_format(&source, &authority),
                         },
                         &authority,
                         grant,

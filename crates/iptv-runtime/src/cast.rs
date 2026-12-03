@@ -300,16 +300,15 @@ impl Runtime {
     /// channel, provider account and resolved stream.
     pub fn viewing_cast_format(
         &self,
-        channel: &str,
         source: &PlaySource,
         authority: &iptv_guide::playback::ResolutionAuthority,
     ) -> SourceFormat {
         #[cfg(feature = "native")]
-        if self.viewing_observed_dash(channel, source, authority) {
+        if self.viewing_observed_dash(source, authority) {
             return SourceFormat::Dash;
         }
         #[cfg(not(feature = "native"))]
-        let _ = (channel, source, authority);
+        let _ = (source, authority);
         SourceFormat::Unknown
     }
 

@@ -36,7 +36,7 @@ struct Snapshot {
 enum Target {
     Media(Url),
     Clock(Url),
-    Segments(SegmentRoute),
+    Segments(Box<SegmentRoute>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -165,7 +165,7 @@ impl Routes {
                     let index = digits(value.strip_suffix(".m4s")?)?;
                     if !route
                         .window
-                        .bounds(now)
+                        .bounds(snapshot.replaced.unwrap_or(now))
                         .is_some_and(|window| window.contains(route.template.field, index))
                     {
                         continue;
@@ -755,12 +755,12 @@ fn rewrite_representation(
     ));
     let media = state.batch.add(
         identity,
-        Target::Segments(SegmentRoute {
+        Target::Segments(Box::new(SegmentRoute {
             base,
             template: segment,
             origin,
             window,
-        }),
+        })),
     )?;
     template.attrs.insert(
         "initialization".into(),
@@ -1099,6 +1099,41 @@ mod tests {
         assert!(after.contains(Field::Number, 7));
         assert!(after.contains(Field::Time, 12000));
         assert!(!after.contains(Field::Time, 14000));
+    }
+
+    #[test]
+    fn retired_duration_alias_does_not_admit_new_segments_during_grace() {
+        let now = Instant::now();
+        let replaced = now - Duration::from_secs(4);
+        let mut routes = Routes::default();
+        let base = Url::parse("https://origin.test/index.mpd").unwrap();
+        routes.snapshots.push_back(Snapshot {
+            routes: HashMap::from([(
+                "generated".into(),
+                Target::Segments(Box::new(SegmentRoute {
+                    origin: base.origin(),
+                    base,
+                    template: SegmentTemplate {
+                        head: "part-".into(),
+                        tail: ".m4s".into(),
+                        width: 0,
+                        field: Field::Number,
+                    },
+                    window: Availability::Live(LiveDuration {
+                        observed_at: replaced,
+                        observed_age: Duration::from_secs(12),
+                        depth: Duration::from_secs(6),
+                        duration: None,
+                        timescale: 1000,
+                        delta: 2000,
+                        first: 1,
+                    }),
+                })),
+            )]),
+            replaced: Some(replaced),
+        });
+        assert!(routes.lookup("generated/4.m4s").is_some());
+        assert!(routes.lookup("generated/7.m4s").is_none());
     }
 
     #[test]
