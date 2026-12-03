@@ -7,6 +7,12 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Fixed
+
+- Patina retries sooner if a temporary network failure interrupts the
+  launch update check, so the update prompt can still appear when an
+  Android TV reconnects after startup.
+
 ## [0.2.0] - 2026-12-02
 
 ### Changed

@@ -108,24 +108,25 @@ fn on_launch_waits_out_backoff_and_retries_failed_attempts_until_success() {
     );
     assert!(
         restarted
-            .begin_check(1900, Trigger::Automatic, Frequency::OnLaunch)
+            .begin_check(1030, Trigger::Automatic, Frequency::OnLaunch)
             .is_none()
     );
     let token = restarted
-        .begin_check(1901, Trigger::Automatic, Frequency::OnLaunch)
+        .begin_check(1031, Trigger::Automatic, Frequency::OnLaunch)
         .unwrap();
     // A failed launch attempt uses bounded backoff (1h on the second failure)
     // and retries automatically once the backoff elapses.
-    restarted.finish_check(token, 1902, Err(CheckError::Network));
+    restarted.finish_check(token, 1032, Err(CheckError::Network));
     assert!(
         restarted
-            .begin_check(1902 + 3600 - 1, Trigger::Automatic, Frequency::OnLaunch)
+            .begin_check(1032 + 3600 - 1, Trigger::Automatic, Frequency::OnLaunch)
             .is_none()
     );
     let retry = restarted
-        .begin_check(1902 + 3600, Trigger::Automatic, Frequency::OnLaunch)
+        .begin_check(1032 + 3600, Trigger::Automatic, Frequency::OnLaunch)
         .unwrap();
-    assert!(restarted.finish_check(retry, 1902 + 3601, Ok(release("2.0.0"))));
+    assert!(restarted.finish_check(retry, 1032 + 3601, Ok(release("2.0.0"))));
+    assert_eq!(restarted.snapshot().notice, Some(release("2.0.0")));
     // Once a launch check succeeds, no further automatic checks run this session.
     assert!(
         restarted
@@ -137,6 +138,16 @@ fn on_launch_waits_out_backoff_and_retries_failed_attempts_until_success() {
             .begin_check(10_001, Trigger::Startup, Frequency::OnLaunch)
             .is_none()
     );
+}
+
+#[test]
+fn an_on_launch_rate_limit_keeps_the_normal_backoff() {
+    let mut state = Controller::default();
+    let token = state
+        .begin_check(1000, Trigger::Startup, Frequency::OnLaunch)
+        .unwrap();
+    assert!(state.finish_check(token, 1001, Err(CheckError::RateLimited)));
+    assert_eq!(state.snapshot().retry_after, Some(1901));
 }
 
 #[test]

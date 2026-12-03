@@ -132,7 +132,9 @@ impl Controller {
         self.next_token = self.next_token.wrapping_add(1);
         let token = CheckToken(self.next_token);
         self.active = Some(token);
-        let startup = trigger == Trigger::Startup || self.startup_pending;
+        // Interval schedules already have their own due calculation. Only
+        // OnLaunch needs to retain a startup check until it succeeds.
+        let startup = self.startup_pending;
         self.active_startup = startup;
         self.startup_attempted |= startup;
         self.startup_pending = false;
@@ -183,14 +185,21 @@ impl Controller {
                 self.cached = Some(check);
             }
             Err(error) => {
-                self.error = Some(error);
                 self.durable.failures = self.durable.failures.saturating_add(1);
                 let delay = match self.durable.failures {
+                    // A TV can launch Patina before networking is ready.
+                    // Give a transient launch failure one prompt retry.
+                    1 if was_startup
+                        && matches!(error, CheckError::Network | CheckError::Timeout) =>
+                    {
+                        30
+                    }
                     1 => 15 * 60,
                     2 => 60 * 60,
                     3 => 6 * 60 * 60,
                     _ => 24 * 60 * 60,
                 };
+                self.error = Some(error);
                 self.durable.retry_after = Some(now.saturating_add(delay));
                 if was_startup {
                     self.startup_attempted = false;

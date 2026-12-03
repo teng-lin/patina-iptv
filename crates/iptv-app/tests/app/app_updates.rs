@@ -14,7 +14,7 @@ use std::{
 };
 
 struct Response {
-    status: u16,
+    status: Option<u16>,
     body: String,
     held: bool,
     requests: usize,
@@ -41,7 +41,7 @@ impl Api {
             std::env::set_var("IPTV_TEST_UPDATE_KEYS", "");
         }
         let state = Arc::new(Mutex::new(Response {
-            status: 200,
+            status: Some(200),
             body: release("9.8.7", true),
             held: true,
             requests: 0,
@@ -79,10 +79,13 @@ impl Api {
                     break;
                 }
                 let state = work.lock().unwrap();
+                let Some(status) = state.status else {
+                    continue;
+                };
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    state.status,
+                    status,
                     state.body.len(),
                     state.body
                 );
@@ -96,8 +99,13 @@ impl Api {
     }
     pub(super) fn serve(&self, status: u16, body: String) {
         let mut state = self.state.lock().unwrap();
-        state.status = status;
+        state.status = Some(status);
         state.body = body;
+        state.held = false;
+    }
+    fn disconnect(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.status = None;
         state.held = false;
     }
     pub(super) fn requests(&self) -> usize {
@@ -402,6 +410,67 @@ fn android_store_report_releases_startup_check_without_offering_a_direct_apk() {
             .matches("id:app-update-panel >> text:Download package")
             .unwrap()
     );
+}
+
+#[test]
+fn android_tv_launch_notice_waits_for_the_settings_overlay_to_close() {
+    fn here() {}
+    let Some(home) = super::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    ) else {
+        return;
+    };
+    let api = Api::start();
+    let mut fixture = personalization::launch(home, Settings::new(), true, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    super::device_signals::report(app, "tv", false, true);
+    step(app.open_guide_groups());
+    step(app.press("id:navigation-rail >> role:tab[Settings]"));
+    step(app.wait_for("id:settings-screen"));
+
+    assert_eq!(
+        api.requests(),
+        0,
+        "launch waits for Android package metadata"
+    );
+    android_distribution(
+        app,
+        serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36}),
+    );
+    step(
+        app.wait_outside("automatic update request", Duration::from_secs(10), || {
+            api.requests() == 1
+        }),
+    );
+    api.serve(
+        200,
+        release_for_suffix("9.8.7", true, "android-tablet-tv.apk"),
+    );
+    let schedule = iptv_runtime::backup::sibling(fixture.path.parent().unwrap(), "app-update")
+        .join("schedule.json");
+    step(app.wait_outside(
+        "startup discovery persisted the deferred release",
+        Duration::from_secs(10),
+        || {
+            std::fs::read(&schedule)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|state| state["pending_version"] == "9.8.7")
+        },
+    ));
+    assert!(!app.screen().matches("id:app-update-notice").unwrap());
+
+    step(app.press_key("backspace"));
+    step(app.wait_for_gone("id:settings-screen", Duration::from_secs(5)));
+    step(app.wait_for("id:app-update-notice"));
+    step(app.press_key("right"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    assert_eq!(api.requests(), 1, "no second discovery is needed");
 }
 
 #[test]
@@ -1200,6 +1269,64 @@ fn resume_local_c(path: &std::path::Path, source: iptv_store_sqlite::SourceId) {
         channel.as_str(),
     )
     .unwrap();
+}
+
+#[test]
+fn unreachable_android_tv_launch_feed_stays_quiet_over_resumed_playback() {
+    fn here() {}
+    let Some(home) = super::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
+        ],
+    ) else {
+        return;
+    };
+    let api = Api::start();
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("general.resume_last_channel", true),
+        ("guide.autoplay", false),
+    ] {
+        settings.set(key, Value::Bool(value)).unwrap();
+    }
+    let mut fixture =
+        personalization::launch_prepared(home, settings, true, resume_local_c, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    super::device_signals::report(app, "tv", false, true);
+    android_distribution(
+        app,
+        serde_json::json!({"directApk":true,"versionCode":42,"androidApi":36}),
+    );
+    step(app.wait_outside(
+        "automatic check runs alongside resumed playback",
+        Duration::from_secs(20),
+        || api.requests() == 1 && iptv_app::player_has_source(0),
+    ));
+    assert!(crate::desktop_workflows::video_full_screen(app));
+    let opens = iptv_app::player_opens(0);
+
+    api.disconnect();
+    let schedule = iptv_runtime::backup::sibling(fixture.path.parent().unwrap(), "app-update")
+        .join("schedule.json");
+    step(app.wait_outside(
+        "the unreachable feed records a failed check",
+        Duration::from_secs(10),
+        || {
+            std::fs::read(&schedule)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|state| state["failures"] == 1 && state["last_success"].is_null())
+        },
+    ));
+
+    assert!(!app.screen().matches("id:app-update-notice").unwrap());
+    assert!(!app.screen().matches("id:app-update-panel").unwrap());
+    assert!(app.screen().opened_urls().is_empty());
+    assert!(crate::desktop_workflows::video_full_screen(app));
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::player_opens(0), opens);
 }
 
 /// #498: a launch that resumes the last channel full screen shows the update
