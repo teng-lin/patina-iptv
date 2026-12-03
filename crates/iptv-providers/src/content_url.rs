@@ -55,6 +55,16 @@ pub fn validate_picked(value: &str) -> Result<(), ContentUrlError> {
     }
 }
 
+/// Whether two HTTP(S) URLs have the same scheme, host, and effective port.
+pub fn same_http_origin(configured: &str, media: &str) -> bool {
+    url::Url::parse(configured.trim())
+        .ok()
+        .zip(url::Url::parse(media.trim()).ok())
+        .is_some_and(|(configured, media)| {
+            matches!(configured.scheme(), "http" | "https") && configured.origin() == media.origin()
+        })
+}
+
 /// The exact origin of an explicitly picked loopback HTTP(S) playlist.
 #[derive(Clone)]
 pub struct LoopbackOrigin(url::Origin);

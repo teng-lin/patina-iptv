@@ -47,13 +47,18 @@ rather than listing it under **More**, because only a press on Apple's button
 opens Apple's menu. Starting either kind of cast ends the other first, so one
 stream plays at a time. On Linux, Windows and handheld Android the destination
 sheet lists discovered receivers.
-The play bar controls pause, resume and channel changes.
+The play bar shows the controls available for the current cast, including
+channel changes. Direct Chromecast streaming uses the TV's own volume control.
 Choose this device in the picker to return playback locally. A channel change retires the previous stream while retaining
 the selected native route. Hiding the play bar does not stop playback.
 
-Patina creates a session URL for the selected receiver and keeps the upstream
-credentials and request headers on the sending device, so keep Patina running
-and connected while the receiver plays. On Android, Linux and Windows, Patina
+Chromecast first tries to play an eligible provider URL itself. Turn off
+**Let Chromecast use provider URLs** in **Settings → General** to keep the
+original URL on the sender. Patina can then send compatible audio and video
+over UDP or create a session URL that the TV fetches from Patina over HTTP.
+Those two methods keep provider URLs and request headers on the sender.
+**Chromecast HTTP relay** selects the HTTP method for every cast.
+On Android, Linux and Windows, Patina
 connects without a code when an AirPlay receiver accepts a temporary session. If the
 receiver requires a PIN, approve pairing on the receiver and enter the
 four-digit code it shows. Verified pairings are stored in Android Keystore, the
@@ -67,7 +72,7 @@ playback rate on the session's own connection. When a receiver supports only clo
 session's transport, Patina reports that remote stop could not be confirmed and
 retires the relay before reopening local playback.
 
-For the network sender (desktop and handheld Android),
+For the HTTP relay on desktop and handheld Android,
 `PATINA_CAST_RELAY_PORT` sets the TCP listener (default 49152; see the
 [firewall instructions](interaction.md#cast-live-tv)). AirPlay on Linux and
 Windows also has a UDP timing listener. It uses port 49153, or another free port
@@ -78,8 +83,9 @@ Casting requires a live HLS channel, a free provider viewing claim, and the main
 player outside PiP and outside the multiview grid: Cast is blocked while the
 grid shows. Casting a multiview tile watched full screen ends the multiview
 session, its other screens stopping with the main player. AirPlay requires a private IPv4 LAN interface
-and a receiver that can reach the sender's relay. The integration keeps media
-URLs and credentials inside the sender's relay; see [security](security.md#casting-on-the-local-network).
+and a receiver that can reach the sender's relay. See
+[Casting on the local network](security.md#casting-on-the-local-network)
+for the relay's security model.
 Physical acceptance results are separate from compile and headless checks.
 
 ## Device signals

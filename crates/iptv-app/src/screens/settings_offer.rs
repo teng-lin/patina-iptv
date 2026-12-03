@@ -18,6 +18,8 @@ pub const WIRED: &[&str] = &[
     "general.language",
     "general.double_back_to_exit",
     "general.airplay_casting",
+    "general.chromecast_provider_url",
+    "general.chromecast_http_relay",
     "channels.show_favorites",
     "channels.show_recent",
     "channels.show_all_channels",
@@ -230,6 +232,22 @@ pub fn offer(device: Device, key: &str) -> Offer {
         return Offer::Hidden;
     }
     let host = device.host;
+    if matches!(
+        key,
+        "general.chromecast_provider_url" | "general.chromecast_http_relay"
+    ) && (crate::host::is_tui_mode()
+        || !matches!(
+            host.platform,
+            iptv_core::capabilities::Platform::Android
+                | iptv_core::capabilities::Platform::Linux
+                | iptv_core::capabilities::Platform::Macos
+                | iptv_core::capabilities::Platform::Windows
+        )
+        || host.platform == iptv_core::capabilities::Platform::Android
+            && device.form_factor() == FormFactor::Tv)
+    {
+        return Offer::Hidden;
+    }
     if key == "general.airplay_casting"
         && !matches!(
             host.platform,

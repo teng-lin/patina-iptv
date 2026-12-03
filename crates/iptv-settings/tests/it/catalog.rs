@@ -73,6 +73,8 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
             GL,
             "",
         ),
+        ("general.chromecast_provider_url", boolean(true), GL, ""),
+        ("general.chromecast_http_relay", boolean(false), GL, ""),
         ("general.usage_statistics", boolean(false), GL, ""),
         (
             "general.app_update_frequency",

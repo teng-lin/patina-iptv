@@ -36,6 +36,20 @@ pub(crate) type VerifiedConnection = (Box<dyn Driver>, Credential);
 pub(crate) trait Backend: Send + Sync {
     fn protocol(&self) -> ProtocolId;
 
+    #[cfg(feature = "googlecast-streaming")]
+    fn streaming_address<'a>(
+        &'a self,
+        _route: &'a Route,
+    ) -> BoxFuture<'a, Result<SocketAddr, Error>> {
+        Box::pin(async {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                Stage::Connect,
+                Delivery::NotSent,
+            ))
+        })
+    }
+
     fn uses_credentials(&self) -> bool {
         false
     }

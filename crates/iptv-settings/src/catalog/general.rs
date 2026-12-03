@@ -118,6 +118,18 @@ pub static GENERAL: &[Setting] = &[
         boolean(cfg!(any(target_os = "linux", windows))),
         key("Show AirPlay receivers alongside Chromecast in the Cast picker."),
     ),
+    general(
+        "network",
+        "general.chromecast_provider_url",
+        boolean(true),
+        key("Let Chromecast try the original stream URL. The URL may contain provider credentials."),
+    ),
+    general(
+        "network",
+        "general.chromecast_http_relay",
+        boolean(false),
+        key("Always use the HTTP relay for Chromecast. Your TV may need firewall access."),
+    ),
     // default: ours
     general(
         "privacy",

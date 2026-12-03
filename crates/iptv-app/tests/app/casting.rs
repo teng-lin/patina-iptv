@@ -156,6 +156,7 @@ impl Port for FakeCast {
         &self,
         receiver: Receiver,
         _source: PlaySource,
+        _configured_provider: bool,
         pairing: iptv_runtime::cast::PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>> {
         assert!(matches!(
@@ -698,6 +699,26 @@ fn an_unconfirmed_system_stop_reports_the_receiver_result_and_releases_the_cast(
         Duration::from_secs(10),
         || iptv_app::player_has_source(0),
     ));
+}
+
+#[test]
+fn an_unconfirmed_provider_stop_keeps_local_playback_stopped() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    fake.states
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::ProviderStopUnconfirmed));
+    let mut fixture = select_generated_tv(home, &fake);
+    let app = &mut fixture.app;
+    step(app.wait_for("text:Could not confirm that the TV stopped playback."));
+    assert!(!iptv_app::player_has_source(0));
+    assert!(
+        !app.screen()
+            .matches("id:chooser-items >> text:Play here")
+            .unwrap()
+    );
+    assert_eq!(*fake.events.lock().unwrap(), ["load", "allow", "retire"]);
 }
 
 #[test]
@@ -1703,6 +1724,180 @@ fn open_loopback_cast(
             .press("id:chooser-items >> text:Generated Chromecast"),
     );
     fixture
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+const PROVIDER_CHANNEL: &str = "http://generated.example.test/channel.m3u8?generated=1";
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn open_provider_cast(
+    home: crate::isolated::Home,
+    receiver: &iptv_cast::test_support::Receiver,
+    provider_urls: bool,
+    playlist_url: &str,
+) -> personalization::Fixture {
+    use iptv_providers::{SecretUrl, model::SourceConfig};
+
+    iptv_app::install_test_loopback_cast(receiver.address());
+    let playlist =
+        format!("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{PROVIDER_CHANNEL}\n");
+    let mut settings = Settings::new();
+    settings
+        .set("guide.after_choosing", Value::choice("stay"))
+        .unwrap();
+    settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    settings
+        .set("playlists.max_connections", Value::Int(1))
+        .unwrap();
+    settings
+        .set(
+            "general.chromecast_provider_url",
+            Value::Bool(provider_urls),
+        )
+        .unwrap();
+    let mut fixture = personalization::launch_playlist(
+        home,
+        settings,
+        false,
+        &playlist,
+        |path, id| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            let mut source = store.source(id).unwrap().unwrap().source;
+            let SourceConfig::M3u(config) = &mut source.config else {
+                unreachable!()
+            };
+            config.location = SecretUrl::new(playlist_url);
+            store.update_source(id, &source).unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press_key("right"));
+    browse_fixture::choose_fullscreen(app);
+    open_cast(app);
+    step(app.wait_for("id:chooser-items >> text:Generated Chromecast"));
+    step(app.press("id:chooser-items >> text:Generated Chromecast"));
+    fixture
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn chromecast_tries_the_provider_url_before_a_patina_transport() {
+    use iptv_cast::test_support::{Event, Load, Receiver};
+
+    let Some(home) = isolated!() else { return };
+    let runtime = cast_fixture_runtime();
+    let (cert, key) = cast_fixture_keys();
+    let receiver = runtime.block_on(Receiver::start(
+        Load::ExpectUrl(PROVIDER_CHANNEL),
+        cert,
+        key,
+    ));
+    let mut fixture = open_provider_cast(
+        home,
+        &receiver,
+        true,
+        "http://generated.example.test/playlist.m3u",
+    );
+    let app = &mut fixture.app;
+    step(
+        app.wait_outside("provider playback settles", Duration::from_secs(10), || {
+            receiver.events().contains(&Event::Load)
+                && !iptv_app::cast_busy()
+                && !iptv_app::player_has_source(0)
+        }),
+    );
+    open_cast(app);
+    step(app.press("id:chooser-items >> text:This device"));
+    step(app.wait_outside(
+        "the receiver stops the provider stream",
+        Duration::from_secs(10),
+        || receiver.events().contains(&Event::Stop) && iptv_app::player_has_source(0),
+    ));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn cast_fixture_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn cast_fixture_keys() -> (Vec<u8>, Vec<u8>) {
+    let keys = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    (keys.cert.der().to_vec(), keys.key_pair.serialize_der())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn chromecast_falls_back_when_the_provider_load_fails_after_buffering() {
+    use iptv_cast::test_support::{Event, Load, Receiver};
+
+    let Some(home) = isolated!() else { return };
+    let runtime = cast_fixture_runtime();
+    let (cert, key) = cast_fixture_keys();
+    let receiver = runtime.block_on(Receiver::start_sequence(
+        vec![Load::ProviderError(PROVIDER_CHANNEL), Load::ExpectRelay],
+        cert,
+        key,
+    ));
+    let mut fixture =
+        open_provider_cast(home, &receiver, true, "http://generated.example.test/list");
+    step(
+        fixture
+            .app
+            .wait_outside("relay LOAD after provider", Duration::from_secs(15), || {
+                receiver
+                    .events()
+                    .iter()
+                    .filter(|event| **event == Event::Load)
+                    .count()
+                    == 2
+                    && !iptv_app::cast_busy()
+                    && iptv_app::player_has_source(0)
+            }),
+    );
+    runtime.block_on(receiver.finish()).unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn chromecast_provider_opt_out_uses_a_patina_transport() {
+    let Some(home) = isolated!() else { return };
+    test_chromecast_keeps_provider_url_on_sender(home, false, "http://generated.example.test/list");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn chromecast_keeps_urls_from_other_origins_on_the_sender() {
+    let Some(home) = isolated!() else { return };
+    test_chromecast_keeps_provider_url_on_sender(home, true, "http://different.example.test/list");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn test_chromecast_keeps_provider_url_on_sender(
+    home: crate::isolated::Home,
+    provider_urls: bool,
+    playlist_url: &str,
+) {
+    use iptv_cast::test_support::{Event, Load, Receiver};
+
+    let runtime = cast_fixture_runtime();
+    let (cert, key) = cast_fixture_keys();
+    let receiver = runtime.block_on(Receiver::start(Load::ExpectRelay, cert, key));
+    let mut fixture = open_provider_cast(home, &receiver, provider_urls, playlist_url);
+    step(
+        fixture
+            .app
+            .wait_outside("relay LOAD", Duration::from_secs(10), || {
+                receiver.events().contains(&Event::Load) && !iptv_app::cast_busy()
+            }),
+    );
+    runtime.block_on(receiver.finish()).unwrap();
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

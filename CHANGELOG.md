@@ -7,6 +7,14 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Added
+
+- Chromecast can play a live channel from its provider on desktop and on
+  Android phones and tablets. Turn off **Let Chromecast use provider URLs**
+  in Settings to keep the URL on the sender. Patina can send compatible
+  channels over UDP and falls back to its HTTP relay when streaming cannot
+  start. **Chromecast HTTP relay** always selects the relay.
+
 ### Fixed
 
 - Patina retries sooner if a temporary network failure interrupts the

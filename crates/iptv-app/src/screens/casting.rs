@@ -257,6 +257,7 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
     let current = move || runtime().cast_intent_current(ticket);
     ui.cast.state.update(|state| {
         state.busy = true;
+        state.provider_stop_unconfirmed = false;
         state.connecting = match &receiver {
             Target::Network(network) => Some(network.id.clone()),
             Target::AirPlay => None,
@@ -309,7 +310,14 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                 let grant = check().await?;
                 let pairing = crate::screens::cast_pairing::prompt(ui.cast, ticket);
                 let prepared = owner
-                    .prepare_cast(ticket, network.clone(), source.clone(), grant, pairing)
+                    .prepare_cast(
+                        ticket,
+                        network.clone(),
+                        source.clone(),
+                        &authority,
+                        grant,
+                        pairing,
+                    )
                     .await;
                 crate::screens::cast_pairing::close_for(ui.cast, ticket);
                 let prepared = prepared?;
@@ -334,6 +342,11 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                     };
                     match result {
                         Err(Error::StopUnconfirmed) => report(Error::StopUnconfirmed),
+                        Err(Error::ProviderStopUnconfirmed) => {
+                            ui.cast.state.update(|state| state.remote = false);
+                            ui.playback.playing.set(None);
+                            return Err(Error::ProviderStopUnconfirmed);
+                        }
                         result => result?,
                     }
                 }
@@ -406,7 +419,7 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                 && let Target::Network(receiver) = receiver
             {
                 crate::screens::cast_pairing::offer_forget(ui.cast, ticket, receiver, e);
-            } else if !returning_local {
+            } else if !returning_local || e == Error::ProviderStopUnconfirmed {
                 report(e);
                 if crate::host::LINUX
                     && current()
@@ -434,9 +447,9 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                 }
             }
 
-            if retired && pending_stop_current(ui.cast) {
-                // The old receiver is already stopped. Preserve the viewer's Stop
-                // even when the switch failed after releasing its local surface.
+            if retired && (pending_stop_current(ui.cast) || e == Error::ProviderStopUnconfirmed) {
+                // Preserve Stop and avoid starting a second input while a TV may
+                // still be fetching directly from the provider.
                 ui.playback.playing.set(None);
             } else if current() || returning_local {
                 ui.playback.paused.set(old_paused);
@@ -462,6 +475,11 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                     }
                 }
             }
+            if e == Error::ProviderStopUnconfirmed {
+                ui.cast
+                    .state
+                    .update(|state| state.provider_stop_unconfirmed = true);
+            }
             if transferred {
                 owner.parental_end_transfer(&target);
             }
@@ -482,15 +500,20 @@ fn monitor(ui: Ui, ticket: u64) {
         }
         crate::wiring::tasks::spawn_in_app(async move {
             match runtime().poll_cast(ticket).await {
-                ended @ (Ok(RemoteState::Ended) | Err(Error::StopUnconfirmed))
+                ended @ (Ok(RemoteState::Ended)
+                | Err(Error::StopUnconfirmed | Error::ProviderStopUnconfirmed))
                     if runtime().cast_target().is_none() && ui.cast.remote.get_untracked() =>
                 {
-                    ui.cast.state.update(|state| state.remote = false);
+                    let unconfirmed = ended == Err(Error::ProviderStopUnconfirmed);
+                    ui.cast.state.update(|state| {
+                        state.remote = false;
+                        state.provider_stop_unconfirmed = unconfirmed;
+                    });
                     ui.playback.playing.set(None);
                     if let Err(error) = ended {
                         report(error);
                     }
-                    if !ui.cast.busy.get_untracked() {
+                    if !unconfirmed && !ui.cast.busy.get_untracked() {
                         open_chooser(ui, ChooserKind::CastEnded);
                     }
                 }
@@ -589,16 +612,23 @@ fn control(ui: Ui, command: Command, resume_local: bool) {
             }
         });
         match result {
-            Ok(()) | Err(Error::StopUnconfirmed) if command == Command::Stop => {
+            Ok(()) | Err(Error::StopUnconfirmed | Error::ProviderStopUnconfirmed)
+                if command == Command::Stop =>
+            {
                 // The monitor may already have reported this result and cleared the cast.
                 if ui.cast.remote.get_untracked()
                     && let Err(error) = result
                 {
                     report(error);
                 }
-                ui.cast.state.update(|state| state.remote = false);
+                ui.cast.state.update(|state| {
+                    state.remote = false;
+                    state.provider_stop_unconfirmed |=
+                        result == Err(Error::ProviderStopUnconfirmed);
+                });
                 ui.playback.playing.set(None);
                 if resume_local
+                    && result != Err(Error::ProviderStopUnconfirmed)
                     && !pending_stop_current(ui.cast)
                     && let Some(ch) = schedule().find_channel(&key)
                 {
@@ -612,7 +642,13 @@ fn control(ui: Ui, command: Command, resume_local: bool) {
                 // The monitor ended the cast meanwhile and, this command
                 // being busy, left its Play here unasked (a Stop queued
                 // meanwhile wants nothing here).
-                if ui.playback.playing.get_untracked().is_none() && !pending_stop_current(ui.cast) {
+                if ui.playback.playing.get_untracked().is_none()
+                    && !pending_stop_current(ui.cast)
+                    && !ui
+                        .cast
+                        .state
+                        .with_untracked(|state| state.provider_stop_unconfirmed)
+                {
                     open_chooser(ui, ChooserKind::CastEnded);
                 }
             }
@@ -635,7 +671,11 @@ fn pending_local_current(cast: crate::screens::casting::CastUi) -> bool {
 pub(crate) fn finish_pending_stop(ui: Ui) {
     let stop_requested = pending_stop_current(ui.cast);
     ui.cast.state.update(|state| state.stop_pending = None);
-    let local = pending_local_current(ui.cast);
+    let local = pending_local_current(ui.cast)
+        && !ui
+            .cast
+            .state
+            .with_untracked(|state| state.provider_stop_unconfirmed);
     ui.cast.state.update(|state| state.local_pending = None);
     if ui.cast.remote.get_untracked() {
         if stop_requested {
@@ -728,7 +768,9 @@ fn report(error: Error) {
         Error::Busy => notify(tr("No provider connection is available.")),
         Error::Denied => notify(tr("Playback is no longer authorized.")),
         Error::Unsupported => notify(tr("This channel cannot be cast.")),
-        Error::StopUnconfirmed => notify(tr("Could not confirm that the TV stopped playback.")),
+        Error::StopUnconfirmed | Error::ProviderStopUnconfirmed => {
+            notify(tr("Could not confirm that the TV stopped playback."))
+        }
     }
 }
 

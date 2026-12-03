@@ -90,6 +90,8 @@ impl std::error::Error for Error {}
 pub enum Diagnostic {
     /// The receiver reported a media load failure without further detail.
     MediaLoadFailed,
+    /// The receiver reported this media session idle because playback failed.
+    MediaPlaybackFailed,
     TimingListener {
         local_addr: SocketAddr,
     },

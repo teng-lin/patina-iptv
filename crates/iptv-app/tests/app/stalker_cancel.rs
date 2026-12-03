@@ -428,6 +428,7 @@ impl iptv_runtime::cast::Port for PendingCastPort {
         &self,
         _receiver: iptv_core::cast::Receiver,
         _source: iptv_core::playback::PlaySource,
+        _configured_provider: bool,
         _pairing: iptv_runtime::cast::PairingPrompt,
     ) -> iptv_runtime::cast::Task<'_, Box<dyn iptv_runtime::cast::Prepared>> {
         Box::pin(async { Err(iptv_core::cast::Error::Cancelled) })

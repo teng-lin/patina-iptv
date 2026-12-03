@@ -36,6 +36,14 @@ pub(crate) struct GoogleCast {
 }
 
 impl GoogleCast {
+    async fn resolve(&self, route: &Route) -> Result<SocketAddr, Error> {
+        route
+            .payload::<Endpoint>()
+            .ok_or_else(connect_error)?
+            .resolve(self)
+            .await
+    }
+
     /// Browse through `deadline`, reporting each change. With `wanted`, stop
     /// shortly after that identity resolves.
     async fn discover_endpoints(
@@ -151,6 +159,14 @@ impl Backend for GoogleCast {
         ProtocolId::new("googlecast")
     }
 
+    #[cfg(feature = "googlecast-streaming")]
+    fn streaming_address<'a>(
+        &'a self,
+        route: &'a Route,
+    ) -> BoxFuture<'a, Result<SocketAddr, Error>> {
+        Box::pin(self.resolve(route))
+    }
+
     fn discover(&self, deadline: Instant, sink: ScanSink) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
             // Publish each change as it resolves so a picker can list
@@ -181,11 +197,7 @@ impl Backend for GoogleCast {
     ) -> BoxFuture<'a, Result<BackendConnect, Error>> {
         Box::pin(async move {
             let deadline = Instant::now() + CONNECT_WINDOW;
-            let address = route
-                .payload::<Endpoint>()
-                .ok_or_else(connect_error)?
-                .resolve(self)
-                .await?;
+            let address = self.resolve(route).await?;
             let wire = WireSession::connect_bounded(address, deadline)
                 .await
                 .map_err(|(error, delivery)| translate(error, Stage::Connect, delivery))?;
@@ -281,7 +293,9 @@ impl CastDriver {
             .map_err(|error| translate(error, Stage::Load, Delivery::Acknowledged))?;
         self.owned = Some(id);
         let observation = match super::state(&reply, id) {
-            Ok(Status::Playing | Status::Paused | Status::Buffering) => self.snapshot(&reply, id),
+            Ok(Status::Playing | Status::Paused | Status::Buffering | Status::Failed) => {
+                self.snapshot(&reply, id)
+            }
             _ => Observation::playback(Playback::Accepted),
         };
         Ok(observation)
@@ -303,11 +317,14 @@ impl CastDriver {
             }
             Ok(Status::Buffering) => Playback::Buffering,
             Ok(Status::Finished | Status::Canceled) => Playback::Ended,
-            Ok(Status::Failed) => Playback::Failed(Error::new(
-                ErrorKind::ReceiverRefused,
-                Stage::Observe,
-                Delivery::NotSent,
-            )),
+            Ok(Status::Failed) => Playback::Failed(
+                Error::new(
+                    ErrorKind::ReceiverRefused,
+                    Stage::Observe,
+                    Delivery::NotSent,
+                )
+                .with_diagnostic(Diagnostic::MediaPlaybackFailed),
+            ),
             Ok(Status::Interrupted) | Err(WireError::Ended) => {
                 if other_active_media(reply, id) {
                     Playback::OwnershipLost
@@ -444,14 +461,19 @@ impl CastDriver {
         })
     }
 
-    async fn reconcile(&mut self) -> Result<i64, Error> {
+    async fn reconcile(&mut self) -> Result<Option<i64>, Error> {
         let deadline = Instant::now() + RECONCILE;
-        if let Some(mut pending) = self.pending.take()
-            && let Ok(Ok(Ok(reply))) = timeout(RECONCILE / 2, &mut pending.reply).await
-            && let Ok(id) = super::load_instance(&reply, &pending.url, Some(&self.token))
-        {
-            self.owned = Some(id);
-            return Ok(id);
+        if let Some(mut pending) = self.pending.take() {
+            match timeout(RECONCILE / 2, &mut pending.reply).await {
+                Ok(Ok(Err(WireError::LoadFailed))) => return Ok(None),
+                Ok(Ok(Ok(reply))) => {
+                    if let Ok(id) = super::load_instance(&reply, &pending.url, Some(&self.token)) {
+                        self.owned = Some(id);
+                        return Ok(Some(id));
+                    }
+                }
+                _ => {}
+            }
         }
         let status = timeout_at(deadline, self.wire().media(json!({"type":"GET_STATUS"})))
             .await
@@ -461,13 +483,16 @@ impl CastDriver {
             .map_err(|error| translate(error, Stage::Stop, Delivery::NotSent))?
             .ok_or_else(|| Error::new(ErrorKind::Protocol, Stage::Stop, Delivery::NotSent))?;
         self.owned = Some(id);
-        Ok(id)
+        Ok(Some(id))
     }
 
     async fn stop_owned(&mut self) -> Result<StopOutcome, Error> {
-        let id = match self.owned {
-            Some(id) => id,
+        let owned = match self.owned {
+            Some(id) => Some(id),
             None => self.reconcile().await?,
+        };
+        let Some(id) = owned else {
+            return Ok(StopOutcome::AlreadyEnded);
         };
         let status = self
             .wire()

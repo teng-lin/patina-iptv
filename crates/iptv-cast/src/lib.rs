@@ -9,6 +9,8 @@ pub mod discovery;
 #[doc(hidden)]
 pub mod googlecast;
 pub(crate) mod sender;
+#[cfg(feature = "googlecast-streaming")]
+pub mod streaming;
 #[cfg(any(all(test, feature = "googlecast"), feature = "test-support"))]
 #[doc(hidden)]
 #[path = "googlecast/tests/fixture.rs"]

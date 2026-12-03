@@ -43,6 +43,7 @@ iptv-runtime/src/native/execution.rs	network runtime initialization failed
 # Fixed Windows object name the installer waits on (windows-installer.iss).
 iptv-runtime/src/native/app_updates.rs	Local\\com.hantekllc.iptvrs.running
 # Transport identifier, invariant product name and internal verification diagnostics.
+iptv-runtime/src/cast.rs	User-Agent
 iptv-runtime/src/native/app_updates.rs	Patina
 iptv-runtime/src/native/app_updates/github.rs	Accept
 iptv-runtime/src/native/app_updates/github.rs	Patina

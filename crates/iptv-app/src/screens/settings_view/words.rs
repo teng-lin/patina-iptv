@@ -143,6 +143,8 @@ pub fn label(key: &str) -> &'static str {
         "general.user_agent" => tr("Default User-Agent"),
         "general.udp_proxy" => tr("UDP relay"),
         "general.airplay_casting" => tr("AirPlay casting"),
+        "general.chromecast_provider_url" => tr("Let Chromecast use provider URLs"),
+        "general.chromecast_http_relay" => tr("Chromecast HTTP relay"),
         "general.usage_statistics" => tr("Share anonymous usage counts"),
         "general.app_update_frequency" => tr("Automatically check for app updates"),
         "general.auto_update" => tr("Update by itself"),

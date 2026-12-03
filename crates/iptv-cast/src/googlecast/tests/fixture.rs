@@ -39,6 +39,9 @@ pub fn sender(address: SocketAddr) -> Result<Cast, Error> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Load {
     Immediate,
+    ExpectUrl(&'static str),
+    ProviderError(&'static str),
+    ExpectRelay,
     FetchRelay,
     Refuse,
     /// Acknowledge LOAD as loading, then leave every later media request
@@ -64,13 +67,21 @@ pub struct Receiver {
 
 impl Receiver {
     pub async fn start(load: Load, certificate: Vec<u8>, private_key: Vec<u8>) -> Self {
-        Self::start_inner(load, certificate, private_key, None, false).await
+        Self::start_inner(vec![load], certificate, private_key, None, false).await
+    }
+
+    pub async fn start_sequence(
+        loads: Vec<Load>,
+        certificate: Vec<u8>,
+        private_key: Vec<u8>,
+    ) -> Self {
+        Self::start_inner(loads, certificate, private_key, None, false).await
     }
 
     /// The media receiver application is already running, as after another
     /// sender launched it.
     pub async fn start_running(load: Load, certificate: Vec<u8>, private_key: Vec<u8>) -> Self {
-        Self::start_inner(load, certificate, private_key, None, true).await
+        Self::start_inner(vec![load], certificate, private_key, None, true).await
     }
 
     pub async fn start_with_rejected_stop(
@@ -79,7 +90,7 @@ impl Receiver {
         release: oneshot::Receiver<()>,
     ) -> Self {
         Self::start_inner(
-            Load::Immediate,
+            vec![Load::Immediate],
             certificate,
             private_key,
             Some(release),
@@ -89,7 +100,7 @@ impl Receiver {
     }
 
     async fn start_inner(
-        load: Load,
+        loads: Vec<Load>,
         certificate: Vec<u8>,
         private_key: Vec<u8>,
         reject_stop: Option<oneshot::Receiver<()>>,
@@ -108,12 +119,17 @@ impl Receiver {
         let events = Arc::new(Mutex::new(Vec::new()));
         let observations = events.clone();
         let driver = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await?;
-            let socket = TlsAcceptor::from(Arc::new(config)).accept(socket).await?;
-            let mut receiver = ReceiverState::new(load, observations);
-            receiver.reject_stop = reject_stop;
-            receiver.running = running;
-            receiver.serve(socket).await
+            let acceptor = TlsAcceptor::from(Arc::new(config));
+            let mut reject_stop = reject_stop;
+            for load in loads {
+                let (socket, _) = listener.accept().await?;
+                let socket = acceptor.accept(socket).await?;
+                let mut receiver = ReceiverState::new(load, observations.clone());
+                receiver.reject_stop = reject_stop.take();
+                receiver.running = running;
+                receiver.serve(socket).await?;
+            }
+            Ok(())
         });
         Self {
             address,
@@ -273,6 +289,26 @@ impl ReceiverState {
                     return Ok(json!({"type":"LOAD_FAILED"}));
                 }
                 self.media = request["media"].clone();
+                match self.load {
+                    Load::ExpectUrl(url) | Load::ProviderError(url) => {
+                        assert_eq!(self.media["contentId"], url);
+                        assert_eq!(self.media["contentType"], "application/x-mpegurl");
+                    }
+                    Load::ExpectRelay => {
+                        let url =
+                            url::Url::parse(self.media["contentId"].as_str().unwrap()).unwrap();
+                        assert_eq!(url.host_str(), Some("127.0.0.1"));
+                        assert_eq!(self.media["contentType"], "application/x-mpegurl");
+                        return Ok(json!({"type":"LOAD_FAILED"}));
+                    }
+                    _ => {}
+                }
+                if matches!(self.load, Load::ProviderError(_)) {
+                    self.state = Some("BUFFERING");
+                    return Ok(json!({"type":"MEDIA_STATUS","status":[{
+                        "mediaSessionId":MEDIA_ID, "playerState":"BUFFERING", "media":self.media,
+                    }]}));
+                }
                 if self.load == Load::FetchRelay {
                     fetch_relay(self.media["contentId"].as_str().unwrap()).await?;
                     self.note(Event::FetchedRelay);
@@ -298,7 +334,15 @@ impl ReceiverState {
                 }
                 self.state = None;
             }
-            Some("GET_STATUS") => {}
+            Some("GET_STATUS") => {
+                if self.state == Some("BUFFERING") && matches!(self.load, Load::ProviderError(_)) {
+                    self.state = None;
+                    return Ok(json!({"type":"MEDIA_STATUS","status":[{
+                        "mediaSessionId":MEDIA_ID, "playerState":"IDLE", "idleReason":"ERROR",
+                        "media":self.media,
+                    }]}));
+                }
+            }
             _ => panic!("unexpected media request"),
         }
         let entry = self.state.map(|state| {

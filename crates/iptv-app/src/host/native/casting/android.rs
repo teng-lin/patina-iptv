@@ -7,7 +7,7 @@ use super::{
 };
 use iptv_cast::{
     Availability, Credential, CredentialKey, CredentialStore, Feature, Link, Playback, StoreError,
-    Updates,
+    Updates, streaming::StreamingState,
 };
 use iptv_core::cast::{Command, Error};
 use iptv_runtime::cast::Remote;
@@ -253,6 +253,37 @@ impl PlaybackLease {
 
     pub(super) fn state(&self) -> watch::Receiver<ServiceState> {
         self.state.clone()
+    }
+
+    pub(super) fn activate_direct(
+        &mut self,
+        remote: &Arc<super::direct::Playing>,
+        mut streaming: watch::Receiver<StreamingState>,
+    ) {
+        let Some(mut commands) = self.commands.take() else {
+            return;
+        };
+        update_playback(self.id, 1, 0);
+        let mut state = self.state();
+        let remote = Arc::downgrade(remote);
+        tokio::spawn(async move {
+            let requested_stop = async {
+                while let Some(command) = commands.recv().await {
+                    if command == Command::Stop {
+                        return true;
+                    }
+                }
+                false
+            };
+            let stop = tokio::select! {
+                stopped = stopped(&mut state) => stopped,
+                _ = streaming.wait_for(|state| matches!(state, StreamingState::Ended | StreamingState::Failed)) => true,
+                stop = requested_stop => stop,
+            };
+            if stop && let Some(remote) = remote.upgrade() {
+                let _ = remote.stop_checked().await;
+            }
+        });
     }
 
     pub(super) fn activate(&mut self, remote: &Arc<Playing>, mut updates: Updates) {

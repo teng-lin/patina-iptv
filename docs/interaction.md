@@ -1021,7 +1021,7 @@ system menu may first say that Patina is recording.
 
 ## Cast live TV
 
-On Linux, macOS, or Windows, play a live HLS channel and select **Cast to TV** in
+On Linux, macOS, Windows, or an Android phone or tablet, play a live HLS channel and select **Cast to TV** in
 the playback bar. Receivers appear as they answer the search. Select your
 Chromecast; while Patina connects, the list marks that receiver. **Play here**
 brings playback back to the desktop. Ending a cast, or a cast that cannot
@@ -1041,11 +1041,23 @@ in the system's own key-view order. On iPad, **AirPlay** is the play bar's only
 destination button (there is no Chromecast sender), and a tap on it opens
 Apple's menu.
 
-The receiver fetches the video over an HTTP connection back to Patina. If the
-receiver appears in the picker but Patina reports that the TV did not request
-the stream, allow the inbound TCP port named in that message from the receiver's
-IP. The default is TCP 49152. Check that Wi-Fi client isolation allows devices
-on the network to reach the desktop.
+Patina first lets Chromecast try supported media URLs from the origin entered
+for a playlist or Xtream account. Streams that require request headers, URLs
+from other origins and casts with live parental controls use Patina's playback
+paths. Turn off **Settings → General → Let
+Chromecast use provider URLs** to keep the original URL on the sender.
+
+When provider playback fails to start, Patina tries Google Cast Streaming for
+compatible H.264 and AAC channels. Use the TV remote to adjust volume during
+this mode. Both methods work without inbound access to Patina's HTTP relay.
+
+When Google Cast Streaming cannot start, Patina tries its HTTP relay.
+Turn on **Settings → General → Chromecast HTTP relay** to use the relay for
+every new cast. The receiver fetches the video over an HTTP connection back
+to Patina. If Patina reports that the TV did not request the stream, allow
+the inbound TCP port named in the message from the receiver's IP. The default
+is TCP 49152. Check that Wi-Fi client isolation allows devices on the network
+to reach the sender.
 
 For example, on Linux with UFW, replace the example IP with your receiver's
 address:
@@ -1063,7 +1075,8 @@ sudo ufw allow from 192.0.2.10 to any port 49153 proto udp
 
 ### Windows firewall
 
-Windows Defender Firewall asks the first time Patina listens for a receiver.
+Windows Defender Firewall asks when Patina first listens for a receiver using
+the HTTP relay or AirPlay timing.
 Select **Allow access** for the kind of network your TV is on, usually
 **Private networks**. If you dismissed the prompt, or casting reports that the
 TV did not request the stream or that AirPlay timing did not arrive, open

@@ -12,8 +12,8 @@ use tokio::{
 };
 
 use super::{
-    Availability, Command, Confirmation, Delivery, Driver, Error, ErrorKind, Link, Media,
-    Observation, PeerTrust, Playback, Snapshot, Stage, StopOutcome, service::Runtime,
+    Availability, Command, Confirmation, Delivery, Diagnostic, Driver, Error, ErrorKind, Link,
+    Media, Observation, PeerTrust, Playback, Snapshot, Stage, StopOutcome, service::Runtime,
 };
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -301,6 +301,8 @@ async fn run(
     match load {
         Ok(observation) => snapshot.apply(observation),
         Err(error) => {
+            let rejected = error.delivery() == Delivery::Acknowledged
+                && error.diagnostic() == Some(&Diagnostic::MediaLoadFailed);
             // A caller that explicitly closes concurrently with a failed
             // load has chosen local-only teardown. Otherwise reconcile once.
             snapshot.apply(Observation::playback(Playback::Failed(error)));
@@ -312,6 +314,8 @@ async fn run(
             };
             let result = if close {
                 Err(stop_error(ErrorKind::Unavailable, Delivery::NotSent))
+            } else if rejected {
+                Ok(StopOutcome::AlreadyEnded)
             } else if let Some(outcome) = abandoned {
                 Ok(outcome)
             } else {
@@ -452,6 +456,9 @@ fn terminal_result(snapshot: &Snapshot) -> Option<Result<StopOutcome, Error>> {
         Playback::Ended | Playback::NoLongerPresent => Some(Ok(StopOutcome::AlreadyEnded)),
         Playback::OwnershipLost => {
             Some(Err(stop_error(ErrorKind::OwnershipLost, Delivery::NotSent)))
+        }
+        Playback::Failed(error) if error.diagnostic() == Some(&Diagnostic::MediaPlaybackFailed) => {
+            Some(Ok(StopOutcome::AlreadyEnded))
         }
         Playback::Failed(error) => Some(Err(stop_error(error.kind(), Delivery::NotSent))),
         _ if snapshot.link() == Link::Disconnected => {

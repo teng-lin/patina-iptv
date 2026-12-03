@@ -15,6 +15,8 @@ pub struct State {
     /// command was in flight: shown at once, applied once it settles.
     pub paused_intent: Option<bool>,
     pub remote: bool,
+    /// A provider cast ended without confirming the receiver stopped fetching.
+    pub provider_stop_unconfirmed: bool,
     /// The network receiver a handoff in progress is connecting to.
     pub connecting: Option<String>,
     pairing: Option<Pairing>,
@@ -31,6 +33,7 @@ impl Default for State {
             stop_pending: None,
             paused_intent: None,
             remote: false,
+            provider_stop_unconfirmed: false,
             connecting: None,
             pairing: None,
         }

@@ -133,4 +133,8 @@ impl ExternalPlaybackAuthorization {
     pub fn is_current(&self) -> bool {
         self.access.playback_current(&self.target, &self.grants)
     }
+
+    pub(crate) fn permits_receiver_fetch(&self) -> bool {
+        !self.access.access.policy.live
+    }
 }

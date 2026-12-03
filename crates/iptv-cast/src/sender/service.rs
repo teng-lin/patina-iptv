@@ -415,6 +415,27 @@ impl Runtime {
 }
 
 impl Cast {
+    /// Resolve the selected route for a direct stream without launching a
+    /// receiver app. The returned endpoint has the same identity checks as
+    /// a media connection.
+    #[cfg(feature = "googlecast-streaming")]
+    pub async fn streaming_address(&self, route: &Route) -> Result<std::net::SocketAddr, Error> {
+        self.verify_owner(route, Stage::Connect)?;
+        self.inner.runtime.check(Stage::Connect)?;
+        let inner = self.inner.clone();
+        let route = route.clone();
+        let worker = self.inner.runtime.handle.spawn(async move {
+            inner
+                .backend(&route)
+                .ok_or_else(|| connect_error(ErrorKind::Unsupported))?
+                .streaming_address(&route)
+                .await
+        });
+        AbortOnDropHandle::new(worker)
+            .await
+            .map_err(|_| connect_error(ErrorKind::Unavailable))?
+    }
+
     pub fn builder() -> CastBuilder {
         CastBuilder {
             credentials: CredentialBook::new(MemoryStore::default()),

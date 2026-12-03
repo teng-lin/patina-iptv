@@ -86,6 +86,7 @@ pub enum Error {
     PairingInvalid,
     PairingIdentityChanged,
     StopUnconfirmed,
+    ProviderStopUnconfirmed,
     Busy,
     Denied,
     Unsupported,

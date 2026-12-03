@@ -5,6 +5,22 @@ use crate::googlecast::tests::{answer, next_request, session_pair};
 const URL: &str = "http://example.test/generated/index.m3u8";
 const TRANSPORT: &str = "synthetic-app";
 
+#[cfg(feature = "googlecast-streaming")]
+#[tokio::test]
+async fn resolving_a_streaming_address_does_not_open_the_media_receiver() {
+    let receiver = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let address = receiver.local_addr().unwrap();
+    let cast = crate::test_support::sender(address).unwrap();
+    let discovery = cast.discover(Duration::from_secs(1)).await.unwrap();
+    let route = &discovery.routes()[0];
+    assert_eq!(cast.streaming_address(route).await.unwrap(), address);
+    assert_eq!(
+        receiver.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 fn status(request: &Value, entries: Value) -> Value {
     json!({"type":"MEDIA_STATUS", "requestId":request["requestId"], "status":entries})
 }

@@ -20,13 +20,19 @@ mod pairing;
 pub(crate) mod port;
 pub use pairing::{PairingPrompt, PairingRequest, pairing_prompt};
 pub use port::{
-    Admitted, AirPlayMode, Authorization, DiscoveryProgress, NativePort, Port, Prepared, Remote,
-    Retirement, Task,
+    Admitted, AirPlayMode, Authorization, DiscoveryProgress, GoogleCastMode, NativePort, Port,
+    Prepared, Remote, Retirement, Task,
 };
 
 impl port::AuthorizationServices for crate::store_service::Services {}
 
 impl Authorization {
+    /// A TV fetching from the provider can keep playing after losing its
+    /// connection to Patina. Keep live parental policy on a Patina-owned input.
+    pub fn permits_receiver_fetch(&self) -> bool {
+        self.grant.permits_receiver_fetch()
+    }
+
     fn services(&self) -> &crate::store_service::Services {
         (&*self.services as &dyn std::any::Any)
             .downcast_ref::<crate::store_service::Services>()
@@ -50,6 +56,40 @@ impl Authorization {
             }
         }
         Err(Error::Denied)
+    }
+}
+
+fn configured_provider_url(
+    authority: &iptv_guide::playback::ResolutionAuthority,
+    source: &PlaySource,
+) -> bool {
+    use iptv_providers::{
+        content_url::{same_http_origin, validate},
+        model::{SourceConfig, StreamLocator},
+        xtream::{DEFAULT_USER_AGENT, normalize_server_url},
+    };
+
+    if validate(&source.url).is_err() {
+        return false;
+    }
+    match authority.config() {
+        SourceConfig::M3u(config) => {
+            source.headers.is_empty() && same_http_origin(config.location.expose(), &source.url)
+        }
+        SourceConfig::Xtream(config) => {
+            let headers_supported = source.headers.is_empty()
+                || (matches!(authority.channel().stream, StreamLocator::Xtream { .. })
+                    && config
+                        .user_agent
+                        .as_deref()
+                        .is_none_or(|ua| ua.trim().is_empty())
+                    && matches!(source.headers.as_slice(), [(name, value)]
+                        if name.eq_ignore_ascii_case("User-Agent") && value == DEFAULT_USER_AGENT));
+            headers_supported
+                && normalize_server_url(&config.server_url)
+                    .is_ok_and(|origin| same_http_origin(&origin, &source.url))
+        }
+        SourceConfig::Stalker(_) => false,
     }
 }
 pub struct Destination {
@@ -86,10 +126,11 @@ async fn retire_abandoned(
     services: &crate::store_service::Services,
     remote: Arc<dyn Remote>,
     claim: Box<dyn Send>,
-) {
-    remote.retire().await;
+) -> Result<(), Error> {
+    let stopped = remote.retire_checked().await;
     drop(claim);
     drop(services.spawn(async move { remote.command(Command::Stop).await }));
+    stopped
 }
 
 struct CancelOnDrop(CancelToken);
@@ -171,6 +212,15 @@ impl Runtime {
             AirPlayMode::Disabled
         };
         port.configure_airplay(mode);
+        port.configure_google_cast(
+            if self.setting_flag(iptv_settings::keys::CHROMECAST_HTTP_RELAY) {
+                GoogleCastMode::HttpRelay
+            } else if self.setting_flag(iptv_settings::keys::CHROMECAST_PROVIDER_URL) {
+                GoogleCastMode::PreferProvider
+            } else {
+                GoogleCastMode::PreferStreaming
+            },
+        );
         Ok(port)
     }
 
@@ -251,6 +301,7 @@ impl Runtime {
         ticket: u64,
         receiver: Receiver,
         source: PlaySource,
+        authority: &iptv_guide::playback::ResolutionAuthority,
         grant: ExternalPlaybackAuthorization,
         pairing: PairingPrompt,
     ) -> Result<Box<dyn Prepared>, Error> {
@@ -260,6 +311,8 @@ impl Runtime {
         if !services.tasks_ready() {
             return Err(Error::Unavailable);
         }
+        let configured_provider =
+            grant.permits_receiver_fetch() && configured_provider_url(authority, &source);
         let cancel = CancelOnDrop(CancelToken::new());
         let signal = cancel.0.clone();
         self.spawn_cast_worker(signal.clone(), async move {
@@ -274,7 +327,7 @@ impl Runtime {
                     Ok(())
                 }
             };
-            let mut prepare = port.prepare(receiver, source, pairing);
+            let mut prepare = port.prepare(receiver, source, configured_provider, pairing);
             loop {
                 check()?;
                 let deadline = crate::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -370,7 +423,7 @@ impl Runtime {
             // leaves it here until the admitted relay has actually closed.
             let unclaimed = claim.lock().expect("cast claim poisoned").take();
             if let Some(claim) = unclaimed {
-                retire_abandoned(&services, remote, claim).await;
+                retire_abandoned(&services, remote, claim).await?;
                 return Err(Error::Denied);
             }
             Ok(())
@@ -433,7 +486,7 @@ impl Runtime {
             ));
             let services = self.services();
             drop(self.spawn_cast_worker(CancelToken::new(), async move {
-                retire_abandoned(&services, active.remote, active.claim).await;
+                let _ = retire_abandoned(&services, active.remote, active.claim).await;
                 Ok(())
             }));
         }
@@ -561,7 +614,10 @@ impl Runtime {
             .await
             .ok()
             .flatten()
-            .is_some_and(|grant| grant.is_current());
+            .is_some_and(|grant| {
+                grant.is_current()
+                    && (!remote.fetches_from_provider() || grant.permits_receiver_fetch())
+            });
         if self.active_cast_ticket() != Some(ticket) {
             return Err(Error::Unavailable);
         }
@@ -583,7 +639,9 @@ impl Runtime {
                 }
                 // An OS-initiated stop has already joined local retirement.
                 // End the transfer and keep the confirmed receiver result.
-                Err(Error::StopUnconfirmed) => Err(Error::StopUnconfirmed),
+                Err(error @ (Error::StopUnconfirmed | Error::ProviderStopUnconfirmed)) => {
+                    Err(error)
+                }
                 Err(_) => {
                     // Keep serving briefly while the last observation grows stale.
                     // A disconnected network route requires a fresh selection.
@@ -599,19 +657,21 @@ impl Runtime {
         };
         if matches!(
             outcome,
-            Ok(RemoteState::Ended) | Err(Error::StopUnconfirmed)
+            Ok(RemoteState::Ended) | Err(Error::StopUnconfirmed | Error::ProviderStopUnconfirmed)
         ) {
             let worker = remote.clone();
-            self.spawn_network(async move {
-                if allowed {
-                    worker.retire().await
-                } else {
-                    worker.stop().await
-                }
-            })
-            .await
-            .map_err(|_| Error::Unknown)?;
+            let retired = self
+                .spawn_network(async move {
+                    if allowed {
+                        worker.retire_checked().await
+                    } else {
+                        worker.stop_checked().await
+                    }
+                })
+                .await
+                .map_err(|_| Error::Unknown)?;
             self.clear_cast(&remote);
+            retired?;
         }
         outcome
     }

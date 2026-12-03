@@ -14,6 +14,14 @@ pub enum AirPlayMode {
     Enabled,
 }
 
+/// The viewer's requested Chromecast transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoogleCastMode {
+    PreferProvider,
+    PreferStreaming,
+    HttpRelay,
+}
+
 pub type Task<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
 /// Receives the receivers found so far while a scan is still running.
@@ -21,6 +29,7 @@ pub type DiscoveryProgress = Box<dyn Fn(Vec<Receiver>) + Send + Sync>;
 
 pub trait Port: Send + Sync {
     fn configure_airplay(&self, _mode: AirPlayMode) {}
+    fn configure_google_cast(&self, _mode: GoogleCastMode) {}
     fn last_peer_ip(&self) -> Option<String> {
         None
     }
@@ -39,6 +48,7 @@ pub trait Port: Send + Sync {
         &self,
         receiver: Receiver,
         source: PlaySource,
+        configured_provider: bool,
         pairing: PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>>;
 }
@@ -58,9 +68,9 @@ pub trait NativePort: Send + Sync {
 pub trait Prepared: Send {
     /// Recheck policy and intent while a system picker waits for owner approval.
     fn guard(&mut self, _current: Box<dyn Fn() -> bool + Send + Sync>) {}
-    /// Sends LOAD and waits for the selected TV's first authorized HTTP request.
+    /// Prepares the receiver without opening the provider input.
     fn load(&mut self) -> Task<'_, ()>;
-    /// Open and settle under the grant, joining relay retirement on denial.
+    /// Open and settle under the grant, joining input retirement on denial.
     fn allow(self: Box<Self>, authorization: &Authorization) -> Task<'_, Admitted>;
 }
 
@@ -82,6 +92,10 @@ pub type Retirement<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 pub trait Remote: Send + Sync {
     fn command(&self, command: Command) -> Task<'_, ()>;
+    /// Whether the receiver fetches the original stream from the provider.
+    fn fetches_from_provider(&self) -> bool {
+        false
+    }
     /// The most recent session capabilities, available without making a network request.
     fn controls(&self) -> Option<Controls> {
         Some(Controls::ALL)
@@ -90,6 +104,13 @@ pub trait Remote: Send + Sync {
     fn state(&self) -> Task<'_, RemoteState>;
     /// Joins upstream retirement before the account claim can be released.
     fn retire(&self) -> Retirement<'_>;
+    /// Reports uncertainty when the receiver owns the provider connection.
+    fn retire_checked(&self) -> Task<'_, ()> {
+        Box::pin(async {
+            self.retire().await;
+            Ok(())
+        })
+    }
     /// A native receiver can keep its route for the immediately following channel.
     fn retire_for_replacement(&self) -> Retirement<'_> {
         self.retire()

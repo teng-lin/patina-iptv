@@ -10,8 +10,8 @@ use iptv_core::{
 };
 use iptv_net::playback::{ExternalAdmission, PlaybackRelay};
 use iptv_runtime::cast::{
-    Admitted, AirPlayMode, Authorization, DiscoveryProgress, PairingPrompt, Port, Prepared, Remote,
-    Retirement, Task,
+    Admitted, AirPlayMode, Authorization, DiscoveryProgress, GoogleCastMode, PairingPrompt, Port,
+    Prepared, Remote, Retirement, Task,
 };
 #[cfg(any(target_os = "linux", windows))]
 use std::sync::atomic::AtomicBool;
@@ -32,6 +32,8 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+mod direct;
+
 #[cfg(any(target_os = "linux", target_os = "android", windows))]
 mod airplay;
 #[cfg(target_os = "android")]
@@ -46,7 +48,8 @@ pub(super) struct Sender {
     /// The generation of the current client, readable from scan callbacks.
     generation: Arc<AtomicU64>,
     routes: Arc<Mutex<Routes>>,
-    last_peer: Mutex<Option<IpAddr>>,
+    last_peer: Arc<Mutex<Option<IpAddr>>>,
+    google_cast_mode: Mutex<GoogleCastMode>,
     #[cfg(feature = "test-support")]
     loopback: Option<SocketAddr>,
     #[cfg(any(target_os = "linux", windows))]
@@ -124,7 +127,8 @@ impl Sender {
             client: tokio::sync::Mutex::new(None),
             generation: Arc::default(),
             routes: Arc::default(),
-            last_peer: Mutex::default(),
+            last_peer: Arc::default(),
+            google_cast_mode: Mutex::new(GoogleCastMode::HttpRelay),
             loopback: Some(address),
             #[cfg(any(target_os = "linux", windows))]
             airplay: airplay::Configuration::new(Path::new("."), String::new()),
@@ -140,7 +144,8 @@ impl Sender {
             client: tokio::sync::Mutex::new(None),
             generation: Arc::default(),
             routes: Arc::default(),
-            last_peer: Mutex::default(),
+            last_peer: Arc::default(),
+            google_cast_mode: Mutex::new(GoogleCastMode::PreferProvider),
             #[cfg(feature = "test-support")]
             loopback: None,
             #[cfg(any(target_os = "linux", windows))]
@@ -330,6 +335,12 @@ impl Port for Sender {
         let _ = mode;
     }
 
+    fn configure_google_cast(&self, mode: GoogleCastMode) {
+        if let Ok(mut current) = self.google_cast_mode.lock() {
+            *current = mode;
+        }
+    }
+
     fn last_peer_ip(&self) -> Option<String> {
         self.last_peer
             .lock()
@@ -370,6 +381,7 @@ impl Port for Sender {
         &self,
         receiver: Receiver,
         source: PlaySource,
+        configured_provider: bool,
         pairing_prompt: PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>> {
         Box::pin(async move {
@@ -378,10 +390,10 @@ impl Port for Sender {
                 self.airplay.validate()?;
             }
             let relay_port =
-                configured_relay_port(std::env::var_os("PATINA_CAST_RELAY_PORT").as_deref())?;
+                configured_relay_port(std::env::var_os("PATINA_CAST_RELAY_PORT").as_deref());
             #[cfg(feature = "test-support")]
             let relay_port = if self.loopback.is_some() {
-                0
+                Ok(0)
             } else {
                 relay_port
             };
@@ -401,15 +413,46 @@ impl Port for Sender {
                     .ok_or(Error::Unavailable)?;
                 (route, current)
             };
+            let cast = self.client().await?.cast;
+            let mode = *self
+                .google_cast_mode
+                .lock()
+                .map_err(|_| Error::Unavailable)?;
+            if receiver.protocol == NetworkProtocol::GoogleCast && mode != GoogleCastMode::HttpRelay
+            {
+                let provider = if mode == GoogleCastMode::PreferProvider && configured_provider {
+                    direct::provider_media(&source)
+                } else {
+                    None
+                };
+                #[cfg(target_os = "android")]
+                let _multicast = android::Multicast::acquire()?;
+                let remote = cast
+                    .streaming_address(&route)
+                    .await
+                    .map_err(|error| map_error(&error))?;
+                if !remote.ip().is_loopback() || provider.is_some() {
+                    return Ok(Box::new(direct::Handoff {
+                        cast,
+                        route,
+                        remote,
+                        source,
+                        provider,
+                        relay_port,
+                        last_peer: self.last_peer.clone(),
+                        guard: None,
+                        #[cfg(target_os = "android")]
+                        topology,
+                    }) as Box<dyn Prepared>);
+                }
+            }
+            let relay_port = relay_port?;
             let connect = {
                 // Stable receiver IDs are refreshed through mDNS before connecting.
                 // Release the Wi-Fi lease before waiting for receiver PIN approval.
                 #[cfg(target_os = "android")]
                 let _multicast = android::Multicast::acquire()?;
-                self.client()
-                    .await?
-                    .cast
-                    .connect(&route)
+                cast.connect(&route)
                     .await
                     .map_err(|error| map_error(&error))?
             };
@@ -465,22 +508,15 @@ impl Port for Sender {
                     return Err(error);
                 }
             };
-            Ok(Box::new(Handoff {
-                ready: Some(Ready {
-                    connection,
-                    source,
-                    listen,
-                    remote,
-                    protocol: receiver.protocol,
-                    #[cfg(target_os = "android")]
-                    topology,
-                }),
-                pending: None,
-                handle: Handle::current(),
-                guard: None,
+            Ok(Box::new(Handoff::new(Ready {
+                connection,
+                source,
+                listen,
+                remote,
+                protocol: receiver.protocol,
                 #[cfg(target_os = "android")]
-                service: None,
-            }) as Box<dyn Prepared>)
+                topology,
+            })) as Box<dyn Prepared>)
         })
     }
 }
@@ -591,6 +627,19 @@ struct Handoff {
     guard: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     #[cfg(target_os = "android")]
     service: Option<android::PlaybackLease>,
+}
+
+impl Handoff {
+    fn new(ready: Ready) -> Self {
+        Self {
+            ready: Some(ready),
+            pending: None,
+            handle: Handle::current(),
+            guard: None,
+            #[cfg(target_os = "android")]
+            service: None,
+        }
+    }
 }
 
 impl Drop for Handoff {
@@ -751,21 +800,13 @@ impl Prepared for Handoff {
                 })
                 .await;
             match outcome {
-                Ok(paused) => {
+                Ok(paused) => Ok(Playing::admit(
+                    session,
+                    Some(relay),
+                    paused,
                     #[cfg(target_os = "android")]
-                    let platform_updates = session.subscribe();
-                    let remote = Arc::new(Playing::new(session, relay));
-                    #[cfg(target_os = "android")]
-                    {
-                        remote
-                            .service
-                            .lock()
-                            .expect("cast service poisoned")
-                            .insert(service)
-                            .activate(&remote, platform_updates);
-                    }
-                    Ok(Admitted { remote, paused })
-                }
+                    service,
+                )),
                 Err(error) => {
                     relay.shutdown().await;
                     let _ = stop_remote(session, Retire::End).await;
@@ -887,24 +928,53 @@ async fn stop_remote(session: Session, retire: Retire) -> Result<(), Error> {
 
 struct Playing {
     session: Arc<tokio::sync::Mutex<Option<Session>>>,
-    relay: Arc<tokio::sync::Mutex<RelayRetirement>>,
+    relay: Option<Arc<tokio::sync::Mutex<RelayRetirement>>>,
     stop_result: OnceLock<watch::Receiver<Option<Result<(), Error>>>>,
     #[cfg(target_os = "android")]
     service: Mutex<Option<android::PlaybackLease>>,
 }
 
 impl Playing {
-    fn new(session: Session, relay: PlaybackRelay) -> Self {
+    fn stop_error(&self) -> Error {
+        if self.relay.is_some() {
+            Error::StopUnconfirmed
+        } else {
+            Error::ProviderStopUnconfirmed
+        }
+    }
+
+    fn new(session: Session, relay: Option<PlaybackRelay>) -> Self {
         Self {
             session: Arc::new(tokio::sync::Mutex::new(Some(session))),
-            relay: Arc::new(tokio::sync::Mutex::new(RelayRetirement {
-                relay: Some(relay),
-                shutdown: None,
-            })),
+            relay: relay.map(|relay| {
+                Arc::new(tokio::sync::Mutex::new(RelayRetirement {
+                    relay: Some(relay),
+                    shutdown: None,
+                }))
+            }),
             stop_result: OnceLock::new(),
             #[cfg(target_os = "android")]
             service: Mutex::default(),
         }
+    }
+
+    fn admit(
+        session: Session,
+        relay: Option<PlaybackRelay>,
+        paused: bool,
+        #[cfg(target_os = "android")] service: android::PlaybackLease,
+    ) -> Admitted {
+        #[cfg(target_os = "android")]
+        let updates = session.subscribe();
+        let remote = Arc::new(Self::new(session, relay));
+        #[cfg(target_os = "android")]
+        remote
+            .service
+            .lock()
+            .expect("cast service poisoned")
+            .insert(service)
+            .activate(&remote, updates);
+        Admitted { remote, paused }
     }
 
     async fn stop_owned(&self, retire: Retire) -> Result<(), Error> {
@@ -913,6 +983,7 @@ impl Playing {
             .get_or_init(|| {
                 let (publish, outcome) = watch::channel(None);
                 let relay = self.relay.clone();
+                let stop_error = self.stop_error();
                 let session = self.session.clone();
                 #[cfg(target_os = "android")]
                 let service = self.service.lock().expect("cast service poisoned").take();
@@ -921,10 +992,12 @@ impl Playing {
                 tokio::spawn(async move {
                     #[cfg(target_os = "android")]
                     let _service = service;
-                    retire_relay(&relay).await;
+                    if let Some(relay) = relay {
+                        retire_relay(&relay).await;
+                    }
                     let session = session.lock().await.take();
                     let result = match session {
-                        Some(session) => stop_remote(session, retire).await,
+                        Some(session) => stop_remote(session, retire).await.map_err(|_| stop_error),
                         None => Ok(()),
                     };
                     publish.send_replace(Some(result));
@@ -937,7 +1010,7 @@ impl Playing {
             .await
             .ok()
             .and_then(|observed| *observed)
-            .unwrap_or(Err(Error::StopUnconfirmed))
+            .unwrap_or_else(|| Err(self.stop_error()))
     }
 }
 
@@ -960,6 +1033,10 @@ async fn retire_relay(slot: &tokio::sync::Mutex<RelayRetirement>) {
 }
 
 impl Remote for Playing {
+    fn fetches_from_provider(&self) -> bool {
+        self.relay.is_none()
+    }
+
     fn controls(&self) -> Option<Controls> {
         self.session
             .try_lock()
@@ -1014,7 +1091,7 @@ impl Remote for Playing {
                 return match *outcome.borrow() {
                     Some(result) => result.map(|()| RemoteState::Ended),
                     None if outcome.has_changed().is_ok() => Ok(RemoteState::Loading),
-                    None => Err(Error::StopUnconfirmed),
+                    None => Err(self.stop_error()),
                 };
             }
             let Some(session) = slot.as_ref() else {
@@ -1038,9 +1115,24 @@ impl Remote for Playing {
 
     fn retire(&self) -> Retirement<'_> {
         Box::pin(async move {
-            retire_relay(&self.relay).await;
+            let Some(relay) = &self.relay else {
+                let _ = self.stop_owned(Retire::End).await;
+                return;
+            };
+            retire_relay(relay).await;
             #[cfg(target_os = "android")]
             drop(self.service.lock().expect("cast service poisoned").take());
+        })
+    }
+
+    fn retire_checked(&self) -> Task<'_, ()> {
+        Box::pin(async {
+            if self.relay.is_none() {
+                self.stop_owned(Retire::End).await
+            } else {
+                self.retire().await;
+                Ok(())
+            }
         })
     }
 
