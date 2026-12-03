@@ -15,6 +15,7 @@ internal class PlaybackTransport(relay: Relay? = null) {
         fun updateHeaders(local: String, headers: Map<String, String>)
         fun release(local: String)
         fun takeErrorCode(local: String): String?
+        fun prepareDashRetry(local: String): Boolean
     }
 
     private val relay: Relay = relay ?: object : Relay {
@@ -24,6 +25,7 @@ internal class PlaybackTransport(relay: Relay? = null) {
             this@PlaybackTransport.updateHeaders(local, JSONObject(headers).toString())
         override fun release(local: String) = this@PlaybackTransport.release(local)
         override fun takeErrorCode(local: String) = this@PlaybackTransport.takeErrorCode(local)
+        override fun prepareDashRetry(local: String) = this@PlaybackTransport.prepareDashRetry(local)
     }
 
     private var target: String? = null
@@ -60,6 +62,8 @@ internal class PlaybackTransport(relay: Relay? = null) {
         local?.let { relay.updateHeaders(it, headers) }
     }
 
+    fun prepareDashRetry(): Boolean = local?.let(relay::prepareDashRetry) == true
+
     fun takeError(): String? = local?.let { relay.takeErrorCode(it) }
 
     fun close() {
@@ -73,4 +77,5 @@ internal class PlaybackTransport(relay: Relay? = null) {
     private external fun updateHeaders(local: String, headers: String)
     private external fun release(local: String)
     private external fun takeErrorCode(local: String): String?
+    private external fun prepareDashRetry(local: String): Boolean
 }

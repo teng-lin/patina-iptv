@@ -48,7 +48,7 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_PlaybackTransport_create(
     let result = guarded("create", || {
         let url = string(&mut env, &url)?;
         let fields = headers(&mut env, &fields)?;
-        let relay = PlaybackRelay::start_with_policy(
+        let relay = PlaybackRelay::start_media3(
             &url,
             &fields,
             crate::host::native::transport::policy(public_only != 0),
@@ -115,4 +115,19 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_PlaybackTransport_takeErro
         env.new_string(code).ok().map(|value| value.into_raw())
     });
     result.unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_hantekllc_iptvrs_host_PlaybackTransport_prepareDashRetry(
+    mut env: JNIEnv,
+    _object: JObject,
+    local: JString,
+) -> jboolean {
+    guarded("prepareDashRetry", || {
+        let local = string(&mut env, &local)?;
+        Some(jboolean::from(
+            relays().lock().ok()?.get(&local)?.prepare_dash_retry(),
+        ))
+    })
+    .unwrap_or_default()
 }

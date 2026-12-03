@@ -817,6 +817,7 @@ impl Runtime {
                         };
                         if share
                             && shareable
+                            && !iptv_net::playback::is_dash_url(&source.url)
                             && let Ok(input) = LiveInput::begin_with_cancel(
                                 &source.url,
                                 &source.headers,

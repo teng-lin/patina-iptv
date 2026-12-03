@@ -2596,6 +2596,7 @@ version = "0.2.0"
 name = "iptv-net"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "cookie_store",
  "flate2",
  "getrandom 0.4.3",

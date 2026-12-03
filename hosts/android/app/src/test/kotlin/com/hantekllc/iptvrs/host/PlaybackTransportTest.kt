@@ -8,6 +8,7 @@ class PlaybackTransportTest {
     /** Records the calls the Rust relay would get; relay N listens on port 40000 + N. */
     private class FakeRelay : PlaybackTransport.Relay {
         val calls = mutableListOf<String>()
+        val dashRelays = mutableSetOf<String>()
         var created = 0
         var address: (Int, String) -> String = { n, url -> "http://127.0.0.1:${40000 + n}/${token(n)}/$url" }
         var error: String? = null
@@ -26,6 +27,7 @@ class PlaybackTransportTest {
             calls += "release ${port(local)}"
         }
         override fun takeErrorCode(local: String) = error.also { error = null }
+        override fun prepareDashRetry(local: String) = local in dashRelays
     }
 
     companion object {
@@ -99,6 +101,21 @@ class PlaybackTransportTest {
         relay.address = { n, url -> "http://127.0.0.1:${40000 + n}/${token(n)}/$url" }
         transport.open(A, emptyMap(), true)
         assertEquals(2, relay.created)
+    }
+
+    @Test fun onlyTheCurrentCapabilityContributesDashClassification() {
+        val relay = FakeRelay()
+        val transport = PlaybackTransport(relay)
+        val first = transport.open(A, emptyMap(), true)
+        assertFalse(transport.prepareDashRetry())
+        relay.dashRelays += first
+        assertTrue(transport.prepareDashRetry())
+        assertEquals(first, transport.open(A, emptyMap(), true))
+        assertTrue(transport.prepareDashRetry())
+        transport.open(B, emptyMap(), true)
+        assertFalse(transport.prepareDashRetry())
+        transport.close()
+        assertFalse(transport.prepareDashRetry())
     }
 
     @Test fun aFailedCreateLeavesNothingOpen() {

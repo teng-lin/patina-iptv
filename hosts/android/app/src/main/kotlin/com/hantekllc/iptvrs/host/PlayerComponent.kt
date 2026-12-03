@@ -550,6 +550,14 @@ class PlayerComponent(
                         player.prepare()
                         return
                     }
+                    // An extensionless provider can point to a DASH manifest.
+                    // Only retry as DASH when this relay validated the root MPD.
+                    !triedOtherFormat && isContainerError(error.errorCode) && transport.prepareDashRetry() -> {
+                        triedOtherFormat = true
+                        url?.let { start(it, MimeTypes.APPLICATION_MPD) }
+                        return
+                    }
+
                     // The address's extension can lie (`.ts` serving HLS, `.m3u8`
                     // serving MP4): one retry per source with the other kind.
                     !triedOtherFormat && isContainerError(error.errorCode) -> {

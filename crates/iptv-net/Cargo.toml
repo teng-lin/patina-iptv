@@ -30,6 +30,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 tokio = { version = "1", default-features = false, features = ["fs", "io-util", "net", "rt", "sync", "time", "macros"] }
 
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 cookie_store = { version = "0.22", default-features = false }
 getrandom = "0.4"
 quick-xml = "0.42"

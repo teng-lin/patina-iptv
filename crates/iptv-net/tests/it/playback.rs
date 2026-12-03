@@ -206,6 +206,107 @@ async fn hls_segments_keys_and_redirects_on_another_origin_get_no_scoped_headers
 }
 
 #[tokio::test]
+async fn extensionless_root_is_observed_only_after_a_validated_mpd() {
+    let server = TestServer::http(|request| match request.path.as_str() {
+        "/start" => Resp::redirect(302, "/watch"),
+        "/watch" => Resp::ok(br#"<MPD><Period/></MPD>"#.to_vec()),
+        _ => Resp::ok(br#"<example/>"#.to_vec()),
+    })
+    .await;
+    let relay = fixture_relay(&server.url("/start"), &[]);
+    assert!(!relay.observed_dash());
+    let response = reqwest::get(relay.url()).await.unwrap();
+    assert_eq!(response.headers()["content-type"], "application/dash+xml");
+    assert!(relay.observed_dash());
+
+    let invalid = fixture_relay(&server.url("/invalid"), &[]);
+    assert!(
+        !reqwest::get(invalid.url())
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert!(!invalid.observed_dash());
+}
+
+#[tokio::test]
+async fn media3_consumes_the_classified_root_on_one_dash_retry() {
+    let server = TestServer::http(|_| Resp::ok("<MPD><Period/></MPD>")).await;
+    let relay = PlaybackRelay::start_media3(
+        &server.url("/watch"),
+        &[],
+        PlaybackPolicy {
+            public_only: false,
+            ..PlaybackPolicy::default()
+        },
+    )
+    .unwrap();
+    assert!(!relay.prepare_dash_retry());
+
+    let first = reqwest::get(relay.url())
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(relay.prepare_dash_retry());
+    let retry = reqwest::get(relay.url())
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(first, retry);
+    assert_eq!(server.requests().len(), 1);
+    assert!(
+        reqwest::get(relay.url())
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn dash_clock_routes_are_validated_and_scope_provider_identity() {
+    let clock = TestServer::http(|request| {
+        assert_eq!(request.path, "/clock");
+        Resp::ok("2026-12-03T15:10:00.250Z")
+    })
+    .await;
+    let clock_url = clock.url("/clock");
+    let origin = TestServer::http(move |_| {
+        Resp::ok(format!(r#"<MPD><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{clock_url}"/><Period/></MPD>"#))
+    })
+    .await;
+    let relay = fixture_relay(&origin.url("/manifest.mpd"), &scoped());
+    let clock_route = format!("{}dash-clock/{}", relay.prefix(), clock.url("/clock"));
+    assert_eq!(reqwest::get(&clock_route).await.unwrap().status(), 404);
+    let reply = reqwest::get(relay.url()).await.unwrap();
+    assert!(reply.text().await.unwrap().contains(&clock_route));
+
+    let client = reqwest::Client::new();
+    assert_eq!(
+        client.head(&clock_route).send().await.unwrap().status(),
+        404
+    );
+    let timestamp = client
+        .get(&clock_route)
+        .header("Range", "bytes=0-1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(timestamp.status(), 200);
+    assert_eq!(timestamp.text().await.unwrap(), "2026-12-03T15:10:00.250Z");
+    let requests = clock.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].header("range"), None);
+    assert_third_party(&requests[0]);
+}
+
+#[tokio::test]
 async fn dash_resources_on_another_origin_get_no_scoped_headers() {
     let second = TestServer::http(|_| Resp::ok(vec![0, 0, 0, 1])).await;
     let (base, absolute) = (second.url("/cdn/"), second.url("/media/two.m4s"));
@@ -228,14 +329,18 @@ async fn dash_resources_on_another_origin_get_no_scoped_headers() {
         .await
         .unwrap();
     assert!(manifest.starts_with("<MPD>"), "{manifest}");
-    // The BaseURL itself is a directory, not a resource a player requests.
-    let urls: Vec<String> = relay_urls(&relay, &manifest)
-        .into_iter()
-        .filter(|url| !url.ends_with("/cdn/"))
-        .collect();
+    // The receiver resolves inherited relative links against their own base.
+    let local_root = reqwest::Url::parse(relay.url()).unwrap();
+    let urls = relay_urls(&relay, &manifest);
     assert_eq!(urls.len(), 3, "{manifest}");
-    for url in urls {
-        assert!(reqwest::get(url).await.unwrap().status().is_success());
+    let cdn = reqwest::Url::parse(urls.iter().find(|url| url.ends_with("/cdn/")).unwrap()).unwrap();
+    let absolute = urls.iter().find(|url| url.ends_with("/two.m4s")).unwrap();
+    for address in [
+        local_root.join("init.mp4").unwrap(),
+        cdn.join("three.m4s").unwrap(),
+        reqwest::Url::parse(absolute).unwrap(),
+    ] {
+        assert!(reqwest::get(address).await.unwrap().status().is_success());
     }
     let first_party = origin.requests();
     assert_eq!(
