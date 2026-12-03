@@ -22,6 +22,19 @@ pub enum GoogleCastMode {
     HttpRelay,
 }
 
+/// Verified information available without opening another provider connection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SourceFormat {
+    #[default]
+    Unknown,
+    Dash,
+}
+
+pub struct Source {
+    pub media: PlaySource,
+    pub format: SourceFormat,
+}
+
 pub type Task<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
 /// Receives the receivers found so far while a scan is still running.
@@ -47,7 +60,7 @@ pub trait Port: Send + Sync {
     fn prepare(
         &self,
         receiver: Receiver,
-        source: PlaySource,
+        source: Source,
         configured_provider: bool,
         pairing: PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>>;

@@ -313,7 +313,14 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                     .prepare_cast(
                         ticket,
                         network.clone(),
-                        source.clone(),
+                        iptv_runtime::cast::Source {
+                            media: source.clone(),
+                            format: ui
+                                .playback
+                                .player
+                                .main()
+                                .cast_source_format(&key, &source, &authority),
+                        },
                         &authority,
                         grant,
                         pairing,

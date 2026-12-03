@@ -266,6 +266,16 @@ fn parse(body: &[u8]) -> Result<Node, FetchError> {
                     ResolveResult::Bound(namespace) if namespace.as_ref() == DASH_NS => {}
                     _ => return Err(malformed()),
                 }
+                // Program descriptions can carry provider links. They add
+                // no playback data and the receiver does not need them.
+                if stack.len() == 1 && name.as_ref() == "ProgramInformation" {
+                    if matches!(event, Event::Start(_)) {
+                        reader
+                            .read_to_end(element.name())
+                            .map_err(|_| malformed())?;
+                    }
+                    continue;
+                }
                 let mut node = Node::new(name.as_ref());
                 for attribute in element.attributes() {
                     let attribute = attribute.map_err(|_| malformed())?;
@@ -361,6 +371,7 @@ fn allowed_attribute(name: &str, key: &str) -> bool {
                 | "maxSegmentDuration"
         ),
         "Period" => matches!(key, "id" | "start" | "duration"),
+        "ServiceDescription" => key == "id",
         "AdaptationSet" | "Representation" => matches!(
             key,
             "id" | "group"
@@ -382,6 +393,7 @@ fn allowed_attribute(name: &str, key: &str) -> bool {
                 | "par"
                 | "startWithSAP"
                 | "segmentAlignment"
+                | "bitstreamSwitching"
                 | "subsegmentAlignment"
                 | "audioSamplingRate"
                 | "scanType"
@@ -459,6 +471,7 @@ fn rewrite_root(
         "urn:mpeg:dash:profile:isoff-live:2011".into(),
     );
     let presentation = Presentation::new(root, dynamic)?;
+    let mpd_url = base;
     let (base, template) = inheritance(root, base, None)?;
     let mut periods = 0;
     let mut state = RewriteState {
@@ -474,6 +487,7 @@ fn rewrite_root(
                 let presentation = presentation.with_period(child)?;
                 rewrite_period(child, &base, template.as_ref(), &presentation, &mut state)?;
             }
+            "ServiceDescription" if child.children.is_empty() => {}
             "UTCTiming" => {
                 if !child.children.is_empty() {
                     return Err(malformed());
@@ -489,7 +503,7 @@ fn rewrite_root(
                         | "urn:mpeg:dash:utc:http-xsdate:2012"
                         | "urn:mpeg:dash:utc:http-xsdate:2014",
                     ) => {
-                        let route = state.batch.direct(resolve_target(&base, value)?, true)?;
+                        let route = state.batch.direct(resolve_target(mpd_url, value)?, true)?;
                         child
                             .attrs
                             .insert("value".into(), format!("{prefix}{route}"));
@@ -934,6 +948,96 @@ impl Window {
                         .checked_add(last.delta.checked_mul(last.count.checked_sub(1)?)?)?,
                 ))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(window: u64) -> String {
+        format!(
+            r#"<MPD><Period><AdaptationSet>
+            <SegmentTemplate initialization="init.mp4" media="number-$Number$.m4s?window={window}" startNumber="{window}">
+                <SegmentTimeline><S t="10" d="20" r="2"/></SegmentTimeline>
+            </SegmentTemplate>
+            <Representation id="v" bandwidth="7000"/>
+        </AdaptationSet></Period></MPD>"#
+        )
+    }
+
+    fn request_path(manifest: &[u8], prefix: &str, number: u64) -> String {
+        let manifest = std::str::from_utf8(manifest).unwrap();
+        let (_, media) = manifest.split_once(" media=\"").unwrap();
+        let (media, _) = media.split_once('"').unwrap();
+        media
+            .strip_prefix(prefix)
+            .unwrap()
+            .replace("$Number$", &number.to_string())
+    }
+
+    #[test]
+    fn fresh_snapshots_keep_bounded_grace_for_the_prior_window() {
+        let prefix = "http://localhost/cap/";
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        let mut routes = Routes::default();
+        let first = routes
+            .rewrite(snapshot(3).as_bytes(), &upstream, prefix)
+            .unwrap();
+        let url = request_path(&first, prefix, 3);
+        assert_eq!(routes.lookup(&url).unwrap().0.query(), Some("window=3"));
+        assert!(routes.lookup(&request_path(&first, prefix, 6)).is_none());
+        for window in 4..=6 {
+            routes
+                .rewrite(snapshot(window).as_bytes(), &upstream, prefix)
+                .unwrap();
+        }
+        assert!(routes.lookup(&url).is_some());
+        assert_eq!(routes.snapshots.len(), MAX_SNAPSHOTS);
+        let later = Instant::now() + GRACE + Duration::from_secs(1);
+        routes.expire(later);
+        assert!(routes.lookup(&url).is_none());
+        assert_eq!(routes.snapshots.len(), 1);
+    }
+
+    #[test]
+    fn time_templates_accept_only_advertised_ticks() {
+        let prefix = "http://localhost/cap/";
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        let mut routes = Routes::default();
+        let mpd = snapshot(1).replace("$Number$", "$Time%06d$");
+        let output = routes.rewrite(mpd.as_bytes(), &upstream, prefix).unwrap();
+        let path = request_path(&output, prefix, 0);
+        let first = path.replace("$Time$", "10");
+        assert!(
+            routes
+                .lookup(&first)
+                .unwrap()
+                .0
+                .path()
+                .ends_with("number-000010.m4s")
+        );
+        for invalid in ["11", "70", "999999999999999999999", "../other"] {
+            assert!(routes.lookup(&path.replace("$Time$", invalid)).is_none());
+        }
+    }
+
+    #[test]
+    fn refuses_receiver_features_that_can_fetch_other_urls() {
+        let prefix = "http://localhost/cap/";
+        let upstream = Url::parse("https://origin.test/index.mpd").unwrap();
+        for directive in [
+            r#"<Location>https://other.test/manifest.mpd</Location>"#,
+            r#"<PatchLocation>https://other.test/manifest.patch</PatchLocation>"#,
+            r#"<ContentSteering defaultServiceLocation="alternate">https://other.test/</ContentSteering>"#,
+            r#"<ContentProtection schemeIdUri="urn:uuid:generated"/>"#,
+            r#"<Period xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://other.test/period"/>"#,
+        ] {
+            let mpd = snapshot(1).replace("</MPD>", &format!("{directive}</MPD>"));
+            let mut routes = Routes::default();
+            assert!(routes.rewrite(mpd.as_bytes(), &upstream, prefix).is_err());
+            assert!(routes.snapshots.is_empty());
         }
     }
 }

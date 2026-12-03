@@ -155,7 +155,7 @@ impl Port for FakeCast {
     fn prepare(
         &self,
         receiver: Receiver,
-        _source: PlaySource,
+        _source: iptv_runtime::cast::Source,
         _configured_provider: bool,
         pairing: iptv_runtime::cast::PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>> {

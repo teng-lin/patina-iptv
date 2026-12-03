@@ -11,6 +11,8 @@ is below 1.0, a minor release may change behavior.
 
 - Play clear MPEG-DASH (`.mpd`) channels from M3U playlists on Android,
   iPhone, iPad, and desktop.
+- Chromecast can use Patina’s HTTP relay for compatible MPEG-DASH channels
+  when direct provider playback is disabled or unavailable.
 - Chromecast can play a live channel from its provider on desktop and on
   Android phones and tablets. Turn off **Let Chromecast use provider URLs**
   in Settings to keep the URL on the sender. Patina can send compatible

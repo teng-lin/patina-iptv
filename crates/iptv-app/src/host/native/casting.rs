@@ -11,7 +11,7 @@ use iptv_core::{
 use iptv_net::playback::{CastRelayFormat, ExternalAdmission, PlaybackRelay, is_dash_url};
 use iptv_runtime::cast::{
     Admitted, AirPlayMode, Authorization, DiscoveryProgress, GoogleCastMode, PairingPrompt, Port,
-    Prepared, Remote, Retirement, Task,
+    Prepared, Remote, Retirement, Source, SourceFormat, Task,
 };
 #[cfg(any(target_os = "linux", windows))]
 use std::sync::atomic::AtomicBool;
@@ -380,7 +380,7 @@ impl Port for Sender {
     fn prepare(
         &self,
         receiver: Receiver,
-        source: PlaySource,
+        source: Source,
         configured_provider: bool,
         pairing_prompt: PairingPrompt,
     ) -> Task<'_, Box<dyn Prepared>> {
@@ -418,12 +418,14 @@ impl Port for Sender {
                 .google_cast_mode
                 .lock()
                 .map_err(|_| Error::Unavailable)?;
-            let format =
-                if receiver.protocol == NetworkProtocol::GoogleCast && is_dash_url(&source.url) {
-                    CastRelayFormat::Dash
-                } else {
-                    CastRelayFormat::Hls
-                };
+            let format = if receiver.protocol == NetworkProtocol::GoogleCast
+                && (source.format == SourceFormat::Dash || is_dash_url(&source.media.url))
+            {
+                CastRelayFormat::Dash
+            } else {
+                CastRelayFormat::Hls
+            };
+            let source = source.media;
             if receiver.protocol == NetworkProtocol::GoogleCast && mode != GoogleCastMode::HttpRelay
             {
                 let provider = if mode == GoogleCastMode::PreferProvider && configured_provider {

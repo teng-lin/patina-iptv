@@ -195,6 +195,7 @@ pub struct Stream {
     pub health: Signal<Health>,
     /// What the player has open (`None` until resolved).
     pub source: Signal<Option<PlaySource>>,
+    cast_authority: Signal<Option<iptv_guide::playback::ResolutionAuthority>>,
     /// Bumped on every open, so a retry reopens even the same URL.
     pub token: Signal<u64>,
     publication: Signal<iptv_core::playback::Publication>,
@@ -250,10 +251,47 @@ impl Stream {
             publication.accepts(self.health.with_untracked(|health| health.session()), token)
         })
     }
+    pub(crate) fn cast_source_format(
+        self,
+        key: &str,
+        source: &PlaySource,
+        authority: &iptv_guide::playback::ResolutionAuthority,
+    ) -> iptv_runtime::cast::SourceFormat {
+        use iptv_runtime::cast::SourceFormat;
+        #[cfg(not(target_family = "wasm"))]
+        if self.accepts_native(Some(self.token.get_untracked()))
+            && self
+                .key
+                .with_untracked(|current| current.as_deref() == Some(key))
+            && self
+                .source
+                .with_untracked(|current| current.as_ref() == Some(source))
+            && self.cast_authority.with_untracked(|current| {
+                current.as_ref().is_some_and(|current| {
+                    current.source() == authority.source()
+                        && current.incarnation() == authority.incarnation()
+                        && current.config() == authority.config()
+                        && current.channel() == authority.channel()
+                })
+            })
+            && iptv_net::playback::PlaybackRelay::observed_local_dash(
+                &source.url,
+                &source.headers,
+                source.public_only,
+            )
+        {
+            return SourceFormat::Dash;
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (key, source, authority);
+        SourceFormat::Unknown
+    }
+
     fn new() -> Self {
         Stream {
             health: signal(Health::default()),
             source: signal(None),
+            cast_authority: signal(None),
             token: signal(0),
             publication: signal(Default::default()),
             live: signal(true),
@@ -753,6 +791,7 @@ fn close(ui: crate::PlaybackUi, surface: usize) {
     stream.publication.update(|publication| publication.clear());
     stream.health.update(Health::stop);
     stream.parked.set(None);
+    stream.cast_authority.set(None);
     stream.source.set(None);
     stream.timeline.set(Default::default());
     stream.seek.set(None);
@@ -1229,6 +1268,7 @@ fn load_authorized(
     if stream.health.with_untracked(|h| h.session()) != session {
         return; // the viewer moved on
     }
+    let cast_authority = authority.clone();
     let may_probe = stream
         .publication
         .with_untracked(|publication| publication.may_probe_replacement());
@@ -1284,7 +1324,7 @@ fn load_authorized(
         let prepared = owner.prepare_live_source(surface, source_id, channel, source, authority);
         crate::wiring::tasks::spawn_in_app(async move {
             match prepared.await {
-                Ok(source) => publish_source(ui, surface, session, source),
+                Ok(source) => publish_source(ui, surface, session, source, cast_authority),
                 Err(error) => {
                     if !fail_capacity(ui, surface, session, &error) {
                         fail(
@@ -1361,12 +1401,18 @@ fn load_authorized(
                 }
                 return;
             }
-            publish_source(ui, surface, session, source);
+            publish_source(ui, surface, session, source, cast_authority);
         });
     }
 }
 
-fn publish_source(ui: Ui, surface: usize, session: u64, source: PlaySource) {
+fn publish_source(
+    ui: Ui,
+    surface: usize,
+    session: u64,
+    source: PlaySource,
+    cast_authority: Option<iptv_guide::playback::ResolutionAuthority>,
+) {
     let stream = ui.playback.player.stream(surface);
     if stream.health.with_untracked(|h| h.session()) != session {
         log::debug!(target: "iptv_app::source_publication", "prepared source superseded");
@@ -1413,6 +1459,7 @@ fn publish_source(ui: Ui, surface: usize, session: u64, source: PlaySource) {
         stream.seek.set(None);
         // A new stream: its own tracks, from the default choices.
         crate::playback::media::reset(ui.playback, surface);
+        stream.cast_authority.set(cast_authority);
         stream.source.set(Some(source));
     });
     log::debug!(target: "iptv_app::source_publication", "published source to player");

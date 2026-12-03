@@ -1404,3 +1404,163 @@ async fn idle_and_half_sent_connections_do_not_keep_the_relay_from_the_player() 
     }
     assert_eq!(origin.requests().len(), 1);
 }
+
+fn cast_dash_relay(
+    source: &str,
+    headers: &[(String, String)],
+) -> (PlaybackRelay, iptv_net::playback::ExternalAdmission) {
+    use iptv_net::playback::CastRelayFormat;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    PlaybackRelay::start_cast(
+        source,
+        headers,
+        PlaybackPolicy {
+            public_only: false,
+            allow_private_fixture: true,
+            ..PlaybackPolicy::default()
+        },
+        ([127, 0, 0, 1], 0).into(),
+        [127, 0, 0, 1].into(),
+        CastRelayFormat::Dash,
+    )
+    .unwrap()
+}
+
+fn manifest_attribute<'a>(manifest: &'a str, attribute: &str) -> &'a str {
+    manifest
+        .split_once(&format!(" {attribute}=\""))
+        .and_then(|(_, remaining)| remaining.split_once('"'))
+        .map(|(value, _)| value)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
+    let headers = identity();
+    let clock = TestServer::http(|request| {
+        assert_eq!(request.path, "/time");
+        assert!(request.header("authorization").is_none());
+        Resp::ok("2026-12-03T15:10:00Z")
+    })
+    .await;
+    let clock_url = clock.url("/time");
+    let origin = TestServer::http(move |request| match request.path.as_str() {
+        "/entry" => Resp::redirect(302, "/manifest/index"),
+        "/manifest/index" => Resp::ok(format!(r#"
+          <MPD mediaPresentationDuration="PT6S">
+            <ProgramInformation moreInformationURL="https://hidden.example.test/"><Title>Generated</Title></ProgramInformation>
+            <BaseURL>../assets/</BaseURL>
+            <Period><AdaptationSet mimeType="video/mp4">
+              <SegmentTemplate initialization="init-$RepresentationID$.mp4?secret=synthetic"
+                media="part-$RepresentationID$-$Bandwidth$-$Number%05d$.m4s?secret=synthetic"
+                timescale="10" startNumber="4">
+                <SegmentTimeline><S t="20" d="20" r="2"/></SegmentTimeline>
+              </SegmentTemplate>
+              <Representation id="video" bandwidth="32000"><BaseURL>video/</BaseURL></Representation>
+            </AdaptationSet></Period>
+            <UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{clock_url}"/>
+          </MPD>"#)),
+        "/assets/video/part-video-32000-00004.m4s" => {
+            assert_eq!(request.header("range"), Some("bytes=0-3"));
+            assert_eq!(request.header("authorization"), Some("synthetic-identity"));
+            Resp { status: 206, ..Resp::ok([0, 1, 2, 3]) }.header("Content-Range", "bytes 0-3/12")
+        }
+        "/assets/video/init-video.mp4" => Resp::ok([0, 1, 2, 3]),
+        _ => Resp::status(404),
+    }).await;
+    let (relay, mut admission) = cast_dash_relay(&origin.url("/entry"), &headers);
+    assert!(relay.url().ends_with("/stream.mpd"));
+    let client = reqwest::Client::new();
+    let preflight = client
+        .request(reqwest::Method::OPTIONS, relay.url())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), 204);
+    assert!(!admission.received_request());
+    assert!(origin.requests().is_empty());
+
+    let other = tokio::net::TcpSocket::new_v4().unwrap();
+    other.bind(([127, 0, 0, 2], 0).into()).unwrap();
+    let relay_url = reqwest::Url::parse(relay.url()).unwrap();
+    let address = relay_url.socket_addrs(|| None).unwrap()[0];
+    let mut wrong_peer = other.connect(address).await.unwrap();
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let request = format!("GET {} HTTP/1.0\r\n\r\n", relay_url.path());
+    let _ = wrong_peer.write_all(request.as_bytes()).await;
+    let mut refused = Vec::new();
+    let _ = wrong_peer.read_to_end(&mut refused).await;
+    assert!(refused.is_empty());
+    assert!(!admission.received_request());
+
+    let url = relay.url().to_owned();
+    let get = tokio::spawn(async move { reqwest::get(url).await.unwrap() });
+    assert!(admission.connected().await);
+    assert!(origin.requests().is_empty());
+    assert!(admission.allow());
+    let response = get.await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["Content-Type"], "application/dash+xml");
+    let body = response.text().await.unwrap();
+    assert!(!body.contains("synthetic") && !body.contains("hidden.example.test"));
+    let media = manifest_attribute(&body, "media");
+    let initial = manifest_attribute(&body, "initialization");
+    let clock_alias = manifest_attribute(&body, "value");
+    for alias in [media, initial, clock_alias] {
+        assert!(alias.starts_with(relay.prefix()), "{alias}");
+    }
+
+    assert_eq!(client.get(initial).send().await.unwrap().status(), 200);
+    let denied = client
+        .get(media.replace("$Number$", "7"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 404);
+    assert_eq!(origin.requests().len(), 3);
+
+    let media = client
+        .get(media.replace("$Number$", "4"))
+        .header("Range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(media.status(), 206);
+    assert_eq!(media.headers()["Content-Range"], "bytes 0-3/12");
+    assert_eq!(media.bytes().await.unwrap().as_ref(), &[0, 1, 2, 3]);
+    assert_eq!(
+        client
+            .get(clock_alias)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "2026-12-03T15:10:00Z"
+    );
+
+    let dead_url = relay.url().to_owned();
+    let count = origin.requests().len();
+    relay.shutdown().await;
+    assert!(client.get(dead_url).send().await.is_err());
+    assert_eq!(origin.requests().len(), count);
+}
+
+#[tokio::test]
+async fn cast_hint_lives_only_with_the_matching_local_relay() {
+    let origin = TestServer::http(|_| Resp::ok("<MPD><Period/></MPD>")).await;
+    let source = origin.url("/entry");
+    let headers = identity();
+    let relay = fixture_relay(&source, &headers);
+    let observed = |headers| PlaybackRelay::observed_local_dash(&source, headers, true);
+    assert!(!observed(&headers));
+    assert_eq!(reqwest::get(relay.url()).await.unwrap().status(), 200);
+    assert!(observed(&headers));
+    assert!(!observed(&[]));
+    relay.update_headers(&[]).unwrap();
+    assert!(!observed(&headers));
+    assert!(!observed(&[]));
+    relay.shutdown().await;
+    assert!(!observed(&headers));
+}
