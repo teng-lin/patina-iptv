@@ -350,7 +350,10 @@ fn ui_layers(ui: Ui) -> View {
             move || chooser::is_open(ui.screens, true),
             move || chooser::layer(ui, true),
         ))
-        .child(toast::layer())
+        .child(toast::layer(move || {
+            settings_view::updates::overlay_open(ui.screens)
+                || settings_view::updates::notice_open(ui)
+        }))
         .child(exit_confirmation::layer(ui.chrome))
 }
 

@@ -174,6 +174,22 @@ const CARRIED_MESSAGES: &[(&str, &str)] = &[
     ("iptv-runtime/src/favorites.rs", "MISSING_NOT_REMOVED"),
     // Update prompts accept catalog keys marked where the host requests them.
     ("iptv-app/src/screens/settings_view/updates/view.rs", "key"),
+    (
+        "iptv-app/src/screens/settings_view/updates/view.rs",
+        "stage",
+    ),
+    (
+        "iptv-app/src/screens/settings_view/updates/view.rs",
+        "feedback",
+    ),
+    (
+        "iptv-app/src/screens/settings_view/updates/view/prompt.rs",
+        "label",
+    ),
+    (
+        "iptv-app/src/screens/settings_view/updates/view/prompt.rs",
+        "title",
+    ),
     // App-owned schema summaries are key-marked at their declaration. The
     // footer translates only those fields, never a persisted/user value.
     ("iptv-app/src/screens/settings_view/view.rs", "st"),

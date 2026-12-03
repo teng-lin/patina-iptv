@@ -34,7 +34,12 @@ pub(super) fn action(
         })
 }
 
-pub(super) fn header(screens: crate::ScreensUi, size: Scale, title: &'static str) -> View {
+pub(super) fn header(
+    screens: crate::ScreensUi,
+    chrome: crate::ChromeUi,
+    size: Scale,
+    title: &'static str,
+) -> View {
     view()
         .flex_row()
         .items_center()
@@ -42,15 +47,18 @@ pub(super) fn header(screens: crate::ScreensUi, size: Scale, title: &'static str
         .px(move || size.px(24.0))
         .gap(move || size.px(16.0))
         .child(ui_kit::title(size, title).flex_1())
-        .child(
-            view()
-                .min_w(move || size.px(ui_kit::TOUCH))
-                .min_h(move || size.px(ui_kit::TOUCH))
-                .items_center()
-                .justify_center()
-                .role(AccessibilityRole::Button)
-                .label(tr("Close"))
-                .on_press(move || close(screens))
-                .child(ui_kit::body(size, tr("Close"))),
-        )
+        .child(when(
+            move || chrome.back_controls(),
+            move || {
+                view()
+                    .min_w(move || size.px(ui_kit::TOUCH))
+                    .min_h(move || size.px(ui_kit::TOUCH))
+                    .items_center()
+                    .justify_center()
+                    .role(AccessibilityRole::Button)
+                    .label(tr("Close"))
+                    .on_press(move || close(screens))
+                    .child(ui_kit::body(size, tr("Close")))
+            },
+        ))
 }

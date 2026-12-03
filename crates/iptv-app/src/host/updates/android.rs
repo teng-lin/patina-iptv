@@ -56,6 +56,7 @@ fn long(value: u64) -> Option<i64> {
 pub(super) struct AndroidDevice<'a> {
     pub owner: &'a iptv_runtime::Runtime,
     pub asset: iptv_runtime::app_updates::ReleaseAsset,
+    pub tv: bool,
 }
 
 /// An open session. Dropping it before a commit abandons it.
@@ -173,6 +174,10 @@ impl Device for AndroidDevice<'_> {
                 .z()
         })
         .unwrap_or(false)
+    }
+
+    fn is_tv(&self) -> bool {
+        self.tv
     }
 
     fn retain(&self, session: Session) {

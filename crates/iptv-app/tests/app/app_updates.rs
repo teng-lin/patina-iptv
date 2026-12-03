@@ -2,8 +2,6 @@
 //! The only network endpoint is a generated loopback GitHub API fixture.
 use super::personalization::{self, step};
 use iptv_settings::{Settings, Value};
-#[cfg(target_os = "linux")]
-use nsh_testing::DialogAnswer;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -495,14 +493,11 @@ fn newer_release_without_matching_package_is_not_reported_as_up_to_date() {
     assert!(!app.screen().matches("text:Patina is up to date.").unwrap());
 }
 
-/// The launch notice floats over the guide without a scrim, so it must
-/// stand apart from it: drawn in the saved palette, its edge 3:1 or more
-/// from every guide surface under it (`theme.rs` checks every palette the
-/// same way), its surface not the guide's panel, and none of it on the
-/// guide's grid. The palette is the one whose edge is closest to the guide.
+/// The launch notice uses the saved palette and sits at the bottom center
+/// across form factors. The palette test in `theme.rs` checks edge contrast.
 #[test]
-fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
-    use iptv_app::theme::{ACCENTS, BACKGROUNDS, Theme, contrast};
+fn the_launch_notice_uses_the_saved_palette_and_sits_at_the_bottom_center() {
+    use iptv_app::theme::{ACCENTS, BACKGROUNDS, Theme};
     use nsh_core::platform::Idiom;
     use nsh_core::prelude::{Size, px};
     let Some(home) = isolated!() else { return };
@@ -522,34 +517,24 @@ fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
     let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.wait_for("id:app-update-notice"));
-    step(app.wait_for("id:guide-timeline"));
-    let guide = theme.guide();
-    let expected = theme.notice();
-    // A desktop at full screen, then a TV's 960 x 540 dp at its scale.
-    let sizes = [(1920.0, 1080.0, Idiom::Desktop), (960.0, 540.0, Idiom::Tv)];
+    let surface = theme.notice().surface;
+    let sizes = [
+        (1920.0, 1080.0, Idiom::Desktop),
+        (960.0, 540.0, Idiom::Tv),
+        (360.0, 740.0, Idiom::Phone),
+    ];
     for (width, height, idiom) in sizes {
         step(app.set_environment("the screen", move |env| env.idiom = idiom));
         step(app.set_viewport(Size::new(px(width), px(height))));
         app.idle(Duration::from_millis(100)).unwrap();
         let screen = app.screen();
-        let background = |selector: &str| {
+        assert_eq!(
             screen
-                .view_style(selector)
+                .view_style("id:app-update-notice")
                 .unwrap()
-                .and_then(|style| style.background_color)
-                .map(|rgba| rgba >> 8)
-        };
-        let (edge, surface) = (
-            background("id:app-update-notice").expect("an opaque edge"),
-            background("id:app-update-notice-surface").expect("an opaque surface"),
+                .and_then(|style| style.background_color),
+            Some((surface << 8) | 0xff)
         );
-        assert_eq!((edge, surface), (expected.edge, expected.surface));
-        for under in [guide.window, guide.cell, guide.row_cell, guide.separator] {
-            assert!(
-                contrast(edge, under) >= 3.0,
-                "edge {edge:06X} on guide surface {under:06X}"
-            );
-        }
         assert_ne!(surface, theme.background.panel, "not the guide cells' tone");
         let nodes = screen.layout_nodes();
         let bounds = |id: &str| {
@@ -559,11 +544,19 @@ fn the_launch_notice_stands_apart_from_the_guide_beneath_it() {
                 .unwrap()
                 .bounds
         };
-        // The grid's viewport: its rows scroll sideways inside it.
-        let (notice, grid) = (bounds("app-update-notice"), bounds("guide-timeline"));
+        let notice = bounds("app-update-notice");
         assert!(
-            !notice.intersects(&grid),
-            "{idiom:?}: the notice {notice:?} covers the guide's rows {grid:?}"
+            (notice.origin.x.0 + notice.size.width.0 / 2.0 - width / 2.0).abs() <= 1.0,
+            "{idiom:?}: {notice:?}"
+        );
+        let bottom_inset = height - notice.origin.y.0 - notice.size.height.0;
+        assert!(
+            (10.0..=30.0).contains(&bottom_inset),
+            "{idiom:?}: {notice:?}"
+        );
+        assert!(
+            notice.origin.x.0 >= 0.0 && notice.origin.x.0 + notice.size.width.0 <= width,
+            "{idiom:?}: {notice:?}"
         );
     }
 }
@@ -735,13 +728,17 @@ fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable(
     step(app.wait_for("text:/Latest version: 9.8.7/"));
     step(app.wait_for("id:app-update-notes >> text:/Beginning of generated release notes/"));
     let check_sizes = |app: &mut super::Headless| {
-        for (width, height, idiom) in [(960.0, 540.0, Idiom::Tv), (915.0, 412.0, Idiom::Phone)] {
+        for (width, height, idiom) in [
+            (960.0, 540.0, Idiom::Tv),
+            (915.0, 412.0, Idiom::Phone),
+            (360.0, 740.0, Idiom::Phone),
+        ] {
             step(app.set_environment("large system text", move |env| {
                 env.idiom = idiom;
                 env.font_scale = 1.3;
             }));
             step(app.set_viewport(Size::new(px(width), px(height))));
-            app.idle(Duration::from_millis(100)).unwrap();
+            step(app.press_key("left"));
             let nodes = app.screen().layout_nodes();
             let bounds = |selector: &str| {
                 let id = app.screen().id(selector).unwrap();
@@ -764,7 +761,16 @@ fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable(
             one_line.spans[0].end = one_line.text.len() as u32;
             let engine = ApproxTextEngine;
             let line_height = engine.measure(&engine.prepare(&one_line), None).height.0;
-            let mut actions = vec!["Close", "Check for updates", "Skip this version", "Later"];
+            assert_eq!(
+                app.screen()
+                    .matches("id:app-update-panel >> role:button[Close]")
+                    .unwrap(),
+                idiom != Idiom::Tv,
+            );
+            let mut actions = vec!["Check for updates", "Skip this version", "Later"];
+            if idiom != Idiom::Tv {
+                actions.push("Close");
+            }
             for offered in [
                 "Download package",
                 "Download and update",
@@ -1400,7 +1406,10 @@ fn serve_signed_9_8_7(releases: &Releases) {
 /// it can copy. Patina downloads and installs nothing itself.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_deb_install_shows_the_verified_package_and_the_command_that_installs_it() {
+fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
+    const URL: &str = "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb";
+    const INSTRUCTIONS: &str = "id:app-update-panel >> role:button[Installation instructions]";
+    const FALLBACK: &str = "id:app-update-prompt >> text:Release notes and downloads";
     let Some(home) = isolated!() else { return };
     // SAFETY: isolated! gives this scenario a fresh process; nothing reads
     // the environment yet.
@@ -1415,39 +1424,41 @@ fn a_deb_install_shows_the_verified_package_and_the_command_that_installs_it() {
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
-    app.answer_dialogs_myself();
-    step(app.press("id:app-update-panel >> text:Download package"));
-    let dialog = next_dialog(app, 0, "the install instructions");
+    step(app.press(INSTRUCTIONS));
+    step(app.wait_for("id:app-update-prompt >> text:Update available"));
     let command = "sudo apt install ./Patina-9.8.7-linux-x86_64.deb";
-    assert_eq!(dialog.title.as_deref(), Some("Update available"));
-    assert_eq!(
-        dialog.message.as_deref(),
-        Some(
-            "Synthetic release 9.8.7.\n\n• Playback starts sooner.\n• Guide rows keep their focus.\n\n\
-             Download the verified package:\n\
-             https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb\n\
-             SHA-256: b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2\n\n\
-             Then, in a terminal in the folder you saved it to, run:\n\
-             sudo apt install ./Patina-9.8.7-linux-x86_64.deb"
-        )
-    );
-    assert_eq!(
-        dialog.buttons,
-        ["Close", "Copy command", "Download package"]
-    );
-    step(app.answer_dialog(DialogAnswer::Press("Copy command".into())));
+    let description = prompt_description(app);
+    for expected in [
+        "Synthetic release 9.8.7.",
+        "Download the verified package:",
+        "SHA-256: b3cc0475bb78a5026098858e9889acf666d31062d513d303314eca31d36e72f2",
+        command,
+    ] {
+        assert!(description.contains(expected), "{description:?}");
+    }
+    step(app.press("id:app-update-prompt >> role:button[Copy command]"));
     step(app.wait_for("text:Copied install command."));
     assert_eq!(app.screen().clipboard(), Some(command));
-    // Download package opens the verified address; Patina fetches nothing.
-    step(app.press("id:app-update-panel >> text:Download package"));
-    next_dialog(app, 1, "the install instructions again");
-    step(app.answer_dialog(DialogAnswer::Press("Download package".into())));
-    let url = "https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/Patina-9.8.7-linux-x86_64.deb";
-    step(app.wait_until(
-        "the package address opens",
-        Duration::from_secs(5),
-        |screen| screen.opened_urls() == [url],
-    ));
+    // Download from the same prompt after copying. If the browser refuses
+    // the link, the fallback shows the package address for manual use.
+    step(app.fail_open_urls(URL));
+    step(app.press("id:app-update-prompt >> role:button[Download package]"));
+    step(app.wait_for(FALLBACK));
+    assert_eq!(prompt_description(app), URL);
+    assert_eq!(app.screen().opened_urls(), [URL]);
+    step(app.press("id:app-update-prompt >> role:button[Close]"));
+    step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
+    releases.serve(
+        "/releases/download/v9.8.7/update.json.minisig",
+        200,
+        b"invalid signature".to_vec(),
+    );
+    step(app.press(INSTRUCTIONS));
+    step(app.wait_for("id:app-update-panel >> text:The update could not be verified. Try again."));
+    step(app.press("id:app-update-panel >> role:button[Download package]"));
+    step(app.wait_for(FALLBACK));
+    assert_eq!(prompt_description(app), URL);
+    assert_eq!(app.screen().opened_urls(), [URL, URL]);
     let requests = releases.requests();
     assert!(
         requests
@@ -1511,36 +1522,59 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
-    app.answer_dialogs_myself();
     step(app.press("id:app-update-panel >> text:Download and update"));
-    // The signed summary, then the file a replacement changes.
-    let prompt = next_dialog(app, 0, "the AppImage update prompt");
-    assert_eq!(prompt.title.as_deref(), Some("Update AppImage"));
+    step(app.wait_for("id:app-update-prompt >> text:Update AppImage"));
+    let description = prompt_description(app);
+    assert!(description.starts_with("Synthetic release 9.8.7."));
+    assert!(description.ends_with(&image.display().to_string()));
+
+    step(app.press("id:app-update-prompt >> role:button[Replace installed file]"));
+    step(app.wait_for("id:app-update-prompt >> text:Install update?"));
+    step(app.set_environment("TV confirmation", |env| {
+        env.idiom = nsh_core::platform::Idiom::Tv;
+    }));
+    step(app.press_key("left"));
+    let screen = app.screen();
+    let button = "id:app-update-prompt >> role:button[Install update]";
     assert_eq!(
-        prompt.message,
-        Some(format!(
-            "Synthetic release 9.8.7.\n\n• Playback starts sooner.\n• Guide rows keep their focus.\n\n{}",
-            image.display()
-        ))
+        screen.view_style(button).unwrap().unwrap().background_color,
+        Some((iptv_app::theme::FOCUSED_CELL << 8) | 0xff)
     );
     assert_eq!(
-        prompt.buttons,
-        ["Cancel", "Save as…", "Replace installed file"]
+        screen
+            .span_style(&format!("{button} >> text:Install update"))
+            .unwrap()
+            .color,
+        nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff)
     );
-    step(app.answer_dialog(DialogAnswer::Press("Replace installed file".into())));
-    let confirm = next_dialog(app, 1, "the confirmation after the verified download");
-    assert_eq!(confirm.title.as_deref(), Some("Install update?"));
+    assert!(
+        !screen
+            .matches("id:app-update-prompt >> role:button[Close]")
+            .unwrap()
+    );
+    step(app.press_key("backspace"));
+    step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
+    step(app.wait_for("id:app-update-panel >> text:Update ready to install."));
     assert_eq!(
         std::fs::read(&image).unwrap(),
         b"previous image",
         "nothing changes before the confirmation"
     );
-    step(app.answer_dialog(DialogAnswer::Press("Install update".into())));
-    let done = next_dialog(app, 2, "the restart notice");
-    assert_eq!(
-        done.title.as_deref(),
-        Some("Restart Patina to use the update.")
-    );
+    step(app.set_environment("desktop confirmation", |env| {
+        env.idiom = nsh_core::platform::Idiom::Desktop;
+    }));
+    step(app.press("id:app-update-panel >> role:button[Install update]"));
+    step(app.wait_for("id:app-update-prompt >> text:Install update?"));
+    step(app.press_key("tab"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
+    assert_eq!(std::fs::read(&image).unwrap(), b"previous image");
+    step(app.press("id:app-update-panel >> role:button[Install update]"));
+    step(app.wait_for("id:app-update-prompt >> text:Install update?"));
+    step(app.press_key("tab"));
+    step(app.press_key("shift+tab"));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:app-update-prompt >> text:Restart Patina to use the update."));
     assert_eq!(std::fs::read(&image).unwrap(), update);
     let replaced = std::fs::metadata(&image).unwrap();
     assert_ne!(replaced.ino(), meta.ino(), "a new file took the name");
@@ -1560,13 +1594,9 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
         std::fs::read(applications.join(&backup)).unwrap(),
         b"previous image"
     );
-    assert!(
-        done.message
-            .as_deref()
-            .is_some_and(|m| m.ends_with(&backup)),
-        "{done:?}"
-    );
-    step(app.answer_dialog(DialogAnswer::Press("Close".into())));
+    let description = prompt_description(app);
+    assert!(description.ends_with(&backup), "{description:?}");
+    step(app.press("id:app-update-prompt >> role:button[Close]"));
     let requests = releases.requests();
     assert_eq!(
         requests.iter().filter(|path| *path == "/asset").count(),
@@ -1575,26 +1605,21 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     );
 }
 
-/// The dialog the app shows after the `shown` ones before it, left for the
-/// test to answer (`answer_dialogs_myself`).
 #[cfg(target_os = "linux")]
-fn next_dialog(app: &mut super::Headless, shown: usize, what: &str) -> Shown {
-    step(app.wait_until(what, Duration::from_secs(20), |screen| {
-        screen.dialogs().len() > shown
-    }));
-    let dialog = app.pending_dialog().expect(what);
-    Shown {
-        title: dialog.title.clone(),
-        message: dialog.message.clone(),
-        buttons: dialog.buttons.iter().map(|b| b.text.clone()).collect(),
-    }
-}
-
-/// A native dialog as the viewer sees it.
-#[cfg(target_os = "linux")]
-#[derive(Debug)]
-struct Shown {
-    title: Option<String>,
-    message: Option<String>,
-    buttons: Vec<String>,
+fn prompt_description(app: &mut super::Headless) -> String {
+    let screen = app.screen();
+    let paragraph = screen
+        .id("id:app-update-prompt-description >> text:/.+/")
+        .unwrap();
+    screen
+        .layout_nodes()
+        .iter()
+        .find_map(|node| {
+            if node.id == paragraph {
+                node.text.as_ref().map(|text| text.text.text.to_string())
+            } else {
+                None
+            }
+        })
+        .expect("update instructions have rendered text")
 }

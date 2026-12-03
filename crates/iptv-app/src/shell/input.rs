@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use nsh_core::{KeyCapture, KeyEvent};
 
 use crate::guide::{Move, Pane};
+use crate::shell::overlays::Overlay;
 use crate::{Input, Ui, ViewMode};
 
 mod back;
@@ -340,9 +341,16 @@ fn named_key_options(key: RemoteKey) -> KeyOptions {
 }
 
 /// Actions that a held key may activate only once on the current surface.
-fn one_shot_action(action: Action, mode: ViewMode, context: Context) -> bool {
+fn one_shot_action(
+    action: Action,
+    mode: ViewMode,
+    context: Context,
+    overlay: Option<Overlay>,
+) -> bool {
     matches!(action, Action::ShowMenu | Action::ToggleFavorite)
-        || (action == Action::Select && mode == ViewMode::Guide && context == Context::Guide)
+        || (action == Action::Select
+            && (matches!(overlay, Some(Overlay::AppUpdate | Overlay::AppUpdateNotice))
+                || (mode == ViewMode::Guide && context == Context::Guide)))
 }
 
 pub(crate) fn bind(ui: Ui) -> InputScope {
@@ -364,6 +372,7 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
     let one_shot_keys = computed(move || {
         let mode = ui.chrome.mode.get();
         let context = context(&ui);
+        let overlay = ui.top_overlay();
         ui.app.settings.get();
         let keymap = crate::shell::remote_editor::keymap();
         KEYS.iter()
@@ -373,7 +382,7 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
                 named_key_options(key).repeat
                     && keymap
                         .resolve(context, key, Press::Short)
-                        .is_some_and(|action| one_shot_action(action, mode, context))
+                        .is_some_and(|action| one_shot_action(action, mode, context, overlay))
             })
             .collect::<Vec<_>>()
     });
@@ -753,7 +762,7 @@ fn resolve(
         Decision::Act {
             key,
             press,
-            context: (ctx, _),
+            context: (ctx, owner),
         } => {
             if ctx == Context::Menu
                 && (matches!(
@@ -773,7 +782,28 @@ fn resolve(
                     _ => {}
                 }
             }
-            let action = keymap.resolve(ctx, key, press);
+            let action = keymap.resolve(ctx, key, press).or_else(|| {
+                // Tab advances through the update dialog's actions on a keyboard.
+                let direction = match key {
+                    RemoteKey::Tab => Action::MoveRight,
+                    RemoteKey::ShiftTab => Action::MoveLeft,
+                    _ => return None,
+                };
+                if press != Press::Short
+                    || !matches!(
+                        owner,
+                        InputOwner::Overlay(Overlay::AppUpdate | Overlay::AppUpdateNotice)
+                    )
+                    || keymap.overrides().iter().any(|binding| {
+                        binding.key == key
+                            && binding.press == press
+                            && (binding.context.is_none() || binding.context == Some(ctx))
+                    })
+                {
+                    return None;
+                }
+                Some(direction)
+            });
             let action = if crate::shell::remote_editor::overridden(ctx, key) {
                 action
             } else {
@@ -849,7 +879,14 @@ fn keep_controls_until(ui: Ui, at: u64) {
 fn apply(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) {
     // A held key must not reopen a menu, toggle a favorite repeatedly or
     // turn a guide preview into fullscreen. Remapped keys can repeat too.
-    if repeat && one_shot_action(action, ui.chrome.mode.get_untracked(), context(&ui)) {
+    if repeat
+        && one_shot_action(
+            action,
+            ui.chrome.mode.get_untracked(),
+            context(&ui),
+            ui.top_overlay(),
+        )
+    {
         return;
     }
     if player_actions::transport(ui, key, press, action) {
@@ -963,6 +1000,24 @@ mod tests {
         assert!(!named_key_options(RemoteKey::Ok).repeat, "Enter: once");
         for key in [RemoteKey::Down, RemoteKey::Right, RemoteKey::ChannelUp] {
             assert!(named_key_options(key).repeat, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn update_actions_require_fresh_selects_while_navigation_can_repeat() {
+        for overlay in [Overlay::AppUpdate, Overlay::AppUpdateNotice] {
+            assert!(one_shot_action(
+                Action::Select,
+                ViewMode::Guide,
+                Context::Editor,
+                Some(overlay)
+            ));
+            assert!(!one_shot_action(
+                Action::MoveDown,
+                ViewMode::Guide,
+                Context::Editor,
+                Some(overlay)
+            ));
         }
     }
 }

@@ -1,7 +1,6 @@
 //! Hosts without native package updates expose no update action or installer.
 use std::rc::Rc;
 
-use iptv_core::message::key;
 use iptv_runtime::{Runtime, app_updates::github::ReleaseCheck};
 
 use super::{Metadata, UpdatePrompts};
@@ -9,10 +8,6 @@ use super::{Metadata, UpdatePrompts};
 pub(crate) struct PackageAction;
 
 impl PackageAction {
-    pub(crate) fn label(&self) -> &'static str {
-        key("Download package")
-    }
-
     pub(crate) async fn run(self, _: &Rc<Runtime>, _: &impl UpdatePrompts) {}
 }
 
@@ -25,6 +20,10 @@ pub(crate) async fn action_for(
 }
 
 pub(crate) fn automatic_install_supported(_: Metadata) -> bool {
+    false
+}
+
+pub(crate) fn verified_instructions_supported() -> bool {
     false
 }
 

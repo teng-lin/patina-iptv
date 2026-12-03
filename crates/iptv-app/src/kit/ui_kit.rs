@@ -177,9 +177,7 @@ pub fn library_title(size: Scale, content: impl IntoReactive<SharedString>) -> T
         .text_color(rgb(LIST_TEXT))
 }
 
-/// A dialog's question that stands alone, without a title above it (the
-/// launch update prompt): the title's size and color, wrapping, so it reads
-/// over the guide or over video.
+/// A dialog's question or title, with wrapping for narrow screens.
 pub fn question(size: Scale, content: impl IntoReactive<SharedString>) -> Text {
     styled(size, content, TITLE).text_color(rgb(LIST_TEXT))
 }
@@ -221,9 +219,19 @@ pub fn button(
     focused: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    let mark = move || Mark::of(focused() && ui.keys_shown(), false);
+    button_on(ui.chrome, size, label, focused, on_press)
+}
+
+pub(crate) fn button_on(
+    chrome: crate::ChromeUi,
+    size: Scale,
+    label: impl IntoReactive<SharedString>,
+    focused: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> View {
+    let mark = move || Mark::of(focused() && chrome.keys_shown(), false);
     pill(
-        ui.chrome,
+        chrome,
         size,
         label,
         move || match mark() {
@@ -272,6 +280,7 @@ fn pill(
         .accessible(true)
         .label(move || spoken.get().to_string())
         .min_h(move || px(size.whole(TOUCH)))
+        .max_w(percentage(1.0))
         .px(move || size.px(20.0))
         .items_center()
         .justify_center()
@@ -284,7 +293,9 @@ fn pill(
         .child(
             styled(size, label, BUTTON)
                 .font_weight(MEDIUM)
-                .text_color(text),
+                .text_color(text)
+                .max_w(percentage(1.0))
+                .text_center(),
         )
 }
 
@@ -495,6 +506,10 @@ pub fn field_fill(ui: Ui, focused: bool) -> Rgba {
 
 /// A dialog's or sheet's card, `width` dp wide at full size.
 pub fn card(ui: Ui, size: Scale, width: f32) -> View {
+    card_on(ui.app.theme, size, width)
+}
+
+pub(crate) fn card_on(theme: Signal<crate::theme::Theme>, size: Scale, width: f32) -> View {
     view()
         .w(move || size.px(width))
         .max_w(percentage(0.95))
@@ -502,7 +517,7 @@ pub fn card(ui: Ui, size: Scale, width: f32) -> View {
         .py(move || size.px(24.0))
         .gap(move || size.px(8.0))
         .rounded(px(RADIUS_LARGE))
-        .bg(move || rgb(ui.app.theme.with(|t| t.background.panel)))
+        .bg(move || rgb(theme.with(|t| t.background.panel)))
 }
 
 /// A full-screen screen (search, playlists, guide sources): the window's
@@ -518,7 +533,7 @@ pub fn screen(ui: Ui, size: Scale) -> View {
         .bg(move || rgb(ui.app.theme.with(|t| t.background.window)))
 }
 
-/// A screen's top line: its title, then a Close button.
+/// A screen's top line: its title and a Close button for touch and pointer use.
 pub fn header(
     ui: Ui,
     size: Scale,
@@ -530,12 +545,9 @@ pub fn header(
         .items_center()
         .gap(move || size.px(12.0))
         .child(title(size, content).flex_1())
-        .child(button(
-            ui,
-            size,
-            move || tr("Close"),
-            || false,
-            move || close(ui),
+        .child(when(
+            move || ui.back_controls(),
+            move || button(ui, size, move || tr("Close"), || false, move || close(ui)),
         ))
 }
 

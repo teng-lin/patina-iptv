@@ -37,6 +37,16 @@ pub(crate) fn close(screens: crate::ScreensUi) {
     }
 }
 
+pub(crate) fn overlay_open(screens: crate::ScreensUi) -> bool {
+    is_open(screens) || (AVAILABLE && view::prompt_open(screens))
+}
+
+pub(crate) fn back(screens: crate::ScreensUi) {
+    if AVAILABLE {
+        view::back(screens);
+    }
+}
+
 pub(crate) fn key(ui: crate::Ui, action: iptv_nav::Action) {
     if AVAILABLE {
         view::key(ui, action);

@@ -1,5 +1,5 @@
 //! The view observes the runtime's cached result; closing it never cancels a check.
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use iptv_nav::Action;
 use nsh_core::prelude::*;
@@ -16,15 +16,22 @@ use crate::{
     kit::ui_kit,
 };
 
+mod prompt;
+
 #[derive(Clone, Copy)]
 pub(crate) struct UpdateUi {
     revision: Signal<u64>,
     ready: Signal<bool>,
     install_busy: Signal<bool>,
+    stage: Signal<Option<&'static str>>,
+    feedback: Signal<Option<&'static str>>,
     cancel_requested: Signal<bool>,
     pending_dismissed: Signal<bool>,
     focus: Signal<usize>,
     notes_scroll: ui_kit::FocusScroll,
+    prompt: Signal<Option<Rc<prompt::Pending>>>,
+    prompt_focus: Signal<usize>,
+    prompt_scroll: ui_kit::FocusScroll,
 }
 
 impl UpdateUi {
@@ -33,10 +40,15 @@ impl UpdateUi {
             revision: signal(0),
             ready: signal(false),
             install_busy: signal(false),
+            stage: signal(None),
+            feedback: signal(None),
             cancel_requested: signal(false),
             pending_dismissed: signal(false),
             focus: signal(0),
             notes_scroll: ui_kit::FocusScroll::new(),
+            prompt: signal_with(None, nsh_core::element::SignalEquals::Never),
+            prompt_focus: signal(0),
+            prompt_scroll: ui_kit::FocusScroll::new(),
         }
     }
 }
@@ -47,8 +59,10 @@ fn update_ui(screens: crate::ScreensUi) -> UpdateUi {
 
 fn metadata() -> Metadata {
     let report = crate::wiring::device::reported();
+    let device = crate::wiring::device::host();
     Metadata {
-        platform: crate::wiring::device::host().platform,
+        platform: device.platform,
+        form_factor: device.form_factor,
         direct_apk: report.and_then(|report| report.direct_apk),
         android_build: report.and_then(|report| report.direct_android_build),
     }
@@ -62,7 +76,16 @@ struct Prompts(Ui);
 
 impl UpdatePrompts for Prompts {
     fn notify(&self, key: &'static str) {
-        crate::kit::toast::notify(tr(key));
+        if self.is_open() {
+            update_ui(self.0.screens).feedback.set(Some(key));
+            announce_for_accessibility(tr(key));
+        } else {
+            crate::kit::toast::notify(tr(key));
+        }
+    }
+
+    fn stage(&self, key: &'static str) {
+        update_ui(self.0.screens).stage.set(Some(key));
     }
 
     fn translate(&self, key: &'static str) -> &'static str {
@@ -91,6 +114,13 @@ impl UpdatePrompts for Prompts {
 
     fn wait_cancelled(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + '_>> {
         Box::pin(authorization_cancelled(self.0))
+    }
+
+    fn ask(
+        &self,
+        prompt: host::Prompt,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<&'static str>> + '_>> {
+        Box::pin(prompt::ask(update_ui(self.0.screens), self.0.owner, prompt))
     }
 
     fn open_url<'a>(
@@ -209,6 +239,18 @@ pub(crate) fn close(screens: crate::ScreensUi) {
     });
 }
 
+pub(crate) fn prompt_open(screens: crate::ScreensUi) -> bool {
+    update_ui(screens).prompt.with(Option::is_some)
+}
+
+pub(crate) fn back(screens: crate::ScreensUi) {
+    if let Some(prompt) = update_ui(screens).prompt.get_untracked() {
+        prompt.respond(None);
+    } else {
+        close(screens);
+    }
+}
+
 fn check(ui: Ui, trigger: Trigger) {
     // A missing Android report is not evidence of a store installation. Do not
     // consume the due check or persist a result for the wrong package channel.
@@ -227,6 +269,7 @@ fn check(ui: Ui, trigger: Trigger) {
     let Some(check) = service.begin_check(trigger, frequency, metadata()) else {
         return;
     };
+    update_ui(ui.screens).feedback.set(None);
     changed(ui.screens);
     crate::wiring::tasks::spawn_in_app(async move {
         check.await;
@@ -271,7 +314,9 @@ fn acknowledge(screens: crate::ScreensUi) {
 
 fn accept_notice(ui: Ui) {
     crate::wiring::navigation::settings_guarded(ui.screens, move || {
-        if accept_notice_unlocked(ui.screens, host::automatic_install_supported(metadata())) {
+        let use_panel = host::automatic_install_supported(metadata())
+            || host::verified_instructions_supported();
+        if accept_notice_unlocked(ui.screens, use_panel) {
             download(ui);
         }
     });
@@ -279,13 +324,13 @@ fn accept_notice(ui: Ui) {
 
 /// Accepts the notice unless a check or install is in progress; whether
 /// the update action should start.
-fn accept_notice_unlocked(screens: crate::ScreensUi, automatic_install: bool) -> bool {
+fn accept_notice_unlocked(screens: crate::ScreensUi, use_panel: bool) -> bool {
     if download_blocked(screens) {
         return false;
     }
     update_ui(screens).pending_dismissed.set(true);
     acknowledge(screens);
-    if automatic_install {
+    if use_panel {
         // Native installers (Android Direct APK, Windows setup, Linux AppImage,
         // macOS Sparkle) check `Prompts::is_open()` before handoff and render
         // download progress and Cancel download inside the update panel.
@@ -312,7 +357,8 @@ fn newer(screens: crate::ScreensUi) -> bool {
 
 fn manual_download_visible(screens: crate::ScreensUi) -> bool {
     newer(screens)
-        && host::automatic_install_supported(metadata())
+        && (host::automatic_install_supported(metadata())
+            || host::verified_instructions_supported())
         && snapshot(screens)
             .cached
             .is_some_and(|check| check.release.download.is_some())
@@ -355,15 +401,31 @@ fn error_message(error: &CheckError) -> &'static str {
 
 fn status(screens: crate::ScreensUi) -> String {
     let state = snapshot(screens);
+    let updates = update_ui(screens);
+    let busy = updates.install_busy.get();
+    let progress = service().progress();
+    let installing = busy && !host::can_cancel_install(&crate::wiring::runtime_owner::runtime());
+    if busy
+        && !installing
+        && progress.is_none()
+        && let Some(stage) = updates.stage.get()
+    {
+        return tr(stage).to_owned();
+    }
+    if !busy
+        && !state.checking
+        && let Some(feedback) = updates.feedback.get()
+    {
+        return tr(feedback).to_owned();
+    }
     status_for(
         &state,
-        update_ui(screens).ready.get() && metadata().ready(),
-        update_ui(screens).install_busy.get(),
-        service().progress(),
+        initialized(screens),
+        busy,
+        progress,
         pending_ready(screens),
         // Handed to the system's installer: no longer checking or cancelable.
-        update_ui(screens).install_busy.get()
-            && !host::can_cancel_install(&crate::wiring::runtime_owner::runtime()),
+        installing,
     )
 }
 
@@ -430,7 +492,11 @@ fn details(screens: crate::ScreensUi) -> String {
         })
         .unwrap_or_default();
     let Some(check) = state.cached else {
-        return format!("{installed}\n{checked}");
+        return if checked.is_empty() {
+            installed
+        } else {
+            format!("{installed}\n{checked}")
+        };
     };
     let latest = trf(
         "Latest version: {version}",
@@ -479,10 +545,15 @@ impl InstallOperation {
     }
 }
 
+fn update_owner_live(owner: Owner) -> bool {
+    // Engine shutdown can drop an accepted task with no graph entered.
+    try_global::<()>().is_some() && owner.is_live()
+}
+
 impl Drop for InstallOperation {
     fn drop(&mut self) {
-        self.busy.try_set(false);
-        if self.owner.is_live() {
+        if update_owner_live(self.owner) {
+            self.busy.set(false);
             if !self.panel_open.get_untracked() {
                 self.focus.set(0);
             }
@@ -542,8 +613,16 @@ async fn authorization_cancelled(ui: Ui) {
     }
 }
 
+fn initialized(screens: crate::ScreensUi) -> bool {
+    update_ui(screens).ready.get() && metadata().ready()
+}
+
+fn checking(screens: crate::ScreensUi) -> bool {
+    !initialized(screens) || snapshot(screens).checking
+}
+
 fn download_blocked(screens: crate::ScreensUi) -> bool {
-    update_ui(screens).install_busy.get() || snapshot(screens).checking
+    update_ui(screens).install_busy.get() || checking(screens)
 }
 
 fn download(ui: Ui) {
@@ -561,6 +640,8 @@ fn download(ui: Ui) {
     if !newer(ui.screens) {
         return;
     }
+    update_ui(ui.screens).stage.set(None);
+    update_ui(ui.screens).feedback.set(None);
     update_ui(ui.screens).install_busy.set(true);
     update_ui(ui.screens).cancel_requested.set(false);
     let operation = InstallOperation::new(ui);
@@ -580,7 +661,6 @@ fn download(ui: Ui) {
                 if update_ui(ui.screens).cancel_requested.get_untracked() {
                     return;
                 }
-                prompts.notify(action.label());
                 action.run(&owner, &prompts).await;
             }
             Ok(None) => prompts.open_url(&check.release.url).await,
@@ -599,7 +679,9 @@ fn activate(ui: Ui, index: usize) {
         2 if newer(ui.screens) => skip(ui.screens),
         3 => facade::close(ui.screens),
         4 if update_ui(ui.screens).install_busy.get_untracked() => {
-            cancel_download(ui.screens);
+            if cancel_download(ui.screens) {
+                Prompts(ui).notify(iptv_core::message::key("Update cancelled"));
+            }
         }
         5 if manual_download_visible(ui.screens) => manual_download(ui),
         _ => {}
@@ -607,6 +689,11 @@ fn activate(ui: Ui, index: usize) {
 }
 
 pub(crate) fn key(ui: Ui, action: Action) {
+    let updates = update_ui(ui.screens);
+    if let Some(prompt) = updates.prompt.get_untracked() {
+        prompt.key(updates, ui.chrome, action);
+        return;
+    }
     let at = update_ui(ui.screens).focus.get_untracked();
     let controls = current_controls(ui.screens);
     let position = controls.iter().position(|index| *index == at).unwrap_or(0);
@@ -629,7 +716,7 @@ fn current_controls(screens: crate::ScreensUi) -> Vec<usize> {
         newer(screens),
         manual_download_visible(screens),
         update_ui(screens).install_busy.get_untracked(),
-        snapshot(screens).checking,
+        checking(screens),
         cancellation_allowed(screens),
         releases_fallback(screens),
     )
@@ -673,14 +760,63 @@ pub(crate) fn layer(ui: Ui) -> View {
         .inset_0()
         .child(when(move || facade::is_open(ui.screens), move || panel(ui)))
         .child(when(move || notice_open(ui), move || notice(ui)))
+        .child(dynamic(move || {
+            let updates = update_ui(ui.screens);
+            updates.prompt.get().map(|prompt| {
+                prompt.view(updates, ui.chrome, ui.app.theme, move || {
+                    crate::kit::overlay::Overlay::AppUpdate.accessibility_covered(ui)
+                })
+            })
+        }))
+}
+
+/// A safe-area inset shared by the launch notice, update panel and installer prompts.
+fn bottom_center(size: Scale, card: impl IntoElement) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .p_safe_area()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(
+            view()
+                .pointer_events(PointerEvents::BoxNone)
+                .flex_1()
+                .m(move || size.px(ui_kit::MARGIN_Y))
+                .items_center()
+                .justify_end()
+                .child(card),
+        )
+}
+
+fn modal(size: Scale, card: impl IntoElement) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .bg(crate::tint(0x000000, 0x99))
+        .on_press(|| {})
+        .child(bottom_center(size, card))
 }
 
 fn panel(ui: Ui) -> View {
     let size = Scale::new();
+    let title_ref = element_ref();
+    let prompt_was_open = std::cell::Cell::new(false);
+    effect(move || {
+        let prompt = prompt_open(ui.screens);
+        if prompt_was_open.replace(prompt)
+            && !prompt
+            && screen_reader()
+            && !crate::kit::overlay::Overlay::AppUpdate.accessibility_covered(ui)
+        {
+            drop(request_animation_frame(move |_| {
+                title_ref.set_accessibility_focus()
+            }));
+        }
+    });
     effect(move || {
         let focus = update_ui(ui.screens).focus.get();
         let busy = update_ui(ui.screens).install_busy.get();
-        let checking = snapshot(ui.screens).checking;
+        let checking = checking(ui.screens);
         let cancelable = cancellation_allowed(ui.screens);
         let controls = panel_controls(
             newer(ui.screens),
@@ -700,33 +836,59 @@ fn panel(ui: Ui) -> View {
             });
         }
     });
-    ui_kit::screen(ui, size)
-        .test_id("app-update-panel")
-        .on_press(|| {})
-        .accessibility_elements_hidden(move || {
-            crate::kit::overlay::Overlay::AppUpdate.accessibility_covered(ui)
+    let compact = move || crate::kit::viewport::size().height.0 < size.of(560.0);
+    let card = ui_kit::card(ui, size, 1040.0)
+        .max_w(percentage(1.0))
+        .h(move || {
+            let viewport = crate::kit::viewport::size();
+            if viewport.width.0 < size.of(620.0) {
+                viewport.height
+            } else {
+                px((viewport.height.0 * 0.7).max(size.of(540.0)))
+            }
         })
-        .child(ui_kit::header(
-            ui,
-            size,
-            move || tr("App updates"),
-            |ui| facade::close(ui.screens),
-        ))
-        .child(ui_kit::heading(size, move || status(ui.screens)).test_id("app-update-status"))
-        .child(ui_kit::body(size, move || details(ui.screens)))
-        .child(ui_kit::heading(size, move || tr("Release notes")))
+        .max_h(percentage(1.0))
+        .py(move || size.px(if compact() { 12.0 } else { 24.0 }))
+        .gap(move || size.px(if compact() { 6.0 } else { 8.0 }))
+        .test_id("app-update-panel")
+        .items_center()
+        .accessibility_elements_hidden(move || {
+            prompt_open(ui.screens)
+                || crate::kit::overlay::Overlay::AppUpdate.accessibility_covered(ui)
+        })
+        .child(
+            ui_kit::question(size, move || tr("App updates"))
+                .element_ref(&title_ref)
+                .role(AccessibilityRole::Header)
+                .w_full()
+                .text_center(),
+        )
+        .child(
+            ui_kit::heading(size, move || status(ui.screens))
+                .text_center()
+                .test_id("app-update-status"),
+        )
+        .child(ui_kit::body(size, move || details(ui.screens)).text_center())
+        .child(ui_kit::heading(size, move || tr("Release notes")).text_center())
         .child(
             update_ui(ui.screens)
                 .notes_scroll
                 .view()
+                .w_full()
                 .flex_1()
                 .test_id("app-update-notes")
-                .child(ui_kit::body(size, move || notes(ui.screens))),
+                .child(
+                    ui_kit::body(size, move || notes(ui.screens))
+                        .w_full()
+                        .text_center(),
+                ),
         )
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
+                .justify_center()
+                .w_full()
                 .gap(move || size.px(12.0))
                 .child(
                     ui_kit::button(
@@ -761,6 +923,8 @@ fn panel(ui: Ui) -> View {
                                     tr("Release notes and downloads")
                                 } else if host::automatic_install_supported(metadata()) {
                                     tr("Download and update")
+                                } else if host::verified_instructions_supported() {
+                                    tr("Installation instructions")
                                 } else {
                                     tr("Download package")
                                 }
@@ -841,8 +1005,36 @@ fn panel(ui: Ui) -> View {
                             move || activate(ui, 4),
                         )
                     },
+                ))
+                .child(when(
+                    move || ui.back_controls(),
+                    move || {
+                        ui_kit::button(
+                            ui,
+                            size,
+                            move || tr("Close"),
+                            || false,
+                            move || facade::close(ui.screens),
+                        )
+                    },
                 )),
-        )
+        );
+    // Keep release notes mounted at their scroll position while a prompt is open.
+    modal(size, card)
+        .opacity(move || {
+            if prompt_open(ui.screens) {
+                0.0_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .pointer_events(move || {
+            if prompt_open(ui.screens) {
+                PointerEvents::None
+            } else {
+                PointerEvents::Auto
+            }
+        })
 }
 
 /// The launch question shows over the guide and over full-screen video alike
@@ -850,8 +1042,11 @@ fn panel(ui: Ui) -> View {
 /// overlay: it waits for that one to close. It is a popup over the picture
 /// (`Overlay::covers_video`), so playback continues under it.
 pub(crate) fn notice_open(ui: Ui) -> bool {
+    let state = snapshot(ui.screens);
     if facade::is_open(ui.screens)
-        || (snapshot(ui.screens).notice.is_none()
+        || state.checking
+        || update_ui(ui.screens).install_busy.get()
+        || (state.notice.is_none()
             && (!pending_ready(ui.screens) || update_ui(ui.screens).pending_dismissed.get()))
     {
         return false;
@@ -895,9 +1090,7 @@ pub(crate) fn notice_key(ui: Ui, action: Action) {
 /// The notice floats, without a scrim, over whatever screen is up: an edge
 /// in the light accent around an accent-tinted card ([`Theme::notice`]),
 /// so it reads as its own layer on the guide's ink cells and on video
-/// alike. It sits at the top right, over the guide's program details
-/// rather than its rows: the grid the remote moves through stays in view,
-/// and the bottom stays free for toasts.
+/// alike. It uses the same bottom inset as the installer prompts.
 ///
 /// [`Theme::notice`]: crate::theme::Theme::notice
 fn notice(ui: Ui) -> View {
@@ -906,63 +1099,55 @@ fn notice(ui: Ui) -> View {
     const ANSWER_WIDTH: f32 = 120.0;
     let size = Scale::new();
     let colors = move || ui.app.theme.with(|t| t.notice());
-    view()
+    let card = ui_kit::card(ui, size, 560.0)
         .test_id("app-update-notice")
         .role(AccessibilityRole::Alert)
-        .absolute()
-        // The guide header's own margins: the card lines up with its
-        // details, as its preview does on the left.
-        .right(move || size.px(12.0))
-        .top(move || size.px(12.0))
-        .max_w(percentage(0.95))
-        .p(move || size.px(NOTICE_EDGE))
-        .rounded(move || size.px(RADIUS_LARGE + NOTICE_EDGE))
-        .bg(move || rgb(colors().edge))
+        .max_w(percentage(1.0))
+        .rounded(move || size.px(RADIUS_LARGE))
+        .bg(move || rgb(colors().surface))
+        .border(move || size.px(NOTICE_EDGE))
+        .border_color(move || rgb(colors().edge))
+        .items_center()
+        .gap(move || size.px(20.0))
         .child(
-            ui_kit::card(ui, size, 560.0)
-                .test_id("app-update-notice-surface")
-                .max_w(percentage(1.0))
-                .bg(move || rgb(colors().surface))
-                // The question over its answers, both centered.
-                .items_center()
-                .gap(move || size.px(20.0))
+            ui_kit::question(size, move || {
+                if pending_ready(ui.screens) {
+                    tr("Update ready to install. Install now?")
+                } else {
+                    tr("A new version of Patina is available. Update now?")
+                }
+            })
+            .text_center(),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .flex_wrap()
+                .justify_center()
+                .gap(move || size.px(16.0))
                 .child(
-                    ui_kit::question(size, move || {
-                        if pending_ready(ui.screens) {
-                            tr("Update ready to install. Install now?")
-                        } else {
-                            tr("A new version of Patina is available. Update now?")
-                        }
-                    })
-                    .text_center(),
+                    ui_kit::button(
+                        ui,
+                        size,
+                        move || tr("Yes"),
+                        move || update_ui(ui.screens).focus.get() == 0,
+                        move || accept_notice(ui),
+                    )
+                    .min_w(move || size.px(ANSWER_WIDTH)),
                 )
                 .child(
-                    view()
-                        .flex_row()
-                        .justify_center()
-                        .gap(move || size.px(16.0))
-                        .child(
-                            ui_kit::button(
-                                ui,
-                                size,
-                                move || tr("Yes"),
-                                move || update_ui(ui.screens).focus.get() == 0,
-                                move || accept_notice(ui),
-                            )
-                            .min_w(move || size.px(ANSWER_WIDTH)),
-                        )
-                        .child(
-                            ui_kit::button(
-                                ui,
-                                size,
-                                move || tr("No"),
-                                move || update_ui(ui.screens).focus.get() == 1,
-                                move || dismiss_notice(ui.screens),
-                            )
-                            .min_w(move || size.px(ANSWER_WIDTH)),
-                        ),
+                    ui_kit::button(
+                        ui,
+                        size,
+                        move || tr("No"),
+                        move || update_ui(ui.screens).focus.get() == 1,
+                        move || dismiss_notice(ui.screens),
+                    )
+                    .min_w(move || size.px(ANSWER_WIDTH)),
                 ),
-        )
+        );
+    bottom_center(size, card)
 }
 
 #[cfg(test)]

@@ -1446,21 +1446,24 @@ fn detail_screen(ui: Ui, size: Scale) -> View {
             crate::kit::overlay::Overlay::Vod.accessibility_covered(ui)
         })
         .child(details(ui, size))
-        .child(
-            view()
-                .absolute()
-                .top(move || size.px(24.0))
-                .right(move || size.px(30.0))
-                .child(ui_kit::button(
-                    ui,
-                    size,
-                    tr("Close"),
-                    || false,
-                    move || {
-                        back(ui);
-                    },
-                )),
-        )
+        .child(when(
+            move || ui.back_controls(),
+            move || {
+                view()
+                    .absolute()
+                    .top(move || size.px(24.0))
+                    .right(move || size.px(30.0))
+                    .child(ui_kit::button(
+                        ui,
+                        size,
+                        tr("Close"),
+                        || false,
+                        move || {
+                            back(ui);
+                        },
+                    ))
+            },
+        ))
         .child(ui_kit::body(size, move || status_message(ui.screens)))
 }
 fn library_screen(ui: Ui, size: Scale) -> View {

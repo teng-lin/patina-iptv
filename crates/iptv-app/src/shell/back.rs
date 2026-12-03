@@ -170,7 +170,7 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                 true
             }
             _ if top == Some(Overlay::AppUpdate) => {
-                settings_view::updates::close(ui.screens);
+                settings_view::updates::back(ui.screens);
                 true
             }
             _ if top == Some(Overlay::Wizard) => wizard_view::back(ui),

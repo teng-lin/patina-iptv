@@ -143,6 +143,16 @@ fn abandoned_operation_does_not_write_disposed_panel_signals() {
 }
 
 #[test]
+fn engine_teardown_can_drop_an_operation_with_no_reactive_runtime_entered() {
+    let runtime = nsh_core::element::Runtime::default();
+    let (_owner, operation) = {
+        let _entered = runtime.enter();
+        create_root(operation)
+    };
+    drop(operation);
+}
+
+#[test]
 fn retained_package_does_not_hide_manual_check_progress_or_failure() {
     crate::kit::i18n::in_language("en", || {
         use iptv_runtime::app_updates::github::{DownloadLink, ReleaseCheck, ReleaseInfo};

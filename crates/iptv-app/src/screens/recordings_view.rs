@@ -892,7 +892,7 @@ fn library_content(ui: Ui, size: Scale) -> View {
                 .px(move || size.px(24.0))
                 .min_h(move || size.px(72.0))
                 .child(when(
-                    move || ui.screens.recordings.with(|s| !s.actions),
+                    move || ui.back_controls() && ui.screens.recordings.with(|s| !s.actions),
                     move || {
                         style::action(
                             ui.chrome,
@@ -1011,7 +1011,7 @@ fn library(ui: Ui, size: Scale) -> View {
                             .pt_safe_area()
                             .pb_safe_area()
                             .bg(rgb(style::PANEL))
-                            .child(style::header(ui.screens, size, tr("Recordings")))
+                            .child(style::header(ui.screens, ui.chrome, size, tr("Recordings")))
                             .child(scroll().flex_1().child(action_view(ui, size))),
                     )
             },
