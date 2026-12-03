@@ -304,6 +304,12 @@ pub(super) fn rewrite_dash(
                 let segment_info = ["SegmentTemplate", "SegmentList"]
                     .iter()
                     .any(|name| local.as_ref().eq_ignore_ascii_case(name));
+                // Media3 compares the raw clock name without namespace
+                // processing. A same-named foreign element could override
+                // an earlier, qualified clock in that parser.
+                if names.len() == 1 && start.name().as_ref() == "UTCTiming" && !dash {
+                    return Err(invalid("Foreign DASH clock"));
+                }
                 let clock = match (dash, local.as_ref()) {
                     (true, "UTCTiming") if names.len() == 1 => {
                         has_clock |= start.name().as_ref() == "UTCTiming";
@@ -344,6 +350,8 @@ pub(super) fn rewrite_dash(
                         dynamic = value == "dynamic";
                     }
                     if timeline_entry {
+                        // Leave room for the full timeline and FFmpeg's
+                        // conversion to milliseconds during seek.
                         match attribute_name.as_ref().to_ascii_lowercase().as_str() {
                             "r" => {
                                 let repeat = value
@@ -355,7 +363,7 @@ pub(super) fn rewrite_dash(
                             "t" if !value
                                 .trim()
                                 .parse::<u64>()
-                                .is_ok_and(|ticks| ticks <= 100_000_000_000_000_000) =>
+                                .is_ok_and(|ticks| ticks <= 1_000_000_000_000_000) =>
                             {
                                 return Err(invalid("DASH timeline start exceeds limit"));
                             }
@@ -549,6 +557,7 @@ media=\"part-$Number$.m4s\" index=\"https://cdn.example.test/index\"/>\
             r#"d="2000" r="100000""#,
             r#"d="9223372036854775807""#,
             r#"t="9223372036854775807" d="2000""#,
+            r#"t="100000000000000000" d="2000""#,
         ] {
             refused(format!("<MPD><Period><SegmentTemplate><SegmentTimeline><S {attributes}/></SegmentTimeline></SegmentTemplate></Period></MPD>").as_bytes());
         }

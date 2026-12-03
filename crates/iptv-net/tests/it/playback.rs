@@ -274,6 +274,10 @@ async fn media3_requires_a_clock_for_live_dash() {
     let server = TestServer::http(|request| {
         let clock = match request.path.as_str() {
             "/clocked.mpd" => r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
+            "/foreign-clock.mpd" => concat!(
+                r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
+                r#"<UTCTiming xmlns="urn:example" schemeIdUri="urn:mpeg:dash:utc:ntp:2014" value="synthetic-clock"/>"#,
+            ),
             "/prefixed.mpd" => r#"<m:UTCTiming xmlns:m="urn:mpeg:dash:schema:mpd:2011" schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="2026-12-03T15:10:00Z"/>"#,
             _ => "",
         };
@@ -283,6 +287,7 @@ async fn media3_requires_a_clock_for_live_dash() {
     for (path, status) in [
         ("/unclocked.mpd", 502),
         ("/prefixed.mpd", 502),
+        ("/foreign-clock.mpd", 502),
         ("/clocked.mpd", 200),
     ] {
         let relay = PlaybackRelay::start_media3(
