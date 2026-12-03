@@ -2,13 +2,13 @@
   "schema": 1,
   "platform": "macos",
   "arch": "arm64",
-  "url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-macos-c201713ca6431c100313870fce3047620c84773ad5aca4e8dd7f7a29fbddcdea/mpv-runtime-macos-arm64.tar.gz",
-  "sha256": "4b01203bdab2877428d4c452f4d23f9de79229c1dd5df7d7c80b2e445a454896",
+  "url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-macos-e901e7a696b2ca8bf42f907590dda0b6b70488a98fa2b5913203229708febac1/mpv-runtime-macos-arm64.tar.gz",
+  "sha256": "0f371a3fce0e0a41b31ca16cce7ee71864fa3253e105468162cdf9201cd20422",
   "library": "libmpv.2.dylib",
-  "library_sha256": "cdc232c83b3ffd3a3ff35e84341d60add6f45c48180501ba2120edafe7f78080",
-  "source_url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-macos-c201713ca6431c100313870fce3047620c84773ad5aca4e8dd7f7a29fbddcdea/mpv-runtime-macos-sources.tar.gz",
-  "source_sha256": "bc2e405ffc86cd433316ac76bf410d4926da29e0b88cf515966603394db46af1",
-  "tag": "mpv-runtime-macos-c201713ca6431c100313870fce3047620c84773ad5aca4e8dd7f7a29fbddcdea",
+  "library_sha256": "d765ef71c78e0491b4f92f17dd21bca006325209b9108dc87eb66d745725d657",
+  "source_url": "https://github.com/teng-lin/patina-iptv/releases/download/mpv-runtime-macos-e901e7a696b2ca8bf42f907590dda0b6b70488a98fa2b5913203229708febac1/mpv-runtime-macos-sources.tar.gz",
+  "source_sha256": "261b55e3fdeec6eee4c09b02459ddd766c7138cddcb267866dc36b9a2c8eea81",
+  "tag": "mpv-runtime-macos-e901e7a696b2ca8bf42f907590dda0b6b70488a98fa2b5913203229708febac1",
   "macos_minimum": "14.0",
-  "library_uuid": "23D86345-ECA7-3FAF-B189-936179F7F4FB"
+  "library_uuid": "E942A781-75CB-329D-ADA3-093BC4DA6644"
 }

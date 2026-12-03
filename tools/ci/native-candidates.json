@@ -3,32 +3,32 @@
   "repository": "teng-lin/patina-iptv",
   "platforms": {
     "windows": {
-      "tag": "mpv-runtime-52db12ef79a578dcc66ebbc8ab76f0231e4449542bba4cbeb6f83c13d1cb5d07",
-      "run_id": 46650254391,
-      "source_commit": "800f213d209facc8f1b7d25eb0f283292162a045",
-      "artifact_id": 15490034030,
-      "artifact_sha256": "d79654d08a2f58177cde84503c62050946cbe1ad046d78b767d3f7b826b32832"
+      "tag": "mpv-runtime-d9142e5bfb22a44b51e04a982399ba47174123c3f9e27188e63da0c3eeb68c5b",
+      "run_id": 47100183004,
+      "source_commit": "4884615e45335c04d03a8873ebe4a0bbce6ff70c",
+      "artifact_id": 15715138933,
+      "artifact_sha256": "c9cf3c3f13cf2911ba8b806ad432570cb8543b18cb990a0dd93f3d16da8a065b"
     },
     "macos": {
-      "tag": "mpv-runtime-macos-c201713ca6431c100313870fce3047620c84773ad5aca4e8dd7f7a29fbddcdea",
-      "run_id": 46746575742,
-      "source_commit": "66d391f8579e8cd7d1c92de8df31dc46ab386d47",
-      "artifact_id": 15540817851,
-      "artifact_sha256": "05fd4bd5a2620ed3f6a2206ac8d62df41d057d5157428ff2e6b65e4e7ededd11"
+      "tag": "mpv-runtime-macos-e901e7a696b2ca8bf42f907590dda0b6b70488a98fa2b5913203229708febac1",
+      "run_id": 47100185141,
+      "source_commit": "4884615e45335c04d03a8873ebe4a0bbce6ff70c",
+      "artifact_id": 15713719540,
+      "artifact_sha256": "db56cb3ce3620a9d3347ae8544ca69fc69db665bfbc74ce385eb3c7fa3a92ea8"
     },
     "linux": {
-      "tag": "mpv-runtime-linux-8bd2761d32a14451f45398048db01beee83c525dd6df946206faa61edda49fe7",
-      "run_id": 43640222107,
-      "source_commit": "d51d7b1cd244729810863cbcd1a7859f2f8eef76",
-      "artifact_id": 14132301942,
-      "artifact_sha256": "7116ded3138d8b52fea19559594479c63f4a07ed9482ac0fd03fb72ebe28d34a"
+      "tag": "mpv-runtime-linux-fcc7121b4f1500d8617acf208f3b4f2f119614b2982979c82f508f5097cd960c",
+      "run_id": 47100183058,
+      "source_commit": "4884615e45335c04d03a8873ebe4a0bbce6ff70c",
+      "artifact_id": 15716006102,
+      "artifact_sha256": "fb06a3cf18e02dc637487d059f359d7699a0c0acf760e134e4bd86f6bf8f54b0"
     },
     "ios": {
-      "tag": "mpv-runtime-ios-353506dc03abf1d3c8e928f3e79ed578bb750ad9c30c120b61adc7ce096301f9",
-      "run_id": 43642656818,
-      "source_commit": "ab69b1c72beb5a4e74f459d4a27ebe71e4fba4c4",
-      "artifact_id": 14132428503,
-      "artifact_sha256": "1ac1b272570039bd11fa85233bf4ab741e27bb382a3a1f21ddaf484d698b9362"
+      "tag": "mpv-runtime-ios-b6cb34f83f0bf70e53a74706cd06039747fdc410c7d9637f0bff55f3594785a6",
+      "run_id": 47100184103,
+      "source_commit": "4884615e45335c04d03a8873ebe4a0bbce6ff70c",
+      "artifact_id": 15715942241,
+      "artifact_sha256": "8f7a4049e93880dfa0ea26d1cd132770961734a115457a1e211e1c7d02736d05"
     }
   }
 }
