@@ -167,6 +167,7 @@ struct ReceiverState {
     load: Load,
     events: Arc<Mutex<Vec<Event>>>,
     running: bool,
+    load_seen: bool,
     reject_stop: Option<oneshot::Receiver<()>>,
     state: Option<&'static str>,
     media: Value,
@@ -179,6 +180,7 @@ impl ReceiverState {
             load,
             events,
             running: false,
+            load_seen: false,
             reject_stop: None,
             state: None,
             media: Value::Null,
@@ -212,7 +214,7 @@ impl ReceiverState {
                 send(&mut socket, ROOT, RECEIVER, &envelope.source, ack).await?;
             }
             let mut response = match envelope.namespace.as_str() {
-                MEDIA if self.load == Load::Hang && self.events().contains(&Event::Load) => {
+                MEDIA if self.load == Load::Hang && self.load_seen => {
                     continue;
                 }
                 MEDIA => self.media(request.clone()).await?,
@@ -285,6 +287,7 @@ impl ReceiverState {
         assert!(self.running);
         match request["type"].as_str() {
             Some("LOAD") => {
+                self.load_seen = true;
                 self.note(Event::Load);
                 if self.load == Load::Hang {
                     // The acknowledgement echoes the item, still loading.
@@ -361,10 +364,6 @@ impl ReceiverState {
         Ok(json!({"type":"MEDIA_STATUS","status":entry.into_iter().collect::<Vec<_>>()}))
     }
 
-    fn events(&self) -> Vec<Event> {
-        self.events.lock().unwrap().clone()
-    }
-
     fn note(&self, event: Event) {
         self.events.lock().unwrap().push(event);
     }
@@ -404,6 +403,37 @@ async fn fetch_relay(url: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn hanging_load_acknowledgement_belongs_to_its_control_connection() {
+        let (mut peer, socket) = tokio::io::duplex(1024);
+        let events = Arc::new(Mutex::new(vec![Event::Load]));
+        let mut receiver = ReceiverState::new(Load::Hang, events.clone());
+        receiver.running = true;
+        let worker = tokio::spawn(receiver.serve(socket));
+        let media = json!({"contentId":"http://example.test/generated.m3u8"});
+        send(
+            &mut peer,
+            "sender-0",
+            MEDIA,
+            TRANSPORT,
+            json!({"type":"LOAD","requestId":1,"media":media}),
+        )
+        .await
+        .unwrap();
+        let size = tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_u32())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut response = vec![0; size as usize];
+        peer.read_exact(&mut response).await.unwrap();
+        let envelope = Envelope::decode(response.as_slice()).unwrap();
+        let payload: Value = serde_json::from_str(envelope.message.as_deref().unwrap()).unwrap();
+        assert_eq!(payload["status"][0]["media"], media);
+        assert_eq!(*events.lock().unwrap(), [Event::Load, Event::Load]);
+        drop(peer);
+        worker.await.unwrap().unwrap();
+    }
 
     async fn reply_after_peer_close(namespace: &str, kind: &str) -> io::Result<()> {
         let (mut peer, socket) = tokio::io::duplex(1024);

@@ -635,8 +635,46 @@ fn service_id_changes_and_duplicates_are_resolved_by_the_current_scan() {
 
 #[tokio::test]
 async fn discovers_loopback_advertisements_and_revalidates_the_selected_identity() {
-    use mdns_sd::{IfKind, ServiceInfo};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use mdns_sd::{DaemonEvent, IfKind, ServiceInfo};
+
+    fn loopback_daemon() -> ServiceDaemon {
+        let daemon = ServiceDaemon::new().unwrap();
+        daemon.disable_interface(IfKind::All).unwrap();
+        daemon.enable_interface(IfKind::LoopbackV4).unwrap();
+        daemon
+    }
+
+    async fn announce(
+        daemon: &ServiceDaemon,
+        address: SocketAddr,
+        name: &str,
+        properties: &[(&str, &str)],
+    ) {
+        let events = daemon.monitor().unwrap();
+        let mut fixture = ServiceInfo::new(
+            SERVICE,
+            name,
+            "patina-fixture.local.",
+            address.ip(),
+            address.port(),
+            properties,
+        )
+        .unwrap();
+        fixture.set_interfaces(vec![IfKind::LoopbackV4]);
+        let fullname = fixture.get_fullname().to_owned();
+        daemon.register(fixture).unwrap();
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if let DaemonEvent::Announce(advertised, _) = events.recv_async().await.unwrap()
+                    && advertised.eq_ignore_ascii_case(&fullname)
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the synthetic receiver announces its DNS-SD record");
+    }
 
     let accessory = Accessory::bind().await;
     let address = accessory.address();
@@ -651,44 +689,32 @@ async fn discovers_loopback_advertisements_and_revalidates_the_selected_identity
     });
 
     let mut backend = AirPlay::new(None);
-    let initial_scan = AtomicBool::new(true);
-    backend.browse_daemon = Some(Box::new(move || {
-        let act = if initial_scan.swap(false, Ordering::Relaxed) {
-            "2"
-        } else {
-            "0"
-        };
-        let daemon = ServiceDaemon::new().unwrap();
-        daemon.disable_interface(IfKind::All).unwrap();
-        daemon.enable_interface(IfKind::LoopbackV4).unwrap();
-        for (name, properties) in [
-            (
-                "Patina fixture with identity",
-                &[("deviceid", "02:FA:12:CA:14:22"), ("act", act)][..],
-            ),
-            ("Patina fixture without identity", &[("act", "2")]),
-        ] {
-            let mut fixture = ServiceInfo::new(
-                SERVICE,
-                name,
-                "patina-fixture.local.",
-                address.ip(),
-                address.port(),
-                properties,
-            )
-            .unwrap();
-            fixture.set_interfaces(vec![IfKind::LoopbackV4]);
-            daemon.register(fixture).unwrap();
-        }
-        daemon
-    }));
+    backend.browse_daemon = Some(Box::new(loopback_daemon));
+    // The advertiser outlives both scans. An announcement confirms that
+    // registration is complete before each bounded discovery starts.
+    let advertiser = loopback_daemon();
+    let name = "Patina fixture with identity";
+    announce(
+        &advertiser,
+        address,
+        name,
+        &[("deviceid", "02:FA:12:CA:14:22"), ("act", "2")],
+    )
+    .await;
+    announce(
+        &advertiser,
+        address,
+        "Patina fixture without identity",
+        &[("act", "2")],
+    )
+    .await;
     let cast = Cast::builder().build_with(vec![Arc::new(backend)]).unwrap();
     let scan = cast.discover(Duration::from_secs(2)).await.unwrap();
     assert!(scan.issues().is_empty());
     let selectable = scan
         .routes()
         .iter()
-        .find(|route| route.name() == "Patina fixture with identity")
+        .find(|route| route.name() == name)
         .unwrap();
     assert_eq!(
         selectable.availability(Feature::LoadVideoUrl),
@@ -710,12 +736,20 @@ async fn discovers_loopback_advertisements_and_revalidates_the_selected_identity
         selectable.payload::<Record>().unwrap().pin_hint,
         PinHint::Suppressed
     );
+    announce(
+        &advertiser,
+        address,
+        name,
+        &[("deviceid", "02:FA:12:CA:14:22"), ("act", "0")],
+    )
+    .await;
     let Connect::PinRequired(pairing) = cast.connect(selectable).await.unwrap() else {
         panic!()
     };
     cancelled.await.unwrap();
     pairing.cancel().await;
     server.await.unwrap();
+    advertiser.shutdown().unwrap().recv_async().await.unwrap();
 }
 
 #[test]
