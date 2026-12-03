@@ -30,14 +30,18 @@ internal object RelayGuard {
     }
 
     /** Whether the player may open `uri` while the relay at `prefix` (null: none) is open. */
-    fun allows(prefix: String?, uri: String): Boolean {
+    fun allows(
+        prefix: String?,
+        uri: String,
+    ): Boolean {
         if (prefix == null || !uri.startsWith(prefix)) return false
         val route = uri.substring(prefix.length)
-        val target = when {
-            route.startsWith("key/") -> route.removePrefix("key/")
-            route.startsWith("dash-clock/") -> route.removePrefix("dash-clock/")
-            else -> route
-        }
+        val target =
+            when {
+                route.startsWith("key/") -> route.removePrefix("key/")
+                route.startsWith("dash-clock/") -> route.removePrefix("dash-clock/")
+                else -> route
+            }
         if (!target.startsWith("http://") && !target.startsWith("https://")) return false
         // The relay's own addresses never have dot segments (it and Media3
         // resolve them away), so one here is an attempt to leave the token.
@@ -49,8 +53,7 @@ internal object RelayGuard {
     }
 
     /** Whether a playback error comes from a load [allows] refused. */
-    fun refusedIn(error: Throwable?): Boolean =
-        generateSequence(error) { it.cause }.take(16).any { it is Refused }
+    fun refusedIn(error: Throwable?): Boolean = generateSequence(error) { it.cause }.take(16).any { it is Refused }
 }
 
 /** [RelayGuard] around each of `upstream`'s loads; `prefix` is read on loader threads. */
@@ -63,12 +66,10 @@ internal class RelayOnlyDataSource(
         private val upstream: DataSource.Factory,
         private val prefix: () -> String?,
     ) : DataSource.Factory {
-        override fun createDataSource(): DataSource =
-            RelayOnlyDataSource(upstream.createDataSource(), prefix)
+        override fun createDataSource(): DataSource = RelayOnlyDataSource(upstream.createDataSource(), prefix)
     }
 
-    override fun addTransferListener(transferListener: TransferListener) =
-        upstream.addTransferListener(transferListener)
+    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
 
     override fun open(dataSpec: DataSpec): Long {
         if (!RelayGuard.allows(prefix(), dataSpec.uri.toString())) throw RelayGuard.Refused()
@@ -86,8 +87,11 @@ internal class RelayOnlyDataSource(
         return length
     }
 
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        upstream.read(buffer, offset, length)
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int = upstream.read(buffer, offset, length)
 
     override fun getUri(): Uri? = upstream.uri
 

@@ -552,9 +552,12 @@ class PlayerComponent(
                     }
                     // An extensionless provider can point to a DASH manifest.
                     // Only retry as DASH when this relay validated the root MPD.
-                    !triedOtherFormat && mime != MimeTypes.APPLICATION_MPD &&
-                        (isContainerError(error.errorCode) ||
-                            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) &&
+                    !triedOtherFormat &&
+                        mime != MimeTypes.APPLICATION_MPD &&
+                        (
+                            isContainerError(error.errorCode) ||
+                                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED
+                        ) &&
                         transport.prepareDashRetry() -> {
                         triedOtherFormat = true
                         url?.let { start(it, MimeTypes.APPLICATION_MPD) }

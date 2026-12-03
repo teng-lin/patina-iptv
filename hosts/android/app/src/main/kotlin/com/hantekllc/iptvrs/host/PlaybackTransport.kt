@@ -15,18 +15,29 @@ internal class PlaybackTransport(relay: Relay? = null) {
         fun updateHeaders(local: String, headers: Map<String, String>)
         fun release(local: String)
         fun takeErrorCode(local: String): String?
+
         fun prepareDashRetry(local: String): Boolean
     }
 
-    private val relay: Relay = relay ?: object : Relay {
-        override fun create(url: String, headers: Map<String, String>, publicOnly: Boolean) =
-            this@PlaybackTransport.create(url, JSONObject(headers).toString(), publicOnly)
-        override fun updateHeaders(local: String, headers: Map<String, String>) =
-            this@PlaybackTransport.updateHeaders(local, JSONObject(headers).toString())
-        override fun release(local: String) = this@PlaybackTransport.release(local)
-        override fun takeErrorCode(local: String) = this@PlaybackTransport.takeErrorCode(local)
-        override fun prepareDashRetry(local: String) = this@PlaybackTransport.prepareDashRetry(local)
-    }
+    private val relay: Relay =
+        relay ?: object : Relay {
+            override fun create(
+                url: String,
+                headers: Map<String, String>,
+                publicOnly: Boolean,
+            ) = this@PlaybackTransport.create(url, JSONObject(headers).toString(), publicOnly)
+
+            override fun updateHeaders(
+                local: String,
+                headers: Map<String, String>,
+            ) = this@PlaybackTransport.updateHeaders(local, JSONObject(headers).toString())
+
+            override fun release(local: String) = this@PlaybackTransport.release(local)
+
+            override fun takeErrorCode(local: String) = this@PlaybackTransport.takeErrorCode(local)
+
+            override fun prepareDashRetry(local: String) = this@PlaybackTransport.prepareDashRetry(local)
+        }
 
     private var target: String? = null
     private var local: String? = null
@@ -39,7 +50,11 @@ internal class PlaybackTransport(relay: Relay? = null) {
     @Volatile var prefix: String? = null
         private set
 
-    fun open(url: String, headers: Map<String, String>, publicOnly: Boolean): String {
+    fun open(
+        url: String,
+        headers: Map<String, String>,
+        publicOnly: Boolean,
+    ): String {
         if (target != url) close()
         val active = local
         if (active != null) {
@@ -48,10 +63,11 @@ internal class PlaybackTransport(relay: Relay? = null) {
         }
         val created = relay.create(url, headers, publicOnly)
         // Not a relay address: nothing could load through it.
-        val capability = RelayGuard.prefixOf(created) ?: run {
-            relay.release(created)
-            throw IOException("Playback transport unavailable")
-        }
+        val capability =
+            RelayGuard.prefixOf(created) ?: run {
+                relay.release(created)
+                throw IOException("Playback transport unavailable")
+            }
         target = url
         local = created
         prefix = capability
@@ -73,9 +89,20 @@ internal class PlaybackTransport(relay: Relay? = null) {
         target = null
     }
 
-    private external fun create(url: String, headers: String, publicOnly: Boolean): String
-    private external fun updateHeaders(local: String, headers: String)
+    private external fun create(
+        url: String,
+        headers: String,
+        publicOnly: Boolean,
+    ): String
+
+    private external fun updateHeaders(
+        local: String,
+        headers: String,
+    )
+
     private external fun release(local: String)
+
     private external fun takeErrorCode(local: String): String?
+
     private external fun prepareDashRetry(local: String): Boolean
 }

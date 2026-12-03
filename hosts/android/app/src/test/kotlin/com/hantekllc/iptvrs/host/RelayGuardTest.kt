@@ -62,7 +62,7 @@ class RelayGuardTest {
             // Leaving the token by its path.
             "${prefix}../http://origin.test/a.m3u8",
             "${prefix}./http://origin.test/a.m3u8",
-            "${prefix}%2e%2e/http://origin.test/a.m3u8",
+            "$prefix%2e%2e/http://origin.test/a.m3u8",
             "${prefix}http://origin.test/a/../../../x",
             "${prefix}http://origin.test/a/%2E%2E/x",
             "${prefix}http://origin.test/./a",
