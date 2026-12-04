@@ -114,7 +114,16 @@ fn public_discovery_keeps_early_avahi_signals_and_filters_unusable_services() {
                     server.send(m.method_return().append1(path)).unwrap();
                 }
                 Some("ServiceResolverNew") => {
-                    let (link, _, name): (i32, i32, String) = m.read3().unwrap();
+                    let (link, _, name, _, _, aprotocol, _): (
+                        i32,
+                        i32,
+                        String,
+                        String,
+                        String,
+                        i32,
+                        u32,
+                    ) = m.read_all().unwrap();
+                    assert_eq!(aprotocol, IPV4);
                     assert_ne!(name, "Removed");
                     let path = Path::new(format!("/resolve{resolved}")).unwrap();
                     resolved += 1;
@@ -258,5 +267,109 @@ fn airplay_avahi_browse_resolves_ipv4_and_ipv6_services() {
         records
             .iter()
             .any(|r| r.address == "fe80::10".parse::<IpAddr>().unwrap())
+    );
+}
+
+#[cfg(feature = "airplay")]
+#[test]
+fn airplay_avahi_keeps_late_items_after_all_for_now_and_resolves_cross_family_addresses() {
+    let (_bus, address) = private_bus();
+    let server = connection(&address);
+    server.request_name(AVAHI, false, true, false).unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut resolved = 0;
+        while resolved < 4 {
+            let Some(m) = server
+                .channel()
+                .blocking_pop_message(Duration::from_secs(5))
+                .unwrap()
+            else {
+                break;
+            };
+            if m.interface().as_deref() != Some(SERVER) {
+                continue;
+            }
+            match m.member().as_deref() {
+                Some("ServiceBrowserNew") => {
+                    let path = Path::new("/airplay_late_browser").unwrap();
+                    server
+                        .send(
+                            Message::new_signal(&*path, BROWSER, "ItemNew")
+                                .unwrap()
+                                .append3(2_i32, IPV4, "Cached Receiver")
+                                .append3(AIRPLAY_SERVICE, "local", 0_u32),
+                        )
+                        .unwrap();
+                    server
+                        .send(Message::new_signal(&*path, BROWSER, "AllForNow").unwrap())
+                        .unwrap();
+                    server
+                        .send(m.method_return().append1(path.clone()))
+                        .unwrap();
+                    server.channel().flush();
+                    std::thread::sleep(Duration::from_millis(20));
+                    server
+                        .send(
+                            Message::new_signal(&*path, BROWSER, "ItemNew")
+                                .unwrap()
+                                .append3(2_i32, IPV6, "Late TV")
+                                .append3(AIRPLAY_SERVICE, "local", 0_u32),
+                        )
+                        .unwrap();
+                    server.channel().flush();
+                }
+                Some("ServiceResolverNew") => {
+                    let (link, protocol, name, _, _, aprotocol, _): (
+                        i32,
+                        i32,
+                        String,
+                        String,
+                        String,
+                        i32,
+                        u32,
+                    ) = m.read_all().unwrap();
+                    assert!(aprotocol == IPV4 || aprotocol == IPV6);
+                    let path = Path::new(format!("/airplay_late_resolve{resolved}")).unwrap();
+                    resolved += 1;
+                    if aprotocol == IPV6 {
+                        server
+                            .send(Message::new_signal(&*path, RESOLVER, "Failure").unwrap())
+                            .unwrap();
+                        server.send(m.method_return().append1(path)).unwrap();
+                        continue;
+                    }
+                    let ip = if name == "Late TV" {
+                        "192.0.2.20"
+                    } else {
+                        "192.0.2.10"
+                    };
+                    let found = Message::new_signal(&*path, RESOLVER, "Found")
+                        .unwrap()
+                        .append3(link, protocol, name)
+                        .append3(AIRPLAY_SERVICE, "local", "late-tv.local")
+                        .append3(IPV4, ip, 7000_u16)
+                        .append2(vec![b"deviceid=02:11:22:33:44:55".to_vec()], 0_u32);
+                    server.send(found).unwrap();
+                    server.send(m.method_return().append1(path)).unwrap();
+                }
+                other => panic!("unexpected Avahi request {other:?}"),
+            }
+        }
+        server.channel().flush();
+    });
+
+    let records = browse_records(
+        &connection(&address),
+        AIRPLAY_SERVICE,
+        PROTO_UNSPEC,
+        Instant::now() + Duration::from_secs(2),
+    )
+    .unwrap();
+    worker.join().unwrap();
+    assert_eq!(records.len(), 2);
+    assert!(
+        records
+            .iter()
+            .any(|r| r.name == "Late TV" && r.address == "192.0.2.20".parse::<IpAddr>().unwrap())
     );
 }

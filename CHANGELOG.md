@@ -9,6 +9,10 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Linux Cast discovery through Avahi now waits briefly after `AllForNow` for
+  slower LAN receivers and resolves cross-family AirPlay addresses; casting to
+  an unreachable Chromecast fails without retrying fallback transports, and
+  unreachable receivers are cleared from the Cast picker cache.
 - Cancelling, closing, or hiding a parental PIN prompt during verification no
   longer unlocks a retired request or locks other open windows.
 - Transient notice toasts now clear bottom and horizontal safe areas, lift

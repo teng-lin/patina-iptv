@@ -17,6 +17,9 @@ const AIRPLAY_SERVICE: &str = "_airplay._tcp";
 const PROTO_UNSPEC: i32 = -1;
 const IPV4: i32 = 0;
 const IPV6: i32 = 1;
+/// Keep browsing briefly after Avahi's `AllForNow` so receivers slower than
+/// Avahi's local cache can still answer before resolution starts.
+const ALL_FOR_NOW_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub(crate) struct ResolvedRecord {
@@ -87,7 +90,9 @@ fn browse_records(
         "ServiceBrowserNew",
         (-1_i32, protocol_filter, service_type, "local", 0_u32),
     )?;
-    let until = (Instant::now() + Duration::from_secs(2)).min(deadline);
+    let now = Instant::now();
+    let browse_budget = (deadline.saturating_duration_since(now) / 2).min(Duration::from_secs(2));
+    let mut until = now + browse_budget;
     let mut services = BTreeSet::new();
     while let Some(remaining) = until.checked_duration_since(Instant::now()) {
         let Some(message) = bus.channel().blocking_pop_message(remaining)? else {
@@ -99,7 +104,9 @@ fn browse_records(
             continue;
         }
         match message.member().as_deref() {
-            Some("AllForNow") => break,
+            Some("AllForNow") => {
+                until = until.min(Instant::now() + ALL_FOR_NOW_GRACE);
+            }
             Some("Failure") => return Err(dbus::Error::new_failed("Avahi discovery failed")),
             Some(member @ ("ItemNew" | "ItemRemove")) => {
                 let (interface, protocol, name, ty, domain, _): (
@@ -128,20 +135,34 @@ fn browse_records(
             _ => {}
         }
     }
-    resolve_records(bus, service_type, services, deadline)
+    resolve_records(bus, service_type, protocol_filter, services, deadline)
 }
 
 fn resolve_records(
     bus: &Connection,
     service_type: &str,
+    protocol_filter: i32,
     services: BTreeSet<(i32, i32, String)>,
     deadline: Instant,
 ) -> Result<Vec<ResolvedRecord>, dbus::Error> {
     bus.add_match_no_cb("type='signal',sender='org.freedesktop.Avahi',interface='org.freedesktop.Avahi.ServiceResolver'")?;
     let until = (Instant::now() + Duration::from_secs(2)).min(deadline);
+    let mut lookups = BTreeMap::new();
+    for (interface, protocol, name) in services {
+        if protocol_filter == PROTO_UNSPEC {
+            // Request each address family explicitly so a link-local IPv6
+            // answer never shadows a receiver's IPv4 address under PROTO_UNSPEC,
+            // while still resolving cross-family records for single-stack items.
+            lookups.insert((interface, name.clone(), protocol), protocol);
+            let other = if protocol == IPV4 { IPV6 } else { IPV4 };
+            lookups.entry((interface, name, other)).or_insert(protocol);
+        } else {
+            lookups.insert((interface, name, protocol_filter), protocol);
+        }
+    }
     let mut pending = BTreeSet::new();
     // Start every lookup before waiting on a TV that may have left the LAN.
-    for (interface, protocol, name) in services {
+    for ((interface, name, aprotocol), protocol) in lookups {
         let Some(remaining) = until.checked_duration_since(Instant::now()) else {
             break;
         };
@@ -155,7 +176,7 @@ fn resolve_records(
                 name,
                 service_type,
                 "local",
-                protocol,
+                aprotocol,
                 0_u32,
             ),
         );

@@ -35,6 +35,9 @@ pub(crate) struct CastUi {
     /// The last scan, tagged with the AirPlay setting it ran under: the host
     /// drops its routes when that setting changes, so older entries cannot start.
     pub(crate) cached_receivers: Stored<(bool, Vec<Receiver>)>,
+    /// Receiver IDs evicted as unreachable while a discovery scan may still be
+    /// in flight, so the completing scan cannot restore a stale observation.
+    pub(crate) evicted_receivers: Stored<std::collections::HashSet<String>>,
     pub(crate) external: crate::playback::external_player::ExternalUi,
 }
 
@@ -68,6 +71,7 @@ impl CastUi {
             airplay_routes: signal(false),
             airplay_menu: signal(0),
             cached_receivers: stored((false, Vec::new())),
+            evicted_receivers: stored(std::collections::HashSet::new()),
             external: crate::playback::external_player::ExternalUi::new(),
         }
     }
@@ -112,6 +116,9 @@ pub(super) fn discover(ui: Ui) {
     if !runtime().network_cast_available() {
         return;
     }
+    ui.cast
+        .evicted_receivers
+        .replace(std::collections::HashSet::new());
     ui.cast.state.update(|state| state.discovering = true);
     let channel = ui.playback.player.main().key.get_untracked();
     let showing = move || {
@@ -132,7 +139,12 @@ pub(super) fn discover(ui: Ui) {
             })
             .await;
         ui.cast.state.update(|state| state.discovering = false);
-        if let Ok(receivers) = result {
+        if let Ok(mut receivers) = result {
+            ui.cast.evicted_receivers.with(|evicted| {
+                if !evicted.is_empty() {
+                    receivers.retain(|receiver| !evicted.contains(&receiver.id));
+                }
+            });
             ui.cast
                 .cached_receivers
                 .replace((airplay, receivers.clone()));
@@ -275,6 +287,7 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
     crate::wiring::tasks::spawn_in_app(async move {
         let mut retired = false;
         let mut transferred = false;
+        let mut evict_unavailable = false;
         let result = async {
             let check = || async {
                 let grant = owner
@@ -323,7 +336,9 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                     )
                     .await;
                 crate::screens::cast_pairing::close_for(ui.cast, ticket);
-                let prepared = prepared?;
+                let prepared = prepared.inspect_err(|error| {
+                    evict_unavailable = *error == Error::Unavailable;
+                })?;
                 check().await?;
                 Some(prepared)
             } else {
@@ -388,7 +403,10 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
                     claim,
                     grant,
                 )
-                .await?;
+                .await
+                .inspect_err(|error| {
+                    evict_unavailable = *error == Error::Unavailable;
+                })?;
             if !current() {
                 if owner.cast_command(Command::Stop).await.is_err() {
                     monitor(ui, ticket);
@@ -416,6 +434,20 @@ fn start(ui: Ui, channel: usize, receiver: Target) {
             state.connecting = None;
         });
         if let Err(e) = result {
+            if evict_unavailable && let Target::Network(ref unavailable) = receiver {
+                let updated = ui.cast.cached_receivers.with(|(scanned_with, cached)| {
+                    let mut cached = cached.clone();
+                    cached.retain(|entry| entry.id != unavailable.id);
+                    (*scanned_with, cached)
+                });
+                ui.cast.cached_receivers.replace(updated);
+                let evicted = ui.cast.evicted_receivers.with(|evicted| {
+                    let mut evicted = evicted.clone();
+                    evicted.insert(unavailable.id.clone());
+                    evicted
+                });
+                ui.cast.evicted_receivers.replace(evicted);
+            }
             let returning_local = pending_local_current(ui.cast);
             if matches!(e, Error::PairingIdentityChanged | Error::PairingInvalid)
                 && current()

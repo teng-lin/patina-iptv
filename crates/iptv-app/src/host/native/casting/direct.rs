@@ -51,6 +51,14 @@ pub(super) struct Handoff {
     pub topology: String,
 }
 
+enum AttemptError {
+    /// The receiver could not be reached or the handoff cannot proceed; trying
+    /// another transport against the same receiver will not help.
+    Abort(Error),
+    /// This transport could not play the stream on the receiver; try the next.
+    Fallback,
+}
+
 impl Prepared for Handoff {
     fn guard(&mut self, current: Box<dyn Fn() -> bool + Send + Sync>) {
         self.guard = Some(current);
@@ -69,12 +77,10 @@ impl Prepared for Handoff {
             {
                 match self.use_provider(authorization, media).await {
                     Ok(admitted) => return Ok(admitted),
-                    Err(
-                        error @ (Error::Denied | Error::Cancelled | Error::ProviderStopUnconfirmed),
-                    ) => {
-                        return Err(error);
+                    Err(AttemptError::Abort(error)) => return Err(error),
+                    Err(AttemptError::Fallback) => {
+                        log::debug!("Chromecast could not play the provider URL");
                     }
-                    Err(_) => log::debug!("Chromecast could not play the provider URL"),
                 }
             }
             if self.loopback || self.format == CastRelayFormat::Dash {
@@ -82,8 +88,8 @@ impl Prepared for Handoff {
             }
             match self.open(authorization).await {
                 Ok(admitted) => Ok(admitted),
-                Err(error @ (Error::Denied | Error::Cancelled)) => Err(error),
-                Err(_) => self.use_relay(authorization).await,
+                Err(AttemptError::Abort(error)) => Err(error),
+                Err(AttemptError::Fallback) => self.use_relay(authorization).await,
             }
         })
     }
@@ -94,17 +100,28 @@ impl Handoff {
         &self,
         authorization: &Authorization,
         media: Media,
-    ) -> Result<Admitted, Error> {
-        let connection = self.connect(authorization).await?;
+    ) -> Result<Admitted, AttemptError> {
+        let connection = self
+            .connect(authorization)
+            .await
+            .map_err(|error| match error {
+                // The receiver answered but rejected the Default Media Receiver;
+                // Cast Streaming launches its own receiver app, so keep trying.
+                Error::Refused => AttemptError::Fallback,
+                _ => AttemptError::Abort(error),
+            })?;
         #[cfg(target_os = "android")]
         let service = {
-            let (local, _) = connection.control_addrs().ok_or(Error::Unavailable)?;
+            let (local, _) = connection
+                .control_addrs()
+                .ok_or(AttemptError::Abort(Error::Unavailable))?;
             authorization
                 .while_current(super::android::PlaybackLease::start(
                     local.ip(),
                     &self.topology,
                 ))
-                .await?
+                .await
+                .map_err(AttemptError::Abort)?
         };
         #[cfg(target_os = "android")]
         let mut service_state = service.state();
@@ -115,7 +132,11 @@ impl Handoff {
                 }
                 connection.load(media).map_err(|error| map_error(&error))
             })
-            .await?;
+            .await
+            .map_err(|error| match error {
+                Error::Denied | Error::Cancelled | Error::Unavailable => AttemptError::Abort(error),
+                _ => AttemptError::Fallback,
+            })?;
         let mut updates = session.subscribe();
         let ready = async {
             tokio::select! {
@@ -148,14 +169,18 @@ impl Handoff {
                 // With no relay to revoke, confirm the receiver stopped before
                 // a fallback opens another connection to the provider.
                 if stop_remote(session, Retire::End).await.is_err() {
-                    return Err(Error::ProviderStopUnconfirmed);
+                    return Err(AttemptError::Abort(Error::ProviderStopUnconfirmed));
                 }
-                Err(error)
+                if matches!(error, Error::Denied | Error::Cancelled) {
+                    Err(AttemptError::Abort(error))
+                } else {
+                    Err(AttemptError::Fallback)
+                }
             }
         }
     }
 
-    async fn open(&self, authorization: &Authorization) -> Result<Admitted, Error> {
+    async fn open(&self, authorization: &Authorization) -> Result<Admitted, AttemptError> {
         let current = self.guard.as_deref();
         let remote = authorization
             .while_current(async {
@@ -171,7 +196,11 @@ impl Handoff {
                     }
                 }
             })
-            .await?;
+            .await
+            .map_err(|error| match error {
+                Error::Unsupported => AttemptError::Fallback,
+                _ => AttemptError::Abort(error),
+            })?;
         #[cfg(target_os = "android")]
         let mut service = authorization
             .while_current(async {
@@ -179,7 +208,8 @@ impl Handoff {
                 let addr = local_address(remote)?;
                 super::android::PlaybackLease::start(addr, &self.topology).await
             })
-            .await?;
+            .await
+            .map_err(AttemptError::Abort)?;
         #[cfg(target_os = "android")]
         let mut service_state = service.state();
         let mut flow = authorization
@@ -203,7 +233,11 @@ impl Handoff {
                     input: Some(input),
                 })
             })
-            .await?;
+            .await
+            .map_err(|error| match error {
+                Error::Denied | Error::Cancelled => AttemptError::Abort(error),
+                _ => AttemptError::Fallback,
+            })?;
         let ready = async {
             tokio::select! {
                 biased;
@@ -225,7 +259,11 @@ impl Handoff {
         };
         if let Err(error) = authorization.while_current(settle).await {
             flow.stop().await;
-            return Err(error);
+            return if matches!(error, Error::Denied | Error::Cancelled) {
+                Err(AttemptError::Abort(error))
+            } else {
+                Err(AttemptError::Fallback)
+            };
         }
 
         #[cfg(target_os = "android")]

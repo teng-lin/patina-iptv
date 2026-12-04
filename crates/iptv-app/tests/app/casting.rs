@@ -29,6 +29,7 @@ struct FakeCast {
     initially_paused: bool,
     stop_unconfirmed: bool,
     discovered_name: Arc<Mutex<Option<String>>>,
+    offline: Arc<AtomicBool>,
     requires_pairing: bool,
     controls: Option<Controls>,
     changed_identity: Arc<AtomicBool>,
@@ -112,6 +113,9 @@ impl Port for FakeCast {
     fn discover(&self) -> Task<'_, Vec<Receiver>> {
         Box::pin(async move {
             iptv_runtime::boundary_delay::wait("cast", "network.discover", None).await;
+            if self.offline.load(Ordering::SeqCst) {
+                return Ok(Vec::new());
+            }
             let mut receivers = vec![Receiver {
                 name: self
                     .discovered_name
@@ -148,6 +152,9 @@ impl Port for FakeCast {
                 progress(self.discover().await?);
                 self.events.lock().unwrap().push("scanning");
                 let _ = held.await;
+                let result = self.discover().await;
+                self.events.lock().unwrap().push("scanned");
+                return result;
             }
             self.discover().await
         })
@@ -2936,4 +2943,142 @@ fn a_validated_extensionless_channel_hands_off_as_dash_from_runtime_playback() {
             receiver.events().contains(&Event::Stop) && iptv_app::player_has_source(0)
         }),
     );
+}
+
+#[test]
+fn unreachable_receiver_is_evicted_from_cast_picker_cache() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    let mut fixture = start_with_apple_view(home, &fake, false);
+    let app = &mut fixture.app;
+
+    // First scan is still in flight when the user picks "Generated TV" and the
+    // connection fails with Unavailable. Even though the earlier scan returns
+    // "Generated TV" when it completes, it must not resurrect the evicted entry.
+    let (release_first_scan, hold_first_scan) = tokio::sync::oneshot::channel();
+    *fake.held_discovery.lock().unwrap() = Some(hold_first_scan);
+    open_cast(app);
+    step(app.wait_for("id:chooser-items >> text:Generated TV"));
+
+    *fake.prepare_error.lock().unwrap() = Some(Error::Unavailable);
+    step(app.press("id:chooser-items >> text:Generated TV"));
+    step(app.wait_for("text:Could not start playback on the selected device."));
+    step(
+        app.wait_outside("handoff settled", Duration::from_secs(5), || {
+            !iptv_app::cast_busy()
+        }),
+    );
+    let _ = release_first_scan.send(());
+    step(
+        app.wait_outside("first scan finished", Duration::from_secs(5), || {
+            count(&fake, "scanned") == 1
+        }),
+    );
+    app.settle();
+
+    // Re-opening Cast while the next scan is still in flight must not show the
+    // evicted receiver from the previous scan's cache.
+    fake.offline.store(true, Ordering::SeqCst);
+    let (release_second_scan, hold_second_scan) = tokio::sync::oneshot::channel();
+    *fake.held_discovery.lock().unwrap() = Some(hold_second_scan);
+    open_cast(app);
+    step(
+        app.wait_outside("second scan started", Duration::from_secs(5), || {
+            count(&fake, "scanning") == 2
+        }),
+    );
+    app.settle();
+    assert!(
+        !app.screen()
+            .matches("id:chooser-items >> text:Generated TV")
+            .unwrap()
+    );
+    let _ = release_second_scan.send(());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn chromecast_fails_fast_without_relay_fallback_when_receiver_is_unreachable() {
+    use iptv_providers::{SecretUrl, model::SourceConfig};
+    use std::sync::atomic::AtomicUsize;
+
+    let Some(home) = isolated!() else { return };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = listener.local_addr().unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let accepted = attempts.clone();
+    let stopping = stop.clone();
+    let server = std::thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            if stopping.load(Ordering::SeqCst) {
+                break;
+            }
+            accepted.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    iptv_app::install_test_loopback_cast(peer);
+
+    // Use a non-loopback synthetic HTTP origin so `configured_provider_url()`
+    // admits direct provider playback and enters `direct::Handoff::use_provider`.
+    let playlist_url = "http://generated.example.test/playlist.m3u";
+    let playlist =
+        format!("#EXTM3U\n#EXTINF:-1 group-title=\"News\",Local A\n{PROVIDER_CHANNEL}\n");
+    let mut settings = Settings::new();
+    settings
+        .set("guide.after_choosing", Value::choice("stay"))
+        .unwrap();
+    settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    settings
+        .set("playlists.max_connections", Value::Int(1))
+        .unwrap();
+    settings
+        .set("general.chromecast_provider_url", Value::Bool(true))
+        .unwrap();
+    settings
+        .set("general.chromecast_http_relay", Value::Bool(false))
+        .unwrap();
+    let mut fixture = personalization::launch_playlist(
+        home,
+        settings,
+        false,
+        &playlist,
+        |path, id| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            let mut source = store.source(id).unwrap().unwrap().source;
+            let SourceConfig::M3u(config) = &mut source.config else {
+                unreachable!()
+            };
+            config.location = SecretUrl::new(playlist_url);
+            store.update_source(id, &source).unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press_key("right"));
+    browse_fixture::choose_fullscreen(app);
+    step(
+        app.wait_outside("local playback", Duration::from_secs(10), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+
+    open_cast(app);
+    step(app.wait_for("id:chooser-items >> text:Generated Chromecast"));
+    step(app.press("id:chooser-items >> text:Generated Chromecast"));
+    step(app.wait_for("text:Could not start playback on the selected device."));
+    step(
+        app.wait_outside("handoff failed", Duration::from_secs(10), || {
+            !iptv_app::cast_busy() && iptv_app::player_has_source(0)
+        }),
+    );
+    // Direct provider connect failed against the unreachable receiver; Patina
+    // must abort rather than reconnecting for the HTTP relay fallback.
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(peer);
+    server.join().unwrap();
 }
