@@ -264,7 +264,9 @@ bytes under the release workflow/tag/SHA and verifies public bytes afterwards.
 
 PR validation cancels older runs of that PR. A draft PR runs only the fast lanes;
 its packaging, Windows installer, coverage, emulator smoke and macOS application
-harness lanes wait until it is marked ready for review, which starts a complete run. Open a PR as a draft
+harness lanes wait until it is marked ready for review. That run repeats only what the
+earlier run at the same commit deferred or did not pass (see "Reusing the draft run when a PR is
+marked ready"); with no such run it is a complete run. Open a PR as a draft
 while pushing fixups. A draft run always fails its gate, naming the lanes it
 deferred, so its result never satisfies the required checks for that commit.
 Master validation lets a running candidate finish and keeps only the newest
@@ -392,8 +394,11 @@ what the PR's own patch changed since that run. Setting the repository variable
 plans the whole PR. Any other value, or none, leaves incremental planning on.
 
 This applies to `synchronize`, `ready_for_review` and `reopened` events. The plan
-step looks among the PR branch's 50 newest successful `pull_request` Validation
-runs for the newest one that qualifies. To qualify, a run must:
+step looks among the PR branch's 100 newest `pull_request` Validation runs, of
+any conclusion, for the newest successful one that qualifies. (The list is not
+filtered by status, for the reason given under "Reusing the draft run when a PR
+is marked ready". A PR with more than 100 runs since its last passing ready run
+plans the whole PR.) To qualify, a run must:
 
 - be this repository's `validation.yml`, with a head branch in this repository
   (never a fork);
@@ -448,17 +453,36 @@ any lane that run did not pass. Setting the repository variable
 `VALIDATION_DRAFT_READY_REUSE` to `false` is the kill switch. Any other value,
 or none, leaves this on.
 
-The plan step reads the PR's completed `pull_request` Validation runs at this
-exact head commit. The newest one decides, and never an older one. That run's
-latest attempt must:
+The plan step lists the PR's `pull_request` Validation runs at this exact head
+commit, with no `status` filter: with one, GitHub's list has left out a finished
+run that the same query without it returned (the draft run of #617, which was
+then repeated in full). The newest earlier run decides (a lower run id than
+this run's), and never an older one.
+The run is read again by id, and that reading is the evidence. Its latest
+attempt must:
 
 - be this repository's `validation.yml`, for this PR number and head branch,
   with a head in this repository (never a fork);
-- be at this very commit, completed with success or failure (not cancelled);
-- have `plan` and `helpers` successful, and a `validation` aggregate that reached
-  its verdict.
+- be at this very commit, completed with success, failure or cancelled;
+- have `plan` and `helpers` successful;
+- unless it was cancelled, have a `validation` aggregate that reached its
+  verdict.
 
-The run's own failure is not trusted or used. Each lane is reused only from its
+Marking a PR ready while its draft run is still going cancels that run. The
+lanes it had already finished are reused all the same: a cancelled run has no
+verdict to reach, and each lane below counts only when every one of its jobs
+finished and passed. A job the cancellation stopped, or never started, is not
+proof, so that lane runs again. The cancellation takes about half a minute to
+complete; the plan step reads the run again every 5 seconds for up to 2 minutes
+by the clock, and runs every lane if it still has not ended.
+
+One case drops the reuse altogether. The Linux and Android lanes take the
+advisory check as an input. When this run plans from an earlier ready run and
+that adds the advisory check a whole-PR plan would leave out (the PR changed a
+lockfile, passed, and then put it back), a draft run that planned the whole PR
+ran those lanes without the check, so every lane runs.
+
+The run's own conclusion is not trusted or used. Each lane is reused only from its
 own jobs in that attempt:
 
 | Unit | Jobs that must pass |

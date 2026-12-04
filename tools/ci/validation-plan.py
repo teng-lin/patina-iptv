@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import time
 import tomllib
 from urllib.parse import quote
 
@@ -253,6 +254,8 @@ LINUX_CORE_JOB = "host / host-tests (ubuntu-24.04, core)"
 CREDENTIALS_ON_HOST_STEP = "Verify production key creation and reopen with disposable credentials"
 REUSE_FIELDS = {"run_id", "attempt", "head_sha", "tree", "lanes"}
 RECENT_PR_RUNS = 50
+# One pull request's runs of every conclusion, newest first.
+BRANCH_PR_RUNS = 100
 
 
 # Heavy lanes a draft pull request defers until it is marked ready for review.
@@ -838,10 +841,13 @@ def find_incremental(environment, client=api, cwd=None):
     number, branch = int(environment["PR_NUMBER"]), environment["HEAD_REF"]
     if environment.get("HEAD_REPOSITORY") != repository:
         raise ValueError("the pull request comes from a fork")
-    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request&status=success"
-                  f"&branch={quote(branch, safe='')}&per_page={RECENT_PR_RUNS}")["workflow_runs"]
+    # No `status` filter, for the reason given in find_draft_reuse: the list
+    # only proposes runs, and qualifying_run reads each one again. The page now
+    # holds failed and cancelled runs too, so it is the largest GitHub serves.
+    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request"
+                  f"&branch={quote(branch, safe='')}&per_page={BRANCH_PR_RUNS}")["workflow_runs"]
     for listed in sorted(runs, key=lambda run: (run["created_at"], run["id"]), reverse=True):
-        if (listed.get("head_branch") != branch
+        if (listed.get("head_branch") != branch or listed.get("conclusion") != "success"
                 or number not in [pull.get("number") for pull in listed.get("pull_requests") or []]):
             continue
         run = qualifying_run(listed["id"], listed["run_attempt"], repository, number, client)
@@ -911,6 +917,11 @@ DRAFT_REUSABLE = {
     "ios": ("ios / *", ("ios / compile",)),
     "credentials": ("credentials / *", ("credentials / isolated-broker",)),
 }
+# Marking a draft ready cancels the run still in progress at that commit. It
+# ends within about half a minute; its finished jobs are the evidence. The wait
+# is bounded twice: by readings, and by the clock when GitHub answers slowly.
+DRAFT_RUN_SETTLE_POLLS, DRAFT_RUN_SETTLE_SECONDS = 24, 5
+DRAFT_RUN_SETTLE_BUDGET = DRAFT_RUN_SETTLE_POLLS * DRAFT_RUN_SETTLE_SECONDS
 # Collocated verifications: the unit's step in a host job when its own job did not run.
 DRAFT_ON_HOST = {"credentials": (LINUX_CORE_JOB, CREDENTIALS_ON_HOST_STEP), "ios": (MACOS_HOST_JOB, IOS_ON_HOST_STEP)}
 
@@ -947,49 +958,73 @@ def draft_covered(lane, jobs):
             and all(step_passed(job, HOST_TIER_STEP) for job in matching if job["name"].startswith("host / ")))
 
 
-def draft_run_record(run_id, repository, number, branch, head, client):
+def settled_run(run_id, repository, client, sleep):
+    """The run once it has completed, waiting out a cancellation in progress; or None."""
+    deadline = time.monotonic() + DRAFT_RUN_SETTLE_BUDGET
+    for poll in range(DRAFT_RUN_SETTLE_POLLS + 1):
+        run = client(f"repos/{repository}/actions/runs/{int(run_id)}")
+        if run.get("status") == "completed":
+            return run
+        if poll == DRAFT_RUN_SETTLE_POLLS or time.monotonic() + DRAFT_RUN_SETTLE_SECONDS > deadline:
+            break
+        sleep(DRAFT_RUN_SETTLE_SECONDS)
+    return None
+
+
+def draft_run_record(run_id, repository, number, branch, head, client, sleep=time.sleep):
     """The units the latest attempt of a completed run of this PR at `head` passed, or None."""
-    run = client(f"repos/{repository}/actions/runs/{int(run_id)}")
+    run = settled_run(run_id, repository, client, sleep)
+    if run is None:
+        return None
     attempt = run.get("run_attempt")
     if not (run.get("id") == run_id and type(attempt) is int and attempt >= 1
             and run.get("event") == "pull_request" and run.get("path", "").partition("@")[0] == WORKFLOW
             and (run.get("repository") or {}).get("full_name") == repository
             and (run.get("head_repository") or {}).get("full_name") == repository
             and run.get("head_branch") == branch and run.get("head_sha") == head
-            and run.get("status") == "completed" and run.get("conclusion") in ("success", "failure")
+            and run.get("status") == "completed" and run.get("conclusion") in ("success", "failure", "cancelled")
             and number in [pull.get("number") for pull in run.get("pull_requests") or []]):
         return None
     jobs = run_jobs(repository, run_id, attempt, client)
     conclusions = {}
     for job in jobs:
         conclusions.setdefault(job.get("name"), []).append(job.get("conclusion"))
-    # The aggregate ran to its verdict: the run was not cancelled under it.
-    if (any(conclusions.get(name) != ["success"] for name in ("plan", "helpers"))
-            or conclusions.get("validation") not in (["success"], ["failure"])):
+    if any(conclusions.get(name) != ["success"] for name in ("plan", "helpers")):
+        return None
+    # A run that ended by itself reached its aggregate's verdict. A cancelled run
+    # (marking the PR ready cancels the draft run in progress) has none to
+    # reach: each unit below still counts only when every job of it finished
+    # and passed, and a job the cancellation stopped or never started did not.
+    if run["conclusion"] != "cancelled" and conclusions.get("validation") not in (["success"], ["failure"]):
         return None
     lanes = [lane for lane in DRAFT_REUSABLE if draft_covered(lane, jobs)]
     return {"run_id": run_id, "attempt": attempt, "head_sha": head, "lanes": lanes} if lanes else None
 
 
-def find_draft_reuse(environment, client=api, cwd=None):
-    """The newest completed earlier run of this PR at this very commit, and the units it passed; or None."""
+def find_draft_reuse(environment, client=api, cwd=None, sleep=time.sleep):
+    """The newest earlier run of this PR at this very commit, and the units it passed; or None."""
     repository, head, base = environment["GITHUB_REPOSITORY"], environment["HEAD_SHA"], environment["BASE_SHA"]
     number, branch = int(environment["PR_NUMBER"]), environment["HEAD_REF"]
     if environment.get("HEAD_REPOSITORY") != repository:
         raise ValueError("the pull request comes from a fork")
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("invalid head commit")
-    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request&status=completed"
+    # No `status` filter: with one, GitHub's list has left out a finished run
+    # of the commit that the same query without it returned (#617's draft run),
+    # and a run this one is cancelling is not completed yet. Each run is read
+    # again by id below, and that reading decides.
+    runs = client(f"repos/{repository}/actions/workflows/validation.yml/runs?event=pull_request"
                   f"&branch={quote(branch, safe='')}&head_sha={head}&per_page={RECENT_PR_RUNS}")["workflow_runs"]
-    current = environment.get("GITHUB_RUN_ID", "")
+    # Earlier runs only: run ids grow, and this run is in the list too.
+    current = int(environment["GITHUB_RUN_ID"])
     runs = [run for run in runs if run.get("head_sha") == head and run.get("head_branch") == branch
-            and str(run.get("id")) != current
+            and type(run.get("id")) is int and run["id"] < current
             and number in [pull.get("number") for pull in run.get("pull_requests") or []]]
     if not runs:
         return None
     # The newest earlier run at this commit decides; never an older one.
     newest = max(runs, key=lambda run: (run["created_at"], run["id"]))
-    record = draft_run_record(newest["id"], repository, number, branch, head, client)
+    record = draft_run_record(newest["id"], repository, number, branch, head, client, sleep)
     if record is None:
         return None
     # That run tested this commit merged with an earlier base. Master changes
@@ -1007,13 +1042,24 @@ def find_draft_reuse(environment, client=api, cwd=None):
     return record
 
 
-def lookup_draft_reuse(environment, client=api, cwd=None):
+def advisories_unproven(whole, planned):
+    """Whether this plan runs the advisory check and a whole-PR plan would not.
+
+    The Linux and Android lanes take that check as an input. A draft run that
+    planned the whole pull request ran them without it, while this run plans
+    from what changed since an earlier ready run (a lockfile put back, say).
+    Its lanes are then no evidence for this plan.
+    """
+    return matches(planned, ADVISORIES) and not matches(whole, ADVISORIES)
+
+
+def lookup_draft_reuse(environment, client=api, cwd=None, sleep=time.sleep):
     """A ready-for-review run's evidence from the draft run at its commit; any doubt reruns every lane."""
     if (environment.get("DRAFT_READY_REUSE", "") != "true" or environment.get("EVENT") != "pull_request"
             or environment.get("PR_ACTION") != "ready_for_review" or environment.get("DRAFT", "false") != "false"):
         return None
     try:
-        record = find_draft_reuse(environment, client, cwd)
+        record = find_draft_reuse(environment, client, cwd, sleep)
         if record is not None:
             draft_reuse_record(record)
     except Exception as error:  # noqa: BLE001 - fail toward running lanes, never toward skipping them
@@ -1305,11 +1351,16 @@ def main():
         else:
             reuse = lookup_reuse(os.environ)
     version_only = tier == "pr" and master is None and lookup_version_only(os.environ)
+    whole = paths
     if tier == "pr" and master is None and not version_only:
         incremental = lookup_incremental(os.environ)
         if incremental is not None:
             paths = incremental["paths"]
     draft_reuse = lookup_draft_reuse(os.environ) if tier == "pr" and master is None and not draft else None
+    if draft_reuse is not None and incremental is not None and advisories_unproven(whole, paths):
+        print("Not reusing the draft run: this plan adds the advisory check a whole-PR plan leaves out.",
+              file=sys.stderr)
+        draft_reuse = None
     plan = select(paths, tier, candidate_build=candidate_build, draft=draft, reuse=reuse, incremental=incremental,
                   draft_reuse=draft_reuse, version_only=version_only, master=master)
     print("plan=" + json.dumps(plan, separators=(",", ":")))

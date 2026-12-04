@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("validation", Path(__file__).with_name("validation-plan.py"))
 v = importlib.util.module_from_spec(SPEC)
@@ -387,8 +388,9 @@ class IncrementalGitHub:
             raise OSError("synthetic GitHub API failure")
         path = path.removeprefix(f"repos/{REPOSITORY}/")
         if path.startswith("actions/workflows/validation.yml/runs?"):
-            assert "event=pull_request" in path and "status=success" in path and "branch=feature" in path, path
-            return {"workflow_runs": [run for run in self.runs if run["conclusion"] == "success"]}
+            assert all(part in path for part in ("event=pull_request", "branch=feature", "per_page=100")), path
+            assert "status=" not in path, path
+            return {"workflow_runs": list(self.runs)}
         match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)(/jobs\?per_page=100)?", path)
         assert match, path
         key = int(match[1]), int(match[2])
@@ -601,6 +603,8 @@ class DraftGitHub:
                             conclusion="failure", head_commit={"id": head_sha, "tree_id": TREE})]
         self.jobs = {}
         self.details = {}
+        # Readings of a run by id that still show it in progress (it is being cancelled).
+        self.settling = 0
         self.fail = None
         self.calls = []
 
@@ -610,15 +614,21 @@ class DraftGitHub:
             raise OSError("synthetic GitHub API failure")
         path = path.removeprefix(f"repos/{REPOSITORY}/")
         if path.startswith("actions/workflows/validation.yml/runs?"):
-            assert all(part in path for part in ("event=pull_request", "status=completed", "branch=feature",
-                                                 f"head_sha={self.head_sha}")), path
-            return {"workflow_runs": [run for run in self.runs if run["status"] == "completed"]}
+            # GitHub's status-filtered list has left out a finished run (#617): never filter by it.
+            assert all(part in path for part in ("event=pull_request", "branch=feature",
+                                                 f"head_sha={self.head_sha}")) and "status=" not in path, path
+            # A run being cancelled is listed as still in progress.
+            return {"workflow_runs": [{**run, "status": "in_progress", "conclusion": None} if self.settling else run
+                                      for run in self.runs]}
         match = re.fullmatch(r"actions/runs/(\d+)(?:/attempts/(\d+)/jobs\?per_page=100)?", path)
         assert match, path
         if match[2]:
             assert paginate
             return [{"jobs": self.jobs.get((int(match[1]), int(match[2])), draft_jobs())}]
         run = next(run for run in self.runs if run["id"] == int(match[1]))
+        if self.settling:
+            self.settling -= 1
+            return {**run, **self.details, "status": "in_progress", "conclusion": None}
         return {**run, **self.details}
 
 
@@ -631,6 +641,7 @@ class DraftReadyReuse(unittest.TestCase):
         self.repo = IncrementalRepository(directory.name)
         self.github = DraftGitHub(self.repo.ready_head)
         self.stderr = io.StringIO()
+        self.slept = []
 
     def environment(self, **changes):
         return {"DRAFT_READY_REUSE": "true", "EVENT": "pull_request", "PR_ACTION": "ready_for_review",
@@ -640,7 +651,7 @@ class DraftReadyReuse(unittest.TestCase):
 
     def lookup(self, **changes):
         with redirect_stderr(self.stderr):
-            return v.lookup_draft_reuse(self.environment(**changes), self.github, self.repo.root)
+            return v.lookup_draft_reuse(self.environment(**changes), self.github, self.repo.root, self.slept.append)
 
     def paths(self):
         return self.repo.git("diff", "--name-only", f"{self.repo.sha('master')}...HEAD").split()
@@ -728,7 +739,10 @@ class DraftReadyReuse(unittest.TestCase):
     def test_unqualified_or_older_runs_are_never_used(self):
         run = self.github.runs[0]
         cases = {
-            "cancelled run": ({"conclusion": "cancelled"}, None),
+            "cancelled before change detection finished": ({"conclusion": "cancelled"},
+                                                           draft_jobs(plan="cancelled")),
+            "cancelled before helpers finished": ({"conclusion": "cancelled"}, draft_jobs(helpers="cancelled")),
+            "timed out": ({"conclusion": "timed_out"}, None),
             "gate cancelled": ({}, draft_jobs(validation="cancelled")),
             "failed change detection": ({}, draft_jobs(plan="failure")),
             "failed helpers": ({}, draft_jobs(helpers="failure")),
@@ -739,6 +753,7 @@ class DraftReadyReuse(unittest.TestCase):
             "other commit": ({"head_sha": "9" * 40}, None),
             "push event": ({"event": "push"}, None),
             "this run": ({"id": 970}, None),
+            "a later run": ({"id": 975}, None),
         }
         for name, (changes, jobs) in cases.items():
             with self.subTest(name):
@@ -754,11 +769,94 @@ class DraftReadyReuse(unittest.TestCase):
         self.github.details = {}
         # The newest earlier run decides, even when an older one would qualify.
         self.github.runs = [run, {**run, "id": 965, "created_at": "2026-11-29T18:00:00Z", "conclusion": "cancelled"}]
+        self.github.jobs = {(965, 1): draft_jobs(plan="cancelled")}
+        self.assert_runs_everything("No earlier run at this commit qualified")
+        # A newer run that is not completed is still the one that decides.
+        self.github.runs = [run, {**run, "id": 965, "created_at": "2026-11-29T18:00:00Z", "status": "queued",
+                                  "conclusion": None}]
         self.assert_runs_everything("No earlier run at this commit qualified")
         # The latest attempt's jobs are the evidence.
         self.github.runs = [{**run, "run_attempt": 2}]
         self.github.jobs = {(960, 1): draft_jobs(), (960, 2): draft_jobs(**{"windows / windows": "failure"})}
         self.assertNotIn("windows", self.lookup()["lanes"])
+
+    def test_a_run_cancelled_by_marking_ready_keeps_the_units_that_finished(self):
+        # Like #611: marked ready 32 minutes into the draft run, with only Windows still running.
+        run = {**self.github.runs[0], "conclusion": "cancelled"}
+        stopped = {"windows / windows": "cancelled", "validation": "failure", "matrix.context": "cancelled",
+                   "seal-candidate": "cancelled"}
+        self.github.runs, self.github.jobs = [run], {(960, 1): draft_jobs(**stopped)}
+        record, plan = self.plan()
+        self.assertEqual(record["lanes"], ["host-linux", "macos-host", "android"])
+        self.assertEqual((plan["host"], plan["android"], plan["macos_host"]), (False, False, "skip"))
+        self.assertTrue(plan["windows"])
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
+        # The aggregate may itself have been stopped, or never started.
+        for aggregate in ("cancelled", "skipped"):
+            with self.subTest(aggregate=aggregate):
+                self.github.jobs = {(960, 1): draft_jobs(**{**stopped, "validation": aggregate})}
+                self.assertEqual(self.lookup()["lanes"], ["host-linux", "macos-host", "android"])
+        self.github.jobs = {(960, 1): [job for job in draft_jobs(**stopped) if job["name"] != "validation"]}
+        self.assertEqual(self.lookup()["lanes"], ["host-linux", "macos-host", "android"])
+        # One job of a unit stopped, skipped or never created: that unit runs again.
+        for conclusion in ("cancelled", "skipped"):
+            with self.subTest(core=conclusion):
+                self.github.jobs = {(960, 1): draft_jobs(**stopped, **{v.LINUX_CORE_JOB: conclusion})}
+                self.assertEqual(self.lookup()["lanes"], ["macos-host", "android"])
+        self.github.jobs = {(960, 1): [job for job in draft_jobs(**stopped) if job["name"] != "android / android-check"]}
+        self.assertEqual(self.lookup()["lanes"], ["host-linux", "macos-host"])
+        # A host job cut before its host tier step is not proof, whatever its conclusion says.
+        self.github.jobs = {(960, 1): [dict(job, steps=[]) if job["name"] == v.MACOS_HOST_JOB else job
+                                       for job in draft_jobs(**stopped)]}
+        self.assertEqual(self.lookup()["lanes"], ["host-linux", "android"])
+        # A collocated check counts only through its own passed step.
+        self.github.jobs = {(960, 1): draft_jobs(**stopped)}
+        self.assertNotIn("ios", self.lookup()["lanes"])
+        self.assertNotIn("credentials", self.lookup()["lanes"])
+        # Nothing finished: everything runs.
+        self.github.jobs = {(960, 1): draft_jobs(**{name: "cancelled" for name in (
+            "windows / windows", "android / android-check", v.LINUX_CORE_JOB, v.MACOS_HOST_JOB,
+            "host / host-tests (ubuntu-24.04, app)", "validation")})}
+        self.assert_runs_everything("No earlier run at this commit qualified")
+
+    def test_the_lookup_waits_for_the_run_this_one_is_cancelling(self):
+        # The list shows the draft run still in progress; reading it by id shows it settle.
+        self.github.runs = [{**self.github.runs[0], "conclusion": "cancelled"}]
+        self.github.jobs = {(960, 1): draft_jobs(**{"windows / windows": "cancelled", "validation": "cancelled"})}
+        self.github.settling = 3
+        record = self.lookup()
+        self.assertEqual(record["lanes"], ["host-linux", "macos-host", "android"])
+        self.assertEqual(self.slept, [v.DRAFT_RUN_SETTLE_SECONDS] * 3)
+        listing = next(call for call in self.github.calls if "workflows/validation.yml/runs?" in call)
+        self.assertNotIn("status=", listing)
+        # A finished run costs no wait.
+        self.slept.clear()
+        self.assertIsNotNone(self.lookup())
+        self.assertEqual(self.slept, [])
+        # A run that never settles is given up on, and every lane runs.
+        self.github.settling = 10 ** 6
+        self.assert_runs_everything("No earlier run at this commit qualified")
+        self.assertEqual(self.slept, [v.DRAFT_RUN_SETTLE_SECONDS] * v.DRAFT_RUN_SETTLE_POLLS)
+        # Slow answers from GitHub spend the same budget: the clock ends the wait too.
+        self.slept.clear()
+        clock = iter(range(0, 10 ** 6, 100))
+        with mock.patch.object(v.time, "monotonic", lambda: next(clock)):
+            self.assert_runs_everything("No earlier run at this commit qualified")
+        self.assertEqual(self.slept, [v.DRAFT_RUN_SETTLE_SECONDS])
+        # An API error while waiting runs every lane.
+        self.github.settling, self.github.fail = 0, "runs/960"
+        self.assert_runs_everything("synthetic GitHub API failure")
+
+    def test_a_plan_that_adds_the_advisory_check_does_not_trust_a_whole_pr_draft(self):
+        # An earlier ready run tested a changed lockfile; the head puts it back and changes Rust.
+        whole, since_ready = ["crates/iptv-core/src/pr.rs"], ["Cargo.lock", "crates/iptv-core/src/pr.rs"]
+        self.assertFalse(v.select(whole)["advisories"])
+        self.assertTrue(v.select(since_ready)["advisories"])
+        self.assertTrue(v.advisories_unproven(whole, since_ready))
+        for same in (whole, since_ready, ["deny.toml"]):
+            self.assertFalse(v.advisories_unproven(same, same))
+        # A draft that ran the check proves it for a plan that does not need it.
+        self.assertFalse(v.advisories_unproven(since_ready, whole))
 
     def test_master_changes_to_the_contract_or_the_prs_files_rerun_everything(self):
         self.repo.on_master({"crates/iptv-core/src/master.rs": "pub fn master() { /* master */ }\n"})

@@ -37,8 +37,13 @@
   target budget is enforced by `tools/ci/test-check-plan.py`.
 - **Draft pull requests.** Open pull requests as drafts while pushing fixups
   (`gh pr create --draft`). Mark them ready (`gh pr ready`) once the change is
-  complete; that starts the complete validation run. A draft run always fails
-  its gate on purpose, listing the lanes it deferred.
+  complete. The ready run can skip the lanes the draft run at that same commit
+  already passed (`helpers` always runs again), so there are two cheap ways to
+  mark ready: together with the final push, which gives one complete run, or
+  later at an unchanged commit, which reuses what that commit's draft run
+  passed. Pushing a new commit and marking ready minutes later wastes the draft
+  runs of the earlier commits. A draft run always fails its gate on purpose,
+  listing the lanes it deferred.
 - **Video layer.** One persistent player surface under the UI; modes change
   layout only. Never hide, detach or re-parent the player view: on Android
   hiding or detaching it destroys its video surface.
