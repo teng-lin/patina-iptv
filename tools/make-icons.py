@@ -6,8 +6,8 @@ Masters (see art/icon/README.md):
   banner.svg  the TV banner, 320x180: the whole wordmark on the set
 
 Writes:
-  crates/iptv-app/icon.png                     desktop icon, 1024 (nsh.json
-                                               "icon": macOS .icns, Linux)
+  crates/iptv-app/icon.png                     macOS icon, 1024
+  crates/iptv-app/icon-linux.png               Linux and NSH Windows icon, 512
   crates/iptv-app/icon.ico                     Windows executable/window icon
   crates/iptv-app/icon-ios.png                 opaque, full-bleed iOS icon, 1024
   hosts/android/.../mipmap-*/ic_launcher_{foreground,background}.png
@@ -84,11 +84,11 @@ def squircle(x, y, w, h, r):
     )
 
 
-def desktop_svg():
-    """macOS Big Sur grid: an 824 px body on a 1024 canvas, a drop shadow
-    and a thin light rim. Linux and Windows show the same picture."""
-    body = squircle(100, 100, 824, 824, 185.4)
-    size = 824 * GLYPH_FRAC
+def desktop_svg(inset):
+    """The desktop tile with a drop shadow and a thin light rim."""
+    width = 1024 - 2 * inset
+    body = squircle(inset, inset, width, width, width * 0.225)
+    size = width * GLYPH_FRAC
     return doc("0 0 1024 1024", (
         '<defs><filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">'
         '<feGaussianBlur stdDeviation="14"/></filter>'
@@ -106,9 +106,15 @@ def tile_svg(n=1024):
     return doc(f"0 0 {n} {n}", f'<rect width="{n}" height="{n}" fill="{GROUND}"/>' + glyph((n - size) / 2, (n - size) / 2, size), n)
 
 
-def desktop():
-    svg = desktop_svg()
-    render(svg, 1024).save(APP / "icon.png", optimize=True)
+def macos():
+    # The macOS Big Sur grid uses an 824 px body.
+    render(desktop_svg(100), 1024).save(APP / "icon.png", optimize=True)
+
+
+def linux_windows():
+    # Fill more of the canvas for launchers and taskbars at 16–32 px.
+    svg = desktop_svg(32)
+    render(svg, 512).save(APP / "icon-linux.png", optimize=True)
     # Each Windows size drawn at its own pixels, not scaled down from 1024.
     sizes = [16, 24, 32, 48, 64, 128, 256]
     frames = [render(svg, n) for n in sizes]
@@ -226,11 +232,18 @@ def banner():
 
 
 if __name__ == "__main__":
-    generators = {"desktop": desktop, "ios": ios, "android": android, "banner": banner, "play": play}
+    generators = {
+        "macos": macos,
+        "linux-windows": linux_windows,
+        "ios": ios,
+        "android": android,
+        "banner": banner,
+        "play": play,
+    }
+    groups = {"all": tuple(generators), "desktop": ("macos", "linux-windows")}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["all", *generators], default="all")
+    parser.add_argument("--only", choices=[*groups, *generators], default="all")
     selected = parser.parse_args().only
-    for name, generate in generators.items():
-        if selected in ("all", name):
-            generate()
+    for name in groups.get(selected, (selected,)):
+        generators[name]()
     print("icons written")

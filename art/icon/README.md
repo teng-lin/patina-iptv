@@ -28,6 +28,13 @@ The Android themed icon is a VectorDrawable converted from `glyph.svg`, so
 keep that file to rectangles, circles, paths and groups whose transform is
 `translate(...) scale(...)`.
 
+macOS uses `crates/iptv-app/icon.png` with an 824 px tile on a 1024 px
+canvas. Linux uses `icon-linux.png` with a 480 px tile on a 512 px canvas
+for the hicolor icon theme's `512x512/apps` directory. Windows uses the
+same larger tile in `icon.ico`, rendered directly at seven sizes. NSH's
+Windows development host uses the Linux PNG. Rebuild the Linux and Windows
+assets with `--only linux-windows`.
+
 iOS packages use `crates/iptv-app/icon-ios.png`, an opaque 1024×1024 tile
 with no inset or corner mask; iPadOS supplies the mask. The desktop icon's
 transparent margins must not be used for iOS. Rebuild only this asset with

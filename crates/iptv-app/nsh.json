@@ -1,7 +1,14 @@
 {
   "name": "Patina",
   "id": "com.hantekllc.iptvrs",
-  "icon": "icon.png",
+  "icon": {
+    "macos": "icon.png",
+    "linux": "icon-linux.png",
+    "windows": "icon-linux.png",
+    "ios": "icon.png",
+    "android": "icon.png",
+    "web": "icon.png"
+  },
   "appearance": "dark",
   "statusBar": {
     "hidden": true

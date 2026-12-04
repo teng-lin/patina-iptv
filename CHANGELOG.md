@@ -7,6 +7,10 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Patina app icon appears larger in Windows and Linux launchers and taskbars.
+
 ## [0.2.1] - 2026-12-03
 
 ### Added

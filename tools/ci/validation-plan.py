@@ -51,7 +51,8 @@ ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", "hosts/andro
                    "tools/ci/merge-android-native.py", "tools/ci/sbom.py",
                    "tools/mpv-runtime/**", "tools/mpv-runtime-unix/**", "crates/iptv-player-mpv/fixtures/**")
 LINUX_PACKAGE = ("tools/ci/*linux*.sh", "tools/ci/*linux*.py", "tools/ci/Dockerfile.*-smoke", "hosts/linux/**",
-                 "tools/ci/enable-deb-src.sh", "tools/ci/apt-mirrors.sh", "tools/ci/smoke-images.py")
+                 "tools/ci/enable-deb-src.sh", "tools/ci/apt-mirrors.sh", "tools/ci/smoke-images.py",
+                 "crates/iptv-app/icon-linux.png")
 MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*macos*.sh", "tools/ci/*macos*.py", "hosts/macos/**")
 # General Rust build inputs already select native compilation on PRs.
 # Run desktop installers for inputs specific to their packaging or shipped resources.

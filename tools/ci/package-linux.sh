@@ -36,7 +36,8 @@ mapfile -t executables < <(find "$native" -maxdepth 1 -type f -executable -print
 test "${#executables[@]}" -eq 1
 exe=${executables[0]}
 id=com.hantekllc.iptvrs
-mkdir -p "$stage/opt/patina" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/1024x1024/apps"
+icon_dir="$stage/usr/share/icons/hicolor/512x512/apps"
+mkdir -p "$stage/opt/patina" "$stage/usr/bin" "$stage/usr/share/applications" "$icon_dir"
 cp -a "$native/." "$stage/opt/patina/"
 mkdir -p "$stage/opt/patina/lib"
 cp "$runtime/lib/libmpv.so.2" "$stage/opt/patina/lib/"
@@ -45,7 +46,7 @@ python3 tools/mpv-runtime-unix/runtime.py notices --runtime "$runtime" \
   --output "$stage/opt/patina/notices/mpv-runtime"
 printf '#!/bin/sh\nset -e\ncd /opt/patina\nexec "./%s" "$@"\n' "$exe" > "$stage/usr/bin/patina"
 chmod +x "$stage/usr/bin/patina"
-cp "$native/$id.png" "$stage/usr/share/icons/hicolor/1024x1024/apps/"
+cp "$native/$id.png" "$icon_dir/"
 sed 's/^Exec=.*/Exec=patina/' "$native/$id.desktop" > "$stage/usr/share/applications/$id.desktop"
 desktop-file-validate "$stage/usr/share/applications/$id.desktop"
 # GLES is loaded dynamically by the renderer, so ELF dependency scanning does

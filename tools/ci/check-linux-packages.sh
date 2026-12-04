@@ -13,6 +13,9 @@ if [ "$(id -u)" -eq 0 ]; then
 else
   sudo apt-get install -y "$prefix.deb"
 fi
+icon=com.hantekllc.iptvrs
+grep -Fxq "Icon=$icon" "/usr/share/applications/$icon.desktop"
+cmp crates/iptv-app/icon-linux.png "/usr/share/icons/hicolor/512x512/apps/$icon.png"
 python3 tools/ci/check-notices.py /opt/patina
 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py /usr/bin/patina
 chmod +x "$prefix.AppImage"

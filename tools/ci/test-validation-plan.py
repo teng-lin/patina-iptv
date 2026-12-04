@@ -1142,6 +1142,10 @@ class Selection(unittest.TestCase):
         self.assertTrue(v.select(["tools/package-windows.ps1"])["windows-package"])
         self.assertTrue(v.select(["hosts/android/app/build.gradle.kts"])["android"])
 
+    def test_linux_icon_selects_linux_packaging(self):
+        plan = v.select(["crates/iptv-app/icon-linux.png"])
+        self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["linux"])
+
     def test_nsh_packager_revision_selects_its_desktop_consumers(self):
         plan = v.select(["nsh.rev"])
         self.assertEqual([entry["platform"] for entry in plan["package_matrix"]["include"]], ["linux", "macos"])
