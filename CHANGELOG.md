@@ -9,6 +9,9 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Transient notice toasts now clear bottom and horizontal safe areas, lift
+  above the play bar in main and auxiliary player windows, and stay clear of
+  the update overlays.
 - The Patina app icon appears larger in Windows and Linux launchers and taskbars.
 
 ## [0.2.1] - 2026-12-03

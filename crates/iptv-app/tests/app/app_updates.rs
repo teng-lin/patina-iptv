@@ -588,12 +588,23 @@ fn the_launch_notice_uses_the_saved_palette_and_sits_at_the_bottom_center() {
     step(app.wait_for("id:app-update-notice"));
     let surface = theme.notice().surface;
     let sizes = [
-        (1920.0, 1080.0, Idiom::Desktop),
-        (960.0, 540.0, Idiom::Tv),
-        (360.0, 740.0, Idiom::Phone),
+        (1920.0, 1080.0, Idiom::Desktop, false),
+        (1920.0, 1080.0, Idiom::Desktop, true),
+        (960.0, 540.0, Idiom::Tv, false),
+        (360.0, 740.0, Idiom::Phone, false),
     ];
-    for (width, height, idiom) in sizes {
-        step(app.set_environment("the screen", move |env| env.idiom = idiom));
+    for (width, height, idiom, rtl) in sizes {
+        let safe = nsh_core::EdgeInsets {
+            top: px(44.0),
+            right: px(32.0),
+            bottom: px(34.0),
+            left: px(16.0),
+        };
+        step(app.set_environment("the screen", move |env| {
+            env.idiom = idiom;
+            env.rtl = rtl;
+            env.safe_area = safe;
+        }));
         step(app.set_viewport(Size::new(px(width), px(height))));
         app.idle(Duration::from_millis(100)).unwrap();
         let screen = app.screen();
@@ -614,18 +625,20 @@ fn the_launch_notice_uses_the_saved_palette_and_sits_at_the_bottom_center() {
                 .bounds
         };
         let notice = bounds("app-update-notice");
+        let safe_center = safe.left.0 + (width - safe.left.0 - safe.right.0) / 2.0;
         assert!(
-            (notice.origin.x.0 + notice.size.width.0 / 2.0 - width / 2.0).abs() <= 1.0,
-            "{idiom:?}: {notice:?}"
+            (notice.origin.x.0 + notice.size.width.0 / 2.0 - safe_center).abs() <= 1.5,
+            "{idiom:?} rtl={rtl}: {notice:?}"
         );
-        let bottom_inset = height - notice.origin.y.0 - notice.size.height.0;
+        let bottom_inset = height - safe.bottom.0 - (notice.origin.y.0 + notice.size.height.0);
         assert!(
             (10.0..=30.0).contains(&bottom_inset),
-            "{idiom:?}: {notice:?}"
+            "{idiom:?} rtl={rtl}: {notice:?}"
         );
         assert!(
-            notice.origin.x.0 >= 0.0 && notice.origin.x.0 + notice.size.width.0 <= width,
-            "{idiom:?}: {notice:?}"
+            notice.origin.x.0 >= safe.left.0 - 1.0
+                && notice.origin.x.0 + notice.size.width.0 <= width - safe.right.0 + 1.0,
+            "{idiom:?} rtl={rtl}: {notice:?}"
         );
     }
 }
@@ -1547,10 +1560,49 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
+    use nsh_core::prelude::{Size, px};
+    let safe = nsh_core::EdgeInsets {
+        top: px(44.0),
+        right: px(32.0),
+        bottom: px(34.0),
+        left: px(16.0),
+    };
+    let width = 1920.0_f32;
+    let height = 1080.0_f32;
+    let safe_center = safe.left.0 + (width - safe.left.0 - safe.right.0) / 2.0;
+    let bounds_of = |app: &crate::Headless, selector: &str| {
+        let screen = app.screen();
+        let id = screen.id(selector).unwrap();
+        screen
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .bounds
+    };
+    step(app.set_viewport(Size::new(px(width), px(height))));
+    step(app.set_environment("asymmetric safe area", move |env| {
+        env.idiom = nsh_core::platform::Idiom::Desktop;
+        env.safe_area = safe;
+    }));
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    for rtl in [false, true] {
+        step(app.set_environment("panel direction", move |env| env.rtl = rtl));
+        app.settle();
+        let panel = bounds_of(app, "id:app-update-panel");
+        assert!(
+            (panel.origin.x.0 + panel.size.width.0 / 2.0 - safe_center).abs() <= 1.5,
+            "panel rtl={rtl}: {panel:?}"
+        );
+        assert!(
+            (height - safe.bottom.0 - (panel.origin.y.0 + panel.size.height.0) - 24.0).abs() <= 1.5,
+            "panel bottom rtl={rtl}: {panel:?}"
+        );
+    }
+    step(app.set_environment("ltr", |env| env.rtl = false));
     step(app.press(INSTRUCTIONS));
     step(app.wait_for("id:app-update-prompt >> text:Update available"));
     let command = "sudo apt install ./Patina-9.8.7-linux-x86_64.deb";
@@ -1564,8 +1616,35 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
         assert!(description.contains(expected), "{description:?}");
     }
     step(app.press("id:app-update-prompt >> role:button[Copy command]"));
-    step(app.wait_for("text:Copied install command."));
+    step(app.wait_for("id:app-notice >> text:Copied install command."));
     assert_eq!(app.screen().clipboard(), Some(command));
+    let alert_id = app.screen().id("id:app-notice").unwrap();
+    for rtl in [false, true] {
+        step(app.set_environment("prompt+toast direction", move |env| {
+            env.rtl = rtl;
+        }));
+        app.settle();
+        let prompt = bounds_of(app, "id:app-update-prompt");
+        let bubble = bounds_of(app, "id:app-notice >> id:toast-bubble");
+        assert!(
+            (prompt.origin.x.0 + prompt.size.width.0 / 2.0 - safe_center).abs() <= 1.5,
+            "prompt rtl={rtl}: {prompt:?}"
+        );
+        assert!(
+            (height - safe.bottom.0 - (prompt.origin.y.0 + prompt.size.height.0) - 24.0).abs()
+                <= 1.5,
+            "prompt bottom rtl={rtl}: {prompt:?}"
+        );
+        assert!(
+            (bubble.origin.x.0 + bubble.size.width.0 / 2.0 - safe_center).abs() <= 1.5,
+            "top toast rtl={rtl}: {bubble:?}"
+        );
+        assert!(
+            (bubble.origin.y.0 - (safe.top.0 + 28.0)).abs() <= 1.5,
+            "top toast clears safe_top + 28dp rtl={rtl}: {bubble:?}"
+        );
+    }
+    step(app.set_environment("ltr", |env| env.rtl = false));
     // Download from the same prompt after copying. If the browser refuses
     // the link, the fallback shows the package address for manual use.
     step(app.fail_open_urls(URL));
@@ -1575,6 +1654,30 @@ fn copying_a_verified_linux_install_command_leaves_the_download_action_open() {
     assert_eq!(app.screen().opened_urls(), [URL]);
     step(app.press("id:app-update-prompt >> role:button[Close]"));
     step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
+    // Close the update panel while the Copy command toast is still active
+    // (manual clock holds the 2.5s timer) and verify the same alert node
+    // transitions cleanly from top-center to bottom-center above safe_bottom.
+    step(app.press("id:app-update-panel >> role:button[Later]"));
+    step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
+    app.settle();
+    assert_eq!(
+        app.screen().id("id:app-notice").unwrap(),
+        alert_id,
+        "moving toast from top to bottom preserves its alert node"
+    );
+    let bubble = bounds_of(app, "id:app-notice >> id:toast-bubble");
+    assert!(
+        (bubble.origin.x.0 + bubble.size.width.0 / 2.0 - safe_center).abs() <= 1.5,
+        "bottom toast centered in safe area: {bubble:?}"
+    );
+    assert!(
+        (height - safe.bottom.0 - (bubble.origin.y.0 + bubble.size.height.0) - 28.0).abs() <= 1.5,
+        "bottom toast clears safe_bottom + 28dp: {bubble:?}"
+    );
+    // Re-open the panel and wait for the fresh manual check to settle before
+    // pressing Installation instructions for the invalid-signature check.
+    step(app.press("id:settings-content >> text:Check for updates"));
+    step(app.wait_for("id:app-update-panel >> text:Update available"));
     releases.serve(
         "/releases/download/v9.8.7/update.json.minisig",
         200,

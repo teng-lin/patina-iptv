@@ -96,6 +96,13 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
 /// 1920×1080 desktop whose headless host acknowledges each load; the props
 /// each native view was given, by node.
 fn launch(home: &crate::isolated::Home) -> (crate::Headless, Props, crate::support::Server) {
+    launch_with_clock(home, false)
+}
+
+fn launch_with_clock(
+    home: &crate::isolated::Home,
+    manual_clock: bool,
+) -> (crate::Headless, Props, crate::support::Server) {
     let root = home.data_dir();
     std::fs::create_dir_all(&root).unwrap();
     let mut settings = iptv_settings::Settings::new();
@@ -147,6 +154,9 @@ fn launch(home: &crate::isolated::Home) -> (crate::Headless, Props, crate::suppo
     } else {
         nsh_core::platform::Os::Linux
     };
+    if manual_clock {
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    }
     let mut app = crate::Headless::start(config).unwrap();
     let props: Props = Arc::default();
     let observed = props.clone();
@@ -923,4 +933,202 @@ fn a_player_window_takes_numbers_and_search_and_multiview_opens_beside_it() {
     assert_eq!(prop(&props, 1, "source"), window_source);
     step(app.press_window_close("player-window-1"));
     app.idle(Duration::from_millis(300)).unwrap();
+}
+
+/// Under a manual clock (so neither the 2.5 s toast timer nor the 1.5 s digit
+/// commit can race), toasts clear asymmetric safe areas, lift to the exact
+/// scaled 12 dp gap above the play bar in both main and auxiliary windows
+/// without moving the play bar or remounting the alert node, return to bottom
+/// placement in PiP / when the bar hides, and wrap within narrow safe bounds.
+#[test]
+fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _props, _server) = launch_with_clock(&home, true);
+    let root = "auxiliary-player-1";
+    let desktop_scale = |width: f32, height: f32| {
+        let ratio = (height / 1000.0).min(width / 1600.0);
+        let raw = 1.0 - 0.45 * (1.0 - ratio);
+        ((raw / 0.025).round() * 0.025).clamp(0.8, 1.0)
+    };
+    let bounds_of = |app: &crate::Headless, selector: &str| {
+        let screen = app.screen();
+        let id = screen.id(selector).unwrap();
+        screen
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.id == id)
+            .unwrap()
+            .bounds
+    };
+    let safe = nsh_core::EdgeInsets {
+        top: px(0.0),
+        right: px(32.0),
+        bottom: px(34.0),
+        left: px(16.0),
+    };
+    step(app.set_environment("asymmetric safe area", move |env| {
+        env.safe_area = safe;
+    }));
+    step(app.press("id:guide-row >> text:Local A"));
+    app.clock()
+        .advance_to(app.clock().now() + Duration::from_secs(3));
+    app.settle();
+    step(app.wait_outside(
+        "the main window plays Local A",
+        Duration::from_secs(5),
+        || iptv_app::player_has_source(0),
+    ));
+    step(app.right_click("id:guide-row >> text:Local B"));
+    step(app.press("text:Open in new window"));
+    app.idle(Duration::from_millis(300)).unwrap();
+    step(
+        app.wait_outside("the window plays Local B", Duration::from_secs(5), || {
+            iptv_app::player_has_source(1)
+        }),
+    );
+    step(app.wait_for(&format!("id:{root} >> label:Video")));
+
+    // Auxiliary window: trigger toast, reveal play bar with pointer, verify
+    // bar panel itself stayed at safe_bottom + BAR_BOTTOM_MARGIN (20dp) and
+    // the toast bubble sits exactly 12dp * scale above it without remounting.
+    step(app.press_key("3"));
+    step(app.wait_for(&format!("id:{root} >> id:window-notice >> text:3")));
+    let aux_alert = app
+        .screen()
+        .id(&format!("id:{root} >> id:window-notice"))
+        .unwrap();
+    step(app.hover(&format!("id:{root} >> label:Video")));
+    step(app.wait_for(&format!("id:{root} >> id:play-bar-panel")));
+    app.settle();
+    assert_eq!(
+        app.screen()
+            .id(&format!("id:{root} >> id:window-notice"))
+            .unwrap(),
+        aux_alert,
+        "lifting auxiliary toast preserves its alert node"
+    );
+    let aux_root = bounds_of(&app, &format!("id:{root}"));
+    let aux_scale = desktop_scale(aux_root.size.width.0, aux_root.size.height.0);
+    let aux_bar = bounds_of(&app, &format!("id:{root} >> id:play-bar-panel"));
+    let aux_bar_bottom = (aux_root.origin.y.0 + aux_root.size.height.0)
+        - (aux_bar.origin.y.0 + aux_bar.size.height.0);
+    assert!(
+        (aux_bar_bottom - (safe.bottom.0 + 10.0)).abs() <= 1.5,
+        "auxiliary play bar stays at safe_bottom + BAR_BOTTOM_MARGIN (10dp): {aux_bar_bottom}"
+    );
+    let aux_bubble = bounds_of(
+        &app,
+        &format!("id:{root} >> id:window-notice >> id:toast-bubble"),
+    );
+    let aux_gap = aux_bar.origin.y.0 - (aux_bubble.origin.y.0 + aux_bubble.size.height.0);
+    assert!(
+        (aux_gap - (12.0 * aux_scale).round()).abs() <= 1.5,
+        "auxiliary toast gap above play bar: actual={aux_gap}, bar={aux_bar:?}, bubble={aux_bubble:?}"
+    );
+
+    // Entering PiP hides the play bar and returns the same alert node to
+    // bottom placement clearing safe_bottom + scaled 28dp.
+    enter_popup_pip(&mut app, 1);
+    app.settle();
+    assert_eq!(
+        app.screen()
+            .id(&format!("id:{root} >> id:window-notice"))
+            .unwrap(),
+        aux_alert,
+        "entering PiP preserves auxiliary toast alert node"
+    );
+    let pip_root = bounds_of(&app, &format!("id:{root}"));
+    let pip_scale = desktop_scale(pip_root.size.width.0, pip_root.size.height.0);
+    let pip_bubble = bounds_of(
+        &app,
+        &format!("id:{root} >> id:window-notice >> id:toast-bubble"),
+    );
+    let pip_bottom = (pip_root.origin.y.0 + pip_root.size.height.0)
+        - safe.bottom.0
+        - (pip_bubble.origin.y.0 + pip_bubble.size.height.0);
+    assert!(
+        (pip_bottom - (28.0 * pip_scale).round()).abs() <= 1.5,
+        "PiP toast clears safe_bottom + 28dp: actual={pip_bottom}, root={pip_root:?}, bubble={pip_bubble:?}"
+    );
+    step(app.press_window_close("player-window-1"));
+    app.settle();
+
+    // Main window: full-screen play bar lifts app-notice by exact 12dp * scale
+    // without moving the play bar, and hiding the bar lowers the same alert.
+    step(app.press("id:app-ui >> id:guide-preview"));
+    step(app.press_key("1"));
+    step(app.wait_for("id:app-notice >> text:1"));
+    let main_alert = app.screen().id("id:app-notice").unwrap();
+    step(app.hover("id:app-ui >> label:Video"));
+    if !app
+        .screen()
+        .matches("id:app-ui >> id:play-bar-panel")
+        .unwrap()
+    {
+        step(app.press("id:app-ui >> label:Video"));
+    }
+    step(app.wait_for("id:app-ui >> id:play-bar-panel"));
+    app.settle();
+    assert_eq!(
+        app.screen().id("id:app-notice").unwrap(),
+        main_alert,
+        "lifting main toast preserves its alert node"
+    );
+    let main_root = bounds_of(&app, "id:app-ui");
+    let main_scale = desktop_scale(main_root.size.width.0, main_root.size.height.0);
+    let main_bar = bounds_of(&app, "id:app-ui >> id:play-bar-panel");
+    let main_bar_bottom = (main_root.origin.y.0 + main_root.size.height.0)
+        - (main_bar.origin.y.0 + main_bar.size.height.0);
+    assert!(
+        (main_bar_bottom - (safe.bottom.0 + 10.0)).abs() <= 1.5,
+        "main play bar stays at safe_bottom + BAR_BOTTOM_MARGIN (10dp): {main_bar_bottom}"
+    );
+    let main_bubble = bounds_of(&app, "id:app-notice >> id:toast-bubble");
+    let main_gap = main_bar.origin.y.0 - (main_bubble.origin.y.0 + main_bubble.size.height.0);
+    assert!(
+        (main_gap - (12.0 * main_scale).round()).abs() <= 1.5,
+        "main toast gap above play bar: actual={main_gap}, bar={main_bar:?}, bubble={main_bubble:?}"
+    );
+    step(app.press("id:app-ui >> label:Video"));
+    step(app.wait_for_gone("id:app-ui >> id:play-bar-panel", Duration::from_secs(3)));
+    app.settle();
+    assert_eq!(
+        app.screen().id("id:app-notice").unwrap(),
+        main_alert,
+        "hiding play bar preserves main toast alert node"
+    );
+    let lowered = bounds_of(&app, "id:app-notice >> id:toast-bubble");
+    let lowered_bottom = (main_root.origin.y.0 + main_root.size.height.0)
+        - safe.bottom.0
+        - (lowered.origin.y.0 + lowered.size.height.0);
+    assert!(
+        (lowered_bottom - (28.0 * main_scale).round()).abs() <= 1.5,
+        "lowered main toast clears safe_bottom + 28dp: actual={lowered_bottom}, bubble={lowered:?}"
+    );
+
+    // Narrow viewport with asymmetric horizontal safe areas: commit an
+    // unknown channel number to trigger a longer toast and verify the bubble
+    // wraps within [safe.left + 16*scale, width - safe.right - 16*scale].
+    let narrow_w = 360.0_f32;
+    let narrow_h = 740.0_f32;
+    step(app.set_viewport(Size::new(px(narrow_w), px(narrow_h))));
+    app.settle();
+    step(app.press_key("9"));
+    step(app.press_key("9"));
+    step(app.press_key("9"));
+    app.clock()
+        .advance_to(app.clock().now() + Duration::from_secs(2));
+    app.settle();
+    step(app.wait_for("id:app-notice >> id:toast-bubble"));
+    let narrow_scale = desktop_scale(narrow_w, narrow_h);
+    let edge = (16.0 * narrow_scale).round();
+    let wrapped = bounds_of(&app, "id:app-notice >> id:toast-bubble");
+    assert!(
+        wrapped.origin.x.0 >= safe.left.0 + edge - 1.5,
+        "narrow toast respects left safe area + 16dp: {wrapped:?}"
+    );
+    assert!(
+        wrapped.origin.x.0 + wrapped.size.width.0 <= narrow_w - safe.right.0 - edge + 1.5,
+        "narrow toast respects right safe area + 16dp: {wrapped:?}"
+    );
 }

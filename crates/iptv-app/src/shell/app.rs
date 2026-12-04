@@ -351,8 +351,15 @@ fn ui_layers(ui: Ui) -> View {
             move || chooser::layer(ui, true),
         ))
         .child(toast::layer(move || {
-            settings_view::updates::overlay_open(ui.screens)
+            if settings_view::updates::overlay_open(ui.screens)
                 || settings_view::updates::notice_open(ui)
+            {
+                toast::Placement::Top
+            } else if play_bar::shows(ui) {
+                toast::Placement::BottomAbove(play_bar::height(ui.playback))
+            } else {
+                toast::Placement::Bottom
+            }
         }))
         .child(exit_confirmation::layer(ui.chrome))
 }

@@ -464,6 +464,7 @@ fn bar_now(ui: Ui) -> impl IntoElement {
         .pointer_events(PointerEvents::BoxNone)
         .child(
             view()
+                .test_id("play-bar-panel")
                 .px(px(PANEL_PADDING))
                 .pt(px(PANEL_PAD_Y))
                 .pb(px(PANEL_PAD_Y))

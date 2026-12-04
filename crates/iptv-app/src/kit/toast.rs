@@ -68,18 +68,33 @@ impl Notice {
     }
 }
 
+/// Where a notice line sits in its window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Placement {
+    /// Bottom-center, clearing the bottom and horizontal safe areas.
+    Bottom,
+    /// Bottom-center, lifted above a bottom bar whose height (including its
+    /// own margin and bottom safe area) is the given value in points.
+    BottomAbove(f32),
+    /// Top-center, clearing the top and horizontal safe areas.
+    Top,
+}
+
 /// The main window's notice line.
-pub(crate) fn layer(top: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+pub(crate) fn layer(placement: impl Fn() -> Placement + Copy + 'static) -> impl IntoElement {
     let state = Notice::new();
     register(0, Some(state));
     set_active(0);
-    line_at("app-notice", move || state.text.get(), top)
+    line_at("app-notice", move || state.text.get(), placement)
 }
 
 /// A player window's own notice line (the window on `surface`): what is
 /// said about it, or done in it, shows there rather than in the main
 /// window (#459).
-pub(crate) fn window_layer(surface: usize) -> impl IntoElement {
+pub(crate) fn window_layer(
+    surface: usize,
+    placement: impl Fn() -> Placement + Copy + 'static,
+) -> impl IntoElement {
     let state = Notice::new();
     register(surface, Some(state));
     cleanup(move || {
@@ -88,47 +103,61 @@ pub(crate) fn window_layer(surface: usize) -> impl IntoElement {
             set_active(0);
         }
     });
-    line("window-notice", move || state.text.get())
+    line_at("window-notice", move || state.text.get(), placement)
 }
 
 pub(crate) fn line(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
 ) -> impl IntoElement {
-    line_at(id, text, || false)
+    line_at(id, text, || Placement::Bottom)
 }
 
 fn line_at(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
-    top: impl Fn() -> bool + Copy + 'static,
+    placement: impl Fn() -> Placement + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
         move || text().is_some(),
         move || {
-            let message = move || {
-                view()
-                    .test_id(id)
-                    .role(AccessibilityRole::Alert)
-                    .absolute()
-                    .w_full()
-                    .left(px(0.0))
-                    .items_center()
-                    .pointer_events(PointerEvents::None)
-                    .child(
-                        ui_kit::body(size, move || text().unwrap_or_default())
-                            .px(move || size.px(18.0))
-                            .py(move || size.px(12.0))
-                            .rounded(px(RADIUS))
-                            .text_color(rgb(LIST_TEXT))
-                            .bg(tint(0x000000, 0xC0)),
-                    )
-            };
-            when(top, move || {
-                message().pt_safe_area().top(move || size.px(28.0))
-            })
-            .otherwise(move || message().bottom(move || size.px(28.0)))
+            let placement = computed(placement);
+            view()
+                .test_id(id)
+                .role(AccessibilityRole::Alert)
+                .absolute()
+                .w_full()
+                .left(px(0.0))
+                .px_safe_area()
+                .top(move || match placement.get() {
+                    Placement::Top => Length::from(px(safe_area().top.0 + size.of(28.0))),
+                    Placement::Bottom | Placement::BottomAbove(_) => Length::Auto,
+                })
+                .bottom(move || match placement.get() {
+                    Placement::Top => Length::Auto,
+                    Placement::Bottom => Length::from(px(safe_area().bottom.0 + size.of(28.0))),
+                    Placement::BottomAbove(height) => Length::from(px(height + size.of(12.0))),
+                })
+                .items_center()
+                .pointer_events(PointerEvents::None)
+                .child(
+                    view()
+                        .w_full()
+                        .px(move || size.px(16.0))
+                        .items_center()
+                        .pointer_events(PointerEvents::None)
+                        .child(
+                            ui_kit::body(size, move || text().unwrap_or_default())
+                                .test_id("toast-bubble")
+                                .max_w(percentage(1.0))
+                                .px(move || size.px(18.0))
+                                .py(move || size.px(12.0))
+                                .rounded(px(RADIUS))
+                                .text_color(rgb(LIST_TEXT))
+                                .bg(tint(0x000000, 0xC0)),
+                        ),
+                )
         },
     )
 }
