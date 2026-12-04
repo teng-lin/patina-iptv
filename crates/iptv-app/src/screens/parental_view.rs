@@ -2,7 +2,7 @@
 //! credentials and access. Callbacks run only after the authoritative gate.
 use crate::kit::i18n::{tr, trf};
 use crate::kit::input::dismiss_keyboard;
-use crate::wiring::navigation::request;
+use crate::wiring::navigation::{request, request_if};
 use crate::{Ui, kit::scale::Scale, kit::ui_kit, tint};
 use iptv_core::parental::{ContentKind, Target};
 use iptv_nav::{Action, RemoteKey};
@@ -15,10 +15,98 @@ use std::{cell::RefCell, rc::Rc};
 type Unlock = RefCell<Option<Box<dyn FnOnce()>>>;
 type AfterUnlock = Rc<Unlock>;
 
+/// Opaque ticket identifying one asynchronous parental gate check in a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GateTicket(u64);
+
+/// Per-window parental prompt state and request lifetime.
+///
+/// Created under the requesting window's [`Owner`], so closing a secondary
+/// window immediately invalidates [`Self::is_live`] and retires any in-flight
+/// check or PIN verification without affecting other windows.
+#[derive(Clone, Copy)]
+pub struct ParentalUi {
+    owner: Owner,
+    open: Signal<Option<Open>>,
+    gate_epoch: Stored<u64>,
+    /// Main window's parental modal handle, used only to deliver a committed
+    /// recovery code behind fresh PIN verification if a secondary window closes
+    /// while a credential write is in flight.
+    fallback: Option<(Owner, Signal<Option<Open>>)>,
+}
+
+impl ParentalUi {
+    pub(crate) fn new() -> Self {
+        Self {
+            owner: Owner::current(),
+            open: signal(None),
+            gate_epoch: stored(0),
+            fallback: None,
+        }
+    }
+
+    pub(crate) fn with_fallback(mut self, main: Self) -> Self {
+        self.fallback = Some((main.owner, main.open));
+        self
+    }
+
+    pub(crate) fn is_live(self) -> bool {
+        self.owner.is_live()
+    }
+
+    fn deliver_held_notice_to_fallback(self, code: zeroize::Zeroizing<String>) {
+        let Some((owner, open)) = self.fallback else {
+            return;
+        };
+        if !owner.is_live() {
+            return;
+        }
+        let recovery_input = owner.run(element_ref);
+        let mut state = PromptState::new(Phase::Unlock, Target::settings(), None);
+        state.locked_on_hide = true;
+        state.dialog.hold_notice(code);
+        open.set(Some(Open {
+            state,
+            done: Rc::new(RefCell::new(None)),
+            current: Rc::new(|| true),
+            recovery_input,
+        }));
+    }
+
+    pub(crate) fn begin_gate(self) -> GateTicket {
+        if !self.is_live() {
+            return GateTicket(0);
+        }
+        let next = self
+            .gate_epoch
+            .try_with(|epoch| {
+                *epoch = epoch.wrapping_add(1).max(1);
+                *epoch
+            })
+            .unwrap_or(0);
+        GateTicket(next)
+    }
+
+    pub(crate) fn retire_gate(self) {
+        if self.is_live() {
+            let _ = self.gate_epoch.try_with(|epoch| {
+                *epoch = epoch.wrapping_add(1).max(1);
+            });
+        }
+    }
+
+    pub(crate) fn is_gate_current(self, ticket: GateTicket) -> bool {
+        ticket.0 != 0
+            && self.is_live()
+            && self.gate_epoch.try_with(|epoch| *epoch) == Some(ticket.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct Open {
     state: PromptState,
     done: AfterUnlock,
+    current: Rc<dyn Fn() -> bool>,
     recovery_input: ElementRef,
 }
 impl PartialEq for Open {
@@ -27,7 +115,7 @@ impl PartialEq for Open {
     }
 }
 pub fn is_open(screens: crate::ScreensUi) -> bool {
-    screens.parental.with(Option::is_some)
+    screens.parental.open.with(Option::is_some)
 }
 /// Which prompt is open: equal for as long as it shows, unequal for any
 /// later one (the handle keeps its allocation, so no address is reused).
@@ -42,6 +130,7 @@ impl PartialEq for Prompt {
 pub(crate) fn prompt(screens: crate::ScreensUi) -> Option<Prompt> {
     screens
         .parental
+        .open
         .with(|o| o.as_ref().map(|o| Prompt(Rc::downgrade(&o.done))))
 }
 pub fn close(ui: Ui) {
@@ -55,30 +144,51 @@ pub fn close(ui: Ui) {
 /// Lifecycle teardown must invalidate an in-flight authorization even when
 /// user dismissal is temporarily disabled during a credential write.
 pub fn abort(ui: Ui) {
+    if !ui.screens.parental.is_live() {
+        dismiss_keyboard();
+        return;
+    }
     crate::playback::external_player::cancel_pending(ui.cast);
-    ui.screens.parental.set(None);
-    crate::wiring::runtime_owner::runtime().parental_lock();
+    let revoke_settings = ui.screens.parental.open.with_untracked(|open| {
+        open.as_ref().is_some_and(|open| {
+            open.state.blocks.is_some() || open.state.dialog.phase == Phase::RecoveryNotice
+        })
+    });
+    ui.screens.parental.retire_gate();
+    ui.screens.parental.open.set(None);
+    if revoke_settings {
+        crate::wiring::runtime_owner::runtime().parental_lock_settings();
+    }
     dismiss_keyboard();
 }
 /// Hiding for background recordings retires verification immediately. A
 /// credential write/notice keeps only its result dialog until the window returns.
 pub fn hidden(ui: Ui) {
+    if !ui.screens.parental.is_live() {
+        dismiss_keyboard();
+        return;
+    }
+    ui.screens.parental.retire_gate();
     let keep = committing(ui.screens)
         || phase(ui.screens) == Some(Phase::RecoveryNotice)
         || ui
             .screens
             .parental
+            .open
             .with_untracked(|o| o.as_ref().is_some_and(|o| o.state.dialog.has_held_notice()));
     if keep {
-        ui.screens.parental.update(|open| {
+        ui.screens.parental.open.update(|open| {
             if let Some(open) = open {
                 open.state.hide();
             }
         });
-        crate::wiring::runtime_owner::runtime().parental_lock();
+        crate::wiring::runtime_owner::runtime().parental_lock_settings();
         dismiss_keyboard();
     } else {
         abort(ui);
+        // Revoke administrative settings authority even when no modal is open,
+        // without disturbing other windows' content grants.
+        crate::wiring::runtime_owner::runtime().parental_lock_settings();
     }
 }
 fn committing(screens: crate::ScreensUi) -> bool {
@@ -87,11 +197,15 @@ fn committing(screens: crate::ScreensUi) -> bool {
 fn recovery_input(screens: crate::ScreensUi) -> Option<ElementRef> {
     screens
         .parental
+        .open
         .with_untracked(|open| open.as_ref().map(|open| open.recovery_input))
 }
 fn finish(screens: crate::ScreensUi) {
+    if !screens.parental.is_live() {
+        return;
+    }
     let mut done = None;
-    screens.parental.update(|open| {
+    screens.parental.open.update(|open| {
         done = open.take().and_then(|o| o.done.borrow_mut().take());
     });
     dismiss_keyboard();
@@ -105,29 +219,71 @@ pub(crate) fn show(
     phase: Phase,
     done: impl FnOnce() + 'static,
 ) {
-    screens.parental.set(Some(Open {
+    show_if(screens, target, phase, Rc::new(|| true), done);
+}
+pub(crate) fn show_if(
+    screens: crate::ScreensUi,
+    target: Target,
+    phase: Phase,
+    current: Rc<dyn Fn() -> bool>,
+    done: impl FnOnce() + 'static,
+) {
+    if !screens.parental.is_live() || !current() {
+        return;
+    }
+    let recovery_input = screens.parental.owner.run(element_ref);
+    screens.parental.open.set(Some(Open {
         state: PromptState::new(phase, target, None),
         done: Rc::new(RefCell::new(Some(Box::new(done)))),
-        recovery_input: element_ref(),
+        current,
+        recovery_input,
     }));
 }
 pub fn protected_settings(screens: crate::ScreensUi, done: impl FnOnce() + 'static) {
-    request(screens, Target::settings(), move || {
-        if crate::wiring::runtime_owner::runtime().parental_has_pin() {
-            done();
-        } else {
-            show(screens, Target::settings(), Phase::New, done);
-        }
-    });
+    protected_settings_if(screens, || true, done);
+}
+pub fn protected_settings_if(
+    screens: crate::ScreensUi,
+    current: impl Fn() -> bool + 'static,
+    done: impl FnOnce() + 'static,
+) {
+    let current: Rc<dyn Fn() -> bool> = Rc::new(current);
+    let check = Rc::clone(&current);
+    request_if(
+        screens,
+        Target::settings(),
+        move || check(),
+        move || {
+            if crate::wiring::runtime_owner::runtime().parental_has_pin() {
+                done();
+            } else {
+                let check = Rc::clone(&current);
+                let done = move || {
+                    if screens.parental.is_live() && check() {
+                        done();
+                    }
+                };
+                show_if(screens, Target::settings(), Phase::New, current, done);
+            }
+        },
+    );
 }
 pub fn change_pin(ui: Ui) {
+    let ticket = ui.screens.parental.begin_gate();
     crate::wiring::tasks::spawn_in_app(async move {
         let owner = crate::wiring::runtime_owner::runtime();
         if owner.parental_refresh().await.is_err() {
-            notify_message("Parental settings are unavailable");
+            if ui.screens.parental.is_gate_current(ticket) {
+                notify_message("Parental settings are unavailable");
+            }
             return;
         }
-        show(
+        if !ui.screens.parental.is_gate_current(ticket)
+            || !ui.screens.settings_screen.with_untracked(Option::is_some)
+        {
+            return;
+        }
+        show_if(
             ui.screens,
             Target::settings(),
             if owner.parental_has_pin() {
@@ -135,6 +291,7 @@ pub fn change_pin(ui: Ui) {
             } else {
                 Phase::New
             },
+            Rc::new(move || ui.screens.settings_screen.with_untracked(Option::is_some)),
             move || crate::wiring::settings_wiring::refresh(ui.app),
         );
     });
@@ -226,7 +383,9 @@ pub fn block(ui: Ui, target: Target, blocked: bool) {
                     } else {
                         "Content unblocked"
                     });
-                    enforce(ui);
+                    if ui.screens.parental.is_live() {
+                        enforce(ui);
+                    }
                 }
                 Err(_) => notify_message("Could not change parental protection"),
             }
@@ -235,16 +394,21 @@ pub fn block(ui: Ui, target: Target, blocked: bool) {
 }
 pub fn manage(screens: crate::ScreensUi) {
     request(screens, Target::settings(), move || {
+        if !screens.parental.is_live() {
+            return;
+        }
         let blocks = crate::wiring::runtime_owner::runtime().parental_blocked_targets();
-        screens.parental.set(Some(Open {
+        let recovery_input = screens.parental.owner.run(element_ref);
+        screens.parental.open.set(Some(Open {
             state: PromptState::new(Phase::Unlock, Target::settings(), Some(blocks)),
             done: Rc::new(RefCell::new(None)),
-            recovery_input: element_ref(),
+            current: Rc::new(|| true),
+            recovery_input,
         }));
     });
 }
 fn manage_pick(ui: Ui, index: usize) {
-    if ui.screens.parental.with_untracked(|o| {
+    if ui.screens.parental.open.with_untracked(|o| {
         o.as_ref()
             .and_then(|o| o.state.blocks.as_ref())
             .is_some_and(|blocks| index == blocks.len() + 1)
@@ -255,6 +419,7 @@ fn manage_pick(ui: Ui, index: usize) {
     let target = ui
         .screens
         .parental
+        .open
         .with_untracked(|o| o.as_ref()?.state.blocks.as_ref()?.get(index).cloned());
     if let Some(target) = target {
         finish(ui.screens);
@@ -334,6 +499,7 @@ pub fn key(ui: Ui, action: Action) {
             let at = ui
                 .screens
                 .parental
+                .open
                 .with_untracked(|o| o.as_ref().map_or(0, |o| o.state.dialog.focus));
             activate(ui, at);
         }
@@ -348,6 +514,7 @@ pub fn remote(ui: Ui, key: RemoteKey) {
     if ui
         .screens
         .parental
+        .open
         .with_untracked(|o| o.as_ref().is_some_and(|o| o.state.blocks.is_some()))
     {
         match key {
@@ -357,6 +524,7 @@ pub fn remote(ui: Ui, key: RemoteKey) {
                 let at = ui
                     .screens
                     .parental
+                    .open
                     .with_untracked(|o| o.as_ref().map_or(0, |o| o.state.dialog.focus));
                 manage_pick(ui, at);
             }
@@ -366,7 +534,7 @@ pub fn remote(ui: Ui, key: RemoteKey) {
         return;
     }
     match key {
-        RemoteKey::Digit(d) => ui.screens.parental.update(|o| {
+        RemoteKey::Digit(d) => ui.screens.parental.open.update(|o| {
             if let Some(o) = o {
                 o.state.dialog.key_digit(d);
             }
@@ -384,9 +552,10 @@ pub fn remote(ui: Ui, key: RemoteKey) {
                 let at = ui
                     .screens
                     .parental
+                    .open
                     .with_untracked(|o| o.as_ref().map_or(0, |o| o.state.dialog.focus));
                 activate(ui, at);
-            } else if ui.screens.parental.with_untracked(|o| {
+            } else if ui.screens.parental.open.with_untracked(|o| {
                 // One rule for every remote (#282): after digits typed on
                 // number keys, OK on a digit key submits; otherwise it
                 // presses the focused key (a digit, Delete, Continue,
@@ -400,6 +569,7 @@ pub fn remote(ui: Ui, key: RemoteKey) {
                 let at = ui
                     .screens
                     .parental
+                    .open
                     .with_untracked(|o| o.as_ref().map_or(0, |o| o.state.dialog.focus));
                 activate(ui, at);
             }
@@ -418,7 +588,7 @@ fn vertical_step(screens: crate::ScreensUi) -> isize {
     }
 }
 fn move_focus(screens: crate::ScreensUi, step: isize) {
-    screens.parental.update(|o| {
+    screens.parental.open.update(|o| {
         if let Some(o) = o {
             let count = o.state.blocks.as_ref().map_or_else(
                 || match o.state.dialog.phase {
@@ -448,6 +618,7 @@ fn activate(ui: Ui, index: usize) {
     if ui
         .screens
         .parental
+        .open
         .with_untracked(|o| o.as_ref().is_some_and(|o| o.state.blocks.is_some()))
     {
         manage_pick(ui, index);
@@ -468,23 +639,23 @@ fn activate(ui: Ui, index: usize) {
         return;
     }
     match index {
-        0..=8 => ui.screens.parental.update(|o| {
+        0..=8 => ui.screens.parental.open.update(|o| {
             if let Some(o) = o {
                 o.state.dialog.digit(index as u8 + 1);
             }
         }),
-        9 => ui.screens.parental.update(|o| {
+        9 => ui.screens.parental.open.update(|o| {
             if let Some(o) = o {
                 o.state.dialog.erase();
             }
         }),
-        10 => ui.screens.parental.update(|o| {
+        10 => ui.screens.parental.open.update(|o| {
             if let Some(o) = o {
                 o.state.dialog.digit(0);
             }
         }),
         11 => submit(ui),
-        12 => ui.screens.parental.update(|o| {
+        12 => ui.screens.parental.open.update(|o| {
             if let Some(o) = o {
                 o.state.dialog.recover();
             }
@@ -493,13 +664,17 @@ fn activate(ui: Ui, index: usize) {
     }
 }
 fn submit(ui: Ui) {
+    if !ui.screens.parental.is_live() {
+        return;
+    }
     let mut submission = Submission::None;
     let mut target = Target::settings();
     let token = ui
         .screens
         .parental
+        .open
         .with_untracked(|o| o.as_ref().map(|o| o.state.request()));
-    ui.screens.parental.update(|o| {
+    ui.screens.parental.open.update(|o| {
         if let Some(o) = o {
             target = o.state.target.clone();
             submission = o.state.dialog.submit();
@@ -509,26 +684,43 @@ fn submit(ui: Ui) {
         Submission::None => {}
         Submission::Done => finish(ui.screens),
         submission => crate::wiring::tasks::spawn_in_app(async move {
+            enum Reply {
+                Verified(iptv_runtime::parental::VerifiedGrant),
+                Committed(iptv_runtime::parental::CommittedCredential),
+            }
             let owner = crate::wiring::runtime_owner::runtime();
             let result = match submission {
-                Submission::Verify(pin) => {
-                    owner.parental_authorize(target, pin).await.map(|()| None)
-                }
-                Submission::Change { old, new } => {
-                    owner.parental_change_pin(old, new).await.map(Some)
-                }
-                Submission::Recover { code, new } => {
-                    owner.parental_recover_pin(code, new).await.map(Some)
-                }
+                Submission::Verify(pin) => owner
+                    .parental_verify_pin(target, pin)
+                    .await
+                    .map(Reply::Verified),
+                Submission::Change { old, new } => owner
+                    .parental_commit_change_pin(old, new)
+                    .await
+                    .map(Reply::Committed),
+                Submission::Recover { code, new } => owner
+                    .parental_commit_recover_pin(code, new)
+                    .await
+                    .map(Reply::Committed),
                 _ => return,
             };
-            if !ui.screens.parental.with_untracked(|o| {
+            // Check window incarnation before touching window-owned signals.
+            if !ui.screens.parental.is_live() {
+                if let Ok(Reply::Committed(committed)) = result {
+                    let (code, _grant) = committed.into_parts();
+                    ui.screens.parental.deliver_held_notice_to_fallback(code);
+                }
+                return;
+            }
+            // Check prompt generation before consuming any grant.
+            if !ui.screens.parental.open.with_untracked(|o| {
                 o.as_ref()
                     .zip(token.as_ref())
                     .is_some_and(|(o, token)| o.state.matches_request(token))
             }) {
-                owner.parental_lock();
-                ui.screens.parental.update(|o| {
+                // Dropping the unconsumed grant avoids both premature unlocks
+                // and cross-window global locks.
+                ui.screens.parental.open.update(|o| {
                     if let (Some(o), Some(token)) = (o, token.as_ref()) {
                         o.state.acknowledge_retired(token);
                     }
@@ -538,11 +730,29 @@ fn submit(ui: Ui) {
             let locked = ui
                 .screens
                 .parental
+                .open
                 .with_untracked(|o| o.as_ref().is_some_and(|o| o.state.locked_on_hide));
             match result {
-                Ok(None) => {
+                Ok(Reply::Verified(grant)) => {
+                    let still_current = ui.screens.parental.open.with_untracked(|o| {
+                        o.as_ref()
+                            .is_some_and(|o| o.state.dialog.has_held_notice() || (o.current)())
+                    });
+                    if !still_current {
+                        ui.screens.parental.open.set(None);
+                        dismiss_keyboard();
+                        return;
+                    }
+                    if let Err(error) = owner.parental_grant(grant) {
+                        ui.screens.parental.open.update(|o| {
+                            if let Some(o) = o {
+                                o.state.dialog.fail(error.to_string());
+                            }
+                        });
+                        return;
+                    }
                     let mut resumed = false;
-                    ui.screens.parental.update(|o| {
+                    ui.screens.parental.open.update(|o| {
                         if let Some(o) = o {
                             resumed = o.state.dialog.resume_notice();
                             if resumed {
@@ -554,24 +764,24 @@ fn submit(ui: Ui) {
                         finish(ui.screens);
                     }
                 }
-                Ok(Some(code)) => {
-                    // Change/recovery temporarily grants administration in the
-                    // runtime; revoke it in this same poll before UI publication.
-                    if locked {
-                        owner.parental_lock();
-                    }
-                    ui.screens.parental.update(|o| {
+                Ok(Reply::Committed(committed)) => {
+                    let (code, grant) = committed.into_parts();
+                    let show_notice = !locked && owner.parental_grant(grant).is_ok();
+                    ui.screens.parental.open.update(|o| {
                         if let Some(o) = o {
-                            if locked {
-                                o.state.dialog.hold_notice(code);
-                            } else {
+                            if show_notice {
                                 o.state.dialog.notice(code);
+                            } else {
+                                o.state.dialog.hold_notice(code);
                             }
                         }
                     });
                 }
-                Err(error) => ui.screens.parental.update(|o| {
+                Err(error) => ui.screens.parental.open.update(|o| {
                     if let Some(o) = o {
+                        if !o.state.dialog.has_held_notice() {
+                            o.state.locked_on_hide = false;
+                        }
                         o.state.dialog.fail(error.to_string());
                     }
                 }),
@@ -582,10 +792,11 @@ fn submit(ui: Ui) {
 fn phase(screens: crate::ScreensUi) -> Option<Phase> {
     screens
         .parental
+        .open
         .with(|o| o.as_ref().map(|o| o.state.dialog.phase))
 }
 fn label(screens: crate::ScreensUi) -> String {
-    screens.parental.with(|o| {
+    screens.parental.open.with(|o| {
         o.as_ref().map_or(String::new(), |o| {
             if o.state.blocks.is_some() {
                 return "Blocked content".into();
@@ -614,10 +825,11 @@ fn notify_message(message: &str) {
 fn focused(screens: crate::ScreensUi, index: usize) -> bool {
     screens
         .parental
+        .open
         .with(|o| o.as_ref().is_some_and(|o| o.state.dialog.focus == index))
 }
 fn cancel_focused(screens: crate::ScreensUi) -> bool {
-    screens.parental.with(|o| {
+    screens.parental.open.with(|o| {
         o.as_ref().is_some_and(|o| {
             let cancel = o.state.blocks.as_ref().map_or_else(
                 || match o.state.dialog.phase {
@@ -634,11 +846,12 @@ fn cancel_focused(screens: crate::ScreensUi) -> bool {
 fn managing(screens: crate::ScreensUi) -> bool {
     screens
         .parental
+        .open
         .with(|o| o.as_ref().is_some_and(|o| o.state.blocks.is_some()))
 }
 fn manager(ui: Ui, size: Scale) -> View {
     let count = move || {
-        ui.screens.parental.with(|o| {
+        ui.screens.parental.open.with(|o| {
             o.as_ref()
                 .and_then(|o| o.state.blocks.as_ref())
                 .map_or(1, |b| b.len() + 1)
@@ -649,6 +862,7 @@ fn manager(ui: Ui, size: Scale) -> View {
         if let Some(focus) = ui
             .screens
             .parental
+            .open
             .with(|o| o.as_ref().map(|o| o.state.dialog.focus))
         {
             list.scroll_to_index(focus as u32, percentage(0.5), px(0.0), false);
@@ -657,7 +871,7 @@ fn manager(ui: Ui, size: Scale) -> View {
     view().child(
         virtual_list(count, move |at: Position| {
             let label = move || {
-                ui.screens.parental.with(|o| {
+                ui.screens.parental.open.with(|o| {
                     o.as_ref()
                         .and_then(|o| o.state.blocks.as_ref())
                         .and_then(|blocks| blocks.get(at.index()))
@@ -683,11 +897,12 @@ fn manager(ui: Ui, size: Scale) -> View {
 fn busy(screens: crate::ScreensUi) -> bool {
     screens
         .parental
+        .open
         .with(|o| o.as_ref().is_some_and(|o| o.state.dialog.busy))
 }
 fn keypad(ui: Ui, size: Scale, scrolling: ui_kit::FocusScroll) -> View {
     let mut keypad = view().gap(px(6.0)).child(ui_kit::title(size, move || {
-        ui.screens.parental.with(|o| {
+        ui.screens.parental.open.with(|o| {
             o.as_ref()
                 .map_or(String::new(), |o| o.state.dialog.masked_input())
         })
@@ -741,26 +956,26 @@ fn credentials(ui: Ui, size: Scale, scrolling: ui_kit::FocusScroll) -> View {
     use crate::kit::i18n::tr;
     let recovery = recovery_input(ui.screens).unwrap_or_else(element_ref);
     view().gap(px(8.0))
-        .child(ui_kit::body(size,move||ui.screens.parental.with(|o|o.as_ref()
+        .child(ui_kit::body(size,move||ui.screens.parental.open.with(|o|o.as_ref()
             .map_or(String::new(),|o|if o.state.dialog.busy {tr("Checking…").into()}
                 else {let message=o.state.dialog.message.as_str();tr(message).into()}))))
         .child(when(move||phase(ui.screens)==Some(Phase::RecoveryNotice),move||{
             view().gap(px(8.0))
                 .child(ui_kit::body(size,tr("Keep this recovery code private. A new code replaces the previous code.")))
-                .child(ui_kit::body(size,move||ui.screens.parental.with(|o|o.as_ref()
+                .child(ui_kit::body(size,move||ui.screens.parental.open.with(|o|o.as_ref()
                     .map_or(String::new(),|o|o.state.dialog.recovery.to_string()))))
                 .child(scrolling.control(ui_kit::button(ui,size,tr("I saved the code"),move||focused(ui.screens,0),move||finish(ui.screens)),move||focused(ui.screens,0)))
         }))
         .child(when(move||phase(ui.screens)==Some(Phase::Recovery),move||{
             view().gap(px(8.0)).child(scrolling.control(view().child(ui_kit::field(size,input())
                 .test_id("parental-recovery-input").element_ref(&recovery).masked(true).max_length(32)
-                .on_focus(move||ui.screens.parental.update(|o|{if let Some(o)=o{o.state.dialog.focus=0;}}))
+                .on_focus(move||ui.screens.parental.open.update(|o|{if let Some(o)=o{o.state.dialog.focus=0;}}))
                 .label(move || tr("Recovery code").to_owned())
                 .border(px(1.0)).border_color(move||ui_kit::field_border(ui,focused(ui.screens,0)))
                 .disabled(move || busy(ui.screens))
                 .auto_correct(false).auto_capitalize(AutoCapitalize::None)
                 .placeholder(tr("Recovery code"))
-                .on_change(move|text:&str|ui.screens.parental.update(|o|{
+                .on_change(move|text:&str|ui.screens.parental.open.update(|o|{
                     if let Some(o)=o {o.state.dialog.recovery.clear();
                         o.state.dialog.recovery.push_str(&text.to_ascii_lowercase());}
                 })).on_submit(move|_:&str|{submit(ui);dismiss_keyboard();})),move||focused(ui.screens,0)))

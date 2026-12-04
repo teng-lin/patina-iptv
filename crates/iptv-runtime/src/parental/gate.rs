@@ -5,6 +5,81 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+use zeroize::Zeroizing;
+
+/// Proof that the parental PIN was verified for `target` at a specific lock
+/// epoch and policy revision. Consuming it with
+/// [`Runtime::parental_grant`](crate::Runtime::parental_grant) activates the
+/// unlock synchronously without granting access prematurely if the caller's
+/// prompt was retired meanwhile.
+#[derive(Debug)]
+#[must_use = "consume with Runtime::parental_grant when the prompt is still current"]
+pub struct VerifiedGrant {
+    pub(crate) target: Target,
+    pub(crate) epoch: u64,
+    pub(crate) settings_epoch: u64,
+    pub(crate) policy_revision: u64,
+}
+
+impl VerifiedGrant {
+    pub(crate) fn new(
+        target: Target,
+        epoch: u64,
+        settings_epoch: u64,
+        policy_revision: u64,
+    ) -> Self {
+        Self {
+            target,
+            epoch,
+            settings_epoch,
+            policy_revision,
+        }
+    }
+
+    /// The parental target this verification authorizes.
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+}
+
+/// Result of a committed PIN change or recovery. The durable credential update
+/// has already succeeded and revoked prior grants; the accompanying
+/// [`VerifiedGrant`] lets the caller activate the settings unlock synchronously
+/// only if the prompt is still live and visible.
+#[must_use = "present the recovery code and consume or drop the settings grant"]
+pub struct CommittedCredential {
+    recovery_code: Zeroizing<String>,
+    settings_grant: VerifiedGrant,
+}
+
+impl std::fmt::Debug for CommittedCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(std::any::type_name::<Self>())
+            .field("recovery_code", &"***")
+            .field("settings_grant", &self.settings_grant)
+            .finish()
+    }
+}
+
+impl CommittedCredential {
+    pub(crate) fn new(recovery_code: Zeroizing<String>, settings_grant: VerifiedGrant) -> Self {
+        Self {
+            recovery_code,
+            settings_grant,
+        }
+    }
+
+    /// The newly generated recovery code.
+    pub fn recovery_code(&self) -> &Zeroizing<String> {
+        &self.recovery_code
+    }
+
+    /// Splits the committed result into the recovery code and its pending
+    /// administrative grant.
+    pub fn into_parts(self) -> (Zeroizing<String>, VerifiedGrant) {
+        (self.recovery_code, self.settings_grant)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -83,6 +158,8 @@ pub(crate) struct Snapshot {
     pub(crate) transferred_groups: Option<TransferredGroups>,
     pub(crate) epoch: Arc<AtomicU64>,
     pub(crate) at: u64,
+    pub(crate) settings_epoch: Arc<AtomicU64>,
+    pub(crate) settings_at: u64,
     pub(crate) policy_revision: Arc<AtomicU64>,
     pub(crate) policy_at: u64,
 }

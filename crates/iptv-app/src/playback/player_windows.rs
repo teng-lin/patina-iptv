@@ -540,6 +540,10 @@ fn player_content(
     // lay out in it, not in the main window.
     let viewport = crate::kit::viewport::provide(size);
     let mut local = Ui::new(parent.app, parent.playback.player.for_window(surface));
+    local.screens.parental = local
+        .screens
+        .parental
+        .with_fallback(parent.screens.parental);
     // This presentation controls the already-mounted native surface. The
     // catalog and settings are shared; overlays and input state are fresh.
     local.playback = local

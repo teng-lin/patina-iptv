@@ -9,6 +9,8 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Cancelling, closing, or hiding a parental PIN prompt during verification no
+  longer unlocks a retired request or locks other open windows.
 - Transient notice toasts now clear bottom and horizontal safe areas, lift
   above the play bar in main and auxiliary player windows, and stay clear of
   the update overlays.

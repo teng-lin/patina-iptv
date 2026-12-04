@@ -139,6 +139,12 @@ impl Access {
         self.settings_until = None;
         self.settings_session = false;
     }
+    /// Revokes administrative settings grants while leaving content unlocks intact.
+    pub fn lock_settings(&mut self) {
+        self.granted.remove(&Target::settings());
+        self.settings_until = None;
+        self.settings_session = false;
+    }
     pub fn unblocked_channel_played(&mut self) {
         if matches!(
             self.policy.window,
@@ -317,6 +323,32 @@ mod tests {
         assert!(access.granted(&series, 3) && access.granted(&episode, 3));
         access.content_closed();
         assert!(!access.granted(&series, 4) && !access.granted(&episode, 4));
+    }
+    #[test]
+    fn lock_settings_revokes_only_administration_and_preserves_content_unlocks() {
+        for window in [
+            UnlockWindow::EveryTime,
+            UnlockWindow::Minutes(10),
+            UnlockWindow::UntilRestart,
+            UnlockWindow::UntilUnblockedChannel,
+        ] {
+            let mut access = Access::default();
+            access.policy.window = window;
+            let channel = Target::live(1, "generated-channel");
+            access.unlock(channel.clone(), 10);
+            access.unlock(Target::settings(), 10);
+            assert!(access.granted(&channel, 10));
+            assert!(access.granted(&Target::settings(), 10));
+            access.lock_settings();
+            assert!(
+                access.granted(&channel, 10),
+                "content grant must survive lock_settings under {window:?}"
+            );
+            assert!(
+                !access.granted(&Target::settings(), 10),
+                "settings grant must be revoked under {window:?}"
+            );
+        }
     }
     #[test]
     fn pin_input_is_bounded_redacted_and_cleared() {

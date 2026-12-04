@@ -18,14 +18,17 @@ pub(crate) fn request_if(
     current: impl Fn() -> bool + 'static,
     done: impl FnOnce() + 'static,
 ) {
+    let ticket = ui.parental.begin_gate();
+    let current: std::rc::Rc<dyn Fn() -> bool> = std::rc::Rc::new(current);
     crate::wiring::tasks::spawn_in_app(async move {
         let owner = crate::wiring::runtime_owner::runtime();
         let result = owner.parental_check(&target).await;
-        if !current() {
+        if !ui.parental.is_gate_current(ticket) || !current() {
             return;
         }
+        let check = std::rc::Rc::clone(&current);
         let done = move || {
-            if current() {
+            if ui.parental.is_live() && check() {
                 done();
             }
         };
@@ -37,7 +40,7 @@ pub(crate) fn request_if(
                 } else {
                     Phase::New
                 };
-                crate::screens::parental_view::show(ui, target, phase, done);
+                crate::screens::parental_view::show_if(ui, target, phase, current, done);
             }
             Err(_) => {
                 crate::kit::toast::notify(crate::kit::i18n::tr("Parental settings are unavailable"))

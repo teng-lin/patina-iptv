@@ -258,8 +258,8 @@ pub(crate) struct ScreensUi {
     pub guide_inspect_cancel: Stored<Option<iptv_import::CancelToken>>,
     /// The guide data chooser of a channel, when open.
     pub(crate) guide_assign: request_ui::RequestUi<guide_assign_view::Open>,
-    /// The settings screen, when open.
-    pub parental: Signal<Option<parental_view::Open>>,
+    /// The parental PIN modal and per-window gate lifetime.
+    pub parental: parental_view::ParentalUi,
     pub settings_screen: Signal<Option<iptv_presentation::settings::screen::Screen>>,
     pub(crate) update_dialog_open: Signal<bool>,
     pub(crate) updates: Option<settings_view::updates::UpdateUi>,
@@ -426,7 +426,7 @@ impl Ui {
                 guide_repair_cancel: stored(None),
                 guide_inspect_cancel: stored(None),
                 guide_assign: request_ui::RequestUi::new(),
-                parental: signal(None),
+                parental: parental_view::ParentalUi::new(),
                 settings_screen: signal(None),
                 update_dialog_open: signal(false),
                 updates: crate::host::updates::AVAILABLE

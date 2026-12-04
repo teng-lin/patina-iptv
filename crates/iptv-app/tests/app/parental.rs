@@ -667,6 +667,29 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
 }
 
+#[test]
+fn parental_setting_without_pin_requires_setup_under_default_policy() {
+    let Some(home) = isolated!() else { return };
+    let mut settings = Settings::new();
+    settings
+        .set("general.resume_last_channel", Value::Bool(false))
+        .unwrap();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let fixture = personalization::start(home, settings, false);
+    let mut app = fixture.app;
+    // Ordinary settings open without a PIN under the default policy.
+    settings_menu(&mut app);
+    step(app.wait_for("id:settings-screen"));
+    assert!(!app.shows("Enter parental PIN"));
+    step(app.press("text:Parental control"));
+    step(app.wait_for("text:Protect live channels"));
+    // Changing a parental.* setting with no PIN requires PIN setup first.
+    step(app.press("text:Protect live channels"));
+    wait(&mut app, "Choose a new PIN");
+    step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone("text:Choose a new PIN", Duration::from_secs(5)));
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod hidden_window {
     use super::*;
@@ -915,5 +938,325 @@ mod hidden_window {
         );
         let store = crate::isolated::open_database(&path).unwrap();
         assert!(store.parental_credential().unwrap().is_some());
+    }
+
+    fn start_two_window_parental_fixture(home: &crate::isolated::Home) -> Headless {
+        use iptv_core::parental::Target;
+        use iptv_providers::{
+            SecretUrl,
+            model::{M3uSourceConfig, Source, SourceConfig},
+        };
+        let root = home.data_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("iptv.sqlite");
+        let mut store = crate::isolated::open_database(&path).unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated parental owner".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/generated.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let catalog = iptv_providers::m3u::parse_m3u(personalization::M3U);
+        store
+            .replace_catalog(source, &catalog.groups, &catalog.channels.items, &[], &[])
+            .unwrap();
+        store
+            .set_source_policy(
+                source,
+                iptv_store_sqlite::SourcePolicy {
+                    refresh_on_start: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store.set_active_source(source).unwrap();
+        store
+            .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
+                salt: [0x63; 16],
+                verifier: [
+                    108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123,
+                    169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
+                ],
+                recovery_verifier: [0; 32],
+                failures: 0,
+                retry_after: 0,
+            })
+            .unwrap();
+        for channel in &catalog.channels.items[..2] {
+            store
+                .set_parental_blocked(&Target::live(source.0, channel.id.as_str()), true)
+                .unwrap();
+        }
+        drop(store);
+        let mut settings = Settings::new();
+        settings
+            .set("parental.live_enabled", Value::Bool(true))
+            .unwrap();
+        settings
+            .set("guide.stay_on_guide", Value::Bool(false))
+            .unwrap();
+        settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+        std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
+        let mut config = EngineConfig {
+            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<WindowHarness>())
+        };
+        config.environment.os = if cfg!(target_os = "macos") {
+            nsh_core::platform::Os::MacOs
+        } else if cfg!(windows) {
+            nsh_core::platform::Os::Windows
+        } else {
+            nsh_core::platform::Os::Linux
+        };
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = Headless::start(config).unwrap();
+        step(app.wait_for("id:app-ui >> text:Local A"));
+        app
+    }
+
+    fn press_window_pin(app: &mut Headless, root: &str, pin: &str) {
+        for digit in pin.chars() {
+            step(app.press(&format!("{root} >> id:parental-layer >> text:{digit}")));
+        }
+        step(app.press(&format!("{root} >> id:parental-layer >> text:Continue")));
+    }
+
+    #[test]
+    fn delayed_pin_in_second_window_does_not_lock_first_window() {
+        let Some(home) = isolated!() else { return };
+        let mut app = start_two_window_parental_fixture(&home);
+        // Main window unlocks and plays blocked Local A.
+        step(app.press("id:app-ui >> id:guide-row >> text:Local A"));
+        step(app.wait_for_within(
+            "id:app-ui >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        press_window_pin(&mut app, "id:app-ui", "2468");
+        step(app.wait_outside(
+            "main window plays unlocked Local A",
+            Duration::from_secs(10),
+            || iptv_app::player_has_source(0),
+        ));
+        // Enter fullscreen so the play bar can open a second window.
+        step(app.press("id:app-ui >> id:guide-row >> text:Local A"));
+        step(app.wait_for("id:app-ui >> label:Video"));
+        // Open a second player window and request blocked Local B there.
+        step(app.hover("id:app-ui >> label:Video"));
+        step(app.play_bar_option("New window"));
+        step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+        step(app.press("id:auxiliary-player-1 >> id:guide-row >> text:Local B"));
+        step(app.wait_for_within(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        // Delay verification, then cancel the second window's prompt in flight.
+        let writer = crate::store_latency::hold_writer(&home);
+        press_window_pin(&mut app, "id:auxiliary-player-1", "2468");
+        step(app.wait_for_within(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Checking…",
+            Duration::from_secs(20),
+        ));
+        step(app.press("id:auxiliary-player-1 >> id:parental-cancel"));
+        step(app.wait_for_gone(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Checking…",
+            Duration::from_secs(5),
+        ));
+        writer.execute_batch("ROLLBACK").unwrap();
+        // Queue a follow-up parental check on the same store worker: its prompt
+        // proves the delayed verify_pin completed and was processed on the UI
+        // thread without granting access to Local B.
+        step(app.press("id:auxiliary-player-1 >> id:guide-row >> text:Local B"));
+        step(app.wait_for_within(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        // Advance past the 1s periodic parental enforcement tick.
+        app.idle(Duration::from_secs(2)).unwrap();
+        assert!(
+            iptv_app::player_has_source(0),
+            "cancelling or retiring a second window's PIN must not lock the first window"
+        );
+        assert!(
+            !iptv_app::player_has_source(1),
+            "a retired PIN verification must not grant playback in the second window"
+        );
+    }
+
+    #[test]
+    fn late_pin_reply_after_close_and_reopen_on_same_surface_is_ignored() {
+        let Some(home) = isolated!() else { return };
+        let mut app = start_two_window_parental_fixture(&home);
+        step(app.press("id:app-ui >> id:guide-row >> text:Local A"));
+        step(app.wait_for_within(
+            "id:app-ui >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        press_window_pin(&mut app, "id:app-ui", "2468");
+        step(app.wait_outside(
+            "main window plays unlocked Local A",
+            Duration::from_secs(10),
+            || iptv_app::player_has_source(0),
+        ));
+        step(app.press("id:app-ui >> id:guide-row >> text:Local A"));
+        step(app.wait_for("id:app-ui >> label:Video"));
+        step(app.hover("id:app-ui >> label:Video"));
+        step(app.play_bar_option("New window"));
+        step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+        step(app.press("id:auxiliary-player-1 >> id:guide-row >> text:Local B"));
+        step(app.wait_for_within(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        let writer = crate::store_latency::hold_writer(&home);
+        press_window_pin(&mut app, "id:auxiliary-player-1", "2468");
+        step(app.wait_for_within(
+            "id:auxiliary-player-1 >> id:parental-layer >> text:Checking…",
+            Duration::from_secs(20),
+        ));
+        // Close the secondary window while verification is in flight, then open
+        // a new window that reuses surface 1 before the reply arrives.
+        step(app.press_window_close("player-window-1"));
+        step(app.wait_for_gone(
+            "id:auxiliary-player-1 >> id:guide-ui",
+            Duration::from_secs(5),
+        ));
+        assert!(app.window_state("player-window-1").unwrap().is_none());
+        step(app.hover("id:app-ui >> label:Video"));
+        step(app.play_bar_option("New window"));
+        step(app.wait_for("id:auxiliary-player-2 >> id:guide-ui"));
+        writer.execute_batch("ROLLBACK").unwrap();
+        // Picking Local B in the new window queues behind the retired verify_pin
+        // on the store worker, proving it completed without granting access.
+        step(app.press("id:auxiliary-player-2 >> id:guide-row >> text:Local B"));
+        step(app.wait_for_within(
+            "id:auxiliary-player-2 >> id:parental-layer >> text:Enter parental PIN",
+            Duration::from_secs(20),
+        ));
+        app.idle(Duration::from_secs(2)).unwrap();
+        assert!(
+            iptv_app::player_has_source(0),
+            "closing a secondary window during PIN verification must not lock the main window"
+        );
+        assert!(
+            !iptv_app::player_has_source(1),
+            "a late reply from the closed window must not unlock the reused surface"
+        );
+    }
+
+    #[test]
+    fn delayed_parental_check_across_hide_and_reopen_does_not_open_prompt() {
+        use iptv_core::recording::{JobId, Request};
+        use iptv_providers::{
+            SecretUrl,
+            model::{M3uSourceConfig, Source, SourceConfig},
+        };
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let Some(home) = isolated!() else { return };
+        let root = home.data_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("iptv.sqlite");
+        let mut store = crate::isolated::open_database(&path).unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated recording owner".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/generated.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let catalog = iptv_providers::m3u::parse_m3u(personalization::M3U);
+        store
+            .replace_catalog(source, &catalog.groups, &catalog.channels.items, &[], &[])
+            .unwrap();
+        store
+            .set_source_policy(
+                source,
+                iptv_store_sqlite::SourcePolicy {
+                    refresh_on_start: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store.set_active_source(source).unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        store
+            .schedule_recording(
+                JobId(682),
+                &Request {
+                    source: source.0,
+                    channel: catalog.channels.items[0].id.as_str().into(),
+                    channel_name: "Generated recording channel".into(),
+                    title: "Generated future program".into(),
+                    start: now + 3600,
+                    end: now + 7200,
+                },
+                now,
+            )
+            .unwrap();
+        drop(store);
+        let mut settings = Settings::new();
+        settings
+            .set("guide.stay_on_guide", Value::Bool(true))
+            .unwrap();
+        settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+        settings
+            .set("general.resume_last_channel", Value::Bool(false))
+            .unwrap();
+        std::fs::write(root.join("settings.json"), settings.to_json_string()).unwrap();
+        let mut config = EngineConfig {
+            viewport: nsh_core::Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<WindowHarness>())
+        };
+        config.environment.os = if cfg!(target_os = "macos") {
+            nsh_core::platform::Os::MacOs
+        } else if cfg!(windows) {
+            nsh_core::platform::Os::Windows
+        } else {
+            nsh_core::platform::Os::Linux
+        };
+        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+        let mut app = Headless::start(config).unwrap();
+        step(app.wait_for("text:Local A"));
+        // Hold the SQLite writer and queue a write so the subsequent
+        // parental_check waits behind it on the store worker.
+        let writer = crate::store_latency::hold_writer(&home);
+        personalization::menu(&mut app, "Add to favorites");
+        personalization::menu(&mut app, "Protect channel with PIN");
+        // Hide and reopen the main window before the store worker replies.
+        step(app.press_window_close("main"));
+        assert!(!app.window_state("main").unwrap().unwrap().visible);
+        reopen(&mut app);
+        writer.execute_batch("ROLLBACK").unwrap();
+        step(crate::isolated::wait_outside(
+            &mut app,
+            "queued favorite write finishes",
+            Duration::from_secs(10),
+            || {
+                crate::isolated::open_database(&path)
+                    .ok()
+                    .and_then(|store| store.all_favorites().ok())
+                    .is_some_and(|favorites| !favorites.is_empty())
+            },
+        ));
+        app.idle(Duration::from_millis(300)).unwrap();
+        assert!(
+            !app.shows("id:parental-layer >> text:Choose a new PIN")
+                && !app.shows("id:parental-layer >> text:Enter parental PIN"),
+            "a parental check started before hiding the window must not open a prompt after reopen"
+        );
     }
 }

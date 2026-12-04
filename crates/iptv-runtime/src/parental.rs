@@ -3,7 +3,7 @@
 pub(crate) mod gate;
 
 use crate::Runtime;
-pub use gate::Error;
+pub use gate::{CommittedCredential, Error, VerifiedGrant};
 pub(crate) use gate::{Snapshot, TransferredGroups, now_ms, policy_settings};
 use iptv_core::parental::{Access, ContentKind, Pin, Policy, Target, UnlockWindow};
 use iptv_library::SourceId;
@@ -23,6 +23,7 @@ pub(crate) struct State {
     pub has_pin: bool,
     complete: bool,
     epoch: Arc<AtomicU64>,
+    settings_epoch: Arc<AtomicU64>,
     policy_revision: Arc<AtomicU64>,
     transferred_groups: Option<TransferredGroups>,
     blocked: BTreeSet<Target>,
@@ -33,6 +34,7 @@ pub(crate) struct State {
 impl State {
     fn lock(&mut self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.settings_epoch.fetch_add(1, Ordering::SeqCst);
         self.access.lock();
         self.transferred_groups = None;
     }
@@ -246,34 +248,102 @@ impl Runtime {
         Ok(!blocked && self.parental_allowed(&target))
     }
 
-    pub async fn parental_authorize(&self, target: Target, pin: Pin) -> Result<(), Error> {
+    /// Verifies `pin` asynchronously for `target` without activating the grant.
+    /// The returned [`VerifiedGrant`] is bound to `target`, the lock epoch and
+    /// the policy revision so the caller can validate its window and prompt
+    /// generation before synchronously activating it with
+    /// [`Runtime::parental_grant`]. Failed attempts are still accounted durably
+    /// on the store worker even if the caller later discards the result.
+    pub async fn parental_verify_pin(
+        &self,
+        target: Target,
+        pin: Pin,
+    ) -> Result<VerifiedGrant, Error> {
         self.parental_refresh_targets(vec![target.clone()]).await?;
         let services = self.services();
         let now = (now_ms() / 1000) as i64;
-        let epoch = self.parental.borrow().epoch.clone();
-        let expected = epoch.load(Ordering::SeqCst);
+        let is_settings = target.kind == ContentKind::Settings;
+        let (epoch, expected_epoch, settings_epoch, expected_settings_epoch, policy_revision) = {
+            let mut state = self.parental.borrow_mut();
+            apply_policy(&mut state, policy(self));
+            let epoch = state.epoch.clone();
+            let expected_epoch = epoch.load(Ordering::SeqCst);
+            let settings_epoch = state.settings_epoch.clone();
+            let expected_settings_epoch = settings_epoch.load(Ordering::SeqCst);
+            let policy_revision = state.policy_revision.load(Ordering::SeqCst);
+            (
+                epoch,
+                expected_epoch,
+                settings_epoch,
+                expected_settings_epoch,
+                policy_revision,
+            )
+        };
+        let verify_epoch = if is_settings {
+            settings_epoch.clone()
+        } else {
+            epoch.clone()
+        };
+        let verify_expected = if is_settings {
+            expected_settings_epoch
+        } else {
+            expected_epoch
+        };
         services
             .parental()
-            .verify_pin(pin, epoch.clone(), expected, now)
+            .verify_pin(pin, verify_epoch, verify_expected, now)
             .await?;
         if !services.is_current() {
             return Err(Error::OwnerClosed);
         }
-        if epoch.load(Ordering::SeqCst) != expected {
+        let mut state = self.parental.borrow_mut();
+        apply_policy(&mut state, policy(self));
+        let epoch_moved = state.epoch.load(Ordering::SeqCst) != expected_epoch
+            || (is_settings
+                && state.settings_epoch.load(Ordering::SeqCst) != expected_settings_epoch);
+        if epoch_moved || state.policy_revision.load(Ordering::SeqCst) != policy_revision {
             return Err(Error::Locked);
+        }
+        Ok(VerifiedGrant::new(
+            target,
+            expected_epoch,
+            expected_settings_epoch,
+            policy_revision,
+        ))
+    }
+
+    /// Synchronously activates a [`VerifiedGrant`] if the runtime is still
+    /// current and neither the relevant lock epoch nor the policy revision
+    /// moved since verification began.
+    pub fn parental_grant(&self, grant: VerifiedGrant) -> Result<(), Error> {
+        if !self.services().is_current() {
+            return Err(Error::OwnerClosed);
         }
         let mut state = self.parental.borrow_mut();
         apply_policy(&mut state, policy(self));
-        state.access.unlock(target, now_ms());
+        let is_settings = grant.target.kind == ContentKind::Settings;
+        let epoch_moved = state.epoch.load(Ordering::SeqCst) != grant.epoch
+            || (is_settings && state.settings_epoch.load(Ordering::SeqCst) != grant.settings_epoch);
+        if epoch_moved || state.policy_revision.load(Ordering::SeqCst) != grant.policy_revision {
+            return Err(Error::Locked);
+        }
+        state.access.unlock(grant.target, now_ms());
         Ok(())
     }
-    /// First setup needs no old PIN. Existing credentials can only be replaced
-    /// after a verified old PIN; lockout accounting is shared with unlocks.
-    pub async fn parental_change_pin(
+
+    pub async fn parental_authorize(&self, target: Target, pin: Pin) -> Result<(), Error> {
+        let grant = self.parental_verify_pin(target, pin).await?;
+        self.parental_grant(grant)
+    }
+
+    /// Commits a PIN setup or change durably and revokes all prior grants,
+    /// returning the recovery code and a pending settings [`VerifiedGrant`]
+    /// without unlocking settings yet.
+    pub async fn parental_commit_change_pin(
         &self,
         old: Option<Pin>,
         new: Pin,
-    ) -> Result<Zeroizing<String>, Error> {
+    ) -> Result<CommittedCredential, Error> {
         let services = self.services();
         let epoch = self.parental.borrow().epoch.clone();
         let now = (now_ms() / 1000) as i64;
@@ -282,20 +352,48 @@ impl Runtime {
             return Err(Error::OwnerClosed);
         }
         self.parental_lock();
+        let (committed_epoch, committed_settings_epoch, committed_policy_revision) = {
+            let mut state = self.parental.borrow_mut();
+            apply_policy(&mut state, policy(self));
+            (
+                state.epoch.load(Ordering::SeqCst),
+                state.settings_epoch.load(Ordering::SeqCst),
+                state.policy_revision.load(Ordering::SeqCst),
+            )
+        };
         self.parental_refresh().await?;
-        self.parental
-            .borrow_mut()
-            .access
-            .unlock(Target::settings(), now_ms());
+        Ok(CommittedCredential::new(
+            result,
+            VerifiedGrant::new(
+                Target::settings(),
+                committed_epoch,
+                committed_settings_epoch,
+                committed_policy_revision,
+            ),
+        ))
+    }
+
+    /// First setup needs no old PIN. Existing credentials can only be replaced
+    /// after a verified old PIN; lockout accounting is shared with unlocks.
+    pub async fn parental_change_pin(
+        &self,
+        old: Option<Pin>,
+        new: Pin,
+    ) -> Result<Zeroizing<String>, Error> {
+        let committed = self.parental_commit_change_pin(old, new).await?;
+        let (result, grant) = committed.into_parts();
+        self.parental_grant(grant)?;
         Ok(result)
     }
-    /// Recovery replaces the PIN, rotates the recovery code and revokes every
-    /// previous grant. It never removes protection without a replacement PIN.
-    pub async fn parental_recover_pin(
+
+    /// Commits a PIN recovery durably, rotates the recovery code and revokes
+    /// every previous grant, returning the new recovery code and a pending
+    /// settings [`VerifiedGrant`] without unlocking settings yet.
+    pub async fn parental_commit_recover_pin(
         &self,
         recovery: Zeroizing<String>,
         new: Pin,
-    ) -> Result<Zeroizing<String>, Error> {
+    ) -> Result<CommittedCredential, Error> {
         let services = self.services();
         let epoch = self.parental.borrow().epoch.clone();
         let now = (now_ms() / 1000) as i64;
@@ -307,11 +405,37 @@ impl Runtime {
             return Err(Error::OwnerClosed);
         }
         self.parental_lock();
+        let (committed_epoch, committed_settings_epoch, committed_policy_revision) = {
+            let mut state = self.parental.borrow_mut();
+            apply_policy(&mut state, policy(self));
+            (
+                state.epoch.load(Ordering::SeqCst),
+                state.settings_epoch.load(Ordering::SeqCst),
+                state.policy_revision.load(Ordering::SeqCst),
+            )
+        };
         self.parental_refresh().await?;
-        self.parental
-            .borrow_mut()
-            .access
-            .unlock(Target::settings(), now_ms());
+        Ok(CommittedCredential::new(
+            result,
+            VerifiedGrant::new(
+                Target::settings(),
+                committed_epoch,
+                committed_settings_epoch,
+                committed_policy_revision,
+            ),
+        ))
+    }
+
+    /// Recovery replaces the PIN, rotates the recovery code and revokes every
+    /// previous grant. It never removes protection without a replacement PIN.
+    pub async fn parental_recover_pin(
+        &self,
+        recovery: Zeroizing<String>,
+        new: Pin,
+    ) -> Result<Zeroizing<String>, Error> {
+        let committed = self.parental_commit_recover_pin(recovery, new).await?;
+        let (result, grant) = committed.into_parts();
+        self.parental_grant(grant)?;
         Ok(result)
     }
     pub fn parental_content_left(&self, target: &Target) {
@@ -367,6 +491,8 @@ impl Runtime {
             transferred_groups: state.transferred_groups.clone(),
             epoch: state.epoch.clone(),
             at: state.epoch.load(Ordering::SeqCst),
+            settings_epoch: state.settings_epoch.clone(),
+            settings_at: state.settings_epoch.load(Ordering::SeqCst),
             policy_revision: state.policy_revision.clone(),
             policy_at: state.policy_revision.load(Ordering::SeqCst),
         }
@@ -384,6 +510,13 @@ impl Runtime {
     }
     pub fn parental_lock(&self) {
         self.parental.borrow_mut().lock();
+    }
+    /// Revokes only administrative settings grants, leaving other windows'
+    /// content grants and playback authorizations intact.
+    pub fn parental_lock_settings(&self) {
+        let mut state = self.parental.borrow_mut();
+        state.settings_epoch.fetch_add(1, Ordering::SeqCst);
+        state.access.lock_settings();
     }
     pub fn parental_unblocked_channel_played(&self) {
         if matches!(
@@ -491,6 +624,8 @@ mod tests {
             transferred_groups: None,
             epoch: Arc::new(AtomicU64::new(0)),
             at: 0,
+            settings_epoch: Arc::new(AtomicU64::new(0)),
+            settings_at: 0,
             policy_revision: Arc::new(AtomicU64::new(0)),
             policy_at: 0,
         }
@@ -571,14 +706,7 @@ mod tests {
             crate::native::entropy,
         )
         .unwrap();
-        let mut snapshot = Snapshot {
-            access: Access::default(),
-            transferred_groups: None,
-            epoch: Arc::new(AtomicU64::new(0)),
-            at: 0,
-            policy_revision: Arc::new(AtomicU64::new(0)),
-            policy_at: 0,
-        };
+        let mut snapshot = snapshot();
         snapshot.access.policy.window = UnlockWindow::Minutes(10);
         snapshot.access.unlock(Target::settings(), 0);
         assert!(require_admin(&store, &snapshot).is_err());
@@ -1369,6 +1497,178 @@ mod source_tests {
             .await
             .unwrap();
         assert!(crate::library::delete_source(&owner, added).await.unwrap());
+        assert!(owner.drain_services());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn staged_verify_grants_only_when_consumed_and_keeps_failure_accounting() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = std::rc::Rc::new(Runtime::new(crate::Ports::new(
+            dir.path().to_owned(),
+            |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x72; 32])),
+        )));
+        owner.start_services();
+        let id = owner
+            .services()
+            .call(|store| store.add_source(&source("generated-staged")))
+            .await
+            .unwrap();
+        owner
+            .parental_change_pin(None, Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        owner
+            .set_setting("parental.live_enabled", iptv_settings::Value::Bool(true))
+            .unwrap();
+        let chan_a = Target::live(id.0, "generated-a");
+        let chan_b = Target::live(id.0, "generated-b");
+        owner
+            .parental_set_blocked(chan_a.clone(), true)
+            .await
+            .unwrap();
+        owner
+            .parental_set_blocked(chan_b.clone(), true)
+            .await
+            .unwrap();
+        owner.parental_lock();
+
+        // Unlock channel A, then verify channel B without consuming the grant.
+        owner
+            .parental_authorize(chan_a.clone(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        assert!(owner.parental_allowed(&chan_a));
+        assert!(!owner.parental_allowed(&chan_b));
+
+        let unconsumed = owner
+            .parental_verify_pin(chan_b.clone(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        assert!(
+            !owner.parental_allowed(&chan_b),
+            "verification alone must not activate the grant"
+        );
+        drop(unconsumed);
+        assert!(
+            owner.parental_allowed(&chan_a),
+            "discarding an unconsumed grant must not lock other active grants"
+        );
+        assert!(!owner.parental_allowed(&chan_b));
+
+        // Locking settings revokes settings grants without invalidating content
+        // grants or in-flight content verifications.
+        let content_grant = owner
+            .parental_verify_pin(chan_b.clone(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        let settings_grant = owner
+            .parental_verify_pin(Target::settings(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        owner.parental_lock_settings();
+        assert!(
+            owner.parental_allowed(&chan_a),
+            "locking settings leaves content grants intact"
+        );
+        assert_eq!(
+            owner.parental_grant(settings_grant),
+            Err(Error::Locked),
+            "locking settings invalidates pending settings grants"
+        );
+        owner
+            .parental_grant(content_grant)
+            .expect("locking settings must not invalidate a content grant");
+        assert!(owner.parental_allowed(&chan_b));
+
+        // A global lock invalidates a pending content grant.
+        let stale_epoch = owner
+            .parental_verify_pin(chan_b.clone(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        owner.parental_lock();
+        assert_eq!(owner.parental_grant(stale_epoch), Err(Error::Locked));
+        assert!(!owner.parental_allowed(&chan_b));
+
+        // Failed attempts are still durably recorded on verify_pin even without grant consumption.
+        let mut saw_backoff = false;
+        for _ in 0..8 {
+            match owner
+                .parental_verify_pin(chan_b.clone(), Pin::parse("1111").unwrap())
+                .await
+            {
+                Err(Error::Incorrect) => {}
+                Err(Error::RetryAfter(_)) => {
+                    saw_backoff = true;
+                    break;
+                }
+                other => panic!("unexpected wrong-PIN result: {other:?}"),
+            }
+        }
+        assert!(
+            saw_backoff,
+            "failed attempts on parental_verify_pin must trigger durable backoff"
+        );
+        assert!(owner.drain_services());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn staged_credential_commit_does_not_unlock_settings_until_consumed() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = std::rc::Rc::new(Runtime::new(crate::Ports::new(
+            dir.path().to_owned(),
+            |_| Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x73; 32])),
+        )));
+        owner.start_services();
+        let id = owner
+            .services()
+            .call(|store| store.add_source(&source("generated-commit")))
+            .await
+            .unwrap();
+        let first_code = owner
+            .parental_change_pin(None, Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        owner
+            .set_setting("parental.live_enabled", iptv_settings::Value::Bool(true))
+            .unwrap();
+        let chan = Target::live(id.0, "generated-chan");
+        owner
+            .parental_set_blocked(chan.clone(), true)
+            .await
+            .unwrap();
+        owner.parental_lock();
+        owner
+            .parental_authorize(chan.clone(), Pin::parse("2468").unwrap())
+            .await
+            .unwrap();
+        assert!(owner.parental_allowed(&chan));
+
+        // Staged PIN change commits durably and revokes prior grants without unlocking settings.
+        let committed = owner
+            .parental_commit_change_pin(
+                Some(Pin::parse("2468").unwrap()),
+                Pin::parse("1357").unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(!owner.parental_allowed(&chan));
+        assert!(
+            !owner.parental_settings_allowed(),
+            "staged change must not unlock settings before parental_grant"
+        );
+        let (second_code, grant) = committed.into_parts();
+        assert_ne!(&*first_code, &*second_code);
+        owner.parental_grant(grant).unwrap();
+        assert!(owner.parental_settings_allowed());
+
+        // Staged recovery commits durably; dropping its grant leaves settings locked.
+        let recovered = owner
+            .parental_commit_recover_pin(second_code, Pin::parse("8642").unwrap())
+            .await
+            .unwrap();
+        assert!(!owner.parental_settings_allowed());
+        drop(recovered);
+        assert!(!owner.parental_settings_allowed());
         assert!(owner.drain_services());
     }
 }

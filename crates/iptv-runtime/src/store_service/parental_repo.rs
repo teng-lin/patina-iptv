@@ -183,11 +183,10 @@ impl ParentalRepo {
     ) -> Result<(), Error> {
         self.services
             .call(move |store| {
-                if epoch.load(Ordering::SeqCst) != expected {
-                    return Ok(Err(Error::Locked));
-                }
+                // Always record durable failed-attempt accounting even if an
+                // epoch changed while this verification was queued.
                 let verified = verify(store, pin.bytes(), false, now);
-                if epoch.load(Ordering::SeqCst) != expected {
+                if verified.is_ok() && epoch.load(Ordering::SeqCst) != expected {
                     return Ok(Err(Error::Locked));
                 }
                 Ok(verified)
@@ -327,6 +326,7 @@ impl ParentalRepo {
     pub(crate) fn require_admin(store: &Store, snapshot: &Snapshot) -> Result<(), StoreError> {
         if store.parental_credential()?.is_none()
             || (snapshot.epoch.load(Ordering::SeqCst) == snapshot.at
+                && snapshot.settings_epoch.load(Ordering::SeqCst) == snapshot.settings_at
                 && snapshot.access.granted(&Target::settings(), now_ms()))
         {
             Ok(())
@@ -352,6 +352,7 @@ impl ParentalRepo {
         } else {
             Ok(store.parental_credential()?.is_none()
                 || (snapshot.epoch.load(Ordering::SeqCst) == snapshot.at
+                    && snapshot.settings_epoch.load(Ordering::SeqCst) == snapshot.settings_at
                     && snapshot.access.granted(&Target::settings(), now_ms())))
         }
     }
