@@ -1,15 +1,94 @@
 //! Application boundary ratchets. Each retained shell static has a specific
 //! platform, cache or UI purpose. This list may shrink; domain state belongs
 //! to the owned Runtime, including the workers that service its commands.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const UI_TOP_LEVEL_FIELDS: usize = 7;
 
-/// Shrink-only field counts for the legacy composite handles in `ui.rs`.
-/// New features belong in their own store rather than growing these handles.
-const SCREENS_UI_FIELDS: usize = 23;
+/// Shrink-only sorted field list for `ScreensUi` and field count for `PlaybackUi`
+/// in `ui.rs`. New features belong in their own store rather than growing these
+/// handles; listing `ScreensUi` fields lets parallel lanes delete different lines.
+const SCREENS_UI_FIELDS: &[&str] = &[
+    "chooser",
+    "custom_groups",
+    "description",
+    "description_scroll",
+    "editor",
+    "guide_inspect",
+    "guide_inspect_cancel",
+    "guide_repair",
+    "guide_repair_cancel",
+    "guide_sources",
+    "menu",
+    "organization",
+    "playlists",
+    "recordings",
+    "recordings_open",
+    "remote_editor",
+    "restore_review",
+    "search",
+    "search_history_revision",
+    "settings_screen",
+    "update_dialog_open",
+    "updates",
+    "wizard",
+];
 const PLAYBACK_UI_FIELDS: usize = 24;
+
+const ALL_TREES: &[&str] = &[
+    "crate",
+    "guide",
+    "host",
+    "kit",
+    "library_ui",
+    "playback",
+    "root",
+    "screens",
+    "shell",
+    "stores",
+    "wiring",
+];
+
+fn top_level_tree(file: &str) -> &'static str {
+    if let Some((dir, _)) = file.split_once('/') {
+        ALL_TREES
+            .iter()
+            .copied()
+            .find(|&tree| tree != "crate" && tree == dir)
+            .unwrap_or_else(|| {
+                panic!(
+                    "unregistered top-level directory `{dir}` for `{file}`; register it in ALL_TREES"
+                )
+            })
+    } else {
+        let stem = file.strip_suffix(".rs").unwrap_or(file);
+        ALL_TREES
+            .iter()
+            .copied()
+            .find(|&tree| tree != "crate" && tree == stem)
+            .unwrap_or("crate")
+    }
+}
+
+fn assert_tree_limits(
+    actual: BTreeMap<&'static str, usize>,
+    expected: &[(&'static str, usize)],
+    label: &str,
+) {
+    assert!(
+        expected.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "{label} tree list must be strictly sorted by tree name"
+    );
+    let expected_map: BTreeMap<&'static str, usize> = expected.iter().copied().collect();
+    let actual_total: usize = actual.values().sum();
+    let expected_total: usize = expected_map.values().sum();
+    assert_eq!(
+        actual, expected_map,
+        "{label} changed per tree (actual total={actual_total}, limit total={expected_total}); \
+         lower only the converted tree's entry as it shrinks"
+    );
+}
 
 fn struct_fields(source: &str, header: &str) -> BTreeSet<String> {
     let (_, definition) = source
@@ -87,12 +166,21 @@ fn legacy_handle_field_counts_only_shrink() {
     let source = code(&root.join("ui.rs"));
     let screens = struct_fields(&source, "pub(crate) struct ScreensUi {");
     let playback = struct_fields(&source, "pub(crate) struct PlaybackUi {");
+    assert!(
+        SCREENS_UI_FIELDS.windows(2).all(|pair| pair[0] < pair[1]),
+        "SCREENS_UI_FIELDS must stay strictly sorted so parallel lanes delete different lines"
+    );
+    let expected_screens: BTreeSet<String> = SCREENS_UI_FIELDS
+        .iter()
+        .map(|field| (*field).to_owned())
+        .collect();
     assert_eq!(
+        screens,
+        expected_screens,
+        "ScreensUi fields changed (actual={}, listed={}); \
+         new features must be standalone stores and remove fields from SCREENS_UI_FIELDS as they carve out",
         screens.len(),
-        SCREENS_UI_FIELDS,
-        "ScreensUi field count changed (actual={}, limit={SCREENS_UI_FIELDS}); \
-         new features must be standalone stores and lower SCREENS_UI_FIELDS as fields carve out",
-        screens.len()
+        SCREENS_UI_FIELDS.len()
     );
     assert_eq!(
         playback.len(),
@@ -1010,10 +1098,22 @@ fn host_cannot_reach_views_through_root_imports() {
     assert!(is_module_in(&root, "screens", "parental_view"));
 }
 
-/// Shrink-only count of shipped functions in `crates/iptv-app/src/**` taking
-/// the whole `Ui` (`: Ui` or `: &Ui`). Lower this as more functions move to
-/// narrower `Ui` sub-handles.
-const UI_PARAMETER_LIMIT: usize = 794;
+/// Shrink-only per-tree counts of shipped functions in `crates/iptv-app/src/**`
+/// taking the whole `Ui` (`: Ui` or `: &Ui`). Each lane lowers only its own
+/// tree's entry; the sum is the trend total.
+const UI_PARAMETER_LIMITS: &[(&str, usize)] = &[
+    ("crate", 0),
+    ("guide", 64),
+    ("host", 0),
+    ("kit", 16),
+    ("library_ui", 169),
+    ("playback", 263),
+    ("root", 9),
+    ("screens", 147),
+    ("shell", 112),
+    ("stores", 0),
+    ("wiring", 14),
+];
 
 fn ui_parameter_functions(source: &str) -> usize {
     let tokens: Vec<_> = tokens(source).collect();
@@ -1105,15 +1205,20 @@ fn ui_parameter_functions(source: &str) -> usize {
 #[test]
 fn ui_parameter_count_only_shrinks() {
     let (root, files) = app_sources();
-    let actual: usize = files
-        .iter()
-        .filter(|file| !file_name(&root, file).ends_with("/tests.rs"))
-        .map(|file| ui_parameter_functions(&shipped(&code(file))))
-        .sum();
-    assert_eq!(
-        actual, UI_PARAMETER_LIMIT,
-        "shipped functions taking whole `Ui` changed (actual={actual}, limit={UI_PARAMETER_LIMIT}); \
-         narrow parameters to `Ui` sub-handles and lower `UI_PARAMETER_LIMIT` as they shrink"
+    let mut actual: BTreeMap<&'static str, usize> =
+        ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") {
+            continue;
+        }
+        *actual.entry(top_level_tree(&name)).or_default() +=
+            ui_parameter_functions(&shipped(&code(file)));
+    }
+    assert_tree_limits(
+        actual,
+        UI_PARAMETER_LIMITS,
+        "shipped functions taking whole `Ui` (UI_PARAMETER_LIMITS)",
     );
 }
 
@@ -2288,6 +2393,57 @@ const STORE_PUBLIC_FN_BUDGET: usize = 35;
 /// the store is at or below `STORE_PUBLIC_FN_BUDGET`.
 const CONVERTED_STORE_PUBLIC_FN_EXCEPTIONS: &[(&str, usize)] = &[("parental", 43), ("vod", 49)];
 
+/// Valid owner labels for `CONVERTED_STORE_NEEDS` so typos like `"playbak"`
+/// fail immediately. Add a new feature/store or `root::*` owner here when a
+/// store introduces a legitimate need ending at it.
+const KNOWN_NEED_OWNERS: &[&str] = &[
+    "guide",
+    "parental",
+    "playback",
+    "playlists",
+    "recordings",
+    "root::live_tune",
+    "shared",
+    "wizard",
+];
+
+/// Checked-in `(store_name, need, owner)` inventory of everything each converted
+/// store needs from another owner (every `*Hooks` field, raw closure constructor
+/// argument, and `root::*` call). Moving a need to a different route keeps its
+/// line under the same owner; a line leaves only when the store stops needing it.
+/// Kept strictly sorted by `(store_name, need)` so parallel lanes do not collide.
+const CONVERTED_STORE_NEEDS: &[(&str, &str, &str)] = &[
+    // ParentalStore (3)
+    ("parental", "ParentalHooks::on_abort", "playback"),
+    (
+        "parental",
+        "ParentalHooks::on_policy_changed",
+        "root::live_tune",
+    ),
+    ("parental", "ParentalHooks::on_settings_changed", "shared"),
+    // VodStore (16)
+    ("vod", "VodHooks::block_parental", "parental"),
+    ("vod", "VodHooks::enforce_parental", "parental"),
+    ("vod", "VodHooks::navigation_offered", "shared"),
+    ("vod", "VodHooks::open_add_playlist", "wizard"),
+    ("vod", "VodHooks::open_playlist_on_demand", "playlists"),
+    ("vod", "VodHooks::open_recordings", "recordings"),
+    ("vod", "VodHooks::play_vod", "playback"),
+    ("vod", "VodHooks::refresh_playlist", "shared"),
+    ("vod", "VodHooks::request_parental", "parental"),
+    ("vod", "VodHooks::source_vods", "shared"),
+    ("vod", "VodHooks::stop_playback", "playback"),
+    ("vod", "VodHooks::vod_playing_ended_is", "playback"),
+    ("vod", "VodHooks::vod_playing_item_is", "playback"),
+    ("vod", "VodHooks::vod_playing_key_is", "playback"),
+    ("vod", "VodHooks::vod_playing_none", "playback"),
+    ("vod", "VodHooks::where_watched", "playback"),
+];
+
+/// Exact-match `(root_file, public_fn_count, ui_param_fn_count)` budget for
+/// every coordinator file under `src/root/`. Strictly sorted by file path.
+const ROOT_FILE_LIMITS: &[(&str, usize, usize)] =
+    &[("root/live_tune.rs", 11, 5), ("root/vod.rs", 5, 4)];
 /// Shrink-only list of shipped files outside `shell/`, `root/`, and `stores/`
 /// that name `WindowStores`. Features that need another feature's store call a
 /// `root::*` operation instead so `WindowStores` never becomes the next `Ui`.
@@ -2542,13 +2698,32 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
     ("wiring/runtime_wiring.rs", "root::live_tune::bind"),
 ];
 
-/// Trend-only shrink-only total: shipped `.set(` / `.update(` / `.try_set(`
-/// writes through legacy `Ui` sub-handle paths outside the owning module.
-const EXTERNAL_SIGNAL_WRITE_LIMIT: usize = 465;
+/// Trend-only shrink-only per-tree counts: shipped `.set(` / `.update(` /
+/// `.try_set(` writes through legacy `Ui` sub-handle paths outside the owning
+/// module.
+const EXTERNAL_SIGNAL_WRITE_LIMITS: &[(&str, usize)] = &[
+    ("crate", 4),
+    ("guide", 37),
+    ("host", 0),
+    ("kit", 0),
+    ("library_ui", 43),
+    ("playback", 162),
+    ("root", 1),
+    ("screens", 93),
+    ("shell", 92),
+    ("stores", 0),
+    ("wiring", 33),
+];
 
-/// Trend-only shrink-only total: shipped runtime and settings references in
-/// drawing/view files.
-const VIEW_RUNTIME_SETTINGS_REF_LIMIT: usize = 499;
+/// Trend-only shrink-only per-tree counts: shipped runtime and settings
+/// references in drawing/view files.
+const VIEW_RUNTIME_SETTINGS_REF_LIMITS: &[(&str, usize)] = &[
+    ("guide", 66),
+    ("library_ui", 195),
+    ("playback", 52),
+    ("screens", 98),
+    ("shell", 88),
+];
 
 /// Resolve both `crate::...` and relative `super::...` paths to crate-rooted
 /// module paths (including intra-tree `super::sibling` references).
@@ -2842,6 +3017,278 @@ fn sibling_feature_imports(
         }
     }
     violations
+}
+
+fn skip_balanced(tokens: &[&str], mut i: usize, open: &str, close: &str) -> usize {
+    if tokens.get(i) != Some(&open) {
+        return i;
+    }
+    let mut depth = 1usize;
+    i += 1;
+    while i < tokens.len() && depth > 0 {
+        if tokens[i] == open {
+            depth += 1;
+        } else if tokens[i] == close
+            && !(close == ">" && tokens.get(i.saturating_sub(1)) == Some(&"-"))
+        {
+            depth -= 1;
+        }
+        i += 1;
+    }
+    i
+}
+
+fn store_needs(source: &str, raw_source: &str, file: &str) -> BTreeSet<String> {
+    let mut needs = BTreeSet::new();
+    let tokens = rust_tokens(raw_source);
+
+    // Collect local type aliases whose RHS mentions Fn/FnMut/FnOnce (e.g. `type ParentalRequestFn = ...`).
+    let mut fn_aliases = BTreeSet::new();
+    let mut idx = 0usize;
+    while idx + 2 < tokens.len() {
+        if tokens[idx] == "type" && tokens[idx + 1].chars().next().is_some_and(is_word) {
+            let alias = tokens[idx + 1];
+            let mut j = skip_balanced(&tokens, idx + 2, "<", ">");
+            if tokens.get(j) == Some(&"=") {
+                j += 1;
+                let rhs_start = j;
+                while j < tokens.len() && tokens[j] != ";" {
+                    j += 1;
+                }
+                if tokens[rhs_start..j]
+                    .iter()
+                    .any(|t| matches!(*t, "Fn" | "FnMut" | "FnOnce"))
+                {
+                    fn_aliases.insert(alias);
+                }
+                idx = j + 1;
+                continue;
+            }
+        }
+        idx += 1;
+    }
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        // Every `*Hooks` struct field in a store file is a cross-owner callback need
+        // (supports generic `<...>`, `where ...`, and tuple structs).
+        if tokens[i] == "struct"
+            && let Some(&name) = tokens.get(i + 1)
+            && name.ends_with("Hooks")
+        {
+            let mut j = skip_balanced(&tokens, i + 2, "<", ">");
+            if tokens.get(j) == Some(&"(") {
+                let end = skip_balanced(&tokens, j, "(", ")");
+                let mut field_idx = 0usize;
+                let mut k = j + 1;
+                let mut depth = 0usize;
+                while k < end.saturating_sub(1) {
+                    if depth == 0 && !matches!(tokens[k], "," | "pub") {
+                        needs.insert(format!("{name}::{field_idx}"));
+                        field_idx += 1;
+                        while k < end.saturating_sub(1) {
+                            match tokens[k] {
+                                "<" | "(" | "{" | "[" => depth += 1,
+                                ">" if tokens.get(k.saturating_sub(1)) != Some(&"-") => {
+                                    depth = depth.saturating_sub(1);
+                                }
+                                ")" | "}" | "]" => depth = depth.saturating_sub(1),
+                                "," if depth == 0 => {
+                                    k += 1;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            k += 1;
+                        }
+                        continue;
+                    }
+                    k += 1;
+                }
+                i = end;
+                continue;
+            }
+            while j < tokens.len() && !matches!(tokens[j], "{" | ";") {
+                j += 1;
+            }
+            if tokens.get(j) == Some(&"{") {
+                j += 1;
+                let mut depth = 0usize;
+                while j < tokens.len() {
+                    if depth == 0 && tokens[j] == "}" {
+                        break;
+                    }
+                    if depth == 0 && tokens[j] == "#" && tokens.get(j + 1) == Some(&"[") {
+                        j = skip_balanced(&tokens, j + 1, "[", "]");
+                        continue;
+                    }
+                    if depth == 0 && tokens[j] == "pub" {
+                        j += 1;
+                        j = skip_balanced(&tokens, j, "(", ")");
+                        continue;
+                    }
+                    if depth == 0
+                        && tokens[j].chars().next().is_some_and(is_word)
+                        && tokens.get(j + 1) == Some(&":")
+                    {
+                        needs.insert(format!("{name}::{}", tokens[j]));
+                        j += 2;
+                        while j < tokens.len() {
+                            match tokens[j] {
+                                "<" | "(" | "{" | "[" => depth += 1,
+                                ">" if tokens.get(j.saturating_sub(1)) != Some(&"-") => {
+                                    depth = depth.saturating_sub(1);
+                                }
+                                ")" | "]" => depth = depth.saturating_sub(1),
+                                "}" if depth > 0 => depth -= 1,
+                                "}" | "," if depth == 0 => {
+                                    if tokens[j] == "," {
+                                        j += 1;
+                                    }
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                        continue;
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        // Catch closure arguments passed directly into store constructors (`new` / `with_*`),
+        // including generic `<F: Fn()>`, `where F: Fn()`, `mut cb`, and local closure type aliases.
+        if tokens[i] == "fn"
+            && let Some(&fn_name) = tokens.get(i + 1)
+            && (fn_name == "new" || fn_name.starts_with("with_"))
+        {
+            let mut fn_type_params = BTreeSet::new();
+            let mut j = i + 2;
+            if tokens.get(j) == Some(&"<") {
+                let gen_end = skip_balanced(&tokens, j, "<", ">");
+                let mut g = j + 1;
+                while g < gen_end.saturating_sub(1) {
+                    if tokens[g].chars().next().is_some_and(is_word)
+                        && tokens.get(g + 1) == Some(&":")
+                    {
+                        let tp = tokens[g];
+                        let mut b = g + 2;
+                        let mut d = 0usize;
+                        while b < gen_end.saturating_sub(1) {
+                            match tokens[b] {
+                                "<" | "(" | "[" => d += 1,
+                                ">" if tokens.get(b.saturating_sub(1)) != Some(&"-") => {
+                                    d = d.saturating_sub(1);
+                                }
+                                ")" | "]" => d = d.saturating_sub(1),
+                                "," if d == 0 => break,
+                                "Fn" | "FnMut" | "FnOnce" => {
+                                    fn_type_params.insert(tp);
+                                }
+                                _ => {}
+                            }
+                            b += 1;
+                        }
+                        g = b + 1;
+                        continue;
+                    }
+                    g += 1;
+                }
+                j = gen_end;
+            }
+            if tokens.get(j) == Some(&"(") {
+                let params_start = j + 1;
+                let params_end = skip_balanced(&tokens, j, "(", ")").saturating_sub(1);
+                // Scan optional `where ... {` clause for closure bounds on generic params.
+                let mut w = params_end + 1;
+                while w < tokens.len() && !matches!(tokens[w], "{" | ";") {
+                    if tokens[w] == "where" {
+                        w += 1;
+                        while w < tokens.len() && !matches!(tokens[w], "{" | ";") {
+                            if tokens[w].chars().next().is_some_and(is_word)
+                                && tokens.get(w + 1) == Some(&":")
+                            {
+                                let tp = tokens[w];
+                                let mut b = w + 2;
+                                let mut d = 0usize;
+                                while b < tokens.len() && !matches!(tokens[b], "{" | ";") {
+                                    match tokens[b] {
+                                        "<" | "(" | "[" => d += 1,
+                                        ">" if tokens.get(b.saturating_sub(1)) != Some(&"-") => {
+                                            d = d.saturating_sub(1);
+                                        }
+                                        ")" | "]" => d = d.saturating_sub(1),
+                                        "," if d == 0 => break,
+                                        "Fn" | "FnMut" | "FnOnce" => {
+                                            fn_type_params.insert(tp);
+                                        }
+                                        _ => {}
+                                    }
+                                    b += 1;
+                                }
+                                w = b + 1;
+                                continue;
+                            }
+                            w += 1;
+                        }
+                        break;
+                    }
+                    w += 1;
+                }
+                // Split parameter list at top-level commas and check each parameter's type.
+                let mut p = params_start;
+                let mut arg_start = params_start;
+                let mut depth = 0usize;
+                while p <= params_end {
+                    let at_end = p == params_end;
+                    let is_comma = !at_end && depth == 0 && tokens[p] == ",";
+                    if at_end || is_comma {
+                        let slice = &tokens[arg_start..p];
+                        if let Some(colon) = slice.iter().position(|t| *t == ":") {
+                            let param = slice[..colon]
+                                .iter()
+                                .rev()
+                                .copied()
+                                .find(|t| t.chars().next().is_some_and(is_word) && *t != "mut");
+                            let ty = &slice[colon + 1..];
+                            let is_cb = ty.iter().any(|t| {
+                                matches!(*t, "Fn" | "FnMut" | "FnOnce")
+                                    || fn_type_params.contains(t)
+                                    || fn_aliases.contains(t)
+                            });
+                            if is_cb && let Some(param) = param {
+                                needs.insert(format!("{fn_name}::{param}"));
+                            }
+                        }
+                        arg_start = p + 1;
+                    } else if !at_end {
+                        match tokens[p] {
+                            "(" | "<" | "[" | "{" => depth += 1,
+                            ">" if tokens.get(p.saturating_sub(1)) != Some(&"-") => {
+                                depth = depth.saturating_sub(1);
+                            }
+                            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                            _ => {}
+                        }
+                    }
+                    p += 1;
+                }
+                i = params_end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Every `root::*` operation called from a store file is also a cross-owner need.
+    for path in resolved_paths(source, file) {
+        if path.first().map(String::as_str) == Some("root") && path.len() >= 3 {
+            needs.insert(format!("root::{}::{}", path[1], path[2]));
+        }
+    }
+    needs
 }
 
 fn names_window_stores(source: &str) -> bool {
@@ -3192,6 +3639,93 @@ fn converted_stores_stay_at_zero() {
 }
 
 #[test]
+fn converted_store_needs_match_checked_in_list() {
+    assert!(
+        CONVERTED_STORE_NEEDS
+            .windows(2)
+            .all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1)),
+        "CONVERTED_STORE_NEEDS must be strictly sorted by (store_name, need)"
+    );
+    for &(store, _, owner) in CONVERTED_STORE_NEEDS {
+        assert!(
+            CONVERTED_STORES.iter().any(|entry| entry.name == store),
+            "unknown store `{store}` in CONVERTED_STORE_NEEDS"
+        );
+        assert!(
+            KNOWN_NEED_OWNERS.contains(&owner),
+            "unknown owner `{owner}` in CONVERTED_STORE_NEEDS for `{store}`; register valid owners in KNOWN_NEED_OWNERS"
+        );
+    }
+    let (root, _) = app_sources();
+    let mut found = BTreeSet::new();
+    for store in CONVERTED_STORES {
+        for file in expand_owned_files(&root, store.store_files) {
+            let raw = shipped(&std::fs::read_to_string(root.join(&file)).unwrap());
+            let source = shipped(&code(&root.join(&file)));
+            for need in store_needs(&source, &raw, &file) {
+                found.insert((store.name.to_owned(), need));
+            }
+        }
+    }
+    let expected: BTreeSet<(String, String)> = CONVERTED_STORE_NEEDS
+        .iter()
+        .map(|&(store, need, _)| (store.to_owned(), need.to_owned()))
+        .collect();
+    assert_eq!(
+        found, expected,
+        "converted store needs changed; list every cross-owner callback or root call with its owner in CONVERTED_STORE_NEEDS"
+    );
+}
+
+#[test]
+fn root_file_budgets_match_checked_in_list() {
+    assert!(
+        ROOT_FILE_LIMITS
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0),
+        "ROOT_FILE_LIMITS must be strictly sorted by file path"
+    );
+    let (root, files) = app_sources();
+    let mut found = BTreeMap::new();
+    for file in files {
+        let name = file_name(&root, &file);
+        if name == "root.rs" {
+            let raw = shipped(&std::fs::read_to_string(&file).unwrap());
+            let source = shipped(&code(&file));
+            assert_eq!(
+                (
+                    store_public_functions(&raw),
+                    ui_parameter_functions(&source)
+                ),
+                (0, 0),
+                "root.rs should only declare submodules; put coordinator functions in src/root/<feature>.rs"
+            );
+            continue;
+        }
+        if !name.starts_with("root/") || name.ends_with("/tests.rs") {
+            continue;
+        }
+        let raw = shipped(&std::fs::read_to_string(&file).unwrap());
+        let source = shipped(&code(&file));
+        found.insert(
+            name,
+            (
+                store_public_functions(&raw),
+                ui_parameter_functions(&source),
+            ),
+        );
+    }
+    let expected: BTreeMap<String, (usize, usize)> = ROOT_FILE_LIMITS
+        .iter()
+        .map(|&(file, pub_fns, ui_fns)| (file.to_owned(), (pub_fns, ui_fns)))
+        .collect();
+    assert_eq!(
+        found, expected,
+        "root file (public_fns, ui_param_fns) counts changed; update ROOT_FILE_LIMITS with the exact counts"
+    );
+}
+
+#[test]
 fn window_stores_stays_in_shell_and_root() {
     let (root, files) = app_sources();
     let mut found = BTreeSet::new();
@@ -3248,45 +3782,53 @@ fn store_and_root_operation_edges_match_checked_in_list() {
 #[test]
 fn external_signal_writes_only_shrink() {
     let (root, files) = app_sources();
-    let actual: usize = files
-        .iter()
-        .filter(|file| !file_name(&root, file).ends_with("/tests.rs"))
-        .map(|file| external_signal_writes(&shipped(&code(file))))
-        .sum();
-    assert_eq!(
-        actual, EXTERNAL_SIGNAL_WRITE_LIMIT,
-        "external signal writes changed (actual={actual}, limit={EXTERNAL_SIGNAL_WRITE_LIMIT}); \
-         lower EXTERNAL_SIGNAL_WRITE_LIMIT as stores move writes behind commands"
+    let mut actual: BTreeMap<&'static str, usize> =
+        ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") {
+            continue;
+        }
+        *actual.entry(top_level_tree(&name)).or_default() +=
+            external_signal_writes(&shipped(&code(file)));
+    }
+    assert_tree_limits(
+        actual,
+        EXTERNAL_SIGNAL_WRITE_LIMITS,
+        "external signal writes (EXTERNAL_SIGNAL_WRITE_LIMITS)",
     );
 }
 
 #[test]
 fn view_runtime_and_settings_refs_only_shrink() {
     let (root, files) = app_sources();
-    let actual: usize = files
-        .iter()
-        .filter(|file| {
-            let name = file_name(&root, file);
-            !name.ends_with("/tests.rs")
-                && (FEATURE_TREES
-                    .iter()
-                    .any(|t| name.starts_with(&format!("{t}/")))
-                    || name.starts_with("shell/"))
-        })
-        .map(|file| {
-            let name = file_name(&root, file);
-            let source = shipped(&code(file));
-            if is_drawing_file(&source) {
-                page_runtime_or_settings_refs(&source, &name).len()
-            } else {
-                0
-            }
-        })
-        .sum();
-    assert_eq!(
-        actual, VIEW_RUNTIME_SETTINGS_REF_LIMIT,
-        "view runtime/settings refs changed (actual={actual}, limit={VIEW_RUNTIME_SETTINGS_REF_LIMIT}); \
-         lower VIEW_RUNTIME_SETTINGS_REF_LIMIT as pages stop calling runtime/settings directly"
+    let mut actual: BTreeMap<&'static str, usize> = FEATURE_TREES
+        .into_iter()
+        .chain(["shell"])
+        .map(|tree| (tree, 0usize))
+        .collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") {
+            continue;
+        }
+        if !(FEATURE_TREES
+            .iter()
+            .any(|t| name.starts_with(&format!("{t}/")))
+            || name.starts_with("shell/"))
+        {
+            continue;
+        }
+        let source = shipped(&code(file));
+        if is_drawing_file(&source) {
+            *actual.entry(top_level_tree(&name)).or_default() +=
+                page_runtime_or_settings_refs(&source, &name).len();
+        }
+    }
+    assert_tree_limits(
+        actual,
+        VIEW_RUNTIME_SETTINGS_REF_LIMITS,
+        "view runtime/settings refs (VIEW_RUNTIME_SETTINGS_REF_LIMITS)",
     );
 }
 
@@ -3461,5 +4003,46 @@ fn converted_store_detectors_catch_each_escape_hatch() {
             "ui.screens.vod.update(|s| {}); self.open.set(true); screens.menu.set(None);"
         ),
         2
+    );
+    assert_eq!(top_level_tree("library_ui/custom_groups.rs"), "library_ui");
+    assert_eq!(top_level_tree("root.rs"), "root");
+    assert_eq!(top_level_tree("ui.rs"), "crate");
+    // Needs by owner: catches *Hooks fields (including generic structs), raw closure args to
+    // constructors (`new` / `with_*`, including generics, `where`, `mut`, and type aliases), and root::* calls.
+    let hooks_src = r#"
+        type ActionCb = Rc<dyn Fn()>;
+        pub(crate) struct DemoHooks<'a> {
+            pub(crate) on_play: &'a dyn Fn(),
+            pub(crate) on_close: Rc<dyn Fn()>,
+        }
+        impl DemoStore {
+            pub(crate) fn new<F: Fn(), G>(
+                port: impl DemoPort,
+                mut extra: F,
+                aliased: ActionCb,
+                deferred: G,
+            ) -> Self
+            where
+                G: FnOnce(),
+            {
+                crate::root::live_tune::enforce(ui);
+                todo!()
+            }
+            pub(crate) fn with_hook(self, hook: impl Fn()) -> Self {
+                todo!()
+            }
+        }
+    "#;
+    assert_eq!(
+        store_needs(hooks_src, hooks_src, "stores/demo.rs"),
+        BTreeSet::from([
+            "DemoHooks::on_close".to_owned(),
+            "DemoHooks::on_play".to_owned(),
+            "new::aliased".to_owned(),
+            "new::deferred".to_owned(),
+            "new::extra".to_owned(),
+            "root::live_tune::enforce".to_owned(),
+            "with_hook::hook".to_owned(),
+        ])
     );
 }
