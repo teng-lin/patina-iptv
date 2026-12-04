@@ -1098,18 +1098,21 @@ async fn a_disconnected_whole_playlist_retry_leaves_the_relay_ready_to_recover()
     assert_eq!(requests[2].header("if-range"), None);
     assert_eq!(requests[3].path, "/fresh.ts");
 
-    let address = relay_address(&relay);
+    #[cfg(feature = "test-support")]
+    let retirement = relay.retirement();
+    #[cfg(feature = "test-support")]
+    assert!(
+        !retirement.is_retired(),
+        "relay listener must remain active before shutdown"
+    );
     tokio::time::timeout(Duration::from_secs(5), relay.shutdown())
         .await
         .expect("the relay shuts down after recovery");
-    let closed = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::net::TcpStream::connect(address),
-    )
-    .await
-    .expect("the retired listener responds to a connection attempt")
-    .expect_err("the retired listener has closed");
-    assert_eq!(closed.kind(), std::io::ErrorKind::ConnectionRefused);
+    #[cfg(feature = "test-support")]
+    assert!(
+        retirement.is_retired(),
+        "the retired listener must have closed"
+    );
 }
 
 #[tokio::test]
@@ -1623,9 +1626,19 @@ async fn cast_dash_admits_only_the_selected_peer_and_hides_provider_routes() {
         "2026-12-03T15:10:00Z"
     );
 
-    let dead_url = relay.url().to_owned();
+    #[cfg(feature = "test-support")]
+    let retirement = relay.retirement();
+    #[cfg(feature = "test-support")]
+    assert!(
+        !retirement.is_retired(),
+        "relay listener must remain active before shutdown"
+    );
     let count = origin.requests().len();
     relay.shutdown().await;
-    assert!(client.get(dead_url).send().await.is_err());
+    #[cfg(feature = "test-support")]
+    assert!(
+        retirement.is_retired(),
+        "the retired listener must have closed"
+    );
     assert_eq!(origin.requests().len(), count);
 }

@@ -316,3 +316,258 @@ fn every_source_off(t: &mut T) {
     );
     assert!(!t.shows(TITLE));
 }
+
+#[test]
+fn guide_assign_handoff_held_key_cover_ime_and_accessibility() {
+    use crate::headless::KeyPhase;
+    use nsh_tv::RemoteKey;
+    use std::time::Duration;
+
+    let Some(home) = isolated!() else { return };
+    iptv_app::use_remote_key_phases();
+    let now = support::now();
+    let srv = Server::start(&[
+        (
+            "/guide.xml",
+            support::guide(
+                now,
+                &[
+                    ("one", "Guide One", "Quiet Harbour"),
+                    ("two", "Guide Two", "Golden Engine"),
+                    ("spare", "Spare Channel", "Spare Show"),
+                ],
+            ),
+        ),
+        (
+            "/alt.xml",
+            support::guide(
+                now,
+                &[
+                    ("alt-news", "Alt News", "Alt Bulletin"),
+                    ("alt-one", "Alt One", "Alt Morning"),
+                ],
+            ),
+        ),
+    ]);
+    let playlist = format!(
+        "#EXTM3U url-tvg=\"{}\"\n\
+         #EXTINF:-1 tvg-id=\"one\" group-title=\"News\",Test Channel One\nhttp://stream.example.test/1.m3u8\n\
+         #EXTINF:-1 tvg-id=\"two\" group-title=\"News\",Test Channel Two\nhttp://stream.example.test/2.m3u8\n\
+         #EXTINF:-1 group-title=\"News\",Test Channel Three\nhttp://stream.example.test/3.m3u8\n",
+        srv.url("/missing.xml")
+    );
+    let config = EngineConfig {
+        viewport: Size::new(px(1920.0), px(1080.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    let mut t = T::new(config);
+    t.app.on_pick(move |_| support::picked(playlist.clone()));
+    t.wait("id:wizard-welcome", 5);
+    t.press("id:wizard-welcome-add");
+    t.press("id:wizard-source-type");
+    t.wait("text:Playlist file", 5);
+    t.press("text:Playlist file");
+    t.wait("text:Choose a file…", 5);
+    t.press("text:Choose a file…");
+    t.wait("text:synthetic.m3u", 10);
+    t.press("text:Add playlist");
+    t.wait("text:Playlist added", 30);
+    t.press("text:Watch");
+    t.wait("text:Test Channel Three", 30);
+
+    let tap = |t: &mut T, key: RemoteKey| {
+        let r = t.app.remote_tap(key);
+        t.ok("remote tap", r);
+    };
+
+    // Add two synthetic guide sources using remote-phase navigation.
+    t.app.open_guide_groups().unwrap();
+    tap(&mut t, RemoteKey::Left);
+    tap(&mut t, RemoteKey::Left);
+    t.press("text:Settings >> nth=0");
+    t.press("text:TV guide data");
+    t.wait("text:Update guide", 2);
+    t.press("text:Guide sources");
+    t.open_sheet(
+        "text:+ Add a guide source",
+        "text:New guide source: link (XMLTV)",
+    );
+    t.wait("text:Guide data · synthetic", 2);
+    t.enter(&srv.url("/guide.xml"));
+    t.wait("text:Its name (optional)", 2);
+    t.enter("Main Guide");
+    t.wait("text:2.  Main Guide", 5);
+    t.open_sheet(
+        "text:+ Add a guide source",
+        "text:New guide source: link (XMLTV)",
+    );
+    t.enter(&srv.url("/alt.xml"));
+    t.wait("text:Its name (optional)", 2);
+    t.enter("Alt Guide");
+    t.wait("text:3.  Alt Guide", 5);
+    let action = if t.shows("text:Retry") {
+        "text:Retry"
+    } else {
+        "text:Update the guide now"
+    };
+    t.press(action);
+    t.wait("text:Guide updated", 15);
+    t.wait("text:Quiet Harbour", 5);
+    for _ in 0..3 {
+        let r = t.app.back();
+        t.ok("leave settings back", r);
+    }
+    t.gone("text:TV guide data", 2);
+    tap(&mut t, RemoteKey::Right);
+    tap(&mut t, RemoteKey::Right);
+
+    let open_three_remote = |t: &mut T| {
+        tap(t, RemoteKey::Down);
+        tap(t, RemoteKey::Down);
+        tap(t, RemoteKey::Menu);
+        t.press("text:Choose guide data…");
+        t.wait(TITLE, 2);
+        // Wait for the async load to populate the guide channels before asserting rows.
+        t.wait("text:5 shown · OK to switch", 5);
+    };
+    let back_to_one_remote = |t: &mut T| {
+        t.gone(TITLE, 5);
+        tap(t, RemoteKey::Up);
+        tap(t, RemoteKey::Up);
+    };
+
+    // 1. Menu, accessibility, IME, and Back.
+    open_three_remote(&mut t);
+    let title_node = t
+        .app
+        .screen()
+        .id(TITLE)
+        .expect("title must be exposed in accessibility");
+    let nodes = t.app.screen().layout_nodes();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node.id == title_node && !node.hidden),
+        "title must be visible and exposed in accessibility"
+    );
+    assert!(
+        t.app.screen().count("role:option").unwrap() >= 5,
+        "chooser rows must expose AccessibilityRole::Option"
+    );
+    assert_eq!(
+        t.app.screen().count("text:Current").unwrap(),
+        1,
+        "exactly one row must be marked as the current choice"
+    );
+
+    // Focus search field, type, Back ends typing only, second Back closes.
+    for _ in 0..4 {
+        let r = t.app.remote_phase(RemoteKey::Up, KeyPhase::Down);
+        t.ok("up down", r);
+        let r = t.app.remote_phase(RemoteKey::Up, KeyPhase::Up);
+        t.ok("up up", r);
+    }
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Down);
+    t.ok("ok down", r);
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Up);
+    t.ok("ok up", r);
+    t.replace("ALT");
+    t.wait("text:2 shown · OK to switch", 2);
+    let r = t.app.back();
+    t.ok("first back ends typing", r);
+    assert!(t.shows(TITLE), "first Back must end typing without closing");
+    let r = t.app.back();
+    t.ok("second back closes", r);
+    back_to_one_remote(&mut t);
+
+    // 2. Touch-to-remote-to-touch handoff.
+    open_three_remote(&mut t);
+    t.wait("text:Tap the field to search, a row to choose it", 2);
+    t.press("text:Showing every guide channel");
+    t.wait("text:3 shown · OK to switch", 2);
+    assert!(t.shows("text:Tap the field to search, a row to choose it"));
+
+    let r = t.app.remote_phase(RemoteKey::Down, KeyPhase::Down);
+    t.ok("remote down press", r);
+    let r = t.app.remote_phase(RemoteKey::Down, KeyPhase::Up);
+    t.ok("remote down release", r);
+    t.wait("text:▲▼ move   OK choose   Back close", 2);
+
+    t.press("text:Showing only guide channels no channel uses");
+    t.wait("text:5 shown · OK to switch", 2);
+    t.wait("text:Tap the field to search, a row to choose it", 2);
+
+    // 3. Covering/focus-loss and uncovering while a key is held must not leak.
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Down);
+    t.ok("hold ok", r);
+    let r = t.app.remote_blur();
+    t.ok("blur while key held", r);
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat);
+    t.ok("repeat after blur", r);
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Up);
+    t.ok("release after blur", r);
+    assert!(
+        t.shows(TITLE) && t.shows("text:5 shown · OK to switch"),
+        "held key across blur/focus-loss must leave Guide Assign intact and filter unchanged"
+    );
+
+    // Hold OK while closing Guide Assign via backdrop tap (uncovering the guide);
+    // its repeat and release must not leak to the uncovered guide underneath.
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Down);
+    t.ok("hold ok before uncover", r);
+    t.press_beside("Automatic");
+    t.gone(TITLE, 5);
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat);
+    t.ok("repeat after uncover", r);
+    let r = t.app.remote_phase(RemoteKey::Ok, KeyPhase::Up);
+    t.ok("release after uncover", r);
+
+    // 4. Reopening while a save is pending drops retired completion while save completes.
+    // Opening the menu immediately also verifies the held Ok above did not leak.
+    let database = home.data_dir().join("iptv.sqlite");
+    tap(&mut t, RemoteKey::Menu);
+    t.press("text:Choose guide data…");
+    t.wait(TITLE, 2);
+    t.wait("text:5 shown · OK to switch", 5);
+    let held = iptv_app::hold_writer();
+    assert!(held.wait_entered(Duration::from_secs(5)));
+    t.press("text:No guide data");
+    t.wait("text:Applying…", 2);
+    let r = t.app.back();
+    t.ok("close during pending save", r);
+    t.gone(TITLE, 5);
+    tap(&mut t, RemoteKey::Menu);
+    t.press("text:Choose guide data…");
+    t.wait(TITLE, 2);
+    held.release();
+    let committed = t.app.wait_outside(
+        "pending guide choice committed",
+        Duration::from_secs(10),
+        || {
+            crate::isolated::open_database(&database).is_ok_and(|store| {
+                store.sources().is_ok_and(|sources| {
+                    sources.first().is_some_and(|source| {
+                        store.epg_overrides(source.id).is_ok_and(|overrides| {
+                            overrides.iter().any(|(_, choice)| {
+                                matches!(choice, iptv_store_sqlite::EpgOverride::Disabled)
+                            })
+                        })
+                    })
+                })
+            })
+        },
+    );
+    t.ok("pending guide choice committed", committed);
+    t.wait("text:5 shown · OK to switch", 5);
+    assert!(
+        t.shows(TITLE),
+        "retired save completion must not close the reopened dialog"
+    );
+    assert!(
+        !t.shows("text:Guide data changed"),
+        "retired save completion must not show a stale toast"
+    );
+    let r = t.app.back();
+    t.ok("final back", r);
+    t.gone(TITLE, 5);
+}

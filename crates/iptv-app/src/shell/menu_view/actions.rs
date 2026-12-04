@@ -290,8 +290,11 @@ fn dispatch(ui: Ui, item: MenuItem, selection: Selection) {
         | MenuItem::HideGroup => group(ui, item, list, scope, offset, parent),
         // The chooser opens over the guide; the guide's focus stays.
         MenuItem::AssignEpg => {
-            if let Some(channel) = channel {
-                crate::library_ui::guide_assign_view::open(ui, channel);
+            if let Some(channel) = channel
+                && let Some(store) =
+                    crate::shell::overlays::guide_assign(ui.owner, ui.playback.player_surface)
+            {
+                store.open(channel);
             }
         }
         other => {

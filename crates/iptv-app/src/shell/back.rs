@@ -5,8 +5,8 @@ use nsh_core::prelude::*;
 use crate::guide::{Pane, fav_editor, lists};
 use crate::kit::{mode, overlay::Overlay};
 use crate::library_ui::{
-    backup, custom_groups, epg_sources_view, guide_assign_view, guide_inspect_view,
-    guide_repair_view, organization_view, playlists_view, wizard_view,
+    backup, custom_groups, epg_sources_view, guide_inspect_view, guide_repair_view,
+    organization_view, playlists_view, wizard_view,
 };
 use crate::playback::{browse_playback, external_player, multiview, multiview_picker, play_bar};
 use crate::screens::{
@@ -184,7 +184,10 @@ pub(crate) fn go_back(ui: Ui) -> bool {
             _ if top == Some(Overlay::CustomGroups) => custom_groups::back(ui.screens),
             _ if top == Some(Overlay::Playlists) => playlists_view::back(ui),
             _ if top == Some(Overlay::Settings) => settings_view::back(ui),
-            _ if top == Some(Overlay::GuideAssign) => guide_assign_view::back(ui),
+            _ if top == Some(Overlay::GuideAssign) => {
+                crate::shell::overlays::guide_assign(ui.owner, ui.playback.player_surface)
+                    .is_some_and(|store| store.back())
+            }
             _ if top == Some(Overlay::FavoritesEditor) => {
                 fav_editor::key(ui, iptv_nav::Action::Back);
                 true

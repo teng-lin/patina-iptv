@@ -30,7 +30,13 @@ pub(super) fn apply(ui: Ui, action: Action) -> bool {
         }
         Some(Overlay::AppUpdate) => crate::screens::settings_view::updates::key(ui, action),
         Some(Overlay::Settings) => crate::screens::settings_view::key(ui, action),
-        Some(Overlay::GuideAssign) => crate::library_ui::guide_assign_view::key(ui, action),
+        Some(Overlay::GuideAssign) => {
+            if let Some(store) =
+                crate::shell::overlays::guide_assign(ui.owner, ui.playback.player_surface)
+            {
+                store.key(action);
+            }
+        }
         Some(Overlay::FavoritesEditor) => crate::guide::fav_editor::key(ui, action),
         Some(Overlay::ChannelPicker) => crate::playback::multiview_picker::key(ui, action),
         Some(Overlay::ChannelList) => crate::screens::channels_view::key(ui, action),

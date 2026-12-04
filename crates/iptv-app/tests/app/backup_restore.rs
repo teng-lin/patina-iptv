@@ -1011,3 +1011,202 @@ fn exercise_compatibility_failures(
         });
     }
 }
+
+#[test]
+fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[component]
+    fn MountableApp() -> impl IntoElement {
+        let mounted = signal(true);
+        view()
+            .flex_1()
+            .child(when(
+                move || mounted.get(),
+                move || <iptv_app::App as nsh_core::element::Component>::element(()),
+            ))
+            .child(
+                view()
+                    .test_id("unmount-app")
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .on_press(move || mounted.set(false)),
+            )
+    }
+
+    let Some(home) = isolated!() else { return };
+    // Capture panics on any thread (including `nsh-engine`) so disposed-signal
+    // callbacks during root disposal or engine destruction fail loudly.
+    let panic_count = Arc::new(AtomicUsize::new(0));
+    let panic_messages = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let count = Arc::clone(&panic_count);
+        let messages = Arc::clone(&panic_messages);
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            count.fetch_add(1, Ordering::SeqCst);
+            messages
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(info.to_string());
+            prev(info);
+        }));
+    }
+
+    let mut settings = Settings::new();
+    settings
+        .set("general.resume_last_channel", Value::Bool(false))
+        .unwrap();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    let dir = home.data_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
+    let path = dir.join("iptv.sqlite");
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let source = store
+        .add_source(&Source {
+            name: "Synthetic shutdown".into(),
+            config: SourceConfig::M3u(M3uSourceConfig {
+                location: SecretUrl::new("https://example.test/synthetic.m3u"),
+                user_agent: None,
+                referrer: None,
+                origin: None,
+            }),
+        })
+        .unwrap();
+    let parsed = iptv_providers::m3u::parse_m3u(crate::personalization::M3U);
+    store
+        .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+        .unwrap();
+    store
+        .set_source_policy(
+            source,
+            SourcePolicy {
+                refresh_on_start: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.set_active_source(source).unwrap();
+    drop(store);
+
+    // Case 1: Root disposal while a backup task holding `Busy` is suspended at
+    // its confirmation dialog and an accepted favorite write is pending.
+    let first_archive = home.path().join("pending-root-disposal.patinabackup");
+    {
+        let mut app = Headless::start(EngineConfig {
+            viewport: Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<MountableApp>())
+        })
+        .unwrap();
+        step(app.wait_for("text:Local A"));
+        crate::personalization::menu(&mut app, "Add to favorites");
+        step(app.open_guide_groups());
+        step(app.press_key("right"));
+        crate::personalization::open_program_menu(&mut app);
+        step(app.wait_for("id:menu-panel >> text:Settings"));
+        step(app.press("id:menu-panel >> text:Settings"));
+        step(app.wait_for("text:Back up"));
+        step(app.on_pick_save_path(Some(first_archive.clone())));
+        // Hold the confirmation dialog unanswered so `export_ui` is guaranteed
+        // to remain suspended holding `Busy` across root disposal.
+        app.answer_dialogs_myself();
+        let dialogs_before = app.screen().dialogs().len();
+        step(app.press("text:Back up"));
+        step(app.wait_until(
+            "backup confirmation dialog is pending while Busy is held",
+            Duration::from_secs(5),
+            |screen| screen.dialogs().len() > dialogs_before,
+        ));
+        assert!(app.pending_dialog().is_some());
+        let ui_callbacks = iptv_app::ui_callback_counter();
+        let callbacks_before = ui_callbacks.load(Ordering::SeqCst);
+        step(app.press("id:unmount-app"));
+        step(app.wait_for_gone("id:app-ui", Duration::from_secs(5)));
+        assert_eq!(
+            ui_callbacks.load(Ordering::SeqCst),
+            callbacks_before,
+            "root disposal with a pending backup must invoke zero runtime UI callbacks"
+        );
+    }
+    assert!(
+        !first_archive.exists(),
+        "the pending backup must be cancelled rather than written before disposal"
+    );
+    assert_eq!(
+        panic_count.load(Ordering::SeqCst),
+        0,
+        "root disposal with pending backup panicked: {:?}",
+        panic_messages.lock().unwrap_or_else(|e| e.into_inner())
+    );
+    assert!(
+        !crate::isolated::open_database(&path)
+            .unwrap()
+            .all_favorites()
+            .unwrap()
+            .is_empty(),
+        "accepted favorite write must persist across root disposal"
+    );
+
+    // Case 2: Engine destruction (`drop(app)`) while a backup task holding `Busy`
+    // is suspended at its confirmation dialog and a second accepted favorite write
+    // is pending.
+    let second_archive = home.path().join("pending-engine-drop.patinabackup");
+    {
+        let mut app = Headless::start(EngineConfig {
+            viewport: Size::new(px(1920.0), px(1080.0)),
+            ..EngineConfig::new(Root::of::<iptv_app::App>())
+        })
+        .unwrap();
+        step(app.wait_for("text:Local B"));
+        step(app.press_key("right"));
+        step(app.press_key("down"));
+        crate::personalization::menu(&mut app, "Add to favorites");
+        step(app.open_guide_groups());
+        step(app.press_key("right"));
+        crate::personalization::open_program_menu(&mut app);
+        step(app.wait_for("id:menu-panel >> text:Settings"));
+        step(app.press("id:menu-panel >> text:Settings"));
+        step(app.wait_for("text:Back up"));
+        step(app.on_pick_save_path(Some(second_archive.clone())));
+        app.answer_dialogs_myself();
+        let dialogs_before = app.screen().dialogs().len();
+        step(app.press("text:Back up"));
+        step(app.wait_until(
+            "backup confirmation dialog is pending while Busy is held",
+            Duration::from_secs(5),
+            |screen| screen.dialogs().len() > dialogs_before,
+        ));
+        assert!(app.pending_dialog().is_some());
+        let ui_callbacks = iptv_app::ui_callback_counter();
+        let callbacks_before = ui_callbacks.load(Ordering::SeqCst);
+        drop(app);
+        assert_eq!(
+            ui_callbacks.load(Ordering::SeqCst),
+            callbacks_before,
+            "engine destruction with a pending backup must invoke zero runtime UI callbacks"
+        );
+    }
+    assert!(
+        !second_archive.exists(),
+        "the pending backup must be cancelled rather than written before engine drop"
+    );
+    assert_eq!(
+        panic_count.load(Ordering::SeqCst),
+        0,
+        "engine destruction with pending backup panicked: {:?}",
+        panic_messages.lock().unwrap_or_else(|e| e.into_inner())
+    );
+    assert_eq!(
+        crate::isolated::open_database(&path)
+            .unwrap()
+            .all_favorites()
+            .unwrap()
+            .len(),
+        2,
+        "second accepted favorite write must persist across engine destruction"
+    );
+}

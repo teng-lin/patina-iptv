@@ -129,6 +129,7 @@ pub(crate) struct Hooks {
     drained: Mutex<Option<Arc<crate::testing::GateState>>>,
     admission_closed: Mutex<Option<Arc<crate::testing::GateState>>>,
     drain_limit: Mutex<Option<std::time::Duration>>,
+    ui_callbacks: Arc<std::sync::atomic::AtomicU64>,
 }
 #[cfg(feature = "test-support")]
 impl Hooks {
@@ -218,6 +219,13 @@ impl Hooks {
     pub(crate) fn release(&self) {
         self.reports().0 = false;
         self.released.notify_all();
+    }
+    pub(crate) fn record_ui_callback(&self) {
+        self.ui_callbacks
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn ui_callback_counter(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.ui_callbacks)
     }
 }
 

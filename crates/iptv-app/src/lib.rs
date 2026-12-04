@@ -18,6 +18,7 @@ mod library_ui;
 mod playback;
 mod screens;
 mod shell;
+mod stores;
 pub mod theme;
 mod ui;
 mod wiring;
@@ -103,6 +104,13 @@ pub fn reports_waiting() -> usize {
 #[cfg(feature = "test-support")]
 pub fn wizard_reports_delivered() -> usize {
     host::host_handle().map_or(0, |owner| owner.wizard_reports_delivered())
+}
+
+#[cfg(feature = "test-support")]
+pub fn ui_callback_counter() -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+    host::host_handle()
+        .and_then(|owner| owner.ui_callback_counter())
+        .expect("ui_callback_counter needs a started app")
 }
 
 #[doc(hidden)]

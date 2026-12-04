@@ -9,8 +9,24 @@
 //! (`ui_layers` mounts them bottom to top). Key routing
 //! (`input::context`) and Back (`go_back`) use that same topmost query.
 
+use nsh_core::prelude::use_context;
+
 use crate::Ui;
 pub(crate) use crate::kit::overlay::Overlay;
+use crate::stores::guide_assign::GuideAssignStore;
+
+/// Resolves the main window's Guide Assign store. Secondary player windows
+/// (`player_surface != 0`) are mounted beneath `ready_app`'s owner and must
+/// not inherit the main window's modal chooser via NSH context ancestry.
+pub(crate) fn guide_assign(
+    owner: nsh_core::prelude::Owner,
+    player_surface: usize,
+) -> Option<GuideAssignStore> {
+    if player_surface != 0 {
+        return None;
+    }
+    owner.run(use_context::<GuideAssignStore>)
+}
 
 impl Overlay {
     /// Whether it is open (a tracked read, like each screen's `is_open`).
@@ -33,7 +49,8 @@ impl Overlay {
             Overlay::CustomGroups => crate::library_ui::custom_groups::is_open(ui.screens),
             Overlay::RemoteEditor => crate::shell::remote_editor::is_open(ui.screens),
             Overlay::Playlists => crate::library_ui::playlists_view::is_open(ui.screens),
-            Overlay::GuideAssign => crate::library_ui::guide_assign_view::is_open(ui.screens),
+            Overlay::GuideAssign => guide_assign(ui.owner, ui.playback.player_surface)
+                .is_some_and(GuideAssignStore::is_open),
             Overlay::AppUpdateNotice => crate::screens::settings_view::updates::notice_open(ui),
             Overlay::AppUpdate => crate::screens::settings_view::updates::overlay_open(ui.screens),
             Overlay::Settings => crate::screens::settings_view::is_open(ui.screens),

@@ -347,7 +347,7 @@ fn on_event(ui: Ui, surface: usize, event: PlayerEvent) {
     let accepts = match &event {
         // Replacement preparation withdraws callback admission while the old
         // source stays mounted. It can still lose its picture in that window.
-        PlayerEvent::PictureLost { token } => *token == stream.token.get_untracked(),
+        PlayerEvent::PictureLost { token } => untracked(|| stream.token.try_get()) == Some(*token),
         PlayerEvent::Reauthorize { token, .. }
         | PlayerEvent::Timeline { token, .. }
         | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),

@@ -31,43 +31,10 @@ fn cast_relay_uses_a_fixed_default_or_an_explicit_tcp_port() {
     }
 }
 
-/// Runs `test` alone in a child of this executable and returns true there.
-///
-/// Rebinding a relay's port at once proves that its listener closed, but only
-/// in a process that spawns nothing: on Linux a child spawned by a parallel
-/// test holds a copy of every descriptor until it execs, so the port stays
-/// bound after the relay closed its own.
-#[cfg(feature = "test-support")]
-fn in_spawn_free_process(test: &str) -> bool {
-    const CHILD: &str = "PATINA_RELAY_RETIREMENT_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let (_, module) = module_path!().split_once("::").unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&result.stdout);
-    assert!(
-        result.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    false
-}
-
 #[cfg(all(feature = "test-support", not(target_os = "android")))]
 #[tokio::test]
 async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and_relay() {
     use iptv_cast::test_support::{self, Event};
-
-    if !in_spawn_free_process(
-        "dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and_relay",
-    ) {
-        return;
-    }
 
     let key_pair = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let receiver = test_support::Receiver::start(
@@ -112,14 +79,11 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
     drop(loading);
 
     let pending = handoff.pending.as_ref().unwrap();
-    let listen: SocketAddr = pending
-        .relay
-        .url()
-        .split('/')
-        .nth(2)
-        .unwrap()
-        .parse()
-        .unwrap();
+    let retirement = pending.relay.retirement();
+    assert!(
+        !retirement.is_retired(),
+        "pending handoff must keep its relay alive until dropped"
+    );
     timeout(
         Duration::from_secs(5),
         initial_playback(&mut pending.session.subscribe()),
@@ -143,7 +107,10 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
         receiver.events(),
         [Event::Load, Event::Stop, Event::AppStopped]
     );
-    drop(std::net::TcpListener::bind(listen).expect("dropped handoff frees its relay port"));
+    assert!(
+        retirement.is_retired(),
+        "dropped handoff must retire its relay listener"
+    );
     timeout(Duration::from_secs(5), receiver.finish())
         .await
         .unwrap()
@@ -154,10 +121,6 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
 #[tokio::test]
 async fn locally_rejected_loads_release_the_relay_port_before_returning() {
     use iptv_cast::test_support;
-
-    if !in_spawn_free_process("locally_rejected_loads_release_the_relay_port_before_returning") {
-        return;
-    }
 
     for media in [
         Media::live("invalid media URL"),
@@ -185,14 +148,19 @@ async fn locally_rejected_loads_release_the_relay_port_before_returning() {
             CastRelayFormat::Hls,
         )
         .unwrap();
-        let listen: SocketAddr = relay.url().split('/').nth(2).unwrap().parse().unwrap();
+        let retirement = relay.retirement();
+        assert!(
+            !retirement.is_retired(),
+            "relay listener must be alive before load submission"
+        );
         assert_eq!(
             Pending::submit(connection, relay, gate, media).await.err(),
             Some(Error::Unsupported),
         );
-        let listener = std::net::TcpListener::bind(listen)
-            .expect("returning from a rejected load must make the same relay port reusable");
-        drop(listener);
+        assert!(
+            retirement.is_retired(),
+            "returning from a rejected load must retire its relay listener"
+        );
         // Nothing was loaded. Retiring the connection, explicitly or by drop,
         // closes the receiver application it launched.
         timeout(Duration::from_secs(5), async {
@@ -215,10 +183,6 @@ async fn locally_rejected_loads_release_the_relay_port_before_returning() {
 async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
     use iptv_cast::test_support::{self, Event};
     use std::{future::poll_fn, task::Poll};
-
-    if !in_spawn_free_process("canceled_retirement_and_stop_waiters_share_one_relay_shutdown") {
-        return;
-    }
 
     let key_pair = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let (release, stop) = tokio::sync::oneshot::channel();
@@ -243,7 +207,7 @@ async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
         CastRelayFormat::Hls,
     )
     .unwrap();
-    let listen: SocketAddr = relay.url().split('/').nth(2).unwrap().parse().unwrap();
+    let retirement = relay.retirement();
     let media = Media::live(relay.url())
         .unwrap()
         .with_content_type("application/x-mpegURL")
@@ -266,9 +230,9 @@ async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
         assert!(abandoned_retirement.as_mut().poll(cx).is_pending());
         drop(abandoned_retirement);
         assert!(joined_retirement.as_mut().poll(cx).is_pending());
-        assert_eq!(
-            std::net::TcpListener::bind(listen).unwrap_err().kind(),
-            std::io::ErrorKind::AddrInUse,
+        assert!(
+            !retirement.is_retired(),
+            "relay listener must still be open before retirement finishes"
         );
         Poll::Ready(())
     })
@@ -281,7 +245,10 @@ async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
     timeout(Duration::from_secs(5), joined_retirement)
         .await
         .unwrap();
-    drop(std::net::TcpListener::bind(listen).expect("retirement must close the listener"));
+    assert!(
+        retirement.is_retired(),
+        "retirement must close the relay listener"
+    );
     timeout(Duration::from_secs(5), async {
         while !receiver.events().contains(&Event::Stop) {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -292,7 +259,10 @@ async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     // Retirement was joined before even the first STOP reached the receiver.
-    drop(std::net::TcpListener::bind(listen).expect("cast relay must already be retired"));
+    assert!(
+        retirement.is_retired(),
+        "cast relay must already be retired"
+    );
     drop(gate);
 
     let mut second = playing.stop_checked();

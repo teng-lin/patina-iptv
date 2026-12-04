@@ -325,8 +325,8 @@ iptv-app/src/library_ui/epg_sources_view.rs	add (named {})
 iptv-app/src/library_ui/epg_sources_view.rs	move {} by {step}
 iptv-app/src/library_ui/epg_sources_view.rs	new link for {}
 iptv-app/src/library_ui/epg_sources_view.rs	shift {} to {m} min
-iptv-app/src/library_ui/guide_assign_view.rs	a guide channel
-iptv-app/src/library_ui/guide_assign_view.rs	no guide
+iptv-app/src/stores/guide_assign.rs	a guide channel
+iptv-app/src/stores/guide_assign.rs	no guide
 iptv-app/src/library_ui/playlists_view.rs	User-Agent of {}: set {}
 iptv-app/src/library_ui/playlists_view.rs	custom groups {}
 iptv-app/src/library_ui/playlists_view.rs	details of {}

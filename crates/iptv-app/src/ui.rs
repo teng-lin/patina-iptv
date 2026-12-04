@@ -15,8 +15,7 @@ use nsh_core::time::Instant;
 use crate::guide::{Focus, Program};
 use crate::kit::{mode, overlay::Overlay, ui_kit};
 use crate::library_ui::{
-    backup, custom_groups, epg_sources_view, guide_assign_view, organization_view, playlists_view,
-    wizard_view,
+    backup, custom_groups, epg_sources_view, organization_view, playlists_view, wizard_view,
 };
 use crate::playback::{
     browse_playback, external_player, media, multiview, multiview_picker, player, player_panels,
@@ -256,8 +255,6 @@ pub(crate) struct ScreensUi {
     pub guide_repair: Signal<Option<iptv_presentation::library::guide_repair_screen::Screen>>,
     pub guide_repair_cancel: Stored<Option<iptv_import::CancelToken>>,
     pub guide_inspect_cancel: Stored<Option<iptv_import::CancelToken>>,
-    /// The guide data chooser of a channel, when open.
-    pub(crate) guide_assign: request_ui::RequestUi<guide_assign_view::Open>,
     /// The parental PIN modal and per-window gate lifetime.
     pub parental: parental_view::ParentalUi,
     pub settings_screen: Signal<Option<iptv_presentation::settings::screen::Screen>>,
@@ -425,7 +422,6 @@ impl Ui {
                 guide_repair: signal(None),
                 guide_repair_cancel: stored(None),
                 guide_inspect_cancel: stored(None),
-                guide_assign: request_ui::RequestUi::new(),
                 parental: parental_view::ParentalUi::new(),
                 settings_screen: signal(None),
                 update_dialog_open: signal(false),
@@ -489,6 +485,11 @@ impl Ui {
 
     pub fn keys_shown(&self) -> bool {
         self.chrome.keys_shown()
+    }
+
+    /// Read-only presentation facts for views that do not take whole `Ui`.
+    pub(crate) fn kit(&self) -> crate::kit::facts::Kit {
+        crate::kit::facts::Kit::new(self.app.theme, self.chrome.input)
     }
 
     /// A touch or a click on any control: touch or pointer mode, whichever

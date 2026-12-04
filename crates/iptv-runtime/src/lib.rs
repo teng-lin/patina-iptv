@@ -71,7 +71,7 @@ mod testing;
 pub use testing::TestGate;
 
 /// Shell observations needed to prioritize reads and avoid replacing active playback.
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct BrowserState {
     pub focused_key: Option<String>,
     pub playing: bool,
@@ -270,9 +270,11 @@ impl Runtime {
     }
     pub fn drain_services(&self) -> bool {
         let deadline = crate::time::Instant::now() + self.store.drain_limit();
+        self.unbind();
+        self.unbind_browser();
+        self.unbind_recordings();
         self.inspection.close_workers();
         self.parental_lock();
-        self.recordings.detach_ui();
         self.cancel_guide_checks();
         self.cancel_all_stream_resolutions();
         // A Recently added sort still running must not hold the analysis
@@ -301,17 +303,35 @@ impl Runtime {
     pub fn bind_browser(&self, observe: impl Fn() -> BrowserState + 'static) {
         *self.lifecycle.browser().borrow_mut() = Some(Rc::new(observe));
     }
+    /// Detaches the browser state observer so runtime queries return default
+    /// state during and after shutdown without reading disposed UI signals.
+    pub fn unbind_browser(&self) {
+        *self.lifecycle.browser().borrow_mut() = None;
+    }
+    /// Detaches the recordings UI observer so recording state updates do not
+    /// invoke UI callbacks during or after shutdown.
+    pub fn unbind_recordings(&self) {
+        self.recordings.detach_ui();
+    }
+
     pub(crate) fn browser(&self) -> BrowserState {
-        self.lifecycle
-            .browser()
-            .borrow()
-            .as_ref()
-            .map(|observe| observe())
-            .unwrap_or_default()
+        let observer = self.lifecycle.browser().borrow().clone();
+        if let Some(observe) = observer {
+            #[cfg(feature = "test-support")]
+            self.store.hooks.record_ui_callback();
+            observe()
+        } else {
+            BrowserState::default()
+        }
     }
 
     pub fn bind(&self, sink: impl Fn(RuntimeEvent) + 'static) {
         *self.lifecycle.events().borrow_mut() = Some(Rc::new(sink));
+    }
+    /// Detaches the UI event sink so subsequent runtime events do not invoke
+    /// UI callbacks during or after shutdown.
+    pub fn unbind(&self) {
+        *self.lifecycle.events().borrow_mut() = None;
     }
 
     pub fn emit(&self, event: RuntimeEvent) {
@@ -321,6 +341,8 @@ impl Runtime {
         }
         let sink = self.lifecycle.events().borrow().clone();
         if let Some(sink) = sink {
+            #[cfg(feature = "test-support")]
+            self.store.hooks.record_ui_callback();
             sink(event);
         }
     }
@@ -547,6 +569,15 @@ impl HostHandle {
         if let Some(service) = self.0.upgrade() {
             service.accept().occupy_writer(duration);
         }
+    }
+
+    /// Returns this owner's runtime-to-UI callback counter, which remains
+    /// readable after the owner shuts down or is dropped.
+    #[cfg(feature = "test-support")]
+    pub fn ui_callback_counter(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicU64>> {
+        self.0
+            .upgrade()
+            .map(|service| service.hooks.ui_callback_counter())
     }
 }
 
@@ -848,5 +879,70 @@ impl Runtime {
 impl Default for Runtime {
     fn default() -> Self {
         Self::new(Ports::for_tests())
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod shutdown_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn unbind_and_drain_stop_ui_event_and_browser_callbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Rc::new(Runtime::new(Ports::new(dir.path().to_owned(), |_| {
+            Ok(crate::model::DatabaseKey::from_bytes([0x74; 32]))
+        })));
+        owner.start_services();
+        let events = Rc::new(Cell::new(0_usize));
+        let browser_reads = Rc::new(Cell::new(0_usize));
+        {
+            let events = Rc::clone(&events);
+            owner.bind(move |_| events.set(events.get() + 1));
+        }
+        {
+            let browser_reads = Rc::clone(&browser_reads);
+            owner.bind_browser(move || {
+                browser_reads.set(browser_reads.get() + 1);
+                BrowserState {
+                    focused_key: Some("generated".into()),
+                    playing: true,
+                }
+            });
+        }
+
+        let busy = owner.begin_backup().expect("backup begins");
+        assert_eq!(events.get(), 1);
+        assert!(owner.browser().playing);
+        assert_eq!(browser_reads.get(), 1);
+
+        // Detaching stops callbacks before cancelling a pending backup (`Busy::drop`).
+        owner.unbind();
+        owner.unbind_browser();
+        let before_events = events.get();
+        let before_reads = browser_reads.get();
+        drop(busy);
+        owner.emit(RuntimeEvent::SettingsChanged);
+        assert_eq!(owner.browser(), BrowserState::default());
+        assert_eq!(events.get(), before_events);
+        assert_eq!(browser_reads.get(), before_reads);
+
+        // `drain_services` also detaches any newly bound callbacks.
+        {
+            let events = Rc::clone(&events);
+            owner.bind(move |_| events.set(events.get() + 1));
+        }
+        {
+            let browser_reads = Rc::clone(&browser_reads);
+            owner.bind_browser(move || {
+                browser_reads.set(browser_reads.get() + 1);
+                BrowserState::default()
+            });
+        }
+        assert!(owner.drain_services());
+        owner.emit(RuntimeEvent::SettingsChanged);
+        let _ = owner.browser();
+        assert_eq!(events.get(), before_events);
+        assert_eq!(browser_reads.get(), before_reads);
     }
 }

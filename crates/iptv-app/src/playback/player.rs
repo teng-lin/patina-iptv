@@ -246,8 +246,14 @@ impl Stream {
         })
     }
     pub(crate) fn accepts_native(self, token: Option<u64>) -> bool {
-        self.publication.with_untracked(|publication| {
-            publication.accepts(self.health.with_untracked(|health| health.session()), token)
+        untracked(|| {
+            let Some(publication) = self.publication.try_get() else {
+                return false;
+            };
+            let Some(health) = self.health.try_get() else {
+                return false;
+            };
+            publication.accepts(health.session(), token)
         })
     }
     fn new() -> Self {
