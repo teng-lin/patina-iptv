@@ -105,6 +105,13 @@ pub fn wizard_reports_delivered() -> usize {
     host::host_handle().map_or(0, |owner| owner.wizard_reports_delivered())
 }
 
+#[cfg(feature = "test-support")]
+pub fn ui_callback_counter() -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+    host::host_handle()
+        .and_then(|owner| owner.ui_callback_counter())
+        .expect("ui_callback_counter needs a started app")
+}
+
 #[doc(hidden)]
 pub use iptv_runtime::execution::recovering_worker_spawn;
 

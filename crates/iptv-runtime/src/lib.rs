@@ -318,7 +318,7 @@ impl Runtime {
         let observer = self.lifecycle.browser().borrow().clone();
         if let Some(observe) = observer {
             #[cfg(feature = "test-support")]
-            TEST_UI_CALLBACKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.store.hooks.record_ui_callback();
             observe()
         } else {
             BrowserState::default()
@@ -342,7 +342,7 @@ impl Runtime {
         let sink = self.lifecycle.events().borrow().clone();
         if let Some(sink) = sink {
             #[cfg(feature = "test-support")]
-            TEST_UI_CALLBACKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.store.hooks.record_ui_callback();
             sink(event);
         }
     }
@@ -569,6 +569,15 @@ impl HostHandle {
         if let Some(service) = self.0.upgrade() {
             service.accept().occupy_writer(duration);
         }
+    }
+
+    /// Returns this owner's runtime-to-UI callback counter, which remains
+    /// readable after the owner shuts down or is dropped.
+    #[cfg(feature = "test-support")]
+    pub fn ui_callback_counter(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicU64>> {
+        self.0
+            .upgrade()
+            .map(|service| service.hooks.ui_callback_counter())
     }
 }
 
@@ -837,16 +846,6 @@ pub use threading::{MaybeSend, MaybeSync};
 pub mod time;
 
 #[cfg(feature = "test-support")]
-static TEST_UI_CALLBACKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Total runtime-to-UI event sink and browser observer callbacks invoked in this
-/// process (for shutdown tests asserting zero callbacks after teardown begins).
-#[cfg(feature = "test-support")]
-pub fn test_ui_callback_count() -> u64 {
-    TEST_UI_CALLBACKS.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-#[cfg(feature = "test-support")]
 impl Runtime {
     /// Tag the next playback open on `surface` with a specific source-preparation phase.
     pub fn source_preparation_hint(
@@ -892,7 +891,7 @@ mod shutdown_tests {
     fn unbind_and_drain_stop_ui_event_and_browser_callbacks() {
         let dir = tempfile::tempdir().unwrap();
         let owner = Rc::new(Runtime::new(Ports::new(dir.path().to_owned(), |_| {
-            Ok(iptv_store_sqlite::DatabaseKey::from_bytes([0x74; 32]))
+            Ok(crate::model::DatabaseKey::from_bytes([0x74; 32]))
         })));
         owner.start_services();
         let events = Rc::new(Cell::new(0_usize));

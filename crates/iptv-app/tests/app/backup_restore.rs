@@ -1122,11 +1122,12 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
             |screen| screen.dialogs().len() > dialogs_before,
         ));
         assert!(app.pending_dialog().is_some());
-        let callbacks_before = iptv_runtime::test_ui_callback_count();
+        let ui_callbacks = iptv_app::ui_callback_counter();
+        let callbacks_before = ui_callbacks.load(Ordering::SeqCst);
         step(app.press("id:unmount-app"));
         step(app.wait_for_gone("id:app-ui", Duration::from_secs(5)));
         assert_eq!(
-            iptv_runtime::test_ui_callback_count(),
+            ui_callbacks.load(Ordering::SeqCst),
             callbacks_before,
             "root disposal with a pending backup must invoke zero runtime UI callbacks"
         );
@@ -1180,10 +1181,11 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
             |screen| screen.dialogs().len() > dialogs_before,
         ));
         assert!(app.pending_dialog().is_some());
-        let callbacks_before = iptv_runtime::test_ui_callback_count();
+        let ui_callbacks = iptv_app::ui_callback_counter();
+        let callbacks_before = ui_callbacks.load(Ordering::SeqCst);
         drop(app);
         assert_eq!(
-            iptv_runtime::test_ui_callback_count(),
+            ui_callbacks.load(Ordering::SeqCst),
             callbacks_before,
             "engine destruction with a pending backup must invoke zero runtime UI callbacks"
         );
