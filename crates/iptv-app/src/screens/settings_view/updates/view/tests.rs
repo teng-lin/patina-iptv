@@ -249,7 +249,7 @@ host::native_update_tests! {
         use iptv_runtime::app_updates::github::{DownloadLink, ReleaseCheck, ReleaseInfo};
         use std::rc::Rc;
         let directory = tempfile::tempdir().unwrap();
-        crate::wiring::tasks::bind_owner();
+        crate::wiring::tasks::bind_owner(Owner::current());
         let application = Rc::new(crate::wiring::runtime_owner::new_runtime(
             directory.path().to_owned(),
         ));
@@ -349,7 +349,7 @@ host::native_update_tests! {
         use iptv_runtime::app_updates::github::{DownloadLink, ReleaseCheck, ReleaseInfo};
         use std::rc::Rc;
         let directory = tempfile::tempdir().unwrap();
-        crate::wiring::tasks::bind_owner();
+        crate::wiring::tasks::bind_owner(Owner::current());
         let application = Rc::new(crate::wiring::runtime_owner::new_runtime(
             directory.path().to_owned(),
         ));

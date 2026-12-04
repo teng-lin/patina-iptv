@@ -11,14 +11,22 @@ thread_local! {
     static APP_OWNER: Cell<Option<Owner>> = const { Cell::new(None) };
 }
 
-/// Sets the root owner used by detached tasks.
-pub(crate) fn bind_owner() {
-    APP_OWNER.set(Some(Owner::current()));
+/// Sets the owner used by detached UI tasks.
+pub(crate) fn bind_owner(owner: Owner) {
+    APP_OWNER.set(Some(owner));
 }
 
-/// Runs `future` on the UI thread under the app's root owner.
+/// Clears the task owner during shutdown so no new UI tasks are spawned.
+pub(crate) fn clear_owner() {
+    APP_OWNER.set(None);
+}
+
+/// Runs `future` on the UI thread under the app's task owner, or drops it
+/// without spawning once shutdown has begun.
 pub(crate) fn spawn_in_app(future: impl Future<Output = ()> + 'static) {
-    let owner = APP_OWNER.with(Cell::get).unwrap_or_else(Owner::current);
+    let Some(owner) = APP_OWNER.with(Cell::get).filter(Owner::is_live) else {
+        return;
+    };
     let future = in_runtime(future);
     owner.run(move || {
         // Dropping the handle detaches the task; it lives with the owner.

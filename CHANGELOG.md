@@ -9,6 +9,9 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Shutting down Patina while a backup or background task is active no longer
+  triggers UI updates against disposed state, while still flushing accepted
+  writes.
 - Cancelling, closing, or hiding a parental PIN prompt during verification no
   longer unlocks a retired request or locks other open windows.
 - Transient notice toasts now clear bottom and horizontal safe areas, lift
