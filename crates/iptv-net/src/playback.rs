@@ -96,6 +96,22 @@ pub struct PlaybackRelay {
     dash_root: Arc<Mutex<DashRoot>>,
     #[cfg(any(test, feature = "test-support"))]
     write_timeouts: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(any(test, feature = "test-support"))]
+    retired: Arc<AtomicBool>,
+}
+
+/// Observes whether a [`PlaybackRelay`] worker has dropped its listener and exited.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct RelayRetirement(Arc<AtomicBool>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl RelayRetirement {
+    /// Returns `true` once the relay worker has dropped its listening socket
+    /// and is about to acknowledge retirement.
+    pub fn is_retired(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 /// Manifest type advertised to a Cast receiver before upstream admission.
@@ -846,6 +862,10 @@ impl PlaybackRelay {
         }));
         #[cfg(any(test, feature = "test-support"))]
         let write_timeouts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(any(test, feature = "test-support"))]
+        let retired = Arc::new(AtomicBool::new(false));
+        #[cfg(any(test, feature = "test-support"))]
+        let retired_worker = retired.clone();
         let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let cast_dash = cast.is_some_and(|network| network.format == CastRelayFormat::Dash);
         let session = Arc::new(Session {
@@ -877,15 +897,25 @@ impl PlaybackRelay {
         std::thread::Builder::new()
             .name("iptv-playback-http".into())
             .spawn(move || {
-                struct Closed(Option<oneshot::Sender<()>>);
+                struct Closed {
+                    done: Option<oneshot::Sender<()>>,
+                    #[cfg(any(test, feature = "test-support"))]
+                    retired: Arc<AtomicBool>,
+                }
                 impl Drop for Closed {
                     fn drop(&mut self) {
-                        if let Some(done) = self.0.take() {
+                        #[cfg(any(test, feature = "test-support"))]
+                        self.retired.store(true, Ordering::Release);
+                        if let Some(done) = self.done.take() {
                             let _ = done.send(());
                         }
                     }
                 }
-                let _closed = Closed(Some(closed_tx));
+                let _closed = Closed {
+                    done: Some(closed_tx),
+                    #[cfg(any(test, feature = "test-support"))]
+                    retired: retired_worker,
+                };
                 // Release captured resources before acknowledging retirement,
                 // including when constructing the worker runtime fails.
                 let resources = (listener, session, stopped);
@@ -946,7 +976,16 @@ impl PlaybackRelay {
             dash_root,
             #[cfg(any(test, feature = "test-support"))]
             write_timeouts,
+            #[cfg(any(test, feature = "test-support"))]
+            retired,
         })
+    }
+
+    /// Returns an observer that reports `true` once this relay's worker has
+    /// dropped its listening socket and exited.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn retirement(&self) -> RelayRetirement {
+        RelayRetirement(self.retired.clone())
     }
 
     /// Join transport retirement before a caller opens a fallback connection.
