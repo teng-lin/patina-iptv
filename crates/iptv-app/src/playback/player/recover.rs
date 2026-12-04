@@ -109,6 +109,14 @@ fn watch_indicator(ui: Ui, surface: usize) {
 /// Arms one stall check at the current deadline (each wait gets its own; a
 /// check whose deadline moved does nothing).
 pub(super) fn watch_stall(ui: Ui, surface: usize) {
+    // `nsh-platform-tui` native components cannot emit player state or
+    // `firstRender` events back to the app, so arming stall recovery there
+    // would tear down and reopen live playback on every deadline. As a
+    // consequence, health stays in `Loading` and a dead subprocess is not
+    // auto-recovered while in TUI mode.
+    if crate::host::is_tui_mode() {
+        return;
+    }
     let health = ui.playback.player.stream(surface).health;
     let Some(at) = health.with_untracked(|h| h.stall_deadline()) else {
         return;

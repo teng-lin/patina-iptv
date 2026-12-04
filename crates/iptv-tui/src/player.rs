@@ -12,7 +12,7 @@ use std::{
 
 use base64::Engine as _;
 use flate2::{Compression, write::ZlibEncoder};
-use iptv_net::playback::PlaybackRelay;
+use iptv_net::playback::{PlaybackPolicy, PlaybackRelay};
 use nsh_core::{Command, JsonValue};
 use nsh_platform_tui::NativeComponent;
 use ratatui_core::{
@@ -72,14 +72,23 @@ impl VideoMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceSpec {
     url: String,
+    public_only: bool,
     token: Option<u64>,
     headers: Vec<(String, String)>,
 }
 
 impl SourceSpec {
     fn same_identity(&self, other: &Self) -> bool {
-        self.url == other.url && self.token == other.token
+        self.url == other.url && self.token == other.token && self.public_only == other.public_only
     }
+}
+
+fn start_relay(src: &SourceSpec) -> Result<PlaybackRelay, String> {
+    let policy = PlaybackPolicy {
+        public_only: src.public_only,
+        ..PlaybackPolicy::default()
+    };
+    PlaybackRelay::start_with_policy(&src.url, &src.headers, policy).map_err(|err| err.to_string())
 }
 
 pub struct RgbFrame {
@@ -415,9 +424,11 @@ impl TuiPlayer {
         }
 
         // Route all subprocess media fetches through Patina's PlaybackRelay so
-        // public-only destination policy, redirect/manifest checks, and
-        // origin-scoped headers are enforced and credentials stay out of argv.
-        let relay = match PlaybackRelay::start(&src.url, &src.headers) {
+        // destination policy, redirect/manifest checks, and origin-scoped
+        // headers are enforced and credentials stay out of argv. Runtime-owned
+        // loopback relays (live TV and local recordings) arrive over HTTP with
+        // `publicOnly: false`.
+        let relay = match start_relay(&src) {
             Ok(relay) => relay,
             Err(err) => {
                 log::warn!("patina-tui: playback policy rejected stream: {err}");
@@ -458,7 +469,10 @@ impl TuiPlayer {
                     .stderr(Stdio::null());
                 match cmd.spawn() {
                     Ok(child) => self.child = Some(child),
-                    Err(err) => log::warn!("patina-tui: failed to spawn mpv: {err}"),
+                    Err(err) => {
+                        log::warn!("patina-tui: failed to spawn mpv: {err}");
+                        self.stop_playback();
+                    }
                 }
             }
             VideoMode::Kitty | VideoMode::Inline => {
@@ -540,7 +554,10 @@ impl TuiPlayer {
                             self.apply_pause();
                         }
                     }
-                    Err(err) => log::warn!("patina-tui: failed to spawn ffmpeg: {err}"),
+                    Err(err) => {
+                        log::warn!("patina-tui: failed to spawn ffmpeg: {err}");
+                        self.stop_playback();
+                    }
                 }
             }
         }
@@ -677,6 +694,10 @@ impl NativeComponent for TuiPlayer {
                 "source" => {
                     let new_src = value.as_ref().and_then(|v| v.as_object()).and_then(|obj| {
                         let url = obj.get("url")?.as_str()?.to_owned();
+                        let public_only = obj
+                            .get("publicOnly")
+                            .and_then(|p| p.as_bool())
+                            .unwrap_or(true);
                         let token = obj.get("token").and_then(|t| t.as_u64());
                         let headers = obj
                             .get("headers")
@@ -689,6 +710,7 @@ impl NativeComponent for TuiPlayer {
                             .unwrap_or_default();
                         Some(SourceSpec {
                             url,
+                            public_only,
                             token,
                             headers,
                         })
