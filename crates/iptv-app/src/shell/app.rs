@@ -1120,7 +1120,17 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             Overlay::CastPairing.accessibility_hidden(ui)
         }))
         .child(parental_view::layer(parental, kit, touch))
-        .child(startup_view::store_failure_layer(ui))
+        .child(startup_view::store_failure_layer(
+            chrome,
+            kit,
+            touch,
+            startup_view::RecoveryCallbacks {
+                activate: Rc::new(move |action| startup_view::activate_action(ui, action)),
+                cancel_fresh: Rc::new(move || startup_view::cancel_fresh(ui)),
+                confirm_fresh: Rc::new(move || startup_view::confirm_fresh(ui)),
+                covered: Rc::new(move || Overlay::StoreStartupFailure.accessibility_covered(ui)),
+            },
+        ))
         .child(desktop::quit_confirm::layer(
             chrome,
             kit,

@@ -1,9 +1,14 @@
 //! Startup splash and the recovery screen for a store that failed to open.
 
+use std::rc::Rc;
+
 use iptv_presentation::library_recovery::{
     Action as RecoveryAction, Cause as RecoveryCause, ConfirmChoice, Effect, Recovery, Retry,
 };
 use nsh_core::prelude::Owner;
+
+use crate::kit::facts::{Kit, TouchHook};
+use crate::stores::chrome::ChromeStore;
 
 pub(crate) use crate::kit::ui_kit::APP_NAME;
 
@@ -280,16 +285,16 @@ fn handle_recovery_store_error(
     }
 }
 
-fn activate_action(owner: Owner, action: RecoveryAction) {
+pub(crate) fn activate_action(owner: Owner, action: RecoveryAction) {
     let effect = change_effect(owner, |controls| controls.activate(action));
     run_effect(owner, effect);
 }
 
-fn cancel_fresh(owner: Owner) {
+pub(crate) fn cancel_fresh(owner: Owner) {
     change_controls(owner, Recovery::cancel_start_fresh);
 }
 
-fn confirm_fresh(owner: Owner) {
+pub(crate) fn confirm_fresh(owner: Owner) {
     let effect = change_effect(owner, Recovery::confirm_start_fresh);
     run_effect(owner, effect);
 }
@@ -395,8 +400,19 @@ pub(crate) fn store_failure_key(ui: nsh_core::prelude::Owner, action: iptv_nav::
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct RecoveryCallbacks {
+    pub(crate) activate: Rc<dyn Fn(RecoveryAction)>,
+    pub(crate) cancel_fresh: Rc<dyn Fn()>,
+    pub(crate) confirm_fresh: Rc<dyn Fn()>,
+    pub(crate) covered: Rc<dyn Fn() -> bool>,
+}
+
 pub(crate) fn store_failure_layer(
-    ui: nsh_core::prelude::Owner,
+    chrome: ChromeStore,
+    kit: Kit,
+    touch: TouchHook,
+    callbacks: RecoveryCallbacks,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::fonts::MEDIUM;
     use crate::kit::i18n::tr;
@@ -404,25 +420,32 @@ pub(crate) fn store_failure_layer(
     use nsh_core::prelude::*;
 
     let size = Scale::new();
-    let owner = ui;
-    let scrolling = crate::root::chrome::store_failure_scroll(owner);
-    let retry = move || controls(owner).map_or(Retry::Unavailable, Recovery::retry);
-    let expanded = move || controls(owner).is_some_and(Recovery::details);
-    let working = move || controls(owner).is_some_and(Recovery::working);
-    let confirming = move || controls(owner).and_then(Recovery::confirming_start_fresh);
-    let cause_kind = move || controls(owner).map(Recovery::cause);
-    let has_action =
-        move |action| controls(owner).is_some_and(|controls| controls.actions().contains(&action));
-    let focus_at = move |action| {
-        crate::root::chrome::keys_shown(ui)
-            && confirming().is_none()
-            && controls(owner).is_some_and(|controls| controls.focus() == action)
+    let scrolling = chrome.store_failure_scroll();
+    let controls = move || {
+        chrome
+            .store_startup_failure()
+            .map(|failure| failure.controls)
     };
-    let confirm_focus =
-        move |choice| crate::root::chrome::keys_shown(ui) && confirming() == Some(choice);
+    let retry = move || controls().map_or(Retry::Unavailable, Recovery::retry);
+    let expanded = move || controls().is_some_and(Recovery::details);
+    let working = move || controls().is_some_and(Recovery::working);
+    let confirming = move || controls().and_then(Recovery::confirming_start_fresh);
+    let cause_kind = move || controls().map(Recovery::cause);
+    let has_action =
+        move |action| controls().is_some_and(|controls| controls.actions().contains(&action));
+    let focus_at = move |action| {
+        chrome.keys_shown()
+            && confirming().is_none()
+            && controls().is_some_and(|controls| controls.focus() == action)
+    };
+    let confirm_focus = move |choice| chrome.keys_shown() && confirming() == Some(choice);
     when(
-        move || controls(owner).is_some(),
+        move || controls().is_some(),
         move || {
+            let cancel_cb = Rc::clone(&callbacks.cancel_fresh);
+            let confirm_cb = Rc::clone(&callbacks.confirm_fresh);
+            let activate_cb = Rc::clone(&callbacks.activate);
+            let covered_cb = Rc::clone(&callbacks.covered);
             let intro = setup_view::intro(
                 size,
                 move || {
@@ -453,13 +476,15 @@ pub(crate) fn store_failure_layer(
             let confirm_fresh_card = move || {
                 let cancel_focused = move || confirm_focus(ConfirmChoice::Cancel);
                 let fresh_focused = move || confirm_focus(ConfirmChoice::StartFresh);
+                let on_cancel = Rc::clone(&cancel_cb);
+                let on_confirm = Rc::clone(&confirm_cb);
                 view()
                     .test_id("store-recovery-confirm-fresh")
                     .role(AccessibilityRole::Alert)
                     .p(move || size.px(16.0))
                     .gap(move || size.px(12.0))
                     .rounded(px(crate::theme::RADIUS))
-                    .bg(move || rgb(crate::root::shared::theme(owner).background.window))
+                    .bg(move || rgb(kit.with_theme(|t| t.background.window)))
                     .child(
                         ui_kit::body(size, move || tr("Start with an empty library?"))
                             .font_weight(MEDIUM)
@@ -479,12 +504,12 @@ pub(crate) fn store_failure_layer(
                             .child(
                                 scrolling.control(
                                     ui_kit::button_kit(
-                                        crate::root::chrome::kit(ui),
-                                        crate::root::chrome::touch_hook(ui),
+                                        kit,
+                                        touch,
                                         size,
                                         move || tr("Cancel"),
                                         cancel_focused,
-                                        move || cancel_fresh(owner),
+                                        move || on_cancel(),
                                     )
                                     .test_id("store-recovery-cancel-fresh")
                                     .accessibility_state(move || AccessibilityState {
@@ -497,12 +522,12 @@ pub(crate) fn store_failure_layer(
                             .child(
                                 scrolling.control(
                                     setup_view::primary_kit(
-                                        crate::root::chrome::kit(ui),
-                                        crate::root::chrome::touch_hook(ui),
+                                        kit,
+                                        touch,
                                         size,
                                         move || tr("Start fresh"),
                                         fresh_focused,
-                                        move || confirm_fresh(owner),
+                                        move || on_confirm(),
                                     )
                                     .test_id("store-recovery-confirm-fresh-button")
                                     .accessibility_state(move || AccessibilityState {
@@ -556,7 +581,16 @@ pub(crate) fn store_failure_layer(
                 .child(
                     when(move || confirming().is_some(), confirm_fresh_card).otherwise(move || {
                         action_buttons(
-                            ui, size, scrolling, retry, expanded, working, has_action, focus_at,
+                            chrome,
+                            (kit, touch),
+                            size,
+                            scrolling,
+                            Rc::clone(&activate_cb),
+                            retry,
+                            expanded,
+                            working,
+                            has_action,
+                            focus_at,
                         )
                     }),
                 )
@@ -568,28 +602,28 @@ pub(crate) fn store_failure_layer(
                             .text_color(rgb(ui_kit::ERROR))
                     },
                 ))
-                .child(failure_notice(owner, size))
-                .child(when(expanded, move || failure_details(owner, size)));
+                .child(failure_notice(chrome, size))
+                .child(when(expanded, move || failure_details(chrome, kit, size)));
             setup_view::frame_kit(
-                crate::root::chrome::kit(ui),
+                kit,
                 size,
                 move || tr("Library recovery"),
                 scrolling,
                 setup_view::columns(size, intro, content),
             )
             .test_id("store-startup-failure")
-            .accessibility_elements_hidden(move || {
-                crate::kit::overlay::Overlay::StoreStartupFailure.accessibility_covered(ui)
-            })
+            .accessibility_elements_hidden(move || covered_cb())
         },
     )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn action_buttons(
-    ui: nsh_core::prelude::Owner,
+    chrome: ChromeStore,
+    (kit, touch): (Kit, TouchHook),
     scale: crate::kit::scale::Scale,
     scrolling: crate::kit::ui_kit::FocusScroll,
+    on_activate: Rc<dyn Fn(RecoveryAction)>,
     retry: impl Fn() -> Retry + Copy + 'static,
     expanded: impl Fn() -> bool + Copy + 'static,
     working: impl Fn() -> bool + Copy + 'static,
@@ -600,15 +634,21 @@ fn action_buttons(
     use crate::{kit::setup_view, kit::ui_kit};
     use nsh_core::prelude::*;
 
-    let owner = ui;
-    let kit = crate::root::chrome::kit(ui);
-    let touch = crate::root::chrome::touch_hook(ui);
     let retry_focused = move || focus_at(RecoveryAction::Retry);
     let restore_focused = move || focus_at(RecoveryAction::RestoreBackup);
     let fresh_focused = move || focus_at(RecoveryAction::StartFresh);
     let details_focused = move || focus_at(RecoveryAction::Details);
-    let restoring = move || controls(owner).is_some_and(Recovery::restoring_backup);
-    let starting_fresh = move || controls(owner).is_some_and(Recovery::starting_fresh);
+    let controls = move || {
+        chrome
+            .store_startup_failure()
+            .map(|failure| failure.controls)
+    };
+    let restoring = move || controls().is_some_and(Recovery::restoring_backup);
+    let starting_fresh = move || controls().is_some_and(Recovery::starting_fresh);
+    let on_restore = Rc::clone(&on_activate);
+    let on_fresh = Rc::clone(&on_activate);
+    let on_retry = Rc::clone(&on_activate);
+    let on_details = on_activate;
 
     view()
         .flex_row()
@@ -617,6 +657,7 @@ fn action_buttons(
         .child(when(
             move || has_action(RecoveryAction::RestoreBackup),
             move || {
+                let on_restore = Rc::clone(&on_restore);
                 scrolling.control(
                     setup_view::primary_kit(
                         kit,
@@ -630,7 +671,7 @@ fn action_buttons(
                             })
                         },
                         restore_focused,
-                        move || activate_action(owner, RecoveryAction::RestoreBackup),
+                        move || on_restore(RecoveryAction::RestoreBackup),
                     )
                     .test_id("store-recovery-restore")
                     .accessibility_state(move || AccessibilityState {
@@ -645,6 +686,7 @@ fn action_buttons(
         .child(when(
             move || has_action(RecoveryAction::StartFresh),
             move || {
+                let on_fresh = Rc::clone(&on_fresh);
                 scrolling.control(
                     ui_kit::button_kit(
                         kit,
@@ -658,7 +700,7 @@ fn action_buttons(
                             })
                         },
                         fresh_focused,
-                        move || activate_action(owner, RecoveryAction::StartFresh),
+                        move || on_fresh(RecoveryAction::StartFresh),
                     )
                     .test_id("store-recovery-start-fresh")
                     .accessibility_state(move || AccessibilityState {
@@ -673,6 +715,7 @@ fn action_buttons(
         .child(when(
             move || retry() != Retry::Unavailable,
             move || {
+                let on_retry = Rc::clone(&on_retry);
                 scrolling.control(
                     setup_view::primary_kit(
                         kit,
@@ -686,7 +729,7 @@ fn action_buttons(
                             })
                         },
                         retry_focused,
-                        move || activate_action(owner, RecoveryAction::Retry),
+                        move || on_retry(RecoveryAction::Retry),
                     )
                     .test_id("store-recovery-retry")
                     .accessibility_state(move || AccessibilityState {
@@ -712,7 +755,7 @@ fn action_buttons(
                         })
                     },
                     details_focused,
-                    move || activate_action(owner, RecoveryAction::Details),
+                    move || on_details(RecoveryAction::Details),
                 )
                 .test_id("store-recovery-details-button")
                 .accessibility_state(move || AccessibilityState {
@@ -726,15 +769,16 @@ fn action_buttons(
 }
 
 fn failure_notice(
-    owner: Owner,
+    chrome: ChromeStore,
     scale: crate::kit::scale::Scale,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::ui_kit;
     use nsh_core::prelude::*;
 
     dynamic(move || {
-        let notice =
-            crate::root::chrome::store_startup_failure(owner).and_then(|failure| failure.notice)?;
+        let notice = chrome
+            .store_startup_failure()
+            .and_then(|failure| failure.notice)?;
         let message = match notice {
             Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
             Notice::Rejection(rejection) => {
@@ -751,7 +795,8 @@ fn failure_notice(
 }
 
 fn failure_details(
-    owner: Owner,
+    chrome: ChromeStore,
+    kit: Kit,
     scale: crate::kit::scale::Scale,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::i18n::{tr, trf};
@@ -759,7 +804,7 @@ fn failure_details(
     use nsh_core::prelude::*;
 
     dynamic(move || {
-        crate::root::chrome::store_startup_failure(owner).map(|failure| {
+        chrome.store_startup_failure().map(|failure| {
             let diagnostic = match &failure.cause {
                 Cause::Newer { found, supported } => trf(
                     "Database schema version {found} is newer than this build supports ({supported}).",
@@ -778,7 +823,7 @@ fn failure_details(
                 .p(move || scale.px(14.0))
                 .gap(move || scale.px(8.0))
                 .rounded(px(crate::theme::RADIUS))
-                .bg(move || rgb(crate::root::shared::theme(owner).background.window))
+                .bg(move || rgb(kit.with_theme(|t| t.background.window)))
                 .child(ui_kit::body(scale, diagnostic))
                 .children(
                     (!failure.suppress_path_in_details

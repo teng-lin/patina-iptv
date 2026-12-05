@@ -2,7 +2,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::kit::facts::{InputFacts, Kit, SettingsFacts, ThemeFacts, TouchHook};
+use crate::kit::facts::{InputFacts, Kit, SettingsFacts, ThemeFacts};
 use crate::kit::overlay::Overlay;
 use crate::kit::ui_kit;
 use crate::shell::{desktop, startup_view};
@@ -158,11 +158,6 @@ pub(crate) fn surface(owner: Owner, rgb_hex: u32) -> Rgba {
         ViewMode::Guide | ViewMode::Fullscreen => 0x00,
     };
     crate::tint(rgb_hex, alpha)
-}
-
-/// Touch hook for converted views and kit helpers.
-pub(crate) fn touch_hook(owner: Owner) -> TouchHook {
-    TouchHook::new(move || touched(owner))
 }
 
 /// A touch or click on any control: clears the exit deadline, runs window-level
