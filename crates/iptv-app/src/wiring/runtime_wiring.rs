@@ -145,7 +145,7 @@ pub(crate) fn start(ui: Ui) {
             crate::host::diagnostics::flush();
         }
     });
-    crate::wiring::data::stored::bind(ui.app);
+    crate::wiring::data::stored::bind(ui.owner);
     crate::root::search::load_saved_history(ui.owner);
     let owner = runtime();
     {

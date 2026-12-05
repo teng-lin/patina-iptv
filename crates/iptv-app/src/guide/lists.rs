@@ -70,11 +70,11 @@ pub fn rail(ui: Ui) -> Vec<RailItem> {
     if crate::root::player::surface(ui.owner) != 0 {
         return PLAYER_WINDOW_RAIL.to_vec();
     }
-    ui.app.library.version.get();
+    crate::root::shared::library_version(ui.owner);
     rail_of(
         VodAvailability {
-            shown: ui.app.has_vod.get(),
-            any: ui.app.any_vod.get(),
+            shown: crate::root::shared::has_vod(ui.owner),
+            any: crate::root::shared::any_vod(ui.owner),
             live_only: live_only(),
         },
         crate::wiring::capabilities::recordings_library(ui.owner),
@@ -86,18 +86,14 @@ pub fn rail(ui: Ui) -> Vec<RailItem> {
 /// window's.
 const PLAYER_WINDOW_RAIL: [RailItem; 2] = [RailItem::Search, RailItem::Tv];
 
-fn rail_untracked(
-    app: crate::SharedUi,
-    _playback: crate::PlaybackUi,
-    owner: Owner,
-) -> Vec<RailItem> {
+fn rail_untracked(owner: Owner) -> Vec<RailItem> {
     if crate::root::player::surface(owner) != 0 {
         return PLAYER_WINDOW_RAIL.to_vec();
     }
     rail_of(
         VodAvailability {
-            shown: app.has_vod.get_untracked(),
-            any: app.any_vod.get_untracked(),
+            shown: crate::root::shared::has_vod_untracked(owner),
+            any: crate::root::shared::any_vod_untracked(owner),
             live_only: live_only(),
         },
         crate::wiring::capabilities::recordings_library_untracked(owner),
@@ -131,7 +127,7 @@ pub fn entry_name(entry: usize, catalog: &dyn Schedule) -> String {
 
 /// The name of the list on screen.
 pub fn list_name(ui: Ui) -> String {
-    ui.app.data_version.get();
+    crate::root::shared::data_version(ui.owner);
     let entry = crate::root::guide::list_entry(ui.owner);
     entry_name(entry, &*crate::wiring::runtime_owner::schedule())
 }
@@ -145,16 +141,16 @@ pub(crate) fn category_preferences(settings: &Settings) -> [bool; 3] {
     .map(|key| settings.bool(key, &Target::Global))
 }
 
-pub(crate) fn entries_in(app: crate::SharedUi, catalog: &dyn Schedule) -> VisibleEntries {
-    let mut visible = category_preferences(&crate::wiring::settings_wiring::read(app));
+pub(crate) fn entries_in(owner: Owner, catalog: &dyn Schedule) -> VisibleEntries {
+    let mut visible = category_preferences(&crate::wiring::settings_wiring::read(owner));
     // The combined view has its own aggregate, All playlists.
     visible[ALL] |= catalog.all_channels_label() == GroupName::AllPlaylists;
     VisibleEntries::new(entry_count(catalog), visible)
 }
 
-pub(crate) fn visible_entries(app: crate::SharedUi) -> VisibleEntries {
-    app.guide_data();
-    entries_in(app, &*crate::wiring::runtime_owner::schedule())
+pub(crate) fn visible_entries(owner: Owner) -> VisibleEntries {
+    crate::root::shared::guide_data(owner);
+    entries_in(owner, &*crate::wiring::runtime_owner::schedule())
 }
 
 /// Builds the list of the selected entry. With `keep`, the focus stays on
@@ -182,7 +178,7 @@ fn rebuild_in(ui: Ui, keep: bool, explicit_entry: Option<usize>) {
     };
     let catalog = crate::wiring::runtime_owner::schedule();
     let player = keep_player_list(ui, &*catalog);
-    let entries = entries_in(ui.app, &*catalog);
+    let entries = entries_in(ui.owner, &*catalog);
     let entry = explicit_entry.unwrap_or_else(|| {
         let group = crate::root::guide::focus(ui.owner).group;
         entries.retain_selection(group, &*catalog, key.as_deref())
@@ -294,7 +290,7 @@ pub(crate) fn restore(ui: Ui, mut kept: Kept, catalog: Rc<dyn Schedule>) {
     let default_row = crate::root::guide::default_row(ui.owner);
     let defaulted = forget_default_row(&mut kept, &*catalog, default_row);
     let now = crate::guide::clock::now_minute_in(&*catalog);
-    let entries = entries_in(ui.app, &*catalog);
+    let entries = entries_in(ui.owner, &*catalog);
     let (mut focus, list) = restored_list(
         kept,
         catalog.clone(),
@@ -303,7 +299,7 @@ pub(crate) fn restore(ui: Ui, mut kept: Kept, catalog: Rc<dyn Schedule>) {
         now,
         entries,
     );
-    focus.retain_rail(&rail_untracked(ui.app, ui.playback, ui.owner));
+    focus.retain_rail(&rail_untracked(ui.owner));
     let view = ListView::new(catalog, list.clone());
     let next_default_row = defaulted && view.channel_count() > 0;
     batch(|| {
@@ -471,19 +467,14 @@ pub fn tap(ui: Ui, channel: usize, minute: i32) {
 /// showing the list the groups column's focus is owed ([`settle`]).
 fn step(ui: Ui, step: FocusStep) -> Outcome {
     settle(ui);
-    step_on(
-        ui.app,
-        ui.owner,
-        &rail_untracked(ui.app, ui.playback, ui.owner),
-        step,
-    )
+    step_on(ui.owner, &rail_untracked(ui.owner), step)
 }
 
 /// [`step`] on the list on screen as it is, owed or not.
-fn step_on(app: crate::SharedUi, owner: Owner, rail: &[RailItem], step: FocusStep) -> Outcome {
+fn step_on(owner: Owner, rail: &[RailItem], step: FocusStep) -> Outcome {
     let view = view(owner);
     let cols = Columns {
-        entries: entries_in(app, &**view.catalog()),
+        entries: entries_in(owner, &**view.catalog()),
         rail,
         // Always: `guide.back_returns_to_now` is retired (#281).
         back_to_now: true,
@@ -494,7 +485,7 @@ fn step_on(app: crate::SharedUi, owner: Owner, rail: &[RailItem], step: FocusSte
 /// Reconcile the selected category in each window when visibility changes.
 pub(crate) fn bind_categories(ui: Ui) {
     let categories =
-        computed(move || category_preferences(&crate::wiring::settings_wiring::read(ui.app)));
+        computed(move || category_preferences(&crate::wiring::settings_wiring::read(ui.owner)));
     effect(move || {
         categories.get();
         untracked(|| {
@@ -503,7 +494,7 @@ pub(crate) fn bind_categories(ui: Ui) {
             if catalog.channel_count() == 0 {
                 return;
             }
-            let entries = entries_in(ui.app, &*catalog);
+            let entries = entries_in(ui.owner, &*catalog);
             let invalid = |entry| entries.retain(entry) != entry;
             if invalid(crate::root::guide::focus(ui.owner).group)
                 || crate::root::channels_list::state(ui.owner)
@@ -554,9 +545,9 @@ pub fn navigate(ui: Ui, m: Move) {
     let over_groups = matches!(m, Move::Up | Move::Down)
         && crate::root::guide::focus_untracked(ui.owner).pane == Pane::Groups;
     if over_groups {
-        let rail = rail_untracked(ui.app, ui.playback, ui.owner);
+        let rail = rail_untracked(ui.owner);
         let before = crate::root::guide::focus_untracked(ui.owner);
-        let o = step_on(ui.app, ui.owner, &rail, FocusStep::Navigate(m));
+        let o = step_on(ui.owner, &rail, FocusStep::Navigate(m));
         if o != Outcome::Preview {
             follow(ui, o);
             return;

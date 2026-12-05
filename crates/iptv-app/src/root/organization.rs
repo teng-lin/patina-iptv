@@ -177,7 +177,7 @@ pub(crate) fn inline_layout(owner: Owner) -> (f32, f32, f32) {
 
 pub(crate) fn hooks(ui: Ui) -> crate::stores::organization::OrganizationHooks {
     let guide_order_keys_fn = move |scope: &Scope, list: &ListId| {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         let catalog = crate::wiring::runtime_owner::schedule();
         let channels = crate::root::guide::list_rc(ui.owner);
         let combined =
@@ -195,7 +195,7 @@ pub(crate) fn hooks(ui: Ui) -> crate::stores::organization::OrganizationHooks {
             .iter()
             .filter_map(|&ch| match scope {
                 Scope::Playlist(source, _) => {
-                    let target = crate::root::live_tune::live_target(ui.app, ch)?;
+                    let target = crate::root::live_tune::live_target(ui.owner, ch)?;
                     (target.source == source.0).then_some((target.id, ch))
                 }
                 Scope::AllFavorites => Some((catalog.channel_key(ch)?, ch)),

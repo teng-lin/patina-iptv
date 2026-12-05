@@ -24,7 +24,7 @@ fn catalog(owner: Owner) -> Rc<dyn Schedule> {
 }
 
 fn visible_entries(ui: Ui) -> VisibleEntries {
-    crate::guide::lists::entries_in(ui.app, &*catalog(ui.owner))
+    crate::guide::lists::entries_in(ui.owner, &*catalog(ui.owner))
 }
 
 pub fn is_open(owner: Owner) -> bool {
@@ -58,16 +58,16 @@ pub fn close(owner: Owner) {
     crate::root::multiview::picker_command(owner, PickerCommand::Close);
 }
 
-fn refresh_args(owner: Owner, app: crate::SharedUi) -> (Vec<usize>, Vec<usize>, VisibleEntries) {
+fn refresh_args(owner: Owner) -> (Vec<usize>, Vec<usize>, VisibleEntries) {
     let catalog = catalog(owner);
     let favorites = crate::guide::favorites::favorite_channels();
     let recent = crate::guide::favorites::recent_channels();
-    let entries = crate::guide::lists::entries_in(app, &*catalog);
+    let entries = crate::guide::lists::entries_in(owner, &*catalog);
     (favorites, recent, entries)
 }
 
 fn refresh(ui: Ui) {
-    let (favorites, recent, entries) = refresh_args(ui.owner, ui.app);
+    let (favorites, recent, entries) = refresh_args(ui.owner);
     crate::root::multiview::picker_command(
         ui.owner,
         PickerCommand::Refresh {
@@ -88,7 +88,7 @@ fn refresh_catalog(ui: Ui) {
 }
 
 fn type_query(ui: Ui, query: &str) {
-    let (favorites, recent, entries) = refresh_args(ui.owner, ui.app);
+    let (favorites, recent, entries) = refresh_args(ui.owner);
     crate::root::multiview::picker_command(
         ui.owner,
         PickerCommand::TypeQuery {
@@ -128,7 +128,7 @@ pub fn key(ui: Ui, action: Action) {
                 Action::PageUp => -8,
                 _ => 8,
             };
-            let (favorites, recent, entries) = refresh_args(ui.owner, ui.app);
+            let (favorites, recent, entries) = refresh_args(ui.owner);
             crate::root::multiview::picker_command(
                 ui.owner,
                 PickerCommand::Vertical {
@@ -173,7 +173,7 @@ pub fn key(ui: Ui, action: Action) {
             None => {}
         },
         Action::Back => {
-            let (favorites, recent, entries) = refresh_args(ui.owner, ui.app);
+            let (favorites, recent, entries) = refresh_args(ui.owner);
             crate::root::multiview::picker_back(ui.owner, &favorites, &recent, entries);
         }
         Action::OpenSearch => crate::root::multiview::picker_command(ui.owner, PickerCommand::Edit),
@@ -187,7 +187,7 @@ fn focused(owner: Owner, pane: Pane) -> bool {
 
 pub fn layer(ui: Ui) -> impl IntoElement {
     effect(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         if untracked(|| is_open(ui.owner)) {
             untracked(|| refresh_catalog(ui));
         }
@@ -195,7 +195,7 @@ pub fn layer(ui: Ui) -> impl IntoElement {
     // A favorite starred, unstarred or moved elsewhere: the Favorites shown
     // follow, keeping the picker's selection.
     effect(move || {
-        ui.app.list_version.get();
+        crate::root::shared::list_version(ui.owner);
         untracked(|| {
             if is_open(ui.owner) {
                 refresh(ui);
@@ -203,7 +203,7 @@ pub fn layer(ui: Ui) -> impl IntoElement {
         });
     });
     let categories = computed(move || {
-        crate::guide::lists::category_preferences(&crate::wiring::settings_wiring::read(ui.app))
+        crate::guide::lists::category_preferences(&crate::wiring::settings_wiring::read(ui.owner))
     });
     effect(move || {
         categories.get();
@@ -228,14 +228,14 @@ fn screen(ui: Ui) -> impl IntoElement {
     let groups = element_ref();
     let row = computed(move || state(ui.owner, ChannelPicker::row).flatten());
     let entry = computed(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         state(ui.owner, |p| p.entry(&*catalog(ui.owner))).unwrap_or(0)
     });
     // A touch scroll does not move selection. Changing the group or query must
     // reveal it again even when the selected channel still occupies the same
     // row (or a query keeps the exact same results).
     let scroll_target = computed(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         let catalog = catalog(ui.owner);
         state(ui.owner, |p| {
             let row = p.row()?;
@@ -286,7 +286,7 @@ fn screen(ui: Ui) -> impl IntoElement {
                 .child(
                     view().flex_1().gap(move || size.px(8.0))
                         .child(ui_kit::heading(size, move || {
-                            ui.app.data_version.get();
+                            crate::root::shared::data_version(ui.owner);
                             let catalog = catalog(ui.owner);
                             state(ui.owner, |p| {
                                 let name = entry_name(p.entry(&*catalog), &*catalog);

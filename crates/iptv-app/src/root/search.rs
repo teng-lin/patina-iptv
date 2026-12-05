@@ -74,11 +74,11 @@ pub(crate) fn apply(owner: Owner, action: SearchAction) {
 
 pub(crate) fn hooks(ui: Ui) -> SearchHooks {
     SearchHooks {
-        data_version: Rc::new(move || ui.app.data_version.get()),
+        data_version: Rc::new(move || crate::root::shared::data_version(ui.owner)),
         show_history: Rc::new(move || {
             crate::wiring::settings::flag(iptv_settings::keys::SEARCH_SHOW_HISTORY)
         }),
-        favorites: Rc::new(move || ui.app.favorites.get()),
+        favorites: Rc::new(move || crate::root::shared::favorites(ui.owner)),
         playing_channel: Rc::new(move || crate::root::player::playing(ui.owner)),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         return_to_browse: Rc::new(move || {

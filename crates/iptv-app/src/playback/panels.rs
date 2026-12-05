@@ -66,8 +66,8 @@ pub fn preview_rect() -> (f32, f32, f32, f32) {
 /// window color in strips around the rectangle (none in full screen) and
 /// the rail's strip only where the video is not.
 pub fn backdrop(ui: Ui) -> impl IntoElement {
-    let panel = move || rgb(ui.app.theme.with(|t| t.background.panel));
-    let window_color = move || rgb(ui.app.theme.with(|t| t.background.window));
+    let panel = move || rgb(crate::root::shared::theme(ui.owner).background.panel);
+    let window_color = move || rgb(crate::root::shared::theme(ui.owner).background.window);
     let clear = move || crate::playback::video::backdrop_clear(ui);
     let video_under_page = crate::host::video_under_page();
     let mut backdrop = view()
@@ -162,9 +162,9 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 pub fn group_column(ui: Ui, groups: ElementRef) -> impl IntoElement {
     let size = Scale::new();
     virtual_list(
-        move || lists::visible_entries(ui.app).len(),
+        move || lists::visible_entries(ui.owner).len(),
         move |at| {
-            let entry = move || lists::visible_entries(ui.app).entry(at.index());
+            let entry = move || lists::visible_entries(ui.owner).entry(at.index());
             // The list shown; while a groups column step waits for the
             // focus to rest (`lists::navigate`), the focus is on another.
             let current = move || entry() == Some(crate::root::guide::list_entry(ui.owner));
@@ -185,7 +185,7 @@ pub fn group_column(ui: Ui, groups: ElementRef) -> impl IntoElement {
                 lists::playlist_expanded(entry()?, &*crate::wiring::runtime_owner::schedule())
             };
             let color = move || match mark() {
-                Mark::Current => rgb(ui.app.theme.with(|t| t.accent.light)),
+                Mark::Current => rgb(crate::root::shared::theme(ui.owner).accent.light),
                 m => m.text(),
             };
             list_rows::row(size, ROW, mark)
@@ -243,7 +243,7 @@ pub fn group_column(ui: Ui, groups: ElementRef) -> impl IntoElement {
     .element_ref(&groups)
     .w(move || px(groups_width(ui.owner)))
     .py(px(6.0))
-    .bg(move || ui.surface(ui.app.theme.with(|t| t.background.window)))
+    .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.window))
 }
 
 #[cfg(test)]

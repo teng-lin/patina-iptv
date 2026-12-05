@@ -91,7 +91,7 @@ fn item_view(ui: Ui, size: Scale, item: RailItem) -> impl IntoElement {
         if focused() {
             rgb(FOCUSED_TEXT)
         } else if item == RailItem::Tv {
-            rgb(ui.app.theme.with(|t| t.accent.light))
+            rgb(crate::root::shared::theme(ui.owner).accent.light)
         } else {
             tint(WHITE, TEXT_SECONDARY_ALPHA)
         }
@@ -187,7 +187,7 @@ pub fn column(ui: Ui) -> impl IntoElement {
         .overflow_hidden()
         .py(px(8.0))
         .pb_safe_area()
-        .bg(move || ui.surface(ui.app.theme.with(|t| t.background.panel)))
+        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.panel))
         .child(part(false))
         .child(view().flex_1())
         .child(part(true))

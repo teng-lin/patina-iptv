@@ -390,10 +390,13 @@ pub fn start(ui: &Ui, channel: usize) {
                 }
                 crate::wiring::runtime_owner::runtime().save_combined_channel(&key);
             } else {
-                save_last_channel(ui.app.library.shown.get_untracked(), &key);
+                save_last_channel(crate::root::shared::library_shown_untracked(ui.owner), &key);
             }
             crate::guide::favorites::played(&key);
-            ui.app.list_version.update(|v| *v += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpListVersion,
+            );
         }
     }
     open(ui, 0, session);
@@ -864,7 +867,7 @@ fn open(ui: Ui, surface: usize, session: u64) {
     }
 
     if let Some((channel, _)) = target(ui.owner, surface)
-        && let Some(target) = live_target(ui.app, channel)
+        && let Some(target) = live_target(ui.owner, channel)
     {
         crate::wiring::tasks::spawn_in_app(async move {
             let owner = crate::wiring::runtime_owner::runtime();
@@ -1131,7 +1134,7 @@ fn source_allowed(ui: Ui, surface: usize) -> bool {
     } else if let Some((channel, _)) = target(ui.owner, surface) {
         crate::wiring::runtime_owner::schedule().channel_block(channel)
             == iptv_core::organization::Block::None
-            && live_target(ui.app, channel).is_none_or(|t| owner.parental_allowed(&t))
+            && live_target(ui.owner, channel).is_none_or(|t| owner.parental_allowed(&t))
     } else if let Some(early) = resume::source(ui.owner) {
         !early_guide_blocked(&early)
             && owner.parental_allowed(&iptv_core::parental::Target::live(
@@ -1559,7 +1562,7 @@ pub fn bind(ui: Ui) {
     let player = crate::root::player::player(ui.owner);
     cleanup(move || crate::playback::on_demand::flush_player(ui.owner, player, false));
     effect(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         // Out of the effect: following the row writes signals.
         later(ui.owner, Duration::ZERO, move || follow_playing(ui));
     });
@@ -1692,7 +1695,7 @@ pub fn source_ready(ui: Ui, refresh: bool) {
     {
         return;
     }
-    let last = load_last_channel(ui.app.library.shown.get_untracked());
+    let last = load_last_channel(crate::root::shared::library_shown_untracked(ui.owner));
     let Some(channel) =
         last.and_then(|k| crate::wiring::runtime_owner::schedule().find_channel(&k))
     else {

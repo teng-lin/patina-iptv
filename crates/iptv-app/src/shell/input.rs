@@ -382,7 +382,7 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
         let mode = ui.chrome.mode.get();
         let context = context(&ui);
         let overlay = ui.top_overlay();
-        ui.app.settings.get();
+        crate::root::shared::settings_version(ui.owner);
         let keymap = crate::shell::keymap::keymap();
         KEYS.iter()
             .map(|&(_, key)| key)
@@ -978,9 +978,11 @@ mod tests {
             directory.path().to_owned(),
         ));
         let ui = crate::wiring::runtime_owner::with_runtime(runtime, || {
-            let ui = Ui::new(crate::SharedUi::new());
+            let shared = crate::root::shared::build_shared_store();
+            let ui = Ui::new(shared.settings_facts());
             crate::stores::window::WindowStores {
                 external_player: Some(crate::root::external_player::build_external_player_store()),
+                shared: Some(shared),
                 ..Default::default()
             }
             .provide();

@@ -132,11 +132,12 @@ pub(super) fn cell(
     let colors = computed(move || {
         let overlay = match ui.chrome.mode.get() {
             ViewMode::Overlay => Some(crate::theme::overlay_alpha(
-                &crate::wiring::settings_wiring::read(ui.app),
+                &crate::wiring::settings_wiring::read(ui.owner),
             )),
             ViewMode::Guide | ViewMode::Fullscreen => None,
         };
-        let (g, window) = ui.app.theme.with(|t| (t.guide(), t.background.window));
+        let theme = crate::root::shared::theme(ui.owner);
+        let (g, window) = (theme.guide(), theme.background.window);
         colors(look.get(), dim.get(), &g, window, overlay)
     });
     let title_text = move || {

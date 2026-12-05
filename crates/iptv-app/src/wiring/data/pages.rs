@@ -15,7 +15,7 @@ thread_local! {
 /// other pages once every window's guide is back at now.
 pub fn bind(ui: Ui) {
     effect(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         let archive = match (
             crate::root::player::playing(ui.owner),
             crate::root::player::playback(ui.owner),
@@ -33,15 +33,15 @@ pub fn bind(ui: Ui) {
             );
         });
     });
-    bind_window(ui.app, ui.owner, crate::root::player::surface(ui.owner));
+    bind_window(ui.owner, crate::root::player::surface(ui.owner));
 }
 
 /// The guide of the window on `surface` (the main window's, or a player
 /// window's own): while it shows another time than now, the older days
 /// stay.
-pub fn bind_window(app: crate::SharedUi, owner: Owner, surface: usize) {
+pub fn bind_window(owner: Owner, surface: usize) {
     effect(move || {
-        app.data_version.get();
+        crate::root::shared::data_version(owner);
         let focus = crate::root::guide::focus(owner);
         let home = focus.window == home_window(focus.now);
         untracked(|| set_away(surface, !home));

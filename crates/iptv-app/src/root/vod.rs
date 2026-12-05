@@ -164,23 +164,22 @@ fn problem(kind: ImportErrorKind) -> ImportProblem {
 }
 
 /// Every enabled playlist as the VOD empty-state model reads them for `kind`.
-pub(crate) fn source_vods(app: crate::SharedUi, kind: Kind) -> Vec<SourceVod> {
-    app.library.version.get();
-    let settings = crate::wiring::settings_wiring::read(app);
+pub(crate) fn source_vods(owner: Owner, kind: Kind) -> Vec<SourceVod> {
+    crate::root::shared::library_version(owner);
+    let settings = crate::wiring::settings_wiring::read(owner);
     let playlists = crate::wiring::runtime_owner::runtime()
         .playlists()
         .unwrap_or_default();
-    app.library.activity.with(|activity| {
-        playlists
-            .iter()
-            .filter(|p| p.policy.enabled)
-            .map(|p| {
-                let target = iptv_settings::Target::playlist(p.id.0.to_string());
-                let imports = settings.bool(iptv_settings::keys::PLAYLISTS_INCLUDE_VOD, &target);
-                source_vod(p, kind, imports, activity.get(&p.id))
-            })
-            .collect()
-    })
+    let activity = crate::root::shared::library_activity(owner);
+    playlists
+        .iter()
+        .filter(|p| p.policy.enabled)
+        .map(|p| {
+            let target = iptv_settings::Target::playlist(p.id.0.to_string());
+            let imports = settings.bool(iptv_settings::keys::PLAYLISTS_INCLUDE_VOD, &target);
+            source_vod(p, kind, imports, activity.get(&p.id))
+        })
+        .collect()
 }
 
 fn source_vod(

@@ -37,8 +37,8 @@ fn target() -> f32 {
     }
 }
 
-fn panel(app: crate::SharedUi) -> Rgba {
-    tint(app.theme.with(|t| t.background.panel), PANEL_ALPHA)
+fn panel(owner: Owner) -> Rgba {
+    tint(crate::root::shared::theme(owner).background.panel, PANEL_ALPHA)
 }
 
 /// Add screen (or the device's limit) and Exit multiview, at the top
@@ -94,7 +94,7 @@ pub fn toolbar(ui: Ui) -> impl IntoElement {
                         .px(px(8.0))
                         .py(px(6.0))
                         .rounded(px(RADIUS_LARGE))
-                        .bg(move || panel(ui.app))
+                        .bg(move || panel(ui.owner))
                         .on_mouse_enter(move |_: &MouseEvent| {
                             crate::playback::play_bar::hover(ui, true)
                         })
@@ -136,7 +136,7 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
     let several = move || with_state(ui.owner, |m| m.tiles().len() > 1).unwrap_or(false);
     let shown = computed(move || multiview::chrome_shows(ui) && several());
     let name = move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         with_state(ui.owner, |m| {
             m.tiles().get(index).map(|t| channel_name(t.channel))
         })
@@ -172,7 +172,7 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
             .rounded(px(size / 2.0))
             .items_center()
             .justify_center()
-            .bg(move || panel(ui.app))
+            .bg(move || panel(ui.owner))
             .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA * 3)))
             .on_press(move || act(ui, index))
             .child(
@@ -248,7 +248,7 @@ pub fn hint(ui: Ui) -> impl IntoElement {
                     .px(px(14.0))
                     .py(px(5.0))
                     .rounded(px(RADIUS_LARGE))
-                    .bg(move || panel(ui.app))
+                    .bg(move || panel(ui.owner))
                     .text_size(px(OSD_BADGE))
                     .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
             )

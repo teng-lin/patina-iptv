@@ -76,7 +76,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .border(px(3.0))
         .border_color(move || {
             tint(
-                ui.app.theme.with(|t| t.accent.light),
+                crate::root::shared::theme(ui.owner).accent.light,
                 if focused() { 255 } else { 0 },
             )
         })
@@ -84,7 +84,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .h(move || px(header_now().2))
         .rounded(px(PREVIEW_RADIUS))
         .bg(move || {
-            let cell = ui.app.theme.with(|t| t.guide().cell);
+            let cell = crate::root::shared::theme(ui.owner).guide().cell;
             if idle() {
                 crate::guide::grid::fill(ui, cell)
             } else {
@@ -121,7 +121,7 @@ fn preview_ring(ui: Ui) -> impl IntoElement {
         .h(move || px(header_now().2 + 2.0 * RING))
         .border(px(RING))
         .rounded(px(PREVIEW_RADIUS + RING))
-        .border_color(move || rgb(ui.app.theme.with(|t| t.background.window)))
+        .border_color(move || rgb(crate::root::shared::theme(ui.owner).background.window))
         .opacity(move || {
             let shown = ui.chrome.mode.get() == ViewMode::Guide
                 && crate::root::player::facts(ui.owner).is_some_and(|f| f.has_active_playback());
@@ -194,7 +194,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     let settled = settled(ui, program);
     // Read once per focused program (a stored guide reads it from disk).
     let description = computed(move || {
-        ui.app.guide_pages.get();
+        crate::root::shared::guide_pages(ui.owner);
         settled.with(|p| {
             let (_, _, _, ch, p) = (*p)?;
             let schedule = crate::wiring::runtime_owner::schedule();
@@ -204,13 +204,13 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     let favorite = move || {
         program
             .with(|p| p.map(|p| p.3))
-            .is_some_and(|ch| ui.app.favorites.with(|f| f.contains(&ch)))
+            .is_some_and(|ch| crate::root::shared::favorites_contains(ui.owner, ch))
     };
     let live =
         move || program.with(|p| p.is_some_and(|(_, now, _, _, p)| p.airing(now) == Airing::Live));
     let single_playlist = computed(move || {
-        ui.app.library.version.get();
-        let shown = ui.app.library.shown.get()?;
+        crate::root::shared::library_version(ui.owner);
+        let shown = crate::root::shared::library_shown(ui.owner)?;
         iptv_runtime::data::library::playlists(&crate::wiring::runtime_owner::runtime())
             .ok()?
             .into_iter()
@@ -219,7 +219,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     });
     let channel = computed(move || program.with(|p| p.map(|p| p.3)));
     let labels = computed(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         channel.get().map_or_else(
             || (String::new(), String::new()),
             |channel| {
@@ -271,7 +271,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
                         .test_id("guide-header-favorite")
                         .flex_shrink_0()
                         .text_size(move || size.text_px(HEADER_TIMES))
-                        .text_color(move || rgb(ui.app.theme.with(|t| t.accent.light))),
+                        .text_color(move || rgb(crate::root::shared::theme(ui.owner).accent.light)),
                 ),
         )
         .child(
@@ -369,7 +369,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
                                         0.0
                                     })
                                 })
-                                .bg(move || rgb(ui.app.theme.with(|t| t.accent.light))),
+                                .bg(move || rgb(crate::root::shared::theme(ui.owner).accent.light)),
                         ),
                 )
                 .child(
@@ -455,7 +455,7 @@ pub fn header(ui: Ui) -> impl IntoElement {
             crate::root::organization::guide_order_open(ui.owner)
         })
         .pointer_events(move || crate::wiring::navigation::guide_chrome_pointer_events(ui.screens))
-        .bg(move || ui.surface(ui.app.theme.with(|t| t.background.window)))
+        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.window))
         .child(
             view()
                 .h(move || px(header_now().0))

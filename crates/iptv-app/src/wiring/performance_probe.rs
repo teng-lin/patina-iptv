@@ -42,7 +42,7 @@ pub(crate) fn bind(ui: Ui) {
             return;
         }
         if !crate::kit::startup::marked("guide frame")
-            || ui.app.library.shown.get_untracked().is_none()
+            || crate::root::shared::library_shown_untracked(ui.owner).is_none()
             || crate::root::guide::visible_rows_untracked(ui.owner).is_none()
         {
             return;

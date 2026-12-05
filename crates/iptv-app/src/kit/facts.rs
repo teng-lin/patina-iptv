@@ -11,15 +11,47 @@ use nsh_core::prelude::{Signal, Stored, stored};
 
 use crate::{Input, theme::Theme};
 
+/// Read-only projection of the app-wide theme signal.
+#[derive(Clone, Copy)]
+pub(crate) struct ThemeFacts {
+    theme: Signal<Theme>,
+}
+
+impl ThemeFacts {
+    pub(crate) fn new(theme: Signal<Theme>) -> Self {
+        Self { theme }
+    }
+
+    pub(crate) fn with<R>(self, read: impl FnOnce(&Theme) -> R) -> R {
+        self.theme.with(read)
+    }
+}
+
+/// Read-only projection of the app-wide settings revision signal.
+#[derive(Clone, Copy)]
+pub(crate) struct SettingsFacts {
+    revision: Signal<u64>,
+}
+
+impl SettingsFacts {
+    pub(crate) fn new(revision: Signal<u64>) -> Self {
+        Self { revision }
+    }
+
+    pub(crate) fn version(self) -> u64 {
+        self.revision.get()
+    }
+}
+
 /// Read-only presentation facts for a window.
 #[derive(Clone, Copy)]
 pub(crate) struct Kit {
-    theme: Signal<Theme>,
+    theme: ThemeFacts,
     input: Signal<Input>,
 }
 
 impl Kit {
-    pub(crate) fn new(theme: Signal<Theme>, input: Signal<Input>) -> Self {
+    pub(crate) fn new(theme: ThemeFacts, input: Signal<Input>) -> Self {
         Self { theme, input }
     }
 
@@ -75,7 +107,7 @@ mod tests {
         let (owner, result) = create_root(|| {
             let theme = signal(Theme::default());
             let input = signal(Input::Keys);
-            let kit = Kit::new(theme, input);
+            let kit = Kit::new(ThemeFacts::new(theme), input);
             assert!(kit.keys_shown());
             assert_eq!(
                 kit.with_theme(|t| t.background.panel),

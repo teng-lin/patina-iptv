@@ -317,7 +317,7 @@ fn back(ui: Ui, back_action: fn(Ui) -> bool) -> impl IntoElement {
 /// The round ‹'s color over video (the player's, the guide's over its
 /// preview): the bar's panel.
 pub(crate) fn back_bg(ui: Ui) -> impl Fn() -> Rgba + Copy + 'static {
-    move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA)
+    move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA)
 }
 
 /// The bar's margin at the window's sides and bottom, and the panel's padding
@@ -434,7 +434,7 @@ fn bar_now(ui: Ui) -> impl IntoElement {
             );
         }
     });
-    let panel = move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA);
+    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
     view()
         .absolute()
         .left(px(0.0))
@@ -543,7 +543,7 @@ fn button(ui: Ui, control: Control, size: f32) -> View {
         .border(px(2.0))
         .border_color(move || {
             tint(
-                ui.app.theme.with(|t| t.accent.light),
+                crate::root::shared::theme(ui.owner).accent.light,
                 if focused(ui, control) || destination_open(ui.screens, ui.owner, control) {
                     255
                 } else {
@@ -585,7 +585,7 @@ fn button(ui: Ui, control: Control, size: f32) -> View {
                         {
                             crate::theme::RECORDING
                         } else if destination_active(ui.owner, control) {
-                            ui.app.theme.with(|t| t.accent.light)
+                            crate::root::shared::theme(ui.owner).accent.light
                         } else {
                             WHITE
                         },
@@ -1102,7 +1102,7 @@ fn icon(ui: Ui, c: Control, window: Option<&nsh_core::element::desktop::WindowRe
         Control::NextChannel => Icon::ChannelNext,
         Control::Favorite
             if crate::root::player::playing(ui.owner)
-                .is_some_and(|ch| ui.app.favorites.with(|f| f.contains(&ch))) =>
+                .is_some_and(|ch| crate::root::shared::favorites_contains(ui.owner, ch)) =>
         {
             Icon::StarFilled
         }

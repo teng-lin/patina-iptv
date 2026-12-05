@@ -40,13 +40,13 @@ pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuS
         guide_offset: Rc::new(crate::playback::player::guide_offset),
         allow_guide_channel: Rc::new(crate::playback::player::allow_guide_channel),
         missing_favorites_banner: Rc::new(move || {
-            crate::guide::missing_favorites::banner_shown(ui.app, ui.owner, ui.screens)
+            crate::guide::missing_favorites::banner_shown(ui.owner, ui.screens)
         }),
         missing_favorites_confirm: Rc::new(move || {
             crate::guide::missing_favorites::confirm_removal(ui.owner);
         }),
         missing_favorites_dismiss: Rc::new(move || {
-            crate::guide::missing_favorites::dismiss(ui.app);
+            crate::guide::missing_favorites::dismiss(ui.owner);
         }),
         playback_context: Rc::new(move || {
             (
@@ -62,9 +62,9 @@ pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuS
         select_archive: Rc::new(move |list, ch, program, playing_context| {
             crate::playback::archive_playback::select(ui, list, ch, program, playing_context);
         }),
-        live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui.app, ch)),
-        shown_source: Rc::new(move || ui.app.library.shown.get_untracked()),
-        is_favorite: Rc::new(move |ch| ui.app.favorites.with(|f| f.contains(&ch))),
+        live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui.owner, ch)),
+        shown_source: Rc::new(move || crate::root::shared::library_shown_untracked(ui.owner)),
+        is_favorite: Rc::new(move |ch| crate::root::shared::favorites_contains(ui.owner, ch)),
         recording_channel_action: Rc::new(move |origin| {
             crate::root::recordings::channel_menu_action(ui.owner, origin)
         }),
@@ -180,13 +180,13 @@ pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuS
 }
 
 /// Binds reactive external-state sync for `store` (must run after [`WindowStores::provide`]).
-pub(crate) fn bind(owner: Owner, app: crate::SharedUi, store: MenuStore) {
+pub(crate) fn bind(owner: Owner, store: MenuStore) {
     effect(move || {
         store.is_menu_open();
-        app.guide_data();
-        app.library.version.get();
-        app.settings.get();
-        app.favorites.with(|_| ());
+        crate::root::shared::guide_data(owner);
+        crate::root::shared::library_version(owner);
+        crate::root::shared::settings_version(owner);
+        let _ = crate::root::shared::favorites(owner);
         crate::root::guide::focus_now(owner);
         crate::root::player_windows::subscribe(owner);
         crate::root::multiview::subscribe(owner);

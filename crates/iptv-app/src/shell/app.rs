@@ -58,7 +58,7 @@ use crate::wiring::runtime_owner::{self, runtime};
 use crate::wiring::{data, device_wiring, runtime_wiring, settings, settings_wiring};
 #[cfg(feature = "test-support")]
 use crate::wiring::{guide_window_walkthrough, performance_probe};
-use crate::{IOS, Input, SharedUi, Ui, ViewMode, pointer_down, pointer_input};
+use crate::{IOS, Input, Ui, ViewMode, pointer_down, pointer_input};
 
 #[component]
 pub fn App() -> impl IntoElement {
@@ -180,7 +180,8 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     startup::mark("settings loaded");
     // Establish host-report signals before eager feature bindings subscribe.
     let device_bridge = device_wiring::bridge();
-    let ui = Ui::new(SharedUi::new());
+    let shared = crate::root::shared::build_shared_store();
+    let ui = Ui::new(shared.settings_facts());
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store();
     let external_player_store = crate::root::external_player::build_external_player_store();
@@ -204,7 +205,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 crate::root::live_tune::enforce(ui);
             })),
             on_settings_changed: Some(std::rc::Rc::new(move || {
-                settings_wiring::refresh(ui.app);
+                settings_wiring::refresh(ui.owner);
             })),
         },
     );
@@ -261,9 +262,9 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                     store.open_on_demand(source);
                 }
             }),
-            source_vods: std::rc::Rc::new(move |kind| crate::root::vod::source_vods(ui.app, kind)),
+            source_vods: std::rc::Rc::new(move |kind| crate::root::vod::source_vods(ui.owner, kind)),
             navigation_offered: std::rc::Rc::new(move || {
-                ui.app.library.version.get();
+                crate::root::shared::library_version(ui.owner);
                 (
                     !lists::live_only(),
                     crate::wiring::capabilities::recordings_library(ui.owner),
@@ -309,7 +310,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 parental.request(iptv_core::parental::Target::settings(), done);
             }),
             on_settings_changed: std::rc::Rc::new(move || {
-                settings_wiring::refresh(ui.app);
+                settings_wiring::refresh(ui.owner);
             }),
         },
     );
@@ -321,8 +322,8 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         crate::root::organization::hooks(ui),
     );
     effect(move || {
-        ui.app.library.version.get();
-        ui.app.settings.get();
+        shared.library_version();
+        shared.settings_version();
         untracked(|| organization.reload());
     });
     let custom_groups = CustomGroupsStore::new(
@@ -483,18 +484,18 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         },
     );
     effect(move || {
-        ui.app.library.version.get();
-        ui.app.settings.get();
+        shared.library_version();
+        shared.settings_version();
         untracked(|| playlists.reload());
     });
     effect(move || {
-        let shown = ui.app.library.shown.get();
-        let all = ui.app.library.all.get();
-        let activity = ui
-            .app
-            .library
-            .activity
-            .with(|a| a.iter().map(|(id, act)| (*id, map_activity(act))).collect());
+        let shown = shared.library_shown();
+        let all = shared.library_all();
+        let activity = shared
+            .library_activity()
+            .into_iter()
+            .map(|(id, act)| (id, map_activity(&act)))
+            .collect();
         untracked(|| {
             playlists.sync_library(LibrarySync {
                 shown,
@@ -504,24 +505,25 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         });
     });
     effect(move || {
-        ui.app.library.version.get();
+        shared.library_version();
         untracked(|| custom_groups.reload());
     });
     effect(move || {
-        ui.app.library.version.get();
-        ui.app.settings.get();
-        ui.app.data_version.get();
+        shared.library_version();
+        shared.settings_version();
+        shared.data_version();
         untracked(|| epg_sources.reload());
     });
     let favorites_editor =
         crate::root::favorites_editor::build_favorites_editor_store(ui, Rc::clone(&rt));
-    let media = crate::root::media::build_media_store(ui, player_store.surface());
+    let media =
+        crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
     let multiview = crate::root::multiview::build_multiview_store();
-    let panels = crate::root::panels::build_panels_store(ui.app.epoch);
+    let panels = crate::root::panels::build_panels_store(shared.epoch());
     let pip = crate::root::pip::build_pip_store();
-    let play_bar = crate::root::play_bar::build_play_bar_store(ui.owner, ui.app.epoch);
+    let play_bar = crate::root::play_bar::build_play_bar_store(ui.owner, shared.epoch());
     let player_windows = crate::root::player_windows::build_player_windows_store();
-    let rate_match = crate::root::rate_match::build_rate_match_store(ui.owner, ui.app.epoch);
+    let rate_match = crate::root::rate_match::build_rate_match_store(ui.owner, shared.epoch());
     let channels_list = crate::root::channels_list::build_channels_list_store(ui);
     let chooser = crate::root::chooser::build_chooser_store(ui, Rc::clone(&rt));
     effect(move || {
@@ -532,7 +534,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let settings_store = crate::root::settings_screen::build_settings_store(ui, Rc::clone(&rt));
     let menu = crate::root::menu::build_menu_store(ui, Rc::clone(&rt), player_store.surface());
     effect(move || {
-        ui.app.settings.get();
+        shared.settings_version();
         untracked(|| remote_editor.on_settings_changed());
     });
     let remote_keys = computed(crate::shell::input::keys_now);
@@ -573,12 +575,13 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         remote_editor: Some(remote_editor),
         search: Some(search),
         settings: Some(settings_store),
+        shared: Some(shared),
         updates: Some(updates),
         vod: Some(vod),
         wizard: Some(wizard),
     }
     .provide();
-    crate::root::menu::bind(ui.owner, ui.app, menu);
+    crate::root::menu::bind(ui.owner, menu);
     LiveTuneEpoch::new().provide();
     let touch = TouchHook::new(move || ui.touched());
     settings_wiring::bind(ui);
@@ -596,7 +599,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         }
     });
     effect(move || {
-        let _ = ui.app.data_version.get();
+        let _ = crate::root::shared::data_version(ui.owner);
         search.on_data_changed();
     });
     // A cast firewall prompt still waiting to continue has nothing to send once playback ends.
@@ -631,7 +634,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             if video::backdrop_clear(ui) {
                 rgba(0)
             } else {
-                rgb(ui.app.theme.with(|t| t.background.window))
+                rgb(crate::root::shared::theme(ui.owner).background.window)
             }
         })
         // A moving mouse over full-screen video shows the player panels.
@@ -710,7 +713,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         // window only; the app shows where it went.
         .child(when(
             move || pip::beside_app(ui.owner),
-            move || pip_placeholder(ui.app),
+            move || pip_placeholder(ui.owner),
         ))
         // A desktop's picture in picture: this window made compact, its
         // controls over the video (the UI above is hidden meanwhile).
@@ -737,6 +740,7 @@ fn install_secondary_window_stores(
     surface: usize,
 ) -> crate::stores::window::SecondaryStores {
     let rt = runtime();
+    let local_shared = crate::root::shared::share_from(parent.owner);
     let (local_player, local_native_player) =
         crate::root::player::build_secondary_player_store(parent.owner, surface);
     let local_guide = crate::root::guide::build_secondary_guide_store(parent.owner);
@@ -753,7 +757,7 @@ fn install_secondary_window_stores(
                 crate::root::live_tune::enforce(parent);
             })),
             on_settings_changed: Some(std::rc::Rc::new(move || {
-                settings_wiring::refresh(local.app);
+                settings_wiring::refresh(local.owner);
             })),
         },
     );
@@ -768,8 +772,8 @@ fn install_secondary_window_stores(
         crate::root::organization::hooks(local),
     );
     effect(move || {
-        local.app.library.version.get();
-        local.app.settings.get();
+        local_shared.library_version();
+        local_shared.settings_version();
         untracked(|| local_organization.reload());
     });
     let search_registry = WindowStores::of(parent.owner)
@@ -785,10 +789,15 @@ fn install_secondary_window_stores(
         LiveKeyboardPort,
         crate::root::search::hooks(local),
     );
-    let local_media = crate::root::media::build_media_store(local, local_player.surface());
-    let local_panels = crate::root::panels::build_panels_store(local.app.epoch);
+    let local_media = crate::root::media::build_media_store(
+        local,
+        local_player.surface(),
+        local_shared.epoch(),
+    );
+    let local_panels = crate::root::panels::build_panels_store(local_shared.epoch());
     let local_pip = crate::root::pip::build_pip_store();
-    let local_play_bar = crate::root::play_bar::build_play_bar_store(local.owner, local.app.epoch);
+    let local_play_bar =
+        crate::root::play_bar::build_play_bar_store(local.owner, local_shared.epoch());
     let local_player_windows = WindowStores::of(parent.owner)
         .player_windows
         .unwrap_or_else(crate::root::player_windows::build_player_windows_store);
@@ -828,12 +837,13 @@ fn install_secondary_window_stores(
         remote_editor: None,
         search: Some(local_search),
         settings: None,
+        shared: Some(local_shared),
         updates: None,
         vod: None,
         wizard: None,
     }
     .provide();
-    crate::root::menu::bind(local.owner, local.app, local_menu);
+    crate::root::menu::bind(local.owner, local_menu);
     LiveTuneEpoch::new().provide();
     effect(move || {
         if local.chrome.mode.get() != ViewMode::Fullscreen {
@@ -841,7 +851,7 @@ fn install_secondary_window_stores(
         }
     });
     effect(move || {
-        let _ = local.app.data_version.get();
+        let _ = crate::root::shared::data_version(local.owner);
         local_search.on_data_changed();
     });
     crate::stores::window::SecondaryStores {
@@ -858,12 +868,13 @@ fn install_secondary_window_stores(
         player: local_player,
         player_windows: local_player_windows,
         search: local_search,
+        shared: local_shared,
     }
 }
 
 /// What covers the video while the iPad's picture-in-picture window plays
 /// it: the window's background and a line saying so.
-fn pip_placeholder(app: SharedUi) -> View {
+fn pip_placeholder(owner: Owner) -> View {
     let size = crate::kit::scale::Scale::new();
     view()
         .test_id("pip-placeholder")
@@ -871,7 +882,7 @@ fn pip_placeholder(app: SharedUi) -> View {
         .inset_0()
         .items_center()
         .justify_center()
-        .bg(move || rgb(app.theme.with(|t| t.background.window)))
+        .bg(move || rgb(crate::root::shared::theme(owner).background.window))
         .child(
             text(tr("Picture in picture is already open"))
                 .text_size(move || size.text_px(fonts::TITLE))
@@ -1190,7 +1201,7 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
     // The groups column shows the selected group when it opens or moves.
     effect(move || {
         if shown.get()
-            && let Some(position) = lists::visible_entries(ui.app).position(group.get())
+            && let Some(position) = lists::visible_entries(ui.owner).position(group.get())
         {
             groups.scroll_to_index(position as u32, percentage(0.5), px(0.0), false);
         }

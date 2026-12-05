@@ -16,7 +16,7 @@ use crate::kit::i18n::tr;
 use crate::kit::overlay::Overlay;
 use crate::stores::rate_match::{RateMatchPort, RateMatchStore};
 use crate::stores::window::WindowStores;
-use crate::{Playback, SharedUi, Ui, ViewMode};
+use crate::{Playback, Ui, ViewMode};
 
 const FILE: &str = "display_modes";
 
@@ -76,8 +76,8 @@ fn store(owner: Owner) -> Option<RateMatchStore> {
     WindowStores::of(owner).rate_match
 }
 
-fn enabled(app: SharedUi) -> bool {
-    let on = crate::wiring::settings_wiring::read(app).bool(keys::AFR, &Target::Global);
+fn enabled(owner: Owner) -> bool {
+    let on = crate::wiring::settings_wiring::read(owner).bool(keys::AFR, &Target::Global);
     on && crate::wiring::settings_offer::offer(crate::wiring::device::current(), keys::AFR.as_str())
         != Offer::Hidden
 }
@@ -156,12 +156,11 @@ pub(crate) fn build_rate_match_store(owner: Owner, epoch: Instant) -> RateMatchS
 
 /// Binds reactive display, source, scene, and mode-report feeds to [`RateMatchStore`].
 pub(crate) fn bind(ui: Ui, store: RateMatchStore) {
-    let app = ui.app;
     effect(move || {
         store.set_timeouts(stretched(TRIAL_MS), stretched(NOTICE_MS));
     });
     effect(move || {
-        let on = enabled(app);
+        let on = enabled(ui.owner);
         untracked(|| store.set_enabled(on));
     });
     effect(move || {

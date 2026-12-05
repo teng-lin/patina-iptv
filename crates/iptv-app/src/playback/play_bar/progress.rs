@@ -84,7 +84,7 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
         }
         super::used(ui);
     };
-    let accent = move || rgb(ui.app.theme.with(|t| t.accent.light));
+    let accent = move || rgb(crate::root::shared::theme(ui.owner).accent.light);
     let time = move |s: Box<dyn Fn() -> String>| {
         text(s)
             .w(px(64.0))
@@ -171,7 +171,7 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
                         .border(px(2.0))
                         .border_color(move || {
                             tint(
-                                ui.app.theme.with(|t| t.accent.light),
+                                crate::root::shared::theme(ui.owner).accent.light,
                                 if super::focused(
                                     ui,
                                     iptv_presentation::play_bar::Control::Timeline,

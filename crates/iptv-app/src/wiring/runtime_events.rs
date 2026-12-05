@@ -19,7 +19,10 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
         }
         RuntimeEvent::SchedulePresented(steps) => crate::kit::startup::shown(&steps),
         RuntimeEvent::CatalogChanged => {
-            ui.app.data_version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpDataVersion,
+            );
             crate::wiring::tasks::spawn_in_app(async move {
                 let _ = crate::wiring::runtime_owner::runtime()
                     .parental_refresh()
@@ -39,34 +42,46 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
         }
         RuntimeEvent::BackupProgress(phase) => {
             log::debug!("iptv backup: {phase:?}");
-            ui.app.settings.update(|version| *version += 1);
+            crate::root::shared::apply(ui.owner, crate::root::shared::SharedCommand::BumpSettings);
         }
         RuntimeEvent::FavoritesChanged {
             channels,
             has_vod,
             any_vod,
         } => {
-            ui.app.favorites.set(channels);
-            ui.app.has_vod.set(has_vod);
-            ui.app.any_vod.set(any_vod);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::SetFavorites(channels),
+            );
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::SetVod { has_vod, any_vod },
+            );
             crate::guide::lists::favorites_changed(ui);
-            ui.app.list_version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpListVersion,
+            );
         }
         RuntimeEvent::FavoriteOrderChanged => {
             crate::guide::lists::favorites_changed(ui);
-            ui.app.list_version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpListVersion,
+            );
         }
-        RuntimeEvent::RefreshProgress(source, activity) => {
-            ui.app.library.activity.update(|activities| {
-                if let Some(activity) = activity {
-                    activities.insert(source, activity);
-                } else {
-                    activities.remove(&source);
-                }
-            })
-        }
-        RuntimeEvent::BrowsingAll(all) => ui.app.library.all.set(all),
-        RuntimeEvent::ShownSource(source) => ui.app.library.shown.set(source),
+        RuntimeEvent::RefreshProgress(source, activity) => crate::root::shared::apply(
+            ui.owner,
+            crate::root::shared::SharedCommand::SetLibraryActivity(source, activity),
+        ),
+        RuntimeEvent::BrowsingAll(all) => crate::root::shared::apply(
+            ui.owner,
+            crate::root::shared::SharedCommand::SetLibraryAll(all),
+        ),
+        RuntimeEvent::ShownSource(source) => crate::root::shared::apply(
+            ui.owner,
+            crate::root::shared::SharedCommand::SetLibraryShown(source),
+        ),
         RuntimeEvent::ScheduleChanged {
             previous,
             current,
@@ -76,9 +91,10 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
         RuntimeEvent::SourceChanged => crate::playback::player::source_changed(ui),
         RuntimeEvent::AccountStreams(limit) => {
             crate::playback::multiview::set_account_streams(limit);
-            if ui.app.account_streams.get_untracked() != limit {
-                ui.app.account_streams.set(limit);
-            }
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::SetAccountStreams(limit),
+            );
         }
         RuntimeEvent::ForgetSource(source) => crate::playback::player::forget_source(source),
         RuntimeEvent::OpenPlaylists => crate::root::playlists::open(ui),
@@ -103,12 +119,20 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
                 ui.show_playing();
             }
         }
-        RuntimeEvent::GuideChanged => ui.app.guide_pages.update(|version| *version += 1),
+        RuntimeEvent::GuideChanged => crate::root::shared::apply(
+            ui.owner,
+            crate::root::shared::SharedCommand::BumpGuidePages,
+        ),
         RuntimeEvent::LibraryChanged => {
-            ui.app.library.version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpLibraryVersion,
+            );
             crate::playback::external_player::enforce(ui.owner);
         }
-        RuntimeEvent::SettingsChanged => ui.app.settings.update(|version| *version += 1),
+        RuntimeEvent::SettingsChanged => {
+            crate::root::shared::apply(ui.owner, crate::root::shared::SharedCommand::BumpSettings)
+        }
     }
 }
 
@@ -136,16 +160,21 @@ fn schedule_changed(
         });
         if let ScheduleCause::Catalog { has_vod, any_vod } = cause {
             crate::guide::clock::mark_shown();
-            if !ui.app.library.catalog_shown.get_untracked() {
-                ui.app.library.catalog_shown.set(true);
+            if !crate::root::shared::library_catalog_shown_untracked(ui.owner) {
+                crate::root::shared::apply(
+                    ui.owner,
+                    crate::root::shared::SharedCommand::SetLibraryCatalogShown(true),
+                );
             }
             if crate::root::player::playing_untracked(ui.owner)
                 .is_some_and(|ch| ch >= current.channel_count())
             {
                 crate::playback::player::row_dropped(ui, &*current);
             }
-            ui.app.has_vod.set(has_vod);
-            ui.app.any_vod.set(any_vod);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::SetVod { has_vod, any_vod },
+            );
         }
         crate::guide::lists::restore(ui, kept, current.clone());
         if catalog_changed {
@@ -155,13 +184,19 @@ fn schedule_changed(
             );
             crate::root::menu::catalog_changed(ui.owner);
             crate::root::favorites_editor::close(ui);
-            ui.app.data_version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpDataVersion,
+            );
         }
         crate::playback::player::enforce_guide_blocks(ui, &*current);
         if catalog_changed {
             crate::playback::external_player::enforce(ui.owner);
         } else {
-            ui.app.data_version.update(|version| *version += 1);
+            crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::BumpDataVersion,
+            );
         }
     });
     debug_assert!(Rc::ptr_eq(

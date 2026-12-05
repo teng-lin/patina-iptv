@@ -29,6 +29,7 @@ pub(crate) mod recordings;
 pub(crate) mod remote_editor;
 pub(crate) mod search;
 pub(crate) mod settings_screen;
+pub(crate) mod shared;
 pub(crate) mod updates;
 pub(crate) mod vod;
 pub(crate) mod wizard;

@@ -1,12 +1,9 @@
 //! Window presentation handles (`Ui`, `SharedUi`, and per-domain sub-handles)
 //! and small view helpers shared across the app.
 
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use iptv_presentation::player_options::PictureSettings;
 use nsh_core::prelude::*;
-use nsh_core::time::Instant;
 
 use crate::guide::Program;
 use crate::kit::{mode, overlay::Overlay, ui_kit};
@@ -16,7 +13,7 @@ use crate::theme::{self, Theme};
 #[cfg(feature = "test-support")]
 use crate::wiring::performance_probe;
 use crate::wiring::runtime_owner::schedule;
-use crate::wiring::{data, settings_wiring};
+use crate::wiring::settings_wiring;
 
 /// The last kind of input (`iptv_presentation::input_mode`): the focus fill and key
 /// hints only show for keys, as in Android's touch mode.
@@ -74,44 +71,10 @@ pub struct Stats {
     pub max_us: u128,
 }
 
-/// Application-wide signals deliberately shared by every presentation window.
-#[derive(Clone, Copy)]
-pub struct SharedUi {
-    /// Ordered favorites/recent lists changed, including while a popup owns its list.
-    pub list_version: Signal<u64>,
-    pub theme: Signal<Theme>,
-    /// The app's monotonic clock origin (core state machines take ms), on
-    /// the engine's clock: the one its timers run on.
-    pub epoch: Instant,
-    /// The favorite channels on screen (catalog channels); kept by key
-    /// and changed through `favorites.rs`.
-    pub favorites: Signal<BTreeSet<usize>>,
-    /// The source has movies or shows (the rail lists them).
-    pub has_vod: Signal<bool>,
-    /// Some enabled playlist has movies or shows: the rail's cross-source
-    /// Continue watching and Recently added entries.
-    pub any_vod: Signal<bool>,
-    /// Bumped when the guide data changes (views re-read `schedule()`).
-    pub data_version: Signal<u64>,
-    /// Bumped when an older day of the guide was paged in (`data/pages.rs`):
-    /// views showing programs re-read them ([`Ui::guide_data`]).
-    pub guide_pages: Signal<u64>,
-    pub picture: Signal<PictureSettings>,
-    /// The stored playlists: which one is shown, their refreshes (`data.rs`).
-    pub library: data::Library,
-    /// Bumped when a setting changes; read values with `settings_wiring::read`.
-    pub settings: Signal<u64>,
-    /// The streams the shown source's account allows at once, when it
-    /// says (the runtime's, `multiview::account_limit`, as a signal for
-    /// the gates that follow it).
-    pub account_streams: Signal<Option<u32>>,
-}
-
 /// One window's presentation. Copying handles is only for regions of that window;
 /// a new window must allocate fresh state through `Ui::new`.
 #[derive(Clone, Copy)]
 pub struct Ui {
-    pub app: SharedUi,
     /// Owns work that must survive changes to controls inside this window.
     pub(crate) owner: Owner,
     #[allow(dead_code)]
@@ -152,39 +115,6 @@ pub(crate) struct ChromeUi {
     on_touch: Stored<Option<Rc<dyn Fn()>>>,
 }
 
-impl SharedUi {
-    pub(crate) fn new() -> Self {
-        Self {
-            list_version: signal(0),
-            theme: signal(Theme::default()),
-            epoch: nsh_core::time::now(),
-            favorites: signal(BTreeSet::new()),
-            has_vod: signal(false),
-            any_vod: signal(false),
-            data_version: signal(0),
-            guide_pages: signal(0),
-            picture: signal(PictureSettings::default()),
-            library: data::Library::new(),
-            settings: signal(0),
-            account_streams: signal(None),
-        }
-    }
-
-    /// Tracks the programs on screen: a new schedule or a day paged in.
-    /// The value changes with either.
-    pub fn guide_data(&self) -> u64 {
-        self.data_version.get() << 32 | (self.guide_pages.get() & 0xFFFF_FFFF)
-    }
-
-    /// Milliseconds since the app started, on the engine's clock (a
-    /// test's manual clock moves it with the timers).
-    pub fn now_ms(&self) -> u64 {
-        nsh_core::time::now()
-            .saturating_duration_since(self.epoch)
-            .as_millis() as u64
-    }
-}
-
 impl ChromeUi {
     pub(crate) fn keys_shown(&self) -> bool {
         self.input.get().key_hints()
@@ -217,9 +147,8 @@ impl ChromeUi {
 impl Ui {
     /// Allocate all presentation state afresh; shared signals and native stream
     /// ownership are supplied explicitly, never inherited from another window.
-    pub(crate) fn new(app: SharedUi) -> Self {
+    pub(crate) fn new(settings: crate::kit::facts::SettingsFacts) -> Self {
         let ui = Self {
-            app,
             owner: Owner::current(),
             guide: GuideUi {},
             playback: PlaybackUi {},
@@ -245,7 +174,7 @@ impl Ui {
                         Input::Keys
                     },
                 ),
-                mode: mode::Mode::new(app.settings),
+                mode: mode::Mode::new(settings),
                 stats: signal(Stats::default()),
                 #[cfg(feature = "test-support")]
                 performance: signal(None),
@@ -278,7 +207,7 @@ impl Ui {
     /// Tracks the programs on screen: a new schedule or a day paged in.
     /// The value changes with either.
     pub fn guide_data(&self) -> u64 {
-        self.app.guide_data()
+        crate::root::shared::guide_data(self.owner)
     }
 
     pub fn keys_shown(&self) -> bool {
@@ -287,7 +216,9 @@ impl Ui {
 
     /// Read-only presentation facts for views that do not take whole `Ui`.
     pub(crate) fn kit(&self) -> crate::kit::facts::Kit {
-        crate::kit::facts::Kit::new(self.app.theme, self.chrome.input)
+        let theme = crate::root::shared::theme_facts(self.owner)
+            .unwrap_or_else(|| crate::kit::facts::ThemeFacts::new(signal(Theme::default())));
+        crate::kit::facts::Kit::new(theme, self.chrome.input)
     }
 
     /// A touch or a click on any control: touch or pointer mode, whichever
@@ -321,7 +252,7 @@ impl Ui {
     pub fn surface(&self, rgb_hex: u32) -> Rgba {
         let alpha = match self.chrome.mode.get() {
             // `appearance.ui_transparency`
-            ViewMode::Overlay => theme::overlay_alpha(&settings_wiring::read(self.app)),
+            ViewMode::Overlay => theme::overlay_alpha(&settings_wiring::read(self.owner)),
             ViewMode::Guide | ViewMode::Fullscreen => 0x00,
         };
         tint(rgb_hex, alpha)
@@ -330,7 +261,7 @@ impl Ui {
     /// Milliseconds since the app started, on the engine's clock (a
     /// test's manual clock moves it with the timers).
     pub fn now_ms(&self) -> u64 {
-        self.app.now_ms()
+        crate::root::shared::now_ms(self.owner)
     }
 }
 

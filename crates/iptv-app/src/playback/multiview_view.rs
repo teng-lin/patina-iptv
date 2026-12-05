@@ -139,8 +139,8 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
         with_state(ui.owner, |m| m.heard_index() == index).unwrap_or(false)
             && crate::root::player_windows::audible(ui.owner).is_none()
     };
-    let accent = move || ui.app.theme.with(|t| t.accent.main);
-    let panel = move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA);
+    let accent = move || crate::root::shared::theme(ui.owner).accent.main;
+    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
     let status = move || surface().map_or(TileStatus::Playing, |s| tile_status(ui, s));
     view()
         .test_id("multiview-tile")
@@ -222,7 +222,7 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
                             .text_color(rgb(WHITE))
                             .bg(move || tint(accent(), FOCUS_ALPHA))
                             .border(px(2.0))
-                            .border_color(move || rgb(ui.app.theme.with(|t| t.accent.light)))
+                            .border_color(move || rgb(crate::root::shared::theme(ui.owner).accent.light))
                             .on_press(move || {
                                 ui.touched();
                                 if let Some(s) = surface() {
@@ -312,15 +312,15 @@ fn warning_content(owner: Owner) -> (String, String, usize) {
 /// a row.
 fn warning(ui: Ui) -> impl IntoElement {
     let content = computed(move || warning_content(ui.owner));
-    let panel = move || tint(ui.app.theme.with(|t| t.background.panel), 0xF0);
-    let accent = move || ui.app.theme.with(|t| t.accent.main);
+    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, 0xF0);
+    let accent = move || crate::root::shared::theme(ui.owner).accent.main;
     let choice = move |i: usize| {
         let focused = move || ui.keys_shown() && content.with(|c| c.2 == i);
         text(warning_label(WARNING_CHOICES[i]))
             .border(px(2.0))
             .border_color(move || {
                 tint(
-                    ui.app.theme.with(|t| t.accent.light),
+                    crate::root::shared::theme(ui.owner).accent.light,
                     if focused() { 255 } else { 0 },
                 )
             })

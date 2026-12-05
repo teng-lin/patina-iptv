@@ -348,7 +348,7 @@ pub(crate) fn layer(ui: Ui) -> impl IntoElement {
                         .px(px(20.0))
                         .py(px(12.0))
                         .rounded(px(RADIUS_LARGE))
-                        .bg(move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA))
+                        .bg(move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA))
                         .opacity(move || {
                             if preview.get().is_some_and(|p| p.committing) {
                                 1.0_f32

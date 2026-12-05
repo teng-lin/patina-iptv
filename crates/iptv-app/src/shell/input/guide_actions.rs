@@ -11,7 +11,7 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
                 crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime());
             if ((key == RemoteKey::Menu && !combined && entry == iptv_presentation::lists::ALL)
                 || (!crate::root::menu::open_group_options(ui.owner, entry)
-                    && ui.app.library.shown.get_untracked().is_none()
+                    && crate::root::shared::library_shown_untracked(ui.owner).is_none()
                     && !combined))
                 && let Some(store) = crate::stores::window::WindowStores::of(ui.owner).wizard
             {
@@ -34,7 +34,7 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
             if !matches!(
                 crate::root::guide::focus_pane(ui.owner),
                 Pane::Guide | Pane::Groups
-            ) || !(crate::guide::missing_favorites::open_from_empty(ui.app, ui.owner)
+            ) || !(crate::guide::missing_favorites::open_from_empty(ui.owner)
                 || crate::root::menu::open_empty_group_settings(ui.owner))
             {
                 crate::guide::lists::ok(ui);

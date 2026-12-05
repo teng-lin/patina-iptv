@@ -28,7 +28,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn show_channel_logos(&self) -> bool {
-        crate::guide::grid::show_channel_logos(self.ui.app)
+        crate::guide::grid::show_channel_logos(self.ui.owner)
     }
 
     fn group_rest_delay(&self) -> Duration {
@@ -40,7 +40,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn visible_entries(&self) -> VisibleEntries {
-        crate::guide::lists::visible_entries(self.ui.app)
+        crate::guide::lists::visible_entries(self.ui.owner)
     }
 
     fn entry_name(&self, entry: usize) -> String {
@@ -74,7 +74,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn channel_row(&self, row: usize) -> Option<ChannelRowFact> {
-        self.ui.app.data_version.get();
+        crate::root::shared::data_version(self.ui.owner);
         let ch = crate::root::guide::list_channel(self.ui.owner, row)?;
         let s = crate::wiring::runtime_owner::schedule();
         let now = crate::root::guide::focus_now(self.ui.owner);
@@ -85,7 +85,7 @@ impl ChannelsListPort for LiveChannelsListPort {
         };
         let p = s.program_at(ch, now);
         let channel_name = s.channel_name(ch).to_owned();
-        let logo = crate::guide::grid::channel_logo(self.ui.app, Some(ch));
+        let logo = crate::guide::grid::channel_logo(self.ui.owner, Some(ch));
         Some(ChannelRowFact {
             heading: format!("{}  {}{playing}", Rows::number(row), channel_name),
             detail: format!(
@@ -99,7 +99,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn preview_info(&self, row: usize) -> Option<PreviewInfoFact> {
-        self.ui.app.data_version.get();
+        crate::root::shared::data_version(self.ui.owner);
         let ch = crate::root::guide::list_channel(self.ui.owner, row)?;
         let s = crate::wiring::runtime_owner::schedule();
         let now = crate::root::guide::focus_now(self.ui.owner);

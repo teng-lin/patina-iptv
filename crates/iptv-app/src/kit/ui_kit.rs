@@ -337,7 +337,7 @@ pub(crate) fn primary_button(
         label,
         move || match mark() {
             Mark::Focused => Mark::Focused.bg(),
-            _ => rgb(ui.app.theme.with(|theme| theme.accent.main)),
+            _ => rgb(crate::root::shared::theme(ui.owner).accent.main),
         },
         move || mark().text(),
         on_press,
@@ -595,7 +595,15 @@ pub fn field_fill(ui: Ui, focused: bool) -> Rgba {
 
 /// A dialog's or sheet's card, `width` dp wide at full size.
 pub fn card(ui: Ui, size: Scale, width: f32) -> View {
-    card_on(ui.app.theme, size, width)
+    let kit = ui.kit();
+    view()
+        .w(move || size.px(width))
+        .max_w(percentage(0.95))
+        .px(move || size.px(28.0))
+        .py(move || size.px(24.0))
+        .gap(move || size.px(8.0))
+        .rounded(px(RADIUS_LARGE))
+        .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
 }
 
 pub(crate) fn card_kit(kit: crate::kit::facts::Kit, size: Scale, width: f32) -> View {
@@ -605,17 +613,6 @@ pub(crate) fn card_kit(kit: crate::kit::facts::Kit, size: Scale, width: f32) -> 
         .p(move || size.px(24.0))
         .rounded(move || size.px(16.0))
         .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-}
-
-pub(crate) fn card_on(theme: Signal<crate::theme::Theme>, size: Scale, width: f32) -> View {
-    view()
-        .w(move || size.px(width))
-        .max_w(percentage(0.95))
-        .px(move || size.px(28.0))
-        .py(move || size.px(24.0))
-        .gap(move || size.px(8.0))
-        .rounded(px(RADIUS_LARGE))
-        .bg(move || rgb(theme.with(|t| t.background.panel)))
 }
 
 /// A full-screen screen (search, playlists, guide sources): the window's

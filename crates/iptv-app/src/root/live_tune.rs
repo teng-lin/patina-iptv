@@ -244,14 +244,17 @@ pub(crate) fn play_recent(ui: Ui, channel: usize) {
 }
 
 /// Resolves the parental target for a live channel index in the active guide.
-pub(crate) fn live_target(app: crate::SharedUi, channel: usize) -> Option<Target> {
+pub(crate) fn live_target(owner: Owner, channel: usize) -> Option<Target> {
     let key = crate::wiring::runtime_owner::schedule().channel_key(channel)?;
     if crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime()) {
         let (source, id) =
             crate::wiring::data::combined::owner(&crate::wiring::runtime_owner::runtime(), &key)?;
         Some(Target::live(source.0, id))
     } else {
-        Some(Target::live(app.library.shown.get_untracked()?.0, key))
+        Some(Target::live(
+            crate::root::shared::library_shown_untracked(owner)?.0,
+            key,
+        ))
     }
 }
 
@@ -272,7 +275,7 @@ pub(crate) fn admitted(ui: Ui, channel: usize, start: impl FnOnce() + 'static) {
         start();
         return;
     };
-    match live_target(ui.app, channel) {
+    match live_target(ui.owner, channel) {
         Some(target) if !crate::wiring::runtime_owner::runtime().parental_allowed(&target) => {
             let tune_epoch = LiveTuneEpoch::of(ui.owner);
             let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
@@ -302,7 +305,7 @@ pub(crate) fn admit_and_reserve_for_play(
     let tune_epoch = LiveTuneEpoch::of(ui.owner);
     let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
     let owner = crate::wiring::runtime_owner::runtime();
-    let target = live_target(ui.app, channel);
+    let target = live_target(ui.owner, channel);
 
     // Secondary player windows check their stream budget before consuming any
     // VerifiedGrant so a capacity-full secondary window never unlocks content.
@@ -323,7 +326,7 @@ pub(crate) fn admit_and_reserve_for_play(
     let leaving = if surface == 0 {
         crate::root::player::playing_untracked(ui.owner)
             .filter(|old| *old != channel)
-            .and_then(|old| live_target(ui.app, old))
+            .and_then(|old| live_target(ui.owner, old))
     } else {
         None
     };
@@ -438,7 +441,7 @@ pub(crate) fn enforce(ui: Ui) {
     }
     for surface in 0..crate::playback::player::SURFACES {
         if let Some((channel, _)) = crate::playback::player::target(ui.owner, surface)
-            && let Some(target) = live_target(ui.app, channel)
+            && let Some(target) = live_target(ui.owner, channel)
             && !owner.parental_allowed(&target)
         {
             crate::playback::player::stop_surface(ui, surface);

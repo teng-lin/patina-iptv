@@ -25,15 +25,15 @@ const MARKER_W: f32 = 20.0;
 /// Shown where a channel has no logo (an image needs a source).
 pub(crate) use crate::kit::content_image::no_logo;
 
-pub(crate) fn show_channel_logos(app: crate::SharedUi) -> bool {
-    crate::wiring::settings_wiring::read(app).bool(
+pub(crate) fn show_channel_logos(owner: Owner) -> bool {
+    crate::wiring::settings_wiring::read(owner).bool(
         iptv_settings::keys::GUIDE_SHOW_LOGOS,
         &iptv_settings::Target::Global,
     )
 }
 
-pub(crate) fn channel_logo(app: crate::SharedUi, channel: Option<usize>) -> String {
-    app.guide_data();
+pub(crate) fn channel_logo(owner: Owner, channel: Option<usize>) -> String {
+    crate::root::shared::guide_data(owner);
     channel
         .and_then(|ch| crate::wiring::runtime_owner::schedule().channel_logo(ch))
         .unwrap_or_else(no_logo)
@@ -61,13 +61,13 @@ pub(super) fn cell(
         if editing.get() == Some(false) {
             rgb(crate::theme::FOCUSED_TEXT)
         } else if playing() {
-            rgb(ui.app.theme.with(|t| t.guide().playing))
+            rgb(crate::root::shared::theme(ui.owner).guide().playing)
         } else {
             rgb(BRIGHT_TEXT)
         }
     };
-    let show_logo = move || show_channel_logos(ui.app);
-    let logo = move || channel_logo(ui.app, channel.get());
+    let show_logo = move || show_channel_logos(ui.owner);
+    let logo = move || channel_logo(ui.owner, channel.get());
     let is_selected = move || {
         if crate::root::organization::guide_order_open(ui.owner) {
             editing.get() == Some(true)
@@ -159,7 +159,7 @@ pub(super) fn cell(
         .child(
             // The place in the list on screen.
             text(move || {
-                crate::wiring::settings_wiring::read(ui.app);
+                crate::wiring::settings_wiring::read(ui.owner);
                 if crate::wiring::settings::flag(iptv_settings::keys::GUIDE_SHOW_CHANNEL_NUMBERS) {
                     (at.index() + 1).to_string()
                 } else {
@@ -181,7 +181,7 @@ pub(super) fn cell(
                 .h(move || px(size.whole(CELL_H)))
                 .p(move || size.px(if show_logo() { LOGO_PAD } else { 0.0 }))
                 .rounded(move || size.px(CELL_RADIUS))
-                .bg(move || fill(ui, ui.app.theme.with(|t| t.guide().cell)))
+                .bg(move || fill(ui, crate::root::shared::theme(ui.owner).guide().cell))
                 .items_center()
                 .justify_center()
                 .child(
@@ -200,7 +200,7 @@ pub(super) fn cell(
                 let Some(ch) = channel.get() else {
                     return String::new();
                 };
-                let star = ui.app.favorites.with(|f| f.contains(&ch));
+                let star = crate::root::shared::favorites_contains(ui.owner, ch);
                 let mut name = format!("{}{}", if star { "★ " } else { "" }, channel_name(ch));
                 if let Some(playlist) = crate::root::organization::draft_playlist(ui.owner, ch) {
                     name = format!("{name} · {playlist}");
@@ -229,7 +229,7 @@ pub(super) fn cell(
             // The playing marker, after the name.
             crate::kit::list_rows::triangle(size, move || if playing() { "▶" } else { "" })
                 .test_id("guide-playing-marker")
-                .text_color(move || rgb(ui.app.theme.with(|t| t.guide().playing))),
+                .text_color(move || rgb(crate::root::shared::theme(ui.owner).guide().playing)),
         )
         .child(when(grips, move || {
             view()

@@ -131,7 +131,7 @@ fn label(ui: Ui, control: Control) -> String {
         ),
         Scaling => with(
             tr("Picture size"),
-            Some(crate::wiring::navigation::picture_name(ui.app, ui.owner).into()),
+            Some(crate::wiring::navigation::picture_name(ui.owner).into()),
         ),
         SleepTimer => with(
             tr("Sleep timer"),
@@ -149,7 +149,7 @@ fn label(ui: Ui, control: Control) -> String {
 
 fn is_favorite(ui: Ui) -> bool {
     crate::root::player::playing(ui.owner)
-        .is_some_and(|ch| ui.app.favorites.with(|f| f.contains(&ch)))
+        .is_some_and(|ch| crate::root::shared::favorites_contains(ui.owner, ch))
 }
 
 /// Whether the strip shows `control` at all on `device` as it is now.
@@ -234,7 +234,7 @@ fn events(hidden: bool, open: PointerEvents) -> PointerEvents {
 
 pub fn layer(ui: Ui) -> impl IntoElement {
     let shown = computed(move || shown(ui));
-    let panel = move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA);
+    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
     let hidden = move || shown.get() == Shown::Hidden;
     let banner = move || shown.get() == Shown::Banner;
     let card = move || matches!(shown.get(), Shown::Info | Shown::Card);
@@ -386,7 +386,7 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
             })
             .bg(move || {
                 if live() {
-                    rgb(ui.app.theme.with(|t| t.accent.light))
+                    rgb(crate::root::shared::theme(ui.owner).accent.light)
                 } else {
                     tint(WHITE, RESTING_ALPHA * 3)
                 }
@@ -435,13 +435,13 @@ fn pill(
         .border(px(2.0))
         .border_color(move || {
             tint(
-                ui.app.theme.with(|t| t.accent.light),
+                crate::root::shared::theme(ui.owner).accent.light,
                 if focused() { 255 } else { 0 },
             )
         })
         .bg(move || {
             if focused() {
-                tint(ui.app.theme.with(|t| t.accent.main), FOCUS_ALPHA)
+                tint(crate::root::shared::theme(ui.owner).accent.main, FOCUS_ALPHA)
             } else {
                 tint(WHITE, RESTING_ALPHA)
             }
@@ -520,7 +520,7 @@ fn hint_line(ui: Ui, shown: Memo<Shown>) -> impl IntoElement {
             Playback::CatchUp { .. }
         );
         let seek = replay.then(|| {
-            ui.app.settings.get();
+            crate::root::shared::settings_version(ui.owner);
             crate::wiring::settings::choice(iptv_settings::keys::SEEK_KEYS)
         });
         words::hint(crate::kit::input::PROFILE, shown.get(), focused, seek)
@@ -528,7 +528,7 @@ fn hint_line(ui: Ui, shown: Memo<Shown>) -> impl IntoElement {
     text(words)
         .px(px(8.0))
         .rounded(px(RADIUS))
-        .bg(move || tint(ui.app.theme.with(|t| t.background.panel), PANEL_ALPHA))
+        .bg(move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA))
         .text_size(px(OSD_DETAIL))
         .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
         .accessibility_elements_hidden(move || words().is_empty())

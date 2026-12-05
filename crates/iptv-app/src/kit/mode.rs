@@ -139,10 +139,10 @@ pub struct Mode {
 }
 
 impl Mode {
-    pub(crate) fn new(settings_revision: Signal<u64>) -> Self {
+    pub(crate) fn new(settings_revision: crate::kit::facts::SettingsFacts) -> Self {
         let navigation = signal(Navigation::Browse(None));
         let browse = computed(move || {
-            settings_revision.get();
+            let _ = settings_revision.version();
             BrowseLayout::new(
                 crate::wiring::settings::choice(BROWSE_MODE),
                 crate::wiring::device::window_class(),

@@ -4,6 +4,8 @@ use iptv_presentation::library_recovery::{
     Action as RecoveryAction, Cause as RecoveryCause, ConfirmChoice, Effect, Recovery, Retry,
 };
 
+use nsh_core::prelude::Owner;
+
 pub(crate) use crate::kit::ui_kit::APP_NAME;
 
 /// Widest the splash's wordmark is drawn, in dp, on a phone, tablet or
@@ -271,21 +273,21 @@ fn handle_recovery_store_error(
     }
 }
 
-fn activate_action(chrome: crate::ChromeUi, app: crate::SharedUi, action: RecoveryAction) {
+fn activate_action(chrome: crate::ChromeUi, owner: Owner, action: RecoveryAction) {
     let effect = change_effect(chrome, |controls| controls.activate(action));
-    run_effect(chrome, app, effect);
+    run_effect(chrome, owner, effect);
 }
 
 fn cancel_fresh(chrome: crate::ChromeUi) {
     change_controls(chrome, Recovery::cancel_start_fresh);
 }
 
-fn confirm_fresh(chrome: crate::ChromeUi, app: crate::SharedUi) {
+fn confirm_fresh(chrome: crate::ChromeUi, owner: Owner) {
     let effect = change_effect(chrome, Recovery::confirm_start_fresh);
-    run_effect(chrome, app, effect);
+    run_effect(chrome, owner, effect);
 }
 
-fn run_effect(chrome: crate::ChromeUi, app: crate::SharedUi, effect: Effect) {
+fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
     match effect {
         Effect::None => {}
         Effect::Retry => {
@@ -327,7 +329,7 @@ fn run_effect(chrome: crate::ChromeUi, app: crate::SharedUi, effect: Effect) {
                 drop(file);
                 match restored {
                     Ok(_) => {
-                        crate::wiring::settings_wiring::refresh(app);
+                        crate::wiring::settings_wiring::refresh(ui_owner);
                         iptv_runtime::data::retry_startup(&owner);
                     }
                     Err(iptv_runtime::backup::RecoveryRestoreError::Store(error)) => {
@@ -365,7 +367,7 @@ pub(crate) fn store_failure_key(ui: crate::Ui, action: iptv_nav::Action) {
         Action::MoveDown | Action::MoveRight => 1,
         Action::Select => {
             let effect = change_effect(ui.chrome, Recovery::select_focused);
-            run_effect(ui.chrome, ui.app, effect);
+            run_effect(ui.chrome, ui.owner, effect);
             return;
         }
         Action::Back => {
@@ -392,7 +394,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
 
     let size = Scale::new();
     let chrome = ui.chrome;
-    let app = ui.app;
+    let owner = ui.owner;
     let scrolling = chrome.store_failure_scroll;
     let retry = move || controls(chrome).map_or(Retry::Unavailable, Recovery::retry);
     let expanded = move || controls(chrome).is_some_and(Recovery::details);
@@ -446,7 +448,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                     .p(move || size.px(16.0))
                     .gap(move || size.px(12.0))
                     .rounded(px(crate::theme::RADIUS))
-                    .bg(move || rgb(app.theme.with(|theme| theme.background.window)))
+                    .bg(move || rgb(crate::root::shared::theme(owner).background.window))
                     .child(
                         ui_kit::body(size, move || tr("Start with an empty library?"))
                             .font_weight(MEDIUM)
@@ -487,7 +489,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                                         size,
                                         move || tr("Start fresh"),
                                         fresh_focused,
-                                        move || confirm_fresh(chrome, app),
+                                        move || confirm_fresh(chrome, owner),
                                     )
                                     .test_id("store-recovery-confirm-fresh-button")
                                     .accessibility_state(move || AccessibilityState {
@@ -554,7 +556,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                     },
                 ))
                 .child(failure_notice(chrome, size))
-                .child(when(expanded, move || failure_details(chrome, app, size)));
+                .child(when(expanded, move || failure_details(chrome, owner, size)));
             setup_view::frame(
                 ui,
                 size,
@@ -586,7 +588,7 @@ fn action_buttons(
     use nsh_core::prelude::*;
 
     let chrome = ui.chrome;
-    let app = ui.app;
+    let owner = ui.owner;
     let retry_focused = move || focus_at(RecoveryAction::Retry);
     let restore_focused = move || focus_at(RecoveryAction::RestoreBackup);
     let fresh_focused = move || focus_at(RecoveryAction::StartFresh);
@@ -613,7 +615,7 @@ fn action_buttons(
                             })
                         },
                         restore_focused,
-                        move || activate_action(chrome, app, RecoveryAction::RestoreBackup),
+                        move || activate_action(chrome, owner, RecoveryAction::RestoreBackup),
                     )
                     .test_id("store-recovery-restore")
                     .accessibility_state(move || AccessibilityState {
@@ -640,7 +642,7 @@ fn action_buttons(
                             })
                         },
                         fresh_focused,
-                        move || activate_action(chrome, app, RecoveryAction::StartFresh),
+                        move || activate_action(chrome, owner, RecoveryAction::StartFresh),
                     )
                     .test_id("store-recovery-start-fresh")
                     .accessibility_state(move || AccessibilityState {
@@ -667,7 +669,7 @@ fn action_buttons(
                             })
                         },
                         retry_focused,
-                        move || activate_action(chrome, app, RecoveryAction::Retry),
+                        move || activate_action(chrome, owner, RecoveryAction::Retry),
                     )
                     .test_id("store-recovery-retry")
                     .accessibility_state(move || AccessibilityState {
@@ -692,7 +694,7 @@ fn action_buttons(
                         })
                     },
                     details_focused,
-                    move || activate_action(chrome, app, RecoveryAction::Details),
+                    move || activate_action(chrome, owner, RecoveryAction::Details),
                 )
                 .test_id("store-recovery-details-button")
                 .accessibility_state(move || AccessibilityState {
@@ -733,7 +735,7 @@ fn failure_notice(
 
 fn failure_details(
     chrome: crate::ChromeUi,
-    app: crate::SharedUi,
+    owner: Owner,
     scale: crate::kit::scale::Scale,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::i18n::{tr, trf};
@@ -761,7 +763,7 @@ fn failure_details(
                     .p(move || scale.px(14.0))
                     .gap(move || scale.px(8.0))
                     .rounded(px(crate::theme::RADIUS))
-                    .bg(move || rgb(app.theme.with(|theme| theme.background.window)))
+                    .bg(move || rgb(crate::root::shared::theme(owner).background.window))
                     .child(ui_kit::body(scale, diagnostic))
                     .children(
                         (!failure.suppress_path_in_details

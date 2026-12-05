@@ -17,9 +17,9 @@ pub(crate) fn offered(host: Host) -> bool {
     crate::kit::input::double_back_offered(host)
 }
 
-pub(crate) fn enabled(app: crate::SharedUi) -> bool {
+pub(crate) fn enabled(owner: Owner) -> bool {
     offered(crate::wiring::device::host())
-        && crate::wiring::settings_wiring::read(app)
+        && crate::wiring::settings_wiring::read(owner)
             .bool(keys::DOUBLE_BACK_TO_EXIT, &Target::Global)
 }
 

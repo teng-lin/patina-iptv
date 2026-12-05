@@ -21,19 +21,21 @@ use std::sync::Arc;
 use iptv_settings::Settings;
 use iptv_settings::keys;
 
-use nsh_core::prelude::{Signal, font_scale};
+use nsh_core::prelude::font_scale;
 
-thread_local! { static REVISION: std::cell::Cell<Option<Signal<u64>>> = const { std::cell::Cell::new(None) }; }
+use crate::kit::facts::SettingsFacts;
+
+thread_local! { static REVISION: std::cell::Cell<Option<SettingsFacts>> = const { std::cell::Cell::new(None) }; }
 
 /// Connects reactive shell consumers to the app's settings revision.
-pub(crate) fn bind_revision(revision: Signal<u64>) {
+pub(crate) fn bind_revision(revision: SettingsFacts) {
     REVISION.set(Some(revision));
 }
 
 pub fn observe() {
     REVISION.with(|v| {
         if let Some(s) = v.get() {
-            s.get();
+            let _ = s.version();
         }
     });
 }

@@ -207,8 +207,8 @@ fn follow_clock(
 fn follow_lists(local: Ui) {
     let catalog = std::cell::RefCell::new(crate::wiring::runtime_owner::schedule());
     effect(move || {
-        local.app.data_version.get();
-        local.app.list_version.get();
+        crate::root::shared::data_version(local.owner);
+        crate::root::shared::list_version(local.owner);
         untracked(|| {
             let next = crate::wiring::runtime_owner::schedule();
             let previous = catalog.replace(next.clone());
@@ -290,7 +290,7 @@ pub fn bind(ui: Ui) {
     MAIN.set(Some(ui.owner));
     cleanup(|| MAIN.set(None));
     effect(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         untracked(|| {
             let sessions = crate::root::player_windows::sessions(ui.owner);
             let schedule = crate::wiring::runtime_owner::schedule();
@@ -522,7 +522,9 @@ fn player_content(
     // Before anything reads a size: this window's guide, controls and video
     // lay out in it, not in the main window.
     let viewport = crate::kit::viewport::provide(size);
-    let local = Ui::new(parent.app);
+    let local = Ui::new(
+        crate::root::shared::settings_facts(parent.owner).expect("main shared store"),
+    );
     // This presentation controls the already-mounted native surface. The
     // catalog and settings are shared; overlays and input state are fresh.
     let local_touch = crate::kit::facts::TouchHook::new(move || local.touched());
@@ -540,6 +542,7 @@ fn player_content(
         player: _local_player,
         player_windows: _local_player_windows,
         search: local_search,
+        shared: _local_shared,
     } = install_stores(local, parent, surface);
     // A window opened on a channel plays it full screen; New window's opens
     // on its guide.
@@ -621,7 +624,7 @@ fn player_content(
     crate::wiring::navigation::keep_window_reachable(window.clone());
     WINDOWS.with(|w| w.borrow_mut().open.insert(surface, window.clone()));
     follow_lists(local);
-    crate::wiring::data::pages::bind_window(local.app, local.owner, surface);
+    crate::wiring::data::pages::bind_window(local.owner, surface);
     crate::guide::lists::bind_categories(local);
     let input = stored(Some(crate::wiring::navigation::bind_input(local)));
     crate::playback::pip::bind(local);

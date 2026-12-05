@@ -40,7 +40,7 @@ pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
             if let Some(parental) = WindowStores::of(ui.owner).parental {
                 parental.change_pin(
                     still_open,
-                    Box::new(move || crate::wiring::settings_wiring::refresh(ui.app)),
+                    Box::new(move || crate::wiring::settings_wiring::refresh(ui.owner)),
                 );
             }
         }),
@@ -98,13 +98,13 @@ pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
         hooks,
     );
     nsh_core::prelude::effect(move || {
-        ui.app.settings.get();
-        ui.app.data_version.get();
+        crate::root::shared::settings_version(ui.owner);
+        crate::root::shared::data_version(ui.owner);
         crate::root::pip::supported(ui.owner);
         nsh_core::prelude::untracked(|| store.on_external_changed());
     });
     nsh_core::prelude::effect(move || {
-        ui.app.library.version.get();
+        crate::root::shared::library_version(ui.owner);
         let _later = nsh_core::prelude::set_timeout(std::time::Duration::ZERO, move || {
             store.playlists_changed();
         });

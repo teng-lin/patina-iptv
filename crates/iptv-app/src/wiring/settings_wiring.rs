@@ -11,25 +11,27 @@ use crate::wiring::device::Recommended;
 use crate::{Ui, wiring::settings};
 
 /// [`settings::get`], subscribing the calling reactive closure to changes.
-pub fn read(app: crate::SharedUi) -> Arc<Settings> {
-    app.settings.get();
+pub fn read(owner: Owner) -> Arc<Settings> {
+    crate::root::shared::settings_version(owner);
     settings::get()
 }
 
 /// Refreshes UI observers after a settings-dependent screen action.
-pub(crate) fn refresh(app: crate::SharedUi) {
-    app.settings.update(|v| *v += 1);
+pub(crate) fn refresh(owner: Owner) {
+    crate::root::shared::apply(owner, crate::root::shared::SharedCommand::BumpSettings);
 }
 
-/// Applies the settings that live in `Ui` state: colors and panel
+/// Applies the settings that live in presentation state: colors and panel
 /// timeouts, now and after every change.
 pub fn bind(ui: Ui) {
-    settings::bind_revision(ui.app.settings);
+    if let Some(rev) = crate::root::shared::settings_facts(ui.owner) {
+        settings::bind_revision(rev);
+    }
     if crate::host::NOTIFICATIONS_FOLLOW_LANGUAGE {
         effect(move || crate::host::language_changed(crate::kit::i18n::language().tag));
     }
     effect(move || {
-        let s = read(ui.app);
+        let s = read(ui.owner);
         let theme = crate::theme::theme_of(&s);
         let timeouts = timeouts_of(
             &s,
@@ -38,7 +40,7 @@ pub fn bind(ui: Ui) {
         );
         let span = s.int(iptv_settings::keys::GUIDE_VISIBLE_MINUTES, &Target::Global) as i32;
         untracked(|| {
-            ui.app.theme.set(theme);
+            crate::root::shared::apply(ui.owner, crate::root::shared::SharedCommand::SetTheme(theme));
             if crate::root::guide::focus_untracked(ui.owner).visible != span {
                 let view = crate::guide::lists::view(ui.owner);
                 crate::root::guide::command(

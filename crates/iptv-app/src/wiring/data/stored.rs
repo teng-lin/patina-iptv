@@ -1,8 +1,8 @@
 use nsh_core::prelude::*;
-pub fn bind(app: crate::SharedUi) {
+pub fn bind(owner: Owner) {
     effect(move || {
-        app.library.version.get();
-        app.data_version.get();
+        crate::root::shared::library_version(owner);
+        crate::root::shared::data_version(owner);
         iptv_runtime::data::refresh_guide_status(&crate::wiring::runtime_owner::runtime());
     });
 }

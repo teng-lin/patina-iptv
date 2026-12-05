@@ -81,12 +81,12 @@ pub fn offer_on(ui: Ui, device: Device) -> MultiviewOffer {
 /// ([`streams_for`]).
 fn account_streams(ui: Ui) -> Option<u32> {
     // Follows Settings' streams at once and the provider's report.
-    ui.app.settings.get();
+    crate::root::shared::settings_version(ui.owner);
     let chosen = crate::wiring::settings::get().int(
         iptv_settings::keys::PLAYLISTS_MAX_CONNECTIONS,
         &iptv_settings::Target::Global,
     );
-    let reported = ui.app.account_streams.get().filter(|n| *n > 0);
+    let reported = crate::root::shared::account_streams(ui.owner).filter(|n| *n > 0);
     if chosen > 0 {
         // A number caps every playlist; a provider's lower allowance still
         // holds, as admission keeps it.

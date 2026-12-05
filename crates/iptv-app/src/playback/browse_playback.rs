@@ -17,7 +17,7 @@ fn current(ui: Ui) -> Option<Target> {
             context,
             Context::Player | Context::Controls | Context::ChannelList
         )
-        && target.source == ui.app.library.shown.get().map(|s| s.0)
+        && target.source == crate::root::shared::library_shown(ui.owner).map(|s| s.0)
     {
         return Some(target);
     }
@@ -65,7 +65,7 @@ fn current(ui: Ui) -> Option<Target> {
     };
     Some(Target {
         key: crate::wiring::runtime_owner::schedule().channel_key(ch)?,
-        source: ui.app.library.shown.get().map(|s| s.0),
+        source: crate::root::shared::library_shown(ui.owner).map(|s| s.0),
         surface,
     })
 }
@@ -97,8 +97,8 @@ fn fullscreen_timeout_ms(s: &Settings, form_factor: FormFactor) -> u64 {
     }
 }
 
-fn policy(app: crate::SharedUi, surface: Option<Surface>) -> Policy {
-    let s = crate::wiring::settings_wiring::read(app);
+fn policy(owner: Owner, surface: Option<Surface>) -> Policy {
+    let s = crate::wiring::settings_wiring::read(owner);
     let at = &iptv_settings::Target::Global;
     // The form factor only: a resized window changes nothing here.
     let host = crate::wiring::device::host();
@@ -143,8 +143,8 @@ pub fn hold(ui: Ui) {
 /// has no streams, and tuning it would skip "Play the last channel on
 /// start" (#453).
 fn policy_for(ui: Ui, target: Option<&Target>) -> Policy {
-    let mut p = policy(ui.app, target.map(|t| t.surface));
-    if !ui.app.library.catalog_shown.get() {
+    let mut p = policy(ui.owner, target.map(|t| t.surface));
+    if !crate::root::shared::library_catalog_shown(ui.owner) {
         p.autoplay = false;
     }
     let key = target.map(|t| t.key.clone());
@@ -414,7 +414,7 @@ pub fn zap_by(ui: Ui, channel: usize, touch: bool) {
             ui.owner,
             crate::root::player::PlayerCommand::SetPendingZap(Some(Target {
                 key,
-                source: ui.app.library.shown.get_untracked().map(|s| s.0),
+                source: crate::root::shared::library_shown_untracked(ui.owner).map(|s| s.0),
                 surface: Surface::Player,
             })),
         );

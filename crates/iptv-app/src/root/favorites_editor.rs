@@ -13,7 +13,7 @@ use crate::stores::window::WindowStores;
 pub(crate) fn build_favorites_editor_store(ui: Ui, rt: Rc<Runtime>) -> FavoritesEditorStore {
     let hooks = FavoritesEditorHooks {
         current_guide_list: Rc::new(move || crate::root::guide::list_rc_untracked(ui.owner)),
-        with_favorites: Rc::new(move |f| ui.app.favorites.with(|fav| f(fav))),
+        with_favorites: Rc::new(move |f| f(&crate::root::shared::favorites(ui.owner))),
     };
     FavoritesEditorStore::new(LiveFavoritesEditorPort::new(rt), hooks)
 }

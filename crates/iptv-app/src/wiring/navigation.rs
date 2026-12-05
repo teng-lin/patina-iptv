@@ -97,9 +97,9 @@ pub(crate) fn picture_identity(owner: Owner, surface: usize) -> Option<String> {
 }
 
 /// The current picture size's name (the control row shows it).
-pub(crate) fn picture_name(app: crate::SharedUi, owner: Owner) -> &'static str {
+pub(crate) fn picture_name(owner: Owner) -> &'static str {
     let ch = picture_identity(owner, crate::root::player::surface(owner));
-    crate::kit::i18n::picture_label(app.picture.with(|p| p.for_channel(ch.as_deref())))
+    crate::kit::i18n::picture_label(crate::root::shared::picture_for_channel(owner, ch.as_deref()))
 }
 #[cfg(feature = "test-support")]
 pub(crate) use crate::root::menu::perform as perform_menu;

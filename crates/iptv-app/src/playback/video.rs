@@ -242,9 +242,7 @@ pub fn layer(ui: Ui, surface: usize) -> impl IntoElement {
         seek: Box::new(move || stream.seek.get()),
         picture_size: Box::new(move || {
             let identity = crate::wiring::navigation::picture_identity(ui.owner, surface);
-            ui.app
-                .picture
-                .with(|p| p.for_channel(identity.as_deref()))
+            crate::root::shared::picture_for_channel(ui.owner, identity.as_deref())
                 .key()
                 .to_owned()
         }),

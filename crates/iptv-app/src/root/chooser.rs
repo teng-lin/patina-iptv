@@ -23,10 +23,23 @@ fn store(owner: Owner) -> Option<ChooserStore> {
 /// Creates a window's [`ChooserStore`] with its live port and hooks.
 pub(crate) fn build_chooser_store(ui: Ui, rt: Rc<Runtime>) -> ChooserStore {
     let hooks = ChooserHooks {
-        picture_size: Rc::new(move |ch| ui.app.picture.with_untracked(|p| p.for_channel(ch))),
+        picture_size: Rc::new(move |ch| {
+            crate::root::shared::picture_for_channel_untracked(ui.owner, ch)
+        }),
         set_picture_size: Rc::new(move |ch, size| match size {
-            Some(size) => ui.app.picture.update(|p| p.set_channel(ch, size)),
-            None => ui.app.picture.update(|p| p.apply_to_all(ch)),
+            Some(size) => crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::SetChannelPicture {
+                    channel: ch.map(str::to_owned),
+                    size,
+                },
+            ),
+            None => crate::root::shared::apply(
+                ui.owner,
+                crate::root::shared::SharedCommand::ApplyPictureToAll {
+                    channel: ch.map(str::to_owned),
+                },
+            ),
         }),
         stream_key: Rc::new(move || {
             crate::root::player::facts(ui.owner).and_then(|f| f.stream_key())

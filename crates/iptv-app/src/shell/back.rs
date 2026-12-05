@@ -76,7 +76,7 @@ pub(crate) fn bind_back(ui: Ui) {
                 _ => false,
             };
         let double_back = rail_root
-            && exit_confirmation::enabled(ui.app)
+            && exit_confirmation::enabled(ui.owner)
             && lifecycle() == nsh_core::platform::Lifecycle::Active
             && !crate::root::panels::channel_number_active(ui.owner);
         if !double_back {

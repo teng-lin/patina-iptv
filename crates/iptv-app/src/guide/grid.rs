@@ -74,7 +74,7 @@ pub fn channel_width() -> f32 {
 pub(crate) fn fill(ui: Ui, rgb_hex: u32) -> Rgba {
     let alpha = match ui.chrome.mode.get() {
         ViewMode::Overlay => {
-            crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(ui.app))
+            crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(ui.owner))
         }
         ViewMode::Guide | ViewMode::Fullscreen => 0xFF,
     };
@@ -135,7 +135,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
     let column: fn() -> f32 = channel_width;
     // Rows are numbered by place: the list's length is its widest number.
     let number_w = computed(move || {
-        crate::wiring::settings_wiring::read(ui.app);
+        crate::wiring::settings_wiring::read(ui.owner);
         if crate::wiring::settings::flag(iptv_settings::keys::GUIDE_SHOW_CHANNEL_NUMBERS) {
             crate::guide::numbers::column_width(
                 crate::root::guide::list_len(ui.owner),
@@ -234,7 +234,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                         .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
                         .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
                         .bind_translate_x(&pan.offset())
-                        .bg(move || rgb(ui.app.theme.with(|t| t.guide().now_line)))
+                        .bg(move || rgb(crate::root::shared::theme(ui.owner).guide().now_line))
                         .child(
                             view()
                                 .absolute()
@@ -251,7 +251,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
     let missing = computed(move || {
-        crate::guide::missing_favorites::banner_missing(ui.app, ui.owner, ui.screens)
+        crate::guide::missing_favorites::banner_missing(ui.owner, ui.screens)
     });
     let missing_text = move || {
         missing.with(|m| {
@@ -296,7 +296,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                                     size,
                                     "×",
                                     || false,
-                                    move || crate::guide::missing_favorites::dismiss(ui.app),
+                                    move || crate::guide::missing_favorites::dismiss(ui.owner),
                                 )
                                 .label(move || tr("Dismiss"))
                                 .test_id("missing-favorites-dismiss"),
@@ -307,7 +307,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
     );
     view()
         .flex_1()
-        .bg(move || ui.surface(ui.app.theme.with(|t| t.background.window)))
+        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.window))
         .child(ruler::ruler(ui, size, column, pan, now_x, width))
         .child(missing_banner)
         .child(if crate::host::is_tui_mode() {
@@ -326,7 +326,7 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
     let settings =
         computed(move || crate::wiring::navigation::empty_group_settings_available(ui.owner));
     let remove_missing =
-        computed(move || crate::guide::missing_favorites::empty_offers_removal(ui.app, ui.owner));
+        computed(move || crate::guide::missing_favorites::empty_offers_removal(ui.owner));
     let message = move || {
         match crate::root::guide::list_entry(ui.owner) {
         FAVORITES if remove_missing.get() => crate::guide::missing_favorites::empty_text(
@@ -402,7 +402,7 @@ fn hint_card(ui: Ui) -> impl IntoElement {
         .py(px(12.0))
         .gap(px(4.0))
         .rounded(px(RADIUS))
-        .bg(move || tint(ui.app.theme.with(|t| t.background.alt), 0xF0))
+        .bg(move || tint(crate::root::shared::theme(ui.owner).background.alt, 0xF0))
         .accessibility_elements_hidden(move || !shown())
         .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
         .pointer_events(PointerEvents::None)
@@ -444,7 +444,7 @@ fn hint_lines() -> [&'static str; 4] {
 /// the rows where a finger scrolled them (#88).
 fn scroll_to_focus_on_new_list(ui: Ui, list: ElementRef, order_focus: Memo<Option<(usize, bool)>>) {
     effect(move || {
-        ui.app.data_version.get();
+        crate::root::shared::data_version(ui.owner);
         let _ = crate::root::guide::list_rc(ui.owner);
         if order_focus.get_untracked().is_none() {
             scroll_to_focused_row(ui.owner, list);

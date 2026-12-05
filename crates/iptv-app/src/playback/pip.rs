@@ -207,7 +207,7 @@ pub fn prop(ui: Ui, surface: usize) -> Option<iptv_player_mpv::PipProps> {
     if surface != 0 {
         return None;
     }
-    ui.app.settings.get();
+    crate::root::shared::settings_version(ui.owner);
     let on_leave = OnLeave::from_key(crate::wiring::settings::choice(PIP_ON_LEAVE));
     let playing = playing(ui);
     let (auto, enter) = crate::root::pip::prop(ui.owner, on_leave, playing);

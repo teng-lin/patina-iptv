@@ -31,7 +31,11 @@ fn store(owner: Owner) -> Option<MediaStore> {
 }
 
 /// Creates a window's [`MediaStore`] bound to its surface and audio-ownership hooks.
-pub(crate) fn build_media_store(ui: Ui, surface: usize) -> MediaStore {
+pub(crate) fn build_media_store(
+    ui: Ui,
+    surface: usize,
+    epoch: nsh_core::time::Instant,
+) -> MediaStore {
     let is_main = surface == 0;
     let hooks = MediaHooks {
         cast_volume: Rc::new(move |cmd| crate::root::cast::volume(ui.owner, cmd)),
@@ -50,12 +54,7 @@ pub(crate) fn build_media_store(ui: Ui, surface: usize) -> MediaStore {
             crate::playback::player_keys::stop_playback(ui);
         }),
     };
-    MediaStore::new(
-        LiveMediaPort {
-            epoch: ui.app.epoch,
-        },
-        hooks,
-    )
+    MediaStore::new(LiveMediaPort { epoch }, hooks)
 }
 
 pub(crate) fn volume_level(owner: Owner) -> u8 {
