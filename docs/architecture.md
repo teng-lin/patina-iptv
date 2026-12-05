@@ -424,7 +424,7 @@ Exceptions that stay, each with its reason:
 | The portable crates compile for wasm32 with no platform crate | the wasm32 builds ([Portability](#portability)) |
 | The runtime depends on and names only its listed crates, and no toolkit, shell or player | `iptv-runtime/tests/it/architecture.rs` |
 | The shell names only the listed runtime items and no store type; runtime events enter at one place | `iptv-runtime/tests/it/shell_boundary.rs` |
-| In the shell, only `host/web/store.rs` names the store adapter; platform `cfg` and the clocks stay in the host modules; the shell's statics are listed | `iptv-app/tests/app/architecture.rs` |
+| In the shell, only `host/web/store.rs` names the store adapter; platform `cfg` and the clocks stay in the host modules; the shell's statics are listed; all 33 feature stores keep private signals (`converted_stores_stay_at_zero`), legacy `Ui` handles and external handle writes stay removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`), and `root/` budgets and edges match exact lists | `iptv-app/tests/app/architecture.rs` |
 
 The lists in those tests are exact: a new name fails until it is added on
 purpose, and an unused entry fails until it is removed.
@@ -481,11 +481,15 @@ send actions.
    `iptv_nav::RemoteKey` with a phase, a `PressDetector` decides short or long,
    and `Keymap::resolve` maps it to an `Action` for the current `Context`
    (guide, full screen, a menu, an editor).
-2. **State.** `input::apply` applies the action to the app state. That state is
-   the `Ui` struct in `iptv-app/src/ui.rs`: NSH signals grouped by area, many of
-   them holding a state holder (`Focus`, `ChannelList`, `Panels`, `Menu`, and so
-   on). The transition itself is a method of the holder, so it is tested
-   without a UI.
+2. **State.** `input::apply` applies the action to the window's feature stores.
+   Each window installs a `WindowStores` container (`iptv-app/src/stores/window.rs`)
+   on its NSH `Owner`—all 33 feature stores (`stores/*.rs`) on the main window,
+   and a window-local subset sharing the parent's `SharedStore` on secondary
+   player windows. Each store owns its private reactive signals and
+   `iptv-presentation` state holders (`Focus`, `ChannelList`, `Panels`, `Menu`,
+   and so on). Cross-feature coordination flows through `iptv-app/src/root/`,
+   and the state transitions themselves are methods of the holders or stores, so
+   they are tested without a full UI.
 3. **Effects.** A holder answers with an outcome or an effect as a value
    (`browse::Outcome`, `panels::Pick`, `WizardEffect`). The front end carries
    it out: it tunes, sends the runtime a named command, or opens another
@@ -506,26 +510,29 @@ headless, with the synthetic fixtures, each in its own process.
 
 ### Feature stores, root coordinators, and port inventory
 
-Converted features in `iptv-app` follow a strict three-part boundary enforced
-by `crates/iptv-app/tests/app/architecture.rs` (`CONVERTED_STORES` and
-`STORE_ROOT_OPERATION_EDGES`):
+All 33 feature stores in `iptv-app` follow a strict boundary enforced by
+`crates/iptv-app/tests/app/architecture.rs` (`CONVERTED_STORES`,
+`CONVERTED_STORE_NEEDS`, `ROOT_FILE_LIMITS`, and `STORE_ROOT_OPERATION_EDGES`),
+with legacy `Ui` / `ScreensUi` / `PlaybackUi` / `GuideUi` / `SharedUi` /
+`ChromeUi` / `CastUi` handles removed (`UI_PARAMETER_LIMITS = 0`,
+`EXTERNAL_SIGNAL_WRITE_LIMITS = 0`):
 
 - **Feature store (`stores/*.rs`)**: owns all private reactive signals for the
-  feature, exposes read-only fact projections (no localized prose) and typed
-  commands, and talks to runtime/host services exclusively through narrow port
-  traits and root-wired hooks. Tested with plain `cargo test` under an NSH
-  `Owner` and fake ports.
-- **Live port (`shell/ports/*.rs`)**: implements one store's narrow runtime
-  port over `Rc<Runtime>` with zero `Ui`, zero ambient `runtime()` / `schedule()`
-  calls, and zero feature imports.
-- **Pure view (`screens/*_view.rs`, `library_ui/*_view.rs`)**: takes its store,
-  read-only `Kit`, and explicit `TouchHook`; holds no `Ui`, `ScreensUi`,
-  `PlaybackUi`, `iptv_runtime`, `iptv_settings`, or sibling-screen imports, and
-  formats store facts into localized text.
+  feature, exposes read-only fact projections (no localized prose, no raw
+  mutable signals) and typed commands, and talks to runtime/host services
+  through narrow port traits and root-wired hooks. Tested with plain
+  `cargo test` under an NSH `Owner` and fake ports.
+- **Live port (`shell/ports/*.rs`)**: implements a store's narrow runtime/host
+  port over `Rc<Runtime>` with zero `Ui`, zero ambient `runtime()` /
+  `schedule()` calls, and zero feature imports.
+- **Views (`screens/*_view.rs`, `library_ui/*`, `playback/*`, `guide/*`)**:
+  read facts from stores (or `Kit` / `TouchHook` for shared theme and input
+  mode) and dispatch typed commands through `root/*` without mutating another
+  feature's signals.
 - **Per-window container (`stores/window.rs`, `WindowStores`)**: installed once
   per window root (`shell/app.rs` for the main window; secondary player windows
-  install their own `WindowStores` to shadow the parent NSH context so a
-  secondary window never inherits main-window modals).
+  install their own `WindowStores` sharing the parent's `SharedStore` while
+  shadowing main-window modals).
 - **Root coordinators (`root/*.rs`)**: coordinate operations that span multiple
   stores and runtime boundaries without coupling stores to one another.
 
@@ -536,29 +543,18 @@ by `crates/iptv-app/tests/app/architecture.rs` (`CONVERTED_STORES` and
 | `TaskPort` | Spawn local async work bound to the app task owner | `LiveTaskPort` (`wiring::tasks::spawn_in_app`) |
 | `NoticePort` | Deliver typed `StoreNotice` values as localized toasts | `LiveNoticePort` (`kit::toast::notify`) |
 | `KeyboardPort` | Dismiss platform IME / on-screen keyboard | `LiveKeyboardPort` (`kit::input::dismiss_keyboard`) |
+| `ClipboardPort` | Copy text to the platform clipboard | `LiveClipboardPort` (`host::clipboard::copy`) |
 
-#### Converted stores and live ports
+#### Feature store inventory (`CONVERTED_STORES`, 33 stores)
 
-| Store | Runtime port | Root hooks / coordinator | View files |
+| Area | Stores (`CONVERTED_STORES` names) | Live ports (`shell/ports/*.rs`, 20 files) | Root coordinators (`root/*.rs`) |
 | --- | --- | --- | --- |
-| `GuideAssignStore` (`stores/guide_assign.rs`) | `GuideAssignPort` (`shell/ports/guide_assign.rs`) | None (self-contained) | `library_ui/guide_assign_view.rs` |
-| `ParentalStore` (`stores/parental.rs`) | `ParentalPort` (`shell/ports/parental.rs`) | `ParentalHooks` + `root/live_tune.rs` (`admit_and_reserve_for_play` + `Runtime::admit_and_reserve_viewing`) | `screens/parental_view.rs` |
-| `VodStore` (`stores/vod.rs`) | `VodPort` (`shell/ports/vod.rs`) | `VodHooks` + `root/vod.rs` (`observe`, `return_from_player`, `returns_to`, `where_watched`, `source_vods`) | `screens/vod_view.rs`, `screens/vod_view/browser.rs`, `screens/vod_view/empty.rs` |
-
-#### Planned port inventory for remaining feature trees
-
-Each remaining feature tree will reuse the shared shell ports above and define
-one narrow runtime-area port in `shell/ports/`:
-
-| Feature tree | Planned runtime-area port | Cross-feature coordination (`root/`) |
-| --- | --- | --- |
-| Live playback & surfaces (`playback/player*`, `video.rs`, `seek.rs`, `archive_playback.rs`) | `LivePlaybackPort` (stream resolution, viewing reservation, watch-time, resume) | `root/live_tune.rs` (parental verify-then-grant + atomic `admit_and_reserve_viewing`) |
-| Multiview, PiP & secondary windows (`playback/multiview*`, `pip*`, `player_windows.rs`) | `WindowSurfacePort` (surface stream budget, window audio focus) | `root/live_tune.rs` + per-window `WindowStores` |
-| Recordings (`screens/recordings_view.rs`) | `RecordingsPort` (job snapshots, schedule/cancel/play recording) | `root/live_tune.rs` (parental enforcement on active recording playback) |
-| Channels & Search (`screens/channels_view.rs`, `screens/search_view.rs`) | `GuideCatalogPort` (channel/program queries, favorites, schedule lookup) | `root/live_tune.rs` (tune / archive play from search or channel list) |
-| Settings & Updates (`screens/settings_view*`) | `SettingsPort` (typed read/write settings, update check/apply) | `ParentalStore::protected_settings` / `change_pin` |
-| Casting & AirPlay (`screens/casting.rs`, `screens/airplay.rs`, `playback/external_player.rs`) | `CastPort` (receiver discovery, cast transfer, external handoff) | `root/live_tune.rs` (parental gate & enforcement) |
-| Library management (`library_ui/*`) | `LibraryPort` (playlist CRUD, EPG sources, guide inspect/repair, custom groups, backup) | `ParentalStore::protected_settings` |
+| Chrome & shared facts | `chrome`, `shared` | — (read-only `Kit`, `ThemeFacts`, `SettingsFacts`, `InputFacts`) | `root/chrome.rs`, `root/shared.rs` |
+| Guide | `guide` | — (`GuideFacts` read-only snapshot) | `root/guide.rs` |
+| Live playback & surfaces | `player`, `panels`, `play_bar`, `multiview`, `pip`, `player_windows`, `rate_match`, `external_player` | — (surface/host adapters in `playback/` & `host/`) | `root/live_tune.rs`, `root/player.rs`, `root/panels.rs`, `root/play_bar.rs`, `root/multiview.rs`, `root/pip.rs`, `root/player_windows.rs`, `root/rate_match.rs`, `root/external_player.rs` |
+| Navigation & overlays | `channels_list`, `search`, `menu`, `chooser`, `media`, `vod`, `cast`, `recordings`, `parental` | `search`, `menu`, `chooser`, `vod`, `cast`, `recordings`, `parental` | `root/channels_list.rs`, `root/search.rs`, `root/menu.rs`, `root/chooser.rs`, `root/media.rs`, `root/vod.rs`, `root/cast.rs`, `root/recordings.rs` |
+| Settings & system | `settings` (`stores/settings_screen.rs`), `updates`, `remote_editor`, `backup` | `settings`, `updates`, `remote_editor`, `backup` | `root/settings_screen.rs`, `root/updates.rs`, `root/remote_editor.rs`, `root/backup.rs` |
+| Library & setup | `wizard`, `playlists`, `epg_sources`, `guide_assign`, `guide_inspect`, `guide_repair`, `custom_groups`, `organization`, `favorites_editor` | `wizard`, `playlists`, `epg_sources`, `guide_assign`, `guide_inspect`, `guide_repair`, `custom_groups`, `organization`, `favorites_editor` | `root/wizard.rs`, `root/playlists.rs`, `root/epg_sources.rs`, `root/organization.rs`, `root/favorites_editor.rs` |
 
 ## Recording, parental access and on-demand
 
