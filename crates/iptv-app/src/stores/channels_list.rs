@@ -12,7 +12,7 @@ use crate::kit::layout::ListPanel;
 
 /// The list's width at full size (scaled with the guide, as is the groups column's).
 pub(crate) const LIST_W: f32 = 460.0;
-/// Groups column width at full size (matches `playback::panels::GROUPS_W`).
+/// Groups column width at full size (matches `guide::panels::GROUPS_W`).
 pub(crate) const GROUPS_W: f32 = 260.0;
 /// Page Up/Down moves this many rows.
 const PAGE: isize = 8;

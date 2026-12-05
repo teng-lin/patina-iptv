@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 
-use crate::guide::{fav_editor, favorites, grid, guide_clock, header, lists, rail};
+use crate::guide::{fav_editor, favorites, grid, guide_clock, header, lists, panels, rail};
 use crate::host;
 use crate::kit::facts::TouchHook;
 use crate::kit::i18n::{self, tr};
@@ -16,8 +16,8 @@ use crate::library_ui::{
     guide_repair_view, organization_view, playlists_view, wizard_view,
 };
 use crate::playback::{
-    browse_playback, interruption, multiview, multiview_picker, multiview_view, panels, pip,
-    pip_window, play_bar, player, player_panels, player_windows, touch_zap, video,
+    browse_playback, interruption, multiview, multiview_picker, multiview_view, pip, pip_window,
+    play_bar, player, player_panels, player_windows, touch_zap, video,
 };
 use crate::root::live_tune::LiveTuneEpoch;
 use crate::screens::{

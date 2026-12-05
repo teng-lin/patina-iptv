@@ -17,7 +17,7 @@ fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
-        header_height: Rc::new(|| crate::playback::panels::header_now().0),
+        header_height: Rc::new(|| crate::guide::panels::header_now().0),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
         guide_chrome_pointer_events: Rc::new(
             crate::wiring::navigation::guide_chrome_pointer_events,

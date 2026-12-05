@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use nsh_core::prelude::*;
 
+use crate::guide::panels::{PREVIEW_MARGIN, PREVIEW_RADIUS, header_now};
 use crate::guide::{Airing, Pane, Program};
 use crate::kit::fonts::{HEADER_BODY, HEADER_TIMES, HEADER_TITLE, MEDIUM, SANS};
 use crate::kit::layout::{COLUMN_GAP, DETAILS_GAP, MAX_TIMES_LINES, TIMES_GAP, TIMES_PROGRESS_W};
 use crate::kit::scale::Scale;
-use crate::playback::panels::{PREVIEW_MARGIN, PREVIEW_RADIUS, header_now};
 use crate::theme::{BRIGHT_TEXT, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{ViewMode, clock, tint};
 
@@ -448,7 +448,7 @@ pub fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     // A compact portrait window stacks the program under a preview as wide
     // as the window (`GuideHeader::stacked`); the player under the preview
     // is resized with it, as for any other arrangement.
-    let stacked = computed(move || crate::playback::panels::guide_header_now().stacked());
+    let stacked = computed(move || crate::guide::panels::guide_header_now().stacked());
     view()
         .test_id("guide-header")
         .pt_safe_area()
@@ -466,7 +466,7 @@ pub fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                         view()
                             .flex_1()
                             .min_h(px(0.0))
-                            .gap(move || px(crate::playback::panels::guide_header_now().stack_gap))
+                            .gap(move || px(crate::guide::panels::guide_header_now().stack_gap))
                             .child(preview(ui, size))
                             .child(details(ui, program, size))
                     })

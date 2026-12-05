@@ -10,6 +10,7 @@ pub(crate) use crate::kit::listing_labels;
 pub(crate) mod lists;
 pub(crate) mod missing_favorites;
 pub(crate) mod numbers;
+pub(crate) mod panels;
 pub(crate) mod rail;
 
 pub use iptv_core::guide::{

@@ -798,7 +798,7 @@ fn player_content(
         // window); none in the compact presentation, all video.
         .child(when(
             move || !crate::playback::pip::in_window(local),
-            move || crate::playback::panels::backdrop(local),
+            move || crate::guide::panels::backdrop(local),
         ))
         // One video view for the window's life: the view mode moves it
         // (the guide's preview, full screen), never hides or remounts it.

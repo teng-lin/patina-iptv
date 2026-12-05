@@ -11,7 +11,6 @@ pub(crate) mod multiview_picker;
 pub(crate) mod multiview_view;
 pub(crate) mod on_demand;
 pub(crate) mod pacing;
-pub(crate) mod panels;
 pub(crate) mod pip;
 pub(crate) mod pip_window;
 pub(crate) mod play_bar;
