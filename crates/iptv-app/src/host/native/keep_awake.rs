@@ -56,6 +56,17 @@ pub(crate) fn failed() -> bool {
     FAILED.load(Ordering::SeqCst)
 }
 
+/// Observe the simulated recorder inhibitor without touching host power state.
+#[cfg(all(
+    feature = "test-support",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
+pub fn held_for_test() -> bool {
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
 /// Headless scenarios never hold the test machine awake: a hold is
 /// simulated, and `IPTV_TEST_KEEP_AWAKE=fail` makes it fail.
 #[cfg(feature = "test-support")]

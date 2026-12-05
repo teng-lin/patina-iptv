@@ -97,6 +97,8 @@ mod tv_player;
 mod tv_remote_journey;
 mod tv_replay;
 mod tv_shared_controls;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod two_roots;
 mod type_drift;
 mod vod_empty_compact;
 mod vod_episode_end;

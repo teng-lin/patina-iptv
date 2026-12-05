@@ -358,10 +358,17 @@ pub mod exports {
     /// Explicit synthetic-key injection for the headless test binary only.
     #[cfg(feature = "test-support")]
     pub use super::credential_key::install_test_key;
+    #[cfg(all(
+        feature = "test-support",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
+    pub use super::keep_awake::held_for_test as recording_inhibitor_held_for_test;
     pub use super::platform_data::exit_background_recorder_launch;
     /// Use a fresh explicit synthetic profile without changing the process home.
     #[cfg(feature = "test-support")]
     pub use super::platform_data::install_test_data_dir;
+    #[cfg(feature = "test-support")]
+    pub use super::platform_data::{host_handle as registered_host_for_test, host_stop_flush};
     /// Every Patina.exe holds it: a started update setup waits for its exit.
     #[cfg(windows)]
     pub use iptv_runtime::app_updates::windows::hold_install_mutex;

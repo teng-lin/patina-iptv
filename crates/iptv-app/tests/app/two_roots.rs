@@ -1,0 +1,289 @@
+//! Same-process app lifetimes. See two-roots-statics.md for the inventory.
+
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use iptv_settings::{Settings, Value};
+use nsh_core::{Size, element::Root, prelude::*};
+use nsh_engine::EngineConfig;
+
+use crate::{
+    Headless,
+    isolated::Home,
+    personalization::{self, Fixture},
+    tv_shared_controls::{Lifetime, record_players},
+};
+
+const WAIT: Duration = Duration::from_secs(10);
+const LOCAL_FIXTURE: &str = "http://127.0.0.1:1";
+const MARKER: &str = "iptv synthetic second root diagnostic";
+
+fn install_profile(home: &Home) {
+    let data = home.data_dir();
+    fs::create_dir_all(data.parent().unwrap()).unwrap();
+    iptv_app::install_test_data_dir(data).expect("install the shared synthetic profile");
+}
+
+fn playlist() -> String {
+    personalization::M3U.replace("http://example.test", LOCAL_FIXTURE)
+}
+
+fn first(home: Home) -> Fixture {
+    install_profile(&home);
+    let mut settings = Settings::default();
+    settings
+        .set("general.resume_last_channel", Value::Bool(false))
+        .unwrap();
+    settings.set("guide.autoplay", Value::Bool(false)).unwrap();
+    settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    personalization::start_with_playlist(home, settings, true, &playlist())
+}
+
+#[component]
+fn SecondRoot() -> impl IntoElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .child(text("Write synthetic diagnostic").on_press(|| log::info!("{MARKER}")))
+        .child(<iptv_app::App as nsh_core::element::Component>::element(()))
+}
+
+fn start_second() -> Headless {
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1920.0), px(1080.0)),
+        ..EngineConfig::new(Root::of::<SecondRoot>())
+    };
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    Headless::start(config).expect("start the second engine")
+}
+
+fn second() -> (Headless, Arc<Mutex<Lifetime>>) {
+    let mut app = start_second();
+    let player = record_players(&mut app);
+    app.wait_for_within_fixed_clock("id:guide-ui >> label:Local A", WAIT)
+        .expect("the second root loaded the same stored guide");
+    app.open_guide_groups().unwrap();
+    app.press_key("right").unwrap();
+    (app, player)
+}
+
+fn play(app: &mut Headless, channel: &str) {
+    let opens = iptv_app::player_opens(0);
+    app.press(&format!("id:guide-ui >> label:{channel}"))
+        .unwrap();
+    app.wait_outside("new player source", WAIT, || {
+        iptv_app::player_opens(0) > opens
+    })
+    .unwrap();
+}
+
+#[test]
+fn two_live_roots_share_storage_and_the_second_keeps_writing() {
+    let Some(home) = isolated!() else { return };
+    let Fixture {
+        mut app,
+        source,
+        home,
+        ..
+    } = first(home);
+    let first_callbacks = iptv_app::ui_callback_counter();
+    play(&mut app, "Local A");
+    let first_opens = iptv_app::player_opens(0);
+
+    let (mut second, player) = second();
+    assert!(
+        !Arc::ptr_eq(&first_callbacks, &iptv_app::ui_callback_counter()),
+        "two actual runtime owners registered for the same directory"
+    );
+    assert_eq!(
+        iptv_app::player_opens(0),
+        first_opens,
+        "mounting a root opens no stream"
+    );
+    assert!(
+        iptv_app::install_test_data_dir(home.path().join("another-profile")).is_err(),
+        "a second root cannot replace the process's test profile"
+    );
+    personalization::open_program_menu(&mut app);
+    assert!(
+        !second
+            .screen()
+            .matches("id:menu-panel >> role:menuitem")
+            .unwrap(),
+        "the older live root handles its own menu input"
+    );
+    iptv_app::flush_diagnostics();
+    let startup = fs::read_to_string(home.data_dir().join("diagnostics/patina.log")).unwrap();
+    assert_eq!(
+        startup.matches("iptv startup: rust root ").count(),
+        1,
+        "startup is marked once for the process"
+    );
+    drop(app);
+
+    let registered = iptv_app::registered_host_for_test().expect("surviving root registered");
+    let gate = registered
+        .hold_file_write()
+        .expect("surviving root's file writer");
+    play(&mut second, "Local B");
+    second
+        .wait_outside("second root's file write reaches publication", WAIT, || {
+            gate.wait_entered(Duration::ZERO)
+        })
+        .unwrap();
+    assert!(
+        !iptv_app::host_stop_flush(Duration::ZERO),
+        "host stop still waits for the second root after the first shuts down"
+    );
+    gate.release();
+    assert!(
+        iptv_app::host_stop_flush(WAIT),
+        "host stop drains the second root"
+    );
+    let channel = fs::read_to_string(home.data_dir().join(format!("last_channel-{}", source.0)))
+        .expect("the second root persisted last-channel identity");
+    let catalog = iptv_providers::m3u::parse_m3u(&playlist());
+    assert_eq!(channel, catalog.channels.items[1].id.as_str());
+    assert_eq!(iptv_app::player_opens(0), first_opens + 1);
+    assert_eq!(
+        player.lock().unwrap().sources,
+        [format!("{LOCAL_FIXTURE}/b")]
+    );
+    assert!(iptv_app::player_has_source(0));
+}
+
+#[test]
+#[ignore = "step F: closing either root detaches the process diagnostic file sink"]
+fn the_surviving_root_can_still_log_after_the_first_closes() {
+    let Some(home) = isolated!() else { return };
+    let Fixture { app, home, .. } = first(home);
+    let (mut second, _) = second();
+    let disk_log = home.data_dir().join("diagnostics/patina.log");
+    let emit = |app: &mut Headless| {
+        app.press("text:Write synthetic diagnostic").unwrap();
+        iptv_app::flush_diagnostics();
+        fs::read_to_string(&disk_log)
+            .unwrap()
+            .matches(MARKER)
+            .count()
+    };
+    let before = emit(&mut second);
+    assert_eq!(
+        before, 1,
+        "the second root can log while both roots are alive"
+    );
+
+    drop(app);
+    assert_eq!(
+        emit(&mut second),
+        before + 1,
+        "shutting down the first root removed the second root's diagnostic file sink"
+    );
+}
+
+#[test]
+#[ignore = "step F: the idle second root overwrites the first root's player source probe"]
+fn mounting_an_idle_root_preserves_the_live_player_source() {
+    let Some(home) = isolated!() else { return };
+    let mut first = first(home);
+    play(&mut first.app, "Local A");
+    assert!(iptv_app::player_has_source(0));
+
+    let (_second, player) = second();
+    assert!(
+        player.lock().unwrap().sources.is_empty(),
+        "the second player is idle"
+    );
+    assert!(
+        iptv_app::player_has_source(0),
+        "the first root's player remains sourced when the second root mounts idle"
+    );
+}
+
+#[test]
+#[ignore = "step F: the stop callback remains registered to a disposed newer root"]
+fn the_host_stop_still_flushes_the_older_live_root() {
+    let Some(home) = isolated!() else { return };
+    let mut first = first(home);
+    let registered = iptv_app::registered_host_for_test().expect("first root registered");
+    let first_callbacks = iptv_app::ui_callback_counter();
+    let (second, _) = second();
+    drop(second);
+
+    let gate = registered
+        .hold_file_write()
+        .expect("first root is still alive");
+    play(&mut first.app, "Local A");
+    first
+        .app
+        .wait_outside("first root's file write reaches publication", WAIT, || {
+            gate.wait_entered(Duration::ZERO)
+        })
+        .unwrap();
+    assert!(
+        !iptv_app::host_stop_flush(Duration::ZERO),
+        "host stop must see the remaining live root's pending write"
+    );
+    assert!(
+        Arc::ptr_eq(&first_callbacks, &iptv_app::ui_callback_counter()),
+        "the callback must target the surviving owner"
+    );
+    gate.release();
+    assert!(iptv_app::host_stop_flush(WAIT));
+}
+
+#[test]
+fn the_shared_recorder_keeps_its_inhibitor_until_capture_stops() {
+    use iptv_app::recording_inhibitor_held_for_test as held;
+
+    let Some(home) = isolated!() else { return };
+    install_profile(&home);
+    let (url, _server) = crate::recordings::local_capture();
+    let (mut first, database, _, _) =
+        crate::recordings::fixture(&home, nsh_core::platform::Idiom::Desktop, &url, None);
+    assert!(!held());
+    first.press("text:A").unwrap();
+    first.press("text:A").unwrap();
+    first.wait_for("text:▶").unwrap();
+    first.press("label:Video").unwrap();
+    first.wait_for("id:play-bar-record").unwrap();
+    first.press("id:play-bar-record").unwrap();
+    let media = iptv_runtime::recordings::media_directory(&home.data_dir());
+    first
+        .wait_outside("the capture has media and an inhibitor", WAIT, || {
+            held()
+                && fs::read_dir(&media).is_ok_and(|entries| {
+                    entries.filter_map(Result::ok).any(|entry| {
+                        entry.path().extension().is_some_and(|ext| ext == "part")
+                            && entry.metadata().is_ok_and(|file| file.len() >= 188)
+                    })
+                })
+        })
+        .unwrap();
+
+    let mut second = start_second();
+    second
+        .wait_for_within_fixed_clock("id:guide-row >> text:A", WAIT)
+        .unwrap();
+    assert!(held(), "mounting a second UI preserves the capture's hold");
+    drop(first);
+    assert!(held(), "closing the first UI preserves the capture's hold");
+
+    // Use the host's capture-stop entry point to prove it still owns the job.
+    let stopped = iptv_runtime::recordings::host::stop_captures(
+        &home.data_dir(),
+        iptv_runtime::recordings::host::EarlyStop::TvOff,
+    );
+    assert_eq!(stopped, 1, "the original capture was still active");
+    second
+        .wait_outside("the capture and its inhibitor are released", WAIT, || {
+            !held()
+                && crate::isolated::open_database(&database)
+                    .and_then(|store| store.recording_jobs())
+                    .is_ok_and(|jobs| jobs.len() == 1 && !jobs[0].status.active())
+        })
+        .unwrap();
+}

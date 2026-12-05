@@ -162,7 +162,7 @@ pub(crate) fn flush_on_host_stop(owner: iptv_runtime::HostHandle) {
 
 /// The registered root's owner; none before a root exists.
 #[cfg(any(target_os = "android", test, feature = "test-support"))]
-pub(crate) fn host_handle() -> Option<iptv_runtime::HostHandle> {
+pub fn host_handle() -> Option<iptv_runtime::HostHandle> {
     HOST_STOP
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -170,8 +170,8 @@ pub(crate) fn host_handle() -> Option<iptv_runtime::HostHandle> {
 }
 
 /// Waits, at most `limit`, for the registered owner's queued file writes.
-#[cfg(any(target_os = "android", test))]
-fn host_stop_flush(limit: std::time::Duration) -> bool {
+#[cfg(any(target_os = "android", test, feature = "test-support"))]
+pub fn host_stop_flush(limit: std::time::Duration) -> bool {
     crate::host::diagnostics::flush();
     // A host can stop before the application root exists.
     host_handle().is_none_or(|owner| owner.flush_files(limit))
