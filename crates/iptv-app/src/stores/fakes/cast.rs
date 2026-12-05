@@ -1,0 +1,480 @@
+//! In-memory [`CastPort`] and unit tests for [`CastStore`].
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::task::{Context, Waker};
+
+use iptv_core::cast::{Command, Controls, Error, NetworkProtocol, Receiver, RemoteState, Target};
+use iptv_core::playback::PlaySource;
+use iptv_guide::playback::{PlaybackContext, Resolution, ResolutionAuthority};
+use iptv_runtime::cast::{
+    Destination, ExternalPlaybackAuthorization, PairingPrompt, Prepared, Source, SourceFormat,
+};
+use iptv_runtime::model::{ResolveFailure, StreamPurpose};
+use nsh_core::element::{Runtime, create_root};
+
+use crate::stores::{
+    cast::{
+        AirPlayEvent, CastChannelPlan, CastChooserAction, CastHooks, CastPort, CastStore,
+        FirewallKind, PairingAction,
+    },
+    ports::{BoxFuture, KeyboardPort, NoticePort, StoreNotice, TaskPort},
+};
+
+/// Shared mutable state behind [`FakeCastPort`] so tests can configure
+/// capabilities, receivers, and inspect commands.
+pub(crate) struct FakeCastState {
+    pub(crate) cast_available: Cell<bool>,
+    pub(crate) network_cast_available: Cell<bool>,
+    pub(crate) native_cast_available: Cell<bool>,
+    pub(crate) native_cast_view: Cell<Option<u64>>,
+    pub(crate) cast_target: RefCell<Option<(Target, String)>>,
+    pub(crate) cast_controls: Cell<Option<Controls>>,
+    pub(crate) active_ticket: Cell<Option<u64>>,
+    pub(crate) intent: Cell<u64>,
+    pub(crate) airplay_firewall_notice: Cell<bool>,
+    pub(crate) airplay_firewall_acknowledged: Cell<bool>,
+    pub(crate) airplay_casting_enabled: Cell<bool>,
+    pub(crate) is_linux: Cell<bool>,
+    pub(crate) is_linux_or_windows: Cell<bool>,
+    pub(crate) is_tv: Cell<bool>,
+    pub(crate) local_ipv4_subnet: RefCell<Option<String>>,
+    pub(crate) firewall_kind: Cell<FirewallKind>,
+    pub(crate) airplay_ports: Cell<(u16, u16)>,
+    pub(crate) discovered_receivers: RefCell<Vec<Receiver>>,
+    pub(crate) copied: RefCell<Vec<String>>,
+    pub(crate) commands: RefCell<Vec<Command>>,
+    pub(crate) canceled_resolutions: RefCell<Vec<StreamPurpose>>,
+    pub(crate) canceled_native_casts: Cell<usize>,
+    pub(crate) replaced_network_casts: Cell<usize>,
+    pub(crate) replaced_native_casts: Cell<usize>,
+}
+
+impl Default for FakeCastState {
+    fn default() -> Self {
+        Self {
+            cast_available: Cell::new(true),
+            network_cast_available: Cell::new(true),
+            native_cast_available: Cell::new(false),
+            native_cast_view: Cell::new(None),
+            cast_target: RefCell::new(None),
+            cast_controls: Cell::new(None),
+            active_ticket: Cell::new(None),
+            intent: Cell::new(1),
+            airplay_firewall_notice: Cell::new(false),
+            airplay_firewall_acknowledged: Cell::new(false),
+            airplay_casting_enabled: Cell::new(true),
+            is_linux: Cell::new(true),
+            is_linux_or_windows: Cell::new(true),
+            is_tv: Cell::new(false),
+            local_ipv4_subnet: RefCell::new(Some("192.168.1.0/24".to_owned())),
+            firewall_kind: Cell::new(FirewallKind::Ufw),
+            airplay_ports: Cell::new((7000, 7001)),
+            discovered_receivers: RefCell::new(Vec::new()),
+            copied: RefCell::new(Vec::new()),
+            commands: RefCell::new(Vec::new()),
+            canceled_resolutions: RefCell::new(Vec::new()),
+            canceled_native_casts: Cell::new(0),
+            replaced_network_casts: Cell::new(0),
+            replaced_native_casts: Cell::new(0),
+        }
+    }
+}
+
+/// An in-memory [`CastPort`] with no mDNS, network, or native AirPlay I/O.
+#[derive(Clone, Default)]
+pub(crate) struct FakeCastPort {
+    pub(crate) state: Rc<FakeCastState>,
+}
+
+impl CastPort for FakeCastPort {
+    fn cast_available(&self) -> bool {
+        self.state.cast_available.get()
+    }
+
+    fn network_cast_available(&self) -> bool {
+        self.state.network_cast_available.get()
+    }
+
+    fn native_cast_available(&self) -> bool {
+        self.state.native_cast_available.get()
+    }
+
+    fn native_cast_view(&self) -> Option<u64> {
+        self.state.native_cast_view.get()
+    }
+
+    fn cast_target(&self) -> Option<(Target, String)> {
+        self.state.cast_target.borrow().clone()
+    }
+
+    fn cast_controls(&self) -> Option<Controls> {
+        self.state.cast_controls.get()
+    }
+
+    fn active_cast_ticket(&self) -> Option<u64> {
+        self.state.active_ticket.get()
+    }
+
+    fn cast_intent(&self) -> u64 {
+        self.state.intent.get()
+    }
+
+    fn next_cast_intent(&self) -> u64 {
+        let next = self.state.intent.get().saturating_add(1);
+        self.state.intent.set(next);
+        next
+    }
+
+    fn cast_intent_current(&self, ticket: u64) -> bool {
+        self.state.intent.get() == ticket
+    }
+
+    fn cancel_stream_resolution(&self, purpose: StreamPurpose) {
+        self.state.canceled_resolutions.borrow_mut().push(purpose);
+    }
+
+    fn cancel_pending_native_cast(&self) {
+        self.state
+            .canceled_native_casts
+            .set(self.state.canceled_native_casts.get() + 1);
+    }
+
+    fn airplay_firewall_notice(&self) -> bool {
+        self.state.airplay_firewall_notice.get()
+    }
+
+    fn airplay_firewall_acknowledged(&self) -> bool {
+        self.state.airplay_firewall_acknowledged.get()
+    }
+
+    fn acknowledge_airplay_firewall(&self) {
+        self.state.airplay_firewall_acknowledged.set(true);
+    }
+
+    fn airplay_casting_enabled(&self) -> bool {
+        self.state.airplay_casting_enabled.get()
+    }
+
+    fn is_linux(&self) -> bool {
+        self.state.is_linux.get()
+    }
+
+    fn is_linux_or_windows(&self) -> bool {
+        self.state.is_linux_or_windows.get()
+    }
+
+    fn is_tv(&self) -> bool {
+        self.state.is_tv.get()
+    }
+
+    fn local_ipv4_subnet(&self) -> Option<String> {
+        self.state.local_ipv4_subnet.borrow().clone()
+    }
+
+    fn detect_linux_firewall(&self) -> FirewallKind {
+        self.state.firewall_kind.get()
+    }
+
+    fn airplay_ports(&self) -> (u16, u16) {
+        self.state.airplay_ports.get()
+    }
+
+    fn copy_clipboard(&self, text: String) {
+        self.state.copied.borrow_mut().push(text);
+    }
+
+    fn plan_channel(&self, _channel: usize) -> Option<CastChannelPlan> {
+        None
+    }
+
+    fn find_channel(&self, _key: &str) -> Option<usize> {
+        None
+    }
+
+    fn cast_receivers_progressively(
+        &self,
+        mut progress: Box<dyn FnMut(Vec<Receiver>)>,
+    ) -> BoxFuture<Result<Vec<Receiver>, Error>> {
+        let found = self.state.discovered_receivers.borrow().clone();
+        Box::pin(async move {
+            progress(found.clone());
+            Ok(found)
+        })
+    }
+
+    fn authorize_cast_playback(
+        &self,
+        _authority: ResolutionAuthority,
+    ) -> BoxFuture<Option<ExternalPlaybackAuthorization>> {
+        Box::pin(async { None })
+    }
+
+    fn resolve_stream(
+        &self,
+        _purpose: StreamPurpose,
+        _resolution: Resolution,
+        _context: Option<Rc<PlaybackContext>>,
+    ) -> BoxFuture<Result<PlaySource, ResolveFailure>> {
+        Box::pin(async { Err(ResolveFailure::Cancelled) })
+    }
+
+    fn apply_user_agent(&self, _headers: &mut Vec<(String, String)>) {}
+
+    fn viewing_cast_format(
+        &self,
+        _source: &PlaySource,
+        _authority: &ResolutionAuthority,
+    ) -> SourceFormat {
+        SourceFormat::Unknown
+    }
+
+    fn prepare_cast(
+        &self,
+        _ticket: u64,
+        _receiver: Receiver,
+        _source: Source,
+        _authority: ResolutionAuthority,
+        _grant: ExternalPlaybackAuthorization,
+        _pairing: PairingPrompt,
+    ) -> BoxFuture<Result<Box<dyn Prepared>, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn prepare_native_cast(
+        &self,
+        _source: PlaySource,
+    ) -> BoxFuture<Result<Box<dyn Prepared>, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn replace_native_cast(&self) -> BoxFuture<Result<(), Error>> {
+        let state = Rc::clone(&self.state);
+        Box::pin(async move {
+            state
+                .replaced_native_casts
+                .set(state.replaced_native_casts.get() + 1);
+            Ok(())
+        })
+    }
+
+    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>> {
+        let state = Rc::clone(&self.state);
+        Box::pin(async move {
+            state
+                .replaced_network_casts
+                .set(state.replaced_network_casts.get() + 1);
+            Ok(())
+        })
+    }
+
+    fn cast_command(&self, command: Command) -> BoxFuture<Result<(), Error>> {
+        let state = Rc::clone(&self.state);
+        Box::pin(async move {
+            state.commands.borrow_mut().push(command);
+            Ok(())
+        })
+    }
+
+    fn reserve_cast_viewing(&self, _source: iptv_library::SourceId) -> Option<Box<dyn Send>> {
+        None
+    }
+
+    fn load_cast(
+        &self,
+        _ticket: u64,
+        _prepared: Box<dyn Prepared>,
+        _grant: ExternalPlaybackAuthorization,
+    ) -> BoxFuture<Result<Box<dyn Prepared>, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn retire_viewing_inputs(&self, _surface: usize) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+
+    fn admit_cast(
+        &self,
+        _ticket: u64,
+        _prepared: Box<dyn Prepared>,
+        _destination: Destination,
+        _claim: Box<dyn Send>,
+        _grant: ExternalPlaybackAuthorization,
+    ) -> BoxFuture<Result<bool, Error>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn flush_native_cast(&self) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+
+    fn poll_cast(&self, _ticket: u64) -> BoxFuture<Result<RemoteState, Error>> {
+        Box::pin(async { Err(Error::Unavailable) })
+    }
+
+    fn forget_cast_pairing(&self, _receiver: Receiver) -> BoxFuture<Result<(), Error>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn cast_last_peer_ip(&self) -> Option<String> {
+        None
+    }
+
+    fn parental_end_transfer(&self, _target: &iptv_core::parental::Target) {}
+}
+
+/// Default hooks for [`CastStore`] unit tests.
+pub(crate) fn hooks() -> CastHooks {
+    CastHooks {
+        can_cast_playback: Rc::new(|| true),
+        playing_channel: Rc::new(|| Some(0)),
+        main_channel_key: Rc::new(|| Some("ch-1".to_owned())),
+        is_paused: Rc::new(|| false),
+        handoff_stop_local: Rc::new(|_| {}),
+        handoff_remote_active: Rc::new(|_, _, _| {}),
+        handoff_set_paused: Rc::new(|_, _| {}),
+        handoff_end: Rc::new(|_, _| {}),
+        live_target: Rc::new(|_| None),
+        is_cast_chooser_open: Rc::new(|| false),
+        chooser: Rc::new(|_| {}),
+    }
+}
+
+#[derive(Clone, Default)]
+struct ReadyTasks;
+
+impl TaskPort for ReadyTasks {
+    fn spawn(&self, mut task: BoxFuture<()>) {
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        let _ = task.as_mut().poll(&mut cx);
+    }
+}
+
+#[derive(Clone, Default)]
+struct RecordingUi {
+    notices: Rc<RefCell<Vec<StoreNotice>>>,
+    keyboard_dismissed: Rc<Cell<usize>>,
+}
+
+impl NoticePort for RecordingUi {
+    fn notify(&self, notice: StoreNotice) {
+        self.notices.borrow_mut().push(notice);
+    }
+}
+
+impl KeyboardPort for RecordingUi {
+    fn dismiss_keyboard(&self) {
+        self.keyboard_dismissed
+            .set(self.keyboard_dismissed.get() + 1);
+    }
+}
+
+fn sample_receiver(id: &str, name: &str) -> Receiver {
+    Receiver {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        protocol: NetworkProtocol::GoogleCast,
+    }
+}
+
+#[test]
+fn cast_store_open_discovers_receivers_and_pushes_to_chooser() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_root, ()) = create_root(|| {
+        let port = FakeCastPort::default();
+        port.state
+            .discovered_receivers
+            .borrow_mut()
+            .push(sample_receiver("tv-living", "Living Room TV"));
+
+        let chooser_events = Rc::new(RefCell::new(Vec::<Vec<String>>::new()));
+        let mut h = hooks();
+        h.is_cast_chooser_open = Rc::new(|| true);
+        let recorded = Rc::clone(&chooser_events);
+        h.chooser = Rc::new(move |action| {
+            if let CastChooserAction::ShowReceivers(receivers) = action {
+                recorded
+                    .borrow_mut()
+                    .push(receivers.into_iter().map(|r| r.name).collect());
+            }
+        });
+
+        let ui = RecordingUi::default();
+        let store = CastStore::new(true, port, ReadyTasks, ui.clone(), ui, h);
+        assert!(store.available());
+
+        store.open();
+        let seen = chooser_events.borrow();
+        assert!(
+            seen.iter()
+                .any(|names| names == &vec!["Living Room TV".to_owned()]),
+            "expected discovered receiver in chooser updates, got {seen:?}"
+        );
+
+        // Secondary windows never expose cast.
+        let secondary = CastStore::new(
+            false,
+            FakeCastPort::default(),
+            ReadyTasks,
+            RecordingUi::default(),
+            RecordingUi::default(),
+            hooks(),
+        );
+        assert!(!secondary.available());
+    });
+}
+
+#[test]
+fn cast_store_airplay_events_track_routes_and_menu_serial() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_root, ()) = create_root(|| {
+        let port = FakeCastPort::default();
+        port.state.native_cast_available.set(true);
+        port.state.native_cast_view.set(Some(42));
+        let ui = RecordingUi::default();
+        let store = CastStore::new(true, port, ReadyTasks, ui.clone(), ui, hooks());
+
+        assert!(!store.airplay_offered());
+        let initial_serial = store.airplay_menu_serial();
+
+        store.airplay_event(AirPlayEvent::RoutesDetected(true));
+        assert!(store.airplay_offered());
+
+        store.bump_airplay_menu();
+        assert!(store.airplay_menu_serial() > initial_serial);
+
+        store.airplay_event(AirPlayEvent::RoutesDetected(false));
+        assert!(!store.airplay_offered());
+    });
+}
+
+#[test]
+fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_root, ()) = create_root(|| {
+        let port = FakeCastPort::default();
+        port.state.firewall_kind.set(FirewallKind::Ufw);
+        port.state.airplay_ports.set((7000, 7001));
+        let ui = RecordingUi::default();
+        let store = CastStore::new(true, port.clone(), ReadyTasks, ui.clone(), ui, hooks());
+
+        assert!(!store.pairing_open());
+        store.pairing_action(PairingAction::ShowAirPlaySetup);
+        assert!(store.pairing_open());
+        assert!(store.firewall_help().is_some());
+
+        store.pairing_action(PairingAction::CopyFirewall);
+        let copied = port.state.copied.borrow();
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains("ufw allow from 192.168.1.0/24 to any port 7000 proto tcp"));
+        drop(copied);
+
+        store.pairing_action(PairingAction::FinishFirewall);
+        assert!(port.state.airplay_firewall_acknowledged.get());
+        assert!(!store.pairing_open());
+    });
+}
