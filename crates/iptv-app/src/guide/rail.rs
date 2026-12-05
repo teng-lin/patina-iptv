@@ -40,7 +40,7 @@ fn item_height(store: GuideStore) -> f32 {
     let hooks = store.hooks();
     let inset = safe_area();
     let available = crate::kit::viewport::size().height.0
-        - (hooks.header_height)()
+        - (hooks.guide_header)().height
         - inset.top.0
         - inset.bottom.0
         - 16.0;

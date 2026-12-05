@@ -17,8 +17,17 @@ fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
-        header_height: Rc::new(|| header_now().0),
+        guide_header: Rc::new(guide_header_now),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
+        grid_fill: Rc::new(move |rgb_hex| {
+            let alpha = match crate::root::chrome::mode(owner) {
+                crate::ViewMode::Overlay => {
+                    crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(owner))
+                }
+                crate::ViewMode::Guide | crate::ViewMode::Fullscreen => 0xFF,
+            };
+            crate::tint(rgb_hex, alpha)
+        }),
         guide_chrome_pointer_events: Rc::new(
             crate::wiring::navigation::guide_chrome_pointer_events,
         ),
@@ -46,6 +55,45 @@ fn hooks(owner: Owner) -> GuideHooks {
         backdrop_clear: Rc::new(move || crate::root::player::backdrop_clear(owner)),
         player_rect: Rc::new(move || crate::root::player::rect(owner)),
         video_under_page: crate::host::video_under_page(),
+        has_active_playback: Rc::new(move || {
+            crate::root::player::facts(owner).is_some_and(|f| f.has_active_playback())
+        }),
+        mode: Rc::new(move || crate::root::chrome::mode(owner)),
+        enter_fullscreen: Rc::new(move || {
+            crate::root::chrome::apply(
+                owner,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            crate::root::panels::show_playing(owner);
+        }),
+        now_ms: Rc::new(move || crate::root::shared::now_ms(owner)),
+        guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
+        guide_pages: Rc::new(move || crate::root::shared::guide_pages(owner)),
+        data_version: Rc::new(move || crate::root::shared::data_version(owner)),
+        library_version: Rc::new(move || crate::root::shared::library_version(owner)),
+        single_playlist_name: Rc::new(move || {
+            let shown = crate::root::shared::library_shown(owner)?;
+            iptv_runtime::data::library::playlists(&crate::wiring::runtime_owner::runtime())
+                .ok()?
+                .into_iter()
+                .find(|playlist| playlist.id == shown)
+                .map(|playlist| playlist.name)
+        }),
+        catalog: Rc::new(crate::wiring::runtime_owner::schedule),
+        list_view: Rc::new(move || crate::guide::lists::view(owner)),
+        favorites_contains: Rc::new(move |ch| crate::root::shared::favorites_contains(owner, ch)),
+        inline_order_open: Rc::new(move || crate::root::organization::inline_order_open(owner)),
+        guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
+        open_program_menu: Rc::new(move || {
+            // The program on screen, not a groups column step still owed.
+            crate::guide::lists::forgo_preview(owner);
+            crate::wiring::navigation::open_menu(owner);
+        }),
+        key_stats: Rc::new(move || crate::root::chrome::stats(owner)),
+        open_groups: Rc::new(move || crate::guide::lists::open_groups(owner)),
+        open_rail: Rc::new(move || crate::guide::lists::open_rail(owner)),
     }
 }
 

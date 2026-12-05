@@ -1221,7 +1221,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                 PointerEvents::Auto
             }
         })
-        .child(header::header(ui))
+        .child(header::header(guide_store, kit, touch))
         .child(
             view()
                 .flex_1()

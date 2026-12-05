@@ -134,8 +134,9 @@ pub(crate) enum GuideCommand {
 pub(crate) struct GuideHooks {
     pub(crate) rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
     pub(crate) tap_rail: Rc<dyn Fn(usize)>,
-    pub(crate) header_height: Rc<dyn Fn() -> f32>,
+    pub(crate) guide_header: Rc<dyn Fn() -> crate::kit::layout::GuideHeader>,
     pub(crate) surface_bg: Rc<dyn Fn(u32) -> Rgba>,
+    pub(crate) grid_fill: Rc<dyn Fn(u32) -> Rgba>,
     pub(crate) guide_chrome_pointer_events: Rc<dyn Fn() -> PointerEvents>,
     pub(crate) columns_shown: Rc<dyn Fn() -> bool>,
     pub(crate) visible_entries: Rc<dyn Fn() -> VisibleEntries>,
@@ -147,6 +148,24 @@ pub(crate) struct GuideHooks {
     pub(crate) backdrop_clear: Rc<dyn Fn() -> bool>,
     pub(crate) player_rect: Rc<dyn Fn() -> (f32, f32, f32, f32)>,
     pub(crate) video_under_page: bool,
+    pub(crate) has_active_playback: Rc<dyn Fn() -> bool>,
+    pub(crate) mode: Rc<dyn Fn() -> crate::ViewMode>,
+    pub(crate) enter_fullscreen: Rc<dyn Fn()>,
+    pub(crate) now_ms: Rc<dyn Fn() -> u64>,
+    pub(crate) guide_data: Rc<dyn Fn() -> u64>,
+    pub(crate) guide_pages: Rc<dyn Fn() -> u64>,
+    pub(crate) data_version: Rc<dyn Fn() -> u64>,
+    pub(crate) library_version: Rc<dyn Fn() -> u64>,
+    pub(crate) single_playlist_name: Rc<dyn Fn() -> Option<String>>,
+    pub(crate) catalog: Rc<dyn Fn() -> Rc<dyn Schedule>>,
+    pub(crate) list_view: Rc<dyn Fn() -> ListView>,
+    pub(crate) favorites_contains: Rc<dyn Fn(usize) -> bool>,
+    pub(crate) inline_order_open: Rc<dyn Fn() -> bool>,
+    pub(crate) guide_order_open: Rc<dyn Fn() -> bool>,
+    pub(crate) open_program_menu: Rc<dyn Fn()>,
+    pub(crate) key_stats: Rc<dyn Fn() -> crate::Stats>,
+    pub(crate) open_groups: Rc<dyn Fn()>,
+    pub(crate) open_rail: Rc<dyn Fn()>,
 }
 
 #[cfg(test)]
@@ -155,8 +174,9 @@ impl Default for GuideHooks {
         Self {
             rail_items: Rc::new(Vec::new),
             tap_rail: Rc::new(|_| {}),
-            header_height: Rc::new(|| 0.0),
+            guide_header: Rc::new(|| crate::kit::layout::GuideHeader::of(960.0, 540.0, 1.0, 1.0)),
             surface_bg: Rc::new(rgb),
+            grid_fill: Rc::new(rgb),
             guide_chrome_pointer_events: Rc::new(|| PointerEvents::Auto),
             columns_shown: Rc::new(|| false),
             visible_entries: Rc::new(|| VisibleEntries::all(0)),
@@ -168,6 +188,29 @@ impl Default for GuideHooks {
             backdrop_clear: Rc::new(|| false),
             player_rect: Rc::new(|| (0.0, 0.0, 0.0, 0.0)),
             video_under_page: false,
+            has_active_playback: Rc::new(|| false),
+            mode: Rc::new(|| crate::ViewMode::Guide),
+            enter_fullscreen: Rc::new(|| {}),
+            now_ms: Rc::new(|| 0),
+            guide_data: Rc::new(|| 0),
+            guide_pages: Rc::new(|| 0),
+            data_version: Rc::new(|| 0),
+            library_version: Rc::new(|| 0),
+            single_playlist_name: Rc::new(|| None),
+            catalog: Rc::new(|| Rc::new(iptv_core::guide::SyntheticSchedule)),
+            list_view: Rc::new(|| {
+                ListView::new(
+                    Rc::new(iptv_core::guide::SyntheticSchedule),
+                    Rc::new(ChannelList::new(0, Vec::new())),
+                )
+            }),
+            favorites_contains: Rc::new(|_| false),
+            inline_order_open: Rc::new(|| false),
+            guide_order_open: Rc::new(|| false),
+            open_program_menu: Rc::new(|| {}),
+            key_stats: Rc::new(crate::Stats::default),
+            open_groups: Rc::new(|| {}),
+            open_rail: Rc::new(|| {}),
         }
     }
 }

@@ -80,7 +80,7 @@ pub(crate) fn backdrop(store: GuideStore, kit: Kit) -> impl IntoElement {
         let width = crate::guide::rail::width(store);
         if video_under_page && clear() {
             let w = crate::kit::viewport::size();
-            let top = safe_area().top.0 + (store.hooks().header_height)();
+            let top = safe_area().top.0 + (store.hooks().guide_header)().height;
             let strip = (0.0, top, width, w.height.0 - top);
             if overlaps(strip, (store.hooks().player_rect)()) {
                 return 0.0;
@@ -92,7 +92,7 @@ pub(crate) fn backdrop(store: GuideStore, kit: Kit) -> impl IntoElement {
         .child(
             view()
                 .pt_safe_area()
-                .child(view().h(move || px((store.hooks().header_height)()))),
+                .child(view().h(move || px((store.hooks().guide_header)().height))),
         )
         .child(
             view()
