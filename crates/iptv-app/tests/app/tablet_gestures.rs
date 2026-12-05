@@ -296,7 +296,12 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // Autoplay previews the first channel: the baseline. (The generated
     // stream never plays headless, so the player retries it meanwhile:
     // what counts is which channels were tuned.)
-    step(app.wait(SETTLE));
+    let baseline = tuned.clone();
+    step(app.wait_outside(
+        "baseline autoplay preview",
+        Duration::from_secs(60),
+        move || !baseline.lock().unwrap().is_empty(),
+    ));
     nothing_activated(&app, &tuned, &db, "start");
     // Row 10's place measures the channels' scroll.
     const ANCHOR: usize = 10;

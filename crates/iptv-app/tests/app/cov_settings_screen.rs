@@ -126,7 +126,6 @@ fn back_until(app: &mut Headless, done: impl Fn(&Screen) -> bool) {
             return;
         }
         step(app.back());
-        step(app.wait(Duration::from_millis(150)));
     }
     assert!(done(app.screen()), "still open: {:?}", app.screen().texts());
 }
@@ -518,7 +517,7 @@ fn guide_data(app: &mut Headless, home: &Path) {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.wait_for_within("text:Guide data deleted", IMPORT));
-    step(app.wait_for_gone("text:Guide data deleted", Duration::from_secs(6)));
+    step(app.wait_for_gone("text:Guide data deleted", Duration::from_secs(60)));
     back_until(app, |s| s.matches(sources) == Ok(false));
 }
 

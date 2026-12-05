@@ -71,7 +71,6 @@ fn enter_popup_pip(app: &mut crate::Headless, session: u64) {
     }
     step(app.wait_for(&button));
     step(app.press(&button));
-    app.settle();
     step(app.wait_for(&format!("id:auxiliary-player-{session} >> id:pip-video")));
 }
 
@@ -248,22 +247,18 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
 
     // These are the original player's controls, rather than a separate toolbar.
     step(app.press("label:Play or pause"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(true));
     assert_eq!(prop(&props, 0, "paused"), json!(false));
     assert_eq!(iptv_app::player_opens(0), main_opens);
     step(app.press("label:Play or pause"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(false));
 
     // Keyboard playback and sound shortcuts belong to the focused popup.
     step(app.press_key("space"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(true));
     assert_eq!(prop(&props, 0, "paused"), json!(false));
     step(app.press_key("space"));
     step(app.press_key("ctrl+down"));
-    app.settle();
     assert_eq!(prop(&props, 1, "volume"), json!(95));
     assert_eq!(prop(&props, 0, "volume"), json!(100));
     step(app.press_key("ctrl+up"));
@@ -286,15 +281,16 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.press("id:menu-panel >> text:Manage favorites…"));
     step(app.wait_for("text:Tap a channel to add or remove it"));
     step(app.hover("text:Tap a channel to add or remove it"));
-    app.idle(Duration::from_secs(3)).unwrap();
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> label:Play or pause",
+        Duration::from_secs(60),
+    ));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     step(app.wait_for("id:auxiliary-player-1 >> label:Play or pause"));
     step(app.press("id:auxiliary-player-1 >> label:Play or pause"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(true));
     assert_eq!(prop(&props, 0, "paused"), json!(false));
     step(app.press_key("space"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(false));
     step(app.press("text:Done"));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
@@ -327,11 +323,9 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         }
         step(app.wait_for("id:auxiliary-player-1 >> label:Play or pause"));
         step(app.press("id:auxiliary-player-1 >> label:Play or pause"));
-        app.settle();
         assert_eq!(prop(&props, 1, "paused"), json!(true));
         assert_eq!(prop(&props, 0, "paused"), json!(false));
         step(app.press_key("space"));
-        app.settle();
         assert_eq!(prop(&props, 1, "paused"), json!(false));
         assert_eq!(prop(&props, 0, "source"), main_source);
         assert_eq!(prop(&props, 1, "source"), auxiliary_source);
@@ -425,7 +419,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     let updated = "id:auxiliary-player-1 >> text:/Updated second synthetic audio/";
     step(app.wait_for(updated));
     step(app.press(updated));
-    app.settle();
     assert_eq!(prop(&props, 1, "audioTrack"), json!("a2"));
     assert_eq!(prop(&props, 0, "audioTrack"), main_audio_before);
 
@@ -447,7 +440,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         &format!("view:{volume_bar}"),
         Point::new(px(-20.0), px(0.0)),
     ));
-    app.settle();
     assert!(prop(&props, 1, "volume").as_u64().unwrap() < 100);
     assert_eq!(prop(&props, 0, "volume"), json!(100));
     assert_eq!(prop(&props, 0, "muted"), json!(true));
@@ -459,12 +451,10 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.hover("label:Video >> nth=0"));
     step(app.wait_for("id:play-bar-layer >> label:Mute >> nth=0"));
     step(app.press("id:play-bar-layer >> label:Mute >> nth=0"));
-    app.settle();
     assert_eq!(prop(&props, 0, "muted"), json!(false));
     assert_eq!(prop(&props, 1, "muted"), json!(true));
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     step(app.press("id:auxiliary-player-1 >> label:Mute"));
-    app.settle();
     assert_eq!(prop(&props, 0, "muted"), json!(true));
     let nodes = app.screen().layout_nodes();
     let main_volume = nodes
@@ -496,7 +486,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         &format!("view:{main_volume}"),
         Point::new(px(-20.0), px(0.0)),
     ));
-    app.settle();
     assert_eq!(prop(&props, 0, "muted"), json!(false));
     assert_eq!(prop(&props, 1, "muted"), json!(true));
     step(app.press("id:play-bar-layer >> label:TV guide >> nth=0"));
@@ -534,8 +523,13 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_for("label:Channel list"));
     step(app.press("label:Channel list"));
     step(app.wait_for("id:auxiliary-player-1 >> id:channel-list >> text:/Local B/"));
+    let opens_before_b = iptv_app::player_opens(1);
     step(app.press("id:auxiliary-player-1 >> id:channel-list >> text:/Local B/"));
-    app.idle(Duration::from_millis(1200)).unwrap();
+    step(app.wait_outside(
+        "auxiliary channel returned to Local B",
+        Duration::from_secs(60),
+        || iptv_app::player_opens(1) > opens_before_b,
+    ));
 
     assert_eq!(
         iptv_app::player_opens(0),
@@ -575,7 +569,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // And follows that window as it is resized.
     assert_video_fills_window(&mut app, 1);
     step(app.press_key("space"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(true));
     assert_eq!(prop(&props, 2, "paused"), json!(false));
     // Compact keyboard input must not zap or open unsupported screens.
@@ -595,7 +588,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     );
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-play"));
-    app.settle();
     assert_eq!(prop(&props, 1, "paused"), json!(true));
     assert_eq!(prop(&props, 2, "paused"), json!(false));
     step(app.press("id:auxiliary-player-1 >> id:pip-play"));
@@ -604,7 +596,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert_eq!(compact_prop(&props, 2), json!(true));
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-back"));
-    app.settle();
     assert_eq!(
         app.window_state("player-window-1")
             .unwrap()
@@ -622,19 +613,16 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // Escape restores this popup, rather than closing it or affecting C/main.
     enter_popup_pip(&mut app, 1);
     step(app.press_key("backspace"));
-    app.settle();
     assert_eq!(compact_prop(&props, 1), json!(false));
     assert_eq!(compact_prop(&props, 2), json!(true));
     enter_popup_pip(&mut app, 1);
     step(app.press_key("escape"));
-    app.settle();
     assert_eq!(compact_prop(&props, 1), json!(false));
     assert_eq!(compact_prop(&props, 2), json!(true));
     // The same restore behavior applies to a double click on compact video.
     enter_popup_pip(&mut app, 1);
     step(app.press("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-video"));
-    app.settle();
     assert_eq!(compact_prop(&props, 1), json!(false));
     assert_eq!(pip_host(&props, 1), b_host);
     assert_eq!(pip_host(&props, 2), c_host);
@@ -649,7 +637,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     enter_popup_pip(&mut app, 1);
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-back"));
-    app.settle();
     assert_eq!(
         app.window_state("player-window-1").unwrap().unwrap().mode,
         nsh_core::desktop::WindowMode::FullScreen
@@ -668,7 +655,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         step(app.press("id:app-ui >> label:Video"));
     }
     step(app.press("id:app-ui >> label:Picture in picture"));
-    app.settle();
     step(app.wait_for("id:main-pip >> id:pip-video"));
     assert!(
         app.window_state("pip").unwrap().is_none(),
@@ -677,7 +663,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert_eq!(compact_prop(&props, 2), json!(true));
     step(app.hover("id:main-pip >> id:pip-video"));
     step(app.press("id:main-pip >> id:pip-back"));
-    app.settle();
     assert!(!app.screen().matches("id:main-pip").unwrap());
     assert_eq!(compact_prop(&props, 2), json!(true));
     step(app.hover("id:app-ui >> label:Video"));
@@ -698,7 +683,12 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     enter_popup_pip(&mut app, 1);
     step(app.hover("id:auxiliary-player-1 >> id:pip-video"));
     step(app.press("id:auxiliary-player-1 >> id:pip-close"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(60)));
+    step(app.wait_outside(
+        "auxiliary-player-1 unmounted",
+        Duration::from_secs(60),
+        || !props.lock().unwrap().contains_key(&auxiliary_node),
+    ));
     assert!(app.window_state("player-window-1").unwrap().is_none());
     assert!(app.window_state("player-window-2").unwrap().is_some());
     // Unmount can supersede the debug cache's final null-source prop.
@@ -715,7 +705,14 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
     step(app.press("text:Open in new window"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_within("id:auxiliary-player-3", Duration::from_secs(60)));
+    step(
+        app.wait_outside("player-window-3 mounted", Duration::from_secs(60), || {
+            props.lock().unwrap().iter().any(|(id, values)| {
+                *id != auxiliary_node && values.get("popupSurface") == Some(&json!(1))
+            })
+        }),
+    );
     assert!(app.window_state("player-window-3").unwrap().is_some());
     assert!(app.window_state("player-window-1").unwrap().is_none());
     assert_ne!(player_node(&props, 1), auxiliary_node);
@@ -763,7 +760,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     );
     assert_eq!(iptv_app::player_opens(1), tuned);
     step(app.press_window_close("player-window-3"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-3", Duration::from_secs(60)));
     assert!(app.window_state("player-window-3").unwrap().is_none());
     // Stop and G act on this window only, and leave it open on its guide:
     // Stop with nothing playing, G with its channel in the preview. Keyboard
@@ -778,7 +775,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         // Unsupported keyboard DVR must not open an invisible input overlay.
         step(app.press_remote_in(nsh_tv::RemoteKey::Record, Some(&root)));
         step(app.press_key("space"));
-        app.settle();
         assert_eq!(prop(&props, 1, "paused"), json!(true));
         assert_eq!(prop(&props, 0, "paused"), json!(false));
         step(app.press_key("space"));
@@ -804,10 +800,20 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
                 }),
             );
             step(app.press(&format!("id:{root} >> id:guide-row >> text:Local A")));
-            app.idle(Duration::from_millis(600)).unwrap();
+            step(app.wait_for_within(
+                &format!(
+                    "id:{root} >> id:window-notice >> text:/No provider connection available/"
+                ),
+                Duration::from_secs(60),
+            ));
             assert!(!iptv_app::player_has_source(1), "the account's limit holds");
             step(app.press_window_close("player-window-5"));
-            app.idle(Duration::from_millis(300)).unwrap();
+            step(app.wait_for_gone("id:auxiliary-player-5", Duration::from_secs(60)));
+            step(app.wait_outside(
+                "player-window-5 surface freed",
+                Duration::from_secs(60),
+                || !iptv_app::player_has_source(3),
+            ));
             // With one free again, its guide plays.
             step(app.press(&format!("id:{root} >> id:guide-row >> text:Local A")));
             step(app.wait_outside(
@@ -818,7 +824,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             assert_eq!(prop(&props, 0, "source"), main_source);
         }
         step(app.press_window_close(&window));
-        app.idle(Duration::from_millis(300)).unwrap();
+        step(app.wait_for_gone(&format!("id:{root}"), Duration::from_secs(60)));
         assert!(app.window_state(&window).unwrap().is_none());
     }
     // Stop while compact: the window comes back as it was, on its guide.
@@ -839,9 +845,21 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     );
     assert!(!iptv_app::player_has_source(1));
     step(app.press_window_close("player-window-7"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-7", Duration::from_secs(60)));
     step(app.press_window_close("player-window-2"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(60)));
+    step(app.wait_outside(
+        "auxiliary players unmounted",
+        Duration::from_secs(60),
+        || {
+            !props.lock().unwrap().values().any(|values| {
+                matches!(
+                    values.get("popupSurface").and_then(Value::as_u64),
+                    Some(1 | 2)
+                )
+            })
+        },
+    ));
     // Check actual native-player deletion. The debug source counter can
     // retain its last value if unmount cancels a pending null-prop update.
     assert!(!props.lock().unwrap().values().any(|values| {
