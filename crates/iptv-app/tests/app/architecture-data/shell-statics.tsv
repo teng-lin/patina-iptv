@@ -1,4 +1,3 @@
-guide/clock.rs	SHOWN	Visible guide clock origin.
 guide/header.rs	ON	Debug overlay environment flag cache.
 guide/lists.rs	HINT_SHOWN	Visible navigation hint revision.
 host.rs	TUI_MODE	Host flag: TUI backend bypasses StickyCells trackball wrapper.
@@ -42,6 +41,7 @@ host/playlist_files/android.rs	HOST	Picked playlist documents JNI class handle.
 host/updates/android.rs	HOST	Direct APK installer JNI class handle.
 host/web.rs	FILES	Restored browser files are shared across app owners.
 host/web.rs	HOST_STOP	The root owner's weak handle, as natively.
+kit/clock.rs	SHOWN	Visible guide clock origin.
 kit/content_image.rs	CACHE	Artwork cache.
 kit/content_image.rs	CLIENT	Artwork transport cache.
 kit/content_image.rs	PERMITS	Artwork concurrency limit.

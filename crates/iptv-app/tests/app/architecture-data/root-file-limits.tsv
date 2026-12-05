@@ -10,12 +10,12 @@ root/guide.rs	32	0	31
 root/live_tune.rs	20	0	0
 root/media.rs	15	0	14
 root/menu.rs	28	0	25
-root/multiview.rs	27	0	24
+root/multiview.rs	23	0	17
 root/organization.rs	22	0	18
-root/panels.rs	19	0	17
+root/panels.rs	21	0	12
 root/pip.rs	16	0	15
-root/play_bar.rs	11	0	10
-root/player.rs	20	0	13
+root/play_bar.rs	19	0	4
+root/player.rs	26	0	13
 root/player_windows.rs	16	0	15
 root/playlists.rs	7	0	5
 root/rate_match.rs	7	0	4
