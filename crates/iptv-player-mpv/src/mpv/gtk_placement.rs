@@ -11,11 +11,23 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlacementState {
+    /// Entry was attempted and partially/fully failed; retry using the original baseline.
+    PendingEnter,
+    /// Compact placement completed; leave user positioning alone until exit.
+    Active,
+    /// Window left compact mode while fullscreen or restore failed; finish restoring.
+    PendingRestore,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Placement {
     slot: usize,
+    state: PlacementState,
     was_floating: bool,
     was_pinned: bool,
     added_pip_tag: bool,
@@ -24,6 +36,7 @@ struct Placement {
 }
 
 static PLACED: Mutex<Option<HashMap<String, Placement>>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn socket() -> Option<PathBuf> {
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
@@ -58,12 +71,16 @@ fn request(path: &std::path::Path, command: &str) -> Option<String> {
 
 pub(super) fn arrange(target_size: Option<(f32, f32)>) {
     let Some(path) = socket() else { return };
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = std::thread::Builder::new()
         .name("iptv-pip-placement".into())
         .spawn(move || {
             // Wait for the window title and Wayland state changes to settle.
             std::thread::sleep(Duration::from_millis(200));
             for attempt in 0..4 {
+                if GENERATION.load(Ordering::SeqCst) != generation {
+                    break;
+                }
                 if !arrange_at(&path, &PLACED, target_size) || attempt == 3 {
                     break;
                 }
@@ -107,12 +124,19 @@ fn client_geometry(client: &Value) -> Option<(i32, i32, i32, i32)> {
     ))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DispatchResult {
+    Completed,
+    FailedNoMutation,
+    FailedPartial,
+}
+
 /// Runs paired `(legacy, modern)` Hyprland commands. If legacy command `i`
 /// fails, only `modern[i..]` is sent via `eval` so already-applied commands
 /// (notably the `pin` toggle) are never replayed.
-fn dispatch_batch(path: &std::path::Path, steps: &[(String, String)]) -> bool {
+fn dispatch_batch(path: &std::path::Path, steps: &[(String, String)]) -> DispatchResult {
     if steps.is_empty() {
-        return true;
+        return DispatchResult::Completed;
     }
     for (idx, (legacy, _)) in steps.iter().enumerate() {
         if !request(path, legacy).is_some_and(|r| r.trim() == "ok") {
@@ -120,10 +144,16 @@ fn dispatch_batch(path: &std::path::Path, steps: &[(String, String)]) -> bool {
             // dispatcher syntax. All requests target only our own window.
             let remaining: Vec<&str> = steps[idx..].iter().map(|(_, m)| m.as_str()).collect();
             let command = format!("eval {}", remaining.join("; "));
-            return request(path, &command).is_some_and(|r| r.trim() == "ok");
+            return if request(path, &command).is_some_and(|r| r.trim() == "ok") {
+                DispatchResult::Completed
+            } else if idx > 0 {
+                DispatchResult::FailedPartial
+            } else {
+                DispatchResult::FailedNoMutation
+            };
         }
     }
-    true
+    DispatchResult::Completed
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -155,7 +185,7 @@ fn restore_window(
             format!("hl.dispatch(hl.dsp.window.pin({{window=\"address:{address}\"}}))"),
         ));
     }
-    if entry.added_pip_tag {
+    if entry.added_pip_tag && has_pip_tag(client) {
         steps.push((
             format!("dispatch tagwindow -pip address:{address}"),
             format!(
@@ -191,15 +221,16 @@ fn restore_window(
             ));
         }
     }
-    if !dispatch_batch(path, &steps) {
+    if dispatch_batch(path, &steps) != DispatchResult::Completed {
         return RestoreOutcome::Failed;
     }
     if fullscreen && needs_layout_restore {
-        // Unpin/untag completed, but retiling or floating-geometry restore must
-        // wait until the window leaves OS fullscreen.
+        // Keep the original `was_pinned` / `added_pip_tag` baseline: if
+        // Hyprland temporarily cleared `pinned` while fullscreen (e.g.
+        // `binds:allow_pin_fullscreen=true`), reconciling on fullscreen exit
+        // will still unpin it without double-toggling.
         return RestoreOutcome::DeferredFullscreen(Placement {
-            was_pinned: true,
-            added_pip_tag: false,
+            state: PlacementState::PendingRestore,
             ..entry
         });
     }
@@ -209,7 +240,7 @@ fn restore_window(
 
 // Hold the cache lock from snapshot acquisition through the placement updates.
 // Otherwise an older snapshot can prune a newer worker's placements.
-// Returns `true` when any own compact window was still exiting fullscreen and
+// Returns `true` when any pending fullscreen entry or failed enter/restore
 // should be retried shortly.
 fn arrange_at(
     path: &std::path::Path,
@@ -243,6 +274,7 @@ fn arrange_at(
         .filter(|c| c["title"].as_str() == Some(crate::pip_window::TITLE))
         .collect();
     let placed = placed.get_or_insert_default();
+    let mut needs_retry = false;
 
     // Restore windows that left compact mode, and forget any that closed.
     let departed: Vec<(String, Placement)> = placed
@@ -266,24 +298,36 @@ fn arrange_at(
                 RestoreOutcome::DeferredFullscreen(updated) => {
                     placed.insert(address, updated);
                 }
-                RestoreOutcome::Failed => {}
+                RestoreOutcome::Failed => {
+                    placed.insert(
+                        address,
+                        Placement {
+                            state: PlacementState::PendingRestore,
+                            ..entry
+                        },
+                    );
+                    needs_retry = true;
+                }
             }
         } else {
             placed.remove(&address);
         }
     }
 
-    let mut deferred_fullscreen = false;
     for client in &own_compact {
         let Some(address) = client["address"].as_str() else {
             continue;
         };
-        if placed.contains_key(address) || !is_valid_address(address) {
+        if !is_valid_address(address) {
+            continue;
+        }
+        let existing = placed.get(address).copied();
+        if existing.is_some_and(|p| p.state == PlacementState::Active) {
             continue;
         }
         // Wait until the window has left OS fullscreen before floating it.
         if is_fullscreen(client) {
-            deferred_fullscreen = true;
+            needs_retry = true;
             continue;
         }
         let Some(monitor) = monitors
@@ -295,21 +339,30 @@ fn arrange_at(
         let area = work_area(monitor);
         // Reserve stable slots for all four players so adding another
         // popup does not move an existing window to make room.
-        let index = (0..iptv_core::multiview::MAX_SURFACES)
-            .find(|slot| !placed.values().any(|used| used.slot == *slot))
-            .unwrap_or(0);
+        let index = existing.map(|p| p.slot).unwrap_or_else(|| {
+            (0..iptv_core::multiview::MAX_SURFACES)
+                .find(|slot| !placed.values().any(|used| used.slot == *slot))
+                .unwrap_or(0)
+        });
         let positions = crate::pip_window::popup_rects(area, iptv_core::multiview::MAX_SURFACES);
         let Some(&slot) = positions.get(index) else {
             continue;
         };
-        let was_floating = client["floating"].as_bool().unwrap_or(false);
-        let was_pinned = client["pinned"].as_bool().unwrap_or(false);
-        let already_tagged = has_pip_tag(client);
-        let prior_geometry = was_floating.then(|| client_geometry(client)).flatten();
+        let cur_floating = client["floating"].as_bool().unwrap_or(false);
+        let cur_pinned = client["pinned"].as_bool().unwrap_or(false);
+        let cur_tagged = has_pip_tag(client);
+        let baseline = existing.unwrap_or_else(|| Placement {
+            slot: index,
+            state: PlacementState::PendingEnter,
+            was_floating: cur_floating,
+            was_pinned: cur_pinned,
+            added_pip_tag: !cur_tagged,
+            prior_geometry: cur_floating.then(|| client_geometry(client)).flatten(),
+        });
         let size = target_size
             .filter(|&(w, h)| w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
             .unwrap_or_else(|| {
-                if was_floating {
+                if baseline.was_floating {
                     (
                         client["size"][0].as_f64().unwrap_or(0.0) as f32,
                         client["size"][1].as_f64().unwrap_or(0.0) as f32,
@@ -330,7 +383,7 @@ fn arrange_at(
         let y = y.round() as i32;
 
         let mut steps = Vec::new();
-        if !was_floating {
+        if !cur_floating {
             steps.push((
                 format!("dispatch setfloating address:{address}"),
                 format!(
@@ -338,7 +391,7 @@ fn arrange_at(
                 ),
             ));
         }
-        if !already_tagged {
+        if !cur_tagged {
             steps.push((
                 format!("dispatch tagwindow +pip address:{address}"),
                 format!(
@@ -358,7 +411,7 @@ fn arrange_at(
                 "hl.dispatch(hl.dsp.window.move({{x={x},y={y},relative=false,window=\"address:{address}\"}}))"
             ),
         ));
-        if !was_pinned {
+        if !cur_pinned {
             steps.push((
                 format!("dispatch pin address:{address}"),
                 format!("hl.dispatch(hl.dsp.window.pin({{window=\"address:{address}\"}}))"),
@@ -371,21 +424,37 @@ fn arrange_at(
             ),
         ));
 
-        if dispatch_batch(path, &steps) {
-            placed.insert(
-                address.to_owned(),
-                Placement {
-                    slot: index,
-                    was_floating,
-                    was_pinned,
-                    added_pip_tag: !already_tagged,
-                    prior_geometry,
-                },
-            );
-            log::info!("iptv pip: arranged new window in slot {index}");
+        match dispatch_batch(path, &steps) {
+            DispatchResult::Completed => {
+                placed.insert(
+                    address.to_owned(),
+                    Placement {
+                        state: PlacementState::Active,
+                        ..baseline
+                    },
+                );
+                log::info!("iptv pip: arranged new window in slot {index}");
+            }
+            DispatchResult::FailedPartial => {
+                // Earlier commands already mutated the window; retain the
+                // original baseline so retry or leave can reconcile cleanly.
+                placed.insert(
+                    address.to_owned(),
+                    Placement {
+                        state: PlacementState::PendingEnter,
+                        ..baseline
+                    },
+                );
+                needs_retry = true;
+            }
+            DispatchResult::FailedNoMutation => {
+                if existing.is_some() {
+                    needs_retry = true;
+                }
+            }
         }
     }
-    deferred_fullscreen
+    needs_retry
 }
 
 fn fit_window(slot: (f32, f32, f32, f32), size: (f32, f32)) -> Option<(f32, f32, f32, f32)> {
@@ -483,6 +552,7 @@ mod tests {
     fn placement(slot: usize) -> Placement {
         Placement {
             slot,
+            state: PlacementState::Active,
             was_floating: true,
             was_pinned: true,
             added_pip_tag: false,
@@ -661,6 +731,7 @@ mod tests {
             cache.lock().unwrap().as_ref().unwrap().get("0x2"),
             Some(&Placement {
                 slot: 0,
+                state: PlacementState::Active,
                 was_floating: true,
                 was_pinned: true,
                 added_pip_tag: false,
@@ -719,6 +790,7 @@ mod tests {
             cache.lock().unwrap().as_ref().unwrap().get("0x42"),
             Some(&Placement {
                 slot: 0,
+                state: PlacementState::Active,
                 was_floating: false,
                 was_pinned: false,
                 added_pip_tag: true,
@@ -788,6 +860,7 @@ mod tests {
         let mut left = floating;
         left["title"] = json!("Patina");
         left["pinned"] = json!(true);
+        left["tags"] = json!(["omarchy-titlebar*", "pip"]);
         left["at"] = json!([1304, 614]);
         left["size"] = json!([600, 450]);
         let mut leave_replies = snapshot(json!([left]));
@@ -856,11 +929,17 @@ mod tests {
                 assert!(modern.contains("hl.dsp.window.alter_zorder("));
                 assert_eq!(modern.contains("hl.dsp.window.resize("), !resize_ok);
                 assert_eq!(
-                    cache.lock().unwrap().as_ref().unwrap().contains_key("0xab"),
+                    cache
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .get("0xab")
+                        .is_some_and(|p| p.state == PlacementState::Active),
                     modern_ok
                 );
                 if !modern_ok {
-                    // A rejected mutation must be retried, not marked as positioned.
+                    // A rejected mutation must be retried, not marked as Active.
                     let mut replies = snapshot(json!([client("0xab")]));
                     replies.extend([
                         ("dispatch resizewindowpixel exact ", b"ok".to_vec()),
@@ -877,8 +956,8 @@ mod tests {
                             .as_ref()
                             .unwrap()
                             .get("0xab")
-                            .map(|p| p.slot),
-                        Some(0)
+                            .map(|p| (p.slot, p.state)),
+                        Some((0, PlacementState::Active))
                     );
                 }
             }
@@ -929,6 +1008,7 @@ mod tests {
 
         let entry = Placement {
             slot: 1,
+            state: PlacementState::Active,
             was_floating: false,
             was_pinned: false,
             added_pip_tag: true,
@@ -936,7 +1016,7 @@ mod tests {
         };
         let cache = Mutex::new(Some(HashMap::from([("0x66".into(), entry)])));
 
-        // First restore attempt fails -> entry stays cached for retry.
+        // First restore attempt fails -> entry stays PendingRestore and requests retry.
         let mut fail_replies = snapshot(json!([left.clone()]));
         fail_replies.push(("dispatch pin address:0x66", b"error".to_vec()));
         fail_replies.push((
@@ -944,11 +1024,14 @@ mod tests {
             b"rejected".to_vec(),
         ));
         let server = IpcMock::new(fail_replies);
-        arrange_at(&server.path, &cache, None);
+        assert!(arrange_at(&server.path, &cache, None));
         server.finish();
         assert_eq!(
             cache.lock().unwrap().as_ref().unwrap().get("0x66"),
-            Some(&entry)
+            Some(&Placement {
+                state: PlacementState::PendingRestore,
+                ..entry
+            })
         );
 
         // Retry succeeds via legacy dispatch -> entry removed.
@@ -959,17 +1042,19 @@ mod tests {
             ("dispatch settiled address:0x66", b"ok".to_vec()),
         ]);
         let server = IpcMock::new(retry_replies);
-        arrange_at(&server.path, &cache, None);
+        assert!(!arrange_at(&server.path, &cache, None));
         server.finish();
         assert!(cache.lock().unwrap().as_ref().unwrap().is_empty());
     }
 
     #[test]
-    fn departed_fullscreen_window_unpins_and_defers_retiling_until_fullscreen_exits() {
+    fn departed_fullscreen_window_preserves_pin_baseline_and_completes_on_exit() {
         let mut left_fs = client("0x88");
         left_fs["title"] = json!("Patina");
         left_fs["floating"] = json!(true);
-        left_fs["pinned"] = json!(true);
+        // Simulate `binds:allow_pin_fullscreen=true`: Hyprland temporarily
+        // clears `pinned` while fullscreen, then restores `pinned: true` on exit.
+        left_fs["pinned"] = json!(false);
         left_fs["fullscreen"] = json!(2);
         left_fs["tags"] = json!(["pip"]);
 
@@ -977,6 +1062,7 @@ mod tests {
             "0x88".into(),
             Placement {
                 slot: 0,
+                state: PlacementState::Active,
                 was_floating: false,
                 was_pinned: false,
                 added_pip_tag: true,
@@ -984,12 +1070,9 @@ mod tests {
             },
         )])));
 
-        // While fullscreen, unpin and untag apply, but retiling is deferred.
+        // While fullscreen, untag applies, but original `was_pinned: false` is preserved.
         let mut fs_replies = snapshot(json!([left_fs.clone()]));
-        fs_replies.extend([
-            ("dispatch pin address:0x88", b"ok".to_vec()),
-            ("dispatch tagwindow -pip address:0x88", b"ok".to_vec()),
-        ]);
+        fs_replies.push(("dispatch tagwindow -pip address:0x88", b"ok".to_vec()));
         let server = IpcMock::new(fs_replies);
         arrange_at(&server.path, &cache, None);
         server.finish();
@@ -997,24 +1080,113 @@ mod tests {
             cache.lock().unwrap().as_ref().unwrap().get("0x88"),
             Some(&Placement {
                 slot: 0,
+                state: PlacementState::PendingRestore,
                 was_floating: false,
-                was_pinned: true,
-                added_pip_tag: false,
+                was_pinned: false,
+                added_pip_tag: true,
                 prior_geometry: None,
             })
         );
 
-        // Once fullscreen exits, retiling runs without double-unpinning.
+        // On fullscreen exit, Hyprland restores `pinned: true` -> still unpins & retiles.
         let mut exited_fs = left_fs;
-        exited_fs["pinned"] = json!(false);
+        exited_fs["pinned"] = json!(true);
         exited_fs["fullscreen"] = json!(0);
         exited_fs["tags"] = json!([]);
         let mut exit_replies = snapshot(json!([exited_fs]));
-        exit_replies.push(("dispatch settiled address:0x88", b"ok".to_vec()));
+        exit_replies.extend([
+            ("dispatch pin address:0x88", b"ok".to_vec()),
+            ("dispatch settiled address:0x88", b"ok".to_vec()),
+        ]);
         let server = IpcMock::new(exit_replies);
         arrange_at(&server.path, &cache, None);
         server.finish();
         assert!(cache.lock().unwrap().as_ref().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reentering_pip_after_deferred_restore_reapplies_and_keeps_original_baseline() {
+        let mut reentered = client("0x89");
+        reentered["floating"] = json!(true);
+        reentered["pinned"] = json!(false);
+        reentered["fullscreen"] = json!(0);
+        reentered["tags"] = json!([]);
+
+        let cache = Mutex::new(Some(HashMap::from([(
+            "0x89".into(),
+            Placement {
+                slot: 0,
+                state: PlacementState::PendingRestore,
+                was_floating: false,
+                was_pinned: false,
+                added_pip_tag: true,
+                prior_geometry: None,
+            },
+        )])));
+
+        let mut replies = snapshot(json!([reentered]));
+        replies.extend([
+            ("dispatch tagwindow +pip address:0x89", b"ok".to_vec()),
+            (
+                "dispatch resizewindowpixel exact 600 338,address:0x89",
+                b"ok".to_vec(),
+            ),
+            ("dispatch movewindowpixel exact ", b"ok".to_vec()),
+            ("dispatch pin address:0x89", b"ok".to_vec()),
+            ("dispatch alterzorder top,address:0x89", b"ok".to_vec()),
+        ]);
+        let server = IpcMock::new(replies);
+        assert!(!arrange_at(&server.path, &cache, Some((600.0, 338.0))));
+        server.finish();
+        assert_eq!(
+            cache.lock().unwrap().as_ref().unwrap().get("0x89"),
+            Some(&Placement {
+                slot: 0,
+                state: PlacementState::Active,
+                was_floating: false,
+                was_pinned: false,
+                added_pip_tag: true,
+                prior_geometry: None,
+            })
+        );
+    }
+
+    #[test]
+    fn partial_entry_failure_retains_original_baseline_for_retry_or_leave() {
+        let mut tiled = client("0x8a");
+        tiled["floating"] = json!(false);
+        tiled["pinned"] = json!(false);
+        tiled["tags"] = json!([]);
+        tiled["size"] = json!([1280, 720]);
+
+        let cache = Mutex::new(None);
+        let mut replies = snapshot(json!([tiled]));
+        replies.extend([
+            ("dispatch setfloating address:0x8a", b"ok".to_vec()),
+            ("dispatch tagwindow +pip address:0x8a", b"ok".to_vec()),
+            ("dispatch resizewindowpixel exact ", b"ok".to_vec()),
+            ("dispatch movewindowpixel exact ", b"ok".to_vec()),
+            ("dispatch pin address:0x8a", b"ok".to_vec()),
+            ("dispatch alterzorder top,address:0x8a", b"error".to_vec()),
+            (
+                "eval hl.dispatch(hl.dsp.window.alter_zorder({mode=\"top\",window=\"address:0x8a\"}))",
+                b"rejected".to_vec(),
+            ),
+        ]);
+        let server = IpcMock::new(replies);
+        assert!(arrange_at(&server.path, &cache, Some((600.0, 338.0))));
+        server.finish();
+        assert_eq!(
+            cache.lock().unwrap().as_ref().unwrap().get("0x8a"),
+            Some(&Placement {
+                slot: 0,
+                state: PlacementState::PendingEnter,
+                was_floating: false,
+                was_pinned: false,
+                added_pip_tag: true,
+                prior_geometry: None,
+            })
+        );
     }
 
     #[test]
