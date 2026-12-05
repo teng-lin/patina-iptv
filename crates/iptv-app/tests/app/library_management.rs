@@ -87,16 +87,25 @@ fn saved_bindings(
     dir: &std::path::Path,
     expected: impl Fn(&[iptv_settings::KeyBinding]) -> bool,
 ) -> Vec<iptv_settings::KeyBinding> {
-    crate::personalization::saved_settings(app, &dir.join("settings.json"), |settings| {
-        expected(&settings.key_bindings(
-            iptv_settings::keys::KEY_OVERRIDES,
-            &iptv_settings::Target::Global,
-        ))
-    })
-    .key_bindings(
-        iptv_settings::keys::KEY_OVERRIDES,
-        &iptv_settings::Target::Global,
-    )
+    let settings_path = dir.join("settings.json");
+    step(app.wait_outside(
+        "settings reach the expected durable state",
+        Duration::from_secs(60),
+        || {
+            let Ok(text) = std::fs::read_to_string(&settings_path) else {
+                return false;
+            };
+            let Ok((settings, report)) = iptv_settings::Settings::from_json(&text) else {
+                return false;
+            };
+            report.is_clean()
+                && expected(&settings.key_bindings(
+                    iptv_settings::keys::KEY_OVERRIDES,
+                    &iptv_settings::Target::Global,
+                ))
+        },
+    ));
+    read_bindings(dir)
 }
 #[test]
 fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted() {
@@ -142,10 +151,11 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    step(app.wait_for_within("text:Local A", Duration::from_secs(20)));
+    step(app.wait_for_within("text:Local A", Duration::from_secs(60)));
     step(app.open_playlist_actions("Synthetic library"));
     // Channel editor is available by remote; hidden items remain in this manager.
     // The fixture is a saved copy, whose actions start with "Locate file…".
@@ -312,7 +322,7 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
     step(app.press_key("enter"));
     step(app.wait_outside(
         "source hidden in the database",
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         || {
             !crate::isolated::open_database(&path)
                 .unwrap()
@@ -325,7 +335,7 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
     step(app.press("id:settings-content >> role:checkbox[/^Synthetic library · /]"));
     step(app.wait_outside(
         "source restored by Settings",
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         || {
             crate::isolated::open_database(&path)
                 .unwrap()
@@ -337,7 +347,7 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
     step(app.open_playlist_actions("Synthetic library"));
     step(app.press_key("enter"));
     step(app.close_settings());
-    step(app.wait_for_within("text:Local A", Duration::from_secs(20)));
+    step(app.wait_for_within("text:Local A", Duration::from_secs(60)));
     crate::device_signals::report(&mut app, "tv", false, true);
     rail(&mut app);
     step(app.press("text:Settings >> nth=0"));

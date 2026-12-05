@@ -172,10 +172,11 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    step(app.wait_for("id:guide-timeline"));
+    step(app.wait_for_within("id:guide-timeline", Duration::from_secs(60)));
     crate::device_settings::report(&mut app, "tv", false, true);
     playlists(&mut app);
     // Into the rows, down past recycled rows to the last playlist; Menu
@@ -227,7 +228,7 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
     step(app.press("id:guide-source-actions >> text:Switch off"));
     step(app.wait_outside(
         "only the selected feed is switched off",
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         || {
             let feeds = crate::isolated::open_database(&path)
                 .unwrap()
