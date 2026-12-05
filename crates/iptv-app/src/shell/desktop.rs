@@ -297,6 +297,64 @@ pub fn fullscreen() -> bool {
 /// macOS's menu bar: the app menu (About, Settings…, Hide, Quit), File
 /// (New window, from the window the viewer is in), Edit (text fields' cut,
 /// copy and paste go through it), View (window full screen) and Window. Elsewhere none: GTK would draw a menu bar in the
+pub(crate) fn application_menu_items(
+    new_window_enabled: bool,
+    on_settings: impl Fn() + 'static,
+    on_new_window: impl Fn() + 'static,
+) -> Vec<MenuItem> {
+    let role = MenuItem::role;
+    vec![
+        // The app menu (AppKit titles it with the app's name).
+        MenuItem::submenu(
+            "Patina",
+            [
+                role(MenuRole::About),
+                MenuItem::separator(),
+                MenuItem::new(tr("Settings…"))
+                    .shortcut("mod+,")
+                    .on_select(on_settings),
+                MenuItem::separator(),
+                role(MenuRole::Hide),
+                role(MenuRole::HideOthers),
+                role(MenuRole::ShowAll),
+                MenuItem::separator(),
+                role(MenuRole::Quit),
+            ],
+        ),
+        // New window, as every macOS app's File menu (`player_windows.rs`).
+        MenuItem::submenu(
+            tr("File"),
+            [MenuItem::new(tr("New window"))
+                .shortcut("mod+n")
+                .disabled(!new_window_enabled)
+                .on_select(on_new_window)],
+        ),
+        MenuItem::submenu(
+            tr("Edit"),
+            [
+                role(MenuRole::Undo),
+                role(MenuRole::Redo),
+                MenuItem::separator(),
+                role(MenuRole::Cut),
+                role(MenuRole::Copy),
+                role(MenuRole::Paste),
+                role(MenuRole::SelectAll),
+            ],
+        ),
+        // Ctrl+Cmd+F, as every macOS app.
+        MenuItem::submenu(tr("View"), [role(MenuRole::ToggleFullScreen)]),
+        MenuItem::submenu(
+            tr("Window"),
+            [
+                role(MenuRole::Minimize),
+                role(MenuRole::Zoom),
+                MenuItem::separator(),
+                role(MenuRole::Close),
+            ],
+        ),
+    ]
+}
+
 /// window. Call while the app renders.
 pub fn menus(ui: nsh_core::prelude::Owner) {
     if !crate::host::MACOS {
@@ -307,59 +365,11 @@ pub fn menus(ui: nsh_core::prelude::Owner) {
     let new_window =
         nsh_core::prelude::computed(move || crate::playback::player_windows::can_open_window(ui));
     effect(move || {
-        let role = MenuItem::role;
-        set_application_menu(vec![
-            // The app menu (AppKit titles it with the app's name).
-            MenuItem::submenu(
-                "Patina",
-                [
-                    role(MenuRole::About),
-                    MenuItem::separator(),
-                    MenuItem::new(tr("Settings…"))
-                        .shortcut("mod+,")
-                        .on_select(move || crate::root::settings_screen::open(ui)),
-                    MenuItem::separator(),
-                    role(MenuRole::Hide),
-                    role(MenuRole::HideOthers),
-                    role(MenuRole::ShowAll),
-                    MenuItem::separator(),
-                    role(MenuRole::Quit),
-                ],
-            ),
-            // New window, as every macOS app's File menu (`player_windows.rs`).
-            MenuItem::submenu(
-                tr("File"),
-                [MenuItem::new(tr("New window"))
-                    .shortcut("mod+n")
-                    .disabled(!new_window.get())
-                    .on_select(move || {
-                        crate::playback::player_windows::open_window_from_focused(ui)
-                    })],
-            ),
-            MenuItem::submenu(
-                tr("Edit"),
-                [
-                    role(MenuRole::Undo),
-                    role(MenuRole::Redo),
-                    MenuItem::separator(),
-                    role(MenuRole::Cut),
-                    role(MenuRole::Copy),
-                    role(MenuRole::Paste),
-                    role(MenuRole::SelectAll),
-                ],
-            ),
-            // Ctrl+Cmd+F, as every macOS app.
-            MenuItem::submenu(tr("View"), [role(MenuRole::ToggleFullScreen)]),
-            MenuItem::submenu(
-                tr("Window"),
-                [
-                    role(MenuRole::Minimize),
-                    role(MenuRole::Zoom),
-                    MenuItem::separator(),
-                    role(MenuRole::Close),
-                ],
-            ),
-        ]);
+        set_application_menu(application_menu_items(
+            new_window.get(),
+            move || crate::root::settings_screen::open(ui),
+            move || crate::playback::player_windows::open_window_from_focused(ui),
+        ));
     });
 }
 

@@ -6,6 +6,8 @@ pub(crate) mod guide_assign;
 #[cfg(test)]
 pub(crate) mod menu;
 #[cfg(test)]
+mod menu_rows_tests;
+#[cfg(test)]
 pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod vod;
