@@ -1,20 +1,94 @@
 //! Standalone store for per-window picture-in-picture state.
 
+use std::rc::Rc;
+
 use iptv_presentation::capabilities;
 use iptv_presentation::pip::{Change, OnLeave, Pip};
 use nsh_core::prelude::*;
+
+/// Cross-owner hooks for [`PipStore`].
+#[derive(Clone)]
+pub(crate) struct PipHooks {
+    pub(crate) now_ms: Rc<dyn Fn() -> u64>,
+    pub(crate) paused: Rc<dyn Fn() -> bool>,
+    pub(crate) video_size: Rc<dyn Fn() -> Option<(u32, u32)>>,
+    pub(crate) listen_choice: Rc<dyn Fn() -> bool>,
+    pub(crate) listen_heard: Rc<dyn Fn() -> bool>,
+    pub(crate) listen_sounding: Rc<dyn Fn() -> bool>,
+    pub(crate) listen_select: Rc<dyn Fn()>,
+    pub(crate) toggle_paused: Rc<dyn Fn()>,
+    pub(crate) zap: Rc<dyn Fn(isize)>,
+    pub(crate) exit_back_to_app: Rc<dyn Fn()>,
+    pub(crate) exit_close: Rc<dyn Fn()>,
+}
 
 /// Per-window store for picture-in-picture state (`iptv_presentation::pip::Pip`).
 #[derive(Clone, Copy)]
 pub(crate) struct PipStore {
     state: Signal<Pip>,
+    is_main_window: bool,
+    hooks: Stored<PipHooks>,
 }
 
 impl PipStore {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(is_main_window: bool, hooks: PipHooks) -> Self {
         Self {
             state: signal(Pip::default()),
+            is_main_window,
+            hooks: stored(hooks),
         }
+    }
+
+    pub(crate) fn is_main_window(self) -> bool {
+        self.is_main_window
+    }
+
+    fn hooks(self) -> PipHooks {
+        self.hooks.with(|h| h.clone())
+    }
+
+    pub(crate) fn now_ms(self) -> u64 {
+        (self.hooks().now_ms)()
+    }
+
+    pub(crate) fn paused(self) -> bool {
+        (self.hooks().paused)()
+    }
+
+    pub(crate) fn video_size(self) -> Option<(u32, u32)> {
+        (self.hooks().video_size)()
+    }
+
+    pub(crate) fn listen_choice(self) -> bool {
+        (self.hooks().listen_choice)()
+    }
+
+    pub(crate) fn listen_heard(self) -> bool {
+        (self.hooks().listen_heard)()
+    }
+
+    pub(crate) fn listen_sounding(self) -> bool {
+        (self.hooks().listen_sounding)()
+    }
+
+    pub(crate) fn listen_select(self) {
+        (self.hooks().listen_select)();
+    }
+
+    pub(crate) fn toggle_paused(self) {
+        (self.hooks().toggle_paused)();
+    }
+
+    pub(crate) fn zap(self, delta: isize) {
+        (self.hooks().zap)(delta);
+    }
+
+    pub(crate) fn exit_back_to_app(self) {
+        (self.hooks().exit_back_to_app)();
+    }
+
+    pub(crate) fn exit_close(self) {
+        (self.hooks().exit_close)();
     }
 
     pub(crate) fn in_window(self) -> bool {
@@ -110,7 +184,24 @@ mod tests {
     fn desktop_android_and_ipad_pip_states_stay_distinct() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
-        let (owner, store) = create_root(PipStore::new);
+        let (owner, store) = create_root(|| {
+            PipStore::new(
+                true,
+                PipHooks {
+                    now_ms: Rc::new(|| 0),
+                    paused: Rc::new(|| false),
+                    video_size: Rc::new(|| None),
+                    listen_choice: Rc::new(|| false),
+                    listen_heard: Rc::new(|| false),
+                    listen_sounding: Rc::new(|| false),
+                    listen_select: Rc::new(|| {}),
+                    toggle_paused: Rc::new(|| {}),
+                    zap: Rc::new(|_| {}),
+                    exit_back_to_app: Rc::new(|| {}),
+                    exit_close: Rc::new(|| {}),
+                },
+            )
+        });
 
         assert!(!store.supported());
         assert!(store.offered_in_strip());

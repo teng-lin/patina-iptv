@@ -546,7 +546,7 @@ fn player_content(
         organization: local_organization,
         panels: _local_panels,
         parental: local_parental,
-        pip: _local_pip,
+        pip: local_pip,
         play_bar: _local_play_bar,
         player: _local_player,
         player_windows: _local_player_windows,
@@ -817,7 +817,7 @@ fn player_content(
         )
         .child(when(
             move || crate::playback::pip::in_window(local),
-            move || crate::playback::pip_window::chrome(local),
+            move || crate::playback::pip_window::chrome(local_pip, local_touch),
         ))
         .child(when(
             move || !crate::playback::pip::in_window(local),

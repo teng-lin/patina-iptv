@@ -520,7 +520,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let media = crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
     let multiview = crate::root::multiview::build_multiview_store();
     let panels = crate::root::panels::build_panels_store(shared.epoch());
-    let pip = crate::root::pip::build_pip_store();
+    let pip = crate::root::pip::build_pip_store(ui, true);
     let play_bar = crate::root::play_bar::build_play_bar_store(ui, shared.epoch());
     let player_windows = crate::root::player_windows::build_player_windows_store();
     let rate_match = crate::root::rate_match::build_rate_match_store(ui, shared.epoch());
@@ -623,7 +623,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     lists::bind(ui);
     multiview::bind(ui);
     pip::bind(ui);
-    pip_window::bind_main(ui);
+    pip_window::bind_main(pip);
     player_windows::bind(ui);
     bind_back(ui);
     #[cfg(feature = "test-support")]
@@ -725,7 +725,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                     .test_id("main-pip")
                     .absolute()
                     .inset_0()
-                    .child(pip_window::chrome(ui))
+                    .child(pip_window::chrome(pip, touch))
             },
         ))
         .child(player_windows::windows(
@@ -794,7 +794,7 @@ fn install_secondary_window_stores(
     let local_media =
         crate::root::media::build_media_store(local, local_player.surface(), local_shared.epoch());
     let local_panels = crate::root::panels::build_panels_store(local_shared.epoch());
-    let local_pip = crate::root::pip::build_pip_store();
+    let local_pip = crate::root::pip::build_pip_store(local, false);
     let local_play_bar = crate::root::play_bar::build_play_bar_store(local, local_shared.epoch());
     let local_player_windows = WindowStores::of(parent)
         .player_windows

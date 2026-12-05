@@ -1,10 +1,13 @@
 //! Root wiring for [`PipStore`].
 
+use std::rc::Rc;
+
 use iptv_presentation::capabilities;
 use iptv_presentation::pip::{Change, OnLeave};
+use iptv_presentation::pip_window::Exit;
 use nsh_core::prelude::*;
 
-use crate::stores::pip::PipStore;
+use crate::stores::pip::{PipHooks, PipStore};
 use crate::stores::window::WindowStores;
 
 fn store(owner: Owner) -> Option<PipStore> {
@@ -12,8 +15,34 @@ fn store(owner: Owner) -> Option<PipStore> {
 }
 
 /// Creates a window's [`PipStore`].
-pub(crate) fn build_pip_store() -> PipStore {
-    PipStore::new()
+pub(crate) fn build_pip_store(owner: Owner, is_main_window: bool) -> PipStore {
+    PipStore::new(
+        is_main_window,
+        PipHooks {
+            now_ms: Rc::new(move || crate::root::shared::now_ms(owner)),
+            paused: Rc::new(move || crate::root::player::paused(owner)),
+            video_size: Rc::new(move || {
+                crate::root::player::try_player(owner).and_then(|p| p.main().size.get())
+            }),
+            listen_choice: Rc::new(move || crate::wiring::listen::choice(owner)),
+            listen_heard: Rc::new(move || crate::wiring::listen::heard(owner)),
+            listen_sounding: Rc::new(move || crate::wiring::listen::sounding(owner)),
+            listen_select: Rc::new(move || crate::wiring::listen::listen(owner)),
+            toggle_paused: Rc::new(move || {
+                crate::root::player::command(
+                    owner,
+                    crate::root::player::PlayerCommand::TogglePaused,
+                );
+            }),
+            zap: Rc::new(move |delta| crate::playback::player_keys::zap(owner, delta)),
+            exit_back_to_app: Rc::new(move || {
+                crate::playback::pip::exit(owner, Exit::BackToApp);
+            }),
+            exit_close: Rc::new(move || {
+                crate::playback::pip::exit(owner, Exit::Close);
+            }),
+        },
+    )
 }
 
 pub(crate) fn in_window(owner: Owner) -> bool {
