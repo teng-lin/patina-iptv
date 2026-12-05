@@ -203,13 +203,11 @@ pub(crate) fn hooks(ui: Ui) -> crate::stores::organization::OrganizationHooks {
             .collect()
     };
     let leave_fullscreen = move || {
-        let from_player = ui.chrome.mode.get_untracked() == crate::ViewMode::Fullscreen;
+        let from_player = crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen;
         if from_player {
             crate::root::channels_list::close(ui.owner);
             crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::ReturnToBrowse);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
         }
         from_player
     };
@@ -240,9 +238,7 @@ pub(crate) fn hooks(ui: Ui) -> crate::stores::organization::OrganizationHooks {
             }
             crate::root::channels_list::close(ui.owner);
             crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::Restore(crate::ViewMode::Guide));
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::Restore(crate::ViewMode::Guide)));
             crate::guide::lists::open_groups(ui.owner);
             crate::playback::browse_playback::hold(ui);
         }),
@@ -271,7 +267,7 @@ pub(crate) fn hooks(ui: Ui) -> crate::stores::organization::OrganizationHooks {
         guide_order_keys: Rc::new(guide_order_keys_fn),
         reorder_placement: Rc::new(move |kind, list| {
             if nsh_core::prelude::idiom() != nsh_core::platform::Idiom::Tv
-                || ui.chrome.mode.get_untracked() == crate::ViewMode::Fullscreen
+                || crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen
             {
                 Placement::Panel(list)
             } else if *kind == Kind::Groups {

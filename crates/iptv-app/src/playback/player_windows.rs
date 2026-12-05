@@ -522,15 +522,14 @@ fn player_content(
     // Before anything reads a size: this window's guide, controls and video
     // lay out in it, not in the main window.
     let viewport = crate::kit::viewport::provide(size);
-    let local = Ui::new(
-        crate::root::shared::settings_facts(parent.owner).expect("main shared store"),
-    );
+    let local = Ui::new();
     // This presentation controls the already-mounted native surface. The
     // catalog and settings are shared; overlays and input state are fresh.
     let local_touch = crate::kit::facts::TouchHook::new(move || local.touched());
     let crate::stores::window::SecondaryStores {
         channels_list: local_channels_list,
         chooser: local_chooser,
+        chrome: _local_chrome,
         guide: _local_guide,
         media: local_media,
         menu: local_menu,
@@ -547,13 +546,10 @@ fn player_content(
     // A window opened on a channel plays it full screen; New window's opens
     // on its guide.
     if initial.playing {
-        local
-            .chrome
-            .mode
-            .apply(crate::kit::mode::Action::EnterFullscreen);
+        crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     }
-    local.chrome.input.set(crate::Input::Pointer);
-    local.chrome.last_press.set(crate::Input::Pointer);
+    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::SetInput(crate::Input::Pointer));
+    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::SetLastPress(crate::Input::Pointer));
     crate::root::player::command(
         local.owner,
         crate::root::player::PlayerCommand::SetPaused(initial.paused),
@@ -655,10 +651,7 @@ fn player_content(
                         local.owner,
                         crate::root::player::PlayerCommand::SetPaused(false),
                     );
-                    local
-                        .chrome
-                        .mode
-                        .apply(crate::kit::mode::Action::ReturnToBrowse);
+                    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
                 });
             });
         }
@@ -705,7 +698,7 @@ fn player_content(
     // Leaving full screen for its guide closes the panels, as in the main
     // window.
     effect(move || {
-        if local.chrome.mode.get() != crate::ViewMode::Fullscreen {
+        if crate::root::chrome::mode(local.owner) != crate::ViewMode::Fullscreen {
             crate::root::panels::command(local.owner, crate::root::panels::PanelCommand::Hide);
         }
     });
@@ -753,7 +746,7 @@ fn player_content(
             if e.phase == nsh_core::TouchPhase::Start {
                 crate::kit::toast::set_active(surface);
             }
-            crate::pointer_down(local.chrome, e)
+            crate::root::chrome::pointer_down(local.owner, e)
         })
         .on_mouse_enter(move |e: &MouseEvent| {
             let at = e.page_position;
@@ -801,7 +794,7 @@ fn player_content(
             move || !crate::playback::pip::in_window(local.owner),
             move || {
                 let window = window.clone();
-                let fullscreen = move || local.chrome.mode.get() == crate::ViewMode::Fullscreen;
+                let fullscreen = move || crate::root::chrome::mode(local.owner) == crate::ViewMode::Fullscreen;
                 view()
                     .absolute()
                     .inset_0()

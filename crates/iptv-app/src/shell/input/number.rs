@@ -56,9 +56,7 @@ fn commit(ui: Ui, identity: Option<iptv_search::ChannelId>) {
     }
     crate::guide::lists::show_channel(ui, channel);
     ui.play(channel, crate::Playback::Live);
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::EnterFullscreen);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     ui.show_playing();
 }
 fn arm(ui: Ui) {

@@ -144,7 +144,7 @@ impl PreviousPlayback {
             key: schedule.channel_key(channel)?,
             authority,
             archive,
-            mode: ui.chrome.mode.get_untracked(),
+            mode: crate::root::chrome::mode_untracked(ui.owner),
         })
     }
 
@@ -195,9 +195,7 @@ impl PreviousPlayback {
         pending.return_to_internal(&target);
         ui.play(channel, playback);
         if crate::root::player::playing_untracked(ui.owner) == Some(channel) {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::Restore(self.mode));
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::Restore(self.mode)));
         } else {
             pending.owner.parental_end_transfer(&target);
         }

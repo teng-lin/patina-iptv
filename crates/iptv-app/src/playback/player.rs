@@ -472,9 +472,7 @@ pub(crate) fn enforce_guide_blocks(ui: Ui, schedule: &dyn Schedule) {
         && early_guide_blocked(&early)
     {
         stop_surface(ui, 0);
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::ReturnToBrowse);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
     }
     let mut stopped = false;
     for surface in 0..SURFACES {
@@ -635,9 +633,7 @@ pub fn play_recording(ui: Ui, job: iptv_core::recording::Job, source: PlaySource
         .health
         .update(|h| session = h.start(false, ui.now_ms()));
     load(ui, 0, session, source);
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::EnterFullscreen);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
 }
 
 /// Plays a movie or an episode on surface 0: full screen, or (`full_screen`
@@ -694,9 +690,7 @@ pub fn play_vod(ui: Ui, playing: iptv_core::vod::Playing, source: PlaySource, fu
             .set(Some(resume));
     }
     if full_screen {
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::EnterFullscreen);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     }
 }
 
@@ -1494,7 +1488,7 @@ pub fn previous_channel(ui: Ui) {
     };
     show_channel(ui, channel);
     ui.play(channel, Playback::Live);
-    if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen
+    if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen
         && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
     {
         ui.show_playing();
@@ -1508,7 +1502,7 @@ pub fn go_live(ui: Ui) {
         crate::root::player::playback_untracked(ui.owner),
     ) {
         ui.play(channel, Playback::Live);
-        if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen {
+        if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen {
             ui.show_playing();
         }
     }
@@ -1546,9 +1540,7 @@ pub fn source_changed(ui: Ui) {
             crate::root::player::PlayerCommand::SetPlaying(None),
         );
         stop(ui);
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::ReturnToBrowse);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
     }
     crate::root::player::player(ui.owner).main().key.set(None);
     crate::root::player::player(ui.owner)
@@ -1644,9 +1636,7 @@ fn gone(ui: Ui) {
     );
     crate::root::player::player(ui.owner).main().key.set(None);
     stop(ui);
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::ReturnToBrowse);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
 }
 
 /// The replacement guide has fewer rows than the playing
@@ -1717,9 +1707,7 @@ pub fn source_ready(ui: Ui, refresh: bool) {
             return;
         }
         crate::guide::lists::show_resumed(ui, channel);
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::EnterFullscreen);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
         ui.show_playing();
     });
 }

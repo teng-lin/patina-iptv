@@ -139,9 +139,7 @@ pub(crate) fn hooks(ui: Ui) -> RecordingsHooks {
             crate::playback::player_keys::stop_playback(ui);
         }),
         return_to_player: Rc::new(move || {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::EnterFullscreen);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
             crate::playback::play_bar::tapped(ui);
         }),
         focused_guide_origin: Rc::new(move || {
@@ -154,7 +152,7 @@ pub(crate) fn hooks(ui: Ui) -> RecordingsHooks {
         }),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         is_fullscreen: Rc::new(move || {
-            ui.chrome.mode.get_untracked() == crate::ViewMode::Fullscreen
+            crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen
         }),
         close_description: Rc::new(move || {
             crate::root::menu::close_description(ui.owner);

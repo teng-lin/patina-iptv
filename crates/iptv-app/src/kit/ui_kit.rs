@@ -219,19 +219,10 @@ pub fn button(
     focused: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    button_on(ui.chrome, size, label, focused, on_press)
-}
-
-pub(crate) fn button_on(
-    chrome: crate::ChromeUi,
-    size: Scale,
-    label: impl IntoReactive<SharedString>,
-    focused: impl Fn() -> bool + Copy + 'static,
-    on_press: impl Fn() + 'static,
-) -> View {
-    let mark = move || Mark::of(focused() && chrome.keys_shown(), false);
+    let kit = ui.kit();
+    let mark = move || Mark::of(focused() && kit.keys_shown(), false);
     pill(
-        chrome,
+        move || ui.touched(),
         size,
         label,
         move || match mark() {
@@ -244,7 +235,7 @@ pub(crate) fn button_on(
 }
 
 /// A button for converted views that hold read-only [`Kit`] and an explicit
-/// [`TouchHook`] instead of [`Ui`] or [`ChromeUi`].
+/// [`TouchHook`] instead of [`Ui`].
 pub(crate) fn button_kit(
     kit: crate::kit::facts::Kit,
     touch: crate::kit::facts::TouchHook,
@@ -330,14 +321,15 @@ pub(crate) fn primary_button(
     focused: impl Fn() -> bool + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    let mark = move || Mark::of(focused() && ui.keys_shown(), false);
+    let kit = ui.kit();
+    let mark = move || Mark::of(focused() && kit.keys_shown(), false);
     pill(
-        ui.chrome,
+        move || ui.touched(),
         size,
         label,
         move || match mark() {
             Mark::Focused => Mark::Focused.bg(),
-            _ => rgb(crate::root::shared::theme(ui.owner).accent.main),
+            _ => rgb(kit.with_theme(|t| t.accent.main)),
         },
         move || mark().text(),
         on_press,
@@ -345,7 +337,7 @@ pub(crate) fn primary_button(
 }
 
 fn pill(
-    chrome: crate::ChromeUi,
+    on_touch: impl Fn() + 'static,
     size: Scale,
     label: impl IntoReactive<SharedString>,
     bg: impl Fn() -> Rgba + 'static,
@@ -366,7 +358,7 @@ fn pill(
         .rounded(px(RADIUS))
         .bg(bg)
         .on_press(move || {
-            chrome.touched();
+            on_touch();
             on_press();
         })
         .child(

@@ -20,7 +20,7 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
         }
         Action::ShowMenu if crate::root::guide::focus_pane(ui.owner) == Pane::Rail => {}
         Action::ShowMenu
-            if ui.chrome.mode.get() != ViewMode::Fullscreen
+            if crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen
                 && crate::root::guide::focus_pane(ui.owner) == Pane::Guide =>
         {
             crate::root::menu::open_timeline_context(ui.owner);
@@ -40,7 +40,7 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
                 crate::guide::lists::ok(ui);
             }
         }
-        Action::ShowGuide => ui.chrome.mode.apply(crate::kit::mode::Action::ShowGuide),
+        Action::ShowGuide => crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ShowGuide)),
         Action::ShowGroups => crate::guide::lists::open_groups(ui.owner),
         Action::OpenSearch => crate::root::search::open(ui.owner),
         a @ (Action::JumpToNow
@@ -50,12 +50,10 @@ pub(super) fn apply(ui: Ui, key: RemoteKey, action: Action) {
         | Action::DayForward
         | Action::ToggleGroups) => crate::guide::grid::keys::apply(ui.owner, a),
         Action::ReturnToPlayer if crate::root::player::playing(ui.owner).is_some() => {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::ReturnToPlayer);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToPlayer));
         }
         Action::ToggleFavorite => {
-            if let Some(channel) = if ui.chrome.mode.get() == ViewMode::Fullscreen {
+            if let Some(channel) = if crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen {
                 crate::root::player::playing(ui.owner)
             } else {
                 crate::guide::lists::focused_channel(ui.owner)

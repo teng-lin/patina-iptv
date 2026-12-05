@@ -90,9 +90,7 @@ pub(crate) fn watch_focused(ui: Ui) {
         crate::guide::ProgramSelection::AlreadyLive
             if crate::playback::external_player::maybe_open(ui, channel, None) => {}
         crate::guide::ProgramSelection::AlreadyLive => {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::EnterFullscreen);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
             ui.show_playing();
         }
         crate::guide::ProgramSelection::Live => crate::playback::browse_playback::select(ui),
@@ -234,9 +232,7 @@ pub(crate) fn play_recent(ui: Ui, channel: usize) {
     if !crate::root::player::facts(ui.owner).is_some_and(|f| f.is_playing_live_untracked(channel)) {
         tune(ui, channel, Playback::Live);
     }
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::EnterFullscreen);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     crate::root::panels::command(
         ui.owner,
         crate::root::panels::PanelCommand::HideAndShowBanner,

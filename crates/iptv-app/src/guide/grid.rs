@@ -72,7 +72,7 @@ pub fn channel_width() -> f32 {
 /// An opaque guide color; over full-screen video (overlay) at the
 /// overlay's alpha (`appearance.ui_transparency`).
 pub(crate) fn fill(ui: Ui, rgb_hex: u32) -> Rgba {
-    let alpha = match ui.chrome.mode.get() {
+    let alpha = match crate::root::chrome::mode(ui.owner) {
         ViewMode::Overlay => {
             crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(ui.owner))
         }

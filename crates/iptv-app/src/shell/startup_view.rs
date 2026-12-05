@@ -110,12 +110,14 @@ fn can_restore_backup() -> bool {
     crate::host::HAS_WORKERS && crate::root::backup::pickers().open
 }
 
-pub(crate) fn set_restore_available(chrome: crate::ChromeUi, available: bool) {
-    chrome.store_startup_failure.update(|failure| {
-        if let Some(failure) = failure {
-            failure.controls.set_restore_available(available);
-        }
-    });
+pub(crate) fn set_restore_available(owner: Owner, available: bool) {
+    if let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) {
+        failure.controls.set_restore_available(available);
+        crate::root::chrome::apply(
+            owner,
+            crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
+        );
+    }
 }
 
 pub(crate) fn store_failed(
@@ -123,11 +125,11 @@ pub(crate) fn store_failed(
     path: Option<std::path::PathBuf>,
     error: iptv_runtime::Error,
 ) {
-    store_failed_in(ui.chrome, path, false, error);
+    store_failed_in(ui.owner, path, false, error);
 }
 
 fn store_failed_in(
-    chrome: crate::ChromeUi,
+    owner: Owner,
     path: Option<std::path::PathBuf>,
     suppress_path_in_details: bool,
     error: iptv_runtime::Error,
@@ -166,106 +168,115 @@ fn store_failed_in(
     };
     let recovery_cause = cause.recovery_cause();
     let restore_available = can_restore_backup();
-    chrome.store_startup_failure.update(|failure| {
-        let retrying = failure
-            .as_ref()
-            .map(|previous| previous.controls)
-            .filter(|controls| {
-                controls.cause() == recovery_cause && controls.retry() == Retry::Checking
-            });
-        let mut controls = if let Some(mut controls) = retrying {
-            controls.failed(if retryable {
-                Retry::Failed
+    let previous = crate::root::chrome::store_startup_failure_untracked(owner);
+    let retrying = previous
+        .as_ref()
+        .map(|previous| previous.controls)
+        .filter(|controls| {
+            controls.cause() == recovery_cause && controls.retry() == Retry::Checking
+        });
+    let mut controls = if let Some(mut controls) = retrying {
+        controls.failed(if retryable {
+            Retry::Failed
+        } else {
+            Retry::Unavailable
+        });
+        controls
+    } else {
+        Recovery::for_cause(
+            recovery_cause,
+            if retryable {
+                Retry::Ready
             } else {
                 Retry::Unavailable
-            });
-            controls
-        } else {
-            Recovery::for_cause(
-                recovery_cause,
-                if retryable {
-                    Retry::Ready
-                } else {
-                    Retry::Unavailable
-                },
-            )
-        };
-        controls.set_restore_available(restore_available);
-        let suppress_path_in_details = suppress_path_in_details || matches!(cause, Cause::Corrupt);
-        *failure = Some(StoreFailure {
+            },
+        )
+    };
+    controls.set_restore_available(restore_available);
+    let suppress_path_in_details = suppress_path_in_details || matches!(cause, Cause::Corrupt);
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(StoreFailure {
             path,
             suppress_path_in_details,
             cause,
             controls,
             notice: None,
-        });
-    });
+        })),
+    );
 }
 
-fn change_controls(chrome: crate::ChromeUi, f: impl FnOnce(&mut Recovery) -> bool) -> bool {
-    let mut changed = false;
-    chrome.store_startup_failure.update(|failure| {
-        if let Some(failure) = failure {
-            changed = f(&mut failure.controls);
-        }
-    });
+fn change_controls(owner: Owner, f: impl FnOnce(&mut Recovery) -> bool) -> bool {
+    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
+        return false;
+    };
+    let changed = f(&mut failure.controls);
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
+    );
     changed
 }
 
-fn change_effect(chrome: crate::ChromeUi, f: impl FnOnce(&mut Recovery) -> Effect) -> Effect {
-    let mut effect = Effect::None;
-    chrome.store_startup_failure.update(|failure| {
-        if let Some(failure) = failure {
-            effect = f(&mut failure.controls);
-            if effect != Effect::None || failure.controls.confirming_start_fresh().is_some() {
-                failure.notice = None;
-            }
-        }
-    });
+fn change_effect(owner: Owner, f: impl FnOnce(&mut Recovery) -> Effect) -> Effect {
+    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
+        return Effect::None;
+    };
+    let effect = f(&mut failure.controls);
+    if effect != Effect::None || failure.controls.confirming_start_fresh().is_some() {
+        failure.notice = None;
+    }
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
+    );
     effect
 }
 
-fn finish_work(chrome: crate::ChromeUi, notice: Option<Notice>) {
-    chrome.store_startup_failure.update(|failure| {
-        if let Some(failure) = failure {
-            failure.controls.finish_work();
-            failure.notice = notice;
-        }
-    });
+fn finish_work(owner: Owner, notice: Option<Notice>) {
+    let Some(mut failure) = crate::root::chrome::store_startup_failure_untracked(owner) else {
+        return;
+    };
+    failure.controls.finish_work();
+    failure.notice = notice;
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetStoreStartupFailure(Some(failure)),
+    );
 }
 
-fn controls(chrome: crate::ChromeUi) -> Option<Recovery> {
-    chrome
-        .store_startup_failure
-        .with(|failure| failure.as_ref().map(|failure| failure.controls))
+fn controls(owner: Owner) -> Option<Recovery> {
+    crate::root::chrome::store_startup_failure(owner).map(|failure| failure.controls)
 }
 
 fn handle_recovery_store_error(
-    chrome: crate::ChromeUi,
+    ui_owner: Owner,
     owner: &std::rc::Rc<iptv_runtime::Runtime>,
     error: iptv_runtime::Error,
 ) {
     owner.start_recordings();
-    let (path, suppress_path) = chrome.store_startup_failure.with(|failure| {
-        failure.as_ref().map_or((None, false), |failure| {
-            (
-                failure.path.clone(),
-                failure.suppress_path_in_details || matches!(failure.cause, Cause::Corrupt),
-            )
-        })
-    });
+    let (path, suppress_path) =
+        crate::root::chrome::store_startup_failure_untracked(ui_owner).map_or(
+            (None, false),
+            |failure| {
+                (
+                    failure.path.clone(),
+                    failure.suppress_path_in_details || matches!(failure.cause, Cause::Corrupt),
+                )
+            },
+        );
     if error.is_credential_unavailable()
         || error.newer_schema().is_some()
         || error.reopen_reason().is_some()
     {
-        store_failed_in(chrome, path, suppress_path, error);
+        store_failed_in(ui_owner, path, suppress_path, error);
     } else if error.is_library_not_corrupt() {
-        store_failed_in(chrome, path, suppress_path, error);
+        store_failed_in(ui_owner, path, suppress_path, error);
         iptv_runtime::data::retry_startup(owner);
     } else {
         log::warn!("iptv recovery: library recovery failed: {error}");
         finish_work(
-            chrome,
+            ui_owner,
             Some(Notice::Message(crate::kit::i18n::key(
                 "Could not move the damaged library aside",
             ))),
@@ -273,21 +284,21 @@ fn handle_recovery_store_error(
     }
 }
 
-fn activate_action(chrome: crate::ChromeUi, owner: Owner, action: RecoveryAction) {
-    let effect = change_effect(chrome, |controls| controls.activate(action));
-    run_effect(chrome, owner, effect);
+fn activate_action(owner: Owner, action: RecoveryAction) {
+    let effect = change_effect(owner, |controls| controls.activate(action));
+    run_effect(owner, effect);
 }
 
-fn cancel_fresh(chrome: crate::ChromeUi) {
-    change_controls(chrome, Recovery::cancel_start_fresh);
+fn cancel_fresh(owner: Owner) {
+    change_controls(owner, Recovery::cancel_start_fresh);
 }
 
-fn confirm_fresh(chrome: crate::ChromeUi, owner: Owner) {
-    let effect = change_effect(chrome, Recovery::confirm_start_fresh);
-    run_effect(chrome, owner, effect);
+fn confirm_fresh(owner: Owner) {
+    let effect = change_effect(owner, Recovery::confirm_start_fresh);
+    run_effect(owner, effect);
 }
 
-fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
+fn run_effect(ui_owner: Owner, effect: Effect) {
     match effect {
         Effect::None => {}
         Effect::Retry => {
@@ -298,7 +309,7 @@ fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
                 let owner = crate::wiring::runtime_owner::runtime();
                 match owner.recover_corrupt_start_fresh().await {
                     Ok(_) => iptv_runtime::data::retry_startup(&owner),
-                    Err(error) => handle_recovery_store_error(chrome, &owner, error),
+                    Err(error) => handle_recovery_store_error(ui_owner, &owner, error),
                 }
             });
         }
@@ -311,12 +322,12 @@ fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
                     match crate::host::backup_documents::select_import(root.clone(), label).await {
                         Ok(Some(file)) => file,
                         Ok(None) => {
-                            finish_work(chrome, None);
+                            finish_work(ui_owner, None);
                             return;
                         }
                         Err(error) => {
                             let reason = iptv_runtime::backup::report("choosing a backup", error);
-                            finish_work(chrome, Some(Notice::Message(reason)));
+                            finish_work(ui_owner, Some(Notice::Message(reason)));
                             return;
                         }
                     };
@@ -333,7 +344,7 @@ fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
                         iptv_runtime::data::retry_startup(&owner);
                     }
                     Err(iptv_runtime::backup::RecoveryRestoreError::Store(error)) => {
-                        handle_recovery_store_error(chrome, &owner, error);
+                        handle_recovery_store_error(ui_owner, &owner, error);
                     }
                     Err(iptv_runtime::backup::RecoveryRestoreError::Backup(error)) => {
                         owner.start_recordings();
@@ -343,7 +354,7 @@ fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
                             Some(rejection) => Notice::Rejection(rejection),
                             None => Notice::Message(reason),
                         };
-                        finish_work(chrome, Some(notice));
+                        finish_work(ui_owner, Some(notice));
                     }
                 }
             });
@@ -351,13 +362,13 @@ fn run_effect(chrome: crate::ChromeUi, ui_owner: Owner, effect: Effect) {
     }
 }
 
-pub(crate) fn store_failure_back(chrome: crate::ChromeUi) -> bool {
-    change_controls(chrome, Recovery::back)
+pub(crate) fn store_failure_back(owner: Owner) -> bool {
+    change_controls(owner, Recovery::back)
 }
 
 /// Recovery is a root screen once confirmations and details have been closed.
-pub(crate) fn store_failure_back_leaves(chrome: crate::ChromeUi) -> bool {
-    controls(chrome).is_some_and(Recovery::is_root)
+pub(crate) fn store_failure_back_leaves(owner: Owner) -> bool {
+    controls(owner).is_some_and(Recovery::is_root)
 }
 
 pub(crate) fn store_failure_key(ui: crate::Ui, action: iptv_nav::Action) {
@@ -366,21 +377,22 @@ pub(crate) fn store_failure_key(ui: crate::Ui, action: iptv_nav::Action) {
         Action::MoveUp | Action::MoveLeft => -1,
         Action::MoveDown | Action::MoveRight => 1,
         Action::Select => {
-            let effect = change_effect(ui.chrome, Recovery::select_focused);
-            run_effect(ui.chrome, ui.owner, effect);
+            let effect = change_effect(ui.owner, Recovery::select_focused);
+            run_effect(ui.owner, effect);
             return;
         }
         Action::Back => {
-            let _ = store_failure_back(ui.chrome) || crate::shell::back::ask_before_leaving(ui);
+            let _ = store_failure_back(ui.owner) || crate::shell::back::ask_before_leaving(ui);
             return;
         }
         _ => return,
     };
-    if !change_controls(ui.chrome, |controls| controls.step(delta)) {
+    if !change_controls(ui.owner, |controls| controls.step(delta)) {
         let distance = crate::kit::scale::now() * 96.0;
+        let scroll = crate::root::chrome::store_failure_scroll(ui.owner);
         match action {
-            Action::MoveUp => ui.chrome.store_failure_scroll.scroll_by(-distance),
-            Action::MoveDown => ui.chrome.store_failure_scroll.scroll_by(distance),
+            Action::MoveUp => scroll.scroll_by(-distance),
+            Action::MoveDown => scroll.scroll_by(distance),
             _ => {}
         }
     }
@@ -393,24 +405,23 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
     use nsh_core::prelude::*;
 
     let size = Scale::new();
-    let chrome = ui.chrome;
     let owner = ui.owner;
-    let scrolling = chrome.store_failure_scroll;
-    let retry = move || controls(chrome).map_or(Retry::Unavailable, Recovery::retry);
-    let expanded = move || controls(chrome).is_some_and(Recovery::details);
-    let working = move || controls(chrome).is_some_and(Recovery::working);
-    let confirming = move || controls(chrome).and_then(Recovery::confirming_start_fresh);
-    let cause_kind = move || controls(chrome).map(Recovery::cause);
+    let scrolling = crate::root::chrome::store_failure_scroll(owner);
+    let retry = move || controls(owner).map_or(Retry::Unavailable, Recovery::retry);
+    let expanded = move || controls(owner).is_some_and(Recovery::details);
+    let working = move || controls(owner).is_some_and(Recovery::working);
+    let confirming = move || controls(owner).and_then(Recovery::confirming_start_fresh);
+    let cause_kind = move || controls(owner).map(Recovery::cause);
     let has_action =
-        move |action| controls(chrome).is_some_and(|controls| controls.actions().contains(&action));
+        move |action| controls(owner).is_some_and(|controls| controls.actions().contains(&action));
     let focus_at = move |action| {
         ui.keys_shown()
             && confirming().is_none()
-            && controls(chrome).is_some_and(|controls| controls.focus() == action)
+            && controls(owner).is_some_and(|controls| controls.focus() == action)
     };
     let confirm_focus = move |choice| ui.keys_shown() && confirming() == Some(choice);
     when(
-        move || controls(chrome).is_some(),
+        move || controls(owner).is_some(),
         move || {
             let intro = setup_view::intro(
                 size,
@@ -472,7 +483,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                                         size,
                                         move || tr("Cancel"),
                                         cancel_focused,
-                                        move || cancel_fresh(chrome),
+                                        move || cancel_fresh(owner),
                                     )
                                     .test_id("store-recovery-cancel-fresh")
                                     .accessibility_state(move || AccessibilityState {
@@ -489,7 +500,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                                         size,
                                         move || tr("Start fresh"),
                                         fresh_focused,
-                                        move || confirm_fresh(chrome, owner),
+                                        move || confirm_fresh(owner),
                                     )
                                     .test_id("store-recovery-confirm-fresh-button")
                                     .accessibility_state(move || AccessibilityState {
@@ -555,8 +566,8 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                             .text_color(rgb(ui_kit::ERROR))
                     },
                 ))
-                .child(failure_notice(chrome, size))
-                .child(when(expanded, move || failure_details(chrome, owner, size)));
+                .child(failure_notice(owner, size))
+                .child(when(expanded, move || failure_details(owner, size)));
             setup_view::frame(
                 ui,
                 size,
@@ -587,14 +598,13 @@ fn action_buttons(
     use crate::{kit::setup_view, kit::ui_kit};
     use nsh_core::prelude::*;
 
-    let chrome = ui.chrome;
     let owner = ui.owner;
     let retry_focused = move || focus_at(RecoveryAction::Retry);
     let restore_focused = move || focus_at(RecoveryAction::RestoreBackup);
     let fresh_focused = move || focus_at(RecoveryAction::StartFresh);
     let details_focused = move || focus_at(RecoveryAction::Details);
-    let restoring = move || controls(chrome).is_some_and(Recovery::restoring_backup);
-    let starting_fresh = move || controls(chrome).is_some_and(Recovery::starting_fresh);
+    let restoring = move || controls(owner).is_some_and(Recovery::restoring_backup);
+    let starting_fresh = move || controls(owner).is_some_and(Recovery::starting_fresh);
 
     view()
         .flex_row()
@@ -615,7 +625,7 @@ fn action_buttons(
                             })
                         },
                         restore_focused,
-                        move || activate_action(chrome, owner, RecoveryAction::RestoreBackup),
+                        move || activate_action(owner, RecoveryAction::RestoreBackup),
                     )
                     .test_id("store-recovery-restore")
                     .accessibility_state(move || AccessibilityState {
@@ -642,7 +652,7 @@ fn action_buttons(
                             })
                         },
                         fresh_focused,
-                        move || activate_action(chrome, owner, RecoveryAction::StartFresh),
+                        move || activate_action(owner, RecoveryAction::StartFresh),
                     )
                     .test_id("store-recovery-start-fresh")
                     .accessibility_state(move || AccessibilityState {
@@ -669,7 +679,7 @@ fn action_buttons(
                             })
                         },
                         retry_focused,
-                        move || activate_action(chrome, owner, RecoveryAction::Retry),
+                        move || activate_action(owner, RecoveryAction::Retry),
                     )
                     .test_id("store-recovery-retry")
                     .accessibility_state(move || AccessibilityState {
@@ -694,7 +704,7 @@ fn action_buttons(
                         })
                     },
                     details_focused,
-                    move || activate_action(chrome, owner, RecoveryAction::Details),
+                    move || activate_action(owner, RecoveryAction::Details),
                 )
                 .test_id("store-recovery-details-button")
                 .accessibility_state(move || AccessibilityState {
@@ -708,33 +718,31 @@ fn action_buttons(
 }
 
 fn failure_notice(
-    chrome: crate::ChromeUi,
+    owner: Owner,
     scale: crate::kit::scale::Scale,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::ui_kit;
     use nsh_core::prelude::*;
 
     dynamic(move || {
-        chrome.store_startup_failure.with(|failure| {
-            let notice = failure.as_ref().and_then(|failure| failure.notice)?;
-            let message = match notice {
-                Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
-                Notice::Rejection(rejection) => {
-                    crate::kit::backup_words::recovery_rejection_description(rejection)
-                }
-            };
-            Some(
-                ui_kit::body(scale, message)
-                    .test_id("store-recovery-error")
-                    .role(AccessibilityRole::Alert)
-                    .text_color(rgb(ui_kit::ERROR)),
-            )
-        })
+        let notice = crate::root::chrome::store_startup_failure(owner)
+            .and_then(|failure| failure.notice)?;
+        let message = match notice {
+            Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
+            Notice::Rejection(rejection) => {
+                crate::kit::backup_words::recovery_rejection_description(rejection)
+            }
+        };
+        Some(
+            ui_kit::body(scale, message)
+                .test_id("store-recovery-error")
+                .role(AccessibilityRole::Alert)
+                .text_color(rgb(ui_kit::ERROR)),
+        )
     })
 }
 
 fn failure_details(
-    chrome: crate::ChromeUi,
     owner: Owner,
     scale: crate::kit::scale::Scale,
 ) -> impl nsh_core::prelude::IntoElement {
@@ -743,37 +751,35 @@ fn failure_details(
     use nsh_core::prelude::*;
 
     dynamic(move || {
-        chrome.store_startup_failure.with(|failure| {
-            failure.as_ref().map(|failure| {
-                let diagnostic = match &failure.cause {
-                    Cause::Newer { found, supported } => trf(
-                        "Database schema version {found} is newer than this build supports ({supported}).",
-                        &[("found", (*found).into()), ("supported", (*supported).into())],
-                    ),
-                    Cause::Corrupt => {
-                        tr("The library database failed an integrity check after unlocking.")
-                            .to_owned()
-                    }
-                    Cause::KeyUnavailable(reason)
-                    | Cause::RestartRequired(reason)
-                    | Cause::Other(reason) => crate::kit::i18n::tr(reason).to_owned(),
-                };
-                view()
-                    .test_id("store-recovery-details")
-                    .p(move || scale.px(14.0))
-                    .gap(move || scale.px(8.0))
-                    .rounded(px(crate::theme::RADIUS))
-                    .bg(move || rgb(crate::root::shared::theme(owner).background.window))
-                    .child(ui_kit::body(scale, diagnostic))
-                    .children(
-                        (!failure.suppress_path_in_details
-                            && !matches!(failure.cause, Cause::Corrupt))
-                        .then_some(failure.path.as_ref())
-                        .flatten()
-                        .into_iter()
-                        .map(|path| ui_kit::body(scale, path.display().to_string())),
-                    )
-            })
+        crate::root::chrome::store_startup_failure(owner).map(|failure| {
+            let diagnostic = match &failure.cause {
+                Cause::Newer { found, supported } => trf(
+                    "Database schema version {found} is newer than this build supports ({supported}).",
+                    &[("found", (*found).into()), ("supported", (*supported).into())],
+                ),
+                Cause::Corrupt => {
+                    tr("The library database failed an integrity check after unlocking.")
+                        .to_owned()
+                }
+                Cause::KeyUnavailable(reason)
+                | Cause::RestartRequired(reason)
+                | Cause::Other(reason) => crate::kit::i18n::tr(reason).to_owned(),
+            };
+            view()
+                .test_id("store-recovery-details")
+                .p(move || scale.px(14.0))
+                .gap(move || scale.px(8.0))
+                .rounded(px(crate::theme::RADIUS))
+                .bg(move || rgb(crate::root::shared::theme(owner).background.window))
+                .child(ui_kit::body(scale, diagnostic))
+                .children(
+                    (!failure.suppress_path_in_details
+                        && !matches!(failure.cause, Cause::Corrupt))
+                    .then_some(failure.path.as_ref())
+                    .flatten()
+                    .into_iter()
+                    .map(|path| ui_kit::body(scale, path.display().to_string())),
+                )
         })
     })
 }

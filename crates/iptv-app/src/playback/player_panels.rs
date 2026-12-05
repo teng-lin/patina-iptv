@@ -216,7 +216,7 @@ pub fn enabled(ui: Ui, control: Control) -> bool {
 
 /// The panels as shown: hidden outside full screen and in multiview.
 fn shown(ui: Ui) -> Shown {
-    if ui.chrome.mode.get() == ViewMode::Fullscreen
+    if crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
         && !crate::playback::multiview::is_open(ui.owner)
     {
         crate::root::panels::shown(ui.owner)

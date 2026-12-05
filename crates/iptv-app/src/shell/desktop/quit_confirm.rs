@@ -19,23 +19,32 @@ pub(crate) enum Choice {
 }
 
 /// Asks, the window shown and in front (on macOS it may be hidden).
-pub(crate) fn open(chrome: crate::ChromeUi) {
+pub(crate) fn open(owner: Owner) {
     super::show_main();
-    chrome.quit_confirm.set(Some(Choice::Keep));
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetQuitConfirm(Some(Choice::Keep)),
+    );
 }
 
-pub(crate) fn is_open(chrome: crate::ChromeUi) -> bool {
-    chrome.quit_confirm.with(Option::is_some)
+pub(crate) fn is_open(owner: Owner) -> bool {
+    crate::root::chrome::quit_confirm(owner).is_some()
 }
 
 /// Back keeps recording.
-pub(crate) fn back(chrome: crate::ChromeUi) -> bool {
-    chrome.quit_confirm.set(None);
+pub(crate) fn back(owner: Owner) -> bool {
+    crate::root::chrome::apply(
+        owner,
+        crate::root::chrome::ChromeCommand::SetQuitConfirm(None),
+    );
     true
 }
 
 fn choose(ui: Ui, choice: Choice) {
-    ui.chrome.quit_confirm.set(None);
+    crate::root::chrome::apply(
+        ui.owner,
+        crate::root::chrome::ChromeCommand::SetQuitConfirm(None),
+    );
     if choice == Choice::StopAndQuit {
         super::stop_recordings_and_quit(ui);
     }
@@ -43,27 +52,33 @@ fn choose(ui: Ui, choice: Choice) {
 
 pub(crate) fn key(ui: Ui, action: Action) {
     match action {
-        Action::MoveLeft | Action::MoveUp => ui.chrome.quit_confirm.set(Some(Choice::StopAndQuit)),
-        Action::MoveRight | Action::MoveDown => ui.chrome.quit_confirm.set(Some(Choice::Keep)),
+        Action::MoveLeft | Action::MoveUp => crate::root::chrome::apply(
+            ui.owner,
+            crate::root::chrome::ChromeCommand::SetQuitConfirm(Some(Choice::StopAndQuit)),
+        ),
+        Action::MoveRight | Action::MoveDown => crate::root::chrome::apply(
+            ui.owner,
+            crate::root::chrome::ChromeCommand::SetQuitConfirm(Some(Choice::Keep)),
+        ),
         Action::Select => {
-            if let Some(choice) = ui.chrome.quit_confirm.get_untracked() {
+            if let Some(choice) = crate::root::chrome::quit_confirm_untracked(ui.owner) {
                 choose(ui, choice);
             }
         }
         Action::Back => {
-            back(ui.chrome);
+            back(ui.owner);
         }
         _ => {}
     }
 }
 
 pub(crate) fn layer(ui: Ui) -> impl IntoElement {
-    when(move || is_open(ui.chrome), move || sheet(ui))
+    when(move || is_open(ui.owner), move || sheet(ui))
 }
 
 fn sheet(ui: Ui) -> View {
     let size = crate::kit::scale::Scale::new();
-    let focused = move |choice| move || ui.chrome.quit_confirm.get() == Some(choice);
+    let focused = move |choice| move || crate::root::chrome::quit_confirm(ui.owner) == Some(choice);
     view()
         .absolute()
         .inset_0()

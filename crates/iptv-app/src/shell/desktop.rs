@@ -80,7 +80,7 @@ pub fn bind(ui: Ui) {
     let close_last = move |window: &WindowRef| {
         let recording = crate::wiring::runtime_owner::runtime().recording_background_needed();
         if recording && !close_keeps_recording() {
-            quit_confirm::open(ui.chrome);
+            quit_confirm::open(ui.owner);
         } else if recording {
             hide_main(window);
         } else {
@@ -148,7 +148,7 @@ pub fn bind(ui: Ui) {
         if crate::wiring::runtime_owner::runtime().recording_background_needed() {
             // The question shows in the main window: out of compact first.
             crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
-            quit_confirm::open(ui.chrome);
+            quit_confirm::open(ui.owner);
         } else {
             quit(ui.owner);
         }

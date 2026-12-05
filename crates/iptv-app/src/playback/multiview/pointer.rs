@@ -60,7 +60,7 @@ pub fn toggle_enlarge(ui: Ui, index: usize) {
 /// Whether the pointer chrome (toolbar, tile buttons) shows: the grid
 /// with nothing over it, a pointer that moved or tapped lately.
 pub fn chrome_shows(ui: Ui) -> bool {
-    ui.chrome.mode.get() == ViewMode::Fullscreen
+    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
         && !ui.keys_shown()
         && crate::root::play_bar::shown(ui.owner)
         && crate::playback::play_bar::pointer_available()

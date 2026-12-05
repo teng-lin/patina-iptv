@@ -513,7 +513,7 @@ pub fn bind(ui: Ui) {
         let available = crate::root::player::facts(ui.owner)
             .is_some_and(|f| f.has_active_playback())
             && matches!(
-                ui.chrome.mode.get(),
+                crate::root::chrome::mode(ui.owner),
                 crate::ViewMode::Guide | crate::ViewMode::Fullscreen
             );
         if crate::root::guide::focus_pane(ui.owner) == Pane::Preview && !available {
@@ -530,7 +530,7 @@ pub fn navigate(ui: Ui, m: Move) {
             nsh_core::prelude::idiom(),
             nsh_core::platform::Idiom::Tv | nsh_core::platform::Idiom::Desktop
         )
-        && ui.chrome.mode.get_untracked() == crate::ViewMode::Guide
+        && crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Guide
     {
         let moved = crate::root::guide::focus_preview(
             ui.owner,
@@ -668,9 +668,7 @@ fn follow(ui: Ui, outcome: Outcome) {
             if crate::root::player::facts(ui.owner)
                 .is_some_and(|f| f.has_active_playback_untracked()) =>
         {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::EnterFullscreen);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
             ui.show_playing();
         }
         Outcome::Open(item) => open(ui, item),

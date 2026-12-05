@@ -172,7 +172,7 @@ pub(crate) fn bind(ui: Ui, store: RateMatchStore) {
         untracked(|| store.set_source(source));
     });
     effect(move || {
-        let mode = ui.chrome.mode.get();
+        let mode = crate::root::chrome::mode(ui.owner);
         let top = ui.top_overlay();
         let panels = matches!(
             crate::root::panels::shown(ui.owner),
@@ -185,7 +185,7 @@ pub(crate) fn bind(ui: Ui, store: RateMatchStore) {
                 || top.is_some_and(|o| o != Overlay::KeepPictureMode)
                 || panels
                 || crate::playback::play_bar::shows(ui)
-                || ui.chrome.exit_deadline.with(Option::is_some),
+                || crate::root::chrome::exit_deadline(ui.owner).is_some(),
             foreground: lifecycle() != Lifecycle::Background,
         };
         untracked(|| store.set_scene(scene));

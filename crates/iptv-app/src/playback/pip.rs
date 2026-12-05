@@ -60,7 +60,7 @@ use crate::{Ui, ViewMode};
 
 /// A channel plays full screen: what the window would show.
 pub(crate) fn playing(ui: Ui) -> bool {
-    ui.chrome.mode.get() == ViewMode::Fullscreen && crate::root::player::playing(ui.owner).is_some()
+    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen && crate::root::player::playing(ui.owner).is_some()
 }
 
 /// Whether the player shows in the desktops' window of its own now
@@ -187,7 +187,7 @@ pub fn exit(ui: Ui, how: Exit) -> bool {
     report(ui, false);
     match how {
         Exit::BackToApp => {
-            ui.chrome.mode.apply(crate::kit::mode::Action::PipBackToApp);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::PipBackToApp));
             crate::wiring::navigation::focus_main();
         }
         Exit::Close => crate::playback::player_keys::stop_playback(ui),

@@ -201,9 +201,7 @@ pub(crate) fn select(
                     offset: 0,
                 })
         {
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::EnterFullscreen);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
             ui.show_playing();
             if let Some(list) = missing_handler {
                 crate::playback::external_player::missing_handler(ui.owner, list);

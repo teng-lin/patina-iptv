@@ -76,7 +76,7 @@ fn ok_pauses(owner: Owner) -> bool {
 /// The player's own actions (full screen and its panels); false for any
 /// other. `repeat`: the key's auto-repeat.
 pub(crate) fn apply(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) -> bool {
-    let fullscreen = ui.chrome.mode.get() == ViewMode::Fullscreen;
+    let fullscreen = crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
     let buttons = fullscreen && crate::root::panels::captures_input(ui.owner);
     let seek = |step: i32| {
         crate::playback::seek::key(ui, step, repeat);
@@ -217,9 +217,7 @@ fn stop_to_guide(ui: Ui, stop: impl FnOnce(Ui)) {
         crate::root::player::PlayerCommand::SetPlaying(None),
     );
     stop(ui);
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::ReturnToBrowse);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
 }
 
 /// Channel up/down: switches playback and keeps the focus on it. Wraps
@@ -237,7 +235,7 @@ pub(crate) fn zap(ui: Ui, step: isize) {
 /// the video shows before it is released (`touch_zap.rs`).
 pub(crate) fn zap_target(ui: Ui, step: isize) -> Option<usize> {
     let list = crate::root::guide::list_rc(ui.owner);
-    let playing = if ui.chrome.mode.get_untracked() != ViewMode::Fullscreen {
+    let playing = if crate::root::chrome::mode_untracked(ui.owner) != ViewMode::Fullscreen {
         crate::guide::lists::focused_channel(ui.owner)
     } else {
         crate::root::player::pending_zap_untracked(ui.owner)
@@ -263,9 +261,7 @@ pub fn press_quick(ui: Ui, action: QuickAction) {
             if let Some(ch) = crate::root::player::playing(ui.owner) {
                 crate::guide::lists::show_channel(ui, ch);
             }
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::ReturnToBrowse);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
         }
         QuickAction::History => crate::wiring::navigation::open_chooser(
             ui.owner,

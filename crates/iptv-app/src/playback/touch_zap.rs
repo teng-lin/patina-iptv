@@ -99,7 +99,7 @@ pub(crate) use crate::root::panels::SwipePreview as Preview;
 /// applies to: not a replay, a recording or an on-demand title, and not
 /// multiview's tiles.
 pub(crate) fn live(ui: Ui) -> bool {
-    ui.chrome.mode.get() == ViewMode::Fullscreen
+    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
         && crate::root::player::playing(ui.owner).is_some()
         && changes_channel(ui.owner)
         && !crate::playback::multiview::is_open(ui.owner)
@@ -157,7 +157,7 @@ pub(crate) fn zap(ui: Ui, direction: Direction) {
 /// it (a burst of swipes or presses skips channels).
 pub(crate) fn touched(ui: Ui) {
     crate::playback::browse_playback::activity(ui);
-    ui.chrome.input.set(ui.chrome.last_press.get_untracked());
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::UseLastPress);
 }
 
 /// The touches on `video` (the full-screen tap catcher): the first

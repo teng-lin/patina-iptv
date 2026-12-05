@@ -58,7 +58,7 @@ use crate::wiring::runtime_owner::{self, runtime};
 use crate::wiring::{data, device_wiring, runtime_wiring, settings, settings_wiring};
 #[cfg(feature = "test-support")]
 use crate::wiring::{guide_window_walkthrough, performance_probe};
-use crate::{IOS, Input, Ui, ViewMode, pointer_down, pointer_input};
+use crate::{IOS, Input, Ui, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
@@ -181,7 +181,8 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     // Establish host-report signals before eager feature bindings subscribe.
     let device_bridge = device_wiring::bridge();
     let shared = crate::root::shared::build_shared_store();
-    let ui = Ui::new(shared.settings_facts());
+    let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
+    let ui = Ui::new();
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store();
     let external_player_store = crate::root::external_player::build_external_player_store();
@@ -475,10 +476,8 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 crate::wiring::navigation::open_playlist_order(ui.owner, id);
             }),
             return_to_browse: std::rc::Rc::new(move || {
-                if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen {
-                    ui.chrome
-                        .mode
-                        .apply(crate::kit::mode::Action::ReturnToBrowse);
+                if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen {
+                    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
                 }
             }),
         },
@@ -551,6 +550,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         cast: Some(cast),
         channels_list: Some(channels_list),
         chooser: Some(chooser),
+        chrome: Some(chrome),
         custom_groups: Some(custom_groups),
         epg_sources: Some(epg_sources),
         external_player: Some(external_player_store),
@@ -592,7 +592,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     desktop::menus(ui);
     // Leaving full screen closes the panels and any fullscreen-only search.
     effect(move || {
-        if ui.chrome.mode.get() != ViewMode::Fullscreen {
+        if crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen {
             log::info!("iptv panels hidden: left full screen");
             crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
             search.on_left_fullscreen();
@@ -652,7 +652,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             if e.phase == nsh_core::TouchPhase::Start {
                 toast::set_active(0);
             }
-            pointer_down(ui.chrome, e)
+            crate::root::chrome::pointer_down(ui.owner, e)
         })
         // Layers, bottom to top: opaque backdrop, video (multiview's other
         // surfaces while their tiles play), UI, full-screen tap catcher.
@@ -666,7 +666,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                     playlists.set_files(found.open);
                 }
                 crate::wiring::navigation::set_restore_available(
-                    ui.chrome,
+                    ui.owner,
                     crate::host::HAS_WORKERS && found.open,
                 );
             }
@@ -741,6 +741,7 @@ fn install_secondary_window_stores(
 ) -> crate::stores::window::SecondaryStores {
     let rt = runtime();
     let local_shared = crate::root::shared::share_from(parent.owner);
+    let local_chrome = crate::root::chrome::build_chrome_store(local_shared.settings_facts());
     let (local_player, local_native_player) =
         crate::root::player::build_secondary_player_store(parent.owner, surface);
     let local_guide = crate::root::guide::build_secondary_guide_store(parent.owner);
@@ -813,6 +814,7 @@ fn install_secondary_window_stores(
         cast: None,
         channels_list: Some(local_channels_list),
         chooser: Some(local_chooser),
+        chrome: Some(local_chrome),
         custom_groups: None,
         epg_sources: None,
         external_player: None,
@@ -846,7 +848,7 @@ fn install_secondary_window_stores(
     crate::root::menu::bind(local.owner, local_menu);
     LiveTuneEpoch::new().provide();
     effect(move || {
-        if local.chrome.mode.get() != ViewMode::Fullscreen {
+        if crate::root::chrome::mode(local.owner) != ViewMode::Fullscreen {
             local_search.on_left_fullscreen();
         }
     });
@@ -857,6 +859,7 @@ fn install_secondary_window_stores(
     crate::stores::window::SecondaryStores {
         channels_list: local_channels_list,
         chooser: local_chooser,
+        chrome: local_chrome,
         guide: local_guide,
         media: local_media,
         menu: local_menu,
@@ -1161,7 +1164,7 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
                 toast::Placement::Bottom
             }
         }))
-        .child(exit_confirmation::layer(ui.chrome))
+        .child(exit_confirmation::layer(ui.owner))
 }
 
 /// The guide: header with the preview, rail, groups and channel rows. It
@@ -1206,7 +1209,7 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
             groups.scroll_to_index(position as u32, percentage(0.5), px(0.0), false);
         }
     });
-    let fullscreen = move || ui.chrome.mode.get() == ViewMode::Fullscreen;
+    let fullscreen = move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
     view()
         .test_id("guide-ui")
         .flex_1()
@@ -1248,7 +1251,7 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
 /// actions change channel (`touch_zap.rs`). It lies above the video, which
 /// it never wraps.
 fn video_catcher(ui: Ui, live: bool, gesture: touch_zap::Gesture) -> View {
-    let fullscreen = move || ui.chrome.mode.get() == ViewMode::Fullscreen;
+    let fullscreen = move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
     let swiped = gesture.swiped;
     let catcher = view()
         .test_id("video")
@@ -1334,19 +1337,19 @@ pub(crate) fn pointer_moved(ui: Ui, e: &MouseEvent) {
     // moved after keys switches to Pointer, so the ⋯ controls show: no
     // focus moves and no playback is scheduled or canceled.
     if desktop::pointer_traveled(crate::root::player::surface(ui.owner), x, y) {
-        pointer_input(ui.chrome);
+        crate::root::chrome::pointer_input(ui.owner);
     }
     // The compact window's own controls follow the pointer there
     // (`pip_window.rs`); the play bar stays as it was under them.
-    if ui.chrome.mode.get_untracked() != ViewMode::Fullscreen
+    if crate::root::chrome::mode_untracked(ui.owner) != ViewMode::Fullscreen
         || open
         || untracked(|| pip::in_window(ui.owner))
         || !desktop::pointer_moved(x, y, ui.now_ms())
     {
         return;
     }
-    if ui.chrome.input.get_untracked() != Input::Pointer {
-        ui.chrome.last_press.set(Input::Pointer);
+    if crate::root::chrome::input_untracked(ui.owner) != Input::Pointer {
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetLastPress(Input::Pointer));
         ui.touched();
     }
     play_bar::pointer_moved(ui);

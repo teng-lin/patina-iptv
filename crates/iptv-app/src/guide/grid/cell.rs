@@ -130,7 +130,7 @@ pub(super) fn cell(
         _ => false,
     });
     let colors = computed(move || {
-        let overlay = match ui.chrome.mode.get() {
+        let overlay = match crate::root::chrome::mode(ui.owner) {
             ViewMode::Overlay => Some(crate::theme::overlay_alpha(
                 &crate::wiring::settings_wiring::read(ui.owner),
             )),

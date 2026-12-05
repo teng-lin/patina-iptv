@@ -9,6 +9,7 @@ pub(crate) mod backup;
 pub(crate) mod cast;
 pub(crate) mod channels_list;
 pub(crate) mod chooser;
+pub(crate) mod chrome;
 pub(crate) mod epg_sources;
 pub(crate) mod external_player;
 pub(crate) mod favorites_editor;

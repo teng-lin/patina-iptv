@@ -50,7 +50,7 @@ pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuS
         }),
         playback_context: Rc::new(move || {
             (
-                ui.chrome.mode.get_untracked() == ViewMode::Fullscreen,
+                crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen,
                 crate::root::player::playing_untracked(ui.owner),
             )
         }),

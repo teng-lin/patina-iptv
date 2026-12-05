@@ -43,9 +43,7 @@ pub fn follow(ui: Ui) -> bool {
         crate::playback::player::stop_surface(ui, surface);
     }
     if !retained.any {
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::ReturnToBrowse);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
     }
     true
 }
@@ -56,7 +54,7 @@ pub fn follow(ui: Ui) -> bool {
 /// session with that channel playing on. The key hint goes after a while.
 pub fn bind(ui: Ui) {
     effect(move || {
-        let mode = ui.chrome.mode.get();
+        let mode = crate::root::chrome::mode(ui.owner);
         let playing = crate::root::player::playing(ui.owner);
         let live = crate::root::player::playback(ui.owner) == Playback::Live;
         untracked(|| {

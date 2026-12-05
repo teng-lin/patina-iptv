@@ -96,9 +96,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .on_press(move || {
             ui.touched();
             if !idle() {
-                ui.chrome
-                    .mode
-                    .apply(crate::kit::mode::Action::EnterFullscreen);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
                 ui.show_playing();
             }
         })
@@ -123,7 +121,7 @@ fn preview_ring(ui: Ui) -> impl IntoElement {
         .rounded(px(PREVIEW_RADIUS + RING))
         .border_color(move || rgb(crate::root::shared::theme(ui.owner).background.window))
         .opacity(move || {
-            let shown = ui.chrome.mode.get() == ViewMode::Guide
+            let shown = crate::root::chrome::mode(ui.owner) == ViewMode::Guide
                 && crate::root::player::facts(ui.owner).is_some_and(|f| f.has_active_playback());
             if shown { 1.0_f32 } else { 0.0 }
         })
@@ -397,9 +395,8 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
 fn key_stats(ui: Ui) -> Option<Text> {
     debug_overlay().then(|| {
         text(move || {
-            ui.chrome
-                .stats
-                .with(|s| format!("keys {} · {} µs (max {})", s.keys, s.last_us, s.max_us))
+            let s = crate::root::chrome::stats(ui.owner);
+            format!("keys {} · {} µs (max {})", s.keys, s.last_us, s.max_us)
         })
         .absolute()
         .bottom(px(PREVIEW_MARGIN))
@@ -489,7 +486,7 @@ pub fn header(ui: Ui) -> impl IntoElement {
 /// (the top of the chain) is open.
 fn corner_back_shown(ui: Ui) -> bool {
     ui.back_controls()
-        && ui.chrome.mode.get() != ViewMode::Fullscreen
+        && crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen
         && crate::root::guide::focus(ui.owner).layout_pane() != Pane::Rail
 }
 

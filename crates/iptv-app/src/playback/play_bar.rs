@@ -102,7 +102,7 @@ fn bar_margin() -> f32 {
 
 /// Whether the bar is on screen.
 pub fn shows(ui: Ui) -> bool {
-    ui.chrome.mode.get() == ViewMode::Fullscreen
+    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
         && (idiom() == Idiom::Tv || !ui.keys_shown())
         && crate::root::play_bar::shown(ui.owner)
         && !crate::playback::multiview::is_open(ui.owner)
@@ -119,7 +119,7 @@ pub fn shows(ui: Ui) -> bool {
 /// screen reader runs.
 pub fn bind(ui: Ui) {
     effect(move || {
-        let away = ui.chrome.mode.get() != ViewMode::Fullscreen
+        let away = crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen
             || (idiom() != Idiom::Tv && ui.keys_shown());
         if away && crate::root::play_bar::shown_untracked(ui.owner) {
             crate::root::play_bar::hide(ui.owner);

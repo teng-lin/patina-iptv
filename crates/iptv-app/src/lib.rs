@@ -57,7 +57,7 @@ pub use time::clock;
 pub use ui::{Input, Playback, Stats, Ui, ViewMode, channel_name, in_archive, tint};
 pub use wiring::runtime_owner::schedule;
 
-pub(crate) use ui::{ChromeUi, PlaybackUi, ScreensUi, pointer_down, pointer_input};
+pub(crate) use ui::{PlaybackUi, ScreensUi};
 
 /// The app's guide clock and its UI tick.
 pub mod time {

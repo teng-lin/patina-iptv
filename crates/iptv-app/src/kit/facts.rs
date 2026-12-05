@@ -43,15 +43,31 @@ impl SettingsFacts {
     }
 }
 
+/// Read-only projection of a window's input mode signal.
+#[derive(Clone, Copy)]
+pub(crate) struct InputFacts {
+    input: Signal<Input>,
+}
+
+impl InputFacts {
+    pub(crate) fn new(input: Signal<Input>) -> Self {
+        Self { input }
+    }
+
+    pub(crate) fn get(self) -> Input {
+        self.input.get()
+    }
+}
+
 /// Read-only presentation facts for a window.
 #[derive(Clone, Copy)]
 pub(crate) struct Kit {
     theme: ThemeFacts,
-    input: Signal<Input>,
+    input: InputFacts,
 }
 
 impl Kit {
-    pub(crate) fn new(theme: ThemeFacts, input: Signal<Input>) -> Self {
+    pub(crate) fn new(theme: ThemeFacts, input: InputFacts) -> Self {
         Self { theme, input }
     }
 
@@ -107,7 +123,7 @@ mod tests {
         let (owner, result) = create_root(|| {
             let theme = signal(Theme::default());
             let input = signal(Input::Keys);
-            let kit = Kit::new(ThemeFacts::new(theme), input);
+            let kit = Kit::new(ThemeFacts::new(theme), InputFacts::new(input));
             assert!(kit.keys_shown());
             assert_eq!(
                 kit.with_theme(|t| t.background.panel),

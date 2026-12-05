@@ -82,10 +82,8 @@ pub(crate) fn hooks(ui: Ui) -> SearchHooks {
         playing_channel: Rc::new(move || crate::root::player::playing(ui.owner)),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         return_to_browse: Rc::new(move || {
-            if ui.chrome.mode.get_untracked() == crate::ViewMode::Fullscreen {
-                ui.chrome
-                    .mode
-                    .apply(crate::kit::mode::Action::ReturnToBrowse);
+            if crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen {
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
             }
         }),
         multiview_list_closed: Rc::new(move || {
@@ -96,9 +94,7 @@ pub(crate) fn hooks(ui: Ui) -> SearchHooks {
             let now = crate::root::guide::focus_now(ui.owner);
             crate::guide::lists::tap(ui, channel, now);
             ui.play(channel, playback);
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::EnterFullscreen);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
             ui.show_playing();
         }),
         open_description: Rc::new(move |origin| {

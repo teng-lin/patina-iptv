@@ -468,7 +468,7 @@ fn leave(ui: Ui, channel: usize, surface: usize) {
         crate::guide::lists::show_channel(ui, channel);
         ui.play(channel, Playback::Live);
     }
-    if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen && ui.keys_shown() {
+    if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen && ui.keys_shown() {
         ui.show_playing();
     }
 }

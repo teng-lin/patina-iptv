@@ -29,7 +29,7 @@ impl Session {
 pub(crate) fn bind(ui: Ui) {
     let stream = crate::root::player::player(ui.owner).main();
     let eligible = computed(move || {
-        (ui.chrome.mode.get() == ViewMode::Fullscreen
+        (crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
             && lifecycle() == Lifecycle::Active
             && crate::root::player::playback(ui.owner) == Playback::Live
             && crate::root::player::playing(ui.owner).is_some()
@@ -71,7 +71,7 @@ pub(crate) fn bind(ui: Ui) {
     });
 
     let guide = computed(move || {
-        (ui.chrome.mode.get() != ViewMode::Fullscreen).then(|| {
+        (crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen).then(|| {
             let focus = crate::root::guide::focus(ui.owner);
             (focus.group, focus.pane)
         })

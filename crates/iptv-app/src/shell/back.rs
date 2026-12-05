@@ -59,7 +59,7 @@ pub(crate) fn bind_back(ui: Ui) {
             || crate::root::channels_list::is_open(ui.owner)
             || multiview_picker::is_open(ui.owner);
         (
-            ui.chrome.mode.get(),
+            crate::root::chrome::mode(ui.owner),
             crate::root::guide::focus_pane(ui.owner),
             panels || menu,
         )
@@ -80,18 +80,18 @@ pub(crate) fn bind_back(ui: Ui) {
             && lifecycle() == nsh_core::platform::Lifecycle::Active
             && !crate::root::panels::channel_number_active(ui.owner);
         if !double_back {
-            ui.chrome.exit_deadline.set(None);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(None));
         }
         let leaves = match top {
             Some(Overlay::Wizard) => crate::stores::window::WindowStores::of(ui.owner)
                 .wizard
                 .is_some_and(|store| store.back_leaves()),
             Some(Overlay::StoreStartupFailure) => {
-                startup_view::store_failure_back_leaves(ui.chrome)
+                startup_view::store_failure_back_leaves(ui.owner)
             }
             _ => rail_root,
         } && !crate::root::panels::channel_number_active(ui.owner)
-            && !ui.chrome.back_guard.with(iptv_nav::BackGuard::armed);
+            && !crate::root::chrome::back_guard_armed_reactive(ui.owner);
         if !leaves || asks_before_leaving() || double_back {
             on_back_press(move || {
                 input::swallow_back(ui)
@@ -139,11 +139,11 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                 .favorites_editor
                 .is_some_and(|store| store.is_open());
         match (
-            ui.chrome.mode.get(),
+            crate::root::chrome::mode(ui.owner),
             crate::root::guide::focus_pane(ui.owner),
             panels || menu,
         ) {
-            _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui.chrome),
+            _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui.owner),
             _ if top == Some(Overlay::Leave) => {
                 crate::root::chooser::close(ui.owner);
                 true
@@ -153,7 +153,7 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                 true
             }
             _ if top == Some(Overlay::StoreStartupFailure) => {
-                startup_view::store_failure_back(ui.chrome)
+                startup_view::store_failure_back(ui.owner)
             }
             _ if top == Some(Overlay::Parental) => {
                 if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).parental {
@@ -272,7 +272,7 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                     iptv_presentation::panels::Shown::Card
                         | iptv_presentation::panels::Shown::Controls
                 )
-                && ui.chrome.mode.get() == ViewMode::Fullscreen
+                && crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
                 && crate::root::rate_match::back(ui.owner) =>
             {
                 true
@@ -306,12 +306,12 @@ pub(crate) fn go_back(ui: Ui) -> bool {
             (ViewMode::Overlay, _, _)
                 if crate::root::player::playing_untracked(ui.owner).is_some() =>
             {
-                ui.chrome.mode.apply(mode::Action::Back);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back));
                 true
             }
             (ViewMode::Guide | ViewMode::Overlay, _, _) => lists::back(ui),
             _ => {
-                ui.chrome.mode.apply(mode::Action::Back);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back));
                 true
             }
         }

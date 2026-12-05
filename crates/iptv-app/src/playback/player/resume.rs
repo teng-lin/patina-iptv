@@ -110,9 +110,7 @@ pub async fn early(ui: Ui, stored: &StoredSource) -> bool {
         source: source.clone(),
     }));
     super::load_authorized(ui, 0, session, source, Some(authority));
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::EnterFullscreen);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     true
 }
 
@@ -140,18 +138,14 @@ pub fn adopt(ui: Ui) -> bool {
         log::info!("iptv player: the early channel is not in the guide; stopping");
         crate::root::player::player(ui.owner).early.set(None);
         super::stop(ui);
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::ReturnToBrowse);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
         return true;
     };
     if crate::wiring::runtime_owner::schedule().channel_block(channel)
         != iptv_core::organization::Block::None
     {
         super::stop(ui);
-        ui.chrome
-            .mode
-            .apply(crate::kit::mode::Action::ReturnToBrowse);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
         return true;
     }
     // Preparing the early stream already owns this request, even before a
@@ -182,7 +176,7 @@ pub fn adopt(ui: Ui) -> bool {
         // the guide has it.
         ui.play(channel, Playback::Live);
     }
-    if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen {
+    if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen {
         ui.show_playing();
     }
     true

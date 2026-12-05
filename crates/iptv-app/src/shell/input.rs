@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use iptv_nav::{
-    Action, BackGuard, Context, Decision, HeldPresses, Keymap, Phase, Press, RemoteKey, SourceTime,
+    Action, Context, Decision, HeldPresses, Keymap, Phase, Press, RemoteKey, SourceTime,
 };
 use nsh_core::keymap::Keystroke;
 use nsh_core::prelude::*;
@@ -129,7 +129,7 @@ fn surface(ui: &Ui) -> Surface {
         }
     } else if crate::playback::multiview::is_open(ui.owner) {
         InputOwner::Multiview
-    } else if ui.chrome.mode.get() == ViewMode::Fullscreen {
+    } else if crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen {
         if crate::playback::play_bar::captures(*ui) {
             InputOwner::PlayBar
         } else {
@@ -325,7 +325,7 @@ pub fn context(ui: &Ui) -> Context {
         return Context::Multiview; // Up/Down/Left/Right, OK, Long OK, Menu
     }
     match (
-        ui.chrome.mode.get(),
+        crate::root::chrome::mode(ui.owner),
         crate::root::guide::focus_pane(ui.owner),
     ) {
         (ViewMode::Fullscreen, _)
@@ -379,7 +379,7 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
     // Named bindings omit the repeat phase. Ask NSH to suppress repeats
     // according to the current action, including custom key bindings.
     let one_shot_keys = computed(move || {
-        let mode = ui.chrome.mode.get();
+        let mode = crate::root::chrome::mode(ui.owner);
         let context = context(&ui);
         let overlay = ui.top_overlay();
         crate::root::shared::settings_version(ui.owner);
@@ -438,7 +438,7 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
             if context(&ui) == Context::Groups
                 && crate::root::guide::focus_pane(ui.owner) == Pane::Groups
             {
-                ui.chrome.input.set(Input::Keys);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetInput(Input::Keys));
                 crate::guide::lists::settle(ui);
                 let entry = crate::root::guide::focus_untracked(ui.owner).group;
                 crate::root::menu::open_group_options(ui.owner, entry);
@@ -486,17 +486,13 @@ pub(crate) fn bind(ui: Ui) -> InputScope {
     on_key("o", move |_| {
         if untracked(view_keys) {
             crate::guide::lists::settle(ui);
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::ToggleOverlay)
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ToggleOverlay))
         }
     });
     on_key("f", move |_| {
         if untracked(view_keys) {
             crate::guide::lists::settle(ui);
-            ui.chrome
-                .mode
-                .apply(crate::kit::mode::Action::ToggleFullscreen)
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ToggleFullscreen))
         }
     });
     input
@@ -531,7 +527,7 @@ fn key_event(
     }
     if phase != Phase::Up {
         if key != RemoteKey::Back {
-            ui.chrome.exit_deadline.set(None);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(None));
         }
         crate::playback::browse_playback::activity(ui);
         crate::guide::lists::claim_row(ui.owner);
@@ -551,7 +547,10 @@ fn key_event(
     // A fresh Back: whatever an earlier one left armed is gone, before a
     // prompt below takes the key (its Back must not be swallowed).
     if key == RemoteKey::Back && phase == Phase::Down {
-        ui.chrome.back_guard.update(BackGuard::pressed);
+        crate::root::chrome::apply(
+            ui.owner,
+            crate::root::chrome::ChromeCommand::BackGuardPressed,
+        );
     }
     let captured = untracked(|| capture(ui));
     let session = nav.borrow_mut().session(captured.clone()).0;
@@ -600,7 +599,7 @@ fn key_event(
                 nav.consume(key);
                 drop(nav);
                 if pin {
-                    ui.chrome.input.set(crate::Input::Keys);
+                    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetInput(crate::Input::Keys));
                     if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).parental
                     {
                         store.remote(key);
@@ -696,7 +695,7 @@ fn key_event(
         );
     }
     // Stop/Guide can dispose an auxiliary window before this handler returns.
-    if untracked(|| ui.chrome.stats.try_get()).is_none() {
+    if !crate::root::chrome::is_alive(ui.owner) {
         return;
     }
     // IR remotes never auto-repeat: decide long press on a timer too. A press
@@ -721,7 +720,7 @@ fn key_event(
                 return;
             }
             owner.run(|| {
-                if untracked(|| ui.chrome.stats.try_get()).is_none() {
+                if !crate::root::chrome::is_alive(ui.owner) {
                     return;
                 }
                 if nav.borrow().presses.generation() != generation {
@@ -753,17 +752,16 @@ fn key_event(
     if phase == Phase::Up && action.is_none() {
         return; // releases are logged only when they act (a deferred short press)
     }
-    ui.chrome.stats.update(|s| {
-        s.keys += 1;
-        s.last_us = us;
-        s.max_us = s.max_us.max(us);
-    });
+    crate::root::chrome::apply(
+        ui.owner,
+        crate::root::chrome::ChromeCommand::RecordKeyStat { elapsed_us: us },
+    );
     let action = action.map(|(_, _, a)| a);
     log::info!(
         "iptv key={} phase={phase:?} ctx={ctx:?} action={action:?} n={} handler_us={us} mode={:?} panels={:?}",
         key.name(),
-        ui.chrome.stats.with(|s| s.keys),
-        ui.chrome.mode.get(),
+        crate::root::chrome::stats(ui.owner).keys,
+        crate::root::chrome::mode(ui.owner),
         crate::root::panels::shown(ui.owner)
     );
 }
@@ -896,7 +894,7 @@ fn apply(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) {
     if repeat
         && one_shot_action(
             action,
-            ui.chrome.mode.get_untracked(),
+            crate::root::chrome::mode_untracked(ui.owner),
             context(&ui),
             ui.top_overlay(),
         )
@@ -920,14 +918,14 @@ fn apply(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) {
     }
     crate::playback::browse_playback::activity(ui);
     // The first key after touch or a pointer starts from a row on screen.
-    if ui.chrome.input.get() != Input::Keys {
+    if crate::root::chrome::input(ui.owner) != Input::Keys {
         if let Some((first, last)) = crate::root::guide::visible_rows(ui.owner) {
             crate::root::guide::command(
                 ui.owner,
                 crate::root::guide::GuideCommand::AdoptRows { first, last },
             );
         }
-        ui.chrome.input.set(Input::Keys);
+        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetInput(Input::Keys));
     }
     // Up and Down may still be moving over the guide's groups
     // (`lists::navigate`); any other key (a zap, a digit, Record, OK) acts
@@ -979,8 +977,10 @@ mod tests {
         ));
         let ui = crate::wiring::runtime_owner::with_runtime(runtime, || {
             let shared = crate::root::shared::build_shared_store();
-            let ui = Ui::new(shared.settings_facts());
+            let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
+            let ui = Ui::new();
             crate::stores::window::WindowStores {
+                chrome: Some(chrome),
                 external_player: Some(crate::root::external_player::build_external_player_store()),
                 shared: Some(shared),
                 ..Default::default()

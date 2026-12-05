@@ -33,7 +33,7 @@ fn current(ui: Ui) -> Option<Target> {
             )
         }
         Context::Guide
-            if ui.chrome.mode.get() != ViewMode::Fullscreen
+            if crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen
                 && crate::root::guide::focus_pane(ui.owner) == crate::guide::Pane::Guide =>
         {
             let v = crate::guide::lists::view(ui.owner);
@@ -54,7 +54,7 @@ fn current(ui: Ui) -> Option<Target> {
             }
             (
                 ch,
-                if ui.chrome.mode.get() == ViewMode::Overlay {
+                if crate::root::chrome::mode(ui.owner) == ViewMode::Overlay {
                     Surface::Overlay
                 } else {
                     Surface::Guide
@@ -274,7 +274,7 @@ fn run(ui: Ui) {
                             crate::root::player::PlayerCommand::SetTouchZapped(false),
                         );
                     }
-                    if ui.chrome.mode.get_untracked() == ViewMode::Fullscreen
+                    if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen
                         && (crate::wiring::settings::flag(keys::INFO_ON_SWITCH)
                             || (touched && !untracked(|| crate::playback::play_bar::shows(ui))))
                     {
@@ -321,9 +321,7 @@ fn full(ui: Ui) {
     if crate::root::channels_list::is_open(ui.owner) {
         crate::root::channels_list::close(ui.owner);
     }
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::EnterFullscreen);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
     ui.show_playing();
 }
 fn arm(ui: Ui) {
@@ -382,7 +380,7 @@ pub fn bind(ui: Ui) {
 /// The channel a full-screen zap waits to tune (`guide.switch_delay`):
 /// the banner and the play bar name it at once.
 pub(crate) fn pending_channel(ui: Ui) -> Option<usize> {
-    if ui.chrome.mode.get() != ViewMode::Fullscreen {
+    if crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen {
         return None;
     }
     crate::root::player::pending_zap(ui.owner)
@@ -400,7 +398,7 @@ pub fn zap(ui: Ui, channel: usize) {
 /// reader's action), whose banner shows when it tunes whatever
 /// `player.info_on_switch` says (`touch_zap.rs`).
 pub fn zap_by(ui: Ui, channel: usize, touch: bool) {
-    if ui.chrome.mode.get_untracked() != ViewMode::Fullscreen {
+    if crate::root::chrome::mode_untracked(ui.owner) != ViewMode::Fullscreen {
         crate::guide::lists::show_channel(ui, channel);
         select(ui);
         return;

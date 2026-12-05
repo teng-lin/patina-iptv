@@ -34,7 +34,7 @@ fn status_of(ui: Ui) -> Status {
     if channel.is_none() && !demand {
         return Status::Hidden;
     }
-    if ui.chrome.mode.get() == ViewMode::Overlay {
+    if crate::root::chrome::mode(ui.owner) == ViewMode::Overlay {
         return Status::Hidden; // the guide covers the video
     }
     if crate::playback::multiview::is_open(ui.owner) {
@@ -95,7 +95,7 @@ fn status_of(ui: Ui) -> Status {
 /// The status over the video, in the player's rectangle.
 pub fn status(ui: Ui) -> impl IntoElement {
     let status = computed(move || status_of(ui));
-    let compact = move || ui.chrome.mode.get() == ViewMode::Guide;
+    let compact = move || crate::root::chrome::mode(ui.owner) == ViewMode::Guide;
     let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
     let size = move |full: f32| px(if compact() { full * 0.6 } else { full });
     let waiting = move || matches!(status.get(), Status::Waiting(_));

@@ -32,9 +32,7 @@ pub(crate) fn return_from_player(ui: Ui) -> bool {
         return false;
     }
     vod.return_from_player(details, &played, saved);
-    ui.chrome
-        .mode
-        .apply(crate::kit::mode::Action::ReturnToBrowse);
+    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
     true
 }
 
@@ -58,7 +56,7 @@ pub(crate) fn where_watched(ui: Ui, series: &Key) -> Watched {
             .is_some_and(|vod| vod.details_item_is(series));
     if details {
         Watched::Details
-    } else if ui.chrome.mode.get_untracked() == crate::ViewMode::Fullscreen
+    } else if crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen
         && !ui.overlay_open(Overlay::covers_video)
     {
         Watched::FullScreen

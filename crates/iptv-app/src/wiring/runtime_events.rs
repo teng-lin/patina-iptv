@@ -105,7 +105,7 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
             // A failed initial read left recent searches unloaded. Reload
             // before unblocking input so a new search cannot overwrite them.
             crate::root::search::refresh_saved_history(ui.owner).await;
-            ui.chrome.store_startup_failure.set(None);
+            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetStoreStartupFailure(None));
         }),
         RuntimeEvent::StoreStartupFailed { path, error } => {
             crate::shell::startup_view::store_failed(ui, path, error)
@@ -113,9 +113,7 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
         RuntimeEvent::Notify(message) => crate::kit::toast::notify(crate::kit::i18n::tr(message)),
         RuntimeEvent::ResumeFullscreen => {
             if crate::root::player::playing_untracked(ui.owner).is_some() {
-                ui.chrome
-                    .mode
-                    .apply(crate::kit::mode::Action::EnterFullscreen);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
                 ui.show_playing();
             }
         }

@@ -41,7 +41,7 @@ pub(super) fn preview(ui: Ui, key: RemoteKey, press: Press, action: Action, repe
     let mv = |m: Move| crate::guide::lists::navigate(ui, m);
     // The preview owns focus, not the guide row left underneath it. Keep
     // program/list commands from acting on a different channel.
-    if ui.chrome.mode.get() == ViewMode::Guide
+    if crate::root::chrome::mode(ui.owner) == ViewMode::Guide
         && crate::root::guide::focus_pane(ui.owner) == Pane::Preview
     {
         match action {
@@ -54,9 +54,7 @@ pub(super) fn preview(ui: Ui, key: RemoteKey, press: Press, action: Action, repe
                 if crate::root::player::playing(ui.owner).is_some()
                     || crate::playback::on_demand::active(ui.owner) =>
             {
-                ui.chrome
-                    .mode
-                    .apply(crate::kit::mode::Action::EnterFullscreen);
+                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
                 crate::playback::play_bar::remote(ui);
             }
             Action::Back => {

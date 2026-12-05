@@ -119,7 +119,7 @@ fn store(owner: Owner) -> Option<ChannelsListStore> {
 /// Creates a window's [`ChannelsListStore`] with its live port and hooks.
 pub(crate) fn build_channels_list_store(ui: Ui) -> ChannelsListStore {
     let hooks = ChannelsListHooks {
-        is_fullscreen: Rc::new(move || ui.chrome.mode.get() == ViewMode::Fullscreen),
+        is_fullscreen: Rc::new(move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen),
         is_accessibility_hidden: Rc::new(move || {
             crate::kit::overlay::Overlay::ChannelList.accessibility_hidden(ui)
         }),
@@ -160,7 +160,7 @@ pub(crate) fn build_channels_list_store(ui: Ui) -> ChannelsListStore {
     };
     let store = ChannelsListStore::new(LiveChannelsListPort { ui }, hooks);
     effect(move || {
-        let fullscreen = ui.chrome.mode.get() == ViewMode::Fullscreen;
+        let fullscreen = crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
         untracked(|| store.on_fullscreen_changed(fullscreen));
     });
     effect(move || {
