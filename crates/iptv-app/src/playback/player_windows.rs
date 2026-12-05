@@ -957,35 +957,74 @@ mod tests {
     #[component]
     fn LocalStateHarness() -> impl IntoElement {
         use iptv_core::guide::{Schedule, SyntheticSchedule};
-        use iptv_presentation::guide::Focus;
         use iptv_presentation::lists::{ALL, ChannelList, ListView};
         use std::rc::Rc;
-        let parent = signal(Focus::at(0));
-        let mut focus = Focus::at(0);
-        focus.channel = 2;
-        let local = signal(focus);
+
         let catalog: Rc<dyn Schedule> = Rc::new(SyntheticSchedule);
         let list = Rc::new(ChannelList::build(ALL, &*catalog, &[], &[]));
-        follow_clock(
-            move || parent.with(|f| f.now),
-            move |now, view| {
-                local.update(|f| {
-                    f.tick(now, &view);
-                });
-            },
-            move || ListView::new(catalog.clone(), list.clone()),
-        );
+        let parent = Owner::current();
+        let parent_guide = crate::stores::guide::GuideStore::new(list.clone());
+        crate::stores::window::WindowStores {
+            guide: Some(parent_guide),
+            ..crate::stores::window::WindowStores::default()
+        }
+        .provide();
+
+        let (local_owner, ()) = nsh_core::element::create_root(|| {
+            let local_guide = crate::stores::guide::GuideStore::new_secondary(parent_guide);
+            let initial_focus = local_guide.focus_untracked();
+            local_guide.command(crate::root::guide::GuideCommand::RestorePlace {
+                channel: 2,
+                cursor: initial_focus.cursor,
+                window: initial_focus.window,
+            });
+            crate::stores::window::WindowStores {
+                guide: Some(local_guide),
+                ..crate::stores::window::WindowStores::default()
+            }
+            .provide();
+            let local = Owner::current();
+            let view_catalog = catalog.clone();
+            let view_list = list.clone();
+            follow_clock(
+                move || crate::root::guide::focus_now(parent),
+                move |now, view| {
+                    crate::root::guide::command(
+                        local,
+                        crate::root::guide::GuideCommand::Tick { now, view },
+                    );
+                },
+                move || ListView::new(view_catalog.clone(), view_list.clone()),
+            );
+        });
+        cleanup(move || local_owner.dispose());
+
         let workspace = signal(Default::default());
+        let parent_view_catalog = catalog.clone();
+        let parent_view_list = list.clone();
         view()
             .child(text(move || {
-                local.with(|f| format!("minute {} channel {}", f.now, f.channel))
+                let f = crate::root::guide::focus(local_owner);
+                format!("minute {} channel {}", f.now, f.channel)
             }))
             .child(
                 view()
                     .label("Next minute")
                     .w(px(220.0))
                     .h(px(40.0))
-                    .on_press(move || parent.update(|f| f.now += 60)),
+                    .on_press(move || {
+                        let next = crate::root::guide::focus_now_untracked(parent) + 60;
+                        crate::root::guide::command(
+                            parent,
+                            crate::root::guide::GuideCommand::Tick {
+                                now: next,
+                                view: ListView::new(
+                                    parent_view_catalog.clone(),
+                                    parent_view_list.clone(),
+                                ),
+                            },
+                        );
+                    }),
             )
             .child(text(move || {
                 workspace.with(

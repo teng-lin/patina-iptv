@@ -549,6 +549,24 @@ mod tests {
     }
 
     #[test]
+    fn guide_facts_tracks_focus_minute_changes() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, (store, minute)) = create_root(|| {
+            let store = GuideStore::new(Rc::new(ChannelList::new(0, Vec::new())));
+            let minute = computed(move || store.focus_now());
+            (store, minute)
+        });
+        assert_eq!(minute.get(), 0);
+        store.command(GuideCommand::Tick {
+            now: 90,
+            view: empty_view(),
+        });
+        assert_eq!(minute.get(), 90);
+        owner.dispose();
+    }
+
+    #[test]
     fn secondary_guide_store_isolates_focus_and_snaps_to_now() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
