@@ -13,7 +13,7 @@ use crate::guide::{PAST, STEP};
 use crate::kit::fonts::{RULER, SANS};
 use crate::kit::scale::Scale;
 use crate::theme::{RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, clock, tint};
+use crate::{clock, tint};
 
 /// The ruler's height, the line under it and the now dot's diameter (the
 /// height, dot and inset at full size, scaled with the grid).
@@ -25,7 +25,7 @@ const TICK_INSET: f32 = 8.0;
 const WHITE: u32 = 0xFFFFFF;
 
 pub(super) fn ruler(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     size: Scale,
     column: fn() -> f32,
     pan: Pan,
@@ -43,7 +43,7 @@ pub(super) fn ruler(
             .text_size(move || size.text_px(RULER))
     };
     // Back to now, once the view left it.
-    let timeline_controls = move || !crate::root::organization::guide_order_open(ui.owner);
+    let timeline_controls = move || !crate::root::organization::guide_order_open(ui);
     let now_button = when(
         move || timeline_controls() && pan.away(),
         move || button(|| tr("Now")).on_press(move || pan.to_now()),
@@ -64,8 +64,8 @@ pub(super) fn ruler(
     let tick = move |i: i32| {
         // The epoch comes with the data; now decides which day is "today".
         text(move || {
-            ui.guide_data();
-            crate::root::guide::focus_now(ui.owner);
+            crate::root::shared::guide_data(ui);
+            crate::root::guide::focus_now(ui);
             clock(first() + i * tick_step())
         })
         .absolute()
@@ -84,7 +84,7 @@ pub(super) fn ruler(
         .text_size(move || size.text_px(RULER))
         .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
     };
-    let separator = move || fill(ui, crate::root::shared::theme(ui.owner).guide().separator);
+    let separator = move || fill(ui, crate::root::shared::theme(ui).guide().separator);
     view()
         .child(
             view()
@@ -144,7 +144,9 @@ pub(super) fn ruler(
                                 .h(move || size.px(DOT))
                                 .rounded(move || size.px(DOT / 2.0))
                                 .left(move || px(now_x.get().unwrap_or(0.0) - size.of(DOT) / 2.0))
-                                .bg(move || fill(ui, crate::root::shared::theme(ui.owner).guide().now_line)),
+                                .bg(move || {
+                                    fill(ui, crate::root::shared::theme(ui).guide().now_line)
+                                }),
                         )
                         .child(
                             view()
@@ -153,7 +155,9 @@ pub(super) fn ruler(
                                 .h(move || px(SEPARATOR_H + size.of(DOT) / 2.0))
                                 .w(px(NOW_W))
                                 .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
-                                .bg(move || fill(ui, crate::root::shared::theme(ui.owner).guide().now_line)),
+                                .bg(move || {
+                                    fill(ui, crate::root::shared::theme(ui).guide().now_line)
+                                }),
                         ),
                 ),
         )
@@ -161,10 +165,10 @@ pub(super) fn ruler(
 
 /// The date of the day shown (where now sits in its default window) and
 /// the time now, at the left of the ruler in the light accent.
-fn date_time(ui: Ui, size: Scale, pan: Pan) -> Text {
+fn date_time(ui: nsh_core::prelude::Owner, size: Scale, pan: Pan) -> Text {
     text(move || {
-        ui.guide_data();
-        let now = crate::root::guide::focus_now(ui.owner);
+        crate::root::shared::guide_data(ui);
+        let now = crate::root::guide::focus_now(ui);
         let shown = pan.band().base + MARGIN + PAST;
         let unix = crate::guide::unix_of(&*crate::wiring::runtime_owner::schedule(), shown);
         format!(
@@ -180,5 +184,5 @@ fn date_time(ui: Ui, size: Scale, pan: Pan) -> Text {
     .number_of_lines(1)
     .font_family(SANS)
     .text_size(move || size.text_px(RULER))
-    .text_color(move || rgb(crate::root::shared::theme(ui.owner).guide().ruler_date))
+    .text_color(move || rgb(crate::root::shared::theme(ui).guide().ruler_date))
 }

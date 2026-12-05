@@ -3,7 +3,6 @@
 use iptv_presentation::library_recovery::{
     Action as RecoveryAction, Cause as RecoveryCause, ConfirmChoice, Effect, Recovery, Retry,
 };
-
 use nsh_core::prelude::Owner;
 
 pub(crate) use crate::kit::ui_kit::APP_NAME;
@@ -121,11 +120,11 @@ pub(crate) fn set_restore_available(owner: Owner, available: bool) {
 }
 
 pub(crate) fn store_failed(
-    ui: crate::Ui,
+    ui: nsh_core::prelude::Owner,
     path: Option<std::path::PathBuf>,
     error: iptv_runtime::Error,
 ) {
-    store_failed_in(ui.owner, path, false, error);
+    store_failed_in(ui, path, false, error);
 }
 
 fn store_failed_in(
@@ -255,16 +254,13 @@ fn handle_recovery_store_error(
     error: iptv_runtime::Error,
 ) {
     owner.start_recordings();
-    let (path, suppress_path) =
-        crate::root::chrome::store_startup_failure_untracked(ui_owner).map_or(
-            (None, false),
-            |failure| {
-                (
-                    failure.path.clone(),
-                    failure.suppress_path_in_details || matches!(failure.cause, Cause::Corrupt),
-                )
-            },
-        );
+    let (path, suppress_path) = crate::root::chrome::store_startup_failure_untracked(ui_owner)
+        .map_or((None, false), |failure| {
+            (
+                failure.path.clone(),
+                failure.suppress_path_in_details || matches!(failure.cause, Cause::Corrupt),
+            )
+        });
     if error.is_credential_unavailable()
         || error.newer_schema().is_some()
         || error.reopen_reason().is_some()
@@ -371,25 +367,25 @@ pub(crate) fn store_failure_back_leaves(owner: Owner) -> bool {
     controls(owner).is_some_and(Recovery::is_root)
 }
 
-pub(crate) fn store_failure_key(ui: crate::Ui, action: iptv_nav::Action) {
+pub(crate) fn store_failure_key(ui: nsh_core::prelude::Owner, action: iptv_nav::Action) {
     use iptv_nav::Action;
     let delta = match action {
         Action::MoveUp | Action::MoveLeft => -1,
         Action::MoveDown | Action::MoveRight => 1,
         Action::Select => {
-            let effect = change_effect(ui.owner, Recovery::select_focused);
-            run_effect(ui.owner, effect);
+            let effect = change_effect(ui, Recovery::select_focused);
+            run_effect(ui, effect);
             return;
         }
         Action::Back => {
-            let _ = store_failure_back(ui.owner) || crate::shell::back::ask_before_leaving(ui);
+            let _ = store_failure_back(ui) || crate::shell::back::ask_before_leaving(ui);
             return;
         }
         _ => return,
     };
-    if !change_controls(ui.owner, |controls| controls.step(delta)) {
+    if !change_controls(ui, |controls| controls.step(delta)) {
         let distance = crate::kit::scale::now() * 96.0;
-        let scroll = crate::root::chrome::store_failure_scroll(ui.owner);
+        let scroll = crate::root::chrome::store_failure_scroll(ui);
         match action {
             Action::MoveUp => scroll.scroll_by(-distance),
             Action::MoveDown => scroll.scroll_by(distance),
@@ -398,14 +394,16 @@ pub(crate) fn store_failure_key(ui: crate::Ui, action: iptv_nav::Action) {
     }
 }
 
-pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::IntoElement {
+pub(crate) fn store_failure_layer(
+    ui: nsh_core::prelude::Owner,
+) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::fonts::MEDIUM;
     use crate::kit::i18n::tr;
     use crate::{kit::scale::Scale, kit::setup_view, kit::ui_kit};
     use nsh_core::prelude::*;
 
     let size = Scale::new();
-    let owner = ui.owner;
+    let owner = ui;
     let scrolling = crate::root::chrome::store_failure_scroll(owner);
     let retry = move || controls(owner).map_or(Retry::Unavailable, Recovery::retry);
     let expanded = move || controls(owner).is_some_and(Recovery::details);
@@ -415,11 +413,12 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
     let has_action =
         move |action| controls(owner).is_some_and(|controls| controls.actions().contains(&action));
     let focus_at = move |action| {
-        ui.keys_shown()
+        crate::root::chrome::keys_shown(ui)
             && confirming().is_none()
             && controls(owner).is_some_and(|controls| controls.focus() == action)
     };
-    let confirm_focus = move |choice| ui.keys_shown() && confirming() == Some(choice);
+    let confirm_focus =
+        move |choice| crate::root::chrome::keys_shown(ui) && confirming() == Some(choice);
     when(
         move || controls(owner).is_some(),
         move || {
@@ -478,8 +477,9 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                             .gap(move || size.px(8.0))
                             .child(
                                 scrolling.control(
-                                    ui_kit::button(
-                                        ui,
+                                    ui_kit::button_kit(
+                                        crate::root::chrome::kit(ui),
+                                        crate::root::chrome::touch_hook(ui),
                                         size,
                                         move || tr("Cancel"),
                                         cancel_focused,
@@ -495,8 +495,9 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                             )
                             .child(
                                 scrolling.control(
-                                    setup_view::primary(
-                                        ui,
+                                    setup_view::primary_kit(
+                                        crate::root::chrome::kit(ui),
+                                        crate::root::chrome::touch_hook(ui),
                                         size,
                                         move || tr("Start fresh"),
                                         fresh_focused,
@@ -568,8 +569,8 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
                 ))
                 .child(failure_notice(owner, size))
                 .child(when(expanded, move || failure_details(owner, size)));
-            setup_view::frame(
-                ui,
+            setup_view::frame_kit(
+                crate::root::chrome::kit(ui),
                 size,
                 move || tr("Library recovery"),
                 scrolling,
@@ -585,7 +586,7 @@ pub(crate) fn store_failure_layer(ui: crate::Ui) -> impl nsh_core::prelude::Into
 
 #[allow(clippy::too_many_arguments)]
 fn action_buttons(
-    ui: crate::Ui,
+    ui: nsh_core::prelude::Owner,
     scale: crate::kit::scale::Scale,
     scrolling: crate::kit::ui_kit::FocusScroll,
     retry: impl Fn() -> Retry + Copy + 'static,
@@ -598,7 +599,9 @@ fn action_buttons(
     use crate::{kit::setup_view, kit::ui_kit};
     use nsh_core::prelude::*;
 
-    let owner = ui.owner;
+    let owner = ui;
+    let kit = crate::root::chrome::kit(ui);
+    let touch = crate::root::chrome::touch_hook(ui);
     let retry_focused = move || focus_at(RecoveryAction::Retry);
     let restore_focused = move || focus_at(RecoveryAction::RestoreBackup);
     let fresh_focused = move || focus_at(RecoveryAction::StartFresh);
@@ -614,8 +617,9 @@ fn action_buttons(
             move || has_action(RecoveryAction::RestoreBackup),
             move || {
                 scrolling.control(
-                    setup_view::primary(
-                        ui,
+                    setup_view::primary_kit(
+                        kit,
+                        touch,
                         scale,
                         move || {
                             tr(if restoring() {
@@ -641,8 +645,9 @@ fn action_buttons(
             move || has_action(RecoveryAction::StartFresh),
             move || {
                 scrolling.control(
-                    ui_kit::button(
-                        ui,
+                    ui_kit::button_kit(
+                        kit,
+                        touch,
                         scale,
                         move || {
                             tr(if starting_fresh() {
@@ -668,8 +673,9 @@ fn action_buttons(
             move || retry() != Retry::Unavailable,
             move || {
                 scrolling.control(
-                    setup_view::primary(
-                        ui,
+                    setup_view::primary_kit(
+                        kit,
+                        touch,
                         scale,
                         move || {
                             tr(if retry() == Retry::Checking {
@@ -693,8 +699,9 @@ fn action_buttons(
         ))
         .child(
             scrolling.control(
-                ui_kit::button(
-                    ui,
+                ui_kit::button_kit(
+                    kit,
+                    touch,
                     scale,
                     move || {
                         tr(if expanded() {
@@ -725,8 +732,8 @@ fn failure_notice(
     use nsh_core::prelude::*;
 
     dynamic(move || {
-        let notice = crate::root::chrome::store_startup_failure(owner)
-            .and_then(|failure| failure.notice)?;
+        let notice =
+            crate::root::chrome::store_startup_failure(owner).and_then(|failure| failure.notice)?;
         let message = match notice {
             Notice::Message(reason) => crate::kit::i18n::tr(reason).to_owned(),
             Notice::Rejection(rejection) => {

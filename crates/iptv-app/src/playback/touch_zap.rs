@@ -20,7 +20,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::fonts::OSD_TEXT;
 use crate::theme::RADIUS_LARGE;
-use crate::{Playback, Ui, ViewMode, channel_name, tint};
+use crate::{Playback, ViewMode, channel_name, tint};
 
 const WHITE: u32 = 0xFFFFFF;
 const PANEL_ALPHA: u8 = 0xE0;
@@ -52,7 +52,7 @@ impl Gesture {
     /// Observe starts anywhere in the UI without admitting a new swipe.
     /// Keep the original pointer ignored until it lifts: resetting here
     /// could let the second finger start a new gesture on the video.
-    pub(crate) fn observe(self, ui: Ui, event: &nsh_core::TouchEvent) {
+    pub(crate) fn observe(self, ui: nsh_core::prelude::Owner, event: &nsh_core::TouchEvent) {
         for point in event
             .points
             .iter()
@@ -98,11 +98,11 @@ pub(crate) use crate::root::panels::SwipePreview as Preview;
 /// Whether full-screen video plays a live channel that a channel change
 /// applies to: not a replay, a recording or an on-demand title, and not
 /// multiview's tiles.
-pub(crate) fn live(ui: Ui) -> bool {
-    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
-        && crate::root::player::playing(ui.owner).is_some()
-        && changes_channel(ui.owner)
-        && !crate::playback::multiview::is_open(ui.owner)
+pub(crate) fn live(ui: nsh_core::prelude::Owner) -> bool {
+    crate::root::chrome::mode(ui) == ViewMode::Fullscreen
+        && crate::root::player::playing(ui).is_some()
+        && changes_channel(ui)
+        && !crate::playback::multiview::is_open(ui)
 }
 
 /// Whether what plays is a live channel, which Ch± changes (not a replay
@@ -114,17 +114,17 @@ pub(crate) fn changes_channel(owner: Owner) -> bool {
 
 /// Whether a swipe on the video may change channel now: live video with
 /// nothing open over it, the setting on.
-fn takes_swipes(ui: Ui) -> bool {
+fn takes_swipes(ui: nsh_core::prelude::Owner) -> bool {
     live(ui)
-        && !ui.any_overlay_open()
-        && crate::playback::pip::ui_shown(ui.owner)
+        && !crate::wiring::navigation::any_overlay_open(ui)
+        && crate::playback::pip::ui_shown(ui)
         && crate::wiring::settings::flag(keys::SWIPE_TO_ZAP)
 }
 
 /// Changes channel the way `direction` goes, as Ch± does, from a touch:
 /// the banner names the new channel at once (the play bar's own line does
 /// while the bar shows).
-pub(crate) fn zap(ui: Ui, direction: Direction) {
+pub(crate) fn zap(ui: nsh_core::prelude::Owner, direction: Direction) {
     if !untracked(|| live(ui)) {
         log::info!("iptv touch zap: {direction:?}: no live channel");
         return;
@@ -138,26 +138,26 @@ pub(crate) fn zap(ui: Ui, direction: Direction) {
     // The play bar stays usable over its popups (a chooser, the program's
     // details), which are about the channel it leaves: they go, so the
     // player owns input again and the pending zap tunes.
-    if crate::root::chooser::is_any_open_untracked(ui.owner) {
-        crate::wiring::navigation::close_chooser(ui.owner);
+    if crate::root::chooser::is_any_open_untracked(ui) {
+        crate::wiring::navigation::close_chooser(ui);
     }
-    if crate::root::menu::is_description_open_untracked(ui.owner) {
-        crate::root::menu::close_description(ui.owner);
+    if crate::root::menu::is_description_open_untracked(ui) {
+        crate::root::menu::close_description(ui);
     }
     crate::playback::browse_playback::zap_by(ui, to, true);
     if untracked(|| crate::playback::play_bar::shows(ui)) {
         crate::playback::play_bar::used(ui);
     } else {
-        ui.show_playing();
+        crate::root::panels::show_playing(ui);
     }
 }
 
 /// A touch used the video or the bar: as [`Ui::touched`], except that a
 /// zap waiting for its switch delay stays, so the next one starts from
 /// it (a burst of swipes or presses skips channels).
-pub(crate) fn touched(ui: Ui) {
+pub(crate) fn touched(ui: nsh_core::prelude::Owner) {
     crate::playback::browse_playback::activity(ui);
-    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::UseLastPress);
+    crate::root::chrome::apply(ui, crate::root::chrome::ChromeCommand::UseLastPress);
 }
 
 /// The touches on `video` (the full-screen tap catcher): the first
@@ -166,7 +166,7 @@ pub(crate) fn touched(ui: Ui) {
 /// press, which a platform may still report when the finger lifts inside
 /// the view (Android's does, the view filling the screen): that press is
 /// then no tap. A keyboard's or a screen reader's press always is.
-pub(crate) fn watch<E: Interactive>(video: E, ui: Ui, gesture: Gesture) -> E {
+pub(crate) fn watch<E: Interactive>(video: E, ui: nsh_core::prelude::Owner, gesture: Gesture) -> E {
     let Gesture { swipe, swiped, .. } = gesture;
     // An overlay can take touch delivery before the video sees End/Cancel.
     // Clear the gesture as soon as video stops admitting it.
@@ -174,7 +174,7 @@ pub(crate) fn watch<E: Interactive>(video: E, ui: Ui, gesture: Gesture) -> E {
         if !takes_swipes(ui) {
             untracked(|| {
                 swipe.with(Swipe::reset);
-                crate::root::panels::clear_swipe(ui.owner);
+                crate::root::panels::clear_swipe(ui);
             });
         }
     });
@@ -183,7 +183,7 @@ pub(crate) fn watch<E: Interactive>(video: E, ui: Ui, gesture: Gesture) -> E {
     cleanup(move || {
         swipe.with(Swipe::reset);
         swiped.with(|swiped| *swiped = false);
-        crate::root::panels::clear_swipe(ui.owner);
+        crate::root::panels::clear_swipe(ui);
     });
     video.on_touch(move |e: &nsh_core::TouchEvent| {
         for p in e.points.iter().filter(|p| p.changed) {
@@ -239,7 +239,7 @@ pub(crate) fn watch<E: Interactive>(video: E, ui: Ui, gesture: Gesture) -> E {
     })
 }
 
-fn apply(ui: Ui, outcome: Outcome, y: f32) {
+fn apply(ui: nsh_core::prelude::Owner, outcome: Outcome, y: f32) {
     match outcome {
         Outcome::None => {}
         Outcome::Follow {
@@ -255,18 +255,18 @@ fn apply(ui: Ui, outcome: Outcome, y: f32) {
                         committing,
                     },
                 );
-            crate::root::panels::set_swipe(ui.owner, preview);
+            crate::root::panels::set_swipe(ui, preview);
         }
         Outcome::Commit(direction) => {
             log::info!("iptv swipe: {direction:?}");
-            crate::root::panels::set_swipe(ui.owner, None);
+            crate::root::panels::set_swipe(ui, None);
             touched(ui);
             haptic(Haptic::Impact(HapticImpact::Light));
             zap(ui, direction);
         }
         Outcome::Cancel => {
             log::info!("iptv swipe: cancelled");
-            crate::root::panels::set_swipe(ui.owner, None);
+            crate::root::panels::set_swipe(ui, None);
         }
     }
 }
@@ -299,7 +299,7 @@ pub(crate) fn actions() -> Vec<nsh_core::AccessibilityActionDef> {
 }
 
 /// A screen reader's action on the video ([`actions`]).
-pub(crate) fn act(ui: Ui, action: &str) {
+pub(crate) fn act(ui: nsh_core::prelude::Owner, action: &str) {
     match action {
         "next_channel" | "increment" => zap(ui, Direction::Next),
         "previous_channel" | "decrement" => zap(ui, Direction::Previous),
@@ -310,11 +310,11 @@ pub(crate) fn act(ui: Ui, action: &str) {
 /// The banner a swipe drags over the video, centered on the finger: the
 /// channel's number and name and its program on air. Faint until the
 /// swipe has gone far enough to change channel.
-pub(crate) fn layer(ui: Ui) -> impl IntoElement {
+pub(crate) fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     // Only while the video takes swipes: one held as the video leaves full
     // screen (or a dialog opens over it) shows nothing until it ends.
     let preview =
-        computed(move || crate::root::panels::swipe_preview(ui.owner).filter(|_| takes_swipes(ui)));
+        computed(move || crate::root::panels::swipe_preview(ui).filter(|_| takes_swipes(ui)));
     when(
         move || preview.with(Option::is_some),
         move || {
@@ -348,7 +348,9 @@ pub(crate) fn layer(ui: Ui) -> impl IntoElement {
                         .px(px(20.0))
                         .py(px(12.0))
                         .rounded(px(RADIUS_LARGE))
-                        .bg(move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA))
+                        .bg(move || {
+                            tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA)
+                        })
                         .opacity(move || {
                             if preview.get().is_some_and(|p| p.committing) {
                                 1.0_f32
@@ -362,7 +364,7 @@ pub(crate) fn layer(ui: Ui) -> impl IntoElement {
                                 let schedule = schedule_now();
                                 format!(
                                     "{}  {}",
-                                    crate::root::guide::facts(ui.owner)
+                                    crate::root::guide::facts(ui)
                                         .map_or(0, |f| f.channel_number(channel, &*schedule)),
                                     channel_name(channel)
                                 )
@@ -375,10 +377,10 @@ pub(crate) fn layer(ui: Ui) -> impl IntoElement {
                         )
                         .child(
                             text(move || {
-                                ui.guide_data();
+                                crate::root::shared::guide_data(ui);
                                 let channel = channel();
                                 let schedule = schedule_now();
-                                let now = crate::root::guide::focus_now(ui.owner);
+                                let now = crate::root::guide::focus_now(ui);
                                 crate::guide::listing_labels::listing(
                                     schedule.listing(channel, schedule.program_at(channel, now)),
                                 )

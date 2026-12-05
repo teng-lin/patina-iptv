@@ -1,10 +1,9 @@
 //! Shell entry points for favorite actions; state and persistence live in Runtime.
-use crate::Ui;
 
-pub fn toggle(_ui: Ui, channel: usize) {
+pub fn toggle(_ui: nsh_core::prelude::Owner, channel: usize) {
     crate::wiring::runtime_owner::runtime().toggle_favorite(channel);
 }
-pub fn reorder(_ui: Ui, key: &str, index: usize) {
+pub fn reorder(_ui: nsh_core::prelude::Owner, key: &str, index: usize) {
     crate::wiring::runtime_owner::runtime().reorder_favorite(key, index);
 }
 /// A new app root must reload persisted favorites, including an applied restore.

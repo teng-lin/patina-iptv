@@ -12,15 +12,21 @@ use iptv_presentation::playback_health::Retry;
 use nsh_core::prelude::*;
 
 use super::{later, open, target};
-use crate::{Playback, Ui};
+use crate::Playback;
 
-pub(super) fn fail(ui: Ui, surface: usize, session: u64, kind: ErrorKind, detail: String) {
-    let health = crate::root::player::player(ui.owner).stream(surface).health;
+pub(super) fn fail(
+    ui: nsh_core::prelude::Owner,
+    surface: usize,
+    session: u64,
+    kind: ErrorKind,
+    detail: String,
+) {
+    let health = crate::root::player::player(ui).stream(surface).health;
     if health.with_untracked(|h| h.session()) != session {
         return;
     }
     log::warn!("iptv player {surface}: {kind:?} ({detail})");
-    let now = ui.now_ms();
+    let now = crate::root::shared::now_ms(ui);
     let mut retry = None;
     let carded = health.with_untracked(|h| h.failure().is_some());
     health.update(|h| retry = h.on_error(kind, detail, now));
@@ -36,19 +42,19 @@ pub(super) fn fail(ui: Ui, surface: usize, session: u64, kind: ErrorKind, detail
     }
 }
 
-fn schedule_retry(ui: Ui, surface: usize, retry: Retry) {
-    let wait = retry.at_ms.saturating_sub(ui.now_ms());
+fn schedule_retry(ui: nsh_core::prelude::Owner, surface: usize, retry: Retry) {
+    let wait = retry.at_ms.saturating_sub(crate::root::shared::now_ms(ui));
     log::info!("iptv player {surface} retry {} in {wait} ms", retry.attempt);
     watch_indicator(ui, surface);
-    later(ui.owner, Duration::from_millis(wait), move || {
+    later(ui, Duration::from_millis(wait), move || {
         run_retry(ui, surface, retry)
     });
 }
 
 /// A retry's time came: it reopens the stream, unless the app is away
 /// (then it waits for [`resume`]).
-fn run_retry(ui: Ui, surface: usize, retry: Retry) {
-    let Some(player) = crate::root::player::try_player(ui.owner) else {
+fn run_retry(ui: nsh_core::prelude::Owner, surface: usize, retry: Retry) {
+    let Some(player) = crate::root::player::try_player(ui) else {
         return;
     };
     let stream = player.stream(surface);
@@ -60,20 +66,20 @@ fn run_retry(ui: Ui, surface: usize, retry: Retry) {
         stream.parked.set(Some(retry));
         return;
     }
-    let now = ui.now_ms();
+    let now = crate::root::shared::now_ms(ui);
     let mut due = false;
     stream.health.update(|h| due = h.due(retry, now));
     if due {
         if surface == 0 {
-            resume_position(ui.owner);
+            resume_position(ui);
         }
         open(ui, surface, retry.session);
     }
 }
 
 /// The app came back: retries that came due while it was away run now.
-pub(super) fn resume(ui: Ui, surface: usize) {
-    let stream = crate::root::player::player(ui.owner).stream(surface);
+pub(super) fn resume(ui: nsh_core::prelude::Owner, surface: usize) {
+    let stream = crate::root::player::player(ui).stream(surface);
     if let Some(retry) = stream.parked.get_untracked() {
         stream.parked.set(None);
         run_retry(ui, surface, retry);
@@ -102,13 +108,13 @@ pub(super) fn resume_position(owner: Owner) {
 
 /// Shows the waiting indicator once a quiet reconnect has taken long
 /// enough (`Health::indicator`).
-fn watch_indicator(ui: Ui, surface: usize) {
-    let health = crate::root::player::player(ui.owner).stream(surface).health;
+fn watch_indicator(ui: nsh_core::prelude::Owner, surface: usize) {
+    let health = crate::root::player::player(ui).stream(surface).health;
     let Some(at) = health.with_untracked(|h| h.indicator_due()) else {
         return;
     };
-    let wait = at.saturating_sub(ui.now_ms());
-    later(ui.owner, Duration::from_millis(wait), move || {
+    let wait = at.saturating_sub(crate::root::shared::now_ms(ui));
+    later(ui, Duration::from_millis(wait), move || {
         if health.with_untracked(|h| h.indicator_due()) == Some(at) {
             // Nothing changed but the time: the overlays read it again.
             health.update(|_| {});
@@ -118,7 +124,7 @@ fn watch_indicator(ui: Ui, surface: usize) {
 
 /// Arms one stall check at the current deadline (each wait gets its own; a
 /// check whose deadline moved does nothing).
-pub(super) fn watch_stall(ui: Ui, surface: usize) {
+pub(super) fn watch_stall(ui: nsh_core::prelude::Owner, surface: usize) {
     // `nsh-platform-tui` native components cannot emit player state or
     // `firstRender` events back to the app, so arming stall recovery there
     // would tear down and reopen live playback on every deadline. As a
@@ -127,16 +133,16 @@ pub(super) fn watch_stall(ui: Ui, surface: usize) {
     if crate::host::is_tui_mode() {
         return;
     }
-    let health = crate::root::player::player(ui.owner).stream(surface).health;
+    let health = crate::root::player::player(ui).stream(surface).health;
     let Some(at) = health.with_untracked(|h| h.stall_deadline()) else {
         return;
     };
-    let wait = at.saturating_sub(ui.now_ms());
-    later(ui.owner, Duration::from_millis(wait), move || {
-        if crate::root::player::try_player(ui.owner).is_none() {
+    let wait = at.saturating_sub(crate::root::shared::now_ms(ui));
+    later(ui, Duration::from_millis(wait), move || {
+        if crate::root::player::try_player(ui).is_none() {
             return;
         }
-        let now = ui.now_ms();
+        let now = crate::root::shared::now_ms(ui);
         let mut retry = None;
         health.update(|h| retry = h.tick(now));
         if let Some(r) = retry {
@@ -147,16 +153,13 @@ pub(super) fn watch_stall(ui: Ui, surface: usize) {
 }
 
 /// The host's `state` event from `surface`.
-pub fn on_state(ui: Ui, surface: usize, state: PlayerState) {
+pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState) {
     if surface == 0 && state == PlayerState::Ended {
-        crate::root::player::player(ui.owner)
-            .main()
-            .finished
-            .set(true);
+        crate::root::player::player(ui).main().finished.set(true);
         crate::playback::on_demand::flush(ui, true);
     }
-    let health = crate::root::player::player(ui.owner).stream(surface).health;
-    let now = ui.now_ms();
+    let health = crate::root::player::player(ui).stream(surface).health;
+    let now = crate::root::shared::now_ms(ui);
     let before = health.with_untracked(|h| h.stall_deadline());
     let mut retry = None;
     health.update(|h| retry = h.on_state(state, now));
@@ -169,9 +172,9 @@ pub fn on_state(ui: Ui, surface: usize, state: PlayerState) {
 
 /// The host's `error` event from `surface`: Media3's code name and the
 /// HTTP status.
-pub fn on_error(ui: Ui, surface: usize, code: &str, http: Option<u16>) {
+pub fn on_error(ui: nsh_core::prelude::Owner, surface: usize, code: &str, http: Option<u16>) {
     let kind = ErrorKind::from_player_code(code, http);
-    let session = crate::root::player::player(ui.owner)
+    let session = crate::root::player::player(ui)
         .stream(surface)
         .health
         .with_untracked(|h| h.session());
@@ -199,20 +202,18 @@ pub fn surface_failed(owner: Owner, surface: usize) -> bool {
 }
 
 /// The viewer's "Try again": at once, with the backoff reset.
-pub fn retry(ui: Ui) {
-    retry_surface(ui, crate::root::player::surface(ui.owner));
+pub fn retry(ui: nsh_core::prelude::Owner) {
+    retry_surface(ui, crate::root::player::surface(ui));
 }
 
 /// "Try again" on `surface`.
-pub fn retry_surface(ui: Ui, surface: usize) {
-    if target(ui.owner, surface).is_none()
-        && !(surface == 0 && crate::playback::on_demand::active(ui.owner))
-    {
+pub fn retry_surface(ui: nsh_core::prelude::Owner, surface: usize) {
+    if target(ui, surface).is_none() && !(surface == 0 && crate::playback::on_demand::active(ui)) {
         return;
     }
-    let now = ui.now_ms();
+    let now = crate::root::shared::now_ms(ui);
     let mut session = 0;
-    let stream = crate::root::player::player(ui.owner).stream(surface);
+    let stream = crate::root::player::player(ui).stream(surface);
     stream.parked.set(None);
     stream.health.update(|h| session = h.retry_now(now));
     open(ui, surface, session);

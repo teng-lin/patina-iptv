@@ -13,8 +13,6 @@ use std::cell::{Cell, RefCell};
 use nsh_core::desktop::{MenuRole, WindowMode};
 use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, set_application_menu};
 
-use crate::Ui;
-
 mod display_bounds;
 pub(crate) mod quit_confirm;
 /// The desktop backends, where the app owns the window and the sound:
@@ -48,7 +46,7 @@ fn close_keeps_recording() -> bool {
 }
 
 /// Keeps the app's window; call while the app renders.
-pub fn bind(ui: Ui) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
     let window = current_window();
     WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
     if !DESKTOP {
@@ -63,7 +61,7 @@ pub fn bind(ui: Ui) {
     // choosing the same channel after it shows again plays it. Player
     // windows are left as they are.
     let hide_main = move |window: &WindowRef| {
-        if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).parental {
+        if let Some(store) = crate::stores::window::WindowStores::of(ui).parental {
             store.hidden();
         }
         crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
@@ -80,11 +78,11 @@ pub fn bind(ui: Ui) {
     let close_last = move |window: &WindowRef| {
         let recording = crate::wiring::runtime_owner::runtime().recording_background_needed();
         if recording && !close_keeps_recording() {
-            quit_confirm::open(ui.owner);
+            quit_confirm::open(ui);
         } else if recording {
             hide_main(window);
         } else {
-            quit(ui.owner);
+            quit(ui);
         }
     };
     // The last player window closed while closing hid the main window:
@@ -93,7 +91,7 @@ pub fn bind(ui: Ui) {
     let windows_open = std::cell::Cell::new(false);
     let last_window = window.clone();
     effect(move || {
-        let open = crate::playback::player_windows::any_open(ui.owner);
+        let open = crate::playback::player_windows::any_open(ui);
         if windows_open.replace(open) && !open {
             untracked(|| {
                 if !QUITTING.with(Cell::get) && main_hidden() {
@@ -126,14 +124,14 @@ pub fn bind(ui: Ui) {
             return;
         }
         if reason == nsh_core::desktop::CloseReason::System {
-            quit(ui.owner);
+            quit(ui);
             return;
         }
         // Closing a window affects that window only (#475): while player
         // windows are open the main window hides, its own playback stopped,
         // and they play on. Patina goes on until the last window closes
         // (the effect above).
-        if untracked(|| crate::playback::player_windows::any_open(ui.owner)) {
+        if untracked(|| crate::playback::player_windows::any_open(ui)) {
             hide_main(&close_window);
             return;
         }
@@ -148,9 +146,9 @@ pub fn bind(ui: Ui) {
         if crate::wiring::runtime_owner::runtime().recording_background_needed() {
             // The question shows in the main window: out of compact first.
             crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
-            quit_confirm::open(ui.owner);
+            quit_confirm::open(ui);
         } else {
-            quit(ui.owner);
+            quit(ui);
         }
     });
 }
@@ -173,7 +171,7 @@ pub(crate) fn show_main() {
 /// Stop and quit (`quit_confirm`): ends each running capture as the
 /// viewer's Stop does, keeping what was recorded, waits briefly for them
 /// to close their files, then quits.
-pub(crate) fn stop_recordings_and_quit(ui: Ui) {
+pub(crate) fn stop_recordings_and_quit(ui: nsh_core::prelude::Owner) {
     if QUITTING.with(|quitting| quitting.replace(true)) {
         return;
     }
@@ -200,7 +198,7 @@ pub(crate) fn stop_recordings_and_quit(ui: Ui) {
             }
             timer(std::time::Duration::from_millis(200)).await;
         }
-        quit(ui.owner);
+        quit(ui);
         // Still here (the recorder had not closed): the viewer may try again.
         QUITTING.with(|quitting| quitting.set(false));
     });
@@ -300,15 +298,14 @@ pub fn fullscreen() -> bool {
 /// (New window, from the window the viewer is in), Edit (text fields' cut,
 /// copy and paste go through it), View (window full screen) and Window. Elsewhere none: GTK would draw a menu bar in the
 /// window. Call while the app renders.
-pub fn menus(ui: Ui) {
+pub fn menus(ui: nsh_core::prelude::Owner) {
     if !crate::host::MACOS {
         return;
     }
     // Read apart, so the menu is not rebuilt on every change of the player
     // windows (a volume step) or of multiview (a focus move).
-    let new_window = nsh_core::prelude::computed(move || {
-        crate::playback::player_windows::can_open_window(ui.owner, ui.playback)
-    });
+    let new_window =
+        nsh_core::prelude::computed(move || crate::playback::player_windows::can_open_window(ui));
     effect(move || {
         let role = MenuItem::role;
         set_application_menu(vec![
@@ -320,7 +317,7 @@ pub fn menus(ui: Ui) {
                     MenuItem::separator(),
                     MenuItem::new(tr("Settings…"))
                         .shortcut("mod+,")
-                        .on_select(move || crate::root::settings_screen::open(ui.owner)),
+                        .on_select(move || crate::root::settings_screen::open(ui)),
                     MenuItem::separator(),
                     role(MenuRole::Hide),
                     role(MenuRole::HideOthers),
@@ -336,10 +333,7 @@ pub fn menus(ui: Ui) {
                     .shortcut("mod+n")
                     .disabled(!new_window.get())
                     .on_select(move || {
-                        crate::playback::player_windows::open_window_from_focused(
-                            ui.owner,
-                            ui.playback,
-                        )
+                        crate::playback::player_windows::open_window_from_focused(ui)
                     })],
             ),
             MenuItem::submenu(

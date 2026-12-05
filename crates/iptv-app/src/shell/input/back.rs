@@ -6,8 +6,6 @@ use std::time::Duration;
 use iptv_nav::{Action, BackGuard, Press, RemoteKey};
 use nsh_core::prelude::*;
 
-use crate::Ui;
-
 /// Where a resolved key goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
@@ -29,11 +27,20 @@ fn route(key: RemoteKey, press: Press) -> Route {
     }
 }
 
-pub(super) fn act(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) {
+pub(super) fn act(
+    ui: nsh_core::prelude::Owner,
+    key: RemoteKey,
+    press: Press,
+    action: Action,
+    repeat: bool,
+) {
     match route(key, press) {
         // The platform's Back steps back; it is still a key, so the app
         // leaves touch or pointer mode (a TV hides its visible Back again).
-        Route::Platform => crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetInput(crate::Input::Keys)),
+        Route::Platform => crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::SetInput(crate::Input::Keys),
+        ),
         Route::Apply => super::apply(ui, key, press, action, repeat),
         Route::ApplyAndSwallow => {
             arm_back_guard(ui);
@@ -44,21 +51,21 @@ pub(super) fn act(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: 
 
 /// A Long Back acted: its release must not also go back (`lib.rs`
 /// `bind_back`), unless no release comes in time.
-pub(super) fn swallow_release(ui: Ui) {
+pub(super) fn swallow_release(ui: nsh_core::prelude::Owner) {
     arm_back_guard(ui);
 }
 
-fn arm_back_guard(ui: Ui) {
-    let now = ui.now_ms();
+fn arm_back_guard(ui: nsh_core::prelude::Owner) {
+    let now = crate::root::shared::now_ms(ui);
     crate::root::chrome::apply(
-        ui.owner,
+        ui,
         crate::root::chrome::ChromeCommand::BackGuardLongBack(now),
     );
     let wait = Duration::from_millis(BackGuard::TIMEOUT_MS);
     let _task = set_timeout(wait, move || {
-        if crate::root::chrome::back_guard_armed(ui.owner) {
-            let now = ui.now_ms();
-            if crate::root::chrome::expire_back_guard(ui.owner, now) {
+        if crate::root::chrome::back_guard_armed(ui) {
+            let now = crate::root::shared::now_ms(ui);
+            if crate::root::chrome::expire_back_guard(ui, now) {
                 log::info!("iptv long back: no release came");
             }
         }
@@ -67,12 +74,12 @@ fn arm_back_guard(ui: Ui) {
 
 /// The platform's Back (`on_back_press`): `true` when it is the release of
 /// a Long Back that acted, which takes no step back.
-pub(crate) fn swallow_back(ui: Ui) -> bool {
-    if !crate::root::chrome::back_guard_armed(ui.owner) {
+pub(crate) fn swallow_back(ui: nsh_core::prelude::Owner) -> bool {
+    if !crate::root::chrome::back_guard_armed(ui) {
         return false;
     }
-    let now = ui.now_ms();
-    let swallow = crate::root::chrome::take_back_guard(ui.owner, now);
+    let now = crate::root::shared::now_ms(ui);
+    let swallow = crate::root::chrome::take_back_guard(ui, now);
     if swallow {
         log::info!("iptv back: released after a long back; no step back");
     }

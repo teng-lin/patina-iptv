@@ -6,7 +6,6 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
-use crate::Ui;
 use crate::stores::media::{MediaHooks, MediaPort, MediaStore};
 use crate::stores::window::WindowStores;
 
@@ -32,20 +31,20 @@ fn store(owner: Owner) -> Option<MediaStore> {
 
 /// Creates a window's [`MediaStore`] bound to its surface and audio-ownership hooks.
 pub(crate) fn build_media_store(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     surface: usize,
     epoch: nsh_core::time::Instant,
 ) -> MediaStore {
     let is_main = surface == 0;
     let hooks = MediaHooks {
-        cast_volume: Rc::new(move |cmd| crate::root::cast::volume(ui.owner, cmd)),
+        cast_volume: Rc::new(move |cmd| crate::root::cast::volume(ui, cmd)),
         other_window_audible: Rc::new(move || {
-            is_main && crate::root::player_windows::audible(ui.owner).is_some()
+            is_main && crate::root::player_windows::audible(ui).is_some()
         }),
         listen_to_main: Rc::new(move || {
             if is_main {
                 crate::root::player_windows::command(
-                    ui.owner,
+                    ui,
                     crate::root::player_windows::WindowCommand::ListenToMain,
                 );
             }

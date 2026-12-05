@@ -13,8 +13,8 @@ use iptv_runtime::model::SourceId;
 use iptv_runtime::parental::{VerifiedGrant, ViewingAdmission};
 use nsh_core::prelude::{Owner, Stored, provide_context, set_interval, stored, use_context};
 
+use crate::Playback;
 use crate::stores::window::WindowStores;
-use crate::{Playback, Ui};
 
 /// Per-window generation counter for live-tune requests.
 ///
@@ -63,15 +63,15 @@ impl LiveTuneEpoch {
 /// OK or a tap on the focused program: a live one plays (OK on the
 /// channel already playing goes full screen). An available replay plays
 /// from the archive. Other listings open their details.
-pub(crate) fn watch_focused(ui: Ui) {
-    let view = crate::guide::lists::view(ui.owner);
-    let focus = crate::root::guide::focus(ui.owner);
+pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
+    let view = crate::guide::lists::view(ui);
+    let focus = crate::root::guide::focus(ui);
     let (row, program, now) = (focus.channel, focus.program(&view), focus.now);
     let Some(channel) = view.channel(row) else {
         return;
     };
-    let live = (crate::root::player::playback(ui.owner) == Playback::Live)
-        .then(|| crate::root::player::playing(ui.owner))
+    let live = (crate::root::player::playback(ui) == Playback::Live)
+        .then(|| crate::root::player::playing(ui))
         .flatten();
     let mut selection = crate::guide::ProgramSelection::for_program(
         &program,
@@ -81,8 +81,7 @@ pub(crate) fn watch_focused(ui: Ui) {
         live,
     );
     // A player window plays live only: a past program shows its details.
-    if crate::root::player::surface(ui.owner) != 0
-        && selection == crate::guide::ProgramSelection::Replay
+    if crate::root::player::surface(ui) != 0 && selection == crate::guide::ProgramSelection::Replay
     {
         selection = crate::guide::ProgramSelection::Unavailable;
     }
@@ -90,13 +89,18 @@ pub(crate) fn watch_focused(ui: Ui) {
         crate::guide::ProgramSelection::AlreadyLive
             if crate::playback::external_player::maybe_open(ui, channel, None) => {}
         crate::guide::ProgramSelection::AlreadyLive => {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-            ui.show_playing();
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            crate::root::panels::show_playing(ui);
         }
         crate::guide::ProgramSelection::Live => crate::playback::browse_playback::select(ui),
         crate::guide::ProgramSelection::Replay => {
             let list = {
-                let list = crate::root::guide::list_rc_untracked(ui.owner);
+                let list = crate::root::guide::list_rc_untracked(ui);
                 iptv_presentation::lists::ListId::of(
                     list.entry(),
                     &*crate::wiring::runtime_owner::schedule(),
@@ -110,75 +114,77 @@ pub(crate) fn watch_focused(ui: Ui) {
                 program_start: program.start,
             };
             if selection == crate::guide::ProgramSelection::Upcoming {
-                crate::root::recordings::remember(ui.owner, origin);
+                crate::root::recordings::remember(ui, origin);
             }
-            crate::root::menu::open_description(ui.owner, origin);
+            crate::root::menu::open_description(ui, origin);
         }
     }
 }
 
 /// Starts `channel` live or from the archive, coordinating cast guards,
 /// external-player cancellation, parental + capacity admission, and handover.
-pub(crate) fn tune(ui: Ui, channel: usize, playback: Playback) {
+pub(crate) fn tune(ui: nsh_core::prelude::Owner, channel: usize, playback: Playback) {
     tune_with_grant(ui, channel, playback, None);
 }
 
 /// Starts `channel` with an optional pre-verified parental grant.
 pub(crate) fn tune_with_grant(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     channel: usize,
     playback: Playback,
     grant: Option<VerifiedGrant>,
 ) {
-    if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui.owner)) {
+    if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui)) {
         crate::kit::toast::notify(crate::kit::i18n::tr(
             "Wait for the current cast request to finish.",
         ));
         return;
     }
-    if playback != Playback::Live && crate::root::cast::local_blocked(ui.owner) {
+    if playback != Playback::Live && crate::root::cast::local_blocked(ui) {
         return;
     }
-    crate::playback::external_player::cancel_pending(ui.owner);
+    crate::playback::external_player::cancel_pending(ui);
     if !crate::playback::player::allow_guide_channel(channel) {
         return;
     }
     if !admit_and_reserve_for_play(
         ui,
-        crate::root::player::surface(ui.owner),
+        crate::root::player::surface(ui),
         channel,
         playback,
         grant,
     ) {
         return;
     }
-    if crate::root::player::surface(ui.owner) == 0
+    if crate::root::player::surface(ui) == 0
         && playback == Playback::Live
-        && crate::root::cast::change(ui.owner, channel)
+        && crate::root::cast::change(ui, channel)
     {
         return;
     }
-    if crate::root::player::surface(ui.owner) != 0 {
-        ui.start_secondary_admitted(channel);
+    if crate::root::player::surface(ui) != 0 {
+        crate::playback::player::start_secondary_admitted(ui, channel);
         return;
     }
-    crate::root::guide::command(
-        ui.owner,
-        crate::root::guide::GuideCommand::ResetBrowsePlayback,
-    );
-    ui.start_main_admitted(channel, playback);
+    crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
+    crate::playback::player::start_main_admitted(ui, channel, playback);
 }
 
 /// Closes multiview and stops the local player for cast handoff.
-pub(crate) fn cast_stop_local(ui: Ui, target: &Target) {
+pub(crate) fn cast_stop_local(ui: nsh_core::prelude::Owner, target: &Target) {
     crate::playback::multiview::close(ui);
     crate::playback::player::stop_for_handoff(ui, target);
 }
 
 /// Records that remote cast playback is now active on `key` / `channel`.
-pub(crate) fn cast_remote_active(ui: Ui, key: String, channel: Option<usize>, paused: bool) {
+pub(crate) fn cast_remote_active(
+    ui: nsh_core::prelude::Owner,
+    key: String,
+    channel: Option<usize>,
+    paused: bool,
+) {
     crate::root::player::command(
-        ui.owner,
+        ui,
         crate::root::player::PlayerCommand::SetCastRemoteActive {
             key,
             channel,
@@ -188,38 +194,36 @@ pub(crate) fn cast_remote_active(ui: Ui, key: String, channel: Option<usize>, pa
 }
 
 /// Applies a pause-state change during cast or local playback handoff.
-pub(crate) fn cast_set_paused(ui: Ui, paused: bool, local_player: bool) {
+pub(crate) fn cast_set_paused(ui: nsh_core::prelude::Owner, paused: bool, local_player: bool) {
     if local_player {
         crate::playback::player::set_paused(ui, paused);
     } else {
-        crate::root::player::command(
-            ui.owner,
-            crate::root::player::PlayerCommand::SetPaused(paused),
-        );
+        crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(paused));
     }
 }
 
 /// Ends remote cast playback on surface 0 and optionally returns to local live playback.
-pub(crate) fn cast_end(ui: Ui, return_channel: Option<usize>, restore_paused: Option<bool>) {
+pub(crate) fn cast_end(
+    ui: nsh_core::prelude::Owner,
+    return_channel: Option<usize>,
+    restore_paused: Option<bool>,
+) {
     if let Some(old_paused) = restore_paused {
         crate::root::player::command(
-            ui.owner,
+            ui,
             crate::root::player::PlayerCommand::SetPaused(old_paused),
         );
     }
-    crate::root::player::command(
-        ui.owner,
-        crate::root::player::PlayerCommand::SetPlaying(None),
-    );
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPlaying(None));
     if let Some(channel) = return_channel {
         #[cfg(feature = "test-support")]
         let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(0, "cast_return");
         tune(ui, channel, Playback::Live);
         if let Some(old_paused) = restore_paused
-            && crate::root::player::playing_untracked(ui.owner) == Some(channel)
+            && crate::root::player::playing_untracked(ui) == Some(channel)
         {
             crate::root::player::command(
-                ui.owner,
+                ui,
                 crate::root::player::PlayerCommand::SetPaused(old_paused),
             );
         }
@@ -227,16 +231,16 @@ pub(crate) fn cast_end(ui: Ui, return_channel: Option<usize>, restore_paused: Op
 }
 
 /// Plays a recent channel live, full screen, focusing it in the guide and showing its banner.
-pub(crate) fn play_recent(ui: Ui, channel: usize) {
+pub(crate) fn play_recent(ui: nsh_core::prelude::Owner, channel: usize) {
     crate::guide::lists::show_channel(ui, channel);
-    if !crate::root::player::facts(ui.owner).is_some_and(|f| f.is_playing_live_untracked(channel)) {
+    if !crate::root::player::facts(ui).is_some_and(|f| f.is_playing_live_untracked(channel)) {
         tune(ui, channel, Playback::Live);
     }
-    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-    crate::root::panels::command(
-        ui.owner,
-        crate::root::panels::PanelCommand::HideAndShowBanner,
+    crate::root::chrome::apply(
+        ui,
+        crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen),
     );
+    crate::root::panels::command(ui, crate::root::panels::PanelCommand::HideAndShowBanner);
 }
 
 /// Resolves the parental target for a live channel index in the active guide.
@@ -266,14 +270,18 @@ pub(crate) fn reservation_source(channel: usize) -> Option<(SourceId, String)> {
 /// Runs `start` once live `channel` may play: at once, or after its PIN
 /// (never when the PIN is canceled). `start` still plays through
 /// [`admit_and_reserve_for_play`], which then admits it.
-pub(crate) fn admitted(ui: Ui, channel: usize, start: impl FnOnce() + 'static) {
-    let Some(parental) = WindowStores::of(ui.owner).parental else {
+pub(crate) fn admitted(
+    ui: nsh_core::prelude::Owner,
+    channel: usize,
+    start: impl FnOnce() + 'static,
+) {
+    let Some(parental) = WindowStores::of(ui).parental else {
         start();
         return;
     };
-    match live_target(ui.owner, channel) {
+    match live_target(ui, channel) {
         Some(target) if !crate::wiring::runtime_owner::runtime().parental_allowed(&target) => {
-            let tune_epoch = LiveTuneEpoch::of(ui.owner);
+            let tune_epoch = LiveTuneEpoch::of(ui);
             let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
             let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
             parental.request_if(target, still_current, start);
@@ -292,22 +300,22 @@ pub(crate) fn admitted(ui: Ui, channel: usize, start: impl FnOnce() + 'static) {
 /// in grant-handoff mode and retries with the resulting [`VerifiedGrant`] if
 /// the tune is still current.
 pub(crate) fn admit_and_reserve_for_play(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     surface: usize,
     channel: usize,
     playback: Playback,
     grant: Option<VerifiedGrant>,
 ) -> bool {
-    let tune_epoch = LiveTuneEpoch::of(ui.owner);
+    let tune_epoch = LiveTuneEpoch::of(ui);
     let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
     let owner = crate::wiring::runtime_owner::runtime();
-    let target = live_target(ui.owner, channel);
+    let target = live_target(ui, channel);
 
     // Secondary player windows check their stream budget before consuming any
     // VerifiedGrant so a capacity-full secondary window never unlocks content.
     if surface != 0
-        && crate::root::player::surface(ui.owner) == surface
-        && !crate::playback::player_windows::stream_fits(ui.owner, channel)
+        && crate::root::player::surface(ui) == surface
+        && !crate::playback::player_windows::stream_fits(ui, channel)
     {
         crate::kit::toast::notify_on(
             surface,
@@ -320,9 +328,9 @@ pub(crate) fn admit_and_reserve_for_play(
 
     let casting_live = surface == 0 && playback == Playback::Live && owner.cast_target().is_some();
     let leaving = if surface == 0 {
-        crate::root::player::playing_untracked(ui.owner)
+        crate::root::player::playing_untracked(ui)
             .filter(|old| *old != channel)
-            .and_then(|old| live_target(ui.owner, old))
+            .and_then(|old| live_target(ui, old))
     } else {
         None
     };
@@ -355,7 +363,7 @@ pub(crate) fn admit_and_reserve_for_play(
 }
 
 fn prompt_for_tune(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     surface: usize,
     target: Target,
     channel: usize,
@@ -363,7 +371,7 @@ fn prompt_for_tune(
     tune_epoch: Option<LiveTuneEpoch>,
     ticket: u64,
 ) {
-    let Some(parental) = WindowStores::of(ui.owner).parental else {
+    let Some(parental) = WindowStores::of(ui).parental else {
         return;
     };
     let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
@@ -398,7 +406,7 @@ fn prompt_for_tune(
                 let Some(channel) = resolved else {
                     return;
                 };
-                if surface == crate::root::player::surface(ui.owner) {
+                if surface == crate::root::player::surface(ui) {
                     tune_with_grant(ui, channel, playback, grant);
                 } else {
                     crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
@@ -410,14 +418,14 @@ fn prompt_for_tune(
 
 /// Enforces parental blocks across external playback, VOD, recordings, and all
 /// live surfaces.
-pub(crate) fn enforce(ui: Ui) {
-    crate::playback::external_player::enforce(ui.owner);
+pub(crate) fn enforce(ui: nsh_core::prelude::Owner) {
+    crate::playback::external_player::enforce(ui);
     let owner = crate::wiring::runtime_owner::runtime();
-    if let Some(vod) = WindowStores::of(ui.owner).vod {
+    if let Some(vod) = WindowStores::of(ui).vod {
         vod.enforce_parental(|key| owner.parental_allowed(&Runtime::vod_target(key)));
     }
 
-    if let Some((playing, _)) = crate::root::player::player(ui.owner).vod.get_untracked()
+    if let Some((playing, _)) = crate::root::player::player(ui).vod.get_untracked()
         && (!owner.parental_allowed(&Runtime::vod_target(&playing.key))
             || playing
                 .parent
@@ -426,18 +434,15 @@ pub(crate) fn enforce(ui: Ui) {
     {
         crate::playback::player::stop(ui);
     }
-    if let Some((job, _)) = crate::root::player::player(ui.owner)
-        .recorded
-        .get_untracked()
-    {
+    if let Some((job, _)) = crate::root::player::player(ui).recorded.get_untracked() {
         let target = Target::live(job.request.source, job.request.channel.as_str());
         if !owner.parental_allowed(&target) {
             crate::playback::player::stop(ui);
         }
     }
     for surface in 0..crate::playback::player::SURFACES {
-        if let Some((channel, _)) = crate::playback::player::target(ui.owner, surface)
-            && let Some(target) = live_target(ui.owner, channel)
+        if let Some((channel, _)) = crate::playback::player::target(ui, surface)
+            && let Some(target) = live_target(ui, channel)
             && !owner.parental_allowed(&target)
         {
             crate::playback::player::stop_surface(ui, surface);
@@ -461,7 +466,7 @@ pub(crate) fn try_reserve_viewing(surface: usize, channel: usize, live: bool) ->
     })
 }
 
-pub(crate) fn bind(ui: Ui) {
+pub(crate) fn bind(ui: nsh_core::prelude::Owner) {
     let _task = set_interval(std::time::Duration::from_secs(1), move || enforce(ui));
 }
 

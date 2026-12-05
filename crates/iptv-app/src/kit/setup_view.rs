@@ -2,14 +2,12 @@
 
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{LIBRARY_TITLE, MEDIUM, SANS};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::{self, FocusScroll};
 use crate::theme::{BRIGHT_TEXT, RADIUS_LARGE};
 
-pub(crate) use crate::kit::ui_kit::primary_button as primary;
 pub(crate) use crate::kit::ui_kit::primary_button_kit as primary_kit;
 
 const PANEL_WIDTH: f32 = 1120.0;
@@ -64,16 +62,6 @@ pub(crate) fn frame_kit(
                     ),
                 ),
         )
-}
-
-pub(crate) fn frame(
-    ui: Ui,
-    size: Scale,
-    section: impl IntoReactive<SharedString>,
-    scrolling: FocusScroll,
-    content: impl IntoElement,
-) -> View {
-    frame_kit(ui.kit(), size, section, scrolling, content)
 }
 
 pub(crate) fn columns(size: Scale, intro: View, content: View) -> View {

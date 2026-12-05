@@ -65,6 +65,13 @@ pub(crate) fn favorites(owner: Owner) -> BTreeSet<usize> {
     store(owner).map(|s| s.favorites()).unwrap_or_default()
 }
 
+pub(crate) fn with_favorites<R>(owner: Owner, f: impl FnOnce(&BTreeSet<usize>) -> R) -> R {
+    match store(owner) {
+        Some(s) => s.favorites_facts().with(f),
+        None => f(&BTreeSet::new()),
+    }
+}
+
 pub(crate) fn favorites_contains(owner: Owner, channel: usize) -> bool {
     store(owner).is_some_and(|s| s.favorites_contains(channel))
 }

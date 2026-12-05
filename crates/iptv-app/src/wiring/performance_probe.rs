@@ -9,8 +9,6 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
 
-use crate::Ui;
-
 #[derive(Clone, PartialEq)]
 pub(crate) struct Probe {
     started: Instant,
@@ -40,7 +38,7 @@ pub(crate) fn enabled() -> bool {
         || std::env::var_os("IPTV_PERF_NATIVE_SAMPLE").is_some()
 }
 
-pub(crate) fn bind(ui: Ui) {
+pub(crate) fn bind(ui: nsh_core::prelude::Owner) {
     let Some(path) = std::env::var_os("IPTV_PERF_NATIVE_SAMPLE") else {
         return;
     };
@@ -55,8 +53,8 @@ pub(crate) fn bind(ui: Ui) {
             return;
         }
         if !crate::kit::startup::marked("guide frame")
-            || crate::root::shared::library_shown_untracked(ui.owner).is_none()
-            || crate::root::guide::visible_rows_untracked(ui.owner).is_none()
+            || crate::root::shared::library_shown_untracked(ui).is_none()
+            || crate::root::guide::visible_rows_untracked(ui).is_none()
         {
             return;
         }
@@ -64,17 +62,13 @@ pub(crate) fn bind(ui: Ui) {
         let path = path.clone();
         let _settle = set_timeout(Duration::from_millis(500), move || {
             assert!(
-                crate::root::player::playing_untracked(ui.owner).is_none(),
+                crate::root::player::playing_untracked(ui).is_none(),
                 "synthetic fixture must start without playback"
             );
-            crate::root::guide::command(ui.owner, crate::root::guide::GuideCommand::FocusGuideTop);
-            let expected = crate::root::player::player(ui.owner)
-                .main()
-                .token
-                .get_untracked()
-                + 1;
+            crate::root::guide::command(ui, crate::root::guide::GuideCommand::FocusGuideTop);
+            let expected = crate::root::player::player(ui).main().token.get_untracked() + 1;
             crate::root::chrome::apply(
-                ui.owner,
+                ui,
                 crate::root::chrome::ChromeCommand::SetPerformance(Some(Probe {
                     started: Instant::now(),
                     reads: crate::store_reads(),
@@ -92,15 +86,15 @@ pub(crate) fn bind(ui: Ui) {
 }
 
 /// Keep the originating token, including a stale one; the parser rejects it.
-pub(crate) fn rendered(ui: Ui, surface: usize, token: u64) {
+pub(crate) fn rendered(ui: nsh_core::prelude::Owner, surface: usize, token: u64) {
     if surface != 0 {
         return;
     }
-    if !crate::root::chrome::record_performance_render(ui.owner, token) {
+    if !crate::root::chrome::record_performance_render(ui, token) {
         return;
     }
     let _observe = set_timeout(Duration::from_millis(500), move || {
-        let probe = crate::root::chrome::performance_untracked(ui.owner)
+        let probe = crate::root::chrome::performance_untracked(ui)
             .expect("active synthetic selection probe");
         let sample = json!({
             "invocation": std::env::var("IPTV_PERF_INVOCATION").ok(),

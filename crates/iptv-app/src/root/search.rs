@@ -6,7 +6,6 @@ use iptv_nav::Action;
 use iptv_presentation::search::SearchAction;
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::stores::ports::BoxFuture;
 use crate::stores::search::{SearchHooks, SearchStore};
 use crate::stores::window::WindowStores;
@@ -72,33 +71,43 @@ pub(crate) fn apply(owner: Owner, action: SearchAction) {
     }
 }
 
-pub(crate) fn hooks(ui: Ui) -> SearchHooks {
+pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> SearchHooks {
     SearchHooks {
-        data_version: Rc::new(move || crate::root::shared::data_version(ui.owner)),
+        data_version: Rc::new(move || crate::root::shared::data_version(ui)),
         show_history: Rc::new(move || {
             crate::wiring::settings::flag(iptv_settings::keys::SEARCH_SHOW_HISTORY)
         }),
-        favorites: Rc::new(move || crate::root::shared::favorites(ui.owner)),
-        playing_channel: Rc::new(move || crate::root::player::playing(ui.owner)),
+        favorites: Rc::new(move || crate::root::shared::favorites(ui)),
+        playing_channel: Rc::new(move || crate::root::player::playing(ui)),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         return_to_browse: Rc::new(move || {
-            if crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen {
-                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
+            if crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen {
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(
+                        crate::kit::mode::Action::ReturnToBrowse,
+                    ),
+                );
             }
         }),
         multiview_list_closed: Rc::new(move || {
-            crate::playback::multiview::list_closed(ui.owner);
+            crate::playback::multiview::list_closed(ui);
         }),
         multiview_picked: Rc::new(move |channel| crate::playback::multiview::picked(ui, channel)),
         watch: Rc::new(move |channel, playback| {
-            let now = crate::root::guide::focus_now(ui.owner);
+            let now = crate::root::guide::focus_now(ui);
             crate::guide::lists::tap(ui, channel, now);
-            ui.play(channel, playback);
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-            ui.show_playing();
+            crate::playback::player::play(ui, channel, playback);
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            crate::root::panels::show_playing(ui);
         }),
         open_description: Rc::new(move |origin| {
-            crate::root::menu::open_description(ui.owner, origin);
+            crate::root::menu::open_description(ui, origin);
         }),
     }
 }

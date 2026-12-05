@@ -62,7 +62,7 @@ pub(super) async fn update(owner: &Rc<Runtime>, prompts: &impl UpdatePrompts, ve
         return;
     };
     // SAFETY: the bridge copies the version before returning. All following
-    // operations use a generation token, never a pointer to Ui or the runtime.
+    // operations use a generation token, never a pointer to nsh_core::prelude::Owner or the runtime.
     let token = unsafe { patina_sparkle_start(version.as_ptr(), failure.as_ptr()) };
     if token == 0 {
         return prompts.notify(key("The installer could not be verified or opened."));

@@ -16,7 +16,7 @@ use crate::kit::layout::{COLUMN_GAP, DETAILS_GAP, MAX_TIMES_LINES, TIMES_GAP, TI
 use crate::kit::scale::Scale;
 use crate::playback::panels::{PREVIEW_MARGIN, PREVIEW_RADIUS, header_now};
 use crate::theme::{BRIGHT_TEXT, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, ViewMode, clock, tint};
+use crate::{ViewMode, clock, tint};
 
 const WHITE: u32 = 0xFFFFFF;
 /// The progress bar on the times line (at full size: it, the type and the
@@ -57,13 +57,13 @@ fn left(now: i32, p: Program) -> String {
     }
 }
 
-fn preview(ui: Ui, size: Scale) -> impl IntoElement {
+fn preview(ui: nsh_core::prelude::Owner, size: Scale) -> impl IntoElement {
     // Transparent while something plays: the video layer sits under this
     // rectangle in guide mode. A tap opens full screen.
-    let idle =
-        move || !crate::root::player::facts(ui.owner).is_some_and(|f| f.has_active_playback());
-    let focused =
-        move || ui.keys_shown() && crate::root::guide::focus_pane(ui.owner) == Pane::Preview;
+    let idle = move || !crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback());
+    let focused = move || {
+        crate::root::chrome::keys_shown(ui) && crate::root::guide::focus_pane(ui) == Pane::Preview
+    };
     view()
         .test_id("guide-preview")
         .role(AccessibilityRole::Button)
@@ -76,7 +76,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .border(px(3.0))
         .border_color(move || {
             tint(
-                crate::root::shared::theme(ui.owner).accent.light,
+                crate::root::shared::theme(ui).accent.light,
                 if focused() { 255 } else { 0 },
             )
         })
@@ -84,7 +84,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .h(move || px(header_now().2))
         .rounded(px(PREVIEW_RADIUS))
         .bg(move || {
-            let cell = crate::root::shared::theme(ui.owner).guide().cell;
+            let cell = crate::root::shared::theme(ui).guide().cell;
             if idle() {
                 crate::guide::grid::fill(ui, cell)
             } else {
@@ -94,10 +94,15 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
         .items_center()
         .justify_center()
         .on_press(move || {
-            ui.touched();
+            crate::root::chrome::touched(ui);
             if !idle() {
-                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-                ui.show_playing();
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(
+                        crate::kit::mode::Action::EnterFullscreen,
+                    ),
+                );
+                crate::root::panels::show_playing(ui);
             }
         })
         .child(
@@ -110,7 +115,7 @@ fn preview(ui: Ui, size: Scale) -> impl IntoElement {
 
 /// Rounds the video's corners: a ring of the window color whose inner edge
 /// is the preview's rounded rectangle (guide mode only).
-fn preview_ring(ui: Ui) -> impl IntoElement {
+fn preview_ring(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     view()
         .absolute()
         .left(px(PREVIEW_MARGIN - RING))
@@ -119,10 +124,10 @@ fn preview_ring(ui: Ui) -> impl IntoElement {
         .h(move || px(header_now().2 + 2.0 * RING))
         .border(px(RING))
         .rounded(px(PREVIEW_RADIUS + RING))
-        .border_color(move || rgb(crate::root::shared::theme(ui.owner).background.window))
+        .border_color(move || rgb(crate::root::shared::theme(ui).background.window))
         .opacity(move || {
-            let shown = crate::root::chrome::mode(ui.owner) == ViewMode::Guide
-                && crate::root::player::facts(ui.owner).is_some_and(|f| f.has_active_playback());
+            let shown = crate::root::chrome::mode(ui) == ViewMode::Guide
+                && crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback());
             if shown { 1.0_f32 } else { 0.0 }
         })
         .pointer_events(PointerEvents::None)
@@ -137,13 +142,13 @@ const SETTLE: Duration = Duration::from_millis(160);
 /// second, and laying out four lines of description each time costs a TV
 /// box more than the rest of the move), then the program the keys
 /// stopped on.
-fn settled(ui: Ui, program: Memo<Focused>) -> Signal<Focused> {
+fn settled(ui: nsh_core::prelude::Owner, program: Memo<Focused>) -> Signal<Focused> {
     let shown = signal(program.get_untracked());
     let last = stored(None::<u64>);
     let generation = stored(0_u32);
     effect(move || {
         let p = program.get();
-        let now = ui.now_ms();
+        let now = crate::root::shared::now_ms(ui);
         let held = last
             .with(|l| l.replace(now))
             .is_some_and(|t| now.saturating_sub(t) < SETTLE.as_millis() as u64);
@@ -188,11 +193,11 @@ fn channel_labels(
     (catalog.channel_name(channel), source)
 }
 
-fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
+fn details(ui: nsh_core::prelude::Owner, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     let settled = settled(ui, program);
     // Read once per focused program (a stored guide reads it from disk).
     let description = computed(move || {
-        crate::root::shared::guide_pages(ui.owner);
+        crate::root::shared::guide_pages(ui);
         settled.with(|p| {
             let (_, _, _, ch, p) = (*p)?;
             let schedule = crate::wiring::runtime_owner::schedule();
@@ -202,13 +207,13 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     let favorite = move || {
         program
             .with(|p| p.map(|p| p.3))
-            .is_some_and(|ch| crate::root::shared::favorites_contains(ui.owner, ch))
+            .is_some_and(|ch| crate::root::shared::favorites_contains(ui, ch))
     };
     let live =
         move || program.with(|p| p.is_some_and(|(_, now, _, _, p)| p.airing(now) == Airing::Live));
     let single_playlist = computed(move || {
-        crate::root::shared::library_version(ui.owner);
-        let shown = crate::root::shared::library_shown(ui.owner)?;
+        crate::root::shared::library_version(ui);
+        let shown = crate::root::shared::library_shown(ui)?;
         iptv_runtime::data::library::playlists(&crate::wiring::runtime_owner::runtime())
             .ok()?
             .into_iter()
@@ -217,7 +222,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     });
     let channel = computed(move || program.with(|p| p.map(|p| p.3)));
     let labels = computed(move || {
-        crate::root::shared::data_version(ui.owner);
+        crate::root::shared::data_version(ui);
         channel.get().map_or_else(
             || (String::new(), String::new()),
             |channel| {
@@ -233,12 +238,11 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
     });
     let menu_label = computed(|| tr("More options").to_owned());
     let open_program_menu = move || {
-        if program.with(Option::is_some) && !crate::root::organization::inline_order_open(ui.owner)
-        {
-            ui.touched();
+        if program.with(Option::is_some) && !crate::root::organization::inline_order_open(ui) {
+            crate::root::chrome::touched(ui);
             // The program on screen, not a groups column step still owed.
-            crate::guide::lists::forgo_preview(ui.owner);
-            crate::wiring::navigation::open_menu(ui.owner);
+            crate::guide::lists::forgo_preview(ui);
+            crate::wiring::navigation::open_menu(ui);
         }
     };
     view()
@@ -269,7 +273,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
                         .test_id("guide-header-favorite")
                         .flex_shrink_0()
                         .text_size(move || size.text_px(HEADER_TIMES))
-                        .text_color(move || rgb(crate::root::shared::theme(ui.owner).accent.light)),
+                        .text_color(move || rgb(crate::root::shared::theme(ui).accent.light)),
                 ),
         )
         .child(
@@ -367,7 +371,7 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
                                         0.0
                                     })
                                 })
-                                .bg(move || rgb(crate::root::shared::theme(ui.owner).accent.light)),
+                                .bg(move || rgb(crate::root::shared::theme(ui).accent.light)),
                         ),
                 )
                 .child(
@@ -392,10 +396,10 @@ fn details(ui: Ui, program: Memo<Focused>, size: Scale) -> impl IntoElement {
 }
 
 /// The key stats line, in development only ([`debug_overlay`]).
-fn key_stats(ui: Ui) -> Option<Text> {
+fn key_stats(ui: nsh_core::prelude::Owner) -> Option<Text> {
     debug_overlay().then(|| {
         text(move || {
-            let s = crate::root::chrome::stats(ui.owner);
+            let s = crate::root::chrome::stats(ui);
             format!("keys {} · {} µs (max {})", s.keys, s.last_us, s.max_us)
         })
         .absolute()
@@ -403,7 +407,7 @@ fn key_stats(ui: Ui) -> Option<Text> {
         .right(px(PREVIEW_MARGIN))
         .pointer_events(PointerEvents::None)
         .opacity(move || {
-            if crate::root::organization::inline_order_open(ui.owner) {
+            if crate::root::organization::inline_order_open(ui) {
                 0.0_f32
             } else {
                 1.0_f32
@@ -431,12 +435,12 @@ fn overlay_wanted(debug_build: bool, env: Option<&str>) -> bool {
     debug_build || env.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-pub fn header(ui: Ui) -> impl IntoElement {
+pub fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let size = Scale::new();
     let program = computed(move || {
-        let version = ui.guide_data();
-        let view = crate::guide::lists::view(ui.owner);
-        let f = crate::root::guide::focus(ui.owner);
+        let version = crate::root::shared::guide_data(ui);
+        let view = crate::guide::lists::view(ui);
+        let f = crate::root::guide::focus(ui);
         let p = f.program(&view);
         view.channel(f.channel)
             .map(|ch| (version, f.now, f.channel, ch, p))
@@ -448,11 +452,11 @@ pub fn header(ui: Ui) -> impl IntoElement {
     view()
         .test_id("guide-header")
         .pt_safe_area()
-        .accessibility_elements_hidden(move || {
-            crate::root::organization::guide_order_open(ui.owner)
+        .accessibility_elements_hidden(move || crate::root::organization::guide_order_open(ui))
+        .pointer_events(crate::wiring::navigation::guide_chrome_pointer_events)
+        .bg(move || {
+            crate::root::chrome::surface(ui, crate::root::shared::theme(ui).background.window)
         })
-        .pointer_events(move || crate::wiring::navigation::guide_chrome_pointer_events(ui.screens))
-        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.window))
         .child(
             view()
                 .h(move || px(header_now().0))
@@ -484,10 +488,10 @@ pub fn header(ui: Ui) -> impl IntoElement {
 
 /// Whether the guide's ‹ shows: on pointer and touch devices, until the rail
 /// (the top of the chain) is open.
-fn corner_back_shown(ui: Ui) -> bool {
-    ui.back_controls()
-        && crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen
-        && crate::root::guide::focus(ui.owner).layout_pane() != Pane::Rail
+fn corner_back_shown(ui: nsh_core::prelude::Owner) -> bool {
+    crate::root::chrome::back_controls(ui)
+        && crate::root::chrome::mode(ui) != ViewMode::Fullscreen
+        && crate::root::guide::focus(ui).layout_pane() != Pane::Rail
 }
 
 /// The corner ‹'s distance from the header's left edge: 20 points into
@@ -503,8 +507,8 @@ fn corner_back_left(inset: f32, preview_w: f32) -> f32 {
 /// the full-screen player keeps its ‹: one step of the chain a remote's
 /// Back and Left walk, the guide to its groups, the groups to the rail
 /// with its names (Search, Settings).
-fn corner_back(ui: Ui) -> impl IntoElement {
-    let groups = move || crate::root::guide::focus(ui.owner).layout_pane() == Pane::Guide;
+fn corner_back(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+    let groups = move || crate::root::guide::focus(ui).layout_pane() == Pane::Guide;
     view()
         .test_id("guide-corner-back")
         .absolute()
@@ -523,9 +527,9 @@ fn corner_back(ui: Ui) -> impl IntoElement {
                 if groups() { tr("Groups") } else { tr("Menu") }
             },
             move || {
-                ui.touched();
+                crate::root::chrome::touched(ui);
                 if groups() {
-                    crate::guide::lists::open_groups(ui.owner);
+                    crate::guide::lists::open_groups(ui);
                 } else {
                     crate::guide::lists::open_rail(ui);
                 }

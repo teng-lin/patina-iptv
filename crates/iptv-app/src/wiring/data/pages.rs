@@ -1,5 +1,5 @@
+use crate::Playback;
 use crate::guide::home_window;
-use crate::{Playback, Ui};
 use nsh_core::prelude::*;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -13,12 +13,12 @@ thread_local! {
 
 /// The main window: keeps the archive playing's day held, and drops the
 /// other pages once every window's guide is back at now.
-pub fn bind(ui: Ui) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
     effect(move || {
-        crate::root::shared::data_version(ui.owner);
+        crate::root::shared::data_version(ui);
         let archive = match (
-            crate::root::player::playing(ui.owner),
-            crate::root::player::playback(ui.owner),
+            crate::root::player::playing(ui),
+            crate::root::player::playback(ui),
         ) {
             (Some(channel), Playback::CatchUp { start, .. }) => Some((channel, start)),
             _ => None,
@@ -33,7 +33,7 @@ pub fn bind(ui: Ui) {
             );
         });
     });
-    bind_window(ui.owner, crate::root::player::surface(ui.owner));
+    bind_window(ui, crate::root::player::surface(ui));
 }
 
 /// The guide of the window on `surface` (the main window's, or a player

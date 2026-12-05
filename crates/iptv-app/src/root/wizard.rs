@@ -2,17 +2,16 @@
 
 use nsh_core::prelude::Owner;
 
-use crate::Ui;
 use crate::stores::window::WindowStores;
 
-pub(crate) fn open_first_run(ui: Ui) {
-    if let Some(store) = WindowStores::of(ui.owner).wizard {
+pub(crate) fn open_first_run(ui: nsh_core::prelude::Owner) {
+    if let Some(store) = WindowStores::of(ui).wizard {
         store.open_first_run();
     }
 }
 
-pub(crate) fn open_add(ui: Ui) {
-    if let Some(store) = WindowStores::of(ui.owner).wizard {
+pub(crate) fn open_add(ui: nsh_core::prelude::Owner) {
+    if let Some(store) = WindowStores::of(ui).wizard {
         store.open_add();
     }
 }

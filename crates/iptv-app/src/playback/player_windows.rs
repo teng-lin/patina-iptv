@@ -3,7 +3,7 @@
 //! the main window's navigation and the multiview layout. Its guide is live TV
 //! only; Stop leaves it open on its guide, and only closing it (its ✕, or its
 //! compact presentation's ✕) ends its session.
-use crate::{Ui, kit::i18n::tr};
+use crate::kit::i18n::tr;
 use iptv_presentation::playback_windows::SessionId;
 use nsh_core::desktop::{WindowMode, WindowState};
 use nsh_core::element::desktop::WindowRef;
@@ -27,7 +27,7 @@ fn multiview_open(owner: Owner) -> bool {
         || MAIN.get().is_some_and(crate::root::multiview::try_session)
 }
 
-pub fn can_open(owner: Owner, _playback: crate::PlaybackUi, channel: usize) -> bool {
+pub fn can_open(owner: Owner, channel: usize) -> bool {
     if crate::root::player::surface(owner) != 0
         || !crate::host::PLAYER_POPUPS
         || multiview_open(owner)
@@ -61,7 +61,7 @@ fn live_stream_fits(replacing: Option<usize>, channel: usize) -> bool {
 /// Whether New window can open another window now: on the desktops with
 /// player windows, outside multiview, while a player surface is free. The
 /// new window plays nothing, so no connection is needed.
-pub fn can_open_window(owner: Owner, _playback: crate::PlaybackUi) -> bool {
+pub fn can_open_window(owner: Owner) -> bool {
     crate::host::PLAYER_POPUPS
         && !multiview_open(owner)
         && crate::root::player_windows::session_count(owner) < crate::playback::player::SURFACES - 1
@@ -71,7 +71,7 @@ thread_local! {
     /// The player window the viewer is in (its surface and presentation),
     /// while one has the focus: what the macOS File menu's New window,
     /// one menu for the whole app, opens from.
-    static FOCUSED: std::cell::Cell<Option<(usize, Owner, crate::PlaybackUi)>> =
+    static FOCUSED: std::cell::Cell<Option<(usize, Owner)>> =
         const { std::cell::Cell::new(None) };
     /// The open player windows, and the window the next one opens from.
     static WINDOWS: std::cell::RefCell<Windows> = Default::default();
@@ -99,18 +99,16 @@ fn opening_from(surface: usize) {
 }
 
 /// New window from the window the viewer is in: the focused player
-/// window, else the main window (`owner` and `playback`).
-pub fn open_window_from_focused(owner: Owner, playback: crate::PlaybackUi) {
-    let (owner, playback) = FOCUSED
-        .get()
-        .map_or((owner, playback), |(_, owner, playback)| (owner, playback));
-    open_window(owner, playback);
+/// window, else the main window (`owner`).
+pub fn open_window_from_focused(owner: Owner) {
+    let owner = FOCUSED.get().map_or(owner, |(_, owner)| owner);
+    open_window(owner);
 }
 
 /// New window (the play bar's, Ctrl+N or the macOS File menu's): another
 /// window on its own guide, focused on the channel this window plays (else
 /// the one its guide focuses), playing nothing until the viewer picks one.
-pub fn open_window(owner: Owner, playback: crate::PlaybackUi) {
+pub fn open_window(owner: Owner) {
     // A compact window takes only the transport keys and Back: its shortcut
     // and the macOS menu open nothing from it.
     if untracked(|| crate::playback::pip::in_window(owner)) {
@@ -122,7 +120,7 @@ pub fn open_window(owner: Owner, playback: crate::PlaybackUi) {
         crate::wiring::navigation::show_main();
         return;
     }
-    if untracked(|| !can_open_window(owner, playback)) {
+    if untracked(|| !can_open_window(owner)) {
         return;
     }
     // From the list on screen: a key settled an owed groups column step
@@ -150,18 +148,18 @@ pub fn open_window(owner: Owner, playback: crate::PlaybackUi) {
     );
 }
 
-pub fn open(ui: Ui, channel: usize) {
-    if !can_open(ui.owner, ui.playback, channel) {
+pub fn open(ui: nsh_core::prelude::Owner, channel: usize) {
+    if !can_open(ui, channel) {
         return;
     }
     let Some(key) = crate::wiring::runtime_owner::schedule().channel_key(channel) else {
         return;
     };
-    if crate::root::player_windows::is_playing_channel_untracked(ui.owner, &key) {
+    if crate::root::player_windows::is_playing_channel_untracked(ui, &key) {
         return;
     }
-    opening_from(crate::root::player::surface(ui.owner));
-    crate::root::player_windows::admit_auxiliary(ui.owner, key, |surface| {
+    opening_from(crate::root::player::surface(ui));
+    crate::root::player_windows::admit_auxiliary(ui, key, |surface| {
         crate::playback::player::start_surface(ui, surface, channel)
     });
 }
@@ -204,11 +202,11 @@ fn follow_clock(
     });
 }
 
-fn follow_lists(local: Ui) {
+fn follow_lists(local: nsh_core::prelude::Owner) {
     let catalog = std::cell::RefCell::new(crate::wiring::runtime_owner::schedule());
     effect(move || {
-        crate::root::shared::data_version(local.owner);
-        crate::root::shared::list_version(local.owner);
+        crate::root::shared::data_version(local);
+        crate::root::shared::list_version(local);
         untracked(|| {
             let next = crate::wiring::runtime_owner::schedule();
             let previous = catalog.replace(next.clone());
@@ -216,8 +214,8 @@ fn follow_lists(local: Ui) {
                 let kept = crate::guide::lists::keep_in(local, previous);
                 crate::guide::lists::restore(local, kept, next);
                 // These open presentations also contain catalog row indices.
-                crate::root::menu::close_silent(local.owner);
-                crate::root::chooser::close_silent(local.owner);
+                crate::root::menu::close_silent(local);
+                crate::root::chooser::close_silent(local);
             } else {
                 crate::guide::lists::favorites_changed(local);
             }
@@ -233,8 +231,8 @@ pub fn audible(owner: Owner, id: SessionId) -> bool {
     crate::root::player_windows::is_audible(owner, id)
 }
 
-pub fn close(ui: Ui, id: SessionId) {
-    let surface = crate::root::player_windows::sessions_untracked(ui.owner)
+pub fn close(ui: nsh_core::prelude::Owner, id: SessionId) {
+    let surface = crate::root::player_windows::sessions_untracked(ui)
         .into_iter()
         .find(|s| s.id == id)
         .map(|s| s.surface);
@@ -245,7 +243,7 @@ pub fn close(ui: Ui, id: SessionId) {
         batch(|| {
             crate::playback::player::stop_surface(ui, surface);
             crate::root::player_windows::command(
-                ui.owner,
+                ui,
                 crate::root::player_windows::WindowCommand::Close(id),
             );
         });
@@ -273,11 +271,11 @@ pub fn session_on(owner: Owner, surface: usize) -> Option<SessionId> {
 /// Closes every player window, as Patina does itself (another playlist is
 /// shown). That never quits: a main window that closing hid shows again
 /// first, so the windows going away are not its last (#475).
-pub fn close_all(ui: Ui) {
+pub fn close_all(ui: nsh_core::prelude::Owner) {
     if crate::wiring::navigation::main_hidden() {
         crate::wiring::navigation::show_main();
     }
-    let ids: Vec<_> = crate::root::player_windows::sessions_untracked(ui.owner)
+    let ids: Vec<_> = crate::root::player_windows::sessions_untracked(ui)
         .into_iter()
         .map(|s| s.id)
         .collect();
@@ -286,17 +284,17 @@ pub fn close_all(ui: Ui) {
     }
 }
 
-pub fn bind(ui: Ui) {
-    MAIN.set(Some(ui.owner));
+pub fn bind(ui: nsh_core::prelude::Owner) {
+    MAIN.set(Some(ui));
     cleanup(|| MAIN.set(None));
     effect(move || {
-        crate::root::shared::data_version(ui.owner);
+        crate::root::shared::data_version(ui);
         untracked(|| {
-            let sessions = crate::root::player_windows::sessions(ui.owner);
+            let sessions = crate::root::player_windows::sessions(ui);
             let schedule = crate::wiring::runtime_owner::schedule();
             for session in sessions.into_iter().filter(|s| s.playing) {
                 match schedule.find_channel(&session.channel) {
-                    Some(channel) => crate::root::player::player(ui.owner)
+                    Some(channel) => crate::root::player::player(ui)
                         .stream(session.surface)
                         .channel
                         .set(Some(channel)),
@@ -310,25 +308,33 @@ pub fn bind(ui: Ui) {
 }
 
 pub fn windows(
-    ui: Ui,
-    back_action: fn(Ui) -> bool,
-    install_stores: fn(Ui, Ui, usize) -> crate::stores::window::SecondaryStores,
+    ui: nsh_core::prelude::Owner,
+    back_action: fn(nsh_core::prelude::Owner) -> bool,
+    install_stores: fn(
+        nsh_core::prelude::Owner,
+        nsh_core::prelude::Owner,
+        usize,
+    ) -> crate::stores::window::SecondaryStores,
 ) -> impl IntoElement {
     view().children((1..crate::playback::player::SURFACES).map(move |surface| {
         when(
-            move || mounted(ui.owner, surface),
+            move || mounted(ui, surface),
             move || player_window(ui, surface, back_action, install_stores),
         )
     }))
 }
 
 fn player_window(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     surface: usize,
-    back_action: fn(Ui) -> bool,
-    install_stores: fn(Ui, Ui, usize) -> crate::stores::window::SecondaryStores,
+    back_action: fn(nsh_core::prelude::Owner) -> bool,
+    install_stores: fn(
+        nsh_core::prelude::Owner,
+        nsh_core::prelude::Owner,
+        usize,
+    ) -> crate::stores::window::SecondaryStores,
 ) -> impl IntoElement {
-    let session = crate::root::player_windows::on_surface_untracked(ui.owner, surface).unwrap();
+    let session = crate::root::player_windows::on_surface_untracked(ui, surface).unwrap();
     let id = session.id;
     let from = WINDOWS.with(|w| w.borrow().opened_from);
     let area = from
@@ -336,17 +342,16 @@ fn player_window(
         .and_then(|display| untracked(|| nsh_core::element::desktop::display(display)))
         .map(|display| display.visible_bounds);
     let size = opening_size(from, area);
-    let compact = move || {
-        crate::root::player_windows::on_surface(ui.owner, surface).is_some_and(|s| s.compact)
-    };
+    let compact =
+        move || crate::root::player_windows::on_surface(ui, surface).is_some_and(|s| s.compact);
     let window = nsh_core::element::desktop::window()
         .id(format!("player-window-{}", id.0))
         .title(move || {
             if compact() {
                 return iptv_player_mpv::pip_window::TITLE.to_owned();
             }
-            ui.guide_data();
-            let Some(channel) = crate::root::player::player(ui.owner)
+            crate::root::shared::guide_data(ui);
+            let Some(channel) = crate::root::player::player(ui)
                 .stream(surface)
                 .channel
                 .get()
@@ -356,7 +361,7 @@ fn player_window(
             };
             // Which window has the sound shows in its title, where the
             // taskbar and window switcher show it too (`docs/interaction.md`).
-            if audible(ui.owner, id) {
+            if audible(ui, id) {
                 channel
             } else {
                 crate::kit::i18n::trf("{channel} · muted", &[("channel", channel.as_str().into())])
@@ -422,11 +427,11 @@ fn window_attributes(compact: bool) -> nsh_core::desktop::WindowAttributes {
 }
 
 fn bind_pip(
-    parent: Ui,
-    local: Ui,
+    parent: nsh_core::prelude::Owner,
+    local: nsh_core::prelude::Owner,
     id: SessionId,
     window: nsh_core::element::desktop::WindowRef,
-    back_action: fn(Ui) -> bool,
+    back_action: fn(nsh_core::prelude::Owner) -> bool,
 ) {
     use nsh_core::desktop::WindowFrame;
     let saved = std::cell::Cell::new(None);
@@ -438,7 +443,7 @@ fn bind_pip(
         if crate::playback::pip::exit(local, iptv_presentation::pip_window::Exit::BackToApp) {
             return;
         }
-        if local.top_overlay().is_some() {
+        if crate::wiring::navigation::top_overlay(local).is_some() {
             back_action(local);
             return;
         }
@@ -454,26 +459,26 @@ fn bind_pip(
         back_action(local);
     });
     effect(move || {
-        let compact = crate::playback::pip::in_window(local.owner);
+        let compact = crate::playback::pip::in_window(local);
         if was_compact.replace(compact) == compact {
             return;
         }
         untracked(|| {
             // A window going away keeps its presentation.
-            if !crate::root::player_windows::sessions(parent.owner)
+            if !crate::root::player_windows::sessions(parent)
                 .iter()
                 .any(|s| s.id == id)
             {
                 return;
             }
             crate::root::player_windows::command(
-                parent.owner,
+                parent,
                 crate::root::player_windows::WindowCommand::SetCompact(id, compact),
             );
             if compact {
                 saved.set(window.state().map(|s| s.placement));
                 let (w, h) = crate::playback::pip_window::size_for(
-                    crate::root::player::player(local.owner).main().size.get(),
+                    crate::root::player::player(local).main().size.get(),
                 );
                 compacting.enter(
                     &window,
@@ -511,21 +516,26 @@ fn cascade_position(
 /// Reuse the app's actual full-screen player views with a window-local
 /// presentation context. Its main stream aliases this auxiliary surface.
 fn player_content(
-    parent: Ui,
+    parent: nsh_core::prelude::Owner,
     surface: usize,
     id: SessionId,
     size: nsh_core::Size<nsh_core::Points>,
-    back_action: fn(Ui) -> bool,
-    install_stores: fn(Ui, Ui, usize) -> crate::stores::window::SecondaryStores,
+    back_action: fn(nsh_core::prelude::Owner) -> bool,
+    install_stores: fn(
+        nsh_core::prelude::Owner,
+        nsh_core::prelude::Owner,
+        usize,
+    ) -> crate::stores::window::SecondaryStores,
 ) -> impl IntoElement {
-    let initial = crate::root::player_windows::on_surface_untracked(parent.owner, surface).unwrap();
+    let initial = crate::root::player_windows::on_surface_untracked(parent, surface).unwrap();
     // Before anything reads a size: this window's guide, controls and video
     // lay out in it, not in the main window.
     let viewport = crate::kit::viewport::provide(size);
-    let local = Ui::new();
+    let local = nsh_core::prelude::Owner::current();
     // This presentation controls the already-mounted native surface. The
     // catalog and settings are shared; overlays and input state are fresh.
-    let local_touch = crate::kit::facts::TouchHook::new(move || local.touched());
+    let local_touch =
+        crate::kit::facts::TouchHook::new(move || crate::root::chrome::touched(local));
     let crate::stores::window::SecondaryStores {
         channels_list: local_channels_list,
         chooser: local_chooser,
@@ -546,12 +556,23 @@ fn player_content(
     // A window opened on a channel plays it full screen; New window's opens
     // on its guide.
     if initial.playing {
-        crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
+        crate::root::chrome::apply(
+            local,
+            crate::root::chrome::ChromeCommand::ApplyMode(
+                crate::kit::mode::Action::EnterFullscreen,
+            ),
+        );
     }
-    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::SetInput(crate::Input::Pointer));
-    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::SetLastPress(crate::Input::Pointer));
+    crate::root::chrome::apply(
+        local,
+        crate::root::chrome::ChromeCommand::SetInput(crate::Input::Pointer),
+    );
+    crate::root::chrome::apply(
+        local,
+        crate::root::chrome::ChromeCommand::SetLastPress(crate::Input::Pointer),
+    );
     crate::root::player::command(
-        local.owner,
+        local,
         crate::root::player::PlayerCommand::SetPaused(initial.paused),
     );
     if !initial.playing
@@ -561,21 +582,21 @@ fn player_content(
         crate::guide::lists::show_channel(local, channel);
     }
     follow_clock(
-        move || crate::root::guide::focus_now(parent.owner),
+        move || crate::root::guide::focus_now(parent),
         move |now, view| {
             crate::root::guide::command(
-                local.owner,
+                local,
                 crate::root::guide::GuideCommand::Tick { now, view },
             );
         },
-        move || crate::guide::lists::view(local.owner),
+        move || crate::guide::lists::view(local),
     );
     local_media.seed(initial.volume, initial.audio_delay);
     effect(move || {
-        let paused = crate::root::player::paused(local.owner);
+        let paused = crate::root::player::paused(local);
         untracked(|| {
             crate::root::player_windows::command(
-                parent.owner,
+                parent,
                 crate::root::player_windows::WindowCommand::SetPaused(id, paused),
             )
         });
@@ -584,7 +605,7 @@ fn player_content(
         let volume = local_media.volume();
         untracked(|| {
             crate::root::player_windows::command(
-                parent.owner,
+                parent,
                 crate::root::player_windows::WindowCommand::SetVolume(id, volume),
             )
         });
@@ -593,24 +614,24 @@ fn player_content(
         let delay = local_media.delay_ms();
         untracked(|| {
             crate::root::player_windows::command(
-                parent.owner,
+                parent,
                 crate::root::player_windows::WindowCommand::SetAudioDelay(id, delay),
             )
         });
     });
     effect(move || {
-        let muted = !audible(parent.owner, id);
+        let muted = !audible(parent, id);
         untracked(|| local_media.set_local_muted(muted));
     });
     effect(move || {
-        if let Some(key) = crate::root::player::player(parent.owner)
+        if let Some(key) = crate::root::player::player(parent)
             .stream(surface)
             .key
             .get()
         {
             untracked(|| {
                 crate::root::player_windows::command(
-                    parent.owner,
+                    parent,
                     crate::root::player_windows::WindowCommand::Retarget(id, key),
                 )
             });
@@ -620,7 +641,7 @@ fn player_content(
     crate::wiring::navigation::keep_window_reachable(window.clone());
     WINDOWS.with(|w| w.borrow_mut().open.insert(surface, window.clone()));
     follow_lists(local);
-    crate::wiring::data::pages::bind_window(local.owner, surface);
+    crate::wiring::data::pages::bind_window(local, surface);
     crate::guide::lists::bind_categories(local);
     let input = stored(Some(crate::wiring::navigation::bind_input(local)));
     crate::playback::pip::bind(local);
@@ -630,7 +651,7 @@ fn player_content(
     // playing.
     let was_playing = std::cell::Cell::new(initial.playing);
     effect(move || {
-        let playing = crate::root::player_windows::sessions(parent.owner)
+        let playing = crate::root::player_windows::sessions(parent)
             .into_iter()
             .find(|s| s.id == id)
             .map(|s| s.playing);
@@ -640,18 +661,23 @@ fn player_content(
                 crate::playback::pip::exit(local, iptv_presentation::pip_window::Exit::BackToApp);
                 batch(|| {
                     crate::root::player::command(
-                        local.owner,
+                        local,
                         crate::root::player::PlayerCommand::SetPendingZap(None),
                     );
                     crate::root::guide::command(
-                        local.owner,
+                        local,
                         crate::root::guide::GuideCommand::ResetBrowsePlayback,
                     );
                     crate::root::player::command(
-                        local.owner,
+                        local,
                         crate::root::player::PlayerCommand::SetPaused(false),
                     );
-                    crate::root::chrome::apply(local.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
+                    crate::root::chrome::apply(
+                        local,
+                        crate::root::chrome::ChromeCommand::ApplyMode(
+                            crate::kit::mode::Action::ReturnToBrowse,
+                        ),
+                    );
                 });
             });
         }
@@ -673,7 +699,7 @@ fn player_content(
         }
         FOCUSED.with(|f| {
             if focused {
-                f.set(Some((surface, local.owner, local.playback)));
+                f.set(Some((surface, local)));
             } else if f.get().is_some_and(|(s, ..)| s == surface) {
                 f.set(None);
             }
@@ -698,8 +724,8 @@ fn player_content(
     // Leaving full screen for its guide closes the panels, as in the main
     // window.
     effect(move || {
-        if crate::root::chrome::mode(local.owner) != crate::ViewMode::Fullscreen {
-            crate::root::panels::command(local.owner, crate::root::panels::PanelCommand::Hide);
+        if crate::root::chrome::mode(local) != crate::ViewMode::Fullscreen {
+            crate::root::panels::command(local, crate::root::panels::PanelCommand::Hide);
         }
     });
     crate::playback::browse_playback::bind(local);
@@ -726,7 +752,7 @@ fn player_content(
     // its view mode puts its player (the guide's preview, full screen,
     // beside the channel list), as in the main window.
     let video_rect = move || {
-        if crate::playback::pip::in_window(local.owner) {
+        if crate::playback::pip::in_window(local) {
             let w = crate::kit::viewport::size();
             return (0.0, 0.0, w.width.0, w.height.0);
         }
@@ -746,29 +772,32 @@ fn player_content(
             if e.phase == nsh_core::TouchPhase::Start {
                 crate::kit::toast::set_active(surface);
             }
-            crate::root::chrome::pointer_down(local.owner, e)
+            crate::root::chrome::pointer_down(local, e)
         })
         .on_mouse_enter(move |e: &MouseEvent| {
             let at = e.page_position;
             crate::wiring::navigation::pointer_entered(surface, at.x.0, at.y.0);
-            if !crate::playback::pip::in_window(local.owner)
+            if !crate::playback::pip::in_window(local)
                 && !untracked(|| {
-                    local.overlay_open(crate::kit::overlay::Overlay::keeps_pointer_from_play_bar)
+                    crate::wiring::navigation::overlay_open(
+                        local,
+                        crate::kit::overlay::Overlay::keeps_pointer_from_play_bar,
+                    )
                 })
             {
-                local.touched();
+                crate::root::chrome::touched(local);
                 crate::playback::play_bar::pointer_moved(local);
             }
         })
         .on_mouse_move(move |event: &MouseEvent| {
-            if !crate::playback::pip::in_window(local.owner) {
+            if !crate::playback::pip::in_window(local) {
                 crate::wiring::navigation::pointer_moved(local, event);
             }
         })
         // Under the video, the guide's region colors (as in the main
         // window); none in the compact presentation, all video.
         .child(when(
-            move || !crate::playback::pip::in_window(local.owner),
+            move || !crate::playback::pip::in_window(local),
             move || crate::playback::panels::backdrop(local),
         ))
         // One video view for the window's life: the view mode moves it
@@ -778,7 +807,7 @@ fn player_content(
                 .test_id(&format!("auxiliary-video-{}", id.0))
                 .prop("surface", move || serde_json::json!(surface))
                 .prop("compact", move || {
-                    serde_json::json!(crate::playback::pip::in_window(local.owner))
+                    serde_json::json!(crate::playback::pip::in_window(local))
                 })
                 .absolute()
                 .left(move || px(video_rect().0))
@@ -787,14 +816,15 @@ fn player_content(
                 .h(move || px(video_rect().3)),
         )
         .child(when(
-            move || crate::playback::pip::in_window(local.owner),
+            move || crate::playback::pip::in_window(local),
             move || crate::playback::pip_window::chrome(local),
         ))
         .child(when(
-            move || !crate::playback::pip::in_window(local.owner),
+            move || !crate::playback::pip::in_window(local),
             move || {
                 let window = window.clone();
-                let fullscreen = move || crate::root::chrome::mode(local.owner) == crate::ViewMode::Fullscreen;
+                let fullscreen =
+                    move || crate::root::chrome::mode(local) == crate::ViewMode::Fullscreen;
                 view()
                     .absolute()
                     .inset_0()
@@ -815,7 +845,7 @@ fn player_content(
                             .inset_0()
                             .label(move || tr("Video"))
                             .on_press(move |event: &PressEvent| {
-                                local.touched();
+                                crate::root::chrome::touched(local);
                                 crate::wiring::navigation::toggle_panels(local);
                                 if event.clicks == 2 {
                                     let full = window.state().is_some_and(|s| {
@@ -833,18 +863,18 @@ fn player_content(
                     .child(crate::playback::player_panels::layer(local))
                     .child(crate::screens::channels_view::layer(
                         local_channels_list,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                     ))
                     .child(crate::screens::search_view::layer(
                         local_search,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                         move || crate::kit::overlay::Overlay::Search.accessibility_covered(local),
                     ))
                     .child(crate::wiring::navigation::menu_layer(
                         local_menu,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                         move || crate::kit::overlay::Overlay::Menu.accessibility_hidden(local),
                         move || {
@@ -855,7 +885,7 @@ fn player_content(
                         },
                         move || {
                             if crate::playback::play_bar::shows(local) {
-                                crate::playback::play_bar::height(local.owner, local.playback) + 8.0
+                                crate::playback::play_bar::height(local) + 8.0
                             } else {
                                 40.0
                             }
@@ -863,22 +893,21 @@ fn player_content(
                     ))
                     .child(crate::library_ui::organization_view::layer(
                         local_organization,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                         move || {
                             crate::kit::overlay::Overlay::Organization.accessibility_covered(local)
                         },
-                        move || crate::root::organization::inline_layout(local.owner),
+                        move || crate::root::organization::inline_layout(local),
                     ))
                     .child(crate::wiring::navigation::chooser_layer(
                         local_chooser,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                         false,
                         move || {
                             if crate::playback::play_bar::shows(local) {
-                                crate::playback::play_bar::height(local.owner, local.playback)
-                                    + 16.0
+                                crate::playback::play_bar::height(local) + 16.0
                             } else {
                                 40.0
                             }
@@ -889,7 +918,7 @@ fn player_content(
                     // A protected channel's PIN, asked where it was picked.
                     .child(crate::screens::parental_view::layer(
                         local_parental,
-                        local.kit(),
+                        crate::root::chrome::kit(local),
                         local_touch,
                     ))
                     .child(crate::playback::play_bar::layer(local, back_action))
@@ -897,13 +926,8 @@ fn player_content(
         ))
         // Its own notice line, over everything else (also while compact).
         .child(crate::kit::toast::window_layer(surface, move || {
-            if !crate::playback::pip::in_window(local.owner)
-                && crate::playback::play_bar::shows(local)
-            {
-                crate::kit::toast::Placement::BottomAbove(crate::playback::play_bar::height(
-                    local.owner,
-                    local.playback,
-                ))
+            if !crate::playback::pip::in_window(local) && crate::playback::play_bar::shows(local) {
+                crate::kit::toast::Placement::BottomAbove(crate::playback::play_bar::height(local))
             } else {
                 crate::kit::toast::Placement::Bottom
             }

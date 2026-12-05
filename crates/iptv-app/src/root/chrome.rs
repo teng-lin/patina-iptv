@@ -2,7 +2,7 @@
 
 use nsh_core::prelude::*;
 
-use crate::kit::facts::{InputFacts, Kit, SettingsFacts, ThemeFacts};
+use crate::kit::facts::{InputFacts, Kit, SettingsFacts, ThemeFacts, TouchHook};
 use crate::kit::overlay::Overlay;
 use crate::kit::ui_kit;
 use crate::shell::{desktop, startup_view};
@@ -148,18 +148,35 @@ pub(crate) fn pointer_input(owner: Owner) {
     apply(owner, ChromeCommand::PointerInput);
 }
 
+/// A foreground UI surface color: clear in guide/full-screen modes, tinted
+/// in overlay mode according to `appearance.ui_transparency`.
+pub(crate) fn surface(owner: Owner, rgb_hex: u32) -> Rgba {
+    let alpha = match mode(owner) {
+        ViewMode::Overlay => {
+            crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(owner))
+        }
+        ViewMode::Guide | ViewMode::Fullscreen => 0x00,
+    };
+    crate::tint(rgb_hex, alpha)
+}
+
+/// Touch hook for converted views and kit helpers.
+pub(crate) fn touch_hook(owner: Owner) -> TouchHook {
+    TouchHook::new(move || touched(owner))
+}
+
 /// A touch or click on any control: updates input mode and runs window-level
 /// touch side effects (cancelling pending external handoff outside PIN entry,
 /// clearing pending zap, noting browse activity, and claiming the focused row).
-pub(crate) fn touched(owner: Owner, top_overlay: Option<Overlay>, on_activity: impl FnOnce()) {
+pub(crate) fn touched(owner: Owner) {
     apply(owner, ChromeCommand::Touched);
-    if top_overlay != Some(Overlay::Parental) {
+    if crate::wiring::navigation::top_overlay(owner) != Some(Overlay::Parental) {
         crate::playback::external_player::cancel_pending(owner);
     }
     crate::root::player::command(
         owner,
         crate::root::player::PlayerCommand::SetPendingZap(None),
     );
-    on_activity();
+    crate::playback::browse_playback::activity(owner);
     crate::root::guide::command(owner, crate::root::guide::GuideCommand::ClaimRow);
 }

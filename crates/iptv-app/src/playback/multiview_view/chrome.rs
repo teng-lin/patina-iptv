@@ -18,7 +18,7 @@ use crate::kit::i18n::tr;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::playback::multiview;
 use crate::theme::{RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, channel_name, tint};
+use crate::{channel_name, tint};
 
 /// The toolbar's band at the top center (px): a tile's buttons keep out
 /// of it.
@@ -38,15 +38,18 @@ fn target() -> f32 {
 }
 
 fn panel(owner: Owner) -> Rgba {
-    tint(crate::root::shared::theme(owner).background.panel, PANEL_ALPHA)
+    tint(
+        crate::root::shared::theme(owner).background.panel,
+        PANEL_ALPHA,
+    )
 }
 
 /// Add screen (or the device's limit) and Exit multiview, at the top
 /// center.
-pub fn toolbar(ui: Ui) -> impl IntoElement {
+pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let shown = computed(move || multiview::chrome_shows(ui));
-    let limit = move || with_state(ui.owner, device_limit).flatten();
-    let pill = move |name: &'static str, act: fn(Ui), add: bool| {
+    let limit = move || with_state(ui, device_limit).flatten();
+    let pill = move |name: &'static str, act: fn(nsh_core::prelude::Owner), add: bool| {
         view()
             .role(AccessibilityRole::Button)
             .px(px(16.0))
@@ -77,7 +80,7 @@ pub fn toolbar(ui: Ui) -> impl IntoElement {
         move || {
             view()
                 .accessibility_elements_hidden(move || {
-                    with_state(ui.owner, |state| state.dialog().is_some()).unwrap_or(false)
+                    with_state(ui, |state| state.dialog().is_some()).unwrap_or(false)
                 })
                 .absolute()
                 .top(px(12.0))
@@ -94,7 +97,7 @@ pub fn toolbar(ui: Ui) -> impl IntoElement {
                         .px(px(8.0))
                         .py(px(6.0))
                         .rounded(px(RADIUS_LARGE))
-                        .bg(move || panel(ui.owner))
+                        .bg(move || panel(ui))
                         .on_mouse_enter(move |_: &MouseEvent| {
                             crate::playback::play_bar::hover(ui, true)
                         })
@@ -132,23 +135,23 @@ fn under_toolbar(tile: (f32, f32, f32, f32), buttons_w: f32, width: f32) -> bool
 /// Tile `index`'s Listen to this (when another tile is heard), enlarge
 /// (or reduce) and remove buttons, with two or more tiles while the
 /// pointer chrome shows.
-pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
-    let several = move || with_state(ui.owner, |m| m.tiles().len() > 1).unwrap_or(false);
+pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElement {
+    let several = move || with_state(ui, |m| m.tiles().len() > 1).unwrap_or(false);
     let shown = computed(move || multiview::chrome_shows(ui) && several());
     let name = move || {
-        crate::root::shared::data_version(ui.owner);
-        with_state(ui.owner, |m| {
+        crate::root::shared::data_version(ui);
+        with_state(ui, |m| {
             m.tiles().get(index).map(|t| channel_name(t.channel))
         })
         .flatten()
         .unwrap_or_default()
     };
-    let enlarged = move || with_state(ui.owner, |m| m.enlarged() == Some(index)).unwrap_or(false);
+    let enlarged = move || with_state(ui, |m| m.enlarged() == Some(index)).unwrap_or(false);
     // A player window beside multiview may have the sound (#459): then
     // every tile offers Listen to this.
     let heard = move || {
-        with_state(ui.owner, |m| m.heard_index() == index).unwrap_or(true)
-            && crate::root::player_windows::audible(ui.owner).is_none()
+        with_state(ui, |m| m.heard_index() == index).unwrap_or(true)
+            && crate::root::player_windows::audible(ui).is_none()
     };
     let size = target();
     let buttons_w = move || {
@@ -157,14 +160,14 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
     };
     // From the tile's left edge: at its top right, unless the toolbar is there.
     let left = move || {
-        let rect = multiview::tile_rect(ui.owner, index).unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let rect = multiview::tile_rect(ui, index).unwrap_or((0.0, 0.0, 0.0, 0.0));
         if under_toolbar(rect, buttons_w(), crate::kit::viewport::size().width.0) {
             INSET
         } else {
             rect.2 - INSET - buttons_w()
         }
     };
-    let button = move |icon: Box<dyn Fn() -> Icon>, act: fn(Ui, usize)| {
+    let button = move |icon: Box<dyn Fn() -> Icon>, act: fn(nsh_core::prelude::Owner, usize)| {
         view()
             .role(AccessibilityRole::Button)
             .w(px(size))
@@ -172,7 +175,7 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
             .rounded(px(size / 2.0))
             .items_center()
             .justify_center()
-            .bg(move || panel(ui.owner))
+            .bg(move || panel(ui))
             .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA * 3)))
             .on_press(move || act(ui, index))
             .child(
@@ -227,10 +230,10 @@ pub fn tile_buttons(ui: Ui, index: usize) -> impl IntoElement {
 
 /// The keys' hint at the top center: OK opens the tile's menu, Back
 /// watches it full screen. It goes with the first key or after a while.
-pub fn hint(ui: Ui) -> impl IntoElement {
+pub fn hint(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let shown = move || {
-        ui.keys_shown()
-            && with_state(ui.owner, |m| {
+        crate::root::chrome::keys_shown(ui)
+            && with_state(ui, |m| {
                 m.hint() && m.dialog().is_none() && m.pick().is_none()
             })
             .unwrap_or(false)
@@ -248,7 +251,7 @@ pub fn hint(ui: Ui) -> impl IntoElement {
                     .px(px(14.0))
                     .py(px(5.0))
                     .rounded(px(RADIUS_LARGE))
-                    .bg(move || panel(ui.owner))
+                    .bg(move || panel(ui))
                     .text_size(px(OSD_BADGE))
                     .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
             )

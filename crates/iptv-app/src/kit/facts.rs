@@ -43,6 +43,22 @@ impl SettingsFacts {
     }
 }
 
+/// Read-only projection of the app-wide favorites set signal.
+#[derive(Clone, Copy)]
+pub(crate) struct FavoritesFacts {
+    favorites: Signal<std::collections::BTreeSet<usize>>,
+}
+
+impl FavoritesFacts {
+    pub(crate) fn new(favorites: Signal<std::collections::BTreeSet<usize>>) -> Self {
+        Self { favorites }
+    }
+
+    pub(crate) fn with<R>(self, read: impl FnOnce(&std::collections::BTreeSet<usize>) -> R) -> R {
+        self.favorites.with(read)
+    }
+}
+
 /// Read-only projection of a window's input mode signal.
 #[derive(Clone, Copy)]
 pub(crate) struct InputFacts {

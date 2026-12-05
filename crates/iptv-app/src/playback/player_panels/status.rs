@@ -12,7 +12,7 @@ use super::words::{failure_message, waiting_text};
 use super::{PANEL_ALPHA, WHITE};
 use crate::kit::fonts::{OSD_BADGE, OSD_TEXT, OSD_TITLE};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, Ui, ViewMode, channel_name, tint};
+use crate::{Playback, ViewMode, channel_name, tint};
 
 /// What the status layer shows over the video.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,16 +28,16 @@ enum Status {
     Over,
 }
 
-fn status_of(ui: Ui) -> Status {
-    let channel = crate::root::player::playing(ui.owner);
-    let demand = crate::playback::on_demand::active(ui.owner);
+fn status_of(ui: nsh_core::prelude::Owner) -> Status {
+    let channel = crate::root::player::playing(ui);
+    let demand = crate::playback::on_demand::active(ui);
     if channel.is_none() && !demand {
         return Status::Hidden;
     }
-    if crate::root::chrome::mode(ui.owner) == ViewMode::Overlay {
+    if crate::root::chrome::mode(ui) == ViewMode::Overlay {
         return Status::Hidden; // the guide covers the video
     }
-    if crate::playback::multiview::is_open(ui.owner) {
+    if crate::playback::multiview::is_open(ui) {
         return Status::Hidden; // each tile shows its own
     }
     let detail_text = |detail: &str| match detail {
@@ -46,12 +46,9 @@ fn status_of(ui: Ui) -> Status {
         "no account" => tr("no account").to_owned(),
         _ => detail.to_owned(),
     };
-    let catch_up = matches!(
-        crate::root::player::playback(ui.owner),
-        Playback::CatchUp { .. }
-    );
-    let now = ui.now_ms();
-    crate::root::player::player(ui.owner)
+    let catch_up = matches!(crate::root::player::playback(ui), Playback::CatchUp { .. });
+    let now = crate::root::shared::now_ms(ui);
+    crate::root::player::player(ui)
         .main()
         .health
         .with(|h| match (h.phase(), h.failure()) {
@@ -62,7 +59,7 @@ fn status_of(ui: Ui) -> Status {
                     "Can't play {name}",
                     &[(
                         "name",
-                        crate::playback::on_demand::title(ui.owner)
+                        crate::playback::on_demand::title(ui)
                             .unwrap_or_else(|| channel_name(channel.unwrap_or(0)))
                             .as_str()
                             .into(),
@@ -93,22 +90,22 @@ fn status_of(ui: Ui) -> Status {
 }
 
 /// The status over the video, in the player's rectangle.
-pub fn status(ui: Ui) -> impl IntoElement {
+pub fn status(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let status = computed(move || status_of(ui));
-    let compact = move || crate::root::chrome::mode(ui.owner) == ViewMode::Guide;
-    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
+    let compact = move || crate::root::chrome::mode(ui) == ViewMode::Guide;
+    let panel = move || tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA);
     let size = move |full: f32| px(if compact() { full * 0.6 } else { full });
     let waiting = move || matches!(status.get(), Status::Waiting(_));
     let card = move || matches!(status.get(), Status::Failed { .. } | Status::Over);
     let secondary = move || tint(WHITE, TEXT_SECONDARY_ALPHA);
     let retry_active = move || {
-        !ui.any_overlay_open()
+        !crate::wiring::navigation::any_overlay_open(ui)
             && !crate::playback::play_bar::captures(ui)
-            && !crate::root::panels::captures_input(ui.owner)
+            && !crate::root::panels::captures_input(ui)
     };
-    let retry_keys = move || ui.keys_shown() && retry_active();
+    let retry_keys = move || crate::root::chrome::keys_shown(ui) && retry_active();
     view()
-        .accessibility_elements_hidden(move || ui.any_overlay_open())
+        .accessibility_elements_hidden(move || crate::wiring::navigation::any_overlay_open(ui))
         .absolute()
         .left(move || px(crate::playback::video::rect(ui).0))
         .top(move || px(crate::playback::video::rect(ui).1))
@@ -133,8 +130,7 @@ pub fn status(ui: Ui) -> impl IntoElement {
         }))
         .child(when(card, move || {
             let failed = move || matches!(status.get(), Status::Failed { .. });
-            let full =
-                move || (failed() || crate::playback::on_demand::active(ui.owner)) && !compact();
+            let full = move || (failed() || crate::playback::on_demand::active(ui)) && !compact();
             view()
                 .items_center()
                 .gap(size(10.0))
@@ -146,7 +142,7 @@ pub fn status(ui: Ui) -> impl IntoElement {
                 .child(
                     text(move || match status.get() {
                         Status::Failed { title, .. } => title,
-                        _ if crate::playback::on_demand::active(ui.owner) => {
+                        _ if crate::playback::on_demand::active(ui) => {
                             tr("Playback finished").into()
                         }
                         _ => tr("The program has ended").to_owned(),
@@ -158,7 +154,7 @@ pub fn status(ui: Ui) -> impl IntoElement {
                 .child(
                     text(move || match status.get() {
                         Status::Failed { message, .. } => message,
-                        _ if crate::playback::on_demand::active(ui.owner) => String::new(),
+                        _ if crate::playback::on_demand::active(ui) => String::new(),
                         _ => tr("Next (⏭) returns to live.").to_owned(),
                     })
                     .text_size(move || size(OSD_TEXT))
@@ -174,7 +170,7 @@ pub fn status(ui: Ui) -> impl IntoElement {
                 }))
                 .child(when(full, move || {
                     text(move || {
-                        if crate::playback::on_demand::active(ui.owner) && !failed() {
+                        if crate::playback::on_demand::active(ui) && !failed() {
                             tr("Play again").to_owned()
                         } else if retry_keys() {
                             tr("OK  Try again").to_owned()
@@ -196,7 +192,7 @@ pub fn status(ui: Ui) -> impl IntoElement {
                     .text_color(rgb(WHITE))
                     .bg(move || {
                         tint(
-                            crate::root::shared::theme(ui.owner).accent.main,
+                            crate::root::shared::theme(ui).accent.main,
                             if retry_active() {
                                 FOCUS_ALPHA
                             } else {
@@ -207,13 +203,13 @@ pub fn status(ui: Ui) -> impl IntoElement {
                     .border(px(2.0))
                     .border_color(move || {
                         tint(
-                            crate::root::shared::theme(ui.owner).accent.light,
+                            crate::root::shared::theme(ui).accent.light,
                             if retry_active() { 255 } else { 0 },
                         )
                     })
                     .on_press(move || {
-                        ui.touched();
-                        if crate::playback::on_demand::active(ui.owner) && !failed() {
+                        crate::root::chrome::touched(ui);
+                        if crate::playback::on_demand::active(ui) && !failed() {
                             crate::playback::player::toggle_pause(ui);
                         } else {
                             crate::playback::player::retry(ui);

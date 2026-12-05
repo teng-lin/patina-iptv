@@ -151,7 +151,7 @@ pub(crate) fn open_from_empty(owner: Owner) -> bool {
 /// The missing favorites the banner tells about now: none while a draft
 /// is open, the view is empty (its empty state says it) or the person
 /// dismissed this set.
-pub(crate) fn banner_missing(owner: Owner, _screens: crate::ScreensUi) -> Option<Vec<Key>> {
+pub(crate) fn banner_missing(owner: Owner) -> Option<Vec<Key>> {
     let missing = shown_missing(owner);
     let draft = crate::root::organization::guide_order_open(owner);
     let empty = crate::root::guide::list_len(owner) == 0;
@@ -160,8 +160,8 @@ pub(crate) fn banner_missing(owner: Owner, _screens: crate::ScreensUi) -> Option
 }
 
 /// Whether the banner shows (the Favorites group menu offers to dismiss it).
-pub(crate) fn banner_shown(owner: Owner, screens: crate::ScreensUi) -> bool {
-    untracked(|| banner_missing(owner, screens)).is_some()
+pub(crate) fn banner_shown(owner: Owner) -> bool {
+    untracked(|| banner_missing(owner)).is_some()
 }
 
 /// Hides the banner until the set of missing favorites changes.

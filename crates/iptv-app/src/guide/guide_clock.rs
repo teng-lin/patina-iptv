@@ -2,26 +2,22 @@
 
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::guide::clock::{next_tick, now_minute};
 use crate::host::reload_time_zone;
 
 /// Moves the guide's now when the minute changed.
-pub fn tick(ui: Ui) {
+pub fn tick(ui: nsh_core::prelude::Owner) {
     reload_time_zone();
     let now = now_minute();
-    if crate::root::guide::focus_now(ui.owner) != now {
+    if crate::root::guide::focus_now(ui) != now {
         // The focus is on a row of the list on screen.
-        let view = crate::guide::lists::view(ui.owner);
-        crate::root::guide::command(
-            ui.owner,
-            crate::root::guide::GuideCommand::Tick { now, view },
-        );
+        let view = crate::guide::lists::view(ui);
+        crate::root::guide::command(ui, crate::root::guide::GuideCommand::Tick { now, view });
     }
 }
 
 /// Ticks at every minute boundary of the current schedule's clock.
-pub fn start(ui: Ui) {
+pub fn start(ui: nsh_core::prelude::Owner) {
     // Synthetic work-counter journeys exclude unrelated minute-boundary work.
     #[cfg(feature = "test-support")]
     if crate::wiring::performance_probe::enabled() {

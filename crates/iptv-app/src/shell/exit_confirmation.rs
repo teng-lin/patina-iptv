@@ -6,7 +6,7 @@ use iptv_core::capabilities::Host;
 use iptv_settings::{Target, keys};
 use nsh_core::prelude::*;
 
-use crate::{Ui, kit::i18n::tr};
+use crate::kit::i18n::tr;
 
 const WINDOW_MS: u64 = 2_000;
 fn prompt() -> &'static str {
@@ -25,10 +25,13 @@ pub(crate) fn enabled(owner: Owner) -> bool {
 
 /// Consume the first Back. A second Back in the window falls through the
 /// platform handler so Android returns to the launcher normally.
-pub(crate) fn press(ui: Ui) -> bool {
-    let now = ui.now_ms();
-    if crate::root::chrome::exit_deadline_untracked(ui.owner).is_some_and(|at| now < at) {
-        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(None));
+pub(crate) fn press(ui: nsh_core::prelude::Owner) -> bool {
+    let now = crate::root::shared::now_ms(ui);
+    if crate::root::chrome::exit_deadline_untracked(ui).is_some_and(|at| now < at) {
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::SetExitDeadline(None),
+        );
         return false;
     }
 
@@ -37,12 +40,18 @@ pub(crate) fn press(ui: Ui) -> bool {
         .max(recommended.controls_ms)
         .max(recommended.text_ms);
     let deadline = now.saturating_add(window);
-    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(Some(deadline)));
+    crate::root::chrome::apply(
+        ui,
+        crate::root::chrome::ChromeCommand::SetExitDeadline(Some(deadline)),
+    );
     announce_for_accessibility(prompt());
-    ui.owner.run(|| {
+    ui.run(|| {
         let _timer = set_timeout(Duration::from_millis(window), move || {
-            if crate::root::chrome::exit_deadline_untracked(ui.owner) == Some(deadline) {
-                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(None));
+            if crate::root::chrome::exit_deadline_untracked(ui) == Some(deadline) {
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::SetExitDeadline(None),
+                );
             }
         });
     });

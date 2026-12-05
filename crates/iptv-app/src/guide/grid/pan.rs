@@ -22,15 +22,13 @@ use crate::guide::timeline::{Band, MARGIN, SLOP, Timeline};
 use iptv_presentation::guide::view_range;
 use nsh_core::prelude::*;
 
-use crate::Ui;
-
 /// One display frame, for the first step of a fling.
 const FRAME_S: f32 = 1.0 / 60.0;
 
 /// The panned view, shared by the grid's parts (`Copy`).
 #[derive(Clone, Copy)]
 pub(crate) struct Pan {
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     model: Stored<Timeline>,
     /// The program area's width (dp): [`VISIBLE`] minutes span it.
     width: Signal<f32>,
@@ -54,21 +52,21 @@ pub(crate) struct Pan {
 
 impl Pan {
     /// The window's state this pan belongs to.
-    pub(super) fn ui(&self) -> Ui {
+    pub(super) fn ui(&self) -> nsh_core::prelude::Owner {
         self.ui
     }
 
-    pub(crate) fn new(ui: Ui, width: Signal<f32>) -> Pan {
-        let focus = crate::root::guide::focus_untracked(ui.owner);
+    pub(crate) fn new(ui: nsh_core::prelude::Owner, width: Signal<f32>) -> Pan {
+        let focus = crate::root::guide::focus_untracked(ui);
         let (window, now) = (focus.window, focus.now);
-        let bounds = view_range(&crate::guide::lists::view(ui.owner), now);
+        let bounds = view_range(&crate::guide::lists::view(ui), now);
         let model = Timeline::new(window, bounds);
         let band = Band::around(model.view());
         let pan = Pan {
             ui,
             model: stored(model),
             width,
-            span: computed(move || crate::root::guide::focus_visible(ui.owner)),
+            span: computed(move || crate::root::guide::focus_visible(ui)),
             band: signal(band),
             clip: signal(window),
             offset: animated_value(0.0),
@@ -120,10 +118,10 @@ impl Pan {
     fn follow_focus(self) {
         let ui = self.ui;
         effect(move || {
-            ui.guide_data();
-            let focus = crate::root::guide::focus(ui.owner);
+            crate::root::shared::guide_data(ui);
+            let focus = crate::root::guide::focus(ui);
             let (window, now, span) = (focus.window, focus.now, focus.visible);
-            let bounds = untracked(|| view_range(&crate::guide::lists::view(ui.owner), now));
+            let bounds = untracked(|| view_range(&crate::guide::lists::view(ui), now));
             self.model.with(|m| {
                 m.set_span(span);
                 m.set_bounds(bounds);
@@ -154,7 +152,7 @@ impl Pan {
         if self.slid.with(|s| std::mem::replace(s, slide)) != slide {
             self.offset.set(slide);
         }
-        let now = crate::root::guide::focus_now_untracked(self.ui.owner);
+        let now = crate::root::guide::focus_now_untracked(self.ui);
         let away = self.model.with(|m| m.away_from_now(now));
         if self.away.get_untracked() != away {
             self.away.set(away);
@@ -167,12 +165,12 @@ impl Pan {
             return;
         }
         let window = self.model.with(|m| m.window());
-        let view = crate::guide::lists::view(self.ui.owner);
+        let view = crate::guide::lists::view(self.ui);
         // The pan moves the focus along its row: still the anchored
         // channel. `PanTo` moves the anchor first, so browse playback never
         // sees the new focus without it.
         crate::root::guide::command(
-            self.ui.owner,
+            self.ui,
             crate::root::guide::GuideCommand::PanTo { window, view },
         );
         self.show();
@@ -184,36 +182,33 @@ impl Pan {
     /// the focus keeps that anchor; any other focus has none.
     fn anchor(&self) {
         let ui = self.ui;
-        let focus = crate::root::guide::focus_untracked(ui.owner);
-        let Some(channel) = untracked(|| crate::guide::lists::focused_channel(ui.owner))
+        let focus = crate::root::guide::focus_untracked(ui);
+        let Some(channel) = untracked(|| crate::guide::lists::focused_channel(ui))
             .and_then(|ch| crate::wiring::runtime_owner::schedule().channel_key(ch))
         else {
             return crate::root::guide::command(
-                ui.owner,
+                ui,
                 crate::root::guide::GuideCommand::SetPanAnchor(None),
             );
         };
-        let current_anchor = crate::root::guide::pan_anchor_untracked(ui.owner);
+        let current_anchor = crate::root::guide::pan_anchor_untracked(ui);
         let held = current_anchor
             .as_ref()
             .is_some_and(|a| a.holds(&channel, &focus));
         if held {
             return;
         }
-        let next = focused(ui.owner)
+        let next = focused(ui)
             .2
             .then(|| iptv_presentation::browse_playback::PanAnchor::new(channel, &focus));
         if next.is_some() || current_anchor.is_some() {
-            crate::root::guide::command(
-                ui.owner,
-                crate::root::guide::GuideCommand::SetPanAnchor(next),
-            );
+            crate::root::guide::command(ui, crate::root::guide::GuideCommand::SetPanAnchor(next));
         }
     }
 
     /// The platform found a horizontal drag: it pans from here.
     fn grabbed(&self) {
-        self.ui.touched();
+        crate::root::chrome::touched(self.ui);
         self.anchor();
         crate::playback::browse_playback::dragged(self.ui);
         self.fling.with(|g| *g += 1);
@@ -244,7 +239,7 @@ impl Pan {
         let schedule = crate::wiring::runtime_owner::schedule();
         for minute in [
             rest - MARGIN,
-            rest + crate::root::guide::focus_untracked(self.ui.owner).visible + MARGIN,
+            rest + crate::root::guide::focus_untracked(self.ui).visible + MARGIN,
         ] {
             crate::wiring::data::pages::want(&*schedule, minute);
         }
@@ -301,12 +296,12 @@ impl Pan {
     /// Straight to now's window (the Now button): the focused channel's
     /// live program, as Home.
     pub(crate) fn to_now(self) {
-        self.ui.touched();
+        crate::root::chrome::touched(self.ui);
         self.fling.with(|g| *g += 1);
         self.model.with(Timeline::cancel);
         // A click acts on the list on screen, not on a step still owed.
-        crate::guide::lists::forgo_preview(self.ui.owner);
-        crate::root::guide::command(self.ui.owner, crate::root::guide::GuideCommand::JumpToNow);
+        crate::guide::lists::forgo_preview(self.ui);
+        crate::root::guide::command(self.ui, crate::root::guide::GuideCommand::JumpToNow);
     }
 }
 

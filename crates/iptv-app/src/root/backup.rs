@@ -2,7 +2,6 @@
 
 use nsh_core::prelude::Owner;
 
-use crate::Ui;
 use crate::stores::backup::Pickers;
 use crate::stores::window::WindowStores;
 
@@ -38,20 +37,20 @@ pub(crate) fn offered(key: &str) -> bool {
     )
 }
 
-pub(crate) fn probe_pickers(ui: Ui) {
-    if let Some(store) = WindowStores::of(ui.owner).backup {
+pub(crate) fn probe_pickers(ui: nsh_core::prelude::Owner) {
+    if let Some(store) = WindowStores::of(ui).backup {
         store.probe_pickers();
     }
 }
 
-pub(crate) fn export(ui: Ui) {
-    if let Some(store) = WindowStores::of(ui.owner).backup {
+pub(crate) fn export(ui: nsh_core::prelude::Owner) {
+    if let Some(store) = WindowStores::of(ui).backup {
         store.export();
     }
 }
 
-pub(crate) fn request_restore(ui: Ui) {
-    if let Some(store) = WindowStores::of(ui.owner).backup {
+pub(crate) fn request_restore(ui: nsh_core::prelude::Owner) {
+    if let Some(store) = WindowStores::of(ui).backup {
         store.request_restore();
     }
 }

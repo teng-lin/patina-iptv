@@ -5,7 +5,6 @@ use std::rc::Rc;
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::kit::overlay::Overlay;
 use crate::stores::updates::{UpdatesHooks, UpdatesStore};
 use crate::stores::window::WindowStores;
@@ -52,24 +51,26 @@ pub(crate) fn notice_key(owner: Owner, action: Action) {
     }
 }
 
-pub(crate) fn hooks(ui: Ui) -> UpdatesHooks {
+pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> UpdatesHooks {
     UpdatesHooks {
-        top_overlay_is_app_update: Rc::new(move || ui.top_overlay() == Some(Overlay::AppUpdate)),
+        top_overlay_is_app_update: Rc::new(move || {
+            crate::wiring::navigation::top_overlay(ui) == Some(Overlay::AppUpdate)
+        }),
         no_other_overlay_open: Rc::new(move || {
             Overlay::ALL
                 .into_iter()
                 .filter(|overlay| *overlay != Overlay::AppUpdateNotice)
                 .all(|overlay| !overlay.is_open(ui))
         }),
-        back_controls: Rc::new(move || ui.back_controls()),
+        back_controls: Rc::new(move || crate::root::chrome::back_controls(ui)),
         settings_guarded: Rc::new(move |then| {
-            crate::wiring::navigation::settings_guarded(ui.owner, then);
+            crate::wiring::navigation::settings_guarded(ui, then);
         }),
         close_after_shutdown: Rc::new(move || {
-            crate::wiring::navigation::close_after_shutdown(ui.owner);
+            crate::wiring::navigation::close_after_shutdown(ui);
         }),
         flush_bookmarks: Rc::new(move || {
-            crate::playback::player::watch_time::flush(ui.owner);
+            crate::playback::player::watch_time::flush(ui);
         }),
         format_timestamp: Rc::new(|time| {
             format!(

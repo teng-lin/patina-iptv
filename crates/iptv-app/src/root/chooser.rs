@@ -10,7 +10,6 @@ use iptv_runtime::model::SourceId;
 use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::shell::ports::LiveTaskPort;
 use crate::shell::ports::chooser::LiveChooserPort;
 use crate::stores::chooser::{CastAction, CastQuery, ChooserHooks, ChooserStore};
@@ -21,53 +20,49 @@ fn store(owner: Owner) -> Option<ChooserStore> {
 }
 
 /// Creates a window's [`ChooserStore`] with its live port and hooks.
-pub(crate) fn build_chooser_store(ui: Ui, rt: Rc<Runtime>) -> ChooserStore {
+pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>) -> ChooserStore {
     let hooks = ChooserHooks {
-        picture_size: Rc::new(move |ch| {
-            crate::root::shared::picture_for_channel_untracked(ui.owner, ch)
-        }),
+        picture_size: Rc::new(move |ch| crate::root::shared::picture_for_channel_untracked(ui, ch)),
         set_picture_size: Rc::new(move |ch, size| match size {
             Some(size) => crate::root::shared::apply(
-                ui.owner,
+                ui,
                 crate::root::shared::SharedCommand::SetChannelPicture {
                     channel: ch.map(str::to_owned),
                     size,
                 },
             ),
             None => crate::root::shared::apply(
-                ui.owner,
+                ui,
                 crate::root::shared::SharedCommand::ApplyPictureToAll {
                     channel: ch.map(str::to_owned),
                 },
             ),
         }),
-        stream_key: Rc::new(move || {
-            crate::root::player::facts(ui.owner).and_then(|f| f.stream_key())
-        }),
+        stream_key: Rc::new(move || crate::root::player::facts(ui).and_then(|f| f.stream_key())),
         main_stream_key: Rc::new(move || {
-            crate::root::player::facts(ui.owner).and_then(|f| f.main_stream_key_untracked())
+            crate::root::player::facts(ui).and_then(|f| f.main_stream_key_untracked())
         }),
         tracks: Rc::new(move || {
-            crate::root::player::try_player(ui.owner)
+            crate::root::player::try_player(ui)
                 .map(|p| p.main().tracks.get_untracked())
                 .unwrap_or_default()
         }),
-        choose_track: Rc::new(move |k, value| crate::playback::media::choose(ui.owner, k, value)),
-        sleep_minutes: Rc::new(move || crate::root::media::sleep_minutes_untracked(ui.owner)),
-        set_sleep: Rc::new(move |minutes| crate::root::media::set_sleep(ui.owner, minutes)),
-        audio_delay_ms: Rc::new(move || crate::root::media::delay_ms_untracked(ui.owner)),
-        set_audio_delay_ms: Rc::new(move |ms| crate::root::media::set_delay_ms(ui.owner, ms)),
-        audible_volume: Rc::new(move || crate::root::media::audible_volume(ui.owner)),
-        set_volume: Rc::new(move |v| crate::root::media::set_volume(ui.owner, v)),
-        playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui.owner)),
+        choose_track: Rc::new(move |k, value| crate::playback::media::choose(ui, k, value)),
+        sleep_minutes: Rc::new(move || crate::root::media::sleep_minutes_untracked(ui)),
+        set_sleep: Rc::new(move |minutes| crate::root::media::set_sleep(ui, minutes)),
+        audio_delay_ms: Rc::new(move || crate::root::media::delay_ms_untracked(ui)),
+        set_audio_delay_ms: Rc::new(move |ms| crate::root::media::set_delay_ms(ui, ms)),
+        audible_volume: Rc::new(move || crate::root::media::audible_volume(ui)),
+        set_volume: Rc::new(move |v| crate::root::media::set_volume(ui, v)),
+        playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui)),
         resume_after_cast: Rc::new(move |channel| {
             crate::root::live_tune::cast_end(ui, Some(channel), None);
         }),
         play_recent: Rc::new(move |channel| crate::root::live_tune::play_recent(ui, channel)),
-        guide_now: Rc::new(move || crate::root::guide::focus_now_untracked(ui.owner)),
+        guide_now: Rc::new(move || crate::root::guide::focus_now_untracked(ui)),
         channel_number: Rc::new(move |ch| {
             let schedule = crate::wiring::runtime_owner::schedule();
-            crate::root::guide::facts(ui.owner).map_or(0, |f| f.channel_number(ch, &*schedule))
+            crate::root::guide::facts(ui).map_or(0, |f| f.channel_number(ch, &*schedule))
         }),
         play_bar_label: Rc::new(move |control| crate::playback::play_bar::label(ui, control)),
         play_bar_activate: Rc::new(move |control, window| {
@@ -75,14 +70,14 @@ pub(crate) fn build_chooser_store(ui: Ui, rt: Rc<Runtime>) -> ChooserStore {
         }),
         play_bar_overflow: Rc::new(move |width| crate::playback::play_bar::overflow(ui, width)),
         cast_state: Rc::new(move |query| match query {
-            CastQuery::IsBusy => crate::root::cast::is_busy(ui.owner),
+            CastQuery::IsBusy => crate::root::cast::is_busy(ui),
             CastQuery::DestinationSelected(value) => {
-                crate::root::cast::destination_selected(ui.owner, &value)
+                crate::root::cast::destination_selected(ui, &value)
             }
         }),
         cast_action: Rc::new(move |action| match action {
-            CastAction::PlayHere => crate::root::cast::play_here(ui.owner),
-            CastAction::Select(receiver) => crate::root::cast::select(ui.owner, receiver),
+            CastAction::PlayHere => crate::root::cast::play_here(ui),
+            CastAction::Select(receiver) => crate::root::cast::select(ui, receiver),
         }),
         touch_zap: Rc::new(move || crate::playback::touch_zap::touched(ui)),
     };

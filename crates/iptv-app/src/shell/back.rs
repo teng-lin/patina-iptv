@@ -2,11 +2,11 @@
 
 use nsh_core::prelude::*;
 
+use crate::ViewMode;
 use crate::guide::{Pane, lists};
 use crate::kit::{mode, overlay::Overlay};
 use crate::playback::{browse_playback, external_player, multiview, multiview_picker, play_bar};
 use crate::shell::{desktop, exit_confirmation, input, startup_view};
-use crate::{Ui, ViewMode};
 
 /// How the host leaves the app after the viewer confirmed it, where it
 /// asks first ([`confirm_leaving`]).
@@ -29,8 +29,8 @@ fn asks_before_leaving() -> bool {
 
 /// Where Back would leave the app: the prompt instead, where the host asks
 /// first ([`confirm_leaving`]); `false` (leave) elsewhere.
-pub(crate) fn ask_before_leaving(ui: Ui) -> bool {
-    asks_before_leaving() && crate::root::chooser::ask_to_leave(ui.owner)
+pub(crate) fn ask_before_leaving(ui: nsh_core::prelude::Owner) -> bool {
+    asks_before_leaving() && crate::root::chooser::ask_to_leave(ui)
 }
 
 /// Yes in the prompt [`confirm_leaving`] asked for: the host leaves.
@@ -44,54 +44,54 @@ pub(crate) fn leave() {
 /// or an exit confirmation to handle. A pending Long Back release takes
 /// precedence over both. The default exit is delegated to the platform,
 /// so Android handhelds can preview the gesture back to their launcher.
-pub(crate) fn bind_back(ui: Ui) {
+pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
     let back_target = computed(move || {
-        let panels = crate::root::panels::shown(ui.owner)
-            != iptv_presentation::panels::Shown::Hidden
+        let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
             || play_bar::shows(ui);
-        let menu = crate::root::menu::is_menu_open(ui.owner)
-            || crate::root::menu::is_description_open(ui.owner)
-            || crate::root::chooser::is_any_open(ui.owner)
-            || crate::stores::window::WindowStores::of(ui.owner)
+        let menu = crate::root::menu::is_menu_open(ui)
+            || crate::root::menu::is_description_open(ui)
+            || crate::root::chooser::is_any_open(ui)
+            || crate::stores::window::WindowStores::of(ui)
                 .favorites_editor
                 .is_some_and(|store| store.is_open())
-            || crate::root::guide::focus(ui.owner).hint
-            || crate::root::channels_list::is_open(ui.owner)
-            || multiview_picker::is_open(ui.owner);
+            || crate::root::guide::focus(ui).hint
+            || crate::root::channels_list::is_open(ui)
+            || multiview_picker::is_open(ui);
         (
-            crate::root::chrome::mode(ui.owner),
-            crate::root::guide::focus_pane(ui.owner),
+            crate::root::chrome::mode(ui),
+            crate::root::guide::focus_pane(ui),
             panels || menu,
         )
     });
     effect(move || {
-        let top = ui.top_overlay();
+        let top = crate::wiring::navigation::top_overlay(ui);
         let rail_root = top.is_none()
             && !desktop::fullscreen()
             && match back_target.get() {
                 (ViewMode::Guide, Pane::Rail, false) => true,
                 (ViewMode::Overlay, Pane::Rail, false) => {
-                    crate::root::player::playing(ui.owner).is_none()
+                    crate::root::player::playing(ui).is_none()
                 }
                 _ => false,
             };
         let double_back = rail_root
-            && exit_confirmation::enabled(ui.owner)
+            && exit_confirmation::enabled(ui)
             && lifecycle() == nsh_core::platform::Lifecycle::Active
-            && !crate::root::panels::channel_number_active(ui.owner);
+            && !crate::root::panels::channel_number_active(ui);
         if !double_back {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetExitDeadline(None));
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::SetExitDeadline(None),
+            );
         }
         let leaves = match top {
-            Some(Overlay::Wizard) => crate::stores::window::WindowStores::of(ui.owner)
+            Some(Overlay::Wizard) => crate::stores::window::WindowStores::of(ui)
                 .wizard
                 .is_some_and(|store| store.back_leaves()),
-            Some(Overlay::StoreStartupFailure) => {
-                startup_view::store_failure_back_leaves(ui.owner)
-            }
+            Some(Overlay::StoreStartupFailure) => startup_view::store_failure_back_leaves(ui),
             _ => rail_root,
-        } && !crate::root::panels::channel_number_active(ui.owner)
-            && !crate::root::chrome::back_guard_armed_reactive(ui.owner);
+        } && !crate::root::panels::channel_number_active(ui)
+            && !crate::root::chrome::back_guard_armed_reactive(ui);
         if !leaves || asks_before_leaving() || double_back {
             on_back_press(move || {
                 input::swallow_back(ui)
@@ -110,136 +110,110 @@ pub(crate) fn bind_back(ui: Ui) {
 /// ([`confirm_leaving`]), every such last step (the guide's rail, the
 /// first run's welcome screen, the store failure screen) opens the prompt
 /// instead, over every other layer.
-pub(crate) fn go_back(ui: Ui) -> bool {
+pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
     // Back acts on the group the guide's focus is on (`lists::settle`).
     crate::guide::lists::settle(ui);
     // A compact window comes back as it was, the video full screen.
     if crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp) {
         return true;
     }
-    external_player::cancel_pending(ui.owner);
-    if crate::root::panels::channel_number_active(ui.owner) {
-        crate::root::panels::take_channel_number(ui.owner);
+    external_player::cancel_pending(ui);
+    if crate::root::panels::channel_number_active(ui) {
+        crate::root::panels::take_channel_number(ui);
         return true;
     }
-    crate::root::player::command(
-        ui.owner,
-        crate::root::player::PlayerCommand::SetPendingZap(None),
-    );
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
     browse_playback::activity(ui);
     untracked(|| {
-        let top = ui.top_overlay();
-        let panels = crate::root::panels::shown(ui.owner)
-            != iptv_presentation::panels::Shown::Hidden
+        let top = crate::wiring::navigation::top_overlay(ui);
+        let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
             || play_bar::shows(ui);
-        let menu = crate::root::menu::is_menu_open(ui.owner)
-            || crate::root::menu::is_description_open(ui.owner)
-            || crate::root::chooser::is_any_open(ui.owner)
-            || crate::stores::window::WindowStores::of(ui.owner)
+        let menu = crate::root::menu::is_menu_open(ui)
+            || crate::root::menu::is_description_open(ui)
+            || crate::root::chooser::is_any_open(ui)
+            || crate::stores::window::WindowStores::of(ui)
                 .favorites_editor
                 .is_some_and(|store| store.is_open());
         match (
-            crate::root::chrome::mode(ui.owner),
-            crate::root::guide::focus_pane(ui.owner),
+            crate::root::chrome::mode(ui),
+            crate::root::guide::focus_pane(ui),
             panels || menu,
         ) {
-            _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui.owner),
+            _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui),
             _ if top == Some(Overlay::Leave) => {
-                crate::root::chooser::close(ui.owner);
+                crate::root::chooser::close(ui);
                 true
             }
             _ if top == Some(Overlay::KeepPictureMode) => {
-                crate::root::rate_match::back_from_prompt(ui.owner);
+                crate::root::rate_match::back_from_prompt(ui);
                 true
             }
-            _ if top == Some(Overlay::StoreStartupFailure) => {
-                startup_view::store_failure_back(ui.owner)
-            }
+            _ if top == Some(Overlay::StoreStartupFailure) => startup_view::store_failure_back(ui),
             _ if top == Some(Overlay::Parental) => {
-                if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).parental {
+                if let Some(store) = crate::stores::window::WindowStores::of(ui).parental {
                     store.close();
                 }
                 true
             }
             _ if top == Some(Overlay::CastPairing) => {
-                crate::root::cast::close_pairing(ui.owner);
+                crate::root::cast::close_pairing(ui);
                 true
             }
-            _ if top == Some(Overlay::RestoreReview) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .backup
-                    .is_some_and(|store| store.back())
-            }
+            _ if top == Some(Overlay::RestoreReview) => crate::stores::window::WindowStores::of(ui)
+                .backup
+                .is_some_and(|store| store.back()),
             _ if top == Some(Overlay::AppUpdateNotice) => {
-                crate::root::updates::dismiss_notice(ui.owner);
+                crate::root::updates::dismiss_notice(ui);
                 true
             }
             _ if top == Some(Overlay::AppUpdate) => {
-                crate::root::updates::back(ui.owner);
+                crate::root::updates::back(ui);
                 true
             }
-            _ if top == Some(Overlay::Wizard) => crate::stores::window::WindowStores::of(ui.owner)
+            _ if top == Some(Overlay::Wizard) => crate::stores::window::WindowStores::of(ui)
                 .wizard
                 .is_some_and(|store| store.back()),
-            _ if top == Some(Overlay::Vod) => crate::stores::window::WindowStores::of(ui.owner)
+            _ if top == Some(Overlay::Vod) => crate::stores::window::WindowStores::of(ui)
                 .vod
                 .is_some_and(|store| store.back()),
-            _ if top == Some(Overlay::Recordings) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .recordings
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::GuideSources) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .epg_sources
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::GuideRepair) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .guide_repair
-                    .is_some_and(|store| store.back())
-            }
+            _ if top == Some(Overlay::Recordings) => crate::stores::window::WindowStores::of(ui)
+                .recordings
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::GuideSources) => crate::stores::window::WindowStores::of(ui)
+                .epg_sources
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::GuideRepair) => crate::stores::window::WindowStores::of(ui)
+                .guide_repair
+                .is_some_and(|store| store.back()),
             _ if top == Some(Overlay::GuideInspection) => {
-                crate::stores::window::WindowStores::of(ui.owner)
+                crate::stores::window::WindowStores::of(ui)
                     .guide_inspect
                     .is_some_and(|store| store.back())
             }
-            _ if top == Some(Overlay::RemoteEditor) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .remote_editor
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::Organization) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .organization
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::CustomGroups) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .custom_groups
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::Playlists) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .playlists
-                    .is_some_and(|store| store.back())
-            }
-            _ if top == Some(Overlay::Settings) => crate::root::settings_screen::back(ui.owner),
-            _ if top == Some(Overlay::GuideAssign) => {
-                crate::stores::window::WindowStores::of(ui.owner)
-                    .guide_assign
-                    .is_some_and(|store| store.back())
-            }
+            _ if top == Some(Overlay::RemoteEditor) => crate::stores::window::WindowStores::of(ui)
+                .remote_editor
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::Organization) => crate::stores::window::WindowStores::of(ui)
+                .organization
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::CustomGroups) => crate::stores::window::WindowStores::of(ui)
+                .custom_groups
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::Playlists) => crate::stores::window::WindowStores::of(ui)
+                .playlists
+                .is_some_and(|store| store.back()),
+            _ if top == Some(Overlay::Settings) => crate::root::settings_screen::back(ui),
+            _ if top == Some(Overlay::GuideAssign) => crate::stores::window::WindowStores::of(ui)
+                .guide_assign
+                .is_some_and(|store| store.back()),
             _ if top == Some(Overlay::FavoritesEditor) => {
-                if let Some(store) =
-                    crate::stores::window::WindowStores::of(ui.owner).favorites_editor
-                {
+                if let Some(store) = crate::stores::window::WindowStores::of(ui).favorites_editor {
                     store.key(iptv_nav::Action::Back);
                 }
                 true
             }
             _ if top == Some(Overlay::Chooser) => {
-                crate::root::chooser::close(ui.owner);
+                crate::root::chooser::close(ui);
                 true
             }
             _ if matches!(
@@ -247,15 +221,15 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                 Some(Overlay::Menu | Overlay::PlaylistMenu | Overlay::Description)
             ) =>
             {
-                crate::root::menu::back(ui.owner);
+                crate::root::menu::back(ui);
                 true
             }
             _ if top == Some(Overlay::Search) => {
-                crate::root::search::apply(ui.owner, iptv_presentation::search::SearchAction::Back);
+                crate::root::search::apply(ui, iptv_presentation::search::SearchAction::Back);
                 true
             }
             _ if top == Some(Overlay::ChannelList) => {
-                crate::root::channels_list::back(ui.owner);
+                crate::root::channels_list::back(ui);
                 true
             }
             _ if top == Some(Overlay::ChannelPicker) => {
@@ -268,50 +242,54 @@ pub(crate) fn go_back(ui: Ui) -> bool {
                 && !menu
                 && !play_bar::shows(ui)
                 && !matches!(
-                    crate::root::panels::shown(ui.owner),
+                    crate::root::panels::shown(ui),
                     iptv_presentation::panels::Shown::Card
                         | iptv_presentation::panels::Shown::Controls
                 )
-                && crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
-                && crate::root::rate_match::back(ui.owner) =>
+                && crate::root::chrome::mode(ui) == ViewMode::Fullscreen
+                && crate::root::rate_match::back(ui) =>
             {
                 true
             }
             // The operating system's full screen is restored first; the
             // next Back leaves the video for where it was chosen.
-            _ if crate::root::player::surface(ui.owner) == 0 && desktop::fullscreen() => {
+            _ if crate::root::player::surface(ui) == 0 && desktop::fullscreen() => {
                 desktop::set_fullscreen(false);
                 true
             }
             (ViewMode::Fullscreen, _, false)
-                if crate::root::player::player(ui.owner)
+                if crate::root::player::player(ui)
                     .recorded
                     .with(Option::is_some) =>
             {
-                crate::root::recordings::open(ui.owner);
+                crate::root::recordings::open(ui);
                 true
             }
             // A movie or an episode: back to its details (#147).
             (ViewMode::Fullscreen, _, false) if crate::root::vod::return_from_player(ui) => true,
             // A dialog closes, else the active tile goes full screen.
-            _ if multiview::is_open(ui.owner) => multiview::back(ui),
+            _ if multiview::is_open(ui) => multiview::back(ui),
             // A tile watched full screen: back to the grid as it was.
-            _ if multiview::detour(ui.owner) => multiview::resume(ui),
+            _ if multiview::detour(ui) => multiview::resume(ui),
             (ViewMode::Fullscreen, _, true) => {
-                crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
-                crate::root::play_bar::hide(ui.owner);
+                crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+                crate::root::play_bar::hide(ui);
                 true
             }
             // Hint, past program → now, guide → groups → rail → leave.
-            (ViewMode::Overlay, _, _)
-                if crate::root::player::playing_untracked(ui.owner).is_some() =>
-            {
-                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back));
+            (ViewMode::Overlay, _, _) if crate::root::player::playing_untracked(ui).is_some() => {
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
+                );
                 true
             }
             (ViewMode::Guide | ViewMode::Overlay, _, _) => lists::back(ui),
             _ => {
-                crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back));
+                crate::root::chrome::apply(
+                    ui,
+                    crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),
+                );
                 true
             }
         }

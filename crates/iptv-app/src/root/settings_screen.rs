@@ -6,7 +6,6 @@ use iptv_runtime::Runtime;
 use iptv_runtime::model::SaveFailure;
 use nsh_core::prelude::Owner;
 
-use crate::Ui;
 use crate::shell::ports::settings::LiveSettingsPort;
 use crate::shell::ports::{LiveKeyboardPort, LiveNoticePort, LiveTaskPort};
 use crate::stores::settings_screen::{
@@ -19,28 +18,24 @@ fn store(owner: Owner) -> Option<SettingsStore> {
 }
 
 /// Creates the main-window [`SettingsStore`] with its live port and hooks.
-pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
+pub(crate) fn build_settings_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>) -> SettingsStore {
     let hooks = SettingsHooks {
         request_parental_settings: Rc::new(move |done| {
-            crate::wiring::navigation::request(
-                ui.owner,
-                iptv_core::parental::Target::settings(),
-                done,
-            );
+            crate::wiring::navigation::request(ui, iptv_core::parental::Target::settings(), done);
         }),
         protected_settings: Rc::new(move |done| {
-            if let Some(parental) = WindowStores::of(ui.owner).parental {
+            if let Some(parental) = WindowStores::of(ui).parental {
                 parental.protected_settings(done);
             }
         }),
         settings_guarded: Rc::new(move |done| {
-            crate::wiring::navigation::settings_guarded(ui.owner, done);
+            crate::wiring::navigation::settings_guarded(ui, done);
         }),
         change_pin: Rc::new(move |still_open| {
-            if let Some(parental) = WindowStores::of(ui.owner).parental {
+            if let Some(parental) = WindowStores::of(ui).parental {
                 parental.change_pin(
                     still_open,
-                    Box::new(move || crate::wiring::settings_wiring::refresh(ui.owner)),
+                    Box::new(move || crate::wiring::settings_wiring::refresh(ui)),
                 );
             }
         }),
@@ -50,23 +45,23 @@ pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
             BackupCommand::RequestRestore => crate::root::backup::request_restore(ui),
         }),
         backup_create_picker: Rc::new(move || crate::root::backup::pickers().create),
-        open_updates: Rc::new(move || crate::root::updates::open(ui.owner)),
-        open_remote_editor: Rc::new(move || crate::root::remote_editor::open(ui.owner)),
-        clear_search_history: Rc::new(move || crate::root::search::clear_history(ui.owner)),
-        show_airplay_setup: Rc::new(move || crate::root::cast::show_airplay_setup(ui.owner)),
+        open_updates: Rc::new(move || crate::root::updates::open(ui)),
+        open_remote_editor: Rc::new(move || crate::root::remote_editor::open(ui)),
+        clear_search_history: Rc::new(move || crate::root::search::clear_history(ui)),
+        show_airplay_setup: Rc::new(move || crate::root::cast::show_airplay_setup(ui)),
         airplay_ports: Rc::new(crate::root::cast::airplay_ports),
         playlist_action: Rc::new(move |action| match action {
             SettingsPlaylistAction::Manage => {
-                crate::wiring::navigation::manage_playlists(ui.owner);
+                crate::wiring::navigation::manage_playlists(ui);
             }
             SettingsPlaylistAction::Add => crate::wiring::navigation::add_playlist(ui),
             SettingsPlaylistAction::Reorder => crate::wiring::navigation::reorder_playlists(ui),
             SettingsPlaylistAction::Options(id) => {
-                crate::wiring::navigation::open_playlist_options(ui.owner, id);
+                crate::wiring::navigation::open_playlist_options(ui, id);
             }
             SettingsPlaylistAction::Delete(id) => {
                 crate::root::playlists::open_only(
-                    ui.owner,
+                    ui,
                     id,
                     iptv_presentation::library::playlists::Only::Delete,
                 );
@@ -77,15 +72,15 @@ pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
         }),
         playlist_summary: Rc::new(move |p| crate::root::playlists::summary(ui, p).0),
         playlists_task_hint: Rc::new(move || {
-            crate::root::playlists::task_open(ui.owner).then(|| crate::root::playlists::hint(ui))
+            crate::root::playlists::task_open(ui).then(|| crate::root::playlists::hint(ui))
         }),
         reset_watch_history: Rc::new(move || {
-            crate::playback::player::watch_time::reset(ui.owner);
-            crate::root::player::player(ui.owner)
+            crate::playback::player::watch_time::reset(ui);
+            crate::root::player::player(ui)
                 .history
                 .set(iptv_presentation::playback::ChannelHistory::default());
         }),
-        pacing_so_far: Rc::new(move || crate::playback::pacing::so_far(ui.owner)),
+        pacing_so_far: Rc::new(move || crate::playback::pacing::so_far(ui)),
         format_timestamp: Rc::new(|unix| {
             crate::guide::clock::label(unix, crate::guide::clock::wall_unix())
         }),
@@ -98,13 +93,13 @@ pub(crate) fn build_settings_store(ui: Ui, rt: Rc<Runtime>) -> SettingsStore {
         hooks,
     );
     nsh_core::prelude::effect(move || {
-        crate::root::shared::settings_version(ui.owner);
-        crate::root::shared::data_version(ui.owner);
-        crate::root::pip::supported(ui.owner);
+        crate::root::shared::settings_version(ui);
+        crate::root::shared::data_version(ui);
+        crate::root::pip::supported(ui);
         nsh_core::prelude::untracked(|| store.on_external_changed());
     });
     nsh_core::prelude::effect(move || {
-        crate::root::shared::library_version(ui.owner);
+        crate::root::shared::library_version(ui);
         let _later = nsh_core::prelude::set_timeout(std::time::Duration::ZERO, move || {
             store.playlists_changed();
         });
@@ -147,6 +142,6 @@ pub(crate) fn save_failed(failure: SaveFailure) {
     crate::kit::toast::notify(crate::kit::settings_words::save_failure(failure));
 }
 
-pub(crate) fn accessibility_covered(ui: Ui) -> bool {
+pub(crate) fn accessibility_covered(ui: nsh_core::prelude::Owner) -> bool {
     crate::kit::overlay::Overlay::Settings.accessibility_covered(ui)
 }

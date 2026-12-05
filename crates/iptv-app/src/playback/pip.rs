@@ -56,11 +56,12 @@ use iptv_presentation::pip_window::Exit;
 use iptv_settings::keys::PIP_ON_LEAVE;
 use nsh_core::prelude::*;
 
-use crate::{Ui, ViewMode};
+use crate::ViewMode;
 
 /// A channel plays full screen: what the window would show.
-pub(crate) fn playing(ui: Ui) -> bool {
-    crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen && crate::root::player::playing(ui.owner).is_some()
+pub(crate) fn playing(ui: nsh_core::prelude::Owner) -> bool {
+    crate::root::chrome::mode(ui) == ViewMode::Fullscreen
+        && crate::root::player::playing(ui).is_some()
 }
 
 /// Whether the player shows in the desktops' window of its own now
@@ -97,35 +98,35 @@ pub fn supported(owner: Owner) -> bool {
 }
 
 /// Whether the control strip's button can open the window now.
-pub fn can_enter(ui: Ui) -> bool {
-    if crate::root::cast::is_remote(ui.owner) {
+pub fn can_enter(ui: nsh_core::prelude::Owner) -> bool {
+    if crate::root::cast::is_remote(ui) {
         return false;
     }
     let playing = playing(ui);
-    crate::root::pip::can_enter(ui.owner, playing)
+    crate::root::pip::can_enter(ui, playing)
 }
 
 /// The desktops: their window can (Android's host reports its own), and
 /// closes when nothing plays any more or multiview opens.
-pub fn bind(ui: Ui) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
     if !crate::host::DESKTOP {
         // Android and the iPad report through their persistent player. Other
         // hosts have no native PiP implementation to acknowledge
         // availability later.
         if !crate::host::ANDROID && !crate::host::IPAD {
-            crate::root::pip::configure_unsupported(ui.owner);
+            crate::root::pip::configure_unsupported(ui);
         }
         return;
     }
-    crate::root::pip::configure_desktop(ui.owner);
+    crate::root::pip::configure_desktop(ui);
     // On the change only: the window may open from multiview, which then
     // leaves to its tile.
     let was = std::cell::Cell::new(false);
     effect(move || {
-        let gone = crate::root::player::playing(ui.owner).is_none()
-            || crate::playback::multiview::is_open(ui.owner);
+        let gone =
+            crate::root::player::playing(ui).is_none() || crate::playback::multiview::is_open(ui);
         let became = !was.replace(gone) && gone;
-        if became && crate::root::pip::in_window_untracked(ui.owner) {
+        if became && crate::root::pip::in_window_untracked(ui) {
             log::info!("iptv pip: nothing for the window to show");
             untracked(|| report(ui, false));
         }
@@ -134,21 +135,21 @@ pub fn bind(ui: Ui) {
 
 /// The control strip's button: asks the host to open the window (on the
 /// desktops, opens the app's own).
-pub fn enter(ui: Ui) {
-    if untracked(|| crate::root::cast::is_remote(ui.owner)) {
+pub fn enter(ui: nsh_core::prelude::Owner) {
+    if untracked(|| crate::root::cast::is_remote(ui)) {
         crate::kit::toast::notify(crate::kit::i18n::tr(
             "Stop casting to open picture in picture.",
         ));
         return;
     }
     let playing = untracked(|| playing(ui));
-    let asked = crate::root::pip::request(ui.owner, playing);
+    let asked = crate::root::pip::request(ui, playing);
     if crate::host::IPAD {
         // The device console shows standard output, not the log.
         println!("iptv pip: the button asked for the window (accepted {asked})");
     }
     if !asked {
-        if let Some(reason) = crate::root::pip::disabled_reason_untracked(ui.owner, playing) {
+        if let Some(reason) = crate::root::pip::disabled_reason_untracked(ui, playing) {
             crate::kit::toast::notify(crate::wiring::capabilities::reason(reason));
         }
         return;
@@ -162,21 +163,19 @@ pub fn enter(ui: Ui) {
 /// A desktop's compact window ends: back as it was (the video full screen)
 /// or closed (its playback stops; the main window comes back on its
 /// guide). False when the window is not compact.
-pub fn exit(ui: Ui, how: Exit) -> bool {
-    if !crate::root::pip::in_window_untracked(ui.owner) {
+pub fn exit(ui: nsh_core::prelude::Owner, how: Exit) -> bool {
+    if !crate::root::pip::in_window_untracked(ui) {
         return false;
     }
     log::info!("iptv pip: {how:?}");
-    if crate::root::player::surface(ui.owner) != 0 {
+    if crate::root::player::surface(ui) != 0 {
         // Auxiliary PiP is a presentation of its own player window. It
         // never returns to, focuses or stops the main player's surface.
         // Its close closes that window as it is: nothing is restored on a
         // window going away.
         if how == Exit::Close
-            && let Some(id) = crate::playback::player_windows::session_on(
-                ui.owner,
-                crate::root::player::surface(ui.owner),
-            )
+            && let Some(id) =
+                crate::playback::player_windows::session_on(ui, crate::root::player::surface(ui))
         {
             crate::playback::player_windows::close(ui, id);
         } else {
@@ -187,7 +186,12 @@ pub fn exit(ui: Ui, how: Exit) -> bool {
     report(ui, false);
     match how {
         Exit::BackToApp => {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::PipBackToApp));
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::PipBackToApp,
+                ),
+            );
             crate::wiring::navigation::focus_main();
         }
         Exit::Close => crate::playback::player_keys::stop_playback(ui),
@@ -196,21 +200,21 @@ pub fn exit(ui: Ui, how: Exit) -> bool {
 }
 
 /// The desktop window opened or closed.
-fn report(ui: Ui, active: bool) {
+fn report(ui: nsh_core::prelude::Owner, active: bool) {
     on_state(ui, true, false, active);
 }
 
 /// Surface `surface`'s `pip` prop: `{auto, enter, window}` for surface 0,
 /// null for the others. `window` is always false now: a desktop's compact
 /// window is the player's own, so no other view draws it.
-pub fn prop(ui: Ui, surface: usize) -> Option<iptv_player_mpv::PipProps> {
+pub fn prop(ui: nsh_core::prelude::Owner, surface: usize) -> Option<iptv_player_mpv::PipProps> {
     if surface != 0 {
         return None;
     }
-    crate::root::shared::settings_version(ui.owner);
+    crate::root::shared::settings_version(ui);
     let on_leave = OnLeave::from_key(crate::wiring::settings::choice(PIP_ON_LEAVE));
     let playing = playing(ui);
-    let (auto, enter) = crate::root::pip::prop(ui.owner, on_leave, playing);
+    let (auto, enter) = crate::root::pip::prop(ui, on_leave, playing);
     Some(iptv_player_mpv::PipProps {
         auto,
         enter,
@@ -234,10 +238,9 @@ pub(crate) fn offers_on_leave(host: iptv_core::capabilities::Host) -> bool {
 }
 
 /// The host's `pip` event.
-pub fn on_state(ui: Ui, supported: bool, tv: bool, active: bool) {
+pub fn on_state(ui: nsh_core::prelude::Owner, supported: bool, tv: bool, active: bool) {
     let Some(change) = batch(|| {
-        let (change, next_supported) =
-            crate::root::pip::apply_report(ui.owner, supported, tv, active)?;
+        let (change, next_supported) = crate::root::pip::apply_report(ui, supported, tv, active)?;
         set_supported(next_supported);
         Some(change)
     }) else {
@@ -251,18 +254,18 @@ pub fn on_state(ui: Ui, supported: bool, tv: bool, active: bool) {
 }
 
 /// The window opened: one stream, the full-screen player's.
-fn entered(ui: Ui) {
+fn entered(ui: nsh_core::prelude::Owner) {
     log::info!("iptv pip: entered");
-    crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
-    crate::root::play_bar::hide(ui.owner);
-    crate::wiring::navigation::close_chooser(ui.owner);
-    crate::wiring::navigation::close_menu(ui.owner);
-    if crate::root::channels_list::is_open_untracked(ui.owner) {
-        crate::root::channels_list::close(ui.owner);
+    crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+    crate::root::play_bar::hide(ui);
+    crate::wiring::navigation::close_chooser(ui);
+    crate::wiring::navigation::close_menu(ui);
+    if crate::root::channels_list::is_open_untracked(ui) {
+        crate::root::channels_list::close(ui);
     }
     // The grid leaves to its active tile; a tile watched full screen ends
     // the session (its hidden tiles stop).
-    if untracked(|| crate::playback::multiview::is_open(ui.owner)) {
+    if untracked(|| crate::playback::multiview::is_open(ui)) {
         crate::playback::multiview::exit(ui);
     } else {
         crate::playback::multiview::close(ui);
@@ -270,7 +273,7 @@ fn entered(ui: Ui) {
 }
 
 /// The host's `pipAction` event: one of the window's buttons.
-pub fn on_action(ui: Ui, action: PipAction) {
+pub fn on_action(ui: nsh_core::prelude::Owner, action: PipAction) {
     log::info!("iptv pip: {}", action.wire());
     // Each accepted action hands playback to the viewer
     // (`interruption.rs`): `toggle_pause` and `Ui::play` say so themselves.

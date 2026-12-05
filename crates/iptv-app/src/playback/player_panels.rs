@@ -23,7 +23,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, Ui, ViewMode, tint};
+use crate::{Playback, ViewMode, tint};
 
 mod card;
 mod status;
@@ -31,23 +31,6 @@ mod words;
 
 pub use status::status;
 pub(crate) use words::{failure_message, waiting_text};
-
-impl Ui {
-    /// What just started playing over full-screen video: the banner for
-    /// a live channel, the card with its seek bar for a replay.
-    pub fn show_playing(&self) {
-        let live = crate::root::player::playback_untracked(self.owner) == Playback::Live
-            && !crate::playback::on_demand::active(self.owner);
-        crate::root::panels::command(
-            self.owner,
-            if live {
-                crate::root::panels::PanelCommand::ShowBanner
-            } else {
-                crate::root::panels::PanelCommand::ShowInfo
-            },
-        );
-    }
-}
 
 const WHITE: u32 = 0xFFFFFF;
 /// Panel fill over video: the theme's panel color, mostly opaque.
@@ -63,23 +46,21 @@ fn with(name: &str, value: Option<String>) -> String {
 
 /// The control strip's labels (ours), with the current value where the
 /// reference shows one.
-fn label(ui: Ui, control: Control) -> String {
+fn label(ui: nsh_core::prelude::Owner, control: Control) -> String {
     use Control::*;
-    let main = crate::root::player::player(ui.owner).main();
+    let main = crate::root::player::player(ui).main();
     let tracks = main.tracks;
     match control {
         Search => tr("Search").to_owned(),
         ChannelList => tr("Channels").to_owned(),
         Recordings => tr("Recordings").to_owned(),
-        Record => if crate::root::recordings::recording_active(ui.owner) {
+        Record => if crate::root::recordings::recording_active(ui) {
             tr("Stop recording")
         } else {
             tr("Record")
         }
         .to_owned(),
-        Multiview if crate::playback::multiview::detour(ui.owner) => {
-            tr("Back to multiview").to_owned()
-        }
+        Multiview if crate::playback::multiview::detour(ui) => tr("Back to multiview").to_owned(),
         // Disabled with its reason (a TV at the account's limit, #279).
         Multiview => with(
             tr("Multiview"),
@@ -92,7 +73,7 @@ fn label(ui: Ui, control: Control) -> String {
         ),
         PictureInPicture => with(
             tr("Picture in picture"),
-            crate::root::pip::disabled_reason(ui.owner, crate::playback::pip::playing(ui))
+            crate::root::pip::disabled_reason(ui, crate::playback::pip::playing(ui))
                 .map(|reason| crate::wiring::capabilities::reason(reason).to_owned()),
         ),
         VideoTracks => {
@@ -118,7 +99,7 @@ fn label(ui: Ui, control: Control) -> String {
             tr("Audio delay"),
             Some(delay_label(
                 crate::kit::i18n::language(),
-                crate::root::media::delay_ms(ui.owner),
+                crate::root::media::delay_ms(ui),
             )),
         ),
         Captions => with(
@@ -131,15 +112,14 @@ fn label(ui: Ui, control: Control) -> String {
         ),
         Scaling => with(
             tr("Picture size"),
-            Some(crate::wiring::navigation::picture_name(ui.owner).into()),
+            Some(crate::wiring::navigation::picture_name(ui).into()),
         ),
         SleepTimer => with(
             tr("Sleep timer"),
             Some(
-                crate::root::media::sleep_remaining_minutes(ui.owner)
-                    .map_or(tr("Off").to_owned(), |m| {
-                        trf("{minutes} min", &[("minutes", m.into())])
-                    }),
+                crate::root::media::sleep_remaining_minutes(ui).map_or(tr("Off").to_owned(), |m| {
+                    trf("{minutes} min", &[("minutes", m.into())])
+                }),
             ),
         ),
         Favorite if is_favorite(ui) => tr("★ Favorite").to_owned(),
@@ -147,9 +127,9 @@ fn label(ui: Ui, control: Control) -> String {
     }
 }
 
-fn is_favorite(ui: Ui) -> bool {
-    crate::root::player::playing(ui.owner)
-        .is_some_and(|ch| crate::root::shared::favorites_contains(ui.owner, ch))
+fn is_favorite(ui: nsh_core::prelude::Owner) -> bool {
+    crate::root::player::playing(ui)
+        .is_some_and(|ch| crate::root::shared::favorites_contains(ui, ch))
 }
 
 /// Whether the strip shows `control` at all on `device` as it is now.
@@ -158,31 +138,31 @@ fn is_favorite(ui: Ui) -> bool {
 /// leaves (`Panels::offer`); a control shows disabled only while the
 /// viewer can change its condition. The features that follow the
 /// device's form factor and input are left out here.
-pub(crate) fn offered(ui: Ui, device: Device, control: Control) -> bool {
-    let main = crate::root::player::surface(ui.owner) == 0;
+pub(crate) fn offered(ui: nsh_core::prelude::Owner, device: Device, control: Control) -> bool {
+    let main = crate::root::player::surface(ui) == 0;
     match control {
         // Where the device offers them (`capabilities::record_now` and
         // `recordings_library`).
         Control::Record => {
             main && (crate::wiring::capabilities::record_now().offered()
-                || crate::root::recordings::recording_active(ui.owner))
+                || crate::root::recordings::recording_active(ui))
         }
-        Control::Recordings => main && crate::wiring::capabilities::recordings_library(ui.owner),
+        Control::Recordings => main && crate::wiring::capabilities::recordings_library(ui),
         Control::Search => main,
         // As the device and its window offer it (#279): a phone upright, a
         // tablet in split screen, an iPad and a browser TV leave it out.
         Control::Multiview => main && crate::playback::multiview::offer_on(ui, device).shown(),
         // Shown until the host reports, then only where it can: never a TV
         // (`Pip::report`), the iPad or a browser TV (`pip::bind`).
-        Control::PictureInPicture => crate::root::pip::offered_in_strip(ui.owner),
+        Control::PictureInPicture => crate::root::pip::offered_in_strip(ui),
         _ => true,
     }
 }
 
 /// Whether a control can act now; the rest show disabled.
-pub fn enabled(ui: Ui, control: Control) -> bool {
+pub fn enabled(ui: nsh_core::prelude::Owner, control: Control) -> bool {
     let choice = |k| {
-        crate::root::player::player(ui.owner)
+        crate::root::player::player(ui)
             .main()
             .tracks
             .with(|t| t.has_choice(k))
@@ -190,36 +170,36 @@ pub fn enabled(ui: Ui, control: Control) -> bool {
     match control {
         Control::Multiview => crate::playback::multiview::availability(ui).available(),
         Control::Record => {
-            crate::root::player::surface(ui.owner) == 0
-                && crate::root::player::playback(ui.owner) == crate::Playback::Live
-                && !crate::root::recordings::is_busy_or_starting(ui.owner)
-                && (crate::root::recordings::recording_active(ui.owner)
+            crate::root::player::surface(ui) == 0
+                && crate::root::player::playback(ui) == crate::Playback::Live
+                && !crate::root::recordings::is_busy_or_starting(ui)
+                && (crate::root::recordings::recording_active(ui)
                     || (crate::wiring::capabilities::record_now().offered()
-                        && crate::root::player::playing(ui.owner)
-                            .is_some_and(|ch| crate::root::recordings::available(ui.owner, ch))))
+                        && crate::root::player::playing(ui)
+                            .is_some_and(|ch| crate::root::recordings::available(ui, ch))))
         }
         Control::Recordings => {
-            crate::root::player::surface(ui.owner) == 0
-                && crate::wiring::capabilities::recordings_library(ui.owner)
+            crate::root::player::surface(ui) == 0
+                && crate::wiring::capabilities::recordings_library(ui)
         }
-        Control::Search => crate::root::player::surface(ui.owner) == 0,
+        Control::Search => crate::root::player::surface(ui) == 0,
         Control::ChannelList | Control::Favorite | Control::Scaling | Control::SleepTimer => true,
         Control::VideoTracks => choice(Track::Video),
         Control::AudioTracks => choice(Track::Audio),
         Control::Captions => choice(Track::Text),
         Control::AudioOffset => {
-            crate::playback::media::AUDIO_DELAY && crate::root::player::playing(ui.owner).is_some()
+            crate::playback::media::AUDIO_DELAY && crate::root::player::playing(ui).is_some()
         }
         Control::PictureInPicture => crate::playback::pip::can_enter(ui),
     }
 }
 
 /// The panels as shown: hidden outside full screen and in multiview.
-fn shown(ui: Ui) -> Shown {
-    if crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
-        && !crate::playback::multiview::is_open(ui.owner)
+fn shown(ui: nsh_core::prelude::Owner) -> Shown {
+    if crate::root::chrome::mode(ui) == ViewMode::Fullscreen
+        && !crate::playback::multiview::is_open(ui)
     {
-        crate::root::panels::shown(ui.owner)
+        crate::root::panels::shown(ui)
     } else {
         Shown::Hidden
     }
@@ -232,9 +212,9 @@ fn events(hidden: bool, open: PointerEvents) -> PointerEvents {
     if hidden { PointerEvents::None } else { open }
 }
 
-pub fn layer(ui: Ui) -> impl IntoElement {
+pub fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let shown = computed(move || shown(ui));
-    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
+    let panel = move || tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA);
     let hidden = move || shown.get() == Shown::Hidden;
     let banner = move || shown.get() == Shown::Banner;
     let card = move || matches!(shown.get(), Shown::Info | Shown::Card);
@@ -247,7 +227,9 @@ pub fn layer(ui: Ui) -> impl IntoElement {
         .px(px(32.0))
         .pb(px(24.0))
         .test_id("player-panels")
-        .accessibility_elements_hidden(move || hidden() || ui.any_overlay_open())
+        .accessibility_elements_hidden(move || {
+            hidden() || crate::wiring::navigation::any_overlay_open(ui)
+        })
         .opacity(move || if hidden() { 0.0_f32 } else { 1.0 })
         .pointer_events(move || events(hidden(), PointerEvents::BoxNone))
         // The banner is compact: no top bar over it.
@@ -266,47 +248,46 @@ pub fn layer(ui: Ui) -> impl IntoElement {
                 .child(when(
                     move || {
                         card()
-                            && crate::root::player::player(ui.owner)
+                            && crate::root::player::player(ui)
                                 .recorded
                                 .with(Option::is_none)
-                            && crate::root::player::player(ui.owner)
-                                .vod
-                                .with(Option::is_none)
+                            && crate::root::player::player(ui).vod.with(Option::is_none)
                     },
                     move || card::info_card(ui, panel),
                 ))
                 .child(when(
                     move || {
                         card()
-                            && (crate::root::player::player(ui.owner)
+                            && (crate::root::player::player(ui)
                                 .recorded
                                 .with(Option::is_some)
-                                || crate::root::player::player(ui.owner)
-                                    .vod
-                                    .with(Option::is_some))
+                                || crate::root::player::player(ui).vod.with(Option::is_some))
                     },
                     move || {
                         let size = crate::kit::scale::Scale::new();
-                        crate::kit::ui_kit::card(ui, size, 620.0)
-                            .child(crate::kit::ui_kit::title(size, move || {
-                                if let Some(title) = crate::playback::on_demand::vod_title(ui.owner)
-                                {
-                                    return title;
-                                }
-                                crate::root::player::player(ui.owner).recorded.with(|r| {
-                                    r.as_ref()
-                                        .map(|(job, _)| job.request.title.clone())
-                                        .unwrap_or_default()
-                                })
-                            }))
-                            .child(crate::kit::ui_kit::body(size, move || {
-                                crate::root::player::player(ui.owner).recorded.with(|r| {
-                                    r.as_ref()
-                                        .map(|(job, _)| job.request.channel_name.clone())
-                                        .unwrap_or_default()
-                                })
-                            }))
-                            .child(card::time_line(ui))
+                        crate::kit::ui_kit::dialog_card_kit(
+                            crate::root::chrome::kit(ui),
+                            size,
+                            620.0,
+                        )
+                        .child(crate::kit::ui_kit::title(size, move || {
+                            if let Some(title) = crate::playback::on_demand::vod_title(ui) {
+                                return title;
+                            }
+                            crate::root::player::player(ui).recorded.with(|r| {
+                                r.as_ref()
+                                    .map(|(job, _)| job.request.title.clone())
+                                    .unwrap_or_default()
+                            })
+                        }))
+                        .child(crate::kit::ui_kit::body(size, move || {
+                            crate::root::player::player(ui).recorded.with(|r| {
+                                r.as_ref()
+                                    .map(|(job, _)| job.request.channel_name.clone())
+                                    .unwrap_or_default()
+                            })
+                        }))
+                        .child(card::time_line(ui))
                     },
                 ))
                 .child(when(cards, move || quick_row(ui, panel)))
@@ -331,8 +312,8 @@ pub fn layer(ui: Ui) -> impl IntoElement {
 
 /// The playing channel's group at the left; live state, sleep timer, date
 /// and time at the right.
-fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
-    let live = move || !crate::root::player::paused(ui.owner);
+fn top_bar(ui: nsh_core::prelude::Owner, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
+    let live = move || !crate::root::player::paused(ui);
     view()
         .mt(px(16.0))
         .flex_row()
@@ -344,8 +325,8 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
         .bg(panel)
         .child(
             text(move || {
-                ui.guide_data();
-                crate::root::player::playing(ui.owner).map_or(String::new(), card::group_of)
+                crate::root::shared::guide_data(ui);
+                crate::root::player::playing(ui).map_or(String::new(), card::group_of)
             })
             .flex_1()
             .number_of_lines(1)
@@ -354,18 +335,15 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
         )
         .child(
             text(move || {
-                if crate::root::player::player(ui.owner)
-                    .vod
-                    .with(Option::is_some)
-                {
+                if crate::root::player::player(ui).vod.with(Option::is_some) {
                     if live() { tr("Video") } else { tr("Paused") }
-                } else if crate::root::player::player(ui.owner)
+                } else if crate::root::player::player(ui)
                     .recorded
                     .with(Option::is_some)
                 {
                     if live() { tr("Recorded") } else { tr("PAUSED") }
                 } else {
-                    match (crate::root::player::playback(ui.owner), live()) {
+                    match (crate::root::player::playback(ui), live()) {
                         (Playback::CatchUp { .. }, true) => tr("CATCH-UP"),
                         (_, true) => tr("LIVE"),
                         (_, false) => tr("PAUSED"),
@@ -386,7 +364,7 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
             })
             .bg(move || {
                 if live() {
-                    rgb(crate::root::shared::theme(ui.owner).accent.light)
+                    rgb(crate::root::shared::theme(ui).accent.light)
                 } else {
                     tint(WHITE, RESTING_ALPHA * 3)
                 }
@@ -395,7 +373,7 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
         .child(
             // Sleep timer: minutes left as of the last redraw.
             text(move || {
-                crate::root::media::sleep_remaining_minutes(ui.owner).map_or(String::new(), |m| {
+                crate::root::media::sleep_remaining_minutes(ui).map_or(String::new(), |m| {
                     trf("Sleep {minutes} min", &[("minutes", m.into())])
                 })
             })
@@ -404,9 +382,9 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
         )
         .child(
             text(move || {
-                ui.guide_data();
+                crate::root::shared::guide_data(ui);
                 let s = crate::wiring::runtime_owner::schedule();
-                let unix = crate::guide::unix_of(&*s, crate::root::guide::focus_now(ui.owner));
+                let unix = crate::guide::unix_of(&*s, crate::root::guide::focus_now(ui));
                 date_time(
                     unix,
                     crate::guide::clock::offset_minutes(unix),
@@ -420,7 +398,7 @@ fn top_bar(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
 
 /// A pill button; `focused` draws the key focus, `dim` a disabled one.
 fn pill(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     label: impl Fn() -> String + 'static,
     focused: impl Fn() -> bool + Copy + 'static,
     dim: impl Fn() -> bool + 'static,
@@ -435,26 +413,29 @@ fn pill(
         .border(px(2.0))
         .border_color(move || {
             tint(
-                crate::root::shared::theme(ui.owner).accent.light,
+                crate::root::shared::theme(ui).accent.light,
                 if focused() { 255 } else { 0 },
             )
         })
         .bg(move || {
             if focused() {
-                tint(crate::root::shared::theme(ui.owner).accent.main, FOCUS_ALPHA)
+                tint(crate::root::shared::theme(ui).accent.main, FOCUS_ALPHA)
             } else {
                 tint(WHITE, RESTING_ALPHA)
             }
         })
         .on_press(move || {
-            ui.touched();
+            crate::root::chrome::touched(ui);
             press();
         })
 }
 
 /// The action cards under the info card (a pointer has the play bar,
 /// `play_bar.rs`): none focused until Left or Right.
-fn quick_row(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> impl IntoElement {
+fn quick_row(
+    ui: nsh_core::prelude::Owner,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+) -> impl IntoElement {
     view()
         .test_id("player-actions")
         .flex_row()
@@ -468,22 +449,22 @@ fn quick_row(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> impl IntoElem
         .children(QUICK_ACTIONS.iter().enumerate().map(move |(i, action)| {
             let action = *action;
             // Multiview only where the strip offers it (`offered`).
-            let offered = move || crate::root::panels::snapshot(ui.owner).offers_quick(action);
+            let offered = move || crate::root::panels::snapshot(ui).offers_quick(action);
             when(offered, move || quick_card(ui, i, action))
         }))
         .self_start()
 }
 
 /// Action card `i` of [`QUICK_ACTIONS`].
-fn quick_card(ui: Ui, i: usize, action: QuickAction) -> impl IntoElement {
+fn quick_card(ui: nsh_core::prelude::Owner, i: usize, action: QuickAction) -> impl IntoElement {
     let focused = move || {
-        let p = crate::root::panels::snapshot(ui.owner);
-        ui.keys_shown() && p.shown == Shown::Card && p.quick == Some(i)
+        let p = crate::root::panels::snapshot(ui);
+        crate::root::chrome::keys_shown(ui) && p.shown == Shown::Card && p.quick == Some(i)
     };
     pill(
         ui,
         move || {
-            let detour = crate::playback::multiview::detour(ui.owner);
+            let detour = crate::playback::multiview::detour(ui);
             words::quick_label(action, is_favorite(ui), detour).to_owned()
         },
         focused,
@@ -492,10 +473,7 @@ fn quick_card(ui: Ui, i: usize, action: QuickAction) -> impl IntoElement {
                 && !crate::playback::multiview::availability(ui).available()
         },
         move || {
-            crate::root::panels::command(
-                ui.owner,
-                crate::root::panels::PanelCommand::FocusQuick(i),
-            );
+            crate::root::panels::command(ui, crate::root::panels::PanelCommand::FocusQuick(i));
             crate::playback::player_keys::press_quick(ui, action);
         },
     )
@@ -509,18 +487,15 @@ fn quick_card(ui: Ui, i: usize, action: QuickAction) -> impl IntoElement {
 }
 
 /// What the keys do now, under the panels (keys only).
-fn hint_line(ui: Ui, shown: Memo<Shown>) -> impl IntoElement {
+fn hint_line(ui: nsh_core::prelude::Owner, shown: Memo<Shown>) -> impl IntoElement {
     let words = move || {
-        if !ui.keys_shown() {
+        if !crate::root::chrome::keys_shown(ui) {
             return "";
         }
-        let focused = crate::root::panels::snapshot(ui.owner).quick.is_some();
-        let replay = matches!(
-            crate::root::player::playback(ui.owner),
-            Playback::CatchUp { .. }
-        );
+        let focused = crate::root::panels::snapshot(ui).quick.is_some();
+        let replay = matches!(crate::root::player::playback(ui), Playback::CatchUp { .. });
         let seek = replay.then(|| {
-            crate::root::shared::settings_version(ui.owner);
+            crate::root::shared::settings_version(ui);
             crate::wiring::settings::choice(iptv_settings::keys::SEEK_KEYS)
         });
         words::hint(crate::kit::input::PROFILE, shown.get(), focused, seek)
@@ -528,7 +503,7 @@ fn hint_line(ui: Ui, shown: Memo<Shown>) -> impl IntoElement {
     text(words)
         .px(px(8.0))
         .rounded(px(RADIUS))
-        .bg(move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA))
+        .bg(move || tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA))
         .text_size(px(OSD_DETAIL))
         .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
         .accessibility_elements_hidden(move || words().is_empty())
@@ -538,7 +513,7 @@ fn hint_line(ui: Ui, shown: Memo<Shown>) -> impl IntoElement {
 
 /// The control strip: a horizontal list of the controls offered here
 /// ([`offered`]) that keeps the focused control on screen.
-fn strip(ui: Ui, open: impl Fn() -> bool + Copy + 'static) -> VirtualList {
+fn strip(ui: nsh_core::prelude::Owner, open: impl Fn() -> bool + Copy + 'static) -> VirtualList {
     let list = element_ref();
     // Follows the device's signals (`device.rs`) and the host's picture in
     // picture report: a control that leaves while focused passes the focus
@@ -549,10 +524,10 @@ fn strip(ui: Ui, open: impl Fn() -> bool + Copy + 'static) -> VirtualList {
             .into_iter()
             .filter(|&control| offered(ui, device, control))
             .collect();
-        crate::root::panels::offer_controls(ui.owner, &shown);
+        crate::root::panels::offer_controls(ui, &shown);
     });
     let focus = computed(move || {
-        let p = crate::root::panels::snapshot(ui.owner);
+        let p = crate::root::panels::snapshot(ui);
         p.controls().position(|c| c == p.focused()).unwrap_or(0)
     });
     effect(move || {
@@ -561,18 +536,18 @@ fn strip(ui: Ui, open: impl Fn() -> bool + Copy + 'static) -> VirtualList {
             list.scroll_to_index(at as u32, percentage(0.5), px(0.0), true);
         }
     });
-    let count = computed(move || crate::root::panels::snapshot(ui.owner).controls().count());
+    let count = computed(move || crate::root::panels::snapshot(ui).controls().count());
     virtual_list(count, move |at| {
         // A recycled cell takes another row: read its index each time.
         let control = computed(move || {
             let index = at.index();
-            crate::root::panels::snapshot(ui.owner)
-                .controls()
-                .nth(index)
+            crate::root::panels::snapshot(ui).controls().nth(index)
         });
         let focused = move || {
-            let p = crate::root::panels::snapshot(ui.owner);
-            ui.keys_shown() && p.shown == Shown::Controls && control.get() == Some(p.focused())
+            let p = crate::root::panels::snapshot(ui);
+            crate::root::chrome::keys_shown(ui)
+                && p.shown == Shown::Controls
+                && control.get() == Some(p.focused())
         };
         pill(
             ui,
@@ -584,7 +559,7 @@ fn strip(ui: Ui, open: impl Fn() -> bool + Copy + 'static) -> VirtualList {
                     return;
                 };
                 crate::root::panels::command(
-                    ui.owner,
+                    ui,
                     crate::root::panels::PanelCommand::FocusControl(control),
                 );
                 crate::playback::player_keys::press_control(ui, control);

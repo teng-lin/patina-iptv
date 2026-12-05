@@ -16,7 +16,7 @@ use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::Scale;
 use crate::playback::multiview;
 use crate::theme::RESTING_ALPHA;
-use crate::{Ui, tint};
+use crate::tint;
 
 /// The panel's width, its distance from the right edge, the room around
 /// its rows and its corners (dp at full size).
@@ -55,12 +55,17 @@ fn content(owner: Owner) -> (Vec<TileAction>, usize) {
     .unwrap_or_default()
 }
 
-pub fn panel(ui: Ui) -> impl IntoElement {
+pub fn panel(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let size = Scale::new();
-    let content = computed(move || content(ui.owner));
+    let content = computed(move || content(ui));
     let item = move |i: usize| {
         let action = move || content.with(|c| c.0.get(i).copied());
-        let mark = move || Mark::of(ui.keys_shown() && content.with(|c| c.1 == i), false);
+        let mark = move || {
+            Mark::of(
+                crate::root::chrome::keys_shown(ui) && content.with(|c| c.1 == i),
+                false,
+            )
+        };
         when(
             move || action().is_some(),
             move || {
@@ -90,7 +95,7 @@ pub fn panel(ui: Ui) -> impl IntoElement {
                 .w(move || size.px(PANEL_W))
                 .p(move || size.px(PAD))
                 .rounded(move || size.px(CORNER))
-                .bg(move || rgb(crate::root::shared::theme(ui.owner).background.panel))
+                .bg(move || rgb(crate::root::shared::theme(ui).background.panel))
                 .pointer_events(PointerEvents::Auto)
                 // Between the rows: nothing (not the tile under it).
                 .on_press(|| {})

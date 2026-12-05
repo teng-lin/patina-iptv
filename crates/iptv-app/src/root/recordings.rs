@@ -6,7 +6,6 @@ use iptv_core::guide::Program;
 use iptv_presentation::menu::{MenuItem, Origin};
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::stores::recordings::{RecordingsHooks, RecordingsStore};
 use crate::stores::window::WindowStores;
 
@@ -106,31 +105,31 @@ pub(crate) fn subscribe(owner: Owner) {
     }
 }
 
-pub(crate) fn hooks(ui: Ui) -> RecordingsHooks {
+pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> RecordingsHooks {
     RecordingsHooks {
         request_parental: Rc::new(move |target, done| {
-            crate::wiring::navigation::request(ui.owner, target, done);
+            crate::wiring::navigation::request(ui, target, done);
         }),
         playing_recorded: Rc::new(move || {
-            crate::root::player::player(ui.owner).recorded.with(|r| {
+            crate::root::player::player(ui).recorded.with(|r| {
                 r.as_ref()
                     .map(|(job, _)| (job.id, job.request.title.clone()))
             })
         }),
         playing_live_channel: Rc::new(move || {
-            if crate::root::player::surface(ui.owner) != 0
-                || crate::root::player::playback(ui.owner) != crate::Playback::Live
+            if crate::root::player::surface(ui) != 0
+                || crate::root::player::playback(ui) != crate::Playback::Live
             {
                 return None;
             }
-            crate::root::player::playing(ui.owner)
+            crate::root::player::playing(ui)
         }),
         flush_on_demand: Rc::new(move || {
             crate::playback::on_demand::flush(ui, false);
         }),
         play_recording: Rc::new(move |job, source, resume_ms| {
             crate::playback::player::play_recording(ui, job, source);
-            crate::root::player::player(ui.owner)
+            crate::root::player::player(ui)
                 .main()
                 .resume_ms
                 .set(Some(resume_ms));
@@ -139,12 +138,17 @@ pub(crate) fn hooks(ui: Ui) -> RecordingsHooks {
             crate::playback::player_keys::stop_playback(ui);
         }),
         return_to_player: Rc::new(move || {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
             crate::playback::play_bar::tapped(ui);
         }),
         focused_guide_origin: Rc::new(move || {
-            let channel = crate::guide::lists::focused_channel(ui.owner)?;
-            let program_start = crate::root::guide::focus_untracked(ui.owner).cursor;
+            let channel = crate::guide::lists::focused_channel(ui)?;
+            let program_start = crate::root::guide::focus_untracked(ui).cursor;
             Some(Origin {
                 channel,
                 program_start,
@@ -152,10 +156,10 @@ pub(crate) fn hooks(ui: Ui) -> RecordingsHooks {
         }),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         is_fullscreen: Rc::new(move || {
-            crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Fullscreen
+            crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen
         }),
         close_description: Rc::new(move || {
-            crate::root::menu::close_description(ui.owner);
+            crate::root::menu::close_description(ui);
         }),
     }
 }

@@ -25,7 +25,7 @@ use crate::kit::fonts::{OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::playback::multiview::{self, State};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, channel_name, tint};
+use crate::{channel_name, tint};
 
 const WHITE: u32 = 0xFFFFFF;
 const PANEL_ALPHA: u8 = 0xE0;
@@ -64,9 +64,9 @@ enum TileStatus {
     Failed(String),
 }
 
-fn tile_status(ui: Ui, surface: usize) -> TileStatus {
-    let now = ui.now_ms();
-    crate::root::player::player(ui.owner)
+fn tile_status(ui: nsh_core::prelude::Owner, surface: usize) -> TileStatus {
+    let now = crate::root::shared::now_ms(ui);
+    crate::root::player::player(ui)
         .stream(surface)
         .health
         .with(|h| match h.failure() {
@@ -84,12 +84,14 @@ fn dialog_is(owner: Owner, f: impl Fn(&Dialog) -> bool) -> bool {
     with_state(owner, |m| m.dialog().is_some_and(&f)).unwrap_or(false)
 }
 
-pub fn layer(ui: Ui) -> impl IntoElement {
-    let open = move || multiview::is_open(ui.owner);
-    let tiles = move || with_state(ui.owner, |m| m.tiles().len()).unwrap_or(0);
+pub fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+    let open = move || multiview::is_open(ui);
+    let tiles = move || with_state(ui, |m| m.tiles().len()).unwrap_or(0);
     view()
         .test_id("multiview-ui")
-        .accessibility_elements_hidden(move || !open() || ui.any_overlay_open())
+        .accessibility_elements_hidden(move || {
+            !open() || crate::wiring::navigation::any_overlay_open(ui)
+        })
         .absolute()
         .inset_0()
         .pointer_events(move || {
@@ -110,11 +112,11 @@ pub fn layer(ui: Ui) -> impl IntoElement {
                 .child(chrome::toolbar(ui))
                 .child(chrome::hint(ui))
                 .child(when(
-                    move || dialog_is(ui.owner, |d| matches!(d, Dialog::Options { .. })),
+                    move || dialog_is(ui, |d| matches!(d, Dialog::Options { .. })),
                     move || menu::panel(ui),
                 ))
                 .child(when(
-                    move || dialog_is(ui.owner, |d| matches!(d, Dialog::Warning { .. })),
+                    move || dialog_is(ui, |d| matches!(d, Dialog::Warning { .. })),
                     move || warning(ui),
                 ))
         }))
@@ -122,32 +124,29 @@ pub fn layer(ui: Ui) -> impl IntoElement {
 
 /// Tile `index`: its frame, status, channel and pause mark, and its
 /// pointer buttons.
-fn tile(ui: Ui, index: usize) -> impl IntoElement {
-    let rect = move || multiview::tile_rect(ui.owner, index).unwrap_or((0.0, 0.0, 0.0, 0.0));
-    let surface =
-        move || with_state(ui.owner, |m| m.tiles().get(index).map(|t| t.surface)).flatten();
-    let channel =
-        move || with_state(ui.owner, |m| m.tiles().get(index).map(|t| t.channel)).flatten();
-    let active = move || with_state(ui.owner, |m| m.active_index() == index).unwrap_or(false);
-    let paused = move || {
-        with_state(ui.owner, |m| m.tiles().get(index).is_some_and(|t| t.paused)).unwrap_or(false)
-    };
-    let several = move || with_state(ui.owner, |m| m.tiles().len() > 1).unwrap_or(false);
+fn tile(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElement {
+    let rect = move || multiview::tile_rect(ui, index).unwrap_or((0.0, 0.0, 0.0, 0.0));
+    let surface = move || with_state(ui, |m| m.tiles().get(index).map(|t| t.surface)).flatten();
+    let channel = move || with_state(ui, |m| m.tiles().get(index).map(|t| t.channel)).flatten();
+    let active = move || with_state(ui, |m| m.active_index() == index).unwrap_or(false);
+    let paused =
+        move || with_state(ui, |m| m.tiles().get(index).is_some_and(|t| t.paused)).unwrap_or(false);
+    let several = move || with_state(ui, |m| m.tiles().len() > 1).unwrap_or(false);
     // Heard: the session's heard tile, unless a player window beside
     // multiview has the sound (#459).
     let heard = move || {
-        with_state(ui.owner, |m| m.heard_index() == index).unwrap_or(false)
-            && crate::root::player_windows::audible(ui.owner).is_none()
+        with_state(ui, |m| m.heard_index() == index).unwrap_or(false)
+            && crate::root::player_windows::audible(ui).is_none()
     };
-    let accent = move || crate::root::shared::theme(ui.owner).accent.main;
-    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, PANEL_ALPHA);
+    let accent = move || crate::root::shared::theme(ui).accent.main;
+    let panel = move || tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA);
     let status = move || surface().map_or(TileStatus::Playing, |s| tile_status(ui, s));
     view()
         .test_id("multiview-tile")
         .role(AccessibilityRole::Button)
         .label(move || {
             let name = channel().map_or_else(|| tr("Channels").to_owned(), channel_name);
-            let silent = !heard() || crate::root::media::is_local_muted(ui.owner);
+            let silent = !heard() || crate::root::media::is_local_muted(ui);
             if several() && silent {
                 trf("{channel} · muted", &[("channel", name.as_str().into())])
             } else {
@@ -159,7 +158,7 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
             ..Default::default()
         })
         .accessibility_elements_hidden(move || {
-            with_state(ui.owner, |state| state.dialog().is_some()).unwrap_or(false)
+            with_state(ui, |state| state.dialog().is_some()).unwrap_or(false)
         })
         .absolute()
         .left(move || px(rect().0))
@@ -222,9 +221,9 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
                             .text_color(rgb(WHITE))
                             .bg(move || tint(accent(), FOCUS_ALPHA))
                             .border(px(2.0))
-                            .border_color(move || rgb(crate::root::shared::theme(ui.owner).accent.light))
+                            .border_color(move || rgb(crate::root::shared::theme(ui).accent.light))
                             .on_press(move || {
-                                ui.touched();
+                                crate::root::chrome::touched(ui);
                                 if let Some(s) = surface() {
                                     crate::playback::player::retry_surface(ui, s);
                                 }
@@ -248,11 +247,11 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
                 .pointer_events(PointerEvents::None)
                 .child(
                     text(move || {
-                        ui.guide_data();
+                        crate::root::shared::guide_data(ui);
                         channel().map_or(String::new(), |ch| {
                             format!(
                                 "{}  {}",
-                                crate::guide::lists::number(ui.owner, ch),
+                                crate::guide::lists::number(ui, ch),
                                 channel_name(ch)
                             )
                         })
@@ -271,7 +270,7 @@ fn tile(ui: Ui, index: usize) -> impl IntoElement {
                 .child(when(
                     move || several() && heard(),
                     move || {
-                        let muted = move || crate::root::media::is_local_muted(ui.owner);
+                        let muted = move || crate::root::media::is_local_muted(ui);
                         svg(move || icons::src(if muted() { Icon::Muted } else { Icon::Volume }))
                             .test_id("multiview-heard")
                             .size(px(OSD_DETAIL + 2.0))
@@ -310,17 +309,17 @@ fn warning_content(owner: Owner) -> (String, String, usize) {
 
 /// The connection warning, centered over a dimmed screen; its choices in
 /// a row.
-fn warning(ui: Ui) -> impl IntoElement {
-    let content = computed(move || warning_content(ui.owner));
-    let panel = move || tint(crate::root::shared::theme(ui.owner).background.panel, 0xF0);
-    let accent = move || crate::root::shared::theme(ui.owner).accent.main;
+fn warning(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+    let content = computed(move || warning_content(ui));
+    let panel = move || tint(crate::root::shared::theme(ui).background.panel, 0xF0);
+    let accent = move || crate::root::shared::theme(ui).accent.main;
     let choice = move |i: usize| {
-        let focused = move || ui.keys_shown() && content.with(|c| c.2 == i);
+        let focused = move || crate::root::chrome::keys_shown(ui) && content.with(|c| c.2 == i);
         text(warning_label(WARNING_CHOICES[i]))
             .border(px(2.0))
             .border_color(move || {
                 tint(
-                    crate::root::shared::theme(ui.owner).accent.light,
+                    crate::root::shared::theme(ui).accent.light,
                     if focused() { 255 } else { 0 },
                 )
             })

@@ -6,7 +6,7 @@ use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 
 use crate::wiring::runtime_owner::{runtime, schedule, with_runtime};
-use crate::{Ui, wiring::tasks};
+use crate::wiring::tasks;
 
 /// Coordinates explicit, idempotent shutdown in a fixed order:
 /// 1. Close the plain-Rust ingress gate and detach runtime callbacks.
@@ -79,12 +79,12 @@ impl ShutdownState {
 
 /// Startup: browse enabled playlists together when there is more than one,
 /// otherwise refresh the active source or open the wizard.
-pub(crate) fn start(ui: Ui) {
+pub(crate) fn start(ui: nsh_core::prelude::Owner) {
     // Dedicated root owner for detached UI tasks so explicit shutdown can close
     // the ingress gate before cancelling tasks (e.g. a pending backup's `Busy`).
     let (tasks_owner, ()) = create_root(|| {});
     tasks::bind_owner(tasks_owner);
-    let shutdown = ShutdownState::new(runtime(), tasks_owner, ui.owner);
+    let shutdown = ShutdownState::new(runtime(), tasks_owner, ui);
 
     runtime().bind_tasks(tasks::spawn_in_app, |duration| Box::pin(timer(duration)));
     {
@@ -97,7 +97,7 @@ pub(crate) fn start(ui: Ui) {
         });
     }
     runtime().start_services();
-    crate::root::recordings::bind(ui.owner);
+    crate::root::recordings::bind(ui);
 
     // On engine exit, run explicit shutdown while the reactive graph is still
     // entered so tasks are cancelled after closing the ingress gate.
@@ -136,7 +136,7 @@ pub(crate) fn start(ui: Ui) {
             .or_else(|| runtime().cast_parental_target());
         runtime().set_foreground_for_external(!background, target.as_ref());
         if was_background.replace(background) && !background && crate::host::ANDROID {
-            crate::playback::external_player::returned(ui.owner);
+            crate::playback::external_player::returned(ui);
         }
         if background && !runtime().flush_files(Duration::from_secs(2)) {
             log::warn!("iptv persistence: queued file writes did not finish in the background");
@@ -145,8 +145,8 @@ pub(crate) fn start(ui: Ui) {
             crate::host::diagnostics::flush();
         }
     });
-    crate::wiring::data::stored::bind(ui.owner);
-    crate::root::search::load_saved_history(ui.owner);
+    crate::wiring::data::stored::bind(ui);
+    crate::root::search::load_saved_history(ui);
     let owner = runtime();
     {
         let gate = Rc::clone(&shutdown);
@@ -155,9 +155,9 @@ pub(crate) fn start(ui: Ui) {
                 return iptv_runtime::BrowserState::default();
             }
             iptv_runtime::BrowserState {
-                focused_key: crate::wiring::runtime_events::focused_channel(ui.owner)
+                focused_key: crate::wiring::runtime_events::focused_channel(ui)
                     .and_then(|channel| schedule().channel_key(channel)),
-                playing: crate::root::player::playing_untracked(ui.owner).is_some(),
+                playing: crate::root::player::playing_untracked(ui).is_some(),
             }
         });
     }

@@ -10,8 +10,6 @@ use iptv_player_mpv::AudioChange;
 use iptv_presentation::interruption::Response;
 use nsh_core::prelude::*;
 
-use crate::Ui;
-
 /// The heard player: its surface, and multiview's tile on it while the
 /// grid shows (its pause is the tile's own; otherwise `ui.playback.paused`).
 #[derive(Clone, Copy, PartialEq)]
@@ -20,22 +18,22 @@ struct Heard {
     tile: Option<usize>,
 }
 
-fn heard(ui: Ui) -> Heard {
+fn heard(ui: nsh_core::prelude::Owner) -> Heard {
     let surface = (0..crate::playback::player::SURFACES)
         .find(|&s| crate::playback::multiview::audible(ui, s))
         .unwrap_or(0);
-    let tile = if crate::root::multiview::is_open(ui.owner) {
-        crate::root::multiview::tile_on(ui.owner, surface)
+    let tile = if crate::root::multiview::is_open(ui) {
+        crate::root::multiview::tile_on(ui, surface)
     } else {
         None
     };
     Heard { surface, tile }
 }
 
-fn paused(ui: Ui, heard: Heard) -> bool {
+fn paused(ui: nsh_core::prelude::Owner, heard: Heard) -> bool {
     match heard.tile {
         Some(_) => crate::playback::multiview::paused(ui, heard.surface),
-        None => crate::root::player::paused(ui.owner),
+        None => crate::root::player::paused(ui),
     }
 }
 
@@ -64,24 +62,24 @@ fn stream(owner: Owner, heard: Heard) -> u64 {
 
 /// The host reported `change` on `surface`'s player. Every mounted player
 /// reports the one host-wide change: surface 0's report is applied.
-pub fn on_change(ui: Ui, surface: usize, change: AudioChange) {
+pub fn on_change(ui: nsh_core::prelude::Owner, surface: usize, change: AudioChange) {
     if surface != 0 {
         return;
     }
     untracked(|| {
         let heard = heard(ui);
-        let id = stream(ui.owner, heard);
+        let id = stream(ui, heard);
         let playing = id != 0 && !paused(ui, heard);
         let response =
-            crate::root::player::report_interruption(ui.owner, change.interruption(), id, playing);
+            crate::root::player::report_interruption(ui, change.interruption(), id, playing);
         log::info!(
             "iptv audio: {} on surface {} -> {response:?}",
             change.wire(),
             heard.surface
         );
         match response {
-            Some(Response::Pause) => set_paused(ui.owner, heard, true),
-            Some(Response::Resume) => set_paused(ui.owner, heard, false),
+            Some(Response::Pause) => set_paused(ui, heard, true),
+            Some(Response::Resume) => set_paused(ui, heard, false),
             None => {}
         }
     });
@@ -97,16 +95,16 @@ pub fn viewer_acted(owner: Owner) {
 
 /// Changes nobody reported (a tile's own pause, another stream, the heard
 /// tile changing) hand playback back to the viewer too.
-pub fn bind(ui: Ui) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
     // Only a change of what is heard or its pause: not every grid move.
     let now = computed(move || {
         let heard = heard(ui);
-        (paused(ui, heard), stream(ui.owner, heard))
+        (paused(ui, heard), stream(ui, heard))
     });
     effect(move || {
         let (paused, id) = now.get();
         crate::root::player::command(
-            ui.owner,
+            ui,
             crate::root::player::PlayerCommand::ObservedInterruption {
                 paused,
                 stream_id: id,

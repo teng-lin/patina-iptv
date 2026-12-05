@@ -17,13 +17,13 @@
 use nsh_core::prelude::*;
 
 use super::{CELL_GAP, CELL_H, CELL_INSET, CELL_RADIUS, PAST_DIM, WHITE, pan::Pan};
+use crate::ViewMode;
 use crate::guide::{Program, floor_of};
 use crate::kit::fonts::{CELL_TITLE, CONDENSED};
 use crate::kit::scale::Scale;
 use crate::theme::{
     BRIGHT_TEXT, FOCUSED_CELL, FOCUSED_TEXT, GuideColors, TEXT_SECONDARY_ALPHA, blend, with_alpha,
 };
-use crate::{Ui, ViewMode};
 
 /// What a row's cells read of the focus: the focused program's start
 /// when the row has it (`None` otherwise), and whether the row has it.
@@ -90,7 +90,7 @@ pub(super) fn colors(
 }
 
 pub(super) fn cell(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     (at, i): (Position, usize),
     (programs, channel): (Memo<Vec<Program>>, Memo<Option<usize>>),
     focus: RowFocus,
@@ -118,7 +118,9 @@ pub(super) fn cell(
         // An unused slot never follows focus. Restyling invisible cells on
         // every row move wastes the same native work as a visible program.
         None => Look::Rest,
-        Some(p) if focus.start.get() == Some(p.start) && ui.keys_shown() => Look::Focused,
+        Some(p) if focus.start.get() == Some(p.start) && crate::root::chrome::keys_shown(ui) => {
+            Look::Focused
+        }
         _ if focus.lit.get() => Look::Lit,
         _ => Look::Rest,
     });
@@ -130,23 +132,23 @@ pub(super) fn cell(
         _ => false,
     });
     let colors = computed(move || {
-        let overlay = match crate::root::chrome::mode(ui.owner) {
+        let overlay = match crate::root::chrome::mode(ui) {
             ViewMode::Overlay => Some(crate::theme::overlay_alpha(
-                &crate::wiring::settings_wiring::read(ui.owner),
+                &crate::wiring::settings_wiring::read(ui),
             )),
             ViewMode::Guide | ViewMode::Fullscreen => None,
         };
-        let theme = crate::root::shared::theme(ui.owner);
+        let theme = crate::root::shared::theme(ui);
         let (g, window) = (theme.guide(), theme.background.window);
         colors(look.get(), dim.get(), &g, window, overlay)
     });
     let title_text = move || {
         // Equal program minutes on new data still re-read the title.
-        ui.guide_data();
+        crate::root::shared::guide_data(ui);
         match (channel.get(), program()) {
             (Some(ch), Some(p)) => format!(
                 "{}{}",
-                crate::root::recordings::badge(ui.owner, ch, p),
+                crate::root::recordings::badge(ui, ch, p),
                 crate::guide::listing_labels::listing(
                     crate::wiring::runtime_owner::schedule().listing(ch, p)
                 )
@@ -159,14 +161,14 @@ pub(super) fn cell(
         None => false,
     };
     let focus_program = move |p: Program| {
-        let view = crate::guide::lists::view(ui.owner);
+        let view = crate::guide::lists::view(ui);
         let row = at.index();
         if p.end <= floor_of(&view, row, now.get_untracked()) {
             return false;
         }
-        crate::guide::lists::forgo_preview(ui.owner);
+        crate::guide::lists::forgo_preview(ui);
         crate::root::guide::command(
-            ui.owner,
+            ui,
             crate::root::guide::GuideCommand::Tap {
                 row,
                 minute: p.start,
@@ -179,9 +181,9 @@ pub(super) fn cell(
         let Some(p) = program() else {
             return;
         };
-        ui.touched();
+        crate::root::chrome::touched(ui);
         if focus_program(p) {
-            crate::wiring::navigation::open_timeline_context(ui.owner);
+            crate::wiring::navigation::open_timeline_context(ui);
         }
     };
     view()
@@ -211,11 +213,11 @@ pub(super) fn cell(
         .bg(move || rgba(colors.get().0))
         .on_press(move || {
             let Some(p) = program() else { return };
-            ui.touched();
+            crate::root::chrome::touched(ui);
             if crate::IOS {
                 crate::guide::lists::settle(ui);
             }
-            if super::closed_columns(ui.owner) {
+            if super::closed_columns(ui) {
                 return;
             }
             if focus_program(p) {

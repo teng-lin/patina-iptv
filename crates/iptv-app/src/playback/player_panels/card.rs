@@ -13,7 +13,7 @@ use super::WHITE;
 use crate::guide::{Airing, Program};
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, Ui, channel_name, clock, tint};
+use crate::{Playback, channel_name, clock, tint};
 
 const LOGO_W: f32 = 112.0;
 const LOGO_H: f32 = 63.0;
@@ -45,19 +45,19 @@ fn logo_in(schedule: &dyn iptv_core::guide::Schedule, channel: usize) -> Option<
 }
 
 /// The program on screen: live now, or the replayed one.
-fn program(ui: Ui) -> (usize, Program) {
-    ui.guide_data();
+fn program(ui: nsh_core::prelude::Owner) -> (usize, Program) {
+    crate::root::shared::guide_data(ui);
     // A zap waiting to tune: the channel it goes to, on air now.
     if let Some(channel) = crate::playback::browse_playback::pending_channel(ui) {
-        let now = crate::root::guide::focus_now(ui.owner);
+        let now = crate::root::guide::focus_now(ui);
         return (
             channel,
             crate::wiring::runtime_owner::schedule().program_at(channel, now),
         );
     }
-    let channel = crate::root::player::playing(ui.owner).unwrap_or(0);
-    let minute = match crate::root::player::playback(ui.owner) {
-        Playback::Live => crate::root::guide::focus_now(ui.owner),
+    let channel = crate::root::player::playing(ui).unwrap_or(0);
+    let minute = match crate::root::player::playback(ui) {
+        Playback::Live => crate::root::guide::focus_now(ui),
         Playback::CatchUp { start, .. } => start,
     };
     (
@@ -68,8 +68,8 @@ fn program(ui: Ui) -> (usize, Program) {
 
 /// How far the program on screen is, 0–1: where the archive plays (or
 /// the seek being chosen), else now in the live program.
-fn progress(ui: Ui) -> f32 {
-    if let Some((at, length)) = crate::playback::seek::elapsed(ui.owner) {
+fn progress(ui: nsh_core::prelude::Owner) -> f32 {
+    if let Some((at, length)) = crate::playback::seek::elapsed(ui) {
         return if length > 0 {
             at as f32 / length as f32
         } else {
@@ -77,7 +77,7 @@ fn progress(ui: Ui) -> f32 {
         };
     }
     let (_, p) = program(ui);
-    let now = crate::root::guide::focus_now(ui.owner);
+    let now = crate::root::guide::focus_now(ui);
     if p.airing(now) == Airing::Live {
         p.progress(now)
     } else {
@@ -86,22 +86,20 @@ fn progress(ui: Ui) -> f32 {
 }
 
 /// The one time line's kind now.
-fn line_kind(ui: Ui) -> Line {
-    let replay = matches!(
-        crate::root::player::playback(ui.owner),
-        Playback::CatchUp { .. }
-    ) || crate::playback::on_demand::active(ui.owner);
-    crate::root::panels::snapshot(ui.owner)
+fn line_kind(ui: nsh_core::prelude::Owner) -> Line {
+    let replay = matches!(crate::root::player::playback(ui), Playback::CatchUp { .. })
+        || crate::playback::on_demand::active(ui);
+    crate::root::panels::snapshot(ui)
         .line(replay)
         .unwrap_or(if replay { Line::Seek } else { Line::Progress })
 }
 
 /// Its ends: live, the program's times and the minutes left; in a
 /// replay, the position (⇢ while a seek is chosen) and the length.
-fn ends(ui: Ui) -> (String, String) {
-    match (line_kind(ui), crate::playback::seek::elapsed(ui.owner)) {
+fn ends(ui: nsh_core::prelude::Owner) -> (String, String) {
+    match (line_kind(ui), crate::playback::seek::elapsed(ui)) {
         (Line::Seek, Some((at, length))) => {
-            let seeking = if crate::root::player::seek_target(ui.owner).is_some() {
+            let seeking = if crate::root::player::seek_target(ui).is_some() {
                 "⇢ "
             } else {
                 ""
@@ -117,7 +115,7 @@ fn ends(ui: Ui) -> (String, String) {
         }
         _ => {
             let (_, p) = program(ui);
-            let at = crate::root::guide::focus_now(ui.owner);
+            let at = crate::root::guide::focus_now(ui);
             let left =
                 minutes_left(crate::kit::i18n::language(), p.start, p.end, at).unwrap_or_default();
             (format!("{}–{}", clock(p.start), clock(p.end)), left)
@@ -127,8 +125,8 @@ fn ends(ui: Ui) -> (String, String) {
 
 /// The time line: a track with the program's progress; a replay's seek
 /// bar has a dot where it plays.
-pub(super) fn time_line(ui: Ui) -> View {
-    let accent = move || rgb(crate::root::shared::theme(ui.owner).accent.light);
+pub(super) fn time_line(ui: nsh_core::prelude::Owner) -> View {
+    let accent = move || rgb(crate::root::shared::theme(ui).accent.light);
     let dot = move || line_kind(ui) == Line::Seek;
     view()
         .test_id("player-time-line")
@@ -178,24 +176,27 @@ pub(super) fn time_line(ui: Ui) -> View {
         )
 }
 
-fn number_and_name(ui: Ui, channel: usize) -> String {
-    if let Some((job, _)) = crate::root::player::player(ui.owner).recorded.get() {
+fn number_and_name(ui: nsh_core::prelude::Owner, channel: usize) -> String {
+    if let Some((job, _)) = crate::root::player::player(ui).recorded.get() {
         return job.request.channel_name;
     }
     // As in the guide: its place in the list on screen.
     format!(
         "{}  {}",
-        crate::guide::lists::number(ui.owner, channel),
+        crate::guide::lists::number(ui, channel),
         channel_name(channel)
     )
 }
 
-pub(super) fn info_card(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> impl IntoElement {
+pub(super) fn info_card(
+    ui: nsh_core::prelude::Owner,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+) -> impl IntoElement {
     let channel = move || program(ui).0;
     let now = move || program(ui).1;
     let next = move || crate::wiring::runtime_owner::schedule().program_at(channel(), now().end);
     let format = move || {
-        let main = crate::root::player::player(ui.owner).main();
+        let main = crate::root::player::player(ui).main();
         let (width, height) = main.size.get().unwrap_or((0, 0));
         let f = main.format.get();
         StreamFormat { width, height, ..f }
@@ -218,7 +219,7 @@ pub(super) fn info_card(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> im
                 .bg(tint(WHITE, RESTING_ALPHA))
                 .child(
                     image(crate::kit::content_image::source(move || {
-                        if crate::playback::on_demand::active(ui.owner) {
+                        if crate::playback::on_demand::active(ui) {
                             crate::guide::grid::no_logo()
                         } else {
                             logo(channel()).unwrap_or_else(crate::guide::grid::no_logo)
@@ -249,7 +250,7 @@ pub(super) fn info_card(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> im
                 )
                 .child(
                     text(move || {
-                        crate::root::player::player(ui.owner)
+                        crate::root::player::player(ui)
                             .recorded
                             .with(|r| r.as_ref().map(|(j, _)| j.request.title.clone()))
                             .unwrap_or_else(|| {
@@ -267,7 +268,7 @@ pub(super) fn info_card(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> im
                 .child(time_line(ui))
                 .child(
                     text(move || {
-                        if crate::playback::on_demand::active(ui.owner) {
+                        if crate::playback::on_demand::active(ui) {
                             return String::new();
                         }
                         let p = next();
@@ -291,9 +292,9 @@ pub(super) fn info_card(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> im
                     .text_color(secondary()),
                 )
                 .child(when(
-                    move || rates_line(ui.owner).is_some(),
+                    move || rates_line(ui).is_some(),
                     move || {
-                        text(move || rates_line(ui.owner).unwrap_or_default())
+                        text(move || rates_line(ui).unwrap_or_default())
                             .test_id("player-rates")
                             .number_of_lines(1)
                             .text_size(px(OSD_DETAIL))
@@ -316,7 +317,10 @@ fn rates_line(owner: Owner) -> Option<String> {
 
 /// The channel-change banner: number and name, the program on now, its
 /// progress and minutes left, in one compact panel.
-pub(super) fn banner(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> impl IntoElement {
+pub(super) fn banner(
+    ui: nsh_core::prelude::Owner,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+) -> impl IntoElement {
     let channel = move || program(ui).0;
     view()
         .test_id("player-banner")
@@ -356,7 +360,7 @@ pub(super) fn banner(ui: Ui, panel: impl Fn() -> Rgba + Copy + 'static) -> impl 
 /// Stream badge `index` (resolution class, frame rate, audio layout), once
 /// the player reported it.
 fn badge(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     format: impl Fn() -> StreamFormat + Copy + 'static,
     index: usize,
 ) -> impl IntoElement {
@@ -376,9 +380,9 @@ fn badge(
             };
             tint(WHITE, alpha)
         })
-        .accessibility_elements_hidden(move || crate::root::player::playing(ui.owner).is_none())
+        .accessibility_elements_hidden(move || crate::root::player::playing(ui).is_none())
         .opacity(move || {
-            if crate::root::player::playing(ui.owner).is_some() {
+            if crate::root::player::playing(ui).is_some() {
                 1.0_f32
             } else {
                 0.0

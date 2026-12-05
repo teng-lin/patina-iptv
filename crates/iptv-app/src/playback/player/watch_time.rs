@@ -1,8 +1,9 @@
 //! Live watch time is sampled from the native player while it advances.
-use crate::{Playback, Ui, ViewMode};
+use crate::{Playback, ViewMode};
 use iptv_core::playback::WatchTime;
 use iptv_library::SourceId;
 use iptv_presentation::playback_health::Phase;
+use nsh_core::prelude::Owner;
 use nsh_core::{platform::Lifecycle, prelude::*};
 
 #[derive(Clone, Debug)]
@@ -26,14 +27,14 @@ impl Session {
     }
 }
 
-pub(crate) fn bind(ui: Ui) {
-    let stream = crate::root::player::player(ui.owner).main();
+pub(crate) fn bind(ui: nsh_core::prelude::Owner) {
+    let stream = crate::root::player::player(ui).main();
     let eligible = computed(move || {
-        (crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen
+        (crate::root::chrome::mode(ui) == ViewMode::Fullscreen
             && lifecycle() == Lifecycle::Active
-            && crate::root::player::playback(ui.owner) == Playback::Live
-            && crate::root::player::playing(ui.owner).is_some()
-            && !crate::root::player::paused(ui.owner)
+            && crate::root::player::playback(ui) == Playback::Live
+            && crate::root::player::playing(ui).is_some()
+            && !crate::root::player::paused(ui)
             && stream
                 .health
                 .with(|health| matches!(health.phase(), Phase::Playing)))
@@ -41,45 +42,43 @@ pub(crate) fn bind(ui: Ui) {
     });
     effect(move || {
         let token = eligible.get();
-        crate::root::player::player(ui.owner)
-            .watching
-            .with(|watching| {
-                if watching
-                    .as_ref()
-                    .is_some_and(|session| Some(session.token) == token)
-                {
-                    return;
-                }
-                if let Some(mut session) = watching.take() {
-                    session.save();
-                }
-                if let Some(token) = token
-                    && let Some(key) = stream.key.get_untracked()
-                    && let Some((source, key)) = crate::wiring::data::combined::owner(
-                        &crate::wiring::runtime_owner::runtime(),
-                        &key,
-                    )
-                {
-                    *watching = Some(Session {
-                        source,
-                        key,
-                        token,
-                        time: WatchTime::default(),
-                    });
-                }
-            });
+        crate::root::player::player(ui).watching.with(|watching| {
+            if watching
+                .as_ref()
+                .is_some_and(|session| Some(session.token) == token)
+            {
+                return;
+            }
+            if let Some(mut session) = watching.take() {
+                session.save();
+            }
+            if let Some(token) = token
+                && let Some(key) = stream.key.get_untracked()
+                && let Some((source, key)) = crate::wiring::data::combined::owner(
+                    &crate::wiring::runtime_owner::runtime(),
+                    &key,
+                )
+            {
+                *watching = Some(Session {
+                    source,
+                    key,
+                    token,
+                    time: WatchTime::default(),
+                });
+            }
+        });
     });
 
     let guide = computed(move || {
-        (crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen).then(|| {
-            let focus = crate::root::guide::focus(ui.owner);
+        (crate::root::chrome::mode(ui) != ViewMode::Fullscreen).then(|| {
+            let focus = crate::root::guide::focus(ui);
             (focus.group, focus.pane)
         })
     });
     effect(move || {
         if guide.get().is_some() {
             // A mode change can schedule this effect before the playback effect.
-            flush(ui.owner);
+            flush(ui);
             crate::wiring::runtime_owner::runtime().refresh_watch_order();
         }
     });
@@ -103,23 +102,19 @@ pub(crate) fn reset(owner: Owner) {
     }
 }
 
-pub(crate) fn observe(ui: Ui, surface: usize, position_ms: u64) {
-    if surface == 0 && crate::root::player::surface(ui.owner) == 0 {
-        crate::root::player::player(ui.owner)
-            .watching
-            .with(|watching| {
-                if let Some(session) = watching
-                    && session.token
-                        == crate::root::player::player(ui.owner)
-                            .main()
-                            .token
-                            .get_untracked()
-                {
-                    session.time.sample(ui.now_ms(), position_ms);
-                    if session.time.pending_ms() >= 15_000 {
-                        session.save();
-                    }
+pub(crate) fn observe(ui: nsh_core::prelude::Owner, surface: usize, position_ms: u64) {
+    if surface == 0 && crate::root::player::surface(ui) == 0 {
+        crate::root::player::player(ui).watching.with(|watching| {
+            if let Some(session) = watching
+                && session.token == crate::root::player::player(ui).main().token.get_untracked()
+            {
+                session
+                    .time
+                    .sample(crate::root::shared::now_ms(ui), position_ms);
+                if session.time.pending_ms() >= 15_000 {
+                    session.save();
                 }
-            });
+            }
+        });
     }
 }

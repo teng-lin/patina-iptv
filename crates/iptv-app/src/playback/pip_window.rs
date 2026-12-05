@@ -41,7 +41,6 @@ use nsh_core::desktop::{
 use nsh_core::element::desktop::{WindowRef, display};
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::tint;
 
@@ -175,7 +174,7 @@ impl Compacting {
 /// The main window turns into the compact window while its player is in
 /// picture in picture, and back where and as it was (maximized or full
 /// screen too) when it leaves.
-pub fn bind_main(ui: Ui) {
+pub fn bind_main(ui: nsh_core::prelude::Owner) {
     if !crate::host::DESKTOP {
         return;
     }
@@ -184,12 +183,12 @@ pub fn bind_main(ui: Ui) {
     let compacting = Compacting::default();
     crate::wiring::navigation::with_window(|window| compacting.watch(window));
     effect(move || {
-        let compact = crate::playback::pip::in_window(ui.owner);
+        let compact = crate::playback::pip::in_window(ui);
         if was.replace(compact) == compact {
             return;
         }
         untracked(|| {
-            let size = size_for(crate::root::player::player(ui.owner).main().size.get());
+            let size = size_for(crate::root::player::player(ui).main().size.get());
             crate::wiring::navigation::with_window(|window| {
                 let mut attributes = window_attributes(compact, None);
                 attributes.title = Some(if compact { TITLE } else { MAIN_TITLE }.to_owned());
@@ -230,12 +229,12 @@ fn corner(state: Option<&nsh_core::desktop::WindowState>, size: (f32, f32)) -> O
 
 /// The compact controls over a window's video, which stays mounted while
 /// they come and go.
-pub(crate) fn chrome(ui: Ui) -> impl IntoElement {
+pub(crate) fn chrome(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     // Escape in the main window while it is compact brings it back (a
     // player window binds its own, `player_windows.rs`). The key is this
     // binding's: no Back goes on to the window it restores
     // (`pip_control.rs` checks the video is still full screen).
-    if crate::root::player::surface(ui.owner) == 0 {
+    if crate::root::player::surface(ui) == 0 {
         on_key("escape", move |_| {
             crate::playback::pip::exit(ui, Exit::BackToApp);
         });
@@ -277,7 +276,7 @@ pub(crate) fn chrome(ui: Ui) -> impl IntoElement {
 
 /// Whether this window is heard, while there is a choice: a speaker, or
 /// a muted one. It takes no presses.
-fn sound_badge(ui: Ui) -> impl IntoElement {
+fn sound_badge(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let badge = move |id: &'static str, name: fn() -> &'static str, icon: Icon| {
         view()
             .test_id(id)
@@ -299,30 +298,24 @@ fn sound_badge(ui: Ui) -> impl IntoElement {
         .inset_0()
         .pointer_events(PointerEvents::None)
         .child(when(
-            move || {
-                crate::wiring::listen::choice(ui.owner, ui.playback)
-                    && crate::wiring::listen::sounding(ui)
-            },
+            move || crate::wiring::listen::choice(ui) && crate::wiring::listen::sounding(ui),
             move || badge("pip-heard", || tr("Sound on"), Icon::Volume),
         ))
         .child(when(
-            move || {
-                crate::wiring::listen::choice(ui.owner, ui.playback)
-                    && !crate::wiring::listen::sounding(ui)
-            },
+            move || crate::wiring::listen::choice(ui) && !crate::wiring::listen::sounding(ui),
             move || badge("pip-muted", || tr("Muted"), Icon::Muted),
         ))
 }
 
 /// The pointer moved over the window: the controls show, and hide after
 /// a while without movement.
-fn pointer_moved(ui: Ui, hover: Signal<Hover>, shown: Signal<bool>) {
-    let now = ui.now_ms();
+fn pointer_moved(ui: nsh_core::prelude::Owner, hover: Signal<Hover>, shown: Signal<bool>) {
+    let now = crate::root::shared::now_ms(ui);
     hover.update(|h| h.moved(now));
     shown.set(true);
     // When they hide unless it moves again (`Hover::hide_at_ms`).
     let _task = set_timeout(Duration::from_millis(pw::HIDE_AFTER_MS), move || {
-        let now = ui.now_ms();
+        let now = crate::root::shared::now_ms(ui);
         if untracked(|| hover.try_get()).is_some_and(|h| !h.shows(now)) {
             shown.try_set(false);
         }
@@ -331,9 +324,9 @@ fn pointer_moved(ui: Ui, hover: Signal<Hover>, shown: Signal<bool>) {
 
 /// A click on the video: the second of a double click goes back to the
 /// app; after the first, presses are clicks (not drags) for a moment.
-fn clicked(ui: Ui, hover: Signal<Hover>, drags: Signal<bool>, clicks: u32) {
-    ui.touched();
-    let now = ui.now_ms();
+fn clicked(ui: nsh_core::prelude::Owner, hover: Signal<Hover>, drags: Signal<bool>, clicks: u32) {
+    crate::root::chrome::touched(ui);
+    let now = crate::root::shared::now_ms(ui);
     let mut double = false;
     hover.update(|h| double = h.click(now));
     if double || clicks >= 2 {
@@ -344,7 +337,7 @@ fn clicked(ui: Ui, hover: Signal<Hover>, drags: Signal<bool>, clicks: u32) {
     // Once it can no longer become a double click
     // (`Hover::drags_again_at_ms`).
     let _task = set_timeout(Duration::from_millis(pw::DOUBLE_CLICK_MS + 1), move || {
-        let now = ui.now_ms();
+        let now = crate::root::shared::now_ms(ui);
         if untracked(|| hover.try_get()).is_some_and(|h| h.drags(now)) {
             drags.try_set(true);
         }
@@ -354,8 +347,8 @@ fn clicked(ui: Ui, hover: Signal<Hover>, drags: Signal<bool>, clicks: u32) {
 /// Back to the window at the top left, close at the top right, the previous
 /// channel, play/pause and the next channel in the middle, Listen to this at
 /// the bottom right.
-fn controls(ui: Ui) -> impl IntoElement {
-    let paused = move || crate::root::player::paused(ui.owner);
+fn controls(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+    let paused = move || crate::root::player::paused(ui);
     view()
         .absolute()
         .inset_0()
@@ -368,7 +361,7 @@ fn controls(ui: Ui) -> impl IntoElement {
                 || Icon::BackToApp,
                 32.0,
                 move || {
-                    ui.touched();
+                    crate::root::chrome::touched(ui);
                     crate::playback::pip::exit(ui, Exit::BackToApp);
                 },
             )
@@ -383,7 +376,7 @@ fn controls(ui: Ui) -> impl IntoElement {
                 || Icon::Close,
                 32.0,
                 move || {
-                    ui.touched();
+                    crate::root::chrome::touched(ui);
                     crate::playback::pip::exit(ui, Exit::Close);
                 },
             )
@@ -392,10 +385,7 @@ fn controls(ui: Ui) -> impl IntoElement {
             .right(px(8.0)),
         )
         .child(when(
-            move || {
-                crate::wiring::listen::choice(ui.owner, ui.playback)
-                    && !crate::wiring::listen::heard(ui)
-            },
+            move || crate::wiring::listen::choice(ui) && !crate::wiring::listen::heard(ui),
             move || {
                 button(
                     "pip-listen",
@@ -424,7 +414,7 @@ fn controls(ui: Ui) -> impl IntoElement {
                     || Icon::ChannelPrevious,
                     32.0,
                     move || {
-                        ui.touched();
+                        crate::root::chrome::touched(ui);
                         crate::playback::player_keys::zap(ui, -1);
                     },
                 ))
@@ -436,9 +426,9 @@ fn controls(ui: Ui) -> impl IntoElement {
                     move || if paused() { Icon::Play } else { Icon::Pause },
                     48.0,
                     move || {
-                        ui.touched();
+                        crate::root::chrome::touched(ui);
                         crate::root::player::command(
-                            ui.owner,
+                            ui,
                             crate::root::player::PlayerCommand::TogglePaused,
                         );
                     },
@@ -449,7 +439,7 @@ fn controls(ui: Ui) -> impl IntoElement {
                     || Icon::ChannelNext,
                     32.0,
                     move || {
-                        ui.touched();
+                        crate::root::chrome::touched(ui);
                         crate::playback::player_keys::zap(ui, 1);
                     },
                 )),

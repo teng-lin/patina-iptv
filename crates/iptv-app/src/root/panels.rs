@@ -134,3 +134,18 @@ pub(crate) fn expire_channel_number(owner: Owner) -> Option<ChannelId> {
 pub(crate) fn take_channel_number(owner: Owner) -> Option<ChannelId> {
     store(owner).and_then(PanelsStore::take_channel_number)
 }
+
+/// What just started playing over full-screen video: the banner for
+/// a live channel, the card with its seek bar for a replay.
+pub(crate) fn show_playing(owner: Owner) {
+    let live = crate::root::player::playback_untracked(owner) == crate::Playback::Live
+        && !crate::playback::on_demand::active(owner);
+    command(
+        owner,
+        if live {
+            PanelCommand::ShowBanner
+        } else {
+            PanelCommand::ShowInfo
+        },
+    );
+}

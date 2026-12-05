@@ -5,10 +5,10 @@
 use nsh_core::prelude::*;
 
 use super::{CELL_H, CELL_RADIUS, fill};
+use crate::channel_name;
 use crate::kit::fonts::{CHANNEL, SANS};
 use crate::kit::scale::Scale;
 use crate::theme::BRIGHT_TEXT;
-use crate::{Ui, channel_name};
 
 /// The logo box, as tall as a program: missing or broken logos leave
 /// it empty (sizes at full size, scaled with the grid).
@@ -48,7 +48,7 @@ fn name_width(column: f32, number: f32, playing: bool, scale: f32) -> f32 {
 }
 
 pub(super) fn cell(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     at: Position,
     channel: Memo<Option<usize>>,
     (column, size): (fn() -> f32, Scale),
@@ -56,61 +56,61 @@ pub(super) fn cell(
     editing: Memo<Option<bool>>,
 ) -> impl IntoElement {
     let playing =
-        move || channel.get().is_some() && crate::root::player::playing(ui.owner) == channel.get();
+        move || channel.get().is_some() && crate::root::player::playing(ui) == channel.get();
     let color = move || {
         if editing.get() == Some(false) {
             rgb(crate::theme::FOCUSED_TEXT)
         } else if playing() {
-            rgb(crate::root::shared::theme(ui.owner).guide().playing)
+            rgb(crate::root::shared::theme(ui).guide().playing)
         } else {
             rgb(BRIGHT_TEXT)
         }
     };
-    let show_logo = move || show_channel_logos(ui.owner);
-    let logo = move || channel_logo(ui.owner, channel.get());
+    let show_logo = move || show_channel_logos(ui);
+    let logo = move || channel_logo(ui, channel.get());
     let is_selected = move || {
-        if crate::root::organization::guide_order_open(ui.owner) {
+        if crate::root::organization::guide_order_open(ui) {
             editing.get() == Some(true)
         } else {
-            crate::root::guide::focus_channel(ui.owner) == at.index()
+            crate::root::guide::focus_channel(ui) == at.index()
         }
     };
-    let grips = move || crate::root::organization::guide_order_open(ui.owner) && ui.drag_editing();
+    let grips = move || crate::root::organization::guide_order_open(ui) && crate::drag_editing();
     view()
         .accessible(true)
         .label(move || {
-            ui.guide_data();
+            crate::root::shared::guide_data(ui);
             let Some(ch) = channel.get() else {
                 return String::new();
             };
-            match crate::root::organization::draft_playlist(ui.owner, ch) {
+            match crate::root::organization::draft_playlist(ui, ch) {
                 Some(playlist) => format!("{}, {playlist}", channel_name(ch)),
                 None => channel_name(ch),
             }
         })
         .on_long_press(move || {
-            if crate::root::organization::guide_order_open(ui.owner) {
+            if crate::root::organization::guide_order_open(ui) {
                 return;
             }
             if let Some(ch) = channel.get() {
-                crate::guide::lists::forgo_preview(ui.owner);
-                ui.touched();
-                crate::wiring::navigation::open_menu_at(ui.owner, ch);
+                crate::guide::lists::forgo_preview(ui);
+                crate::root::chrome::touched(ui);
+                crate::wiring::navigation::open_menu_at(ui, ch);
             }
         })
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
             // Every desktop: the menu itself leaves out what a platform
             // lacks.
-            if !crate::root::organization::guide_order_open(ui.owner)
+            if !crate::root::organization::guide_order_open(ui)
                 && let Some(ch) = channel.get()
             {
-                crate::guide::lists::forgo_preview(ui.owner);
-                ui.touched();
-                crate::wiring::navigation::open_menu_at(ui.owner, ch);
+                crate::guide::lists::forgo_preview(ui);
+                crate::root::chrome::touched(ui);
+                crate::wiring::navigation::open_menu_at(ui, ch);
             }
         })
         .role(move || {
-            if crate::root::organization::guide_order_open(ui.owner) {
+            if crate::root::organization::guide_order_open(ui) {
                 AccessibilityRole::Row
             } else {
                 AccessibilityRole::Button
@@ -134,20 +134,20 @@ pub(super) fn cell(
         .items_center()
         .gap(move || size.px(GAP))
         .on_press(move || {
-            ui.touched();
+            crate::root::chrome::touched(ui);
             if crate::IOS {
                 crate::guide::lists::settle(ui);
             }
-            if crate::root::organization::guide_order_open(ui.owner)
-                || crate::guide::grid::closed_columns(ui.owner)
+            if crate::root::organization::guide_order_open(ui)
+                || crate::guide::grid::closed_columns(ui)
             {
                 return;
             }
-            crate::guide::lists::forgo_preview(ui.owner);
-            let view = crate::guide::lists::view(ui.owner);
-            let now = crate::root::guide::focus_now_untracked(ui.owner);
+            crate::guide::lists::forgo_preview(ui);
+            let view = crate::guide::lists::view(ui);
+            let now = crate::root::guide::focus_now_untracked(ui);
             crate::root::guide::command(
-                ui.owner,
+                ui,
                 crate::root::guide::GuideCommand::Tap {
                     row: at.index(),
                     minute: now,
@@ -159,7 +159,7 @@ pub(super) fn cell(
         .child(
             // The place in the list on screen.
             text(move || {
-                crate::wiring::settings_wiring::read(ui.owner);
+                crate::wiring::settings_wiring::read(ui);
                 if crate::wiring::settings::flag(iptv_settings::keys::GUIDE_SHOW_CHANNEL_NUMBERS) {
                     (at.index() + 1).to_string()
                 } else {
@@ -181,7 +181,7 @@ pub(super) fn cell(
                 .h(move || px(size.whole(CELL_H)))
                 .p(move || size.px(if show_logo() { LOGO_PAD } else { 0.0 }))
                 .rounded(move || size.px(CELL_RADIUS))
-                .bg(move || fill(ui, crate::root::shared::theme(ui.owner).guide().cell))
+                .bg(move || fill(ui, crate::root::shared::theme(ui).guide().cell))
                 .items_center()
                 .justify_center()
                 .child(
@@ -196,13 +196,13 @@ pub(super) fn cell(
             text(move || {
                 // Cells are made once per recycled slot: the index
                 // alone does not change when the data does.
-                ui.guide_data();
+                crate::root::shared::guide_data(ui);
                 let Some(ch) = channel.get() else {
                     return String::new();
                 };
-                let star = crate::root::shared::favorites_contains(ui.owner, ch);
+                let star = crate::root::shared::favorites_contains(ui, ch);
                 let mut name = format!("{}{}", if star { "★ " } else { "" }, channel_name(ch));
-                if let Some(playlist) = crate::root::organization::draft_playlist(ui.owner, ch) {
+                if let Some(playlist) = crate::root::organization::draft_playlist(ui, ch) {
                     name = format!("{name} · {playlist}");
                 }
                 let scale = size.get();
@@ -229,7 +229,7 @@ pub(super) fn cell(
             // The playing marker, after the name.
             crate::kit::list_rows::triangle(size, move || if playing() { "▶" } else { "" })
                 .test_id("guide-playing-marker")
-                .text_color(move || rgb(crate::root::shared::theme(ui.owner).guide().playing)),
+                .text_color(move || rgb(crate::root::shared::theme(ui).guide().playing)),
         )
         .child(when(grips, move || {
             view()

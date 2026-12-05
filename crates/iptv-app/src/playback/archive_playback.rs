@@ -1,5 +1,5 @@
 //! Explicit archive choices keep their list and occurrence through authorization.
-use crate::{Playback, Ui};
+use crate::Playback;
 use iptv_core::guide::{Program, Schedule};
 use iptv_guide::playback::ResolutionAuthority;
 use iptv_presentation::lists::{ChannelList, ListId};
@@ -58,31 +58,28 @@ impl Choice {
         Some((channel, program))
     }
 
-    pub(crate) fn resolve(&self, ui: Ui) -> Option<(usize, Program)> {
+    pub(crate) fn resolve(&self, ui: nsh_core::prelude::Owner) -> Option<(usize, Program)> {
         self.resolve_in(ui, false)
     }
 
-    pub(crate) fn resolve_handoff(&self, ui: Ui) -> Option<(usize, Program)> {
+    pub(crate) fn resolve_handoff(&self, ui: nsh_core::prelude::Owner) -> Option<(usize, Program)> {
         self.resolve_in(ui, true)
     }
 
-    fn resolve_in(&self, ui: Ui, handoff: bool) -> Option<(usize, Program)> {
+    fn resolve_in(&self, ui: nsh_core::prelude::Owner, handoff: bool) -> Option<(usize, Program)> {
         let schedule = crate::wiring::runtime_owner::schedule();
         if !self.playing_context
-            && ListId::of(
-                crate::root::guide::list_entry_untracked(ui.owner),
-                &*schedule,
-            ) != self.list
+            && ListId::of(crate::root::guide::list_entry_untracked(ui), &*schedule) != self.list
         {
             return None;
         }
-        let now = crate::root::guide::focus_now_untracked(ui.owner);
-        let mut playing = crate::root::player::playing_untracked(ui.owner);
+        let now = crate::root::guide::focus_now_untracked(ui);
+        let mut playing = crate::root::player::playing_untracked(ui);
         if handoff
             && self.playing_context
             && playing.is_none()
             && let Some(authority) = &self.authority
-            && crate::playback::external_player::pending_target(ui.owner).as_ref()
+            && crate::playback::external_player::pending_target(ui).as_ref()
                 == Some(&iptv_core::parental::Target::live(
                     authority.source(),
                     authority.channel().id.as_str(),
@@ -109,7 +106,7 @@ impl Choice {
         Some((channel, program))
     }
 
-    pub(crate) fn external_context(&self, ui: Ui) -> bool {
+    pub(crate) fn external_context(&self, ui: nsh_core::prelude::Owner) -> bool {
         let schedule = crate::wiring::runtime_owner::schedule();
         let Some(entry) = self.list.resolve(&*schedule) else {
             return false;
@@ -117,10 +114,7 @@ impl Choice {
         let Some((channel, _)) = self.resolve(ui) else {
             return false;
         };
-        ListId::of(
-            crate::root::guide::list_entry_untracked(ui.owner),
-            &*schedule,
-        ) == self.list
+        ListId::of(crate::root::guide::list_entry_untracked(ui), &*schedule) == self.list
             && ChannelList::build(
                 entry,
                 &*schedule,
@@ -133,7 +127,7 @@ impl Choice {
 }
 
 pub(crate) fn select(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     list: ListId,
     channel: usize,
     program: Program,
@@ -162,12 +156,12 @@ pub(crate) fn select(
     };
     // Internal fallback uses the same captured choice after PIN entry. Ui::play
     // remains the internal player operation and still applies its own gates.
-    crate::playback::external_player::cancel_pending(ui.owner);
-    let ticket = crate::root::external_player::request_untracked(ui.owner);
+    crate::playback::external_player::cancel_pending(ui);
+    let ticket = crate::root::external_player::request_untracked(ui);
     crate::playback::browse_playback::hold(ui);
     let guarded = choice.clone();
     let current = move || {
-        crate::root::external_player::request_untracked(ui.owner) == ticket
+        crate::root::external_player::request_untracked(ui) == ticket
             && guarded.resolve(ui).is_some()
     };
     let before_play = current.clone();
@@ -178,38 +172,44 @@ pub(crate) fn select(
         let Some((channel, program)) = choice.resolve(ui) else {
             return;
         };
-        let session = crate::root::player::player(ui.owner)
+        let session = crate::root::player::player(ui)
             .main()
             .health
             .with_untracked(|health| health.session());
-        ui.play(
+        crate::playback::player::play(
+            ui,
             channel,
             Playback::CatchUp {
                 start: program.start,
                 offset: 0,
             },
         );
-        if crate::root::player::player(ui.owner)
+        if crate::root::player::player(ui)
             .main()
             .health
             .with_untracked(|health| health.session())
             != session
-            && crate::root::player::playing_untracked(ui.owner) == Some(channel)
-            && crate::root::player::playback_untracked(ui.owner)
+            && crate::root::player::playing_untracked(ui) == Some(channel)
+            && crate::root::player::playback_untracked(ui)
                 == (Playback::CatchUp {
                     start: program.start,
                     offset: 0,
                 })
         {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-            ui.show_playing();
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            crate::root::panels::show_playing(ui);
             if let Some(list) = missing_handler {
-                crate::playback::external_player::missing_handler(ui.owner, list);
+                crate::playback::external_player::missing_handler(ui, list);
             }
         }
     };
-    if let Some(target) = crate::root::live_tune::live_target(ui.owner, channel) {
-        crate::wiring::navigation::request_if(ui.owner, target, current, play);
+    if let Some(target) = crate::root::live_tune::live_target(ui, channel) {
+        crate::wiring::navigation::request_if(ui, target, current, play);
     } else {
         // The built-in generated guide has no provider or protected target.
         play();

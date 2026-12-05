@@ -36,7 +36,7 @@ use crate::guide::Pane;
 use crate::kit::fonts::CHANNEL;
 use crate::kit::scale::Scale;
 use crate::theme::{RADIUS, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, ViewMode, tint};
+use crate::{ViewMode, tint};
 
 /// A program's height (the rest is the gap between rows), the
 /// gap between programs, their corner radius and text inset (full size:
@@ -71,74 +71,70 @@ pub fn channel_width() -> f32 {
 
 /// An opaque guide color; over full-screen video (overlay) at the
 /// overlay's alpha (`appearance.ui_transparency`).
-pub(crate) fn fill(ui: Ui, rgb_hex: u32) -> Rgba {
-    let alpha = match crate::root::chrome::mode(ui.owner) {
-        ViewMode::Overlay => {
-            crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(ui.owner))
-        }
+pub(crate) fn fill(ui: nsh_core::prelude::Owner, rgb_hex: u32) -> Rgba {
+    let alpha = match crate::root::chrome::mode(ui) {
+        ViewMode::Overlay => crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(ui)),
         ViewMode::Guide | ViewMode::Fullscreen => 0xFF,
     };
     tint(rgb_hex, alpha)
 }
 
-pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
+pub fn guide(ui: nsh_core::prelude::Owner, rows: ElementRef) -> impl IntoElement {
     // The program area's width: the window always spans all of it.
     let width = signal(0.0_f32);
     let size = Scale::new();
     let pan = Pan::new(ui, width);
-    let touch = TouchHook::new(move || ui.touched());
+    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
     let drag = DragList::new(
-        ui.kit(),
+        crate::root::chrome::kit(ui),
         touch,
         size,
         rows,
         crate::root::organization::drag_callbacks(ui, true),
     )
     .guide(channel_width);
-    let now = computed(move || crate::root::guide::focus_now(ui.owner));
-    let order_scope = computed(move || crate::root::organization::guide_order_scope(ui.owner));
+    let now = computed(move || crate::root::guide::focus_now(ui));
+    let order_scope = computed(move || crate::root::organization::guide_order_scope(ui));
     let order_keys = computed(move || {
         order_scope.with(|scope| {
-            scope.as_ref().map(|(scope, list)| {
-                crate::root::organization::guide_order_keys(ui.owner, scope, list)
-            })
+            scope
+                .as_ref()
+                .map(|(scope, list)| crate::root::organization::guide_order_keys(ui, scope, list))
         })
     });
     effect(move || {
         if let Some(keys) = order_keys.get() {
-            untracked(|| {
-                crate::root::organization::invalidate_changed_guide_order(ui.owner, &keys)
-            });
+            untracked(|| crate::root::organization::invalidate_changed_guide_order(ui, &keys));
         }
     });
     let order = computed(move || {
-        order_keys.with(|keys| crate::root::organization::guide_order(ui.owner, keys.as_ref()?))
+        order_keys.with(|keys| crate::root::organization::guide_order(ui, keys.as_ref()?))
     });
-    let order_focus = computed(move || crate::root::organization::guide_order_focus(ui.owner));
+    let order_focus = computed(move || crate::root::organization::guide_order_focus(ui));
     let count = computed(move || {
         order.with(|order| {
             order
                 .as_ref()
-                .map_or_else(|| crate::root::guide::list_len(ui.owner), Vec::len)
+                .map_or_else(|| crate::root::guide::list_len(ui), Vec::len)
         })
     });
     let focused = computed(move || {
         if order.with(Option::is_some) {
             return None;
         }
-        ui.guide_data();
-        let view = crate::guide::lists::view(ui.owner);
-        let f = crate::root::guide::focus(ui.owner);
+        crate::root::shared::guide_data(ui);
+        let view = crate::guide::lists::view(ui);
+        let f = crate::root::guide::focus(ui);
         (f.pane == Pane::Guide).then(|| (f.channel, f.program(&view).start))
     });
     // Read where used: a memo of it went stale on window resizes.
     let column: fn() -> f32 = channel_width;
     // Rows are numbered by place: the list's length is its widest number.
     let number_w = computed(move || {
-        crate::wiring::settings_wiring::read(ui.owner);
+        crate::wiring::settings_wiring::read(ui);
         if crate::wiring::settings::flag(iptv_settings::keys::GUIDE_SHOW_CHANNEL_NUMBERS) {
             crate::guide::numbers::column_width(
-                crate::root::guide::list_len(ui.owner),
+                crate::root::guide::list_len(ui),
                 size.of(CHANNEL) * crate::wiring::settings::font_factor(),
             )
         } else {
@@ -148,7 +144,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
     // Now in the band (the slide brings it on screen or past the edge).
     let now_x = computed(move || {
         let at = now.get() - pan.band().base;
-        let rows = crate::root::guide::list_len(ui.owner) > 0;
+        let rows = crate::root::guide::list_len(ui) > 0;
         (rows && (0..=BAND).contains(&at)).then(|| at as f32 * pan.scale())
     });
     scroll_to_focus_on_new_list(ui, rows, order_focus);
@@ -161,7 +157,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                 rows.scroll_to_index(row as u32, percentage(0.5), px(0.0), false);
             }
         } else if was_reordering {
-            scroll_to_focused_row(ui.owner, rows);
+            scroll_to_focused_row(ui, rows);
         }
     });
     let list_body = pan::panning(view(), pan)
@@ -176,7 +172,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                             let channel = computed(move || {
                                 order.with(|order| match order {
                                     Some(channels) => channels.get(at.index()).copied(),
-                                    None => crate::root::guide::list_channel(ui.owner, at.index()),
+                                    None => crate::root::guide::list_channel(ui, at.index()),
                                 })
                             });
                             let editing = computed(move || {
@@ -203,9 +199,9 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                         crate::playback::browse_playback::dragged(ui)
                     })
                     .on_viewable_items_change(move |v: &ViewableItems| {
-                        if !crate::root::organization::guide_order_open(ui.owner) {
+                        if !crate::root::organization::guide_order_open(ui) {
                             crate::root::guide::command(
-                                ui.owner,
+                                ui,
                                 crate::root::guide::GuideCommand::SetVisibleRows(v.viewable),
                             );
                         }
@@ -234,7 +230,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                         .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
                         .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
                         .bind_translate_x(&pan.offset())
-                        .bg(move || rgb(crate::root::shared::theme(ui.owner).guide().now_line))
+                        .bg(move || rgb(crate::root::shared::theme(ui).guide().now_line))
                         .child(
                             view()
                                 .absolute()
@@ -250,9 +246,7 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
         .child(hint_card(ui));
     // Favorites missing from their playlists' latest updates: a line above
     // the channels, never a row (`missing_favorites`).
-    let missing = computed(move || {
-        crate::guide::missing_favorites::banner_missing(ui.owner, ui.screens)
-    });
+    let missing = computed(move || crate::guide::missing_favorites::banner_missing(ui));
     let missing_text = move || {
         missing.with(|m| {
             m.as_deref()
@@ -273,30 +267,30 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
                 .child(crate::kit::ui_kit::caption(size, missing_text).flex_1())
                 // On a TV with a remote, the Favorites group menu has these.
                 .child(when(
-                    move || ui.back_controls(),
+                    move || crate::root::chrome::back_controls(ui),
                     move || {
                         view()
                             .flex_row()
                             .gap(move || size.px(12.0))
                             .child(
-                                crate::kit::ui_kit::button(
-                                    ui,
+                                crate::kit::ui_kit::button_kit(
+                                    crate::root::chrome::kit(ui),
+                                    crate::root::chrome::touch_hook(ui),
                                     size,
                                     move || tr("Review"),
                                     || false,
-                                    move || {
-                                        crate::guide::missing_favorites::confirm_removal(ui.owner)
-                                    },
+                                    move || crate::guide::missing_favorites::confirm_removal(ui),
                                 )
                                 .test_id("missing-favorites-review"),
                             )
                             .child(
-                                crate::kit::ui_kit::button(
-                                    ui,
+                                crate::kit::ui_kit::button_kit(
+                                    crate::root::chrome::kit(ui),
+                                    crate::root::chrome::touch_hook(ui),
                                     size,
                                     "×",
                                     || false,
-                                    move || crate::guide::missing_favorites::dismiss(ui.owner),
+                                    move || crate::guide::missing_favorites::dismiss(ui),
                                 )
                                 .label(move || tr("Dismiss"))
                                 .test_id("missing-favorites-dismiss"),
@@ -307,7 +301,9 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
     );
     view()
         .flex_1()
-        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.window))
+        .bg(move || {
+            crate::root::chrome::surface(ui, crate::root::shared::theme(ui).background.window)
+        })
         .child(ruler::ruler(ui, size, column, pan, now_x, width))
         .child(missing_banner)
         .child(if crate::host::is_tui_mode() {
@@ -321,14 +317,13 @@ pub fn guide(ui: Ui, rows: ElementRef) -> impl IntoElement {
 }
 
 /// Over an empty list: what it would hold and how to fill it.
-fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
-    let empty = move || crate::root::guide::list_len(ui.owner) == 0;
-    let settings =
-        computed(move || crate::wiring::navigation::empty_group_settings_available(ui.owner));
+fn empty_state(ui: nsh_core::prelude::Owner, size: Scale) -> impl IntoElement {
+    let empty = move || crate::root::guide::list_len(ui) == 0;
+    let settings = computed(move || crate::wiring::navigation::empty_group_settings_available(ui));
     let remove_missing =
-        computed(move || crate::guide::missing_favorites::empty_offers_removal(ui.owner));
+        computed(move || crate::guide::missing_favorites::empty_offers_removal(ui));
     let message = move || {
-        match crate::root::guide::list_entry(ui.owner) {
+        match crate::root::guide::list_entry(ui) {
         FAVORITES if remove_missing.get() => crate::guide::missing_favorites::empty_text(
             &crate::guide::favorites::missing(),
         ),
@@ -365,12 +360,13 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
         .child(when(
             move || remove_missing.get(),
             move || {
-                crate::kit::ui_kit::button(
-                    ui,
+                crate::kit::ui_kit::button_kit(
+                    crate::root::chrome::kit(ui),
+                    crate::root::chrome::touch_hook(ui),
                     size,
                     move || tr("Remove missing favorites…"),
-                    move || crate::root::guide::focus_pane(ui.owner) == Pane::Guide,
-                    move || crate::guide::missing_favorites::confirm_removal(ui.owner),
+                    move || crate::root::guide::focus_pane(ui) == Pane::Guide,
+                    move || crate::guide::missing_favorites::confirm_removal(ui),
                 )
                 .test_id("missing-favorites-remove")
             },
@@ -378,13 +374,14 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
         .child(when(
             move || settings.get() && !remove_missing.get(),
             move || {
-                crate::kit::ui_kit::button(
-                    ui,
+                crate::kit::ui_kit::button_kit(
+                    crate::root::chrome::kit(ui),
+                    crate::root::chrome::touch_hook(ui),
                     size,
                     move || tr("Group settings"),
-                    move || crate::root::guide::focus_pane(ui.owner) == Pane::Guide,
+                    move || crate::root::guide::focus_pane(ui) == Pane::Guide,
                     move || {
-                        crate::wiring::navigation::open_empty_group_settings(ui.owner);
+                        crate::wiring::navigation::open_empty_group_settings(ui);
                     },
                 )
             },
@@ -392,8 +389,8 @@ fn empty_state(ui: Ui, size: Scale) -> impl IntoElement {
 }
 
 /// After a group was chosen: what the keys do here, until a key or Back.
-fn hint_card(ui: Ui) -> impl IntoElement {
-    let shown = move || crate::root::guide::focus(ui.owner).hint && ui.keys_shown();
+fn hint_card(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+    let shown = move || crate::root::guide::focus(ui).hint && crate::root::chrome::keys_shown(ui);
     view()
         .absolute()
         .right(px(16.0))
@@ -402,7 +399,7 @@ fn hint_card(ui: Ui) -> impl IntoElement {
         .py(px(12.0))
         .gap(px(4.0))
         .rounded(px(RADIUS))
-        .bg(move || tint(crate::root::shared::theme(ui.owner).background.alt, 0xF0))
+        .bg(move || tint(crate::root::shared::theme(ui).background.alt, 0xF0))
         .accessibility_elements_hidden(move || !shown())
         .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
         .pointer_events(PointerEvents::None)
@@ -442,12 +439,16 @@ fn hint_lines() -> [&'static str; 4] {
 /// by identity, but the list keeps its scroll offset across a count
 /// change). A day of listings paged in (a timeline pan reaching it) keeps
 /// the rows where a finger scrolled them (#88).
-fn scroll_to_focus_on_new_list(ui: Ui, list: ElementRef, order_focus: Memo<Option<(usize, bool)>>) {
+fn scroll_to_focus_on_new_list(
+    ui: nsh_core::prelude::Owner,
+    list: ElementRef,
+    order_focus: Memo<Option<(usize, bool)>>,
+) {
     effect(move || {
-        crate::root::shared::data_version(ui.owner);
-        let _ = crate::root::guide::list_rc(ui.owner);
+        crate::root::shared::data_version(ui);
+        let _ = crate::root::guide::list_rc(ui);
         if order_focus.get_untracked().is_none() {
-            scroll_to_focused_row(ui.owner, list);
+            scroll_to_focused_row(ui, list);
         }
     });
 }
@@ -483,7 +484,7 @@ pub(crate) fn closed_columns(owner: Owner) -> bool {
 }
 
 fn row(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     at: Position,
     (column, pan, size): Geometry,
     focused: Memo<Option<(usize, i32)>>,
@@ -491,7 +492,7 @@ fn row(
     (channel, editing): (Memo<Option<usize>>, Memo<Option<bool>>),
 ) -> impl IntoElement {
     let programs = computed(move || {
-        ui.guide_data();
+        crate::root::shared::guide_data(ui);
         let base = pan.band().base;
         channel.get().map_or_else(Vec::new, |ch| {
             crate::wiring::runtime_owner::schedule().programs_between(ch, base, pan.minutes())
@@ -509,14 +510,14 @@ fn row(
     let lit = computed(move || focus.get().is_some());
     // Now, for the past cells the row cannot replay (a memo: keys move
     // the focus without the cells' dimming running again).
-    let now = computed(move || crate::root::guide::focus_now(ui.owner));
+    let now = computed(move || crate::root::guide::focus_now(ui));
     let selected = computed(move || {
-        if crate::root::organization::guide_order_open(ui.owner) {
+        if crate::root::organization::guide_order_open(ui) {
             return None;
         }
-        ui.guide_data();
-        let view = crate::guide::lists::view(ui.owner);
-        let f = crate::root::guide::focus(ui.owner);
+        crate::root::shared::guide_data(ui);
+        let view = crate::guide::lists::view(ui);
+        let f = crate::root::guide::focus(ui);
         (f.channel == at.index()).then(|| f.program(&view).start)
     });
     let focus = RowFocus {
@@ -542,10 +543,10 @@ fn row(
                 .flex_1()
                 .overflow_hidden()
                 .accessibility_elements_hidden(move || {
-                    crate::root::organization::guide_order_open(ui.owner)
+                    crate::root::organization::guide_order_open(ui)
                 })
                 .pointer_events(move || {
-                    if crate::root::organization::guide_order_open(ui.owner) {
+                    if crate::root::organization::guide_order_open(ui) {
                         PointerEvents::None
                     } else {
                         PointerEvents::Auto
@@ -569,7 +570,7 @@ fn row(
                         )),
                 ),
         )
-        .child(order_outline_kit(ui.kit(), move || {
+        .child(order_outline_kit(crate::root::chrome::kit(ui), move || {
             editing.get() == Some(true)
         }))
 }

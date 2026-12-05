@@ -132,6 +132,10 @@ impl SharedStore {
         self.favorites.get()
     }
 
+    pub(crate) fn favorites_facts(&self) -> crate::kit::facts::FavoritesFacts {
+        crate::kit::facts::FavoritesFacts::new(self.favorites)
+    }
+
     pub(crate) fn favorites_contains(&self, channel: usize) -> bool {
         self.favorites.with(|favs| favs.contains(&channel))
     }

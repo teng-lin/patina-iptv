@@ -1,8 +1,6 @@
 //! Native on-demand transport; seeking keeps the same player and stream open.
 use nsh_core::prelude::Owner;
 
-use crate::Ui;
-
 pub fn active(owner: Owner) -> bool {
     let p = crate::root::player::player(owner);
     p.recorded.with(Option::is_some) || p.vod.with(Option::is_some)
@@ -14,22 +12,18 @@ pub fn seekable(owner: Owner) -> bool {
     active(owner) && published && seekable
 }
 
-pub fn seek_to(ui: Ui, ms: u64) -> bool {
-    if !active(ui.owner)
-        || !crate::root::player::player(ui.owner)
-            .main()
-            .accepts_native(None)
-    {
+pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
+    if !active(ui) || !crate::root::player::player(ui).main().accepts_native(None) {
         return false;
     }
-    let stream = crate::root::player::player(ui.owner).main();
+    let stream = crate::root::player::player(ui).main();
     let mut command = None;
     stream.timeline.update(|t| command = t.seek_to(ms));
     if let Some(command) = command {
-        crate::playback::interruption::viewer_acted(ui.owner);
+        crate::playback::interruption::viewer_acted(ui);
         if stream.finished.get_untracked() {
             stream.finished.set(false);
-            crate::root::player::player(ui.owner).vod.update(|playing| {
+            crate::root::player::player(ui).vod.update(|playing| {
                 if let Some((playing, _)) = playing {
                     playing.ended = false;
                 }
@@ -46,8 +40,8 @@ pub fn seek_to(ui: Ui, ms: u64) -> bool {
         false
     }
 }
-pub fn step(ui: Ui, seconds: i32) -> bool {
-    let position = crate::root::player::player(ui.owner)
+pub fn step(ui: nsh_core::prelude::Owner, seconds: i32) -> bool {
+    let position = crate::root::player::player(ui)
         .main()
         .timeline
         .get_untracked()
@@ -58,7 +52,7 @@ pub fn step(ui: Ui, seconds: i32) -> bool {
     )
 }
 pub fn observe(
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
     surface: usize,
     token: u64,
     seek_id: u64,
@@ -66,8 +60,8 @@ pub fn observe(
     duration_ms: Option<u64>,
     seekable: bool,
 ) {
-    let stream = crate::root::player::player(ui.owner).stream(surface);
-    if surface != 0 || !stream.accepts_native(Some(token)) || !active(ui.owner) {
+    let stream = crate::root::player::player(ui).stream(surface);
+    if surface != 0 || !stream.accepts_native(Some(token)) || !active(ui) {
         return;
     }
     let mut accepted = false;
@@ -91,9 +85,9 @@ pub fn observe(
         flush(ui, false);
     }
 }
-pub fn flush(ui: Ui, ended: bool) {
-    if let Some(player) = crate::root::player::try_player(ui.owner) {
-        flush_player(ui.owner, player, ended);
+pub fn flush(ui: nsh_core::prelude::Owner, ended: bool) {
+    if let Some(player) = crate::root::player::try_player(ui) {
+        flush_player(ui, player, ended);
     }
 }
 

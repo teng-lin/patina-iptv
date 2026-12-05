@@ -12,10 +12,10 @@ use crate::stores::channels_list::{
     ChannelRowFact, ChannelsListHooks, ChannelsListPort, ChannelsListStore, PreviewInfoFact,
 };
 use crate::stores::window::WindowStores;
-use crate::{Ui, ViewMode, clock};
+use crate::{ViewMode, clock};
 
 struct LiveChannelsListPort {
-    ui: Ui,
+    ui: nsh_core::prelude::Owner,
 }
 
 impl ChannelsListPort for LiveChannelsListPort {
@@ -28,7 +28,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn show_channel_logos(&self) -> bool {
-        crate::guide::grid::show_channel_logos(self.ui.owner)
+        crate::guide::grid::show_channel_logos(self.ui)
     }
 
     fn group_rest_delay(&self) -> Duration {
@@ -40,7 +40,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn visible_entries(&self) -> VisibleEntries {
-        crate::guide::lists::visible_entries(self.ui.owner)
+        crate::guide::lists::visible_entries(self.ui)
     }
 
     fn entry_name(&self, entry: usize) -> String {
@@ -52,11 +52,11 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn list_len(&self) -> usize {
-        crate::root::guide::list_len(self.ui.owner)
+        crate::root::guide::list_len(self.ui)
     }
 
     fn empty_text(&self) -> String {
-        let list = crate::root::guide::list_rc(self.ui.owner);
+        let list = crate::root::guide::list_rc(self.ui);
         match (list.is_empty(), list.entry()) {
             (false, _) => String::new(),
             (true, FAVORITES) => crate::guide::missing_favorites::empty_list_text()
@@ -66,26 +66,26 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn current_entry(&self) -> usize {
-        crate::root::guide::list_entry(self.ui.owner)
+        crate::root::guide::list_entry(self.ui)
     }
 
     fn current_list_untracked(&self) -> Rc<Rows> {
-        crate::root::guide::list_rc_untracked(self.ui.owner)
+        crate::root::guide::list_rc_untracked(self.ui)
     }
 
     fn channel_row(&self, row: usize) -> Option<ChannelRowFact> {
-        crate::root::shared::data_version(self.ui.owner);
-        let ch = crate::root::guide::list_channel(self.ui.owner, row)?;
+        crate::root::shared::data_version(self.ui);
+        let ch = crate::root::guide::list_channel(self.ui, row)?;
         let s = crate::wiring::runtime_owner::schedule();
-        let now = crate::root::guide::focus_now(self.ui.owner);
-        let playing = if crate::root::player::playing(self.ui.owner) == Some(ch) {
+        let now = crate::root::guide::focus_now(self.ui);
+        let playing = if crate::root::player::playing(self.ui) == Some(ch) {
             "  ▶"
         } else {
             ""
         };
         let p = s.program_at(ch, now);
         let channel_name = s.channel_name(ch).to_owned();
-        let logo = crate::guide::grid::channel_logo(self.ui.owner, Some(ch));
+        let logo = crate::guide::grid::channel_logo(self.ui, Some(ch));
         Some(ChannelRowFact {
             heading: format!("{}  {}{playing}", Rows::number(row), channel_name),
             detail: format!(
@@ -99,10 +99,10 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn preview_info(&self, row: usize) -> Option<PreviewInfoFact> {
-        crate::root::shared::data_version(self.ui.owner);
-        let ch = crate::root::guide::list_channel(self.ui.owner, row)?;
+        crate::root::shared::data_version(self.ui);
+        let ch = crate::root::guide::list_channel(self.ui, row)?;
         let s = crate::wiring::runtime_owner::schedule();
-        let now = crate::root::guide::focus_now(self.ui.owner);
+        let now = crate::root::guide::focus_now(self.ui);
         let p = s.program_at(ch, now);
         Some(PreviewInfoFact {
             channel_line: format!("{}  {}", Rows::number(row), s.channel_name(ch)),
@@ -117,19 +117,19 @@ fn store(owner: Owner) -> Option<ChannelsListStore> {
 }
 
 /// Creates a window's [`ChannelsListStore`] with its live port and hooks.
-pub(crate) fn build_channels_list_store(ui: Ui) -> ChannelsListStore {
+pub(crate) fn build_channels_list_store(ui: nsh_core::prelude::Owner) -> ChannelsListStore {
     let hooks = ChannelsListHooks {
-        is_fullscreen: Rc::new(move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen),
+        is_fullscreen: Rc::new(move || crate::root::chrome::mode(ui) == ViewMode::Fullscreen),
         is_accessibility_hidden: Rc::new(move || {
             crate::kit::overlay::Overlay::ChannelList.accessibility_hidden(ui)
         }),
         hide_panels: Rc::new(move || {
-            crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
+            crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
         }),
-        pick_from: Rc::new(move || crate::playback::multiview::pick_from(ui.owner)),
-        playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui.owner)),
-        is_picking_multiview: Rc::new(move || crate::playback::multiview::picking(ui.owner)),
-        on_list_closed: Rc::new(move || crate::playback::multiview::list_closed(ui.owner)),
+        pick_from: Rc::new(move || crate::playback::multiview::pick_from(ui)),
+        playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui)),
+        is_picking_multiview: Rc::new(move || crate::playback::multiview::picking(ui)),
+        on_list_closed: Rc::new(move || crate::playback::multiview::list_closed(ui)),
         on_multiview_picked: Rc::new(move |channel| {
             crate::playback::multiview::picked(ui, channel)
         }),
@@ -140,27 +140,27 @@ pub(crate) fn build_channels_list_store(ui: Ui) -> ChannelsListStore {
         }),
         zap: Rc::new(move |by| crate::playback::player_keys::zap(ui, by)),
         toggle_pause: Rc::new(move || {
-            crate::root::player::command(ui.owner, crate::root::player::PlayerCommand::TogglePaused)
+            crate::root::player::command(ui, crate::root::player::PlayerCommand::TogglePaused)
         }),
         has_group_options: Rc::new(move |entry| {
-            crate::wiring::navigation::has_group_options(ui.owner, entry)
+            crate::wiring::navigation::has_group_options(ui, entry)
         }),
         open_group_options: Rc::new(move |entry| {
-            crate::wiring::navigation::open_group_options(ui.owner, entry);
+            crate::wiring::navigation::open_group_options(ui, entry);
         }),
         open_channel_menu: Rc::new(move |channel| {
             crate::root::player::command(
-                ui.owner,
+                ui,
                 crate::root::player::PlayerCommand::SetPendingZap(None),
             );
             crate::playback::browse_playback::hold(ui);
-            crate::wiring::navigation::open_channel_menu(ui.owner, channel);
+            crate::wiring::navigation::open_channel_menu(ui, channel);
         }),
         on_drag: Rc::new(move || crate::playback::browse_playback::dragged(ui)),
     };
     let store = ChannelsListStore::new(LiveChannelsListPort { ui }, hooks);
     effect(move || {
-        let fullscreen = crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
+        let fullscreen = crate::root::chrome::mode(ui) == ViewMode::Fullscreen;
         untracked(|| store.on_fullscreen_changed(fullscreen));
     });
     effect(move || {

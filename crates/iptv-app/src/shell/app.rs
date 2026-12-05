@@ -58,7 +58,7 @@ use crate::wiring::runtime_owner::{self, runtime};
 use crate::wiring::{data, device_wiring, runtime_wiring, settings, settings_wiring};
 #[cfg(feature = "test-support")]
 use crate::wiring::{guide_window_walkthrough, performance_probe};
-use crate::{IOS, Input, Ui, ViewMode};
+use crate::{IOS, Input, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
@@ -182,7 +182,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let device_bridge = device_wiring::bridge();
     let shared = crate::root::shared::build_shared_store();
     let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
-    let ui = Ui::new();
+    let ui = nsh_core::prelude::Owner::current();
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store();
     let external_player_store = crate::root::external_player::build_external_player_store();
@@ -200,13 +200,13 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         LiveKeyboardPort,
         ParentalHooks {
             on_abort: Some(std::rc::Rc::new(move || {
-                crate::playback::external_player::cancel_pending(ui.owner);
+                crate::playback::external_player::cancel_pending(ui);
             })),
             on_policy_changed: Some(std::rc::Rc::new(move || {
                 crate::root::live_tune::enforce(ui);
             })),
             on_settings_changed: Some(std::rc::Rc::new(move || {
-                settings_wiring::refresh(ui.owner);
+                settings_wiring::refresh(ui);
             })),
         },
     );
@@ -253,22 +253,22 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 crate::playback::player_keys::stopped(ui);
             }),
             open_recordings: std::rc::Rc::new(move || {
-                crate::root::recordings::open(ui.owner);
+                crate::root::recordings::open(ui);
             }),
             open_add_playlist: std::rc::Rc::new(move || {
                 crate::root::wizard::open_add(ui);
             }),
             open_playlist_on_demand: std::rc::Rc::new(move |source| {
-                if let Some(store) = WindowStores::of(ui.owner).playlists {
+                if let Some(store) = WindowStores::of(ui).playlists {
                     store.open_on_demand(source);
                 }
             }),
-            source_vods: std::rc::Rc::new(move |kind| crate::root::vod::source_vods(ui.owner, kind)),
+            source_vods: std::rc::Rc::new(move |kind| crate::root::vod::source_vods(ui, kind)),
             navigation_offered: std::rc::Rc::new(move || {
-                crate::root::shared::library_version(ui.owner);
+                crate::root::shared::library_version(ui);
                 (
                     !lists::live_only(),
-                    crate::wiring::capabilities::recordings_library(ui.owner),
+                    crate::wiring::capabilities::recordings_library(ui),
                 )
             }),
         },
@@ -311,7 +311,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 parental.request(iptv_core::parental::Target::settings(), done);
             }),
             on_settings_changed: std::rc::Rc::new(move || {
-                settings_wiring::refresh(ui.owner);
+                settings_wiring::refresh(ui);
             }),
         },
     );
@@ -351,17 +351,17 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         LiveKeyboardPort,
         GuideInspectHooks {
             add_repair: std::rc::Rc::new(move |channel, target, window| {
-                if let Some(repair) = WindowStores::of(ui.owner).guide_repair {
+                if let Some(repair) = WindowStores::of(ui).guide_repair {
                     repair.add(channel, target, window);
                 }
             }),
             reopen_repair: std::rc::Rc::new(move || {
-                if let Some(repair) = WindowStores::of(ui.owner).guide_repair {
+                if let Some(repair) = WindowStores::of(ui).guide_repair {
                     repair.reopen();
                 }
             }),
             open_repair_history: std::rc::Rc::new(move |source, window| {
-                if let Some(repair) = WindowStores::of(ui.owner).guide_repair {
+                if let Some(repair) = WindowStores::of(ui).guide_repair {
                     repair.history(source, window);
                 }
             }),
@@ -395,9 +395,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             protected_settings_if: std::rc::Rc::new(move |current, done| {
                 parental.protected_settings_if(current, done);
             }),
-            settings_is_open: std::rc::Rc::new(move || {
-                crate::root::settings_screen::is_open(ui.owner)
-            }),
+            settings_is_open: std::rc::Rc::new(move || crate::root::settings_screen::is_open(ui)),
             open_inspect: std::rc::Rc::new(move |playlist| {
                 guide_inspect.open(playlist);
             }),
@@ -420,10 +418,10 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 backup.request_restore();
             }),
             on_playlist_added: std::rc::Rc::new(move || {
-                if let Some(playlists) = WindowStores::of(ui.owner).playlists {
+                if let Some(playlists) = WindowStores::of(ui).playlists {
                     playlists.close();
                 }
-                crate::root::settings_screen::close(ui.owner);
+                crate::root::settings_screen::close(ui);
             }),
             ask_before_leaving: std::rc::Rc::new(move || {
                 crate::wiring::navigation::ask_before_leaving(ui)
@@ -439,7 +437,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 parental.request(iptv_core::parental::Target::settings(), done);
             }),
             settings_guarded: std::rc::Rc::new(move |done| {
-                crate::wiring::navigation::settings_guarded(ui.owner, done);
+                crate::wiring::navigation::settings_guarded(ui, done);
             }),
             picks_files: std::rc::Rc::new(move || backup.picks_files()),
             wizard_is_open: std::rc::Rc::new(move || wizard.is_open()),
@@ -473,11 +471,16 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 }
             }),
             open_playlist_order: std::rc::Rc::new(move |id| {
-                crate::wiring::navigation::open_playlist_order(ui.owner, id);
+                crate::wiring::navigation::open_playlist_order(ui, id);
             }),
             return_to_browse: std::rc::Rc::new(move || {
-                if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen {
-                    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
+                if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen {
+                    crate::root::chrome::apply(
+                        ui,
+                        crate::root::chrome::ChromeCommand::ApplyMode(
+                            crate::kit::mode::Action::ReturnToBrowse,
+                        ),
+                    );
                 }
             }),
         },
@@ -515,14 +518,13 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     });
     let favorites_editor =
         crate::root::favorites_editor::build_favorites_editor_store(ui, Rc::clone(&rt));
-    let media =
-        crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
+    let media = crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
     let multiview = crate::root::multiview::build_multiview_store();
     let panels = crate::root::panels::build_panels_store(shared.epoch());
     let pip = crate::root::pip::build_pip_store();
-    let play_bar = crate::root::play_bar::build_play_bar_store(ui.owner, shared.epoch());
+    let play_bar = crate::root::play_bar::build_play_bar_store(ui, shared.epoch());
     let player_windows = crate::root::player_windows::build_player_windows_store();
-    let rate_match = crate::root::rate_match::build_rate_match_store(ui.owner, shared.epoch());
+    let rate_match = crate::root::rate_match::build_rate_match_store(ui, shared.epoch());
     let channels_list = crate::root::channels_list::build_channels_list_store(ui);
     let chooser = crate::root::chooser::build_chooser_store(ui, Rc::clone(&rt));
     effect(move || {
@@ -581,9 +583,9 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         wizard: Some(wizard),
     }
     .provide();
-    crate::root::menu::bind(ui.owner, menu);
+    crate::root::menu::bind(ui, menu);
     LiveTuneEpoch::new().provide();
-    let touch = TouchHook::new(move || ui.touched());
+    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
     settings_wiring::bind(ui);
     browse_playback::bind(ui);
     crate::root::rate_match::bind(ui, rate_match);
@@ -592,19 +594,19 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     desktop::menus(ui);
     // Leaving full screen closes the panels and any fullscreen-only search.
     effect(move || {
-        if crate::root::chrome::mode(ui.owner) != ViewMode::Fullscreen {
+        if crate::root::chrome::mode(ui) != ViewMode::Fullscreen {
             log::info!("iptv panels hidden: left full screen");
-            crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
+            crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
             search.on_left_fullscreen();
         }
     });
     effect(move || {
-        let _ = crate::root::shared::data_version(ui.owner);
+        let _ = crate::root::shared::data_version(ui);
         search.on_data_changed();
     });
     // A cast firewall prompt still waiting to continue has nothing to send once playback ends.
     effect(move || {
-        if crate::root::player::playing(ui.owner).is_none() {
+        if crate::root::player::playing(ui).is_none() {
             cast.pairing_action(crate::stores::cast::PairingAction::PlayingEnded);
         }
     });
@@ -634,14 +636,14 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             if video::backdrop_clear(ui) {
                 rgba(0)
             } else {
-                rgb(crate::root::shared::theme(ui.owner).background.window)
+                rgb(crate::root::shared::theme(ui).background.window)
             }
         })
         // A moving mouse over full-screen video shows the player panels.
         .on_mouse_move(move |e: &MouseEvent| pointer_moved(ui, e))
         .on_mouse_enter(move |e: &MouseEvent| {
             desktop::pointer_entered(
-                crate::root::player::surface(ui.owner),
+                crate::root::player::surface(ui),
                 e.page_position.x.0,
                 e.page_position.y.0,
             )
@@ -652,21 +654,21 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             if e.phase == nsh_core::TouchPhase::Start {
                 toast::set_active(0);
             }
-            crate::root::chrome::pointer_down(ui.owner, e)
+            crate::root::chrome::pointer_down(ui, e)
         })
         // Layers, bottom to top: opaque backdrop, video (multiview's other
         // surfaces while their tiles play), UI, full-screen tap catcher.
         // The picture-in-picture window shows only the video (`pip.rs`).
         .child(host::backup_documents::layer(move |create, open| {
             if let Some((found, restore)) = backup.report_pickers(create, open) {
-                if let Some(wizard) = WindowStores::of(ui.owner).wizard {
+                if let Some(wizard) = WindowStores::of(ui).wizard {
                     wizard.set_pickers(found.open, restore);
                 }
-                if let Some(playlists) = WindowStores::of(ui.owner).playlists {
+                if let Some(playlists) = WindowStores::of(ui).playlists {
                     playlists.set_files(found.open);
                 }
                 crate::wiring::navigation::set_restore_available(
-                    ui.owner,
+                    ui,
                     crate::host::HAS_WORKERS && found.open,
                 );
             }
@@ -677,7 +679,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         .child(video::layer(ui, 0))
         .children((1..player::SURFACES).map(move |s| {
             when(
-                move || multiview::mounted(ui.owner, s) || player_windows::mounted(ui.owner, s),
+                move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
                 move || video::layer(ui, s),
             )
         }))
@@ -712,13 +714,13 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         // The iPad's picture in picture: the video plays in the system's
         // window only; the app shows where it went.
         .child(when(
-            move || pip::beside_app(ui.owner),
-            move || pip_placeholder(ui.owner),
+            move || pip::beside_app(ui),
+            move || pip_placeholder(ui),
         ))
         // A desktop's picture in picture: this window made compact, its
         // controls over the video (the UI above is hidden meanwhile).
         .child(when(
-            move || pip::in_window(ui.owner),
+            move || pip::in_window(ui),
             move || {
                 view()
                     .test_id("main-pip")
@@ -735,16 +737,16 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
 }
 
 fn install_secondary_window_stores(
-    local: Ui,
-    parent: Ui,
+    local: nsh_core::prelude::Owner,
+    parent: nsh_core::prelude::Owner,
     surface: usize,
 ) -> crate::stores::window::SecondaryStores {
     let rt = runtime();
-    let local_shared = crate::root::shared::share_from(parent.owner);
+    let local_shared = crate::root::shared::share_from(parent);
     let local_chrome = crate::root::chrome::build_chrome_store(local_shared.settings_facts());
     let (local_player, local_native_player) =
-        crate::root::player::build_secondary_player_store(parent.owner, surface);
-    let local_guide = crate::root::guide::build_secondary_guide_store(parent.owner);
+        crate::root::player::build_secondary_player_store(parent, surface);
+    let local_guide = crate::root::guide::build_secondary_guide_store(parent);
     let mut local_parental = ParentalStore::new(
         LiveParentalPort::new(Rc::clone(&rt)),
         LiveTaskPort,
@@ -752,17 +754,17 @@ fn install_secondary_window_stores(
         LiveKeyboardPort,
         ParentalHooks {
             on_abort: Some(std::rc::Rc::new(move || {
-                crate::playback::external_player::cancel_pending(local.owner);
+                crate::playback::external_player::cancel_pending(local);
             })),
             on_policy_changed: Some(std::rc::Rc::new(move || {
                 crate::root::live_tune::enforce(parent);
             })),
             on_settings_changed: Some(std::rc::Rc::new(move || {
-                settings_wiring::refresh(local.owner);
+                settings_wiring::refresh(parent);
             })),
         },
     );
-    if let Some(main_parental) = WindowStores::of(parent.owner).parental {
+    if let Some(main_parental) = WindowStores::of(parent).parental {
         local_parental = local_parental.with_fallback(main_parental);
     }
     let local_organization = OrganizationStore::new(
@@ -777,7 +779,7 @@ fn install_secondary_window_stores(
         local_shared.settings_version();
         untracked(|| local_organization.reload());
     });
-    let search_registry = WindowStores::of(parent.owner)
+    let search_registry = WindowStores::of(parent)
         .search
         .map(|s| s.registry())
         .unwrap_or_default();
@@ -790,16 +792,12 @@ fn install_secondary_window_stores(
         LiveKeyboardPort,
         crate::root::search::hooks(local),
     );
-    let local_media = crate::root::media::build_media_store(
-        local,
-        local_player.surface(),
-        local_shared.epoch(),
-    );
+    let local_media =
+        crate::root::media::build_media_store(local, local_player.surface(), local_shared.epoch());
     let local_panels = crate::root::panels::build_panels_store(local_shared.epoch());
     let local_pip = crate::root::pip::build_pip_store();
-    let local_play_bar =
-        crate::root::play_bar::build_play_bar_store(local.owner, local_shared.epoch());
-    let local_player_windows = WindowStores::of(parent.owner)
+    let local_play_bar = crate::root::play_bar::build_play_bar_store(local, local_shared.epoch());
+    let local_player_windows = WindowStores::of(parent)
         .player_windows
         .unwrap_or_else(crate::root::player_windows::build_player_windows_store);
     let local_channels_list = crate::root::channels_list::build_channels_list_store(local);
@@ -845,15 +843,15 @@ fn install_secondary_window_stores(
         wizard: None,
     }
     .provide();
-    crate::root::menu::bind(local.owner, local_menu);
+    crate::root::menu::bind(local, local_menu);
     LiveTuneEpoch::new().provide();
     effect(move || {
-        if crate::root::chrome::mode(local.owner) != ViewMode::Fullscreen {
+        if crate::root::chrome::mode(local) != ViewMode::Fullscreen {
             local_search.on_left_fullscreen();
         }
     });
     effect(move || {
-        let _ = crate::root::shared::data_version(local.owner);
+        let _ = crate::root::shared::data_version(local);
         local_search.on_data_changed();
     });
     crate::stores::window::SecondaryStores {
@@ -896,7 +894,7 @@ fn pip_placeholder(owner: Owner) -> View {
 /// Everything over the video: the guide, the full-screen tap catcher,
 /// the player panels and every screen and popup. None of it shows in the
 /// picture-in-picture window.
-pub(crate) fn guide_chrome_pointer_events(_screens: crate::ScreensUi) -> PointerEvents {
+pub(crate) fn guide_chrome_pointer_events() -> PointerEvents {
     if crate::root::organization::guide_order_open(Owner::current()) {
         PointerEvents::None
     } else {
@@ -930,7 +928,7 @@ struct MainStores {
     wizard: WizardStore,
 }
 
-fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
+fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook) -> View {
     let MainStores {
         backup,
         cast,
@@ -955,7 +953,7 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
         vod,
         wizard,
     } = stores;
-    let shown = move || pip::ui_shown(ui.owner);
+    let shown = move || pip::ui_shown(ui);
     let gesture = touch_zap::Gesture::new();
     view()
         .test_id("app-ui")
@@ -976,7 +974,7 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
             // Made again when live video turns into a replay or back: only
             // live video has the channel actions (`touch_zap.rs`).
             when(
-                move || touch_zap::changes_channel(ui.owner),
+                move || touch_zap::changes_channel(ui),
                 move || video_catcher(ui, true, gesture),
             )
             .otherwise(move || video_catcher(ui, false, gesture)),
@@ -985,21 +983,28 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
         .child(player_panels::status(ui))
         .child(player_panels::layer(ui))
         .child(multiview_view::layer(ui))
-        .child(channels_view::layer(channels_list, ui.kit(), touch))
+        .child(channels_view::layer(
+            channels_list,
+            crate::root::chrome::kit(ui),
+            touch,
+        ))
         .child(multiview_picker::layer(ui))
-        .child(search_view::layer(search, ui.kit(), touch, move || {
-            Overlay::Search.accessibility_covered(ui)
-        }))
+        .child(search_view::layer(
+            search,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::Search.accessibility_covered(ui),
+        ))
         .child(menu_view::layer(
             menu,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::Menu.accessibility_hidden(ui),
             move || Overlay::Description.accessibility_covered(ui),
             move || Overlay::Description.accessibility_hidden(ui),
             move || {
                 if play_bar::shows(ui) {
-                    play_bar::height(ui.owner, ui.playback) + 8.0
+                    play_bar::height(ui) + 8.0
                 } else {
                     40.0
                 }
@@ -1007,12 +1012,12 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
         ))
         .child(chooser::layer(
             chooser,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             false,
             move || {
                 if play_bar::shows(ui) {
-                    play_bar::height(ui.owner, ui.playback) + 16.0
+                    play_bar::height(ui) + 16.0
                 } else {
                     40.0
                 }
@@ -1025,40 +1030,46 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
         .child(play_bar::layer(ui, go_back))
         .child(fav_editor::layer(
             favorites_editor,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::FavoritesEditor.accessibility_hidden(ui),
         ))
-        .child(settings_view::layer(settings, ui.kit(), touch, move || {
-            crate::root::settings_screen::accessibility_covered(ui)
-        }))
+        .child(settings_view::layer(
+            settings,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || crate::root::settings_screen::accessibility_covered(ui),
+        ))
         .child(menu_view::playlist_layer(
             menu,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::PlaylistMenu.accessibility_hidden(ui),
             move || Overlay::PlaylistMenu.accessibility_covered(ui),
             move || Overlay::Description.accessibility_hidden(ui),
             move || {
                 if play_bar::shows(ui) {
-                    play_bar::height(ui.owner, ui.playback) + 8.0
+                    play_bar::height(ui) + 8.0
                 } else {
                     40.0
                 }
             },
         ))
-        .child(vod_view::layer(vod, ui.kit(), touch, move || {
-            Overlay::Vod.accessibility_covered(ui)
-        }))
+        .child(vod_view::layer(
+            vod,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::Vod.accessibility_covered(ui),
+        ))
         .child(recordings_view::layer(
             recordings,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::Recordings.accessibility_covered(ui),
         ))
         .child(guide_assign_view::layer(
             guide_assign,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::GuideAssign.accessibility_covered(ui),
         ))
@@ -1066,70 +1077,83 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
         // over both.
         .child(playlists_view::layer(
             playlists,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::Playlists.accessibility_covered(ui),
         ))
         .child(remote_editor::layer(
             remote_editor,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::RemoteEditor.accessibility_covered(ui),
         ))
         .child(custom_groups::layer(
             custom_groups,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::CustomGroups.accessibility_covered(ui),
         ))
         .child(organization_view::layer(
             organization,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::Organization.accessibility_covered(ui),
-            move || crate::root::organization::inline_layout(ui.owner),
+            move || crate::root::organization::inline_layout(ui),
         ))
         .child(epg_sources_view::layer(
             epg_sources,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::GuideSources.accessibility_covered(ui),
         ))
         .child(guide_inspect_view::layer(
             guide_inspect,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::GuideInspection.accessibility_covered(ui),
         ))
         .child(guide_repair_view::layer(
             guide_repair,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::GuideRepair.accessibility_covered(ui),
         ))
-        .child(wizard_view::layer(wizard, ui.kit(), touch, move || {
-            Overlay::Wizard.accessibility_covered(ui)
-        }))
-        .child(backup::layer(backup, ui.kit(), touch, move || {
-            Overlay::RestoreReview.accessibility_covered(ui)
-        }))
+        .child(wizard_view::layer(
+            wizard,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::Wizard.accessibility_covered(ui),
+        ))
+        .child(backup::layer(
+            backup,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::RestoreReview.accessibility_covered(ui),
+        ))
         .child(crate::screens::updates_view::layer(
             updates,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
             move || Overlay::AppUpdate.accessibility_covered(ui),
         ))
-        .child(cast_pairing::layer(cast, ui.kit(), touch, move || {
-            Overlay::CastPairing.accessibility_hidden(ui)
-        }))
-        .child(parental_view::layer(parental, ui.kit(), touch))
+        .child(cast_pairing::layer(
+            cast,
+            crate::root::chrome::kit(ui),
+            touch,
+            move || Overlay::CastPairing.accessibility_hidden(ui),
+        ))
+        .child(parental_view::layer(
+            parental,
+            crate::root::chrome::kit(ui),
+            touch,
+        ))
         .child(startup_view::store_failure_layer(ui))
         .child(desktop::quit_confirm::layer(ui))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
         .child(crate::playback::rate_match::layer(
             rate_match,
-            ui.kit(),
+            crate::root::chrome::kit(ui),
             touch,
         ))
         // The question before leaving, over every screen it can be asked
@@ -1140,12 +1164,12 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
             move || {
                 chooser::layer(
                     chooser,
-                    ui.kit(),
+                    crate::root::chrome::kit(ui),
                     touch,
                     true,
                     move || {
                         if play_bar::shows(ui) {
-                            play_bar::height(ui.owner, ui.playback) + 16.0
+                            play_bar::height(ui) + 16.0
                         } else {
                             40.0
                         }
@@ -1159,33 +1183,33 @@ fn ui_layers(ui: Ui, stores: MainStores, touch: TouchHook) -> View {
             if updates.overlay_open() || updates.notice_open() {
                 toast::Placement::Top
             } else if play_bar::shows(ui) {
-                toast::Placement::BottomAbove(play_bar::height(ui.owner, ui.playback))
+                toast::Placement::BottomAbove(play_bar::height(ui))
             } else {
                 toast::Placement::Bottom
             }
         }))
-        .child(exit_confirmation::layer(ui.owner))
+        .child(exit_confirmation::layer(ui))
 }
 
 /// The guide: header with the preview, rail, groups and channel rows. It
 /// is clear where the video shows through (the preview) and hidden in full
 /// screen. Every window's guide is this, over its own player.
-pub(crate) fn guide_layer(ui: Ui) -> View {
+pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
     let rows = element_ref();
     let groups = element_ref();
     // The focused channel's row and the selected group stay in view.
-    let channel = computed(move || crate::root::guide::focus_channel(ui.owner));
-    let group = computed(move || crate::root::guide::focus(ui.owner).group);
-    let shown = computed(move || lists::columns_shown(ui.owner));
+    let channel = computed(move || crate::root::guide::focus_channel(ui));
+    let group = computed(move || crate::root::guide::focus(ui).group);
+    let shown = computed(move || lists::columns_shown(ui));
     // Keys scroll only when the focus comes within EDGE rows of the
     // viewport's edge (touch scrolls on its own).
     const EDGE: usize = 2;
     effect(move || {
         let ch = channel.get();
-        if !ui.keys_shown() {
+        if !crate::root::chrome::keys_shown(ui) {
             return;
         }
-        let Some((first, last)) = crate::root::guide::visible_rows_untracked(ui.owner) else {
+        let Some((first, last)) = crate::root::guide::visible_rows_untracked(ui) else {
             return;
         };
         if ch < first + EDGE {
@@ -1196,7 +1220,7 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
                 false,
             );
         } else if ch + EDGE > last {
-            let len = crate::root::guide::list_rc_untracked(ui.owner).len();
+            let len = crate::root::guide::list_rc_untracked(ui).len();
             let target = (ch + EDGE).min(len.saturating_sub(1));
             rows.scroll_to_index(target as u32, percentage(1.0), px(0.0), false);
         }
@@ -1204,25 +1228,26 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
     // The groups column shows the selected group when it opens or moves.
     effect(move || {
         if shown.get()
-            && let Some(position) = lists::visible_entries(ui.owner).position(group.get())
+            && let Some(position) = lists::visible_entries(ui).position(group.get())
         {
             groups.scroll_to_index(position as u32, percentage(0.5), px(0.0), false);
         }
     });
-    let fullscreen = move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
+    let fullscreen = move || crate::root::chrome::mode(ui) == ViewMode::Fullscreen;
     view()
         .test_id("guide-ui")
         .flex_1()
         .accessibility_elements_hidden(move || {
             fullscreen()
-                || (ui.any_overlay_open() && !crate::root::organization::guide_order_accessible(ui))
+                || (crate::wiring::navigation::any_overlay_open(ui)
+                    && !crate::root::organization::guide_order_accessible(ui))
         })
         .opacity(move || if fullscreen() { 0.0_f32 } else { 1.0 })
         .pointer_events(move || {
             if fullscreen()
-                || (crate::root::organization::is_open(ui.owner)
+                || (crate::root::organization::is_open(ui)
                     && !(crate::root::organization::guide_order_accessible(ui)
-                        && ui.drag_editing()))
+                        && crate::drag_editing()))
             {
                 PointerEvents::None
             } else {
@@ -1237,8 +1262,8 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
                 .child(rail::column(ui))
                 .child(
                     when(
-                        move || crate::root::organization::group_column_order_open(ui.owner),
-                        move || view().w(move || px(panels::groups_width(ui.owner))),
+                        move || crate::root::organization::group_column_order_open(ui),
+                        move || view().w(move || px(panels::groups_width(ui))),
                     )
                     .otherwise(move || panels::group_column(ui, groups)),
                 )
@@ -1250,13 +1275,15 @@ pub(crate) fn guide_layer(ui: Ui) -> View {
 /// pointer); over live video a vertical swipe and the accessibility
 /// actions change channel (`touch_zap.rs`). It lies above the video, which
 /// it never wraps.
-fn video_catcher(ui: Ui, live: bool, gesture: touch_zap::Gesture) -> View {
-    let fullscreen = move || crate::root::chrome::mode(ui.owner) == ViewMode::Fullscreen;
+fn video_catcher(ui: nsh_core::prelude::Owner, live: bool, gesture: touch_zap::Gesture) -> View {
+    let fullscreen = move || crate::root::chrome::mode(ui) == ViewMode::Fullscreen;
     let swiped = gesture.swiped;
     let catcher = view()
         .test_id("video")
         .accessibility_elements_hidden(move || {
-            !fullscreen() || ui.any_overlay_open() || multiview::is_open(ui.owner)
+            !fullscreen()
+                || crate::wiring::navigation::any_overlay_open(ui)
+                || multiview::is_open(ui)
         })
         .absolute()
         .inset_0()
@@ -1275,7 +1302,7 @@ fn video_catcher(ui: Ui, live: bool, gesture: touch_zap::Gesture) -> View {
             if e.clicks != 0 && swiped.with(std::mem::take) {
                 return;
             }
-            ui.touched();
+            crate::root::chrome::touched(ui);
             toggle_panels(ui);
             // A double click on the desktop: window full screen (the
             // first click's panels go again).
@@ -1294,18 +1321,18 @@ fn video_catcher(ui: Ui, live: bool, gesture: touch_zap::Gesture) -> View {
 /// A tap on full-screen video: the play bar on a device with a pointer,
 /// else the card and its buttons; beside multiview's tiles, its pointer
 /// chrome (the tiles take their own taps).
-pub(crate) fn toggle_panels(ui: Ui) {
+pub(crate) fn toggle_panels(ui: nsh_core::prelude::Owner) {
     // A screen of its own covers the video: a tap that fell through its
     // background is not one on the picture.
-    if untracked(|| ui.overlay_open(Overlay::covers_video)) {
+    if untracked(|| crate::wiring::navigation::overlay_open(ui, Overlay::covers_video)) {
         return;
     }
     // An iPad's tap on the video beside the channel list closes it.
-    if IOS && untracked(|| crate::root::channels_list::is_open(ui.owner)) {
-        crate::root::channels_list::close(ui.owner);
+    if IOS && untracked(|| crate::root::channels_list::is_open(ui)) {
+        crate::root::channels_list::close(ui);
         return;
     }
-    if untracked(|| multiview::is_open(ui.owner)) {
+    if untracked(|| multiview::is_open(ui)) {
         // Beside the tiles: the menu closes first.
         if multiview::dismiss(ui) {
             return;
@@ -1319,38 +1346,43 @@ pub(crate) fn toggle_panels(ui: Ui) {
         play_bar::tapped(ui);
         return;
     }
-    if crate::root::panels::shown(ui.owner) == iptv_presentation::panels::Shown::Hidden {
-        crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::ShowCard);
+    if crate::root::panels::shown(ui) == iptv_presentation::panels::Shown::Hidden {
+        crate::root::panels::command(ui, crate::root::panels::PanelCommand::ShowCard);
     } else {
         log::info!("iptv panels hidden by a tap");
-        crate::root::panels::command(ui.owner, crate::root::panels::PanelCommand::Hide);
+        crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
     }
 }
 
 /// The mouse moved: over full-screen video with nothing open above the
 /// panels, it shows the play bar (multiview's pointer chrome over its
 /// grid) and keeps it while it moves.
-pub(crate) fn pointer_moved(ui: Ui, e: &MouseEvent) {
-    let open = untracked(|| ui.overlay_open(Overlay::keeps_pointer_from_play_bar));
+pub(crate) fn pointer_moved(ui: nsh_core::prelude::Owner, e: &MouseEvent) {
+    let open = untracked(|| {
+        crate::wiring::navigation::overlay_open(ui, Overlay::keeps_pointer_from_play_bar)
+    });
     let (x, y) = (e.page_position.x.0, e.page_position.y.0);
     // Anywhere else (the guide, lists, Recordings), a mouse that really
     // moved after keys switches to Pointer, so the ⋯ controls show: no
     // focus moves and no playback is scheduled or canceled.
-    if desktop::pointer_traveled(crate::root::player::surface(ui.owner), x, y) {
-        crate::root::chrome::pointer_input(ui.owner);
+    if desktop::pointer_traveled(crate::root::player::surface(ui), x, y) {
+        crate::root::chrome::pointer_input(ui);
     }
     // The compact window's own controls follow the pointer there
     // (`pip_window.rs`); the play bar stays as it was under them.
-    if crate::root::chrome::mode_untracked(ui.owner) != ViewMode::Fullscreen
+    if crate::root::chrome::mode_untracked(ui) != ViewMode::Fullscreen
         || open
-        || untracked(|| pip::in_window(ui.owner))
-        || !desktop::pointer_moved(x, y, ui.now_ms())
+        || untracked(|| pip::in_window(ui))
+        || !desktop::pointer_moved(x, y, crate::root::shared::now_ms(ui))
     {
         return;
     }
-    if crate::root::chrome::input_untracked(ui.owner) != Input::Pointer {
-        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::SetLastPress(Input::Pointer));
-        ui.touched();
+    if crate::root::chrome::input_untracked(ui) != Input::Pointer {
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::SetLastPress(Input::Pointer),
+        );
+        crate::root::chrome::touched(ui);
     }
     play_bar::pointer_moved(ui);
 }

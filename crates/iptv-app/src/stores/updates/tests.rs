@@ -255,7 +255,7 @@ host::native_update_tests! {
             directory.path().to_owned(),
         ));
         let store = crate::wiring::runtime_owner::with_runtime(application.clone(), || {
-            let ui = crate::Ui::new();
+            let ui = nsh_core::prelude::Owner::current();
             let store = UpdatesStore::new(
                 crate::shell::ports::updates::LiveUpdatesPort::new(Rc::clone(&application)),
                 crate::shell::ports::LiveTaskPort,
@@ -367,7 +367,7 @@ host::native_update_tests! {
             directory.path().to_owned(),
         ));
         crate::wiring::runtime_owner::with_runtime(application.clone(), || {
-            let ui = crate::Ui::new();
+            let ui = nsh_core::prelude::Owner::current();
             let store = UpdatesStore::new(
                 crate::shell::ports::updates::LiveUpdatesPort::new(Rc::clone(&application)),
                 crate::shell::ports::LiveTaskPort,

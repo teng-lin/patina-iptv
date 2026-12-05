@@ -24,7 +24,6 @@ use iptv_presentation::lists::{
 use iptv_settings::{Settings, Target, keys};
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::root::guide::{FocusStep, GuideCommand};
 
 /// How long a groups column's focus rests on a group before its list is
@@ -66,18 +65,18 @@ pub(crate) fn number(owner: Owner, channel: usize) -> u32 {
 
 /// Catalogs stay visible unless every enabled playlist is M3U; discovery
 /// shelves follow enabled playlists with imported movies or shows.
-pub fn rail(ui: Ui) -> Vec<RailItem> {
-    if crate::root::player::surface(ui.owner) != 0 {
+pub fn rail(ui: nsh_core::prelude::Owner) -> Vec<RailItem> {
+    if crate::root::player::surface(ui) != 0 {
         return PLAYER_WINDOW_RAIL.to_vec();
     }
-    crate::root::shared::library_version(ui.owner);
+    crate::root::shared::library_version(ui);
     rail_of(
         VodAvailability {
-            shown: crate::root::shared::has_vod(ui.owner),
-            any: crate::root::shared::any_vod(ui.owner),
+            shown: crate::root::shared::has_vod(ui),
+            any: crate::root::shared::any_vod(ui),
             live_only: live_only(),
         },
-        crate::wiring::capabilities::recordings_library(ui.owner),
+        crate::wiring::capabilities::recordings_library(ui),
     )
 }
 
@@ -126,9 +125,9 @@ pub fn entry_name(entry: usize, catalog: &dyn Schedule) -> String {
 }
 
 /// The name of the list on screen.
-pub fn list_name(ui: Ui) -> String {
-    crate::root::shared::data_version(ui.owner);
-    let entry = crate::root::guide::list_entry(ui.owner);
+pub fn list_name(ui: nsh_core::prelude::Owner) -> String {
+    crate::root::shared::data_version(ui);
+    let entry = crate::root::guide::list_entry(ui);
     entry_name(entry, &*crate::wiring::runtime_owner::schedule())
 }
 
@@ -156,31 +155,31 @@ pub(crate) fn visible_entries(owner: Owner) -> VisibleEntries {
 /// Builds the list of the selected entry. With `keep`, the focus stays on
 /// its channel (the content changed under it); a newly selected list
 /// starts where the core put the focus (its top).
-pub fn rebuild(ui: Ui, keep: bool) {
+pub fn rebuild(ui: nsh_core::prelude::Owner, keep: bool) {
     rebuild_in(ui, keep, None);
 }
 
-fn rebuild_in(ui: Ui, keep: bool, explicit_entry: Option<usize>) {
+fn rebuild_in(ui: nsh_core::prelude::Owner, keep: bool, explicit_entry: Option<usize>) {
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
     // on screen kept meanwhile.
     let owed = {
-        let shown = crate::root::guide::list_entry_untracked(ui.owner);
-        crate::root::guide::focus_untracked(ui.owner)
+        let shown = crate::root::guide::list_entry_untracked(ui);
+        crate::root::guide::focus_untracked(ui)
             .pending_preview(shown)
             .is_some()
     };
     let key = if keep && !owed {
-        let v = view(ui.owner);
-        v.channel_key(crate::root::guide::focus_channel(ui.owner))
+        let v = view(ui);
+        v.channel_key(crate::root::guide::focus_channel(ui))
     } else {
         None
     };
     let catalog = crate::wiring::runtime_owner::schedule();
     let player = keep_player_list(ui, &*catalog);
-    let entries = entries_in(ui.owner, &*catalog);
+    let entries = entries_in(ui, &*catalog);
     let entry = explicit_entry.unwrap_or_else(|| {
-        let group = crate::root::guide::focus(ui.owner).group;
+        let group = crate::root::guide::focus(ui).group;
         entries.retain_selection(group, &*catalog, key.as_deref())
     });
     let list = ChannelList::build(
@@ -194,7 +193,7 @@ fn rebuild_in(ui: Ui, keep: bool, explicit_entry: Option<usize>) {
     let row = key.and_then(|k| view.find_channel(&k));
     batch(|| {
         crate::root::guide::command(
-            ui.owner,
+            ui,
             GuideCommand::ReplaceList {
                 list,
                 entry,
@@ -203,12 +202,12 @@ fn rebuild_in(ui: Ui, keep: bool, explicit_entry: Option<usize>) {
                 view: view.clone(),
             },
         );
-        restore_player_list(ui.owner, player, &view, entries);
+        restore_player_list(ui, player, &view, entries);
     });
 }
 
 /// The favorites changed: the Favorites list follows if it is shown.
-pub fn favorites_changed(ui: Ui) {
+pub fn favorites_changed(ui: nsh_core::prelude::Owner) {
     let follows = |entry: usize| match Entry::at(entry) {
         Entry::Favorites | Entry::Recent => true,
         Entry::Group(group) => {
@@ -219,8 +218,8 @@ pub fn favorites_changed(ui: Ui) {
         _ => false,
     };
     // The list shown, and the one a groups column step still owes.
-    let shown = crate::root::guide::list_entry_untracked(ui.owner);
-    if follows(shown) || follows(crate::root::guide::focus_untracked(ui.owner).group) {
+    let shown = crate::root::guide::list_entry_untracked(ui);
+    if follows(shown) || follows(crate::root::guide::focus_untracked(ui).group) {
         rebuild(ui, true);
     }
 }
@@ -235,11 +234,11 @@ pub struct Kept {
 
 /// Resolve old rows against the catalog that built the list, which the
 /// runtime may have replaced already.
-pub(crate) fn keep_in(ui: Ui, catalog: Rc<dyn Schedule>) -> Kept {
+pub(crate) fn keep_in(ui: nsh_core::prelude::Owner, catalog: Rc<dyn Schedule>) -> Kept {
     let player = keep_player_list(ui, &*catalog);
     let mut kept = keep_list(
-        crate::root::guide::focus_untracked(ui.owner),
-        crate::root::guide::list_rc_untracked(ui.owner),
+        crate::root::guide::focus_untracked(ui),
+        crate::root::guide::list_rc_untracked(ui),
         catalog,
     );
     kept.player = player;
@@ -285,12 +284,12 @@ fn forget_default_row(kept: &mut Kept, catalog: &dyn Schedule, default_row: bool
 /// After a catalog swap: the same list and channel by identity, at the new
 /// catalog's now, with the same column focused. See [`forget_default_row`]
 /// for the one row that is not followed.
-pub(crate) fn restore(ui: Ui, mut kept: Kept, catalog: Rc<dyn Schedule>) {
+pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<dyn Schedule>) {
     let player = kept.player.take();
-    let default_row = crate::root::guide::default_row(ui.owner);
+    let default_row = crate::root::guide::default_row(ui);
     let defaulted = forget_default_row(&mut kept, &*catalog, default_row);
     let now = crate::guide::clock::now_minute_in(&*catalog);
-    let entries = entries_in(ui.owner, &*catalog);
+    let entries = entries_in(ui, &*catalog);
     let (mut focus, list) = restored_list(
         kept,
         catalog.clone(),
@@ -299,19 +298,19 @@ pub(crate) fn restore(ui: Ui, mut kept: Kept, catalog: Rc<dyn Schedule>) {
         now,
         entries,
     );
-    focus.retain_rail(&rail_untracked(ui.owner));
+    focus.retain_rail(&rail_untracked(ui));
     let view = ListView::new(catalog, list.clone());
     let next_default_row = defaulted && view.channel_count() > 0;
     batch(|| {
         crate::root::guide::command(
-            ui.owner,
+            ui,
             GuideCommand::RestoreCatalog {
                 list,
                 focus,
                 default_row: next_default_row,
             },
         );
-        restore_player_list(ui.owner, player, &view, entries);
+        restore_player_list(ui, player, &view, entries);
     });
 }
 
@@ -347,9 +346,12 @@ struct KeptPlayerList {
     key: Option<String>,
 }
 
-fn keep_player_list(ui: Ui, catalog: &dyn Schedule) -> Option<KeptPlayerList> {
-    let state = crate::root::channels_list::state_untracked(ui.owner)?;
-    let key = crate::root::guide::list_channel_untracked(ui.owner, state.row)
+fn keep_player_list(
+    ui: nsh_core::prelude::Owner,
+    catalog: &dyn Schedule,
+) -> Option<KeptPlayerList> {
+    let state = crate::root::channels_list::state_untracked(ui)?;
+    let key = crate::root::guide::list_channel_untracked(ui, state.row)
         .and_then(|channel| catalog.channel_key(channel));
     Some(KeptPlayerList {
         state,
@@ -384,9 +386,9 @@ fn restore_player_list(
 
 /// The row of catalog `channel`, selecting the channel's own group first
 /// when the list on screen does not have it.
-fn listed(ui: Ui, channel: usize) -> usize {
+fn listed(ui: nsh_core::prelude::Owner, channel: usize) -> usize {
     settle(ui);
-    if let Some(row) = crate::root::guide::list_rc_untracked(ui.owner).row_of(channel) {
+    if let Some(row) = crate::root::guide::list_rc_untracked(ui).row_of(channel) {
         return row;
     }
     let catalog = crate::wiring::runtime_owner::schedule();
@@ -394,18 +396,18 @@ fn listed(ui: Ui, channel: usize) -> usize {
     // A direct selection (for example from Search) can reach an ungrouped
     // channel through the aggregate even when its category tab is hidden.
     rebuild_in(ui, false, Some(entry));
-    crate::root::guide::list_rc_untracked(ui.owner)
+    crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
         .unwrap_or(0)
 }
 
 /// Shows what plays on catalog `channel` (a zap, a resumed or previous
 /// channel): its row, its live program, the default window.
-pub fn show_channel(ui: Ui, channel: usize) {
-    claim_row(ui.owner);
+pub fn show_channel(ui: nsh_core::prelude::Owner, channel: usize) {
+    claim_row(ui);
     let row = listed(ui, channel);
-    let view = view(ui.owner);
-    crate::root::guide::command(ui.owner, GuideCommand::ShowChannel { row, view });
+    let view = view(ui);
+    crate::root::guide::command(ui, GuideCommand::ShowChannel { row, view });
 }
 
 /// The channel resumed at startup (`player::source_ready`,
@@ -413,7 +415,7 @@ pub fn show_channel(ui: Ui, channel: usize) {
 /// ([`resume_entry`]), so Back from full screen lands on it; else where
 /// [`show_channel`] shows any channel. Decided once: later favorite
 /// edits and the viewer's own choices are left alone.
-pub fn show_resumed(ui: Ui, channel: usize) {
+pub fn show_resumed(ui: nsh_core::prelude::Owner, channel: usize) {
     if !into_resume_list(ui, channel) {
         show_channel(ui, channel);
     }
@@ -422,14 +424,14 @@ pub fn show_resumed(ui: Ui, channel: usize) {
 /// The combined playlists' resumed channel, once it plays: as
 /// [`show_resumed`], except that its usual place keeps the focus where it
 /// was.
-pub fn resumed(ui: Ui, channel: usize) {
+pub fn resumed(ui: nsh_core::prelude::Owner, channel: usize) {
     into_resume_list(ui, channel);
 }
 
 /// Selects the list the core puts a resumed `channel` in and focuses the
 /// channel when that list has its row. False when the core leaves the
 /// usual place.
-fn into_resume_list(ui: Ui, channel: usize) -> bool {
+fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize) -> bool {
     let catalog = crate::wiring::runtime_owner::schedule();
     let Some(entry) = resume_entry(
         channel,
@@ -440,12 +442,12 @@ fn into_resume_list(ui: Ui, channel: usize) -> bool {
         return false;
     };
     // The app chooses the list: a groups column step still owed is dropped.
-    forgo_preview(ui.owner);
-    if crate::root::guide::focus_untracked(ui.owner).group != entry {
-        crate::root::guide::command(ui.owner, GuideCommand::SelectGroup(entry));
+    forgo_preview(ui);
+    if crate::root::guide::focus_untracked(ui).group != entry {
+        crate::root::guide::command(ui, GuideCommand::SelectGroup(entry));
         rebuild(ui, false);
     }
-    if crate::root::guide::list_rc_untracked(ui.owner)
+    if crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
         .is_some()
     {
@@ -456,18 +458,18 @@ fn into_resume_list(ui: Ui, channel: usize) -> bool {
 
 /// Focuses catalog `channel`'s program at `minute` where it is (a search
 /// result, a closed menu).
-pub fn tap(ui: Ui, channel: usize, minute: i32) {
-    claim_row(ui.owner);
+pub fn tap(ui: nsh_core::prelude::Owner, channel: usize, minute: i32) {
+    claim_row(ui);
     let row = listed(ui, channel);
-    let view = view(ui.owner);
-    crate::root::guide::command(ui.owner, GuideCommand::Tap { row, minute, view });
+    let view = view(ui);
+    crate::root::guide::command(ui, GuideCommand::Tap { row, minute, view });
 }
 
 /// Runs a focus step with the columns and the list on screen, after
 /// showing the list the groups column's focus is owed ([`settle`]).
-fn step(ui: Ui, step: FocusStep) -> Outcome {
+fn step(ui: nsh_core::prelude::Owner, step: FocusStep) -> Outcome {
     settle(ui);
-    step_on(ui.owner, &rail_untracked(ui.owner), step)
+    step_on(ui, &rail_untracked(ui), step)
 }
 
 /// [`step`] on the list on screen as it is, owed or not.
@@ -483,9 +485,9 @@ fn step_on(owner: Owner, rail: &[RailItem], step: FocusStep) -> Outcome {
 }
 
 /// Reconcile the selected category in each window when visibility changes.
-pub(crate) fn bind_categories(ui: Ui) {
+pub(crate) fn bind_categories(ui: nsh_core::prelude::Owner) {
     let categories =
-        computed(move || category_preferences(&crate::wiring::settings_wiring::read(ui.owner)));
+        computed(move || category_preferences(&crate::wiring::settings_wiring::read(ui)));
     effect(move || {
         categories.get();
         untracked(|| {
@@ -494,11 +496,10 @@ pub(crate) fn bind_categories(ui: Ui) {
             if catalog.channel_count() == 0 {
                 return;
             }
-            let entries = entries_in(ui.owner, &*catalog);
+            let entries = entries_in(ui, &*catalog);
             let invalid = |entry| entries.retain(entry) != entry;
-            if invalid(crate::root::guide::focus(ui.owner).group)
-                || crate::root::channels_list::state(ui.owner)
-                    .is_some_and(|list| invalid(list.entry))
+            if invalid(crate::root::guide::focus(ui).group)
+                || crate::root::channels_list::state(ui).is_some_and(|list| invalid(list.entry))
             {
                 rebuild(ui, true);
             }
@@ -507,34 +508,33 @@ pub(crate) fn bind_categories(ui: Ui) {
 }
 
 /// Keep preview focus on a visible, playing surface across stop/layout changes.
-pub fn bind(ui: Ui) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
     bind_categories(ui);
     effect(move || {
-        let available = crate::root::player::facts(ui.owner)
-            .is_some_and(|f| f.has_active_playback())
+        let available = crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback())
             && matches!(
-                crate::root::chrome::mode(ui.owner),
+                crate::root::chrome::mode(ui),
                 crate::ViewMode::Guide | crate::ViewMode::Fullscreen
             );
-        if crate::root::guide::focus_pane(ui.owner) == Pane::Preview && !available {
-            let view = view(ui.owner);
-            crate::root::guide::command(ui.owner, GuideCommand::DropPreviewFocus(view));
+        if crate::root::guide::focus_pane(ui) == Pane::Preview && !available {
+            let view = view(ui);
+            crate::root::guide::command(ui, GuideCommand::DropPreviewFocus(view));
         }
     });
 }
 
 /// A direction on the guide screen.
-pub fn navigate(ui: Ui, m: Move) {
+pub fn navigate(ui: nsh_core::prelude::Owner, m: Move) {
     if m == Move::Up
         && matches!(
             nsh_core::prelude::idiom(),
             nsh_core::platform::Idiom::Tv | nsh_core::platform::Idiom::Desktop
         )
-        && crate::root::chrome::mode_untracked(ui.owner) == crate::ViewMode::Guide
+        && crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Guide
     {
         let moved = crate::root::guide::focus_preview(
-            ui.owner,
-            crate::root::player::facts(ui.owner).is_some_and(|f| f.has_active_playback_untracked()),
+            ui,
+            crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback_untracked()),
         );
         if moved {
             return;
@@ -543,11 +543,11 @@ pub fn navigate(ui: Ui, m: Move) {
     // Up and Down over the groups move the focus at once; the list of the
     // group it rests on shows after GROUP_REST (#556).
     let over_groups = matches!(m, Move::Up | Move::Down)
-        && crate::root::guide::focus_untracked(ui.owner).pane == Pane::Groups;
+        && crate::root::guide::focus_untracked(ui).pane == Pane::Groups;
     if over_groups {
-        let rail = rail_untracked(ui.owner);
-        let before = crate::root::guide::focus_untracked(ui.owner);
-        let o = step_on(ui.owner, &rail, FocusStep::Navigate(m));
+        let rail = rail_untracked(ui);
+        let before = crate::root::guide::focus_untracked(ui);
+        let o = step_on(ui, &rail, FocusStep::Navigate(m));
         if o != Outcome::Preview {
             follow(ui, o);
             return;
@@ -555,7 +555,7 @@ pub fn navigate(ui: Ui, m: Move) {
         // The list on screen keeps its place until the owed one shows
         // (`rebuild_in` puts that one at its top).
         crate::root::guide::command(
-            ui.owner,
+            ui,
             GuideCommand::RestorePlace {
                 channel: before.channel,
                 cursor: before.cursor,
@@ -563,9 +563,9 @@ pub fn navigate(ui: Ui, m: Move) {
             },
         );
         // A later step restarts the wait; a closed window owes nothing.
-        let generation = crate::root::guide::bump_preview_wait(ui.owner);
+        let generation = crate::root::guide::bump_preview_wait(ui);
         drop(set_timeout(GROUP_REST, move || {
-            if crate::root::guide::preview_wait_matches(ui.owner, generation) {
+            if crate::root::guide::preview_wait_matches(ui, generation) {
                 settle(ui);
             }
         }));
@@ -585,9 +585,9 @@ pub(crate) fn forgo_preview(owner: Owner) {
 /// Shows the list the groups column's focus is owed (a step's deferred
 /// preview, [`Focus::pending_preview`]), so that any other input acts on
 /// the group the focus is on.
-pub(crate) fn settle(ui: Ui) {
-    let shown = crate::root::guide::list_entry_untracked(ui.owner);
-    if crate::root::guide::focus_untracked(ui.owner)
+pub(crate) fn settle(ui: nsh_core::prelude::Owner) {
+    let shown = crate::root::guide::list_entry_untracked(ui);
+    if crate::root::guide::focus_untracked(ui)
         .pending_preview(shown)
         .is_some()
     {
@@ -596,8 +596,8 @@ pub(crate) fn settle(ui: Ui) {
 }
 
 /// OK on the guide screen.
-pub fn ok(ui: Ui) {
-    let focus = crate::root::guide::focus_untracked(ui.owner);
+pub fn ok(ui: nsh_core::prelude::Owner) {
+    let focus = crate::root::guide::focus_untracked(ui);
     if focus.pane == Pane::Groups && toggle_playlist(focus.group) {
         return;
     }
@@ -607,7 +607,7 @@ pub fn ok(ui: Ui) {
 }
 
 /// Back on the guide screen; `false` where Back leaves the app.
-pub fn back(ui: Ui) -> bool {
+pub fn back(ui: nsh_core::prelude::Owner) -> bool {
     let o = step(ui, FocusStep::Back);
     follow(ui, o);
     o != Outcome::Leave
@@ -619,13 +619,13 @@ pub fn open_groups(owner: Owner) {
 }
 
 /// Opens the rail with its names (an iPad's ‹ in the groups column).
-pub fn open_rail(ui: Ui) {
+pub fn open_rail(ui: nsh_core::prelude::Owner) {
     step(ui, FocusStep::OpenRail);
 }
 
 /// A tap on a groups column entry.
-pub fn tap_entry(ui: Ui, entry: usize) {
-    forgo_preview(ui.owner);
+pub fn tap_entry(ui: nsh_core::prelude::Owner, entry: usize) {
+    forgo_preview(ui);
     let o = step(ui, FocusStep::TapEntry(entry));
     follow(ui, o);
     // A parent previews its source before changing section visibility.
@@ -636,8 +636,8 @@ pub fn tap_entry(ui: Ui, entry: usize) {
 
 /// Activates a group from the desktop's pointer. Playlist section
 /// headings fold or unfold, as they do on Enter.
-pub fn activate_entry(ui: Ui, entry: usize) {
-    forgo_preview(ui.owner);
+pub fn activate_entry(ui: nsh_core::prelude::Owner, entry: usize) {
+    forgo_preview(ui);
     let outcome = step(ui, FocusStep::TapEntry(entry));
     follow(ui, outcome);
     ok(ui);
@@ -645,7 +645,7 @@ pub fn activate_entry(ui: Ui, entry: usize) {
 
 /// The player's channel list chose groups column `entry`: the guide shows
 /// its list as its own groups column would (focus at the top, now).
-pub fn preview(ui: Ui, entry: usize) {
+pub fn preview(ui: nsh_core::prelude::Owner, entry: usize) {
     let changed = step(ui, FocusStep::PreviewList(entry));
     if changed == Outcome::Preview {
         rebuild(ui, false);
@@ -653,68 +653,72 @@ pub fn preview(ui: Ui, entry: usize) {
 }
 
 /// A tap on a rail item.
-pub fn tap_rail(ui: Ui, index: usize) {
-    forgo_preview(ui.owner);
+pub fn tap_rail(ui: nsh_core::prelude::Owner, index: usize) {
+    forgo_preview(ui);
     let o = step(ui, FocusStep::TapRail(index));
     follow(ui, o);
 }
 
-fn follow(ui: Ui, outcome: Outcome) {
+fn follow(ui: nsh_core::prelude::Owner, outcome: Outcome) {
     match outcome {
         Outcome::Preview => rebuild(ui, false),
-        Outcome::Committed if crate::root::guide::focus_untracked(ui.owner).hint => arm_hint(ui),
+        Outcome::Committed if crate::root::guide::focus_untracked(ui).hint => arm_hint(ui),
         Outcome::Watch => crate::root::live_tune::watch_focused(ui),
         Outcome::ReturnToPlayer
-            if crate::root::player::facts(ui.owner)
+            if crate::root::player::facts(ui)
                 .is_some_and(|f| f.has_active_playback_untracked()) =>
         {
-            crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
-            ui.show_playing();
+            crate::root::chrome::apply(
+                ui,
+                crate::root::chrome::ChromeCommand::ApplyMode(
+                    crate::kit::mode::Action::EnterFullscreen,
+                ),
+            );
+            crate::root::panels::show_playing(ui);
         }
         Outcome::Open(item) => open(ui, item),
         _ => {}
     }
 }
 
-fn open(ui: Ui, item: RailItem) {
+fn open(ui: nsh_core::prelude::Owner, item: RailItem) {
     match item {
-        RailItem::Search => crate::root::search::open(ui.owner),
+        RailItem::Search => crate::root::search::open(ui),
         RailItem::Continue => {
-            if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).vod {
+            if let Some(store) = crate::stores::window::WindowStores::of(ui).vod {
                 store.open_shelf(iptv_core::vod::Shelf::ContinueWatching);
             }
         }
         RailItem::Recent => {
-            if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).vod {
+            if let Some(store) = crate::stores::window::WindowStores::of(ui).vod {
                 store.open_shelf(iptv_core::vod::Shelf::RecentlyAdded);
             }
         }
         RailItem::Movies => {
-            if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).vod {
+            if let Some(store) = crate::stores::window::WindowStores::of(ui).vod {
                 store.open(iptv_core::vod::Kind::Movie);
             }
         }
         RailItem::Shows => {
-            if let Some(store) = crate::stores::window::WindowStores::of(ui.owner).vod {
+            if let Some(store) = crate::stores::window::WindowStores::of(ui).vod {
                 store.open(iptv_core::vod::Kind::Series);
             }
         }
-        RailItem::Recordings => crate::root::recordings::open(ui.owner),
-        RailItem::Settings => crate::root::settings_screen::open(ui.owner),
+        RailItem::Recordings => crate::root::recordings::open(ui),
+        RailItem::Settings => crate::root::settings_screen::open(ui),
         other => log::info!("iptv rail: {other:?} not implemented yet"),
     }
 }
 
 /// Hides the hint card after a while, unless a newer one shows by then.
-fn arm_hint(ui: Ui) {
+fn arm_hint(ui: nsh_core::prelude::Owner) {
     let shown = HINT_SHOWN.with(|h| {
         h.set(h.get() + 1);
         h.get()
     });
     let _task = set_timeout(HINT, move || {
-        if HINT_SHOWN.with(Cell::get) == shown && crate::root::guide::focus_untracked(ui.owner).hint
-        {
-            crate::root::guide::command(ui.owner, GuideCommand::ClearHint);
+        if HINT_SHOWN.with(Cell::get) == shown && crate::root::guide::focus_untracked(ui).hint {
+            crate::root::guide::command(ui, GuideCommand::ClearHint);
         }
     });
 }

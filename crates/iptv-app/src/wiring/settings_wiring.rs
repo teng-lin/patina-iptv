@@ -8,7 +8,7 @@ use iptv_settings::{Settings, Target, keys};
 use nsh_core::prelude::*;
 
 use crate::wiring::device::Recommended;
-use crate::{Ui, wiring::settings};
+use crate::wiring::settings;
 
 /// [`settings::get`], subscribing the calling reactive closure to changes.
 pub fn read(owner: Owner) -> Arc<Settings> {
@@ -23,15 +23,15 @@ pub(crate) fn refresh(owner: Owner) {
 
 /// Applies the settings that live in presentation state: colors and panel
 /// timeouts, now and after every change.
-pub fn bind(ui: Ui) {
-    if let Some(rev) = crate::root::shared::settings_facts(ui.owner) {
+pub fn bind(ui: nsh_core::prelude::Owner) {
+    if let Some(rev) = crate::root::shared::settings_facts(ui) {
         settings::bind_revision(rev);
     }
     if crate::host::NOTIFICATIONS_FOLLOW_LANGUAGE {
         effect(move || crate::host::language_changed(crate::kit::i18n::language().tag));
     }
     effect(move || {
-        let s = read(ui.owner);
+        let s = read(ui);
         let theme = crate::theme::theme_of(&s);
         let timeouts = timeouts_of(
             &s,
@@ -40,16 +40,16 @@ pub fn bind(ui: Ui) {
         );
         let span = s.int(iptv_settings::keys::GUIDE_VISIBLE_MINUTES, &Target::Global) as i32;
         untracked(|| {
-            crate::root::shared::apply(ui.owner, crate::root::shared::SharedCommand::SetTheme(theme));
-            if crate::root::guide::focus_untracked(ui.owner).visible != span {
-                let view = crate::guide::lists::view(ui.owner);
+            crate::root::shared::apply(ui, crate::root::shared::SharedCommand::SetTheme(theme));
+            if crate::root::guide::focus_untracked(ui).visible != span {
+                let view = crate::guide::lists::view(ui);
                 crate::root::guide::command(
-                    ui.owner,
+                    ui,
                     crate::root::guide::GuideCommand::SetVisibleSpan { span, view },
                 );
             }
             crate::root::panels::command(
-                ui.owner,
+                ui,
                 crate::root::panels::PanelCommand::SetTimeouts(timeouts),
             );
         });

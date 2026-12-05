@@ -6,7 +6,6 @@ use iptv_core::cast::{Command, Receiver};
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 
-use crate::Ui;
 use crate::stores::cast::{CastChooserAction, CastHooks, CastStore, PairingAction};
 use crate::stores::window::WindowStores;
 use crate::wiring::navigation::ChooserKind;
@@ -155,12 +154,14 @@ pub(crate) fn airplay_overlay(owner: Owner, size: f32) -> View {
     }
 }
 
-pub(crate) fn airplay_picker(ui: Ui, touch: crate::kit::facts::TouchHook) -> View {
-    let Some(s) = store(ui.owner) else {
+pub(crate) fn airplay_picker(
+    ui: nsh_core::prelude::Owner,
+    touch: crate::kit::facts::TouchHook,
+) -> View {
+    let Some(s) = store(ui) else {
         return view();
     };
-    let is_main_non_pip =
-        crate::root::player::surface(ui.owner) == 0 && !crate::root::pip::in_window(ui.owner);
+    let is_main_non_pip = crate::root::player::surface(ui) == 0 && !crate::root::pip::in_window(ui);
     crate::screens::airplay::picker(
         s,
         is_main_non_pip,
@@ -169,25 +170,23 @@ pub(crate) fn airplay_picker(ui: Ui, touch: crate::kit::facts::TouchHook) -> Vie
     )
 }
 
-pub(crate) fn hooks(ui: Ui) -> CastHooks {
+pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> CastHooks {
     CastHooks {
         can_cast_playback: Rc::new(move || {
-            crate::root::player::facts(ui.owner).is_some_and(|facts| {
+            crate::root::player::facts(ui).is_some_and(|facts| {
                 facts.can_cast_live(
-                    crate::root::pip::in_window(ui.owner),
-                    crate::root::multiview::is_open(ui.owner),
+                    crate::root::pip::in_window(ui),
+                    crate::root::multiview::is_open(ui),
                 )
             })
         }),
         playing_channel: Rc::new(move || {
-            crate::root::player::facts(ui.owner).and_then(|f| f.playing_channel())
+            crate::root::player::facts(ui).and_then(|f| f.playing_channel())
         }),
         main_channel_key: Rc::new(move || {
-            crate::root::player::facts(ui.owner).and_then(|f| f.main_stream_key())
+            crate::root::player::facts(ui).and_then(|f| f.main_stream_key())
         }),
-        is_paused: Rc::new(move || {
-            crate::root::player::facts(ui.owner).is_some_and(|f| f.is_paused())
-        }),
+        is_paused: Rc::new(move || crate::root::player::facts(ui).is_some_and(|f| f.is_paused())),
         handoff_stop_local: Rc::new(move |target| {
             crate::root::live_tune::cast_stop_local(ui, target);
         }),
@@ -200,27 +199,27 @@ pub(crate) fn hooks(ui: Ui) -> CastHooks {
         handoff_end: Rc::new(move |return_channel, restore_paused| {
             crate::root::live_tune::cast_end(ui, return_channel, restore_paused);
         }),
-        live_target: Rc::new(move |channel| crate::root::live_tune::live_target(ui.owner, channel)),
+        live_target: Rc::new(move |channel| crate::root::live_tune::live_target(ui, channel)),
         is_cast_chooser_open: Rc::new(move || {
-            crate::root::chooser::open_kind_untracked(ui.owner) == Some(ChooserKind::Cast)
+            crate::root::chooser::open_kind_untracked(ui) == Some(ChooserKind::Cast)
         }),
         chooser: Rc::new(move |action| match action {
             CastChooserAction::ShowReceivers(receivers) => {
-                crate::root::chooser::show_receivers(ui.owner, receivers);
+                crate::root::chooser::show_receivers(ui, receivers);
             }
             CastChooserAction::OpenAirPlay => {
-                crate::root::chooser::open(ui.owner, ChooserKind::AirPlay);
+                crate::root::chooser::open(ui, ChooserKind::AirPlay);
             }
             CastChooserAction::OpenCastEnded => {
-                crate::root::chooser::open(ui.owner, ChooserKind::CastEnded);
+                crate::root::chooser::open(ui, ChooserKind::CastEnded);
             }
             CastChooserAction::CloseIfCastOrAirPlay => {
-                crate::root::chooser::close_if_cast_or_airplay(ui.owner);
+                crate::root::chooser::close_if_cast_or_airplay(ui);
             }
             CastChooserAction::CloseIfCastOrEnded => {
-                crate::root::chooser::close_if_cast_or_ended(ui.owner);
+                crate::root::chooser::close_if_cast_or_ended(ui);
             }
-            CastChooserAction::Close => crate::root::chooser::close(ui.owner),
+            CastChooserAction::Close => crate::root::chooser::close(ui),
         }),
     }
 }

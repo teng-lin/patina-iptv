@@ -18,7 +18,7 @@ use iptv_library::StoredSource;
 use iptv_providers::id::ContentId;
 use nsh_core::prelude::Owner;
 
-use crate::{Playback, Ui, ViewMode};
+use crate::{Playback, ViewMode};
 
 /// The stream surface 0 plays before the guide arrived.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,18 +33,18 @@ pub struct Early {
 /// Startup, with the store open: starts `stored`'s last channel full
 /// screen when it may resume and resolves from the store alone. False
 /// when it does not start (the guide's arrival resumes it, if anything).
-pub async fn early(ui: Ui, stored: &StoredSource) -> bool {
+pub async fn early(ui: nsh_core::prelude::Owner, stored: &StoredSource) -> bool {
     let generation = crate::wiring::runtime_owner::runtime().browser_generation();
     if !crate::wiring::settings::flag(iptv_settings::keys::RESUME_LAST_CHANNEL)
-        || crate::root::wizard::is_open_untracked(ui.owner)
-        || crate::root::player::playing_untracked(ui.owner).is_some()
-        || crate::root::player::player(ui.owner)
+        || crate::root::wizard::is_open_untracked(ui)
+        || crate::root::player::playing_untracked(ui).is_some()
+        || crate::root::player::player(ui)
             .recorded
             .with_untracked(Option::is_some)
-        || crate::root::player::player(ui.owner)
+        || crate::root::player::player(ui)
             .vod
             .with_untracked(Option::is_some)
-        || !crate::root::player::player(ui.owner).resume.get_untracked()
+        || !crate::root::player::player(ui).resume.get_untracked()
     {
         return false;
     }
@@ -72,15 +72,15 @@ pub async fn early(ui: Ui, stored: &StoredSource) -> bool {
         }
     };
     if crate::wiring::runtime_owner::runtime().browser_generation() != generation
-        || crate::root::wizard::is_open_untracked(ui.owner)
-        || crate::root::player::playing_untracked(ui.owner).is_some()
-        || crate::root::player::player(ui.owner)
+        || crate::root::wizard::is_open_untracked(ui)
+        || crate::root::player::playing_untracked(ui).is_some()
+        || crate::root::player::player(ui)
             .recorded
             .with_untracked(Option::is_some)
-        || crate::root::player::player(ui.owner)
+        || crate::root::player::player(ui)
             .vod
             .with_untracked(Option::is_some)
-        || !crate::root::player::player(ui.owner).resume.get_untracked()
+        || !crate::root::player::player(ui).resume.get_untracked()
     {
         return false;
     }
@@ -93,24 +93,27 @@ pub async fn early(ui: Ui, stored: &StoredSource) -> bool {
     }
     log::info!("iptv player: resuming the last channel before the guide");
     crate::kit::startup::mark("last channel resolved");
-    let main = crate::root::player::player(ui.owner).main();
+    let main = crate::root::player::player(ui).main();
     let mut session = 0;
-    let now = ui.now_ms();
+    let now = crate::root::shared::now_ms(ui);
     main.health.update(|h| session = h.start(true, now));
-    crate::root::player::player(ui.owner).resume.set(false);
+    crate::root::player::player(ui).resume.set(false);
     crate::root::player::command(
-        ui.owner,
+        ui,
         crate::root::player::PlayerCommand::SetPlayback(Playback::Live),
     );
     let authority = iptv_runtime::Runtime::stored_source_authority(stored).resolve(&row.channel);
-    crate::root::player::player(ui.owner).early.set(Some(Early {
+    crate::root::player::player(ui).early.set(Some(Early {
         authority: authority.clone(),
         source_id: stored.id.0,
         key,
         source: source.clone(),
     }));
     super::load_authorized(ui, 0, session, source, Some(authority));
-    crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen));
+    crate::root::chrome::apply(
+        ui,
+        crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen),
+    );
     true
 }
 
@@ -129,23 +132,29 @@ pub fn source(owner: Owner) -> Option<Early> {
 /// The guide is on screen: the early stream's channel becomes the playing
 /// channel, found by key, with its channel banner. True when there was an early
 /// stream (also when its channel is gone and it stopped).
-pub fn adopt(ui: Ui) -> bool {
-    let Some(early) = crate::root::player::player(ui.owner).early.get_untracked() else {
+pub fn adopt(ui: nsh_core::prelude::Owner) -> bool {
+    let Some(early) = crate::root::player::player(ui).early.get_untracked() else {
         return false;
     };
-    let main = crate::root::player::player(ui.owner).main();
+    let main = crate::root::player::player(ui).main();
     let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&early.key) else {
         log::info!("iptv player: the early channel is not in the guide; stopping");
-        crate::root::player::player(ui.owner).early.set(None);
+        crate::root::player::player(ui).early.set(None);
         super::stop(ui);
-        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
+        );
         return true;
     };
     if crate::wiring::runtime_owner::schedule().channel_block(channel)
         != iptv_core::organization::Block::None
     {
         super::stop(ui);
-        crate::root::chrome::apply(ui.owner, crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse));
+        crate::root::chrome::apply(
+            ui,
+            crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
+        );
         return true;
     }
     // Preparing the early stream already owns this request, even before a
@@ -160,24 +169,24 @@ pub fn adopt(ui: Ui) -> bool {
         });
     nsh_core::prelude::batch(|| {
         main.key.set(Some(early.key.clone()));
-        crate::root::player::player(ui.owner)
+        crate::root::player::player(ui)
             .history
             .update(|h| h.played(&early.key));
         crate::root::player::command(
-            ui.owner,
+            ui,
             crate::root::player::PlayerCommand::SetPlaying(Some(channel)),
         );
-        crate::root::player::player(ui.owner).early.set(None);
+        crate::root::player::player(ui).early.set(None);
     });
     crate::guide::favorites::played(&early.key);
     crate::guide::lists::show_resumed(ui, channel);
     if !requested {
         // It closed meanwhile (stopped, or failed for good): start it as
         // the guide has it.
-        ui.play(channel, Playback::Live);
+        crate::playback::player::play(ui, channel, Playback::Live);
     }
-    if crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen {
-        ui.show_playing();
+    if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen {
+        crate::root::panels::show_playing(ui);
     }
     true
 }

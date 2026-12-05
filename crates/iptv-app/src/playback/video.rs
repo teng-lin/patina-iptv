@@ -62,7 +62,7 @@ use iptv_player_mpv::{
 };
 use nsh_core::prelude::*;
 
-use crate::{Ui, ViewMode};
+use crate::ViewMode;
 
 /// What a channel of the synthetic guide (shown before any playlist is
 /// imported) plays: in debug builds the mock server's test streams
@@ -94,38 +94,38 @@ pub fn synthetic_url(_channel: usize, _playback: crate::Playback) -> Option<Stri
 /// The full-screen player's rectangle (x, y, width, height in px) for the
 /// view mode: the preview in the guide's header, the whole window, or its
 /// multiview tile.
-pub fn rect(ui: Ui) -> (f32, f32, f32, f32) {
+pub fn rect(ui: nsh_core::prelude::Owner) -> (f32, f32, f32, f32) {
     surface_rect(ui, 0)
 }
 
 /// Surface `surface`'s rectangle; empty for a surface with nothing to show.
 /// In picture in picture surface 0 fills the window, which is the compact
 /// one (`pip_window.rs`).
-pub fn surface_rect(ui: Ui, surface: usize) -> (f32, f32, f32, f32) {
+pub fn surface_rect(ui: nsh_core::prelude::Owner, surface: usize) -> (f32, f32, f32, f32) {
     layout_rect(ui, surface)
 }
 
 /// Where the view mode puts surface `surface`.
-pub fn layout_rect(ui: Ui, surface: usize) -> (f32, f32, f32, f32) {
+pub fn layout_rect(ui: nsh_core::prelude::Owner, surface: usize) -> (f32, f32, f32, f32) {
     // Picture in picture (Android's window, a desktop's compact one):
     // surface 0 fills the window (`pip.rs`).
-    if crate::playback::pip::fills_app(ui.owner) {
+    if crate::playback::pip::fills_app(ui) {
         let w = crate::kit::viewport::size();
         return match surface {
             0 => (0.0, 0.0, w.width.0, w.height.0),
             _ => (0.0, 0.0, 0.0, 0.0),
         };
     }
-    if crate::playback::multiview::is_open(ui.owner) {
-        return crate::playback::multiview::surface_rect(ui.owner, surface)
+    if crate::playback::multiview::is_open(ui) {
+        return crate::playback::multiview::surface_rect(ui, surface)
             .unwrap_or((0.0, 0.0, 0.0, 0.0));
     }
     if surface != 0 {
         return (0.0, 0.0, 0.0, 0.0);
     }
     let w = crate::kit::viewport::size();
-    if crate::root::chrome::mode(ui.owner) != ViewMode::Guide {
-        crate::root::channels_list::preview_rect(ui.owner, w.width.0, w.height.0)
+    if crate::root::chrome::mode(ui) != ViewMode::Guide {
+        crate::root::channels_list::preview_rect(ui, w.width.0, w.height.0)
             .unwrap_or((0.0, 0.0, w.width.0, w.height.0))
     } else {
         crate::playback::panels::preview_rect()
@@ -172,29 +172,27 @@ fn count_open(surface: usize, last: &RefCell<Option<(String, u64)>>, source: Opt
 /// picture is still on the plane ([`Stream::rendered`](crate::playback::player::Stream::rendered),
 /// for the open token). The backdrop covers the plane until the next frame
 /// after the player releases the picture.
-pub(crate) fn backdrop_clear(ui: Ui) -> bool {
+pub(crate) fn backdrop_clear(ui: nsh_core::prelude::Owner) -> bool {
     if !crate::host::video_under_page() {
         return false;
     }
-    let stream = crate::root::player::player(ui.owner).main();
+    let stream = crate::root::player::player(ui).main();
     plays(ui, 0)
         && stream.source.with(Option::is_some)
         && stream.rendered.get() == Some(stream.token.get())
 }
 
 /// Whether surface `surface` has something to play (reactive).
-fn plays(ui: Ui, surface: usize) -> bool {
+fn plays(ui: nsh_core::prelude::Owner, surface: usize) -> bool {
     if surface == 0 {
-        crate::root::player::playing(ui.owner).is_some()
-            || crate::playback::player::resume::playing(ui.owner)
-            || crate::root::player::player(ui.owner)
+        crate::root::player::playing(ui).is_some()
+            || crate::playback::player::resume::playing(ui)
+            || crate::root::player::player(ui)
                 .recorded
                 .with(Option::is_some)
-            || crate::root::player::player(ui.owner)
-                .vod
-                .with(Option::is_some)
+            || crate::root::player::player(ui).vod.with(Option::is_some)
     } else {
-        crate::root::player::player(ui.owner)
+        crate::root::player::player(ui)
             .stream(surface)
             .channel
             .get()
@@ -204,8 +202,8 @@ fn plays(ui: Ui, surface: usize) -> bool {
 
 /// The stream as the host's `source` prop: `{url, headers, token, live,
 /// reconnect}`, or null when nothing plays.
-fn source_prop(ui: Ui, surface: usize) -> Option<SourceProps> {
-    let stream = crate::root::player::player(ui.owner).stream(surface);
+fn source_prop(ui: nsh_core::prelude::Owner, surface: usize) -> Option<SourceProps> {
+    let stream = crate::root::player::player(ui).stream(surface);
     if !plays(ui, surface) {
         return None;
     }
@@ -226,8 +224,8 @@ fn source_prop(ui: Ui, surface: usize) -> Option<SourceProps> {
 }
 
 /// Player surface `surface` (0: the full-screen one).
-pub fn layer(ui: Ui, surface: usize) -> impl IntoElement {
-    let stream = crate::root::player::player(ui.owner).stream(surface);
+pub fn layer(ui: nsh_core::prelude::Owner, surface: usize) -> impl IntoElement {
+    let stream = crate::root::player::player(ui).stream(surface);
     let sent = RefCell::new(None);
     let props = PlayerBindings {
         source: Box::new(move || {
@@ -236,13 +234,13 @@ pub fn layer(ui: Ui, surface: usize) -> impl IntoElement {
             source
         }),
         paused: Box::new(move || {
-            (surface == 0 && crate::root::player::paused(ui.owner))
+            (surface == 0 && crate::root::player::paused(ui))
                 || crate::playback::multiview::paused(ui, surface)
         }),
         seek: Box::new(move || stream.seek.get()),
         picture_size: Box::new(move || {
-            let identity = crate::wiring::navigation::picture_identity(ui.owner, surface);
-            crate::root::shared::picture_for_channel(ui.owner, identity.as_deref())
+            let identity = crate::wiring::navigation::picture_identity(ui, surface);
+            crate::root::shared::picture_for_channel(ui, identity.as_deref())
                 .key()
                 .to_owned()
         }),
@@ -250,20 +248,20 @@ pub fn layer(ui: Ui, surface: usize) -> impl IntoElement {
         audio_track: Box::new(move || stream.choice.with(|c| c.audio.clone())),
         text_track: Box::new(move || stream.choice.with(|c| c.text.clone())),
         volume: Box::new(move || {
-            crate::root::player_windows::on_surface(ui.owner, surface)
+            crate::root::player_windows::on_surface(ui, surface)
                 .map(|s| s.volume.level)
-                .unwrap_or_else(|| crate::root::media::volume_level(ui.owner))
+                .unwrap_or_else(|| crate::root::media::volume_level(ui))
         }),
         muted: Box::new(move || {
-            crate::root::player_windows::on_surface(ui.owner, surface)
+            crate::root::player_windows::on_surface(ui, surface)
                 .map(|s| s.volume.muted)
-                .unwrap_or_else(|| crate::root::media::is_local_muted(ui.owner))
+                .unwrap_or_else(|| crate::root::media::is_local_muted(ui))
                 || !crate::playback::multiview::audible(ui, surface)
         }),
         audio_delay: Box::new(move || {
-            crate::root::player_windows::on_surface(ui.owner, surface)
+            crate::root::player_windows::on_surface(ui, surface)
                 .map(|s| s.audio_delay)
-                .unwrap_or_else(|| crate::root::media::delay_ms(ui.owner))
+                .unwrap_or_else(|| crate::root::media::delay_ms(ui))
         }),
         pip: Box::new(move || crate::playback::pip::prop(ui, surface)),
     };
@@ -290,7 +288,7 @@ pub fn layer(ui: Ui, surface: usize) -> impl IntoElement {
         }
         match PlayerEvent::decode(&e.name, &e.data) {
             Ok(event) => on_event(ui, surface, event),
-            Err(error) => on_unread(ui.owner, surface, error),
+            Err(error) => on_unread(ui, surface, error),
         }
     })
 }
@@ -348,8 +346,8 @@ fn report(owner: Owner, surface: usize, kind: PlayerEventKind, status: String) {
 }
 
 /// One event from surface `surface`'s player.
-fn on_event(ui: Ui, surface: usize, event: PlayerEvent) {
-    let stream = crate::root::player::player(ui.owner).stream(surface);
+fn on_event(ui: nsh_core::prelude::Owner, surface: usize, event: PlayerEvent) {
+    let stream = crate::root::player::player(ui).stream(surface);
     let accepts = match &event {
         // Replacement preparation withdraws callback admission while the old
         // source stays mounted. It can still lose its picture in that window.
@@ -397,10 +395,10 @@ fn on_event(ui: Ui, surface: usize, event: PlayerEvent) {
             return;
         }
         PlayerEvent::Tracks(tracks) => {
-            return crate::playback::media::on_tracks(ui.owner, surface, tracks);
+            return crate::playback::media::on_tracks(ui, surface, tracks);
         }
         PlayerEvent::Format { fps, channels } => {
-            return crate::playback::media::on_format(ui.owner, surface, fps, channels);
+            return crate::playback::media::on_format(ui, surface, fps, channels);
         }
         PlayerEvent::Pip {
             supported,
@@ -415,9 +413,9 @@ fn on_event(ui: Ui, surface: usize, event: PlayerEvent) {
             // The main player's own windows feed frame-rate matching, every
             // one (the badge's `Stream::pacing` keeps only a changed one).
             if surface == 0 && stream.accepts_native(Some(pacing.token)) {
-                crate::root::rate_match::pacing(ui.owner, &pacing);
+                crate::root::rate_match::pacing(ui, &pacing);
             }
-            return crate::playback::pacing::on_pacing(ui.owner, surface, pacing);
+            return crate::playback::pacing::on_pacing(ui, surface, pacing);
         }
         PlayerEvent::FirstRender { token } => {
             #[cfg(feature = "test-support")]
@@ -465,5 +463,5 @@ fn on_event(ui: Ui, surface: usize, event: PlayerEvent) {
             format!("error {code}")
         }
     };
-    report(ui.owner, surface, kind, status);
+    report(ui, surface, kind, status);
 }

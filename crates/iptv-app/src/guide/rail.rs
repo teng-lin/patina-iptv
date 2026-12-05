@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use crate::kit::fonts::LIST_ITEM;
 use crate::kit::scale::Scale;
 use crate::theme::{FOCUSED_CELL, FOCUSED_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
-use crate::{Ui, tint};
+use crate::tint;
 
 const WHITE: u32 = 0xFFFFFF;
 /// Width with icons only, and with labels.
@@ -29,7 +29,7 @@ fn item_height_for(available: f32, count: usize) -> f32 {
     (available / count - ITEM_MARGIN * 2.0).clamp(0.0, ITEM_H)
 }
 
-fn item_height(ui: Ui) -> f32 {
+fn item_height(ui: nsh_core::prelude::Owner) -> f32 {
     // Background recorder startup can mount the main window while it has no
     // surface. Keep the rail's hit targets usable when that window is shown.
     if crate::kit::viewport::size().height.0 <= 0.0 {
@@ -71,18 +71,18 @@ pub(crate) fn icon(item: RailItem) -> ImageSrc {
     crate::kit::ui_kit::icons::rail(item)
 }
 
-fn item_view(ui: Ui, size: Scale, item: RailItem) -> impl IntoElement {
+fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl IntoElement {
     // Its place in the rail now (discovery shelves follow imported VOD).
     let index = move || {
         crate::guide::lists::rail(ui)
             .iter()
             .position(|&i| i == item)
     };
-    let open = move || crate::root::guide::focus(ui.owner).layout_pane() == Pane::Rail;
+    let open = move || crate::root::guide::focus(ui).layout_pane() == Pane::Rail;
     let focused = move || {
-        let focus = crate::root::guide::focus(ui.owner);
+        let focus = crate::root::guide::focus(ui);
         open()
-            && ui.keys_shown()
+            && crate::root::chrome::keys_shown(ui)
             && index().is_some()
             && focus.pane == Pane::Rail
             && focus.rail == item
@@ -91,7 +91,7 @@ fn item_view(ui: Ui, size: Scale, item: RailItem) -> impl IntoElement {
         if focused() {
             rgb(FOCUSED_TEXT)
         } else if item == RailItem::Tv {
-            rgb(crate::root::shared::theme(ui.owner).accent.light)
+            rgb(crate::root::shared::theme(ui).accent.light)
         } else {
             tint(WHITE, TEXT_SECONDARY_ALPHA)
         }
@@ -129,7 +129,7 @@ fn item_view(ui: Ui, size: Scale, item: RailItem) -> impl IntoElement {
         // TalkBack, tests).
         .label(move || label(item))
         .on_press(move || {
-            ui.touched();
+            crate::root::chrome::touched(ui);
             if let Some(i) = index() {
                 crate::guide::lists::tap_rail(ui, i);
             }
@@ -157,15 +157,12 @@ fn item_view(ui: Ui, size: Scale, item: RailItem) -> impl IntoElement {
 }
 
 /// The rail: top items, then Playlists and Settings at the bottom.
-pub fn column(ui: Ui) -> impl IntoElement {
+pub fn column(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let size = Scale::new();
     effect(move || {
         let items = crate::guide::lists::rail(ui);
-        if !items.contains(&crate::root::guide::focus_untracked(ui.owner).rail) {
-            crate::root::guide::command(
-                ui.owner,
-                crate::root::guide::GuideCommand::RetainRail(items),
-            );
+        if !items.contains(&crate::root::guide::focus_untracked(ui).rail) {
+            crate::root::guide::command(ui, crate::root::guide::GuideCommand::RetainRail(items));
         }
     });
     let part = move |bottom: bool| {
@@ -182,12 +179,14 @@ pub fn column(ui: Ui) -> impl IntoElement {
     };
     view()
         .test_id("navigation-rail")
-        .pointer_events(move || crate::wiring::navigation::guide_chrome_pointer_events(ui.screens))
-        .w(move || px(width(ui.owner)))
+        .pointer_events(crate::wiring::navigation::guide_chrome_pointer_events)
+        .w(move || px(width(ui)))
         .overflow_hidden()
         .py(px(8.0))
         .pb_safe_area()
-        .bg(move || ui.surface(crate::root::shared::theme(ui.owner).background.panel))
+        .bg(move || {
+            crate::root::chrome::surface(ui, crate::root::shared::theme(ui).background.panel)
+        })
         .child(part(false))
         .child(view().flex_1())
         .child(part(true))

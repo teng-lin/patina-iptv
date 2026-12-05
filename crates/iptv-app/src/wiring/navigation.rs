@@ -4,7 +4,6 @@ use iptv_core::parental::Target;
 use iptv_runtime::model::SourceId;
 use nsh_core::prelude::Owner;
 
-use crate::Ui;
 use crate::stores::window::WindowStores;
 
 /// Always re-resolve durable ancestry before executing a content action.
@@ -40,7 +39,7 @@ pub(crate) fn settings_guarded(owner: Owner, then: impl FnOnce() + 'static) {
 
 // Guide settings opens the shown playlist's editors, or the playlist
 // picker when no source is currently selected.
-pub(crate) fn guide_sources(ui: Ui, playlist: Option<SourceId>) {
+pub(crate) fn guide_sources(ui: nsh_core::prelude::Owner, playlist: Option<SourceId>) {
     if let Some(playlist) = playlist {
         crate::root::epg_sources::open(ui, playlist);
     } else {
@@ -48,11 +47,11 @@ pub(crate) fn guide_sources(ui: Ui, playlist: Option<SourceId>) {
     }
 }
 
-pub(crate) fn add_playlist(ui: Ui) {
+pub(crate) fn add_playlist(ui: nsh_core::prelude::Owner) {
     if crate::wiring::runtime_owner::runtime().parental_has_pin()
         && !crate::wiring::runtime_owner::runtime().parental_settings_allowed()
     {
-        request(ui.owner, Target::settings(), move || {
+        request(ui, Target::settings(), move || {
             crate::root::wizard::open_add(ui)
         });
     } else {
@@ -65,8 +64,8 @@ pub(crate) fn manage_playlists(owner: Owner) {
     crate::root::playlists::choose_for_management(owner);
 }
 
-pub(crate) fn reorder_playlists(ui: Ui) {
-    crate::root::organization::open_playlist_reorder(ui.owner, None);
+pub(crate) fn reorder_playlists(ui: nsh_core::prelude::Owner) {
+    crate::root::organization::open_playlist_reorder(ui, None);
 }
 
 // Shell dispatch entry points exposed to feature trees without naming `shell/`.
@@ -99,7 +98,10 @@ pub(crate) fn picture_identity(owner: Owner, surface: usize) -> Option<String> {
 /// The current picture size's name (the control row shows it).
 pub(crate) fn picture_name(owner: Owner) -> &'static str {
     let ch = picture_identity(owner, crate::root::player::surface(owner));
-    crate::kit::i18n::picture_label(crate::root::shared::picture_for_channel(owner, ch.as_deref()))
+    crate::kit::i18n::picture_label(crate::root::shared::picture_for_channel(
+        owner,
+        ch.as_deref(),
+    ))
 }
 #[cfg(feature = "test-support")]
 pub(crate) use crate::root::menu::perform as perform_menu;
@@ -118,4 +120,5 @@ pub(crate) use crate::shell::input::{
 };
 pub(crate) use crate::shell::keymap::media_toggle_override;
 pub(crate) use crate::shell::menu_view::layer as menu_layer;
+pub(crate) use crate::shell::overlays::{any_overlay_open, overlay_open, top_overlay};
 pub(crate) use crate::shell::startup_view::set_restore_available;

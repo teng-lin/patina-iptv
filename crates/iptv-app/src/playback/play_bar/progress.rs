@@ -7,27 +7,27 @@ use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
 
 use crate::theme::{RADIUS, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, Ui, clock, tint};
+use crate::{Playback, clock, tint};
 
 const WHITE: u32 = 0xFFFFFF;
 pub(super) const TIMELINE_HEIGHT: f32 = 20.0;
 
 /// The program shown on the bar: the pending zap target when a channel switch
 /// is waiting to tune, otherwise the currently playing live or replayed program.
-pub(super) fn program(ui: Ui) -> (usize, crate::guide::Program) {
-    ui.guide_data();
+pub(super) fn program(ui: nsh_core::prelude::Owner) -> (usize, crate::guide::Program) {
+    crate::root::shared::guide_data(ui);
     let schedule = crate::wiring::runtime_owner::schedule();
-    if crate::root::player::playback(ui.owner) == Playback::Live
+    if crate::root::player::playback(ui) == Playback::Live
         && let Some(channel) = crate::playback::browse_playback::pending_channel(ui)
     {
         return (
             channel,
-            schedule.program_at(channel, crate::root::guide::focus_now(ui.owner)),
+            schedule.program_at(channel, crate::root::guide::focus_now(ui)),
         );
     }
-    let channel = crate::root::player::playing(ui.owner).unwrap_or(0);
-    let minute = match crate::root::player::playback(ui.owner) {
-        Playback::Live => crate::root::guide::focus_now(ui.owner),
+    let channel = crate::root::player::playing(ui).unwrap_or(0);
+    let minute = match crate::root::player::playback(ui) {
+        Playback::Live => crate::root::guide::focus_now(ui),
         Playback::CatchUp { start, .. } => start,
     };
     (channel, schedule.program_at(channel, minute))
@@ -35,15 +35,13 @@ pub(super) fn program(ui: Ui) -> (usize, crate::guide::Program) {
 
 /// The progress line with its times; in catch-up a press or a drag on it
 /// seeks.
-pub(super) fn line(ui: Ui) -> impl IntoElement {
+pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let width = signal(0.0_f32);
     let catch_up = move || {
-        matches!(
-            crate::root::player::playback(ui.owner),
-            Playback::CatchUp { .. }
-        ) || crate::playback::on_demand::seekable(ui.owner)
+        matches!(crate::root::player::playback(ui), Playback::CatchUp { .. })
+            || crate::playback::on_demand::seekable(ui)
     };
-    let fraction = move || match crate::playback::seek::elapsed(ui.owner) {
+    let fraction = move || match crate::playback::seek::elapsed(ui) {
         Some((at, length)) => {
             if length > 0 {
                 at as f32 / length as f32
@@ -53,10 +51,10 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
         }
         None => {
             let (_, p) = program(ui);
-            p.progress(crate::root::guide::focus_now(ui.owner))
+            p.progress(crate::root::guide::focus_now(ui))
         }
     };
-    let ends = move || match crate::playback::seek::elapsed(ui.owner) {
+    let ends = move || match crate::playback::seek::elapsed(ui) {
         Some((at, length)) => (
             crate::playback::seek::hms(at),
             if length > 0 {
@@ -74,7 +72,7 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
         let Some(p) = e.points.iter().find(|p| p.changed) else {
             return;
         };
-        let Some((length, limit)) = crate::playback::seek::span(ui.owner) else {
+        let Some((length, limit)) = crate::playback::seek::span(ui) else {
             return;
         };
         let target = seek_target(p.location.x.0, width.get_untracked(), length, limit);
@@ -84,7 +82,7 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
         }
         super::used(ui);
     };
-    let accent = move || rgb(crate::root::shared::theme(ui.owner).accent.light);
+    let accent = move || rgb(crate::root::shared::theme(ui).accent.light);
     let time = move |s: Box<dyn Fn() -> String>| {
         text(s)
             .w(px(64.0))
@@ -171,7 +169,7 @@ pub(super) fn line(ui: Ui) -> impl IntoElement {
                         .border(px(2.0))
                         .border_color(move || {
                             tint(
-                                crate::root::shared::theme(ui.owner).accent.light,
+                                crate::root::shared::theme(ui).accent.light,
                                 if super::focused(
                                     ui,
                                     iptv_presentation::play_bar::Control::Timeline,

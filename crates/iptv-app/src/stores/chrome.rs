@@ -166,8 +166,7 @@ impl ChromeStore {
     }
 
     pub(crate) fn back_guard_armed(&self) -> bool {
-        self.back_guard
-            .with_untracked(iptv_nav::BackGuard::armed)
+        self.back_guard.with_untracked(iptv_nav::BackGuard::armed)
     }
 
     pub(crate) fn back_guard_armed_reactive(&self) -> bool {
@@ -245,8 +244,6 @@ mod tests {
 
     #[test]
     fn chrome_store_tracks_input_mode_and_disposal_liveness() {
-        let mut store_slot: Option<ChromeStore> = None;
-        let slot_ptr = &mut store_slot as *mut Option<ChromeStore>;
         #[component]
         fn Probe() -> impl IntoElement {
             let settings = SettingsFacts::new(signal(0));
@@ -260,7 +257,6 @@ mod tests {
             assert_eq!(store.stats().max_us, 420);
             view()
         }
-        let _ = slot_ptr;
         let app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(
             nsh_core::element::Root::of::<Probe>(),
         ))

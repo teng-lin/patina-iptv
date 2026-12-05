@@ -9,124 +9,128 @@ use iptv_runtime::Runtime;
 use iptv_runtime::model::SourceId;
 use nsh_core::prelude::*;
 
+use crate::ViewMode;
 use crate::shell::ports::menu::LiveMenuPort;
 use crate::shell::ports::{LiveNoticePort, LiveTaskPort};
 use crate::stores::menu::{MenuHooks, MenuOrgAction, MenuRecordingAction, MenuStore};
 use crate::stores::window::WindowStores;
-use crate::{Ui, ViewMode};
 
 fn store(owner: Owner) -> Option<MenuStore> {
     WindowStores::of(owner).menu
 }
 
 /// Creates a window's [`MenuStore`] with its live port, hooks, and reactive sync effects.
-pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuStore {
+pub(crate) fn build_menu_store(
+    ui: nsh_core::prelude::Owner,
+    rt: Rc<Runtime>,
+    surface: usize,
+) -> MenuStore {
     let hooks = MenuHooks {
         clock_text: Rc::new(crate::clock),
         guide_context: Rc::new(move || {
-            let focus = crate::root::guide::focus(ui.owner);
+            let focus = crate::root::guide::focus(ui);
             let (now, cursor) = (focus.now, focus.cursor);
-            let list = crate::root::guide::list_rc(ui.owner);
+            let list = crate::root::guide::list_rc(ui);
             let (entry, empty) = (list.entry(), list.is_empty());
-            let focused = crate::guide::lists::focused_channel(ui.owner);
+            let focused = crate::guide::lists::focused_channel(ui);
             (now, cursor, entry, empty, focused)
         }),
         guide_tap: Rc::new(move |ch, minute| crate::guide::lists::tap(ui, ch, minute)),
         guide_contains_channel: Rc::new(move |ch| {
-            crate::root::guide::list_rc(ui.owner).row_of(ch).is_some()
+            crate::root::guide::list_rc(ui).row_of(ch).is_some()
         }),
         now_minute: Rc::new(crate::guide::clock::now_minute),
         program_description: Rc::new(crate::guide::header::program_description),
         guide_offset: Rc::new(crate::playback::player::guide_offset),
         allow_guide_channel: Rc::new(crate::playback::player::allow_guide_channel),
         missing_favorites_banner: Rc::new(move || {
-            crate::guide::missing_favorites::banner_shown(ui.owner, ui.screens)
+            crate::guide::missing_favorites::banner_shown(ui)
         }),
         missing_favorites_confirm: Rc::new(move || {
-            crate::guide::missing_favorites::confirm_removal(ui.owner);
+            crate::guide::missing_favorites::confirm_removal(ui);
         }),
         missing_favorites_dismiss: Rc::new(move || {
-            crate::guide::missing_favorites::dismiss(ui.owner);
+            crate::guide::missing_favorites::dismiss(ui);
         }),
         playback_context: Rc::new(move || {
             (
-                crate::root::chrome::mode_untracked(ui.owner) == ViewMode::Fullscreen,
-                crate::root::player::playing_untracked(ui.owner),
+                crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen,
+                crate::root::player::playing_untracked(ui),
             )
         }),
         hold_browse_playback: Rc::new(move || crate::playback::browse_playback::hold(ui)),
         can_open_player_window: Rc::new(move |ch| {
-            crate::playback::player_windows::can_open(ui.owner, ui.playback, ch)
+            crate::playback::player_windows::can_open(ui, ch)
         }),
         open_player_window: Rc::new(move |ch| crate::playback::player_windows::open(ui, ch)),
         select_archive: Rc::new(move |list, ch, program, playing_context| {
             crate::playback::archive_playback::select(ui, list, ch, program, playing_context);
         }),
-        live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui.owner, ch)),
-        shown_source: Rc::new(move || crate::root::shared::library_shown_untracked(ui.owner)),
-        is_favorite: Rc::new(move |ch| crate::root::shared::favorites_contains(ui.owner, ch)),
+        live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui, ch)),
+        shown_source: Rc::new(move || crate::root::shared::library_shown_untracked(ui)),
+        is_favorite: Rc::new(move |ch| crate::root::shared::favorites_contains(ui, ch)),
         recording_channel_action: Rc::new(move |origin| {
-            crate::root::recordings::channel_menu_action(ui.owner, origin)
+            crate::root::recordings::channel_menu_action(ui, origin)
         }),
         recording_details_can_record: Rc::new(move |origin, now| {
-            crate::root::recordings::details_can_record(ui.owner, origin, now)
+            crate::root::recordings::details_can_record(ui, origin, now)
         }),
         recording_action: Rc::new(move |action| match action {
             MenuRecordingAction::Remember(origin) => {
-                crate::root::recordings::remember(ui.owner, origin);
+                crate::root::recordings::remember(ui, origin);
                 true
             }
             MenuRecordingAction::RecordOrigin(origin) => {
-                crate::root::recordings::record_origin(ui.owner, origin);
+                crate::root::recordings::record_origin(ui, origin);
                 true
             }
             MenuRecordingAction::RecordDetails(origin) => {
-                crate::root::recordings::record_details(ui.owner, origin);
+                crate::root::recordings::record_details(ui, origin);
                 true
             }
             MenuRecordingAction::PerformChannel(origin, item) => {
-                crate::root::recordings::perform_channel_action(ui.owner, origin, item)
+                crate::root::recordings::perform_channel_action(ui, origin, item)
             }
         }),
         parental_block: Rc::new(move |target| {
-            if let Some(p) = WindowStores::of(ui.owner).parental {
+            if let Some(p) = WindowStores::of(ui).parental {
                 p.block(target, true);
             }
         }),
         parental_manage: Rc::new(move || {
-            if let Some(p) = WindowStores::of(ui.owner).parental {
+            if let Some(p) = WindowStores::of(ui).parental {
                 p.manage();
             }
         }),
         settings_guarded: Rc::new(move |done| {
-            crate::wiring::navigation::settings_guarded(ui.owner, done);
+            crate::wiring::navigation::settings_guarded(ui, done);
         }),
-        open_settings: Rc::new(move || crate::root::settings_screen::open(ui.owner)),
+        open_settings: Rc::new(move || crate::root::settings_screen::open(ui)),
         open_playlist_guide_actions: Rc::new(move |id| {
             crate::root::playlists::open_only(
-                ui.owner,
+                ui,
                 id,
                 iptv_presentation::library::playlists::Only::GuideActions,
             );
         }),
-        open_search: Rc::new(move || crate::root::search::open(ui.owner)),
+        open_search: Rc::new(move || crate::root::search::open(ui)),
         open_favorites_editor: Rc::new(move |list, ch| {
-            if let Some(fe) = WindowStores::of(ui.owner).favorites_editor {
+            if let Some(fe) = WindowStores::of(ui).favorites_editor {
                 fe.open(list, ch);
             }
         }),
         open_guide_assign: Rc::new(move |ch| {
-            if let Some(ga) = WindowStores::of(ui.owner).guide_assign {
+            if let Some(ga) = WindowStores::of(ui).guide_assign {
                 ga.open(ch);
             }
         }),
         open_custom_group_create: Rc::new(move |source| {
-            if let Some(cg) = WindowStores::of(ui.owner).custom_groups {
+            if let Some(cg) = WindowStores::of(ui).custom_groups {
                 cg.open(source);
             }
         }),
         open_custom_group_copy: Rc::new(move |source, channels| {
-            if let Some(cg) = WindowStores::of(ui.owner).custom_groups {
+            if let Some(cg) = WindowStores::of(ui).custom_groups {
                 cg.open_copy(source, channels);
             }
         }),
@@ -136,37 +140,37 @@ pub(crate) fn build_menu_store(ui: Ui, rt: Rc<Runtime>, surface: usize) -> MenuS
                 kind,
                 id,
                 blocked,
-            } => crate::root::organization::set_block(ui.owner, source, kind, id, blocked),
+            } => crate::root::organization::set_block(ui, source, kind, id, blocked),
             MenuOrgAction::OpenContextReorder { scope, focus, list } => {
-                crate::root::organization::open_context_reorder(ui.owner, scope, focus, list);
+                crate::root::organization::open_context_reorder(ui, scope, focus, list);
             }
             MenuOrgAction::OpenMode {
                 source,
                 kind,
                 focus,
                 mode,
-            } => crate::root::organization::open_mode(ui.owner, source, kind, focus, mode),
+            } => crate::root::organization::open_mode(ui, source, kind, focus, mode),
             MenuOrgAction::OpenSort { source, kind, list } => {
-                crate::root::organization::open_sort(ui.owner, source, kind, list);
+                crate::root::organization::open_sort(ui, source, kind, list);
             }
             MenuOrgAction::OpenGroupReorder {
                 source,
                 focus,
                 list,
-            } => crate::root::organization::open_group_reorder(ui.owner, source, focus, list),
+            } => crate::root::organization::open_group_reorder(ui, source, focus, list),
             MenuOrgAction::OpenGroups { source, focus } => {
                 crate::root::organization::open(
-                    ui.owner,
+                    ui,
                     source,
                     iptv_library::OrganizationScope::Groups,
                     focus,
                 );
             }
             MenuOrgAction::RenameGroup { source, id } => {
-                crate::root::organization::rename_group(ui.owner, source, id);
+                crate::root::organization::rename_group(ui, source, id);
             }
             MenuOrgAction::OpenPlaylistReorder(preferred) => {
-                crate::root::organization::open_playlist_reorder(ui.owner, preferred);
+                crate::root::organization::open_playlist_reorder(ui, preferred);
             }
         }),
     };
@@ -186,7 +190,7 @@ pub(crate) fn bind(owner: Owner, store: MenuStore) {
         crate::root::shared::guide_data(owner);
         crate::root::shared::library_version(owner);
         crate::root::shared::settings_version(owner);
-        let _ = crate::root::shared::favorites(owner);
+        crate::root::shared::with_favorites(owner, |_| {});
         crate::root::guide::focus_now(owner);
         crate::root::player_windows::subscribe(owner);
         crate::root::multiview::subscribe(owner);
