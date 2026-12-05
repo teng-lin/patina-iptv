@@ -172,38 +172,6 @@ pub fn dragged(ui: nsh_core::prelude::Owner) {
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::BrowseDragged);
     activity(ui);
 }
-/// The touches on `list` (the guide's rows, the channel list): a finger
-/// that crosses the drag threshold is a drag ([`dragged`]) even where the
-/// list cannot scroll (at its top, dragging down), whose platform view may
-/// then report no scroll drag at all.
-pub fn watch_drags<E: Interactive>(list: E, ui: nsh_core::prelude::Owner) -> E {
-    let watch = stored(iptv_presentation::guide::timeline::Threshold::default());
-    list.on_touch(move |e: &nsh_core::TouchEvent| {
-        // The first finger down is followed by its id; others are ignored.
-        for p in e.points.iter().filter(|p| p.changed) {
-            let (id, x, y) = (p.id, p.page.x.0, p.page.y.0);
-            let drag = match e.phase {
-                nsh_core::TouchPhase::Start => {
-                    watch.with(|w| w.down(id, x, y));
-                    false
-                }
-                nsh_core::TouchPhase::Move => watch.with(|w| w.moved(id, x, y)),
-                // A scroll view around the list took a moving finger over
-                // (Android intercepts a drag past its own slop, at the
-                // list's end too): a drag as well. A still finger's cancel
-                // (a dialog, the system) is none.
-                nsh_core::TouchPhase::Cancel => watch.with(|w| w.canceled(id, x, y)),
-                nsh_core::TouchPhase::End => {
-                    watch.with(|w| w.up(id));
-                    false
-                }
-            };
-            if drag {
-                dragged(ui);
-            }
-        }
-    })
-}
 pub fn activity(ui: nsh_core::prelude::Owner) {
     crate::root::guide::command(
         ui,

@@ -36,7 +36,10 @@ fn with_application(test: impl FnOnce(Rc<iptv_runtime::Runtime>)) {
 fn favorites_root() -> (Owner, (SharedStore, GuideStore)) {
     create_root(|| {
         let shared = SharedStore::new();
-        let guide = GuideStore::new(Rc::new(ChannelList::new(FAVORITES, vec![])));
+        let guide = GuideStore::new(
+            Rc::new(ChannelList::new(FAVORITES, vec![])),
+            crate::stores::guide::GuideHooks::default(),
+        );
         WindowStores {
             shared: Some(shared),
             guide: Some(guide),
@@ -136,10 +139,10 @@ fn schedule_changes_publish_restored_focus_and_catalog_tick_in_one_batch() {
         let (owner, (shared, guide)) = create_root(|| {
             let shared = SharedStore::new();
             let (player, _) = crate::root::player::build_player_store();
-            let guide = GuideStore::new(Rc::new(ChannelList::new(
-                iptv_presentation::lists::ALL,
-                vec![1, 0],
-            )));
+            let guide = GuideStore::new(
+                Rc::new(ChannelList::new(iptv_presentation::lists::ALL, vec![1, 0])),
+                crate::stores::guide::GuideHooks::default(),
+            );
             WindowStores {
                 shared: Some(shared),
                 guide: Some(guide),
@@ -254,7 +257,7 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
         runtime.toggle_favorite(1);
         let (owner, guide) = create_root(|| {
             let shared = SharedStore::new();
-            let guide = crate::root::guide::build_guide_store();
+            let guide = crate::root::guide::build_guide_store(Owner::current());
             let (player, _) = crate::root::player::build_player_store();
             WindowStores {
                 guide: Some(guide),

@@ -1234,7 +1234,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                     )
                     .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
                 )
-                .child(grid::guide(ui, rows)),
+                .child(grid::guide(guide_store, kit, touch, rows)),
         )
 }
 

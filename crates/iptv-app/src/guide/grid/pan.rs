@@ -18,7 +18,9 @@
 
 use nsh_core::time::Instant;
 
-use crate::guide::timeline::{Band, MARGIN, SLOP, Timeline};
+use crate::kit::facts::TouchHook;
+use crate::stores::guide::{GuideCommand, GuideStore};
+use iptv_presentation::guide::timeline::{Band, MARGIN, SLOP, Threshold, Timeline};
 use iptv_presentation::guide::view_range;
 use nsh_core::prelude::*;
 
@@ -28,7 +30,8 @@ const FRAME_S: f32 = 1.0 / 60.0;
 /// The panned view, shared by the grid's parts (`Copy`).
 #[derive(Clone, Copy)]
 pub(crate) struct Pan {
-    ui: nsh_core::prelude::Owner,
+    store: GuideStore,
+    touch: TouchHook,
     model: Stored<Timeline>,
     /// The program area's width (dp): [`VISIBLE`] minutes span it.
     width: Signal<f32>,
@@ -51,22 +54,23 @@ pub(crate) struct Pan {
 }
 
 impl Pan {
-    /// The window's state this pan belongs to.
-    pub(super) fn ui(&self) -> nsh_core::prelude::Owner {
-        self.ui
+    /// The guide store this pan belongs to.
+    pub(super) fn store(&self) -> GuideStore {
+        self.store
     }
 
-    pub(crate) fn new(ui: nsh_core::prelude::Owner, width: Signal<f32>) -> Pan {
-        let focus = crate::root::guide::focus_untracked(ui);
+    pub(crate) fn new(store: GuideStore, touch: TouchHook, width: Signal<f32>) -> Pan {
+        let focus = store.focus_untracked();
         let (window, now) = (focus.window, focus.now);
-        let bounds = view_range(&crate::guide::lists::view(ui), now);
+        let bounds = view_range(&(store.hooks().list_view)(), now);
         let model = Timeline::new(window, bounds);
         let band = Band::around(model.view());
         let pan = Pan {
-            ui,
+            store,
+            touch,
             model: stored(model),
             width,
-            span: computed(move || crate::root::guide::focus_visible(ui)),
+            span: computed(move || store.focus_visible()),
             band: signal(band),
             clip: signal(window),
             offset: animated_value(0.0),
@@ -116,12 +120,12 @@ impl Pan {
     /// The view follows the focus model's window and the schedule's
     /// bounds while nothing pans.
     fn follow_focus(self) {
-        let ui = self.ui;
+        let store = self.store;
         effect(move || {
-            crate::root::shared::guide_data(ui);
-            let focus = crate::root::guide::focus(ui);
+            (store.hooks().guide_data)();
+            let focus = store.focus();
             let (window, now, span) = (focus.window, focus.now, focus.visible);
-            let bounds = untracked(|| view_range(&crate::guide::lists::view(ui), now));
+            let bounds = untracked(|| view_range(&(store.hooks().list_view)(), now));
             self.model.with(|m| {
                 m.set_span(span);
                 m.set_bounds(bounds);
@@ -152,7 +156,7 @@ impl Pan {
         if self.slid.with(|s| std::mem::replace(s, slide)) != slide {
             self.offset.set(slide);
         }
-        let now = crate::root::guide::focus_now_untracked(self.ui);
+        let now = self.store.focus_now_untracked();
         let away = self.model.with(|m| m.away_from_now(now));
         if self.away.get_untracked() != away {
             self.away.set(away);
@@ -165,14 +169,11 @@ impl Pan {
             return;
         }
         let window = self.model.with(|m| m.window());
-        let view = crate::guide::lists::view(self.ui);
+        let view = (self.store.hooks().list_view)();
         // The pan moves the focus along its row: still the anchored
         // channel. `PanTo` moves the anchor first, so browse playback never
         // sees the new focus without it.
-        crate::root::guide::command(
-            self.ui,
-            crate::root::guide::GuideCommand::PanTo { window, view },
-        );
+        self.store.command(GuideCommand::PanTo { window, view });
         self.show();
     }
 
@@ -181,43 +182,41 @@ impl Pan {
     /// (`browse_playback::current`); a pan from where an earlier one left
     /// the focus keeps that anchor; any other focus has none.
     fn anchor(&self) {
-        let ui = self.ui;
-        let focus = crate::root::guide::focus_untracked(ui);
-        let Some(channel) = untracked(|| crate::guide::lists::focused_channel(ui))
-            .and_then(|ch| crate::wiring::runtime_owner::schedule().channel_key(ch))
+        let store = self.store;
+        let focus = store.focus_untracked();
+        let hooks = self.store.hooks();
+        let Some(channel) =
+            (hooks.focused_channel_untracked)().and_then(|ch| (hooks.catalog)().channel_key(ch))
         else {
-            return crate::root::guide::command(
-                ui,
-                crate::root::guide::GuideCommand::SetPanAnchor(None),
-            );
+            return store.command(GuideCommand::SetPanAnchor(None));
         };
-        let current_anchor = crate::root::guide::pan_anchor_untracked(ui);
+        let current_anchor = store.pan_anchor_untracked();
         let held = current_anchor
             .as_ref()
             .is_some_and(|a| a.holds(&channel, &focus));
         if held {
             return;
         }
-        let next = focused(ui)
+        let next = focused(store)
             .2
             .then(|| iptv_presentation::browse_playback::PanAnchor::new(channel, &focus));
         if next.is_some() || current_anchor.is_some() {
-            crate::root::guide::command(ui, crate::root::guide::GuideCommand::SetPanAnchor(next));
+            store.command(GuideCommand::SetPanAnchor(next));
         }
     }
 
     /// The platform found a horizontal drag: it pans from here.
     fn grabbed(&self) {
-        crate::root::chrome::touched(self.ui);
+        self.touch.notify();
         self.anchor();
-        crate::playback::browse_playback::dragged(self.ui);
+        (self.store.hooks().browse_dragged)();
         self.fling.with(|g| *g += 1);
         self.model.with(Timeline::grab);
         self.show();
     }
 
     fn dragged(&self, gesture: &PanGesture) {
-        crate::playback::browse_playback::activity(self.ui);
+        (self.store.hooks().browse_activity)();
         let (dx, dy, ppm) = (gesture.delta.x.0, gesture.delta.y.0, self.ppm());
         if self.model.with(|m| m.drag(dx, dy, ppm)) {
             self.show();
@@ -225,7 +224,7 @@ impl Pan {
     }
 
     fn released(&self, gesture: &PanGesture) {
-        crate::playback::browse_playback::activity(self.ui);
+        (self.store.hooks().browse_activity)();
         let ppm = self.ppm();
         if !self.model.with(|m| m.release(gesture.vx, ppm)) {
             self.settle();
@@ -236,12 +235,11 @@ impl Pan {
         // there when it arrives. The days it passes are asked for as the
         // rows show them.
         let rest = self.model.with(|m| m.rest()).round() as i32;
-        let schedule = crate::wiring::runtime_owner::schedule();
         for minute in [
             rest - MARGIN,
-            rest + crate::root::guide::focus_untracked(self.ui).visible + MARGIN,
+            rest + self.store.focus_untracked().visible + MARGIN,
         ] {
-            crate::wiring::data::pages::want(&*schedule, minute);
+            (self.store.hooks().want_page)(minute);
         }
         let pan = *self;
         let generation = self.fling.with(|g| *g);
@@ -273,7 +271,7 @@ impl Pan {
         if !self.wheeling.with(|w| *w) {
             self.anchor();
         }
-        crate::playback::browse_playback::dragged(self.ui);
+        (self.store.hooks().browse_dragged)();
         self.wheeling.with(|w| *w = true);
         self.fling.with(|g| *g += 1);
         if self.model.with(|m| m.wheel(dx, ppm)) {
@@ -296,19 +294,19 @@ impl Pan {
     /// Straight to now's window (the Now button): the focused channel's
     /// live program, as Home.
     pub(crate) fn to_now(self) {
-        crate::root::chrome::touched(self.ui);
+        self.touch.notify();
         self.fling.with(|g| *g += 1);
         self.model.with(Timeline::cancel);
         // A click acts on the list on screen, not on a step still owed.
-        crate::guide::lists::forgo_preview(self.ui);
-        crate::root::guide::command(self.ui, crate::root::guide::GuideCommand::JumpToNow);
+        (self.store.hooks().forgo_preview)();
+        self.store.command(GuideCommand::JumpToNow);
     }
 }
 
 /// The focused row, its program's start, and whether that airs now.
-fn focused(owner: Owner) -> (usize, i32, bool) {
-    let view = crate::guide::lists::view(owner);
-    let f = crate::root::guide::focus_untracked(owner);
+fn focused(store: GuideStore) -> (usize, i32, bool) {
+    let view = (store.hooks().list_view)();
+    let f = store.focus_untracked();
     let p = f.program(&view);
     (
         f.channel,
@@ -320,10 +318,30 @@ fn focused(owner: Owner) -> (usize, i32, bool) {
 /// The pan's touch handling on `area` (the grid around the channel list).
 pub(crate) fn panning<E: Interactive>(area: E, pan: Pan) -> E {
     let claim = TouchClaim::on_pan(PanActivation::horizontal(px(SLOP), px(SLOP)));
-    crate::playback::browse_playback::watch_drags(area, pan.ui)
-        .claim_touches(claim)
-        .on_responder_grant(move |_: &ResponderEvent| pan.grabbed())
-        .on_responder_move(move |e: &ResponderEvent| pan.dragged(&e.gesture))
-        .on_responder_release(move |e: &ResponderEvent| pan.released(&e.gesture))
-        .on_responder_terminate(move |_: &ResponderEvent| pan.canceled())
+    let watch = stored(Threshold::default());
+    area.on_touch(move |e: &nsh_core::TouchEvent| {
+        for p in e.points.iter().filter(|p| p.changed) {
+            let (id, x, y) = (p.id, p.page.x.0, p.page.y.0);
+            let drag = match e.phase {
+                nsh_core::TouchPhase::Start => {
+                    watch.with(|w| w.down(id, x, y));
+                    false
+                }
+                nsh_core::TouchPhase::Move => watch.with(|w| w.moved(id, x, y)),
+                nsh_core::TouchPhase::Cancel => watch.with(|w| w.canceled(id, x, y)),
+                nsh_core::TouchPhase::End => {
+                    watch.with(|w| w.up(id));
+                    false
+                }
+            };
+            if drag {
+                (pan.store.hooks().browse_dragged)();
+            }
+        }
+    })
+    .claim_touches(claim)
+    .on_responder_grant(move |_: &ResponderEvent| pan.grabbed())
+    .on_responder_move(move |e: &ResponderEvent| pan.dragged(&e.gesture))
+    .on_responder_release(move |e: &ResponderEvent| pan.released(&e.gesture))
+    .on_responder_terminate(move |_: &ResponderEvent| pan.canceled())
 }

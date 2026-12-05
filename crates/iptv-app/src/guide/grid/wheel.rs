@@ -49,7 +49,7 @@ pub(super) fn trackball(pan: Pan, grid: impl IntoElement + 'static) -> Scroll {
         .element_ref(&handle)
         .test_id("guide-timeline")
         .role(AccessibilityRole::Grid)
-        .label(move || crate::guide::lists::list_name(pan.ui()))
+        .label(move || (pan.store().hooks().list_name)())
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
         .on_scroll(move |e: &ScrollEvent| {
             let x = e.offset.x.0;
@@ -58,7 +58,7 @@ pub(super) fn trackball(pan: Pan, grid: impl IntoElement + 'static) -> Scroll {
             // wheel: only the steps are.
             if dx != 0.0 && dx.abs() < PAD / 4.0 {
                 if !coasting.with(|c| *c) {
-                    crate::root::chrome::pointer_input(pan.ui());
+                    (pan.store().hooks().pointer_input)();
                 }
                 pan.wheeled(dx);
             }

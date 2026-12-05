@@ -6,16 +6,18 @@
 //! an independent [`GuideStore`] seeded from the main window's current focus
 //! and list snapshot via [`GuideStore::new_secondary`].
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use iptv_core::guide::Schedule;
+use iptv_core::guide::{Program, Schedule};
 use iptv_presentation::browse::{Columns, Outcome, RailItem};
 use iptv_presentation::browse_playback::{
     BrowsePlayback, Effect as BrowseEffect, PanAnchor, Policy as BrowsePolicy,
     Target as BrowseTarget,
 };
 use iptv_presentation::guide::{Focus, Move, Pane, home_window, page_row};
-use iptv_presentation::lists::{ChannelList, ListView, VisibleEntries};
+use iptv_presentation::lists::{ChannelList, ListId, ListView, VisibleEntries};
+use iptv_presentation::organization::Scope as OrganizationScope;
 use nsh_core::prelude::*;
 
 /// Read-only projection of one window's guide state.
@@ -131,17 +133,16 @@ pub(crate) enum GuideCommand {
 
 /// Cross-owner hooks for [`GuideStore`] views.
 #[derive(Clone)]
+#[allow(clippy::type_complexity)]
 pub(crate) struct GuideHooks {
     pub(crate) rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
     pub(crate) tap_rail: Rc<dyn Fn(usize)>,
     pub(crate) guide_header: Rc<dyn Fn() -> crate::kit::layout::GuideHeader>,
     pub(crate) surface_bg: Rc<dyn Fn(u32) -> Rgba>,
-    pub(crate) grid_fill: Rc<dyn Fn(u32) -> Rgba>,
+    pub(crate) overlay_alpha_setting: Rc<dyn Fn() -> u8>,
     pub(crate) guide_chrome_pointer_events: Rc<dyn Fn() -> PointerEvents>,
     pub(crate) columns_shown: Rc<dyn Fn() -> bool>,
     pub(crate) visible_entries: Rc<dyn Fn() -> VisibleEntries>,
-    pub(crate) entry_name: Rc<dyn Fn(usize) -> String>,
-    pub(crate) entry_expanded: Rc<dyn Fn(usize) -> Option<bool>>,
     pub(crate) activate_entry: Rc<dyn Fn(usize)>,
     pub(crate) tap_entry: Rc<dyn Fn(usize)>,
     pub(crate) open_group_options: Rc<dyn Fn(usize)>,
@@ -151,6 +152,7 @@ pub(crate) struct GuideHooks {
     pub(crate) has_active_playback: Rc<dyn Fn() -> bool>,
     pub(crate) mode: Rc<dyn Fn() -> crate::ViewMode>,
     pub(crate) enter_fullscreen: Rc<dyn Fn()>,
+    pub(crate) show_playing_panel: Rc<dyn Fn()>,
     pub(crate) now_ms: Rc<dyn Fn() -> u64>,
     pub(crate) guide_data: Rc<dyn Fn() -> u64>,
     pub(crate) guide_pages: Rc<dyn Fn() -> u64>,
@@ -162,10 +164,44 @@ pub(crate) struct GuideHooks {
     pub(crate) favorites_contains: Rc<dyn Fn(usize) -> bool>,
     pub(crate) inline_order_open: Rc<dyn Fn() -> bool>,
     pub(crate) guide_order_open: Rc<dyn Fn() -> bool>,
-    pub(crate) open_program_menu: Rc<dyn Fn()>,
+    pub(crate) open_menu: Rc<dyn Fn()>,
     pub(crate) key_stats: Rc<dyn Fn() -> crate::Stats>,
     pub(crate) open_groups: Rc<dyn Fn()>,
     pub(crate) open_rail: Rc<dyn Fn()>,
+    pub(crate) show_channel_logos: Rc<dyn Fn() -> bool>,
+    pub(crate) show_channel_numbers: Rc<dyn Fn() -> bool>,
+    pub(crate) font_factor: Rc<dyn Fn() -> f32>,
+    pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
+    pub(crate) recording_badge: Rc<dyn Fn(usize, Program) -> &'static str>,
+    pub(crate) in_archive: Rc<dyn Fn(usize, Program, i32) -> bool>,
+    pub(crate) forgo_preview: Rc<dyn Fn()>,
+    pub(crate) settle_list: Rc<dyn Fn()>,
+    pub(crate) watch_focused: Rc<dyn Fn()>,
+    pub(crate) open_timeline_context: Rc<dyn Fn()>,
+    pub(crate) open_menu_at: Rc<dyn Fn(usize)>,
+    pub(crate) draft_playlist: Rc<dyn Fn(usize) -> Option<String>>,
+    pub(crate) drag_callbacks: Rc<dyn Fn() -> crate::kit::reorder_drag::DragCallbacks>,
+    pub(crate) guide_order_scope: Rc<dyn Fn() -> Option<(OrganizationScope, ListId)>>,
+    pub(crate) guide_order_keys: Rc<dyn Fn(&OrganizationScope, &ListId) -> HashMap<String, usize>>,
+    pub(crate) invalidate_changed_guide_order: Rc<dyn Fn(&HashMap<String, usize>)>,
+    pub(crate) guide_order: Rc<dyn Fn(&HashMap<String, usize>) -> Option<Vec<usize>>>,
+    pub(crate) guide_order_focus: Rc<dyn Fn() -> Option<(usize, bool)>>,
+    pub(crate) browse_dragged: Rc<dyn Fn()>,
+    pub(crate) browse_activity: Rc<dyn Fn()>,
+    pub(crate) want_page: Rc<dyn Fn(i32)>,
+    pub(crate) list_name: Rc<dyn Fn() -> String>,
+    pub(crate) pointer_input: Rc<dyn Fn()>,
+    pub(crate) focused_channel_untracked: Rc<dyn Fn() -> Option<usize>>,
+    pub(crate) missing_favorites_banner:
+        Rc<dyn Fn() -> Option<Vec<(iptv_library::SourceId, String)>>>,
+    pub(crate) missing_favorites_summary: Rc<dyn Fn(&[(iptv_library::SourceId, String)]) -> String>,
+    pub(crate) missing_favorites_empty: Rc<dyn Fn() -> bool>,
+    pub(crate) missing_favorites_empty_text: Rc<dyn Fn() -> String>,
+    pub(crate) missing_favorites_confirm_removal: Rc<dyn Fn()>,
+    pub(crate) missing_favorites_dismiss: Rc<dyn Fn()>,
+    pub(crate) empty_group_settings_available: Rc<dyn Fn() -> bool>,
+    pub(crate) open_empty_group_settings: Rc<dyn Fn()>,
+    pub(crate) is_tui_mode: bool,
 }
 
 #[cfg(test)]
@@ -176,12 +212,10 @@ impl Default for GuideHooks {
             tap_rail: Rc::new(|_| {}),
             guide_header: Rc::new(|| crate::kit::layout::GuideHeader::of(960.0, 540.0, 1.0, 1.0)),
             surface_bg: Rc::new(rgb),
-            grid_fill: Rc::new(rgb),
+            overlay_alpha_setting: Rc::new(|| 0xFF),
             guide_chrome_pointer_events: Rc::new(|| PointerEvents::Auto),
             columns_shown: Rc::new(|| false),
             visible_entries: Rc::new(|| VisibleEntries::all(0)),
-            entry_name: Rc::new(|_| String::new()),
-            entry_expanded: Rc::new(|_| None),
             activate_entry: Rc::new(|_| {}),
             tap_entry: Rc::new(|_| {}),
             open_group_options: Rc::new(|_| {}),
@@ -191,6 +225,7 @@ impl Default for GuideHooks {
             has_active_playback: Rc::new(|| false),
             mode: Rc::new(|| crate::ViewMode::Guide),
             enter_fullscreen: Rc::new(|| {}),
+            show_playing_panel: Rc::new(|| {}),
             now_ms: Rc::new(|| 0),
             guide_data: Rc::new(|| 0),
             guide_pages: Rc::new(|| 0),
@@ -207,10 +242,51 @@ impl Default for GuideHooks {
             favorites_contains: Rc::new(|_| false),
             inline_order_open: Rc::new(|| false),
             guide_order_open: Rc::new(|| false),
-            open_program_menu: Rc::new(|| {}),
+            open_menu: Rc::new(|| {}),
             key_stats: Rc::new(crate::Stats::default),
             open_groups: Rc::new(|| {}),
             open_rail: Rc::new(|| {}),
+            show_channel_logos: Rc::new(|| false),
+            show_channel_numbers: Rc::new(|| false),
+            font_factor: Rc::new(|| 1.0),
+            playing_channel: Rc::new(|| None),
+            recording_badge: Rc::new(|_, _| ""),
+            in_archive: Rc::new(|_, _, _| false),
+            forgo_preview: Rc::new(|| {}),
+            settle_list: Rc::new(|| {}),
+            watch_focused: Rc::new(|| {}),
+            open_timeline_context: Rc::new(|| {}),
+            open_menu_at: Rc::new(|_| {}),
+            draft_playlist: Rc::new(|_| None),
+            drag_callbacks: Rc::new(|| crate::kit::reorder_drag::DragCallbacks {
+                can_grab: Rc::new(|| false),
+                guide_closed: Rc::new(|| false),
+                contents_hidden: Rc::new(|| false),
+                rows_len: Rc::new(|| 0),
+                start: Rc::new(|_| None),
+                move_to: Rc::new(|_, _| {}),
+                finish: Rc::new(|_, _, _| {}),
+            }),
+            guide_order_scope: Rc::new(|| None),
+            guide_order_keys: Rc::new(|_, _| HashMap::new()),
+            invalidate_changed_guide_order: Rc::new(|_| {}),
+            guide_order: Rc::new(|_| None),
+            guide_order_focus: Rc::new(|| None),
+            browse_dragged: Rc::new(|| {}),
+            browse_activity: Rc::new(|| {}),
+            want_page: Rc::new(|_| {}),
+            list_name: Rc::new(String::new),
+            pointer_input: Rc::new(|| {}),
+            focused_channel_untracked: Rc::new(|| None),
+            missing_favorites_banner: Rc::new(|| None),
+            missing_favorites_summary: Rc::new(|_| String::new()),
+            missing_favorites_empty: Rc::new(|| false),
+            missing_favorites_empty_text: Rc::new(String::new),
+            missing_favorites_confirm_removal: Rc::new(|| {}),
+            missing_favorites_dismiss: Rc::new(|| {}),
+            empty_group_settings_available: Rc::new(|| false),
+            open_empty_group_settings: Rc::new(|| {}),
+            is_tui_mode: false,
         }
     }
 }
@@ -226,7 +302,7 @@ pub(crate) struct GuideStore {
     preview_wait: Stored<u64>,
     list: Signal<Rc<ChannelList>>,
     visible_rows: Signal<Option<(usize, usize)>>,
-    hooks: Stored<GuideHooks>,
+    hooks: Stored<Rc<GuideHooks>>,
 }
 
 impl GuideStore {
@@ -240,7 +316,7 @@ impl GuideStore {
             preview_wait: stored(0),
             list: signal(initial_list),
             visible_rows: signal(None),
-            hooks: stored(hooks),
+            hooks: stored(Rc::new(hooks)),
         }
     }
 
@@ -263,12 +339,12 @@ impl GuideStore {
             preview_wait: stored(0),
             list: signal(list),
             visible_rows: signal(None),
-            hooks: stored(hooks),
+            hooks: stored(Rc::new(hooks)),
         }
     }
 
-    pub(crate) fn hooks(self) -> GuideHooks {
-        self.hooks.with(|h| h.clone())
+    pub(crate) fn hooks(self) -> Rc<GuideHooks> {
+        self.hooks.with(|h| Rc::clone(h))
     }
 
     pub(crate) fn facts(&self) -> GuideFacts {
@@ -722,7 +798,10 @@ mod tests {
             let key = schedule.channel_key(0).unwrap();
 
             // Mirror `browse_playback::bind`'s sync effect: target is `None`
-            // when a non-live focus is not held by the current `pan_anchor`.
+            // Hand copy of `playback::browse_playback::bind`'s effect (keep in
+            // sync if `browse_playback::bind` changes its pan_anchor/focus read
+            // order): tracks `focus` and `pan_anchor` so a non-live focus not
+            // held by the current `pan_anchor` clears `target`.
             let effect_view = view.clone();
             let effect_key = key.clone();
             let effect_now = now_ms.clone();

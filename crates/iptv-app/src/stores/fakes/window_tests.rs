@@ -505,7 +505,6 @@ fn assert_missing_playback_facts(window: Owner) {
     assert_eq!(root::guide::focus_now_untracked(window), 0);
     assert_eq!(root::guide::focus_channel(window), 0);
     assert_eq!(root::guide::focus_channel_untracked(window), 0);
-    assert_eq!(root::guide::focus_visible(window), 0);
     assert!(matches!(
         root::guide::focus_pane(window),
         crate::guide::Pane::Guide

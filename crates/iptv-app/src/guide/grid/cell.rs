@@ -17,13 +17,14 @@
 use nsh_core::prelude::*;
 
 use super::{CELL_GAP, CELL_H, CELL_INSET, CELL_RADIUS, PAST_DIM, WHITE, pan::Pan};
-use crate::ViewMode;
-use crate::guide::{Program, floor_of};
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CELL_TITLE, CONDENSED};
 use crate::kit::scale::Scale;
+use crate::stores::guide::{GuideCommand, GuideStore};
 use crate::theme::{
     BRIGHT_TEXT, FOCUSED_CELL, FOCUSED_TEXT, GuideColors, TEXT_SECONDARY_ALPHA, blend, with_alpha,
 };
+use iptv_core::guide::{Program, floor_of};
 
 /// What a row's cells read of the focus: the focused program's start
 /// when the row has it (`None` otherwise), and whether the row has it.
@@ -90,7 +91,8 @@ pub(super) fn colors(
 }
 
 pub(super) fn cell(
-    ui: nsh_core::prelude::Owner,
+    store: GuideStore,
+    (kit, touch): (Kit, TouchHook),
     (at, i): (Position, usize),
     (programs, channel): (Memo<Vec<Program>>, Memo<Option<usize>>),
     focus: RowFocus,
@@ -118,40 +120,30 @@ pub(super) fn cell(
         // An unused slot never follows focus. Restyling invisible cells on
         // every row move wastes the same native work as a visible program.
         None => Look::Rest,
-        Some(p) if focus.start.get() == Some(p.start) && crate::root::chrome::keys_shown(ui) => {
-            Look::Focused
-        }
+        Some(p) if focus.start.get() == Some(p.start) && kit.keys_shown() => Look::Focused,
         _ if focus.lit.get() => Look::Lit,
         _ => Look::Rest,
     });
     let dim = computed(move || match (program(), channel.get()) {
         (Some(p), Some(ch)) => {
             let now = now.get();
-            p.end <= now && !crate::in_archive(ch, p, now)
+            p.end <= now && !(store.hooks().in_archive)(ch, p, now)
         }
         _ => false,
     });
     let colors = computed(move || {
-        let overlay = match crate::root::chrome::mode(ui) {
-            ViewMode::Overlay => Some(crate::theme::overlay_alpha(
-                &crate::wiring::settings_wiring::read(ui),
-            )),
-            ViewMode::Guide | ViewMode::Fullscreen => None,
-        };
-        let theme = crate::root::shared::theme(ui);
-        let (g, window) = (theme.guide(), theme.background.window);
+        let overlay = crate::guide::panels::overlay_alpha(store);
+        let (g, window) = kit.with_theme(|t| (t.guide(), t.background.window));
         colors(look.get(), dim.get(), &g, window, overlay)
     });
     let title_text = move || {
         // Equal program minutes on new data still re-read the title.
-        crate::root::shared::guide_data(ui);
+        (store.hooks().guide_data)();
         match (channel.get(), program()) {
             (Some(ch), Some(p)) => format!(
                 "{}{}",
-                crate::root::recordings::badge(ui, ch, p),
-                crate::guide::listing_labels::listing(
-                    crate::wiring::runtime_owner::schedule().listing(ch, p)
-                )
+                (store.hooks().recording_badge)(ch, p),
+                crate::kit::listing_labels::listing((store.hooks().catalog)().listing(ch, p))
             ),
             _ => String::new(),
         }
@@ -161,29 +153,26 @@ pub(super) fn cell(
         None => false,
     };
     let focus_program = move |p: Program| {
-        let view = crate::guide::lists::view(ui);
+        let view = (store.hooks().list_view)();
         let row = at.index();
         if p.end <= floor_of(&view, row, now.get_untracked()) {
             return false;
         }
-        crate::guide::lists::forgo_preview(ui);
-        crate::root::guide::command(
-            ui,
-            crate::root::guide::GuideCommand::Tap {
-                row,
-                minute: p.start,
-                view,
-            },
-        );
+        (store.hooks().forgo_preview)();
+        store.command(GuideCommand::Tap {
+            row,
+            minute: p.start,
+            view,
+        });
         true
     };
     let open_actions = move || {
         let Some(p) = program() else {
             return;
         };
-        crate::root::chrome::touched(ui);
+        touch.notify();
         if focus_program(p) {
-            crate::wiring::navigation::open_timeline_context(ui);
+            (store.hooks().open_timeline_context)();
         }
     };
     view()
@@ -213,15 +202,15 @@ pub(super) fn cell(
         .bg(move || rgba(colors.get().0))
         .on_press(move || {
             let Some(p) = program() else { return };
-            crate::root::chrome::touched(ui);
+            touch.notify();
             if crate::IOS {
-                crate::guide::lists::settle(ui);
+                (store.hooks().settle_list)();
             }
-            if super::closed_columns(ui) {
+            if super::closed_columns(store) {
                 return;
             }
             if focus_program(p) {
-                crate::root::live_tune::watch_focused(ui);
+                (store.hooks().watch_focused)();
             }
         })
         .child(

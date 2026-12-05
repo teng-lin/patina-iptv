@@ -53,7 +53,11 @@ pub(super) fn apply(ui: Owner, key: RemoteKey, action: Action) {
         | Action::HourForward
         | Action::DayBack
         | Action::DayForward
-        | Action::ToggleGroups) => crate::guide::grid::keys::apply(ui, a),
+        | Action::ToggleGroups) => {
+            if let Some(store) = crate::stores::window::WindowStores::of(ui).guide {
+                crate::guide::grid::keys::apply(store, a);
+            }
+        }
         Action::ReturnToPlayer if crate::root::player::playing(ui).is_some() => {
             crate::root::chrome::apply(
                 ui,

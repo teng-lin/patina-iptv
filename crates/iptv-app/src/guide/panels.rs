@@ -11,6 +11,21 @@ use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::Scale;
 use crate::stores::guide::GuideStore;
 
+/// Alpha applied to translucent guide fills in overlay mode (`None` in guide
+/// and fullscreen modes, where `overlay_alpha_setting` is not read).
+pub(crate) fn overlay_alpha(store: GuideStore) -> Option<u8> {
+    let hooks = store.hooks();
+    match (hooks.mode)() {
+        crate::ViewMode::Overlay => Some((hooks.overlay_alpha_setting)()),
+        crate::ViewMode::Guide | crate::ViewMode::Fullscreen => None,
+    }
+}
+
+/// A guide surface fill with the overlay translucency applied when in overlay mode.
+pub(crate) fn grid_fill(store: GuideStore, rgb_hex: u32) -> Rgba {
+    crate::tint(rgb_hex, overlay_alpha(store).unwrap_or(0xFF))
+}
+
 /// The groups column's width at full size (scaled with the guide).
 pub const GROUPS_W: f32 = 260.0;
 
@@ -159,9 +174,19 @@ pub(crate) fn group_column(
                     && kit.keys_shown()
             };
             let mark = move || Mark::of(focused(), current());
-            let name =
-                move || entry().map_or_else(String::new, |entry| (store.hooks().entry_name)(entry));
-            let expanded = move || (store.hooks().entry_expanded)(entry()?);
+            let name = move || {
+                entry().map_or_else(String::new, |entry| {
+                    let hooks = store.hooks();
+                    (hooks.guide_data)();
+                    crate::kit::listing_labels::browser_entry_name(entry, &*(hooks.catalog)())
+                })
+            };
+            let expanded = move || {
+                let entry = entry()?;
+                let hooks = store.hooks();
+                (hooks.guide_data)();
+                crate::kit::listing_labels::playlist_expanded(entry, &*(hooks.catalog)())
+            };
             let color = move || match mark() {
                 Mark::Current => rgb(kit.with_theme(|t| t.accent.light)),
                 m => m.text(),

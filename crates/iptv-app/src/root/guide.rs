@@ -19,34 +19,14 @@ fn hooks(owner: Owner) -> GuideHooks {
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
         guide_header: Rc::new(guide_header_now),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
-        grid_fill: Rc::new(move |rgb_hex| {
-            let alpha = match crate::root::chrome::mode(owner) {
-                crate::ViewMode::Overlay => {
-                    crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(owner))
-                }
-                crate::ViewMode::Guide | crate::ViewMode::Fullscreen => 0xFF,
-            };
-            crate::tint(rgb_hex, alpha)
+        overlay_alpha_setting: Rc::new(move || {
+            crate::theme::overlay_alpha(&crate::wiring::settings_wiring::read(owner))
         }),
         guide_chrome_pointer_events: Rc::new(
             crate::wiring::navigation::guide_chrome_pointer_events,
         ),
         columns_shown: Rc::new(move || crate::guide::lists::columns_shown(owner)),
         visible_entries: Rc::new(move || crate::guide::lists::visible_entries(owner)),
-        entry_name: Rc::new(move |entry| {
-            crate::root::shared::guide_data(owner);
-            crate::guide::lists::browser_entry_name(
-                entry,
-                &*crate::wiring::runtime_owner::schedule(),
-            )
-        }),
-        entry_expanded: Rc::new(move |entry| {
-            crate::root::shared::guide_data(owner);
-            crate::guide::lists::playlist_expanded(
-                entry,
-                &*crate::wiring::runtime_owner::schedule(),
-            )
-        }),
         activate_entry: Rc::new(move |entry| crate::guide::lists::activate_entry(owner, entry)),
         tap_entry: Rc::new(move |entry| crate::guide::lists::tap_entry(owner, entry)),
         open_group_options: Rc::new(move |entry| {
@@ -66,8 +46,8 @@ fn hooks(owner: Owner) -> GuideHooks {
                     crate::kit::mode::Action::EnterFullscreen,
                 ),
             );
-            crate::root::panels::show_playing(owner);
         }),
+        show_playing_panel: Rc::new(move || crate::root::panels::show_playing(owner)),
         now_ms: Rc::new(move || crate::root::shared::now_ms(owner)),
         guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
         guide_pages: Rc::new(move || crate::root::shared::guide_pages(owner)),
@@ -86,20 +66,91 @@ fn hooks(owner: Owner) -> GuideHooks {
         favorites_contains: Rc::new(move |ch| crate::root::shared::favorites_contains(owner, ch)),
         inline_order_open: Rc::new(move || crate::root::organization::inline_order_open(owner)),
         guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
-        open_program_menu: Rc::new(move || {
-            // The program on screen, not a groups column step still owed.
-            crate::guide::lists::forgo_preview(owner);
-            crate::wiring::navigation::open_menu(owner);
-        }),
+        open_menu: Rc::new(move || crate::wiring::navigation::open_menu(owner)),
         key_stats: Rc::new(move || crate::root::chrome::stats(owner)),
         open_groups: Rc::new(move || crate::guide::lists::open_groups(owner)),
         open_rail: Rc::new(move || crate::guide::lists::open_rail(owner)),
+        show_channel_logos: Rc::new(move || show_channel_logos(owner)),
+        show_channel_numbers: Rc::new(move || {
+            crate::wiring::settings_wiring::read(owner);
+            crate::wiring::settings::flag(iptv_settings::keys::GUIDE_SHOW_CHANNEL_NUMBERS)
+        }),
+        font_factor: Rc::new(crate::wiring::settings::font_factor),
+        playing_channel: Rc::new(move || crate::root::player::playing(owner)),
+        recording_badge: Rc::new(move |ch, p| crate::root::recordings::badge(owner, ch, p)),
+        in_archive: Rc::new(crate::in_archive),
+        forgo_preview: Rc::new(move || crate::guide::lists::forgo_preview(owner)),
+        settle_list: Rc::new(move || crate::guide::lists::settle(owner)),
+        watch_focused: Rc::new(move || crate::root::live_tune::watch_focused(owner)),
+        open_timeline_context: Rc::new(move || {
+            crate::wiring::navigation::open_timeline_context(owner)
+        }),
+        open_menu_at: Rc::new(move |ch| crate::wiring::navigation::open_menu_at(owner, ch)),
+        draft_playlist: Rc::new(move |ch| crate::root::organization::draft_playlist(owner, ch)),
+        drag_callbacks: Rc::new(move || crate::root::organization::drag_callbacks(owner, true)),
+        guide_order_scope: Rc::new(move || crate::root::organization::guide_order_scope(owner)),
+        guide_order_keys: Rc::new(move |scope, list| {
+            crate::root::organization::guide_order_keys(owner, scope, list)
+        }),
+        invalidate_changed_guide_order: Rc::new(move |keys| {
+            crate::root::organization::invalidate_changed_guide_order(owner, keys);
+        }),
+        guide_order: Rc::new(move |keys| crate::root::organization::guide_order(owner, keys)),
+        guide_order_focus: Rc::new(move || crate::root::organization::guide_order_focus(owner)),
+        browse_dragged: Rc::new(move || crate::playback::browse_playback::dragged(owner)),
+        browse_activity: Rc::new(move || crate::playback::browse_playback::activity(owner)),
+        want_page: Rc::new(|minute| {
+            let catalog = crate::wiring::runtime_owner::schedule();
+            crate::wiring::data::pages::want(&*catalog, minute);
+        }),
+        list_name: Rc::new(move || crate::guide::lists::list_name(owner)),
+        pointer_input: Rc::new(move || crate::root::chrome::pointer_input(owner)),
+        focused_channel_untracked: Rc::new(move || {
+            untracked(|| crate::guide::lists::focused_channel(owner))
+        }),
+        missing_favorites_banner: Rc::new(move || {
+            crate::guide::missing_favorites::banner_missing(owner)
+        }),
+        missing_favorites_summary: Rc::new(crate::guide::missing_favorites::summary),
+        missing_favorites_empty: Rc::new(move || {
+            crate::guide::missing_favorites::empty_offers_removal(owner)
+        }),
+        missing_favorites_empty_text: Rc::new(|| {
+            crate::guide::missing_favorites::empty_text(&crate::guide::favorites::missing())
+        }),
+        missing_favorites_confirm_removal: Rc::new(move || {
+            crate::guide::missing_favorites::confirm_removal(owner);
+        }),
+        missing_favorites_dismiss: Rc::new(move || {
+            crate::guide::missing_favorites::dismiss(owner);
+        }),
+        empty_group_settings_available: Rc::new(move || {
+            crate::wiring::navigation::empty_group_settings_available(owner)
+        }),
+        open_empty_group_settings: Rc::new(move || {
+            crate::wiring::navigation::open_empty_group_settings(owner);
+        }),
+        is_tui_mode: crate::host::is_tui_mode(),
     }
+}
+
+pub(crate) fn show_channel_logos(owner: Owner) -> bool {
+    crate::wiring::settings_wiring::read(owner).bool(
+        iptv_settings::keys::GUIDE_SHOW_LOGOS,
+        &iptv_settings::Target::Global,
+    )
+}
+
+pub(crate) fn channel_logo(owner: Owner, channel: Option<usize>) -> String {
+    crate::root::shared::guide_data(owner);
+    channel
+        .and_then(|ch| crate::wiring::runtime_owner::schedule().channel_logo(ch))
+        .unwrap_or_else(crate::kit::content_image::no_logo)
 }
 
 /// The header in the window now (reactive): the guide's scale and the
 /// viewer's text size decide the layout and how tall the header is.
-pub(crate) fn guide_header_now() -> crate::kit::layout::GuideHeader {
+fn guide_header_now() -> crate::kit::layout::GuideHeader {
     crate::guide::panels::guide_header_for(crate::wiring::settings::text_factor())
 }
 
@@ -179,10 +230,6 @@ pub(crate) fn focus_channel(owner: Owner) -> usize {
 
 pub(crate) fn focus_channel_untracked(owner: Owner) -> usize {
     store(owner).map_or(0, |s| s.focus_channel_untracked())
-}
-
-pub(crate) fn focus_visible(owner: Owner) -> i32 {
-    store(owner).map_or(0, |s| s.focus_visible())
 }
 
 pub(crate) fn focus_pane(owner: Owner) -> Pane {

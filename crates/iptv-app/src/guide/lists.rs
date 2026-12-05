@@ -119,8 +119,8 @@ pub fn live_only() -> bool {
     iptv_presentation::browse::live_only(playlists.iter().map(|p| (p.kind, p.policy.enabled)))
 }
 
+pub(crate) use crate::kit::listing_labels::browser_entry_name;
 pub use crate::kit::listing_labels::entry_name;
-pub(crate) use crate::kit::listing_labels::{browser_entry_name, playlist_expanded};
 
 /// The name of the list on screen.
 pub fn list_name(ui: nsh_core::prelude::Owner) -> String {

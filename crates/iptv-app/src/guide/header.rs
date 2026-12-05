@@ -87,7 +87,7 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         .bg(move || {
             let cell = kit.with_theme(|t| t.guide().cell);
             if idle() {
-                (store.hooks().grid_fill)(cell)
+                crate::guide::panels::grid_fill(store, cell)
             } else {
                 tint(cell, 0)
             }
@@ -97,7 +97,9 @@ fn preview(store: GuideStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
         .on_press(move || {
             touch.notify();
             if !idle() {
-                (store.hooks().enter_fullscreen)();
+                let hooks = store.hooks();
+                (hooks.enter_fullscreen)();
+                (hooks.show_playing_panel)();
             }
         })
         .child(
@@ -232,7 +234,10 @@ fn details(
     let open_program_menu = move || {
         if program.with(Option::is_some) && !(store.hooks().inline_order_open)() {
             touch.notify();
-            (store.hooks().open_program_menu)();
+            // The program on screen, not a groups column step still owed.
+            let hooks = store.hooks();
+            (hooks.forgo_preview)();
+            (hooks.open_menu)();
         }
     };
     view()
@@ -561,7 +566,7 @@ mod tests {
 
 /// Description lookup shared by the header and selected-program Details.
 pub(crate) fn program_description(
-    schedule: &dyn crate::guide::Schedule,
+    schedule: &dyn iptv_core::guide::Schedule,
     channel: usize,
     program: Program,
 ) -> Option<String> {

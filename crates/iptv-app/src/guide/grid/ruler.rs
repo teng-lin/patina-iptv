@@ -5,15 +5,17 @@
 use crate::kit::i18n::tr;
 
 use super::BAND;
-use crate::guide::timeline::MARGIN;
+use iptv_presentation::guide::timeline::MARGIN;
 use nsh_core::prelude::*;
 
-use super::{NOW_W, Pan, fill};
-use crate::guide::{PAST, STEP};
+use super::{NOW_W, Pan};
+use crate::kit::facts::Kit;
 use crate::kit::fonts::{RULER, SANS};
 use crate::kit::scale::Scale;
+use crate::stores::guide::GuideStore;
 use crate::theme::{RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{clock, tint};
+use iptv_presentation::guide::{PAST, STEP};
 
 /// The ruler's height, the line under it and the now dot's diameter (the
 /// height, dot and inset at full size, scaled with the grid).
@@ -25,7 +27,8 @@ const TICK_INSET: f32 = 8.0;
 const WHITE: u32 = 0xFFFFFF;
 
 pub(super) fn ruler(
-    ui: nsh_core::prelude::Owner,
+    store: GuideStore,
+    kit: Kit,
     size: Scale,
     column: fn() -> f32,
     pan: Pan,
@@ -43,7 +46,7 @@ pub(super) fn ruler(
             .text_size(move || size.text_px(RULER))
     };
     // Back to now, once the view left it.
-    let timeline_controls = move || !crate::root::organization::guide_order_open(ui);
+    let timeline_controls = move || !(store.hooks().guide_order_open)();
     let now_button = when(
         move || timeline_controls() && pan.away(),
         move || button(|| tr("Now")).on_press(move || pan.to_now()),
@@ -51,7 +54,7 @@ pub(super) fn ruler(
     // Enlarged text needs room for localized 12-hour labels (including
     // the day period). Use hourly ticks rather than ellipsizing minutes.
     let tick_step = move || {
-        if crate::wiring::settings::font_factor() > 1.0 {
+        if (store.hooks().font_factor)() > 1.0 {
             STEP * 2
         } else {
             STEP
@@ -64,8 +67,8 @@ pub(super) fn ruler(
     let tick = move |i: i32| {
         // The epoch comes with the data; now decides which day is "today".
         text(move || {
-            crate::root::shared::guide_data(ui);
-            crate::root::guide::focus_now(ui);
+            (store.hooks().guide_data)();
+            store.focus_now();
             clock(first() + i * tick_step())
         })
         .absolute()
@@ -84,7 +87,8 @@ pub(super) fn ruler(
         .text_size(move || size.text_px(RULER))
         .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
     };
-    let separator = move || fill(ui, crate::root::shared::theme(ui).guide().separator);
+    let separator =
+        move || crate::guide::panels::grid_fill(store, kit.with_theme(|t| t.guide().separator));
     view()
         .child(
             view()
@@ -99,7 +103,7 @@ pub(super) fn ruler(
                         .items_center()
                         .gap(move || size.px(6.0))
                         .px(move || size.px(16.0))
-                        .child(date_time(ui, size, pan).flex_1().min_w(px(0.0)))
+                        .child(date_time(store, kit, size, pan).flex_1().min_w(px(0.0)))
                         .child(now_button),
                 )
                 .child(
@@ -145,7 +149,10 @@ pub(super) fn ruler(
                                 .rounded(move || size.px(DOT / 2.0))
                                 .left(move || px(now_x.get().unwrap_or(0.0) - size.of(DOT) / 2.0))
                                 .bg(move || {
-                                    fill(ui, crate::root::shared::theme(ui).guide().now_line)
+                                    crate::guide::panels::grid_fill(
+                                        store,
+                                        kit.with_theme(|t| t.guide().now_line),
+                                    )
                                 }),
                         )
                         .child(
@@ -156,7 +163,10 @@ pub(super) fn ruler(
                                 .w(px(NOW_W))
                                 .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
                                 .bg(move || {
-                                    fill(ui, crate::root::shared::theme(ui).guide().now_line)
+                                    crate::guide::panels::grid_fill(
+                                        store,
+                                        kit.with_theme(|t| t.guide().now_line),
+                                    )
                                 }),
                         ),
                 ),
@@ -165,17 +175,17 @@ pub(super) fn ruler(
 
 /// The date of the day shown (where now sits in its default window) and
 /// the time now, at the left of the ruler in the light accent.
-fn date_time(ui: nsh_core::prelude::Owner, size: Scale, pan: Pan) -> Text {
+fn date_time(store: GuideStore, kit: Kit, size: Scale, pan: Pan) -> Text {
     text(move || {
-        crate::root::shared::guide_data(ui);
-        let now = crate::root::guide::focus_now(ui);
+        (store.hooks().guide_data)();
+        let now = store.focus_now();
         let shown = pan.band().base + MARGIN + PAST;
-        let unix = crate::guide::unix_of(&*crate::wiring::runtime_owner::schedule(), shown);
+        let unix = iptv_core::guide::unix_of(&*(store.hooks().catalog)(), shown);
         format!(
             "{}  {}",
             iptv_presentation::clock::date(
                 unix,
-                crate::guide::clock::offset_minutes(unix),
+                crate::kit::clock::offset_minutes(unix),
                 crate::kit::i18n::clock_style()
             ),
             clock(now)
@@ -184,5 +194,5 @@ fn date_time(ui: nsh_core::prelude::Owner, size: Scale, pan: Pan) -> Text {
     .number_of_lines(1)
     .font_family(SANS)
     .text_size(move || size.text_px(RULER))
-    .text_color(move || rgb(crate::root::shared::theme(ui).guide().ruler_date))
+    .text_color(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
 }

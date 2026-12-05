@@ -28,7 +28,7 @@ impl ChannelsListPort for LiveChannelsListPort {
     }
 
     fn show_channel_logos(&self) -> bool {
-        crate::guide::grid::show_channel_logos(self.ui)
+        crate::root::guide::show_channel_logos(self.ui)
     }
 
     fn group_rest_delay(&self) -> Duration {
@@ -85,7 +85,7 @@ impl ChannelsListPort for LiveChannelsListPort {
         };
         let p = s.program_at(ch, now);
         let channel_name = s.channel_name(ch).to_owned();
-        let logo = crate::guide::grid::channel_logo(self.ui, Some(ch));
+        let logo = crate::root::guide::channel_logo(self.ui, Some(ch));
         Some(ChannelRowFact {
             heading: format!("{}  {}{playing}", Rows::number(row), channel_name),
             detail: format!(
