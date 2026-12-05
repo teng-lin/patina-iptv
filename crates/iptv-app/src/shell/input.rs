@@ -994,8 +994,8 @@ mod tests {
         ));
         let ui = crate::wiring::runtime_owner::with_runtime(runtime, || {
             let shared = crate::root::shared::build_shared_store();
-            let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
             let ui = nsh_core::prelude::Owner::current();
+            let chrome = crate::root::chrome::build_chrome_store(ui, shared.settings_facts());
             crate::stores::window::WindowStores {
                 chrome: Some(chrome),
                 external_player: Some(crate::root::external_player::build_external_player_store()),

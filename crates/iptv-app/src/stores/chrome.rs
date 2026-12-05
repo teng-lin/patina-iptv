@@ -5,6 +5,9 @@
 //! deadline, Long-Back guard, quit confirmation choice, startup store failure
 //! recovery state, and (under `test-support`) synthetic performance probe.
 
+use std::rc::Rc;
+
+use iptv_presentation::library_recovery::Action as RecoveryAction;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{InputFacts, SettingsFacts};
@@ -13,6 +16,30 @@ use crate::shell::{desktop, startup_view};
 #[cfg(feature = "test-support")]
 use crate::wiring::performance_probe;
 use crate::{Input, Stats, ViewMode};
+
+/// Cross-feature callbacks needed by chrome views (`quit_confirm_view`,
+/// `startup_recovery_view`).
+#[derive(Clone)]
+pub(crate) struct ChromeHooks {
+    pub(crate) quit_confirm_choose: Rc<dyn Fn(desktop::quit_confirm::Choice)>,
+    pub(crate) recovery_activate: Rc<dyn Fn(RecoveryAction)>,
+    pub(crate) recovery_cancel_fresh: Rc<dyn Fn()>,
+    pub(crate) recovery_confirm_fresh: Rc<dyn Fn()>,
+    pub(crate) recovery_covered: Rc<dyn Fn() -> bool>,
+}
+
+#[cfg(test)]
+impl Default for ChromeHooks {
+    fn default() -> Self {
+        Self {
+            quit_confirm_choose: Rc::new(|_| {}),
+            recovery_activate: Rc::new(|_| {}),
+            recovery_cancel_fresh: Rc::new(|| {}),
+            recovery_confirm_fresh: Rc::new(|| {}),
+            recovery_covered: Rc::new(|| false),
+        }
+    }
+}
 
 /// Typed state transitions for [`ChromeStore`].
 pub(crate) enum ChromeCommand {
@@ -51,10 +78,11 @@ pub(crate) struct ChromeStore {
     store_failure_scroll: ui_kit::FocusScroll,
     back_guard: Signal<iptv_nav::BackGuard>,
     exit_deadline: Signal<Option<u64>>,
+    hooks: Stored<Rc<ChromeHooks>>,
 }
 
 impl ChromeStore {
-    pub(crate) fn new(settings: SettingsFacts) -> Self {
+    pub(crate) fn new(settings: SettingsFacts, hooks: ChromeHooks) -> Self {
         Self {
             last_press: signal(if crate::host::ANDROID || crate::host::IPAD {
                 Input::Touch
@@ -80,7 +108,12 @@ impl ChromeStore {
             store_failure_scroll: ui_kit::FocusScroll::new(),
             back_guard: signal(iptv_nav::BackGuard::default()),
             exit_deadline: signal(None),
+            hooks: stored(Rc::new(hooks)),
         }
+    }
+
+    pub(crate) fn hooks(self) -> Rc<ChromeHooks> {
+        self.hooks.with(|h| Rc::clone(h))
     }
 
     pub(crate) fn input_facts(&self) -> InputFacts {
@@ -246,7 +279,7 @@ mod tests {
         #[component]
         fn Probe() -> impl IntoElement {
             let settings = SettingsFacts::new(signal(0));
-            let store = ChromeStore::new(settings);
+            let store = ChromeStore::new(settings, ChromeHooks::default());
             assert!(store.is_alive());
             store.apply(ChromeCommand::PointerDown { finger: true });
             store.apply(ChromeCommand::SetExitDeadline(None));

@@ -1,7 +1,5 @@
 //! View for the desktop quit-during-recording confirmation dialog (`quit_confirm.rs`).
 
-use std::rc::Rc;
-
 use nsh_core::prelude::*;
 
 use super::quit_confirm::Choice;
@@ -10,23 +8,16 @@ use crate::kit::i18n::tr;
 use crate::kit::ui_kit;
 use crate::stores::chrome::ChromeStore;
 
-pub(crate) fn layer(
-    chrome: ChromeStore,
-    kit: Kit,
-    touch: TouchHook,
-    on_choose: Rc<dyn Fn(Choice)>,
-) -> impl IntoElement {
+pub(crate) fn layer(chrome: ChromeStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     when(
         move || chrome.quit_confirm().is_some(),
-        move || sheet(chrome, kit, touch, Rc::clone(&on_choose)),
+        move || sheet(chrome, kit, touch),
     )
 }
 
-fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook, on_choose: Rc<dyn Fn(Choice)>) -> View {
+fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook) -> View {
     let size = crate::kit::scale::Scale::new();
     let focused = move |choice| move || chrome.quit_confirm() == Some(choice);
-    let stop_choose = Rc::clone(&on_choose);
-    let keep_choose = on_choose;
     view()
         .absolute()
         .inset_0()
@@ -54,7 +45,7 @@ fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook, on_choose: Rc<dyn Fn(C
                                 size,
                                 move || tr("Stop recording and quit"),
                                 focused(Choice::StopAndQuit),
-                                move || stop_choose(Choice::StopAndQuit),
+                                move || (chrome.hooks().quit_confirm_choose)(Choice::StopAndQuit),
                             )
                             .test_id("quit-confirm-stop"),
                         )
@@ -65,7 +56,7 @@ fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook, on_choose: Rc<dyn Fn(C
                                 size,
                                 move || tr("Keep recording"),
                                 focused(Choice::Keep),
-                                move || keep_choose(Choice::Keep),
+                                move || (chrome.hooks().quit_confirm_choose)(Choice::Keep),
                             )
                             .test_id("quit-confirm-keep"),
                         ),

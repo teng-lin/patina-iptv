@@ -258,6 +258,7 @@ host::native_update_tests! {
             let ui = nsh_core::prelude::Owner::current();
             let chrome = crate::stores::chrome::ChromeStore::new(
                 crate::kit::facts::SettingsFacts::new(signal(0)),
+                crate::stores::chrome::ChromeHooks::default(),
             );
             crate::stores::window::WindowStores::provide(crate::stores::window::WindowStores {
                 chrome: Some(chrome),
@@ -377,6 +378,7 @@ host::native_update_tests! {
             let ui = nsh_core::prelude::Owner::current();
             let chrome = crate::stores::chrome::ChromeStore::new(
                 crate::kit::facts::SettingsFacts::new(signal(0)),
+                crate::stores::chrome::ChromeHooks::default(),
             );
             crate::stores::window::WindowStores::provide(crate::stores::window::WindowStores {
                 chrome: Some(chrome),

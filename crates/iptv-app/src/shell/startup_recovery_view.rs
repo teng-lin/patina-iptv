@@ -1,7 +1,5 @@
 //! View for the startup library-recovery screen (`startup_view.rs`).
 
-use std::rc::Rc;
-
 use iptv_presentation::library_recovery::{
     Action as RecoveryAction, Cause as RecoveryCause, ConfirmChoice, Recovery, Retry,
 };
@@ -10,19 +8,10 @@ use super::startup_view::{Cause, Notice};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::stores::chrome::ChromeStore;
 
-#[derive(Clone)]
-pub(crate) struct RecoveryCallbacks {
-    pub(crate) activate: Rc<dyn Fn(RecoveryAction)>,
-    pub(crate) cancel_fresh: Rc<dyn Fn()>,
-    pub(crate) confirm_fresh: Rc<dyn Fn()>,
-    pub(crate) covered: Rc<dyn Fn() -> bool>,
-}
-
 pub(crate) fn store_failure_layer(
     chrome: ChromeStore,
     kit: Kit,
     touch: TouchHook,
-    callbacks: RecoveryCallbacks,
 ) -> impl nsh_core::prelude::IntoElement {
     use crate::kit::fonts::MEDIUM;
     use crate::kit::i18n::tr;
@@ -52,10 +41,6 @@ pub(crate) fn store_failure_layer(
     when(
         move || controls().is_some(),
         move || {
-            let cancel_cb = Rc::clone(&callbacks.cancel_fresh);
-            let confirm_cb = Rc::clone(&callbacks.confirm_fresh);
-            let activate_cb = Rc::clone(&callbacks.activate);
-            let covered_cb = Rc::clone(&callbacks.covered);
             let intro = setup_view::intro(
                 size,
                 move || {
@@ -86,8 +71,6 @@ pub(crate) fn store_failure_layer(
             let confirm_fresh_card = move || {
                 let cancel_focused = move || confirm_focus(ConfirmChoice::Cancel);
                 let fresh_focused = move || confirm_focus(ConfirmChoice::StartFresh);
-                let on_cancel = Rc::clone(&cancel_cb);
-                let on_confirm = Rc::clone(&confirm_cb);
                 view()
                     .test_id("store-recovery-confirm-fresh")
                     .role(AccessibilityRole::Alert)
@@ -119,7 +102,7 @@ pub(crate) fn store_failure_layer(
                                         size,
                                         move || tr("Cancel"),
                                         cancel_focused,
-                                        move || on_cancel(),
+                                        move || (chrome.hooks().recovery_cancel_fresh)(),
                                     )
                                     .test_id("store-recovery-cancel-fresh")
                                     .accessibility_state(move || AccessibilityState {
@@ -137,7 +120,7 @@ pub(crate) fn store_failure_layer(
                                         size,
                                         move || tr("Start fresh"),
                                         fresh_focused,
-                                        move || on_confirm(),
+                                        move || (chrome.hooks().recovery_confirm_fresh)(),
                                     )
                                     .test_id("store-recovery-confirm-fresh-button")
                                     .accessibility_state(move || AccessibilityState {
@@ -195,7 +178,6 @@ pub(crate) fn store_failure_layer(
                             (kit, touch),
                             size,
                             scrolling,
-                            Rc::clone(&activate_cb),
                             retry,
                             expanded,
                             working,
@@ -222,7 +204,7 @@ pub(crate) fn store_failure_layer(
                 setup_view::columns(size, intro, content),
             )
             .test_id("store-startup-failure")
-            .accessibility_elements_hidden(move || covered_cb())
+            .accessibility_elements_hidden(move || (chrome.hooks().recovery_covered)())
         },
     )
 }
@@ -233,7 +215,6 @@ fn action_buttons(
     (kit, touch): (Kit, TouchHook),
     scale: crate::kit::scale::Scale,
     scrolling: crate::kit::ui_kit::FocusScroll,
-    on_activate: Rc<dyn Fn(RecoveryAction)>,
     retry: impl Fn() -> Retry + Copy + 'static,
     expanded: impl Fn() -> bool + Copy + 'static,
     working: impl Fn() -> bool + Copy + 'static,
@@ -255,10 +236,6 @@ fn action_buttons(
     };
     let restoring = move || controls().is_some_and(Recovery::restoring_backup);
     let starting_fresh = move || controls().is_some_and(Recovery::starting_fresh);
-    let on_restore = Rc::clone(&on_activate);
-    let on_fresh = Rc::clone(&on_activate);
-    let on_retry = Rc::clone(&on_activate);
-    let on_details = on_activate;
 
     view()
         .flex_row()
@@ -267,7 +244,6 @@ fn action_buttons(
         .child(when(
             move || has_action(RecoveryAction::RestoreBackup),
             move || {
-                let on_restore = Rc::clone(&on_restore);
                 scrolling.control(
                     setup_view::primary_kit(
                         kit,
@@ -281,7 +257,7 @@ fn action_buttons(
                             })
                         },
                         restore_focused,
-                        move || on_restore(RecoveryAction::RestoreBackup),
+                        move || (chrome.hooks().recovery_activate)(RecoveryAction::RestoreBackup),
                     )
                     .test_id("store-recovery-restore")
                     .accessibility_state(move || AccessibilityState {
@@ -296,7 +272,6 @@ fn action_buttons(
         .child(when(
             move || has_action(RecoveryAction::StartFresh),
             move || {
-                let on_fresh = Rc::clone(&on_fresh);
                 scrolling.control(
                     ui_kit::button_kit(
                         kit,
@@ -310,7 +285,7 @@ fn action_buttons(
                             })
                         },
                         fresh_focused,
-                        move || on_fresh(RecoveryAction::StartFresh),
+                        move || (chrome.hooks().recovery_activate)(RecoveryAction::StartFresh),
                     )
                     .test_id("store-recovery-start-fresh")
                     .accessibility_state(move || AccessibilityState {
@@ -325,7 +300,6 @@ fn action_buttons(
         .child(when(
             move || retry() != Retry::Unavailable,
             move || {
-                let on_retry = Rc::clone(&on_retry);
                 scrolling.control(
                     setup_view::primary_kit(
                         kit,
@@ -339,7 +313,7 @@ fn action_buttons(
                             })
                         },
                         retry_focused,
-                        move || on_retry(RecoveryAction::Retry),
+                        move || (chrome.hooks().recovery_activate)(RecoveryAction::Retry),
                     )
                     .test_id("store-recovery-retry")
                     .accessibility_state(move || AccessibilityState {
@@ -365,7 +339,7 @@ fn action_buttons(
                         })
                     },
                     details_focused,
-                    move || on_details(RecoveryAction::Details),
+                    move || (chrome.hooks().recovery_activate)(RecoveryAction::Details),
                 )
                 .test_id("store-recovery-details-button")
                 .accessibility_state(move || AccessibilityState {

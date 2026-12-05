@@ -212,7 +212,10 @@ fn fullscreen_resume_enters_fullscreen_before_showing_the_playback_banner() {
         with_runtime_fixture(|_| {
             let owner = Owner::current();
             let shared = SharedStore::new();
-            let chrome = ChromeStore::new(shared.settings_facts());
+            let chrome = ChromeStore::new(
+                shared.settings_facts(),
+                crate::stores::chrome::ChromeHooks::default(),
+            );
             let (player, _) = crate::root::player::build_player_store();
             let modes = Rc::new(RefCell::new(Vec::new()));
             let panels = PanelsStore::new(

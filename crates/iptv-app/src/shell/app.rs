@@ -181,8 +181,8 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     // Establish host-report signals before eager feature bindings subscribe.
     let device_bridge = device_wiring::bridge();
     let shared = crate::root::shared::build_shared_store();
-    let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
     let ui = nsh_core::prelude::Owner::current();
+    let chrome = crate::root::chrome::build_chrome_store(ui, shared.settings_facts());
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store(ui);
     let external_player_store = crate::root::external_player::build_external_player_store();
@@ -757,7 +757,8 @@ fn install_secondary_window_stores(
 ) -> crate::stores::window::SecondaryStores {
     let rt = runtime();
     let local_shared = crate::root::shared::share_from(parent);
-    let local_chrome = crate::root::chrome::build_chrome_store(local_shared.settings_facts());
+    let local_chrome =
+        crate::root::chrome::build_chrome_store(local, local_shared.settings_facts());
     let (local_player, local_native_player) =
         crate::root::player::build_secondary_player_store(parent, surface);
     let local_guide = crate::root::guide::build_secondary_guide_store(parent, local);
@@ -1122,22 +1123,9 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         }))
         .child(parental_view::layer(parental, kit, touch))
         .child(startup_recovery_view::store_failure_layer(
-            chrome,
-            kit,
-            touch,
-            startup_recovery_view::RecoveryCallbacks {
-                activate: Rc::new(move |action| startup_view::activate_action(ui, action)),
-                cancel_fresh: Rc::new(move || startup_view::cancel_fresh(ui)),
-                confirm_fresh: Rc::new(move || startup_view::confirm_fresh(ui)),
-                covered: Rc::new(move || Overlay::StoreStartupFailure.accessibility_covered(ui)),
-            },
+            chrome, kit, touch,
         ))
-        .child(desktop::quit_confirm_view::layer(
-            chrome,
-            kit,
-            touch,
-            Rc::new(move |choice| desktop::quit_confirm::choose(ui, choice)),
-        ))
+        .child(desktop::quit_confirm_view::layer(chrome, kit, touch))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
         .child(crate::playback::rate_match::layer(rate_match, kit, touch))

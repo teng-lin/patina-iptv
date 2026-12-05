@@ -1,20 +1,31 @@
 //! Root coordinator for [`ChromeStore`].
 
+use std::rc::Rc;
+
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{InputFacts, Kit, SettingsFacts, ThemeFacts};
 use crate::kit::overlay::Overlay;
 use crate::kit::ui_kit;
 use crate::shell::{desktop, startup_view};
-pub(crate) use crate::stores::chrome::{ChromeCommand, ChromeStore};
+pub(crate) use crate::stores::chrome::{ChromeCommand, ChromeHooks, ChromeStore};
 use crate::stores::window::WindowStores;
 use crate::theme::Theme;
 #[cfg(feature = "test-support")]
 use crate::wiring::performance_probe;
 use crate::{Input, Stats, ViewMode};
 
-pub(crate) fn build_chrome_store(settings: SettingsFacts) -> ChromeStore {
-    ChromeStore::new(settings)
+pub(crate) fn build_chrome_store(owner: Owner, settings: SettingsFacts) -> ChromeStore {
+    let hooks = ChromeHooks {
+        quit_confirm_choose: Rc::new(move |choice| desktop::quit_confirm::choose(owner, choice)),
+        recovery_activate: Rc::new(move |action| startup_view::activate_action(owner, action)),
+        recovery_cancel_fresh: Rc::new(move || startup_view::cancel_fresh(owner)),
+        recovery_confirm_fresh: Rc::new(move || startup_view::confirm_fresh(owner)),
+        recovery_covered: Rc::new(move || {
+            Overlay::StoreStartupFailure.accessibility_covered(owner)
+        }),
+    };
+    ChromeStore::new(settings, hooks)
 }
 
 fn store(owner: Owner) -> Option<ChromeStore> {
