@@ -263,8 +263,15 @@ pub fn target(owner: Owner, surface: usize) -> Option<(usize, Playback)> {
 
 /// `f` after `delay`, under the app's owner.
 fn later(owner: Owner, delay: Duration, f: impl FnOnce() + 'static) {
-    crate::root::player::player(owner).owner.run(|| {
-        let _task = set_timeout(delay, f);
+    let Some(player) = crate::root::player::try_player(owner) else {
+        return;
+    };
+    player.owner.run(|| {
+        let _task = set_timeout(delay, move || {
+            if crate::root::player::try_player(owner).is_some() {
+                f();
+            }
+        });
     });
 }
 
@@ -770,12 +777,11 @@ fn open(ui: nsh_core::prelude::Owner, surface: usize, session: u64) {
         crate::wiring::tasks::spawn_in_app(async move {
             let owner = crate::wiring::runtime_owner::runtime();
             let resolved = owner.vod_play(playing.details, key.clone(), false).await;
-            if crate::root::player::player(ui)
-                .main()
-                .health
-                .with_untracked(|h| h.session())
-                != session
-                || !crate::root::player::player(ui)
+            let Some(player) = crate::root::player::try_player(ui) else {
+                return;
+            };
+            if player.main().health.with_untracked(|h| h.session()) != session
+                || !player
                     .vod
                     .with_untracked(|p| p.as_ref().is_some_and(|(p, _)| p.key == key))
             {
@@ -880,12 +886,10 @@ fn open_recorded(ui: nsh_core::prelude::Owner, surface: usize, session: u64) -> 
     crate::wiring::tasks::spawn_in_app(async move {
         let target = iptv_core::parental::Target::live(job.request.source, job.request.channel);
         let allowed = owner.parental_check(&target).await.is_ok();
-        if crate::root::player::player(ui)
-            .main()
-            .health
-            .with_untracked(|h| h.session())
-            != session
-        {
+        let Some(player) = crate::root::player::try_player(ui) else {
+            return;
+        };
+        if player.main().health.with_untracked(|h| h.session()) != session {
             return;
         }
         if allowed {
@@ -913,12 +917,10 @@ fn open_early_resume(ui: nsh_core::prelude::Owner, surface: usize, session: u64)
         let allowed = iptv_runtime::commands::channel(&owner, source, channel)
             .await
             .is_ok_and(|row| row.is_some_and(|r| !r.blocked));
-        if crate::root::player::player(ui)
-            .main()
-            .health
-            .with_untracked(|h| h.session())
-            != session
-        {
+        let Some(player) = crate::root::player::try_player(ui) else {
+            return;
+        };
+        if player.main().health.with_untracked(|h| h.session()) != session {
             return;
         }
         if !allowed {
@@ -1299,7 +1301,11 @@ fn load_authorized(
         );
         let prepared = owner.prepare_independent_source(surface, provider, source, authority);
         crate::wiring::tasks::spawn_in_app(async move {
-            let source = match prepared.await {
+            let result = prepared.await;
+            if crate::root::player::try_player(ui).is_none() {
+                return;
+            }
+            let source = match result {
                 Ok(source) => source,
                 Err(error) => {
                     if !fail_capacity(ui, surface, session, &error)
@@ -1310,13 +1316,17 @@ fn load_authorized(
                     return;
                 }
             };
-            if let Some(authority) = vod_authority
-                && !authority.await
-            {
-                if stream.health.with_untracked(|health| health.session()) == session {
-                    stop_surface(ui, surface);
+            if let Some(authority) = vod_authority {
+                let authorized = authority.await;
+                if crate::root::player::try_player(ui).is_none() {
+                    return;
                 }
-                return;
+                if !authorized {
+                    if stream.health.with_untracked(|health| health.session()) == session {
+                        stop_surface(ui, surface);
+                    }
+                    return;
+                }
             }
             publish_source(ui, surface, session, source);
         });

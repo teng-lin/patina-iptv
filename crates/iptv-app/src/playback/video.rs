@@ -299,10 +299,10 @@ pub fn layer(ui: nsh_core::prelude::Owner, surface: usize) -> impl IntoElement {
 /// `size` without its two numbers still marks reported size (the
 /// stream's size stays), and the rest sets nothing.
 fn on_unread(owner: Owner, surface: usize, error: PlayerEventError) {
-    if !crate::root::player::player(owner)
-        .stream(surface)
-        .accepts_native(None)
-    {
+    let Some(player) = crate::root::player::try_player(owner) else {
+        return;
+    };
+    if !player.stream(surface).accepts_native(None) {
         return;
     }
     let (kind, status) = match error {
@@ -347,7 +347,10 @@ fn report(owner: Owner, surface: usize, kind: PlayerEventKind, status: String) {
 
 /// One event from surface `surface`'s player.
 fn on_event(ui: nsh_core::prelude::Owner, surface: usize, event: PlayerEvent) {
-    let stream = crate::root::player::player(ui).stream(surface);
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return;
+    };
+    let stream = player.stream(surface);
     let accepts = match &event {
         // Replacement preparation withdraws callback admission while the old
         // source stays mounted. It can still lose its picture in that window.

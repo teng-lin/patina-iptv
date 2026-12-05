@@ -1132,3 +1132,65 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
         "narrow toast respects right safe area + 16dp: {wrapped:?}"
     );
 }
+
+#[test]
+fn closing_a_player_window_mid_source_preparation_does_not_panic() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _props, _server) = launch(&home);
+    step(app.wait_for("id:guide-row >> text:Local A"));
+
+    // 1. Live preparation path (`prepare_live_source`): hold preparation, open
+    //    a player window on Local B, close it mid-prepare, then release.
+    let live_prep = iptv_app::hold_source_preparation();
+    step(app.right_click("id:guide-row >> text:Local B"));
+    step(app.wait_for("text:Open in new window"));
+    step(app.press("text:Open in new window"));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "player window live source preparation entered",
+        Duration::from_secs(5),
+        || live_prep.wait_entered(Duration::ZERO),
+    ));
+    assert!(app.window_state("player-window-1").unwrap().is_some());
+    step(app.press_window_close("player-window-1"));
+    assert!(app.window_state("player-window-1").unwrap().is_none());
+    drop(live_prep);
+    app.settle();
+    assert!(!iptv_app::player_has_source(1));
+
+    // 2. Independent preparation path (`prepare_independent_source`): open a
+    //    player window and let its initial native-provider load publish so
+    //    `may_probe_replacement()` is false, then hold preparation while
+    //    zapping to Local C and close the window mid-prepare.
+    step(app.right_click("id:guide-row >> text:Local B"));
+    step(app.wait_for("text:Open in new window"));
+    step(app.press("text:Open in new window"));
+    step(app.wait_outside(
+        "player window initial source published",
+        Duration::from_secs(5),
+        || iptv_app::player_has_source(1),
+    ));
+    assert!(app.window_state("player-window-2").unwrap().is_some());
+    let opens_before = iptv_app::player_opens(1);
+    let independent_prep = iptv_app::hold_source_preparation();
+    // Zap the focused player window to channel 3 (Local C) while preparation is held.
+    step(app.press_key("up"));
+    step(crate::isolated::wait_outside(
+        &mut app,
+        "player window independent source preparation entered",
+        Duration::from_secs(5),
+        || independent_prep.wait_entered(Duration::ZERO),
+    ));
+    step(app.press_window_close("player-window-2"));
+    assert!(app.window_state("player-window-2").unwrap().is_none());
+    drop(independent_prep);
+    app.settle();
+    // Give the released runtime preparation task a turn to wake and verify it
+    // returns cleanly without panicking or opening a new source on surface 1.
+    step(app.wait_outside(
+        "post-close settle after releasing independent preparation",
+        Duration::from_millis(50),
+        || true,
+    ));
+    assert_eq!(iptv_app::player_opens(1), opens_before);
+}

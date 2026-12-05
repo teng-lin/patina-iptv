@@ -425,7 +425,10 @@ pub(crate) fn enforce(ui: nsh_core::prelude::Owner) {
         vod.enforce_parental(|key| owner.parental_allowed(&Runtime::vod_target(key)));
     }
 
-    if let Some((playing, _)) = crate::root::player::player(ui).vod.get_untracked()
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return;
+    };
+    if let Some((playing, _)) = player.vod.get_untracked()
         && (!owner.parental_allowed(&Runtime::vod_target(&playing.key))
             || playing
                 .parent
@@ -434,7 +437,7 @@ pub(crate) fn enforce(ui: nsh_core::prelude::Owner) {
     {
         crate::playback::player::stop(ui);
     }
-    if let Some((job, _)) = crate::root::player::player(ui).recorded.get_untracked() {
+    if let Some((job, _)) = player.recorded.get_untracked() {
         let target = Target::live(job.request.source, job.request.channel.as_str());
         if !owner.parental_allowed(&target) {
             crate::playback::player::stop(ui);

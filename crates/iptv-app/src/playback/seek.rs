@@ -239,8 +239,11 @@ fn commit(ui: nsh_core::prelude::Owner) {
         crate::root::player::command(ui, crate::root::player::PlayerCommand::SetSeekTarget(None));
         return;
     };
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return;
+    };
     log::info!("iptv seek: catch-up to {target} s into the program");
-    crate::root::player::player(ui).main().position_ms.set(0);
+    player.main().position_ms.set(0);
     crate::playback::player::play(
         ui,
         channel,

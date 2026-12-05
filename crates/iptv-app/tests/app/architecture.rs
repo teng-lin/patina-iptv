@@ -4,15 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Legacy handle structs that have been removed from `src/ui.rs`.
+/// Legacy handle struct names that must not be reintroduced anywhere in `src/`.
 const REMOVED_UI_STRUCTS: &[&str] = &[
-    "struct Ui",
-    "struct SharedUi",
-    "struct ChromeUi",
-    "struct CastUi",
-    "struct GuideUi",
-    "struct PlaybackUi",
-    "struct ScreensUi",
+    "Ui",
+    "SharedUi",
+    "ChromeUi",
+    "CastUi",
+    "GuideUi",
+    "PlaybackUi",
+    "ScreensUi",
 ];
 
 const ALL_TREES: &[&str] = &[
@@ -144,13 +144,19 @@ fn struct_fields(source: &str, header: &str) -> BTreeSet<String> {
 
 #[test]
 fn legacy_ui_handles_are_removed() {
-    let (root, _) = app_sources();
-    let source = code(&root.join("ui.rs"));
-    for removed in REMOVED_UI_STRUCTS {
-        assert!(
-            !source.contains(removed),
-            "src/ui.rs must not reintroduce `{removed}`; window state belongs in feature stores"
-        );
+    let (root, files) = app_sources();
+    for file in &files {
+        let name = file_name(&root, file);
+        let source = code(file);
+        let tokens = rust_tokens(&source);
+        for pair in tokens.windows(2) {
+            if pair[0] == "struct" && REMOVED_UI_STRUCTS.contains(&pair[1]) {
+                panic!(
+                    "{name} must not reintroduce `struct {}`; window state belongs in feature stores",
+                    pair[1]
+                );
+            }
+        }
     }
 }
 
@@ -3969,6 +3975,7 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
         "playback/player/resume.rs",
         "root::player::playing_untracked",
     ),
+    ("playback/player/resume.rs", "root::player::try_player"),
     ("playback/player/resume.rs", "root::shared::now_ms"),
     (
         "playback/player/resume.rs",
@@ -4182,6 +4189,7 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
     ("playback/seek.rs", "root::player::playing_untracked"),
     ("playback/seek.rs", "root::player::seek_target"),
     ("playback/seek.rs", "root::player::seek_target_untracked"),
+    ("playback/seek.rs", "root::player::try_player"),
     ("playback/seek.rs", "root::shared::now_ms"),
     (
         "playback/touch_zap.rs",
@@ -4216,6 +4224,7 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
     ("playback/video.rs", "root::player::paused"),
     ("playback/video.rs", "root::player::player"),
     ("playback/video.rs", "root::player::playing"),
+    ("playback/video.rs", "root::player::try_player"),
     ("playback/video.rs", "root::player_windows::on_surface"),
     ("playback/video.rs", "root::rate_match::pacing"),
     ("playback/video.rs", "root::shared::picture_for_channel"),
@@ -4384,10 +4393,10 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
     ("root/live_tune.rs", "root::player::command"),
     ("root/live_tune.rs", "root::player::facts"),
     ("root/live_tune.rs", "root::player::playback"),
-    ("root/live_tune.rs", "root::player::player"),
     ("root/live_tune.rs", "root::player::playing"),
     ("root/live_tune.rs", "root::player::playing_untracked"),
     ("root/live_tune.rs", "root::player::surface"),
+    ("root/live_tune.rs", "root::player::try_player"),
     ("root/live_tune.rs", "root::recordings::remember"),
     ("root/live_tune.rs", "root::shared::library_shown_untracked"),
     ("root/live_tune.rs", "stores::window::WindowStores"),
@@ -4536,7 +4545,7 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
     ("root/rate_match.rs", "root::chrome::mode"),
     ("root/rate_match.rs", "root::panels::shown"),
     ("root/rate_match.rs", "root::player::playback"),
-    ("root/rate_match.rs", "root::player::player"),
+    ("root/rate_match.rs", "root::player::try_player"),
     ("root/rate_match.rs", "stores::rate_match::RateMatchPort"),
     ("root/rate_match.rs", "stores::rate_match::RateMatchStore"),
     ("root/rate_match.rs", "stores::window::WindowStores"),
@@ -5581,11 +5590,11 @@ const STORE_ROOT_OPERATION_EDGES: &[(&str, &str)] = &[
         "wiring/performance_probe.rs",
         "root::guide::visible_rows_untracked",
     ),
-    ("wiring/performance_probe.rs", "root::player::player"),
     (
         "wiring/performance_probe.rs",
         "root::player::playing_untracked",
     ),
+    ("wiring/performance_probe.rs", "root::player::try_player"),
     (
         "wiring/performance_probe.rs",
         "root::shared::library_shown_untracked",
@@ -7088,7 +7097,7 @@ fn converted_store_detectors_catch_each_escape_hatch() {
     // root_call_sites counts root::...(...) calls including multi-line and turbofish calls.
     let root_calls = "crate::root::chrome::mode(ui);\n\
                       root::shared::with_favorites::<bool>(\n    ui,\n    |_| true,\n);\n\
-                      let _ = crate::root::chrome::ChromeCommand::Touched;";
+                      let _ = crate::root::chrome::ChromeCommand::ApplyLastPress;";
     assert_eq!(root_call_sites(root_calls), 2);
     // root_forwarder_functions counts store-lookup forwarders but not multi-store workflows.
     let root_sample = "pub(crate) fn fwd(owner: Owner) { if let Some(s) = store(owner) { s.open(); } }\n\

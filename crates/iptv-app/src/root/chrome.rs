@@ -165,11 +165,12 @@ pub(crate) fn touch_hook(owner: Owner) -> TouchHook {
     TouchHook::new(move || touched(owner))
 }
 
-/// A touch or click on any control: updates input mode and runs window-level
+/// A touch or click on any control: clears the exit deadline, runs window-level
 /// touch side effects (cancelling pending external handoff outside PIN entry,
-/// clearing pending zap, noting browse activity, and claiming the focused row).
+/// clearing pending zap, noting browse activity, and claiming the focused row),
+/// and then updates input mode from `last_press`.
 pub(crate) fn touched(owner: Owner) {
-    apply(owner, ChromeCommand::Touched);
+    apply(owner, ChromeCommand::SetExitDeadline(None));
     if crate::wiring::navigation::top_overlay(owner) != Some(Overlay::Parental) {
         crate::playback::external_player::cancel_pending(owner);
     }
@@ -179,4 +180,5 @@ pub(crate) fn touched(owner: Owner) {
     );
     crate::playback::browse_playback::activity(owner);
     crate::root::guide::command(owner, crate::root::guide::GuideCommand::ClaimRow);
+    apply(owner, ChromeCommand::ApplyLastPress);
 }

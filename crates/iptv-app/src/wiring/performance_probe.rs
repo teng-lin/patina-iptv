@@ -66,7 +66,10 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) {
                 "synthetic fixture must start without playback"
             );
             crate::root::guide::command(ui, crate::root::guide::GuideCommand::FocusGuideTop);
-            let expected = crate::root::player::player(ui).main().token.get_untracked() + 1;
+            let Some(player) = crate::root::player::try_player(ui) else {
+                return;
+            };
+            let expected = player.main().token.get_untracked() + 1;
             crate::root::chrome::apply(
                 ui,
                 crate::root::chrome::ChromeCommand::SetPerformance(Some(Probe {

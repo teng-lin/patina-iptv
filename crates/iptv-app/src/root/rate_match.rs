@@ -120,7 +120,7 @@ fn display(display: &iptv_player_mpv::Display) -> Display {
 }
 
 fn source(owner: Owner) -> Option<Source> {
-    let player = crate::root::player::player(owner);
+    let player = crate::root::player::try_player(owner)?;
     let stream = player.main();
     if stream.source.with(Option::is_none) {
         return None;

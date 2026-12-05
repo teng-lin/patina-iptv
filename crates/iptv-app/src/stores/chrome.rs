@@ -34,7 +34,7 @@ pub(crate) enum ChromeCommand {
     BackGuardPressed,
     BackGuardLongBack(u64),
     SetExitDeadline(Option<u64>),
-    Touched,
+    ApplyLastPress,
 }
 
 /// Per-window chrome state.
@@ -230,8 +230,7 @@ impl ChromeStore {
                 self.back_guard.update(|g| g.long_back(now_ms));
             }
             ChromeCommand::SetExitDeadline(deadline) => self.exit_deadline.set(deadline),
-            ChromeCommand::Touched => {
-                self.exit_deadline.set(None);
+            ChromeCommand::ApplyLastPress => {
                 self.input.set(self.last_press.get_untracked());
             }
         }
@@ -250,7 +249,8 @@ mod tests {
             let store = ChromeStore::new(settings);
             assert!(store.is_alive());
             store.apply(ChromeCommand::PointerDown { finger: true });
-            store.apply(ChromeCommand::Touched);
+            store.apply(ChromeCommand::SetExitDeadline(None));
+            store.apply(ChromeCommand::ApplyLastPress);
             assert_eq!(store.input_untracked(), Input::Touch);
             store.apply(ChromeCommand::RecordKeyStat { elapsed_us: 420 });
             assert_eq!(store.stats().keys, 1);

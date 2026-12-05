@@ -71,16 +71,15 @@ pub async fn early(ui: nsh_core::prelude::Owner, stored: &StoredSource) -> bool 
             return false;
         }
     };
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return false;
+    };
     if crate::wiring::runtime_owner::runtime().browser_generation() != generation
         || crate::root::wizard::is_open_untracked(ui)
         || crate::root::player::playing_untracked(ui).is_some()
-        || crate::root::player::player(ui)
-            .recorded
-            .with_untracked(Option::is_some)
-        || crate::root::player::player(ui)
-            .vod
-            .with_untracked(Option::is_some)
-        || !crate::root::player::player(ui).resume.get_untracked()
+        || player.recorded.with_untracked(Option::is_some)
+        || player.vod.with_untracked(Option::is_some)
+        || !player.resume.get_untracked()
     {
         return false;
     }
