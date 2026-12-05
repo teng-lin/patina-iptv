@@ -1033,7 +1033,7 @@ fn open_allowed(ui: nsh_core::prelude::Owner, surface: usize, session: u64) {
         .and_then(|s| s.downcast_ref::<iptv_guide::combined::CombinedSchedule>());
     if real_schedule(&schedule).is_none() && combined.is_none() {
         // The synthetic guide plays the local test streams (debug builds).
-        match crate::playback::video::synthetic_url(channel, playback) {
+        match crate::root::player::synthetic_url(channel, playback) {
             Some(url) => load(ui, surface, session, PlaySource::new(url)),
             None => fail(
                 ui,

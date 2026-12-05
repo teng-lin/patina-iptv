@@ -67,7 +67,7 @@ pub fn preview_rect() -> (f32, f32, f32, f32) {
 pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     let panel = move || rgb(crate::root::shared::theme(ui).background.panel);
     let window_color = move || rgb(crate::root::shared::theme(ui).background.window);
-    let clear = move || crate::playback::video::backdrop_clear(ui);
+    let clear = move || crate::root::player::backdrop_clear(ui);
     let video_under_page = crate::host::video_under_page();
     let mut backdrop = view()
         .test_id("video-backdrop")
@@ -79,7 +79,7 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         let strips = computed(move || {
             if clear() {
                 let w = crate::kit::viewport::size();
-                strips_around(crate::playback::video::rect(ui), (w.width.0, w.height.0))
+                strips_around(crate::root::player::rect(ui), (w.width.0, w.height.0))
             } else {
                 [EMPTY; 4]
             }
@@ -101,7 +101,7 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
             let w = crate::kit::viewport::size();
             let top = safe_area().top.0 + header_now().0;
             let strip = (0.0, top, width, w.height.0 - top);
-            if overlaps(strip, crate::playback::video::rect(ui)) {
+            if overlaps(strip, crate::root::player::rect(ui)) {
                 return 0.0;
             }
         }

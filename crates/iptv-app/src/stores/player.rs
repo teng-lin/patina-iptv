@@ -5,8 +5,11 @@
 //! signals. Secondary desktop player windows bind to an auxiliary surface's
 //! channel signal while keeping per-window pause/seek/zap state independent.
 
+use std::rc::Rc;
+
 use iptv_core::interruption::Interruption;
 use iptv_core::playback::PlaySource;
+use iptv_player_mpv::{PipProps, SeekProps, SourceProps};
 use iptv_presentation::browse_playback::Target as ZapTarget;
 use iptv_presentation::interruption::{Interruptions, Response as InterruptionResponse};
 use nsh_core::prelude::*;
@@ -80,36 +83,23 @@ impl PlaybackFacts {
     }
 }
 
-/// Native stream signal handles bound into [`PlayerStore`] by the root
-/// coordinator when constructing a main or secondary window store.
-#[derive(Clone, Copy)]
-pub(crate) struct SurfaceHandles {
-    surface: usize,
-    playing: Signal<Option<usize>>,
-    stream_key: Signal<Option<String>>,
-    main_key: Signal<Option<String>>,
-    vod: Signal<Option<(iptv_core::vod::Playing, PlaySource)>>,
-    recorded: Signal<Option<(iptv_core::recording::Job, PlaySource)>>,
-}
-
-impl SurfaceHandles {
-    pub(crate) fn new(
-        surface: usize,
-        playing: Signal<Option<usize>>,
-        stream_key: Signal<Option<String>>,
-        main_key: Signal<Option<String>>,
-        vod: Signal<Option<(iptv_core::vod::Playing, PlaySource)>>,
-        recorded: Signal<Option<(iptv_core::recording::Job, PlaySource)>>,
-    ) -> Self {
-        Self {
-            surface,
-            playing,
-            stream_key,
-            main_key,
-            vod,
-            recorded,
-        }
-    }
+/// Cross-owner hooks for [`PlayerStore`] video surfaces.
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub(crate) struct PlayerHooks {
+    pub(crate) surface_rect: Rc<dyn Fn(usize) -> (f32, f32, f32, f32)>,
+    pub(crate) source_prop: Rc<dyn Fn(usize) -> Option<SourceProps>>,
+    pub(crate) surface_paused: Rc<dyn Fn(usize) -> bool>,
+    pub(crate) surface_seek: Rc<dyn Fn(usize) -> Option<SeekProps>>,
+    pub(crate) picture_size: Rc<dyn Fn(usize) -> String>,
+    pub(crate) video_track: Rc<dyn Fn(usize) -> String>,
+    pub(crate) audio_track: Rc<dyn Fn(usize) -> String>,
+    pub(crate) text_track: Rc<dyn Fn(usize) -> String>,
+    pub(crate) surface_volume: Rc<dyn Fn(usize) -> u8>,
+    pub(crate) surface_muted: Rc<dyn Fn(usize) -> bool>,
+    pub(crate) surface_audio_delay: Rc<dyn Fn(usize) -> i32>,
+    pub(crate) surface_pip: Rc<dyn Fn(usize) -> Option<PipProps>>,
+    pub(crate) on_native_event: Rc<dyn Fn(usize, &NativeEvent)>,
 }
 
 /// Typed state transitions for [`PlayerStore`].
@@ -155,13 +145,22 @@ pub(crate) struct PlayerStore {
     main_key: Signal<Option<String>>,
     vod: Signal<Option<(iptv_core::vod::Playing, PlaySource)>>,
     recorded: Signal<Option<(iptv_core::recording::Job, PlaySource)>>,
+    hooks: Stored<PlayerHooks>,
 }
 
 impl PlayerStore {
-    pub(crate) fn new(handles: SurfaceHandles) -> Self {
+    pub(crate) fn new(
+        surface: usize,
+        playing: Signal<Option<usize>>,
+        stream_key: Signal<Option<String>>,
+        main_key: Signal<Option<String>>,
+        vod: Signal<Option<(iptv_core::vod::Playing, PlaySource)>>,
+        recorded: Signal<Option<(iptv_core::recording::Job, PlaySource)>>,
+        hooks: PlayerHooks,
+    ) -> Self {
         Self {
-            player_surface: handles.surface,
-            playing: handles.playing,
+            player_surface: surface,
+            playing,
             playback: signal(Playback::Live),
             paused: signal(false),
             player_status: signal("idle".to_owned()),
@@ -169,11 +168,16 @@ impl PlayerStore {
             touch_zapped: signal(false),
             seek_target: signal(None),
             interruptions: signal(Interruptions::default()),
-            stream_key: handles.stream_key,
-            main_key: handles.main_key,
-            vod: handles.vod,
-            recorded: handles.recorded,
+            stream_key,
+            main_key,
+            vod,
+            recorded,
+            hooks: stored(hooks),
         }
+    }
+
+    pub(crate) fn hooks(&self) -> PlayerHooks {
+        self.hooks.with(|h| h.clone())
     }
 
     pub(crate) fn surface(&self) -> usize {
@@ -294,6 +298,25 @@ impl PlayerStore {
 }
 
 #[cfg(test)]
+pub(crate) fn noop_hooks() -> PlayerHooks {
+    PlayerHooks {
+        surface_rect: Rc::new(|_| (0.0, 0.0, 0.0, 0.0)),
+        source_prop: Rc::new(|_| None),
+        surface_paused: Rc::new(|_| false),
+        surface_seek: Rc::new(|_| None),
+        picture_size: Rc::new(|_| String::new()),
+        video_track: Rc::new(|_| String::new()),
+        audio_track: Rc::new(|_| String::new()),
+        text_track: Rc::new(|_| String::new()),
+        surface_volume: Rc::new(|_| 100),
+        surface_muted: Rc::new(|_| false),
+        surface_audio_delay: Rc::new(|_| 0),
+        surface_pip: Rc::new(|_| None),
+        on_native_event: Rc::new(|_, _| {}),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -303,22 +326,24 @@ mod tests {
         let _entered = rt.enter();
         let (owner, ()) = nsh_core::element::create_root(|| {
             let aux_channel = signal(None);
-            let main = PlayerStore::new(SurfaceHandles {
-                surface: 0,
-                playing: signal(None),
-                stream_key: signal(None),
-                main_key: signal(None),
-                vod: signal(None),
-                recorded: signal(None),
-            });
-            let aux = PlayerStore::new(SurfaceHandles {
-                surface: 1,
-                playing: aux_channel,
-                stream_key: signal(None),
-                main_key: signal(None),
-                vod: signal(None),
-                recorded: signal(None),
-            });
+            let main = PlayerStore::new(
+                0,
+                signal(None),
+                signal(None),
+                signal(None),
+                signal(None),
+                signal(None),
+                noop_hooks(),
+            );
+            let aux = PlayerStore::new(
+                1,
+                aux_channel,
+                signal(None),
+                signal(None),
+                signal(None),
+                signal(None),
+                noop_hooks(),
+            );
 
             assert_eq!(main.surface(), 0);
             assert_eq!(aux.surface(), 1);

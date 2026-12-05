@@ -7,21 +7,22 @@ mod tests {
     use nsh_core::prelude::*;
 
     use crate::Playback;
-    use crate::stores::player::{PlayerStore, SurfaceHandles};
+    use crate::stores::player::{PlayerStore, noop_hooks};
 
     #[test]
     fn can_cast_live_allows_multiview_detour_and_android_pip_but_blocks_grid_and_desktop_pip() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (owner, ()) = nsh_core::element::create_root(|| {
-            let store = PlayerStore::new(SurfaceHandles::new(
+            let store = PlayerStore::new(
                 0,
                 signal(Some(1)),
                 signal(Some("ch-1".to_owned())),
                 signal(Some("ch-1".to_owned())),
                 signal(None),
                 signal(None),
-            ));
+                noop_hooks(),
+            );
             let facts = store.facts();
             assert!(facts.can_cast_live(false, false));
             // Desktop separate PiP window blocks casting.

@@ -634,7 +634,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     view()
         .flex_1()
         .bg(move || {
-            if video::backdrop_clear(ui) {
+            if crate::root::player::backdrop_clear(ui) {
                 rgba(0)
             } else {
                 rgb(crate::root::shared::theme(ui).background.window)
@@ -677,11 +677,11 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         .child(keyboard::bridge())
         .child(device_bridge)
         .child(panels::backdrop(ui))
-        .child(video::layer(ui, 0))
+        .child(video::layer(player_store, 0))
         .children((1..player::SURFACES).map(move |s| {
             when(
                 move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
-                move || video::layer(ui, s),
+                move || video::layer(player_store, s),
             )
         }))
         .child(ui_layers(

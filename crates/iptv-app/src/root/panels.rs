@@ -101,7 +101,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             display_hz: Rc::new(|| crate::wiring::device::display().map(|d| d.active.hz)),
             seek_elapsed: Rc::new(move || crate::playback::seek::elapsed(owner)),
             seek_target_active: Rc::new(move || crate::root::player::seek_target(owner).is_some()),
-            video_rect: Rc::new(move || crate::playback::video::rect(owner)),
+            video_rect: Rc::new(move || crate::root::player::rect(owner)),
             play_bar_captures: Rc::new(move || crate::root::play_bar::captures(owner)),
             main_health_status: Rc::new(move || {
                 let catch_up = matches!(

@@ -756,7 +756,7 @@ fn player_content(
             let w = crate::kit::viewport::size();
             return (0.0, 0.0, w.width.0, w.height.0);
         }
-        crate::playback::video::layout_rect(local, 0)
+        crate::root::player::layout_rect(local, 0)
     };
     crate::wiring::navigation::input_window(view().flex_1(), input)
         .test_id(&format!("auxiliary-player-{}", id.0))

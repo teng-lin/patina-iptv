@@ -1,41 +1,101 @@
 //! Root coordinator for [`PlayerStore`] and per-window [`Player`] handles.
 
+use std::rc::Rc;
+
 use iptv_core::interruption::Interruption;
+use iptv_player_mpv::{PlayerEvent, PlayerEventError, PlayerEventKind, SourceProps};
 use iptv_presentation::browse_playback::Target as ZapTarget;
 use iptv_presentation::interruption::Response as InterruptionResponse;
 use nsh_core::prelude::*;
 
-use crate::Playback;
 use crate::playback::player::Player;
-pub(crate) use crate::stores::player::{PlaybackFacts, PlayerCommand, PlayerStore, SurfaceHandles};
+pub(crate) use crate::stores::player::{PlaybackFacts, PlayerCommand, PlayerHooks, PlayerStore};
 use crate::stores::window::WindowStores;
+use crate::{Playback, ViewMode};
+
+fn build_hooks(owner: Owner) -> PlayerHooks {
+    let coord = VideoCoord(owner);
+    PlayerHooks {
+        surface_rect: Rc::new(move |surface| surface_rect(owner, surface)),
+        source_prop: Rc::new(move |surface| coord.source_prop(surface)),
+        surface_paused: Rc::new(move |surface| {
+            (surface == 0 && paused(owner)) || crate::playback::multiview::paused(owner, surface)
+        }),
+        surface_seek: Rc::new(move |surface| {
+            try_player(owner).and_then(|p| p.stream(surface).seek.get())
+        }),
+        picture_size: Rc::new(move |surface| {
+            let identity = crate::wiring::navigation::picture_identity(owner, surface);
+            crate::root::shared::picture_for_channel(owner, identity.as_deref())
+                .key()
+                .to_owned()
+        }),
+        video_track: Rc::new(move |surface| {
+            try_player(owner)
+                .map(|p| p.stream(surface).choice.with(|c| c.video.clone()))
+                .unwrap_or_default()
+        }),
+        audio_track: Rc::new(move |surface| {
+            try_player(owner)
+                .map(|p| p.stream(surface).choice.with(|c| c.audio.clone()))
+                .unwrap_or_default()
+        }),
+        text_track: Rc::new(move |surface| {
+            try_player(owner)
+                .map(|p| p.stream(surface).choice.with(|c| c.text.clone()))
+                .unwrap_or_default()
+        }),
+        surface_volume: Rc::new(move |surface| {
+            crate::root::player_windows::on_surface(owner, surface)
+                .map(|s| s.volume.level)
+                .unwrap_or_else(|| crate::root::media::volume_level(owner))
+        }),
+        surface_muted: Rc::new(move |surface| {
+            crate::root::player_windows::on_surface(owner, surface)
+                .map(|s| s.volume.muted)
+                .unwrap_or_else(|| crate::root::media::is_local_muted(owner))
+                || !crate::playback::multiview::audible(owner, surface)
+        }),
+        surface_audio_delay: Rc::new(move |surface| {
+            crate::root::player_windows::on_surface(owner, surface)
+                .map(|s| s.audio_delay)
+                .unwrap_or_else(|| crate::root::media::delay_ms(owner))
+        }),
+        surface_pip: Rc::new(move |surface| crate::playback::pip::prop(owner, surface)),
+        on_native_event: Rc::new(move |surface, e| coord.on_native_event(surface, e)),
+    }
+}
 
 pub(crate) fn build_player_store() -> (PlayerStore, Player) {
+    let owner = Owner::current();
     let player = Player::new();
     provide_context(player);
-    let store = PlayerStore::new(SurfaceHandles::new(
+    let store = PlayerStore::new(
         0,
         signal(None),
         player.stream(0).key,
         player.main().key,
         player.vod,
         player.recorded,
-    ));
+        build_hooks(owner),
+    );
     (store, player)
 }
 
 pub(crate) fn build_secondary_player_store(parent: Owner, surface: usize) -> (PlayerStore, Player) {
+    let owner = Owner::current();
     let parent_player = player(parent);
     let local = parent_player.for_window(surface);
     provide_context(local);
-    let store = PlayerStore::new(SurfaceHandles::new(
+    let store = PlayerStore::new(
         surface,
         parent_player.stream(surface).channel,
         local.stream(surface).key,
         local.main().key,
         local.vod,
         local.recorded,
-    ));
+        build_hooks(owner),
+    );
     (store, local)
 }
 
@@ -123,5 +183,281 @@ pub(crate) fn report_interruption(
 pub(crate) fn command(owner: Owner, cmd: PlayerCommand) {
     if let Some(store) = store(owner) {
         store.command(cmd);
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn synthetic_url(channel: usize, playback: Playback) -> Option<String> {
+    use crate::host::MOCK_SERVER;
+    Some(match playback {
+        Playback::Live => format!("{MOCK_SERVER}/ch{}/index.m3u8", channel % 3),
+        Playback::CatchUp { start, offset } => {
+            let s = crate::wiring::runtime_owner::schedule();
+            let p = s.program_at(channel, start);
+            let utc = iptv_core::guide::unix_of(&*s, p.start) + i64::from(offset);
+            let duration = (p.end - p.start) * 60 - offset;
+            format!(
+                "{MOCK_SERVER}/archive/ch{}/index.m3u8?utc={utc}&duration={duration}",
+                channel % 3
+            )
+        }
+    })
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn synthetic_url(_channel: usize, _playback: Playback) -> Option<String> {
+    None
+}
+
+pub(crate) fn rect(owner: Owner) -> (f32, f32, f32, f32) {
+    surface_rect(owner, 0)
+}
+
+pub(crate) fn surface_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) {
+    layout_rect(owner, surface)
+}
+
+pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) {
+    if crate::playback::pip::fills_app(owner) {
+        let w = crate::kit::viewport::size();
+        return match surface {
+            0 => (0.0, 0.0, w.width.0, w.height.0),
+            _ => (0.0, 0.0, 0.0, 0.0),
+        };
+    }
+    if crate::playback::multiview::is_open(owner) {
+        return crate::playback::multiview::surface_rect(owner, surface)
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
+    }
+    if surface != 0 {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let w = crate::kit::viewport::size();
+    if crate::root::chrome::mode(owner) != ViewMode::Guide {
+        crate::root::channels_list::preview_rect(owner, w.width.0, w.height.0)
+            .unwrap_or((0.0, 0.0, w.width.0, w.height.0))
+    } else {
+        crate::playback::panels::preview_rect()
+    }
+}
+
+pub(crate) fn backdrop_clear(owner: Owner) -> bool {
+    if !crate::host::video_under_page() {
+        return false;
+    }
+    let Some(p) = try_player(owner) else {
+        return false;
+    };
+    let stream = p.main();
+    VideoCoord(owner).plays(0)
+        && stream.source.with(Option::is_some)
+        && stream.rendered.get() == Some(stream.token.get())
+}
+
+#[derive(Clone, Copy)]
+struct VideoCoord(Owner);
+
+impl VideoCoord {
+    fn plays(self, surface: usize) -> bool {
+        let Some(p) = try_player(self.0) else {
+            return false;
+        };
+        if surface == 0 {
+            playing(self.0).is_some()
+                || crate::playback::player::resume::playing(self.0)
+                || p.recorded.with(Option::is_some)
+                || p.vod.with(Option::is_some)
+        } else {
+            p.stream(surface).channel.get().is_some()
+        }
+    }
+
+    fn source_prop(self, surface: usize) -> Option<SourceProps> {
+        let p = try_player(self.0)?;
+        let stream = p.stream(surface);
+        if !self.plays(surface) {
+            return None;
+        }
+        let token = stream.token.get();
+        let live = stream.live.get_untracked();
+        let reconnect = stream.reconnect.get_untracked();
+        stream.source.with(|s| {
+            s.as_ref().map(|s| SourceProps {
+                url: s.url.clone(),
+                public_only: s.public_only,
+                headers: s.headers.iter().cloned().collect(),
+                token,
+                live,
+                reconnect,
+            })
+        })
+    }
+
+    fn on_native_event(self, surface: usize, e: &NativeEvent) {
+        #[cfg(feature = "test-support")]
+        if e.name.as_ref() == "test.parental.lock" {
+            crate::wiring::runtime_owner::runtime().parental_lock();
+            return;
+        }
+        match PlayerEvent::decode(&e.name, &e.data) {
+            Ok(event) => self.on_event(surface, event),
+            Err(error) => self.on_unread(surface, error),
+        }
+    }
+
+    fn on_unread(self, surface: usize, error: PlayerEventError) {
+        let Some(player) = try_player(self.0) else {
+            return;
+        };
+        if !player.stream(surface).accepts_native(None) {
+            return;
+        }
+        let (kind, status) = match error {
+            PlayerEventError::UnknownName
+            | PlayerEventError::NoPosition
+            | PlayerEventError::NoRenderToken => return,
+            PlayerEventError::NoPacing(field) => {
+                crate::playback::pacing::on_malformed(self.0, surface, field);
+                return;
+            }
+            PlayerEventError::UnknownAction(action) => {
+                log::info!("iptv pip: {action}");
+                return;
+            }
+            PlayerEventError::UnknownAudio(change) => {
+                log::info!("iptv audio: {change}");
+                return;
+            }
+            PlayerEventError::UnknownState(name) => (PlayerEventKind::State, name),
+            PlayerEventError::NoSize { width, height } => {
+                if surface == 0 {
+                    crate::kit::startup::mark("video size");
+                }
+                (PlayerEventKind::Size, format!("{width}×{height}"))
+            }
+        };
+        self.report(surface, kind, status);
+    }
+
+    fn report(self, surface: usize, kind: PlayerEventKind, status: String) {
+        log::info!("iptv player {surface} {}: {status}", kind.wire());
+        if surface == 0 {
+            command(self.0, PlayerCommand::SetStatus(status));
+        }
+    }
+
+    fn on_event(self, surface: usize, event: PlayerEvent) {
+        let ui = self.0;
+        let Some(player) = try_player(ui) else {
+            return;
+        };
+        let stream = player.stream(surface);
+        let accepts = match &event {
+            PlayerEvent::PictureLost { token } => {
+                untracked(|| stream.token.try_get()) == Some(*token)
+            }
+            PlayerEvent::Reauthorize { token, .. }
+            | PlayerEvent::Timeline { token, .. }
+            | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),
+            PlayerEvent::Pip { .. } | PlayerEvent::PipAction(_) | PlayerEvent::Audio(_) => true,
+            PlayerEvent::Pacing(_) => true,
+            _ => stream.accepts_native(None),
+        };
+        if !accepts {
+            return;
+        }
+        let kind = event.kind();
+        let status = match event {
+            PlayerEvent::Reauthorize { allowed, .. } => {
+                crate::playback::player::reauthorize(ui, surface, allowed);
+                return;
+            }
+            PlayerEvent::Position { ms } => {
+                stream.position_ms.set(ms);
+                crate::playback::player::watch_time::observe(ui, surface, ms);
+                return;
+            }
+            PlayerEvent::Timeline {
+                token,
+                seek_id,
+                ms,
+                duration_ms,
+                seekable,
+            } => {
+                crate::playback::on_demand::observe(
+                    ui,
+                    surface,
+                    token,
+                    seek_id,
+                    ms,
+                    duration_ms,
+                    seekable,
+                );
+                return;
+            }
+            PlayerEvent::Tracks(tracks) => {
+                return crate::playback::media::on_tracks(ui, surface, tracks);
+            }
+            PlayerEvent::Format { fps, channels } => {
+                return crate::playback::media::on_format(ui, surface, fps, channels);
+            }
+            PlayerEvent::Pip {
+                supported,
+                tv,
+                active,
+            } => return crate::playback::pip::on_state(ui, supported, tv, active),
+            PlayerEvent::PipAction(action) => return crate::playback::pip::on_action(ui, action),
+            PlayerEvent::Audio(change) => {
+                return crate::playback::interruption::on_change(ui, surface, change);
+            }
+            PlayerEvent::Pacing(pacing) => {
+                if surface == 0 && stream.accepts_native(Some(pacing.token)) {
+                    crate::root::rate_match::pacing(ui, &pacing);
+                }
+                return crate::playback::pacing::on_pacing(ui, surface, pacing);
+            }
+            PlayerEvent::FirstRender { token } => {
+                #[cfg(feature = "test-support")]
+                crate::wiring::performance_probe::rendered(ui, surface, token);
+                if token == stream.token.get_untracked() {
+                    if surface == 0 {
+                        crate::kit::startup::mark("video rendered");
+                    }
+                    if stream.render_logged.get_untracked() != token {
+                        stream.render_logged.set(token);
+                        log::info!("iptv player {surface} {}: {token}", kind.wire());
+                    }
+                    if crate::host::video_under_page() {
+                        stream.rendered.set(Some(token));
+                    }
+                }
+                return;
+            }
+            PlayerEvent::PictureLost { token } => {
+                if stream.rendered.get_untracked() == Some(token) {
+                    stream.rendered.set(None);
+                }
+                return;
+            }
+            PlayerEvent::State(state) => {
+                crate::playback::player::on_state(ui, surface, state);
+                state.name().to_owned()
+            }
+            PlayerEvent::Size { width, height } => {
+                stream.size.set(Some((width as u32, height as u32)));
+                if surface == 0 {
+                    crate::kit::startup::mark("video size");
+                }
+                format!("{width}×{height}")
+            }
+            PlayerEvent::Error { code, http } => {
+                if crate::host::video_under_page() {
+                    stream.rendered.set(None);
+                }
+                crate::playback::player::on_error(ui, surface, &code, http);
+                format!("error {code}")
+            }
+        };
+        self.report(surface, kind, status);
     }
 }
