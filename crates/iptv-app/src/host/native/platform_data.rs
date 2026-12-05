@@ -147,34 +147,52 @@ pub extern "system" fn Java_com_hantekllc_iptvrs_host_TvActivity_flushPendingWri
     }
 }
 
-/// The owner a host callback acts for: the one the application root
-/// registered. A host callback runs off the application thread and outside
-/// any task, so it cannot be handed the shell's handle; the root leaves this
-/// `Send` one for it instead. It holds the owner weakly.
-static HOST_STOP: std::sync::Mutex<Option<iptv_runtime::HostHandle>> = std::sync::Mutex::new(None);
+/// The registry holds registrations weakly so it cannot keep a root alive.
+static HOST_STOP: std::sync::Mutex<Vec<std::sync::Weak<iptv_runtime::HostHandle>>> =
+    std::sync::Mutex::new(Vec::new());
 
-/// The application root's owner is the one a host stop flushes from now on.
-pub(crate) fn flush_on_host_stop(owner: iptv_runtime::HostHandle) {
-    *HOST_STOP
+/// Register the root and keep it registered until the cleanup is called or dropped.
+pub(crate) fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
+    let owner = std::sync::Arc::new(owner);
+    let mut roots = HOST_STOP
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    roots.retain(|root| root.strong_count() != 0);
+    roots.push(std::sync::Arc::downgrade(&owner));
+    move || drop(owner)
 }
 
-/// The registered root's owner; none before a root exists.
-#[cfg(any(target_os = "android", test, feature = "test-support"))]
+/// The newest registered live root's owner for test observations, if any.
+#[cfg(feature = "test-support")]
 pub fn host_handle() -> Option<iptv_runtime::HostHandle> {
-    HOST_STOP
+    let roots = HOST_STOP
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    roots
+        .iter()
+        .rev()
+        .find_map(|root| root.upgrade())
+        .as_deref()
+        .cloned()
 }
 
-/// Waits, at most `limit`, for the registered owner's queued file writes.
+/// Waits for live roots' queued file writes using one shared `limit`.
 #[cfg(any(target_os = "android", test, feature = "test-support"))]
 pub fn host_stop_flush(limit: std::time::Duration) -> bool {
     crate::host::diagnostics::flush();
-    // A host can stop before the application root exists.
-    host_handle().is_none_or(|owner| owner.flush_files(limit))
+    let started = std::time::Instant::now();
+    let owners: Vec<_> = HOST_STOP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .rev()
+        .filter_map(|root| root.upgrade().as_deref().cloned())
+        .collect();
+    let mut flushed = true;
+    for owner in owners {
+        flushed &= owner.flush_files(limit.saturating_sub(started.elapsed()));
+    }
+    flushed
 }
 
 /// Called before opening settings, the database, restore state, or any worker.
@@ -321,7 +339,7 @@ mod tests {
             }))
         };
         let root = owner("root");
-        flush_on_host_stop(root.host_handle());
+        let _registration = register_host_stop(root.host_handle());
         // Constructing (and using) another runtime does not re-register it.
         let other = owner("other");
         root.save_combined_channel("generated-root-channel");

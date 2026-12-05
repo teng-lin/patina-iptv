@@ -10,9 +10,10 @@ remains unverified.
 [The two-root tests](two_roots.rs) exercise the shared profile and encrypted
 catalog, distinct runtime owners, the native stop callback, diagnostic sink
 and startup marks, player observations, and the recorder's simulated
-inhibitor. The ignored assertions reproduce three faults for step F. Other
-checks in the tables identify existing coverage or where to exercise the
-state in a focused test.
+inhibitor. Three assertions cover the Step F fixes. Android uses its
+redacted process log and platform logcat. Continuous file mirroring is
+a desktop diagnostic sink. Other checks in the tables identify existing
+coverage or where to exercise the state in a focused test.
 
 ## App process statics
 
@@ -35,7 +36,7 @@ state in a focused test.
 | `host/native/casting/android.rs` `NEXT_LEASE` | Cast attach | Allocate a distinct lease ID | Android Cast instrumentation |
 | `host/native/credential_key.rs` `TEST_KEY` | `install_test_key` | Read the same synthetic key | Desktop shared encrypted profile |
 | `host/native/credential_key/android.rs` `KEY` | First Android Keystore-backed database key request | Reuse the app's key | Android profile reopen |
-| `host/native/diagnostics.rs` `ACTIVATED` | Storage activation and shutdown | Reuse activation for the same directory and retain it while a root still needs the sink | Desktop survivor log assertion |
+| `host/native/diagnostics.rs` `ACTIVATED` | Root storage guards and the restore worker | Reuse activation for the same directory and retain it while a root still needs the sink | Desktop survivor log assertion |
 | `host/native/diagnostics.rs` `ANDROID_INIT` | Loader reads the immutable initializer | Keep a single process startup hook | Android cold launch |
 | `host/native/diagnostics.rs` `ENV_LOGGER` | First platform sink lookup | Reuse the process logging filter | Desktop logging |
 | `host/native/diagnostics.rs` `ORIGIN` | Early init or first elapsed-time read | Reuse the process timing origin | Desktop startup diagnostics |
@@ -50,7 +51,7 @@ state in a focused test.
 | `host/native/keep_awake.rs` `FAILED` | Recorder schedule publication through `set` | Reflect the shared recorder's current inhibitor failure | Desktop simulated inhibitor failure |
 | `host/native/keep_awake.rs` `HELD` | Recorder schedule publication through `set` | Keep the shared recorder's inhibitor through UI teardown and release it when capture stops | Desktop inhibitor and capture survive root teardown, then release |
 | `host/native/platform_data.rs` `ANDROID_FILES` | JNI private-directory initialization | Reuse the same directory and reject a different one | Android same-process recreation |
-| `host/native/platform_data.rs` `HOST_STOP` | App root calls `flush_on_host_stop` | Flush the registered live owner. Closing the newer root must leave the older live root reachable | Desktop callback with a gated write |
+| `host/native/platform_data.rs` `HOST_STOP` | App root calls `register_host_stop` | Flush live registrations within one deadline for queued writes. Closing a root removes only its own registration | Desktop callback with a gated write |
 | `host/native/platform_data.rs` `TEST_DIRECTORY` | Test profile installer and native resolver | Use the same installed profile and reject replacement | Desktop shared encrypted profile |
 | `host/native/recording_host/android.rs` `HOST` | JNI recorder initialization | Reuse the VM and bridge class | Android Record now and service |
 | `host/native/simulator_entitlements.rs` `ENTITLEMENTS` | Static linker payload | Reuse the same entitlement section | iOS simulator bundle inspection |
@@ -68,7 +69,7 @@ state in a focused test.
 | `kit/startup.rs` `FALLBACK` | First fallback elapsed-time call | Reuse the process startup origin | Desktop startup instrumentation |
 | `kit/startup.rs` `MARKED` | Cold-start phase markers | Log each phase once per process | Desktop diagnostic log and startup unit test |
 | `playback/video.rs` `OPENS` | Player effect counts distinct sources per mounted surface | Preserve the process count and increment it for a real open | Desktop second-root tune |
-| `playback/video.rs` `SOURCED` | Every mounted player effect publishes its source presence | An idle root must preserve the first root's live-source observation | Desktop idle second root |
+| `playback/video.rs` `SOURCED` | Each mounted player binding contributes its source presence | Mounting or closing one player leaves other players' observations intact | Desktop idle second root |
 | `shell/back.rs` `LEAVE` | Host registers its leave callback | Reuse the host callback | Tizen platform Back |
 | `shell/input.rs` `REPEATS` | Keyboard dispatch test observation | Scope observations to the root that handled the input. The current probe has process-wide last-writer semantics | Desktop two-engine keyboard fixture |
 | `stores/backup.rs` `PICKERS_FOR_TEST` | `set_pickers_for_test` | Use the same picker capabilities | Desktop backup and diagnostic export fixtures |
@@ -91,7 +92,7 @@ engine may intentionally share that engine's slot.
 | `host/backup_documents.rs` `SHARE` | Android document capability report | Use the capabilities reported to its observer | Android backup picker |
 | `host/backup_documents.rs` `OPEN` | Android document capability report | Use the capabilities reported to its observer | Android backup picker |
 | `host/native/diagnostics.rs` `IN_PANIC` | Panic hook | Guard against recursion on the same thread | Desktop panic subprocess |
-| `host/web.rs` `HOST_STOP` | Browser root registration | Use the owner on its browser thread. Same-thread double mount is unverified | Browser visibility and teardown |
+| `host/web.rs` `HOST_STOP` | Browser root registration | Use the newest live registration on its browser thread. Same-thread double mount is unverified | Browser visibility and teardown |
 | `kit/fonts.rs` `FITTED` | Name measurement | Cache its own text engine's results | Desktop text-engine fixture |
 | `kit/i18n.rs` `WORDING_SETTINGS` | Temporary wording scope and its drop guard | Use its own scope | Desktop locale fixture |
 | `kit/toast.rs` `NOTICES` | Toast enqueue and expiry | Retain its own notices | Desktop toast scenarios |

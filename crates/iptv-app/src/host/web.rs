@@ -327,22 +327,33 @@ fn package_catalog(tag: &str) -> Option<String> {
 }
 
 thread_local! {
-    /// The root owner's handle, for the page's lifecycle (step 2) and the
-    /// headless helpers.
-    static HOST_STOP: std::cell::RefCell<Option<iptv_runtime::HostHandle>> =
-        const { std::cell::RefCell::new(None) };
+    /// Live root handles for the page's lifecycle and headless helpers.
+    static HOST_STOP: std::cell::RefCell<Vec<std::rc::Weak<iptv_runtime::HostHandle>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Keeps the root owner's handle. The page's lifecycle does not flush
-/// through it yet (step 2).
-pub(crate) fn flush_on_host_stop(owner: iptv_runtime::HostHandle) {
-    HOST_STOP.with(|stop| *stop.borrow_mut() = Some(owner));
+/// Register the root until its cleanup is called or dropped. The page's
+/// lifecycle does not flush through this handle yet.
+pub(crate) fn register_host_stop(owner: iptv_runtime::HostHandle) -> impl FnOnce() {
+    let owner = std::rc::Rc::new(owner);
+    HOST_STOP.with_borrow_mut(|roots| {
+        roots.retain(|root| root.strong_count() != 0);
+        roots.push(std::rc::Rc::downgrade(&owner));
+    });
+    move || drop(owner)
 }
 
-/// The root owner's handle (headless helpers).
+/// The newest registered live root's owner, if any.
 #[cfg(feature = "test-support")]
 pub(crate) fn host_handle() -> Option<iptv_runtime::HostHandle> {
-    HOST_STOP.with(|stop| stop.borrow().clone())
+    HOST_STOP.with_borrow(|roots| {
+        roots
+            .iter()
+            .rev()
+            .find_map(|root| root.upgrade())
+            .as_deref()
+            .cloned()
+    })
 }
 
 /// Time since the Unix epoch on the host's wall clock.

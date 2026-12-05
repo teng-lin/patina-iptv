@@ -2,7 +2,7 @@
 //! 1 MiB × 3 desktop log rotation (`patina.log`), and save/share delivery.
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,8 @@ const APPLE_OS_LOG_ENTRY_BYTES: usize = 960;
 static ORIGIN: OnceLock<Instant> = OnceLock::new();
 static PANIC_HOOK: Once = Once::new();
 static PANIC_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
-static ACTIVATED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+// All native roots in one process resolve the same private directory.
+static ACTIVATED: Mutex<Option<StorageState>> = Mutex::new(None);
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static ENV_LOGGER: OnceLock<Option<env_logger::Logger>> = OnceLock::new();
 
@@ -566,15 +567,81 @@ fn prune_expired_share_files(diag_dir: &Path) {
     }
 }
 
-pub(crate) fn activate_storage(logger: &'static DiagnosticLogger, directory: &Path) {
-    set_panic_dir(logger, directory);
-    let first_time = ACTIVATED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(directory.to_path_buf());
-    if !first_time {
-        return;
+struct StorageState {
+    directory: PathBuf,
+    roots: usize,
+    suspensions: usize,
+}
+
+pub(crate) struct StorageGuard(&'static DiagnosticLogger);
+
+pub(crate) fn activate_storage(
+    logger: &'static DiagnosticLogger,
+    directory: &Path,
+) -> StorageGuard {
+    let mut active = ACTIVATED.lock().unwrap_or_else(PoisonError::into_inner);
+    match active.as_mut() {
+        Some(storage) => {
+            debug_assert_eq!(storage.directory, directory);
+            storage.roots += 1;
+        }
+        None => {
+            open_storage(logger, directory);
+            *active = Some(StorageState {
+                directory: directory.to_owned(),
+                roots: 1,
+                suspensions: 0,
+            });
+        }
     }
+    StorageGuard(logger)
+}
+
+impl Drop for StorageGuard {
+    fn drop(&mut self) {
+        let mut active = ACTIVATED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(storage) = active.as_mut() {
+            storage.roots -= 1;
+            if storage.roots == 0 && storage.suspensions == 0 {
+                self.0.close_file_sink();
+                *active = None;
+            }
+        }
+    }
+}
+
+/// Suspend the process file writer while a worker replaces its directory.
+pub(crate) fn suspend_storage(logger: &'static DiagnosticLogger) -> impl Send {
+    struct Suspension(&'static DiagnosticLogger);
+
+    impl Drop for Suspension {
+        fn drop(&mut self) {
+            let mut active = ACTIVATED.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(storage) = active.as_mut() {
+                storage.suspensions -= 1;
+                if storage.suspensions == 0 {
+                    if storage.roots == 0 {
+                        *active = None;
+                    } else {
+                        open_storage(self.0, &storage.directory);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut active = ACTIVATED.lock().unwrap_or_else(PoisonError::into_inner);
+    active.as_mut().map(|storage| {
+        if storage.suspensions == 0 {
+            logger.close_file_sink();
+        }
+        storage.suspensions += 1;
+        Suspension(logger)
+    })
+}
+
+fn open_storage(logger: &'static DiagnosticLogger, directory: &Path) {
+    set_panic_dir(logger, directory);
     if let Ok(diag_dir) = ensure_diagnostics_dir(directory) {
         prune_expired_share_files(&diag_dir);
     }
@@ -593,14 +660,6 @@ pub(crate) fn activate_storage(logger: &'static DiagnosticLogger, directory: &Pa
     {
         logger.attach_file_sink(Arc::new(writer));
     }
-}
-
-pub(crate) fn shutdown(logger: &'static DiagnosticLogger) {
-    logger.close_file_sink();
-    ACTIVATED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clear();
 }
 
 pub(crate) fn summarize_previous_panic(text: &str, roots: &[String]) -> String {

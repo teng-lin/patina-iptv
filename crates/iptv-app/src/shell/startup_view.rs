@@ -330,9 +330,10 @@ fn run_effect(ui_owner: Owner, effect: Effect) {
                 let path = file.path.clone();
                 // The restore renames the data directory, which Windows refuses
                 // while the desktop log inside it is open.
-                crate::host::diagnostics::shutdown();
-                let restored = owner.recover_corrupt_restore_backup(path).await;
-                crate::host::diagnostics::activate_storage(&root);
+                let diagnostics = crate::host::diagnostics::suspend_storage();
+                let restored = owner
+                    .recover_corrupt_restore_backup(path, diagnostics)
+                    .await;
                 drop(file);
                 match restored {
                     Ok(_) => {

@@ -51,7 +51,7 @@ pub(crate) const PLATFORM: Platform = if cfg!(target_os = "android") {
 pub(crate) use clock::{offset_minutes, reload_time_zone};
 #[cfg(feature = "test-support")]
 pub(crate) use platform_data::host_handle;
-pub(crate) use platform_data::{flush_on_host_stop, initialize, resolve_data_dir};
+pub(crate) use platform_data::{initialize, register_host_stop, resolve_data_dir};
 pub(crate) use process::{log_library_base, process_age};
 
 /// Whether a capture runs while the desktop could not be kept awake

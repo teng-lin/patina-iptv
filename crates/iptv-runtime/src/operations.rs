@@ -189,9 +189,11 @@ impl Runtime {
 
     /// Validates `backup_path`, sets the positively-corrupt library aside into
     /// `recovered/`, activates the restored snapshot, and reloads settings.
+    /// The replacement guard stays with the worker if the UI drops its reply.
     pub async fn recover_corrupt_restore_backup(
         &self,
         backup_path: std::path::PathBuf,
+        replacement_guard: impl Send + 'static,
     ) -> Result<std::path::PathBuf, crate::backup::RecoveryRestoreError> {
         use crate::backup::{RecoveryRestoreError, error::Error as BackupError};
         use iptv_core::message::key;
@@ -202,6 +204,7 @@ impl Runtime {
         let worker = services.clone();
         let recovered = worker
             .spawn_blocking(move || {
+                let _replacement_guard = replacement_guard;
                 if !services.files().flush(std::time::Duration::from_secs(5)) {
                     return Err(RecoveryRestoreError::Backup(BackupError::from(key(
                         "Could not move the damaged library aside",

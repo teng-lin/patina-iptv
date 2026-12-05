@@ -55,7 +55,7 @@
 //! play on in a minimized window.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use iptv_player_mpv::{
     PlayerBindings, PlayerEvent, PlayerEventError, PlayerEventKind, SourceProps,
@@ -143,26 +143,49 @@ pub fn opens(surface: usize) -> u64 {
     OPENS.get(surface).map_or(0, |n| n.load(Ordering::Relaxed))
 }
 
-/// Whether surface `surface`'s player has a stream to play now (for
-/// tests: stopping playback takes it away).
+/// Whether any mounted player on `surface` has a source now.
 pub fn has_source(surface: usize) -> bool {
     SOURCED
         .get(surface)
-        .is_some_and(|s| s.load(Ordering::Relaxed))
+        .is_some_and(|s| s.load(Ordering::Relaxed) != 0)
 }
 
-static SOURCED: [AtomicBool; crate::playback::player::SURFACES] =
-    [const { AtomicBool::new(false) }; crate::playback::player::SURFACES];
+static SOURCED: [AtomicUsize; crate::playback::player::SURFACES] =
+    [const { AtomicUsize::new(0) }; crate::playback::player::SURFACES];
 
-/// Counts `source` as an open when its url or token differs from `last`'s.
-fn count_open(surface: usize, last: &RefCell<Option<(String, u64)>>, source: Option<&SourceProps>) {
-    let now = source.map(|s| (s.url.clone(), s.token));
-    let mut last = last.borrow_mut();
-    if now.is_some() && *last != now {
-        OPENS[surface].fetch_add(1, Ordering::Relaxed);
+/// Each binding contributes its own source presence for its mounted lifetime.
+struct SourceObservation {
+    surface: usize,
+    last: RefCell<Option<(String, u64)>>,
+}
+
+impl SourceObservation {
+    fn observe(&self, source: Option<&SourceProps>) {
+        let now = source.map(|s| (s.url.clone(), s.token));
+        let mut last = self.last.borrow_mut();
+        let sourced = &SOURCED[self.surface];
+        match (last.is_some(), now.is_some()) {
+            (false, true) => {
+                sourced.fetch_add(1, Ordering::Relaxed);
+            }
+            (true, false) => {
+                sourced.fetch_sub(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        if now.is_some() && *last != now {
+            OPENS[self.surface].fetch_add(1, Ordering::Relaxed);
+        }
+        *last = now;
     }
-    SOURCED[surface].store(now.is_some(), Ordering::Relaxed);
-    *last = now;
+}
+
+impl Drop for SourceObservation {
+    fn drop(&mut self) {
+        if self.last.get_mut().is_some() {
+            SOURCED[self.surface].fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Whether the backdrops under the video layer leave its rectangle
@@ -226,11 +249,14 @@ fn source_prop(ui: nsh_core::prelude::Owner, surface: usize) -> Option<SourcePro
 /// Player surface `surface` (0: the full-screen one).
 pub fn layer(ui: nsh_core::prelude::Owner, surface: usize) -> impl IntoElement {
     let stream = crate::root::player::player(ui).stream(surface);
-    let sent = RefCell::new(None);
+    let observation = SourceObservation {
+        surface,
+        last: RefCell::new(None),
+    };
     let props = PlayerBindings {
         source: Box::new(move || {
             let source = source_prop(ui, surface);
-            count_open(surface, &sent, source.as_ref());
+            observation.observe(source.as_ref());
             source
         }),
         paused: Box::new(move || {

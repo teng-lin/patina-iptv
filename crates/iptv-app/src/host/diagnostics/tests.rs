@@ -615,8 +615,7 @@ fn panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once() {
                 secret_path.display()
             );
         } else if mode == "next_run" {
-            super::activate_storage(&data_dir);
-            super::shutdown();
+            drop(super::activate_storage(&data_dir));
             let exported = super::export(&sample_header());
             assert!(
                 exported.contains("[last-panic]"),
@@ -632,8 +631,7 @@ fn panic_hook_persists_redacted_last_panic_and_next_launch_reports_it_once() {
             );
             return;
         } else if mode == "third_run" {
-            super::activate_storage(&data_dir);
-            super::shutdown();
+            drop(super::activate_storage(&data_dir));
             let exported = super::export(&sample_header());
             assert!(
                 exported.contains("[last-panic]"),

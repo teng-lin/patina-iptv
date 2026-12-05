@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 
+use crate::host::diagnostics::StorageGuard;
 use crate::wiring::runtime_owner::{runtime, schedule, with_runtime};
 use crate::wiring::tasks;
 
@@ -16,16 +17,23 @@ struct ShutdownState {
     open: Cell<bool>,
     drained: Cell<bool>,
     runtime: Rc<iptv_runtime::Runtime>,
+    diagnostics: Cell<Option<StorageGuard>>,
     tasks_owner: Cell<Option<Owner>>,
     ui_owner: Cell<Option<Owner>>,
 }
 
 impl ShutdownState {
-    fn new(runtime: Rc<iptv_runtime::Runtime>, tasks_owner: Owner, ui_owner: Owner) -> Rc<Self> {
+    fn new(
+        runtime: Rc<iptv_runtime::Runtime>,
+        diagnostics: StorageGuard,
+        tasks_owner: Owner,
+        ui_owner: Owner,
+    ) -> Rc<Self> {
         Rc::new(Self {
             open: Cell::new(true),
             drained: Cell::new(false),
             runtime,
+            diagnostics: Cell::new(Some(diagnostics)),
             tasks_owner: Cell::new(Some(tasks_owner)),
             ui_owner: Cell::new(Some(ui_owner)),
         })
@@ -71,20 +79,20 @@ impl ShutdownState {
                 if !runtime().drain_services() {
                     log::error!("iptv persistence: store did not drain at shutdown");
                 }
-                crate::host::diagnostics::shutdown();
             });
+            drop(self.diagnostics.take());
         }
     }
 }
 
 /// Startup: browse enabled playlists together when there is more than one,
 /// otherwise refresh the active source or open the wizard.
-pub(crate) fn start(ui: nsh_core::prelude::Owner) {
+pub(crate) fn start(ui: Owner, diagnostics: StorageGuard) {
     // Dedicated root owner for detached UI tasks so explicit shutdown can close
     // the ingress gate before cancelling tasks (e.g. a pending backup's `Busy`).
     let (tasks_owner, ()) = create_root(|| {});
     tasks::bind_owner(tasks_owner);
-    let shutdown = ShutdownState::new(runtime(), tasks_owner, ui);
+    let shutdown = ShutdownState::new(runtime(), diagnostics, tasks_owner, ui);
 
     runtime().bind_tasks(tasks::spawn_in_app, |duration| Box::pin(timer(duration)));
     {

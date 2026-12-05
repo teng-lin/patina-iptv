@@ -156,7 +156,6 @@ fn two_live_roots_share_storage_and_the_second_keeps_writing() {
 }
 
 #[test]
-#[ignore = "step F: closing either root detaches the process diagnostic file sink"]
 fn the_surviving_root_can_still_log_after_the_first_closes() {
     let Some(home) = isolated!() else { return };
     let Fixture { app, home, .. } = first(home);
@@ -180,16 +179,29 @@ fn the_surviving_root_can_still_log_after_the_first_closes() {
     assert_eq!(
         emit(&mut second),
         before + 1,
-        "shutting down the first root removed the second root's diagnostic file sink"
+        "the second root can still append after the first closes"
+    );
+    drop(second);
+
+    log::info!("iptv synthetic after both roots close");
+    iptv_app::flush_diagnostics();
+    assert!(
+        !fs::read_to_string(&disk_log)
+            .unwrap()
+            .contains("iptv synthetic after both roots close"),
+        "the final root releases the file sink"
     );
 }
 
 #[test]
-#[ignore = "step F: the idle second root overwrites the first root's player source probe"]
 fn mounting_an_idle_root_preserves_the_live_player_source() {
     let Some(home) = isolated!() else { return };
-    let mut first = first(home);
-    play(&mut first.app, "Local A");
+    let Fixture {
+        mut app,
+        home: _home,
+        ..
+    } = first(home);
+    play(&mut app, "Local A");
     assert!(iptv_app::player_has_source(0));
 
     let (_second, player) = second();
@@ -201,10 +213,14 @@ fn mounting_an_idle_root_preserves_the_live_player_source() {
         iptv_app::player_has_source(0),
         "the first root's player remains sourced when the second root mounts idle"
     );
+    drop(app);
+    assert!(
+        !iptv_app::player_has_source(0),
+        "closing the playing root clears its source while the idle root remains live"
+    );
 }
 
 #[test]
-#[ignore = "step F: the stop callback remains registered to a disposed newer root"]
 fn the_host_stop_still_flushes_the_older_live_root() {
     let Some(home) = isolated!() else { return };
     let mut first = first(home);
@@ -230,6 +246,32 @@ fn the_host_stop_still_flushes_the_older_live_root() {
     assert!(
         Arc::ptr_eq(&first_callbacks, &iptv_app::ui_callback_counter()),
         "the callback must target the surviving owner"
+    );
+    gate.release();
+    assert!(iptv_app::host_stop_flush(WAIT));
+}
+
+#[test]
+fn the_host_stop_waits_for_an_older_roots_write_while_both_are_live() {
+    let Some(home) = isolated!() else { return };
+    let mut first = first(home);
+    let registered = iptv_app::registered_host_for_test().expect("first root registered");
+    let (_second, _) = second();
+    assert!(iptv_app::host_stop_flush(WAIT));
+
+    let gate = registered
+        .hold_file_write()
+        .expect("first root's file writer");
+    play(&mut first.app, "Local A");
+    first
+        .app
+        .wait_outside("first root's file write reaches publication", WAIT, || {
+            gate.wait_entered(Duration::ZERO)
+        })
+        .unwrap();
+    assert!(
+        !iptv_app::host_stop_flush(Duration::ZERO),
+        "host stop must see the older live root's pending write"
     );
     gate.release();
     assert!(iptv_app::host_stop_flush(WAIT));

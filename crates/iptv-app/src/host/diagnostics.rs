@@ -392,13 +392,30 @@ pub(crate) fn set_panic_dir(directory: &Path) {
     wasm_support::set_panic_dir(&LOGGER, directory);
 }
 
-/// Activates post-recovery diagnostics: checks `last-panic.txt` and starts
-/// desktop log rotation once per locked storage root.
-pub(crate) fn activate_storage(directory: &Path) {
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use super::native::diagnostics::StorageGuard;
+
+#[cfg(target_family = "wasm")]
+pub(crate) struct StorageGuard;
+
+#[cfg(target_family = "wasm")]
+impl Drop for StorageGuard {
+    fn drop(&mut self) {
+        flush();
+    }
+}
+
+/// Keep post-recovery diagnostics active through this root's shutdown.
+pub(crate) fn activate_storage(directory: &Path) -> StorageGuard {
     #[cfg(not(target_family = "wasm"))]
-    super::native::diagnostics::activate_storage(&LOGGER, directory);
+    {
+        super::native::diagnostics::activate_storage(&LOGGER, directory)
+    }
     #[cfg(target_family = "wasm")]
-    wasm_support::activate_storage(&LOGGER, directory);
+    {
+        wasm_support::activate_storage(&LOGGER, directory);
+        StorageGuard
+    }
 }
 
 /// Flushes buffered diagnostic file writes before backgrounding or exit.
@@ -406,12 +423,16 @@ pub fn flush() {
     log::Log::flush(&LOGGER);
 }
 
-/// Flushes, detaches and closes background file writers during app teardown.
-pub(crate) fn shutdown() {
+/// Keep the file writer closed while recovery replaces the data directory.
+pub(crate) fn suspend_storage() -> impl Send {
     #[cfg(not(target_family = "wasm"))]
-    super::native::diagnostics::shutdown(&LOGGER);
+    {
+        super::native::diagnostics::suspend_storage(&LOGGER)
+    }
     #[cfg(target_family = "wasm")]
-    flush();
+    {
+        flush();
+    }
 }
 
 /// Formats the current diagnostic snapshot (header + `last-panic.txt` + buffer).
