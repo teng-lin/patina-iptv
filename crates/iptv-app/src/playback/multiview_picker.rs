@@ -477,7 +477,7 @@ fn channel_row(
                     format!(
                         "{}  {}",
                         clock(program.start),
-                        crate::guide::listing_labels::listing(
+                        crate::kit::listing_labels::listing(
                             catalog.listing(channel.index, program)
                         )
                     )

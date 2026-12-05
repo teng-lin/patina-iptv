@@ -1,12 +1,12 @@
 //! Guide views, schedule navigation, and channel lists.
 
-pub(crate) mod clock;
+pub(crate) use crate::kit::clock;
 pub(crate) mod fav_editor;
 pub(crate) mod favorites;
 pub(crate) mod grid;
 pub(crate) mod guide_clock;
 pub(crate) mod header;
-pub(crate) mod listing_labels;
+pub(crate) use crate::kit::listing_labels;
 pub(crate) mod lists;
 pub(crate) mod missing_favorites;
 pub(crate) mod numbers;

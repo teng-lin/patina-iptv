@@ -31,7 +31,7 @@ fn current(ui: nsh_core::prelude::Owner) -> Option<Target> {
         }
         Context::Guide
             if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
-                && crate::root::guide::focus_pane(ui) == crate::guide::Pane::Guide =>
+                && crate::root::guide::focus_pane(ui) == iptv_presentation::guide::Pane::Guide =>
         {
             let v = crate::guide::lists::view(ui);
             let focus = crate::root::guide::focus(ui);
@@ -177,7 +177,7 @@ pub fn dragged(ui: nsh_core::prelude::Owner) {
 /// list cannot scroll (at its top, dragging down), whose platform view may
 /// then report no scroll drag at all.
 pub fn watch_drags<E: Interactive>(list: E, ui: nsh_core::prelude::Owner) -> E {
-    let watch = stored(crate::guide::timeline::Threshold::default());
+    let watch = stored(iptv_presentation::guide::timeline::Threshold::default());
     list.on_touch(move |e: &nsh_core::TouchEvent| {
         // The first finger down is followed by its id; others are ignored.
         for p in e.points.iter().filter(|p| p.changed) {

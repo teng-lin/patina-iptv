@@ -14,7 +14,7 @@ pub(super) const TIMELINE_HEIGHT: f32 = 20.0;
 
 /// The program shown on the bar: the pending zap target when a channel switch
 /// is waiting to tune, otherwise the currently playing live or replayed program.
-pub(super) fn program(ui: nsh_core::prelude::Owner) -> (usize, crate::guide::Program) {
+pub(super) fn program(ui: nsh_core::prelude::Owner) -> (usize, iptv_core::guide::Program) {
     crate::root::shared::guide_data(ui);
     let schedule = crate::wiring::runtime_owner::schedule();
     if crate::root::player::playback(ui) == Playback::Live

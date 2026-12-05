@@ -384,10 +384,10 @@ fn top_bar(ui: nsh_core::prelude::Owner, panel: impl Fn() -> Rgba + Copy + 'stat
             text(move || {
                 crate::root::shared::guide_data(ui);
                 let s = crate::wiring::runtime_owner::schedule();
-                let unix = crate::guide::unix_of(&*s, crate::root::guide::focus_now(ui));
+                let unix = iptv_core::guide::unix_of(&*s, crate::root::guide::focus_now(ui));
                 date_time(
                     unix,
-                    crate::guide::clock::offset_minutes(unix),
+                    crate::kit::clock::offset_minutes(unix),
                     crate::kit::i18n::clock_style(),
                 )
             })

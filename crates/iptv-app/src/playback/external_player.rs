@@ -333,8 +333,8 @@ fn open_from(
     if !crate::playback::player::allow_guide_channel(channel) {
         return Outcome::Handled;
     }
-    let at = archive.map(|p| crate::guide::unix_of(&*schedule, p.start));
-    let clock = iptv_runtime::time::playback_clock(crate::guide::clock::wall_unix(), at);
+    let at = archive.map(|p| iptv_core::guide::unix_of(&*schedule, p.start));
+    let clock = iptv_runtime::time::playback_clock(crate::kit::clock::wall_unix(), at);
     let epoch = schedule.epoch_unix();
     let epg_offset = epg.epg_offset_minutes(local);
     let expected = authority.clone();
@@ -356,7 +356,7 @@ fn open_from(
             }
             let clock = iptv_runtime::time::playback_clock(
                 crate::time::wall_unix(),
-                Some(crate::guide::unix_of(&*schedule, program.start)),
+                Some(iptv_core::guide::unix_of(&*schedule, program.start)),
             );
             let offset = epg.minute(schedule.epoch_unix());
             (

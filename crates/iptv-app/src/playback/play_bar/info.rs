@@ -54,7 +54,7 @@ fn program_info(ui: nsh_core::prelude::Owner) -> Option<ProgramInfo> {
             crate::guide::lists::number(ui, channel),
             channel_name(channel)
         ),
-        title: crate::guide::listing_labels::listing(schedule.listing(channel, program)),
+        title: crate::kit::listing_labels::listing(schedule.listing(channel, program)),
         next,
     })
 }

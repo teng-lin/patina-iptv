@@ -14,6 +14,7 @@ pub(crate) mod menu;
 pub(crate) mod organization;
 pub(crate) mod parental;
 pub(crate) mod playlists;
+pub(crate) mod rate_match;
 pub(crate) mod recordings;
 pub(crate) mod remote_editor;
 pub(crate) mod search;

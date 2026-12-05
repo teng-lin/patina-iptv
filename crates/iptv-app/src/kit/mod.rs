@@ -2,6 +2,7 @@
 //! view mode, artwork loading, toasts, list rows, overlays, and input helpers.
 
 pub(crate) mod backup_words;
+pub(crate) mod clock;
 pub(crate) mod content_image;
 pub(crate) mod facts;
 pub(crate) mod fonts;
@@ -11,6 +12,7 @@ pub(crate) mod input;
 pub(crate) mod keyboard;
 pub mod layout;
 pub(crate) mod list_rows;
+pub(crate) mod listing_labels;
 pub(crate) mod mode;
 pub(crate) mod organization_words;
 pub(crate) mod overlay;

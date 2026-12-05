@@ -10,10 +10,10 @@ use iptv_presentation::player_info::{StreamFormat, badges, minutes_left, rates};
 use nsh_core::prelude::*;
 
 use super::WHITE;
-use crate::guide::{Airing, Program};
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, channel_name, clock, tint};
+use iptv_core::guide::{Airing, Program};
 
 const LOGO_W: f32 = 112.0;
 const LOGO_H: f32 = 63.0;
@@ -26,7 +26,7 @@ fn secondary() -> Rgba {
 pub(super) fn group_of(channel: usize) -> String {
     let s = crate::wiring::runtime_owner::schedule();
     iptv_core::lists::group_of(&*s, channel).map_or_else(String::new, |g| {
-        crate::guide::listing_labels::group(s.group_label(g))
+        crate::kit::listing_labels::group(s.group_label(g))
     })
 }
 
@@ -254,7 +254,7 @@ pub(super) fn info_card(
                             .recorded
                             .with(|r| r.as_ref().map(|(j, _)| j.request.title.clone()))
                             .unwrap_or_else(|| {
-                                crate::guide::listing_labels::listing(
+                                crate::kit::listing_labels::listing(
                                     crate::wiring::runtime_owner::schedule()
                                         .listing(channel(), now()),
                                 )
@@ -278,7 +278,7 @@ pub(super) fn info_card(
                                 ("time", (&clock(p.start)).into()),
                                 (
                                     "title",
-                                    (&crate::guide::listing_labels::listing(
+                                    (&crate::kit::listing_labels::listing(
                                         crate::wiring::runtime_owner::schedule()
                                             .listing(channel(), p),
                                     ))
@@ -343,7 +343,7 @@ pub(super) fn banner(
                 )
                 .child(
                     text(move || {
-                        crate::guide::listing_labels::listing(
+                        crate::kit::listing_labels::listing(
                             crate::wiring::runtime_owner::schedule()
                                 .listing(channel(), program(ui).1),
                         )

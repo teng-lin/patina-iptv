@@ -76,7 +76,7 @@ pub fn synthetic_url(channel: usize, playback: crate::Playback) -> Option<String
         crate::Playback::CatchUp { start, offset } => {
             let s = crate::wiring::runtime_owner::schedule();
             let p = s.program_at(channel, start);
-            let utc = crate::guide::unix_of(&*s, p.start) + i64::from(offset);
+            let utc = iptv_core::guide::unix_of(&*s, p.start) + i64::from(offset);
             let duration = (p.end - p.start) * 60 - offset;
             format!(
                 "{MOCK_SERVER}/archive/ch{}/index.m3u8?utc={utc}&duration={duration}",

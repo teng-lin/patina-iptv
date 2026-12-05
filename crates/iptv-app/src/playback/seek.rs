@@ -65,7 +65,7 @@ fn program(owner: Owner) -> Option<(i32, i32, i32)> {
     let schedule = crate::wiring::runtime_owner::schedule();
     let p = schedule.program_at(channel, start);
     let length = (p.end - p.start) * 60;
-    let aired = crate::guide::clock::wall_unix() - crate::guide::unix_of(&*schedule, p.start);
+    let aired = crate::kit::clock::wall_unix() - iptv_core::guide::unix_of(&*schedule, p.start);
     let limit = length.min(i32::try_from(aired).unwrap_or(i32::MAX)) - END_MARGIN;
     Some((offset, length, limit.max(0)))
 }

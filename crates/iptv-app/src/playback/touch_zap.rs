@@ -381,7 +381,7 @@ pub(crate) fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                                 let channel = channel();
                                 let schedule = schedule_now();
                                 let now = crate::root::guide::focus_now(ui);
-                                crate::guide::listing_labels::listing(
+                                crate::kit::listing_labels::listing(
                                     schedule.listing(channel, schedule.program_at(channel, now)),
                                 )
                             })

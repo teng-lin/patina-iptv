@@ -6,9 +6,9 @@ use crate::guide::lists;
 use crate::kit::layout::GuideHeader;
 use nsh_core::prelude::*;
 
-use crate::guide::Pane;
 use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::Scale;
+use iptv_presentation::guide::Pane;
 
 /// The groups column's width at full size (scaled with the guide).
 pub const GROUPS_W: f32 = 260.0;

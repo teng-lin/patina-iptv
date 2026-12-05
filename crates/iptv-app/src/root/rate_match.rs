@@ -1,10 +1,8 @@
 //! Root wiring for [`RateMatchStore`].
 
-use std::time::Duration;
-
-use iptv_player_mpv::{Connection, DisplayHdr, DisplayModeProps, MatchPreference, ModeState};
+use iptv_player_mpv::{Connection, DisplayHdr, MatchPreference, ModeState};
 use iptv_presentation::rate_match::{
-    Ack, Answer, Display, Hdr, Memory, Mode, NOTICE_MS, Pacing, Preference, Scene, Source, TRIAL_MS,
+    Ack, Answer, Display, Hdr, Mode, NOTICE_MS, Pacing, Preference, Scene, Source, TRIAL_MS,
 };
 use iptv_presentation::settings::screen::Offer;
 use iptv_settings::{Target, keys};
@@ -12,65 +10,11 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
-use crate::kit::i18n::tr;
 use crate::kit::overlay::Overlay;
-use crate::stores::rate_match::{RateMatchPort, RateMatchStore};
+use crate::shell::ports::rate_match::LiveRateMatchPort;
+use crate::stores::rate_match::RateMatchStore;
 use crate::stores::window::WindowStores;
 use crate::{Playback, ViewMode};
-
-const FILE: &str = "display_modes";
-
-struct LiveRateMatchPort {
-    owner: Owner,
-    epoch: Instant,
-}
-
-impl RateMatchPort for LiveRateMatchPort {
-    fn now_ms(&self) -> u64 {
-        nsh_core::time::now()
-            .saturating_duration_since(self.epoch)
-            .as_millis() as u64
-    }
-
-    fn schedule_timeout(&self, duration: Duration, on_fire: Box<dyn FnOnce()>) {
-        self.owner.run(|| {
-            drop(set_timeout(duration, on_fire));
-        });
-    }
-
-    fn request_display_mode(&self, mode_id: Option<u32>, request_serial: u64) {
-        crate::wiring::device::request_display_mode(DisplayModeProps {
-            mode_id,
-            request: request_serial,
-        });
-    }
-
-    fn load_memory(&self) -> Option<Memory> {
-        let path = crate::wiring::data::data_dir().join(FILE);
-        Memory::decode(&std::fs::read_to_string(path).ok()?)
-    }
-
-    fn save_memory(&self, memory: &Memory, lasting: bool) {
-        let path = crate::wiring::data::data_dir().join(FILE);
-        let result = if memory.is_empty() {
-            match std::fs::remove_file(&path) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                other => other,
-            }
-        } else if let Some(text) = memory.encode().filter(|_| lasting) {
-            std::fs::write(&path, text)
-        } else {
-            Ok(())
-        };
-        if let Err(error) = result {
-            log::warn!("iptv rate match: modes not stored ({:?})", error.kind());
-        }
-    }
-
-    fn announce_prompt(&self) {
-        announce_for_accessibility(tr("Keep this picture mode? Back reverts."));
-    }
-}
 
 fn store(owner: Owner) -> Option<RateMatchStore> {
     WindowStores::of(owner).rate_match
@@ -151,7 +95,7 @@ fn stretched(at_least: u64) -> u64 {
 
 /// Creates the main window's [`RateMatchStore`].
 pub(crate) fn build_rate_match_store(owner: Owner, epoch: Instant) -> RateMatchStore {
-    RateMatchStore::new(LiveRateMatchPort { owner, epoch })
+    owner.run(|| RateMatchStore::new(LiveRateMatchPort::new(crate::wiring::data::data_dir, epoch)))
 }
 
 /// Binds reactive display, source, scene, and mode-report feeds to [`RateMatchStore`].

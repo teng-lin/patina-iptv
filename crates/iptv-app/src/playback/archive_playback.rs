@@ -31,7 +31,7 @@ impl Choice {
                 program.start,
                 0,
             )?,
-            end: crate::guide::unix_of(schedule, program.end),
+            end: iptv_core::guide::unix_of(schedule, program.end),
             authority,
         })
     }
@@ -50,7 +50,7 @@ impl Choice {
         if (self.playing_context && playing != Some(channel))
             || authority != self.authority
             || program.start != start
-            || crate::guide::unix_of(schedule, program.end) != self.end
+            || iptv_core::guide::unix_of(schedule, program.end) != self.end
             || !program.can_replay(now, schedule.catchup_days(channel))
         {
             return None;
@@ -300,8 +300,11 @@ mod tests {
         let (channel, remapped) = choice.remap(&after, after.minute(NOW), None).unwrap();
         assert_eq!(channel, 1);
         assert_eq!(after.channel_key(channel), before.channel_key(0));
-        assert_eq!(crate::guide::unix_of(&after, remapped.start), NOW - 3600);
-        assert_eq!(crate::guide::unix_of(&after, remapped.end), NOW - 1800);
+        assert_eq!(
+            iptv_core::guide::unix_of(&after, remapped.start),
+            NOW - 3600
+        );
+        assert_eq!(iptv_core::guide::unix_of(&after, remapped.end), NOW - 1800);
     }
 
     #[test]
