@@ -1,39 +1,14 @@
 //! Root wiring for [`PanelsStore`].
 
-use std::time::Duration;
-
 use iptv_presentation::panels::{Panels, Pick, Shown};
 use iptv_search::ChannelId;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
+use crate::shell::ports::panels::LivePanelsPort;
+use crate::stores::panels::PanelsStore;
 pub(crate) use crate::stores::panels::{PanelCommand, SwipePreview};
-use crate::stores::panels::{PanelsPort, PanelsStore};
 use crate::stores::window::WindowStores;
-
-struct LivePanelsPort {
-    epoch: Instant,
-}
-
-impl PanelsPort for LivePanelsPort {
-    fn now_ms(&self) -> u64 {
-        nsh_core::time::now()
-            .saturating_duration_since(self.epoch)
-            .as_millis() as u64
-    }
-
-    fn assistive(&self) -> bool {
-        crate::wiring::device::assistive()
-    }
-
-    fn schedule_at(&self, at_ms: u64, on_fire: Box<dyn FnOnce()>) {
-        let target = self.epoch + Duration::from_millis(at_ms);
-        drop(spawn(async move {
-            timer_until(target).await;
-            on_fire();
-        }));
-    }
-}
 
 fn store(owner: Owner) -> Option<PanelsStore> {
     WindowStores::of(owner).panels
@@ -41,7 +16,7 @@ fn store(owner: Owner) -> Option<PanelsStore> {
 
 /// Creates and binds a window's [`PanelsStore`].
 pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
-    let store = PanelsStore::new(LivePanelsPort { epoch });
+    let store = PanelsStore::new(LivePanelsPort::new(epoch));
     store.bind_auto_hide();
     store
 }

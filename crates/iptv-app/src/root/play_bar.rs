@@ -1,33 +1,13 @@
 //! Root wiring for [`PlayBarStore`].
 
-use std::time::Duration;
-
 use iptv_presentation::play_bar::Control;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
+use crate::shell::ports::play_bar::LivePlayBarPort;
 pub(crate) use crate::stores::play_bar::PlayBarCommand;
-use crate::stores::play_bar::{PlayBarPort, PlayBarStore};
+use crate::stores::play_bar::PlayBarStore;
 use crate::stores::window::WindowStores;
-
-struct LivePlayBarPort {
-    owner: Owner,
-    epoch: Instant,
-}
-
-impl PlayBarPort for LivePlayBarPort {
-    fn now_ms(&self) -> u64 {
-        nsh_core::time::now()
-            .saturating_duration_since(self.epoch)
-            .as_millis() as u64
-    }
-
-    fn schedule_timeout(&self, duration: Duration, on_fire: Box<dyn FnOnce()>) {
-        self.owner.run(|| {
-            let _task = set_timeout(duration, on_fire);
-        });
-    }
-}
 
 fn store(owner: Owner) -> Option<PlayBarStore> {
     WindowStores::of(owner).play_bar
@@ -35,7 +15,7 @@ fn store(owner: Owner) -> Option<PlayBarStore> {
 
 /// Creates a window's [`PlayBarStore`].
 pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore {
-    PlayBarStore::new(LivePlayBarPort { owner, epoch })
+    owner.run(|| PlayBarStore::new(LivePlayBarPort::new(epoch)))
 }
 
 pub(crate) fn shown(owner: Owner) -> bool {

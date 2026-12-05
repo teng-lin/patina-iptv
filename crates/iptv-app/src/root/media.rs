@@ -1,29 +1,12 @@
 //! Root wiring for [`MediaStore`].
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use nsh_core::prelude::*;
-use nsh_core::time::Instant;
 
-use crate::stores::media::{MediaHooks, MediaPort, MediaStore};
+use crate::shell::ports::media::LiveMediaPort;
+use crate::stores::media::{MediaHooks, MediaStore};
 use crate::stores::window::WindowStores;
-
-struct LiveMediaPort {
-    epoch: Instant,
-}
-
-impl MediaPort for LiveMediaPort {
-    fn now_ms(&self) -> u64 {
-        nsh_core::time::now()
-            .saturating_duration_since(self.epoch)
-            .as_millis() as u64
-    }
-
-    fn schedule_timeout(&self, duration: Duration, on_fire: Box<dyn FnOnce()>) {
-        let _task = set_timeout(duration, on_fire);
-    }
-}
 
 fn store(owner: Owner) -> Option<MediaStore> {
     WindowStores::of(owner).media
@@ -53,7 +36,7 @@ pub(crate) fn build_media_store(
             crate::playback::player_keys::stop_playback(ui);
         }),
     };
-    MediaStore::new(LiveMediaPort { epoch }, hooks)
+    MediaStore::new(LiveMediaPort::new(epoch), hooks)
 }
 
 pub(crate) fn volume_level(owner: Owner) -> u8 {
