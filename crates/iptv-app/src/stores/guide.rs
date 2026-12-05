@@ -129,6 +129,29 @@ pub(crate) enum GuideCommand {
     SetPanAnchor(Option<PanAnchor>),
 }
 
+/// Cross-owner hooks for [`GuideStore`] views.
+#[derive(Clone)]
+pub(crate) struct GuideHooks {
+    pub(crate) rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
+    pub(crate) tap_rail: Rc<dyn Fn(usize)>,
+    pub(crate) header_height: Rc<dyn Fn() -> f32>,
+    pub(crate) surface_bg: Rc<dyn Fn(u32) -> Rgba>,
+    pub(crate) guide_chrome_pointer_events: Rc<dyn Fn() -> PointerEvents>,
+}
+
+#[cfg(test)]
+impl Default for GuideHooks {
+    fn default() -> Self {
+        Self {
+            rail_items: Rc::new(Vec::new),
+            tap_rail: Rc::new(|_| {}),
+            header_height: Rc::new(|| 0.0),
+            surface_bg: Rc::new(rgb),
+            guide_chrome_pointer_events: Rc::new(|| PointerEvents::Auto),
+        }
+    }
+}
+
 /// Per-window guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideStore {
@@ -140,10 +163,11 @@ pub(crate) struct GuideStore {
     preview_wait: Stored<u64>,
     list: Signal<Rc<ChannelList>>,
     visible_rows: Signal<Option<(usize, usize)>>,
+    hooks: Stored<GuideHooks>,
 }
 
 impl GuideStore {
-    pub(crate) fn new(initial_list: Rc<ChannelList>) -> Self {
+    pub(crate) fn new(initial_list: Rc<ChannelList>, hooks: GuideHooks) -> Self {
         Self {
             focus: signal(Focus::default()),
             browse_playback: signal(BrowsePlayback::default()),
@@ -153,12 +177,13 @@ impl GuideStore {
             preview_wait: stored(0),
             list: signal(initial_list),
             visible_rows: signal(None),
+            hooks: stored(hooks),
         }
     }
 
     /// Seeds a secondary player window's guide from the main window's current
     /// focus (snapped to `now`) and channel list snapshot.
-    pub(crate) fn new_secondary(parent: Self) -> Self {
+    pub(crate) fn new_secondary(parent: Self, hooks: GuideHooks) -> Self {
         let mut focus = parent.focus.get_untracked();
         focus.cursor = focus.now;
         focus.window = home_window(focus.now);
@@ -175,7 +200,12 @@ impl GuideStore {
             preview_wait: stored(0),
             list: signal(list),
             visible_rows: signal(None),
+            hooks: stored(hooks),
         }
+    }
+
+    pub(crate) fn hooks(self) -> GuideHooks {
+        self.hooks.with(|h| h.clone())
     }
 
     pub(crate) fn facts(&self) -> GuideFacts {
@@ -541,7 +571,7 @@ mod tests {
                 &[],
                 &[],
             ));
-            let store = GuideStore::new(list);
+            let store = GuideStore::new(list, GuideHooks::default());
             let facts = store.facts();
             assert_eq!(facts.channel_number(0, &schedule), 1);
         });
@@ -553,7 +583,10 @@ mod tests {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (owner, (store, minute)) = create_root(|| {
-            let store = GuideStore::new(Rc::new(ChannelList::new(0, Vec::new())));
+            let store = GuideStore::new(
+                Rc::new(ChannelList::new(0, Vec::new())),
+                GuideHooks::default(),
+            );
             let minute = computed(move || store.focus_now());
             (store, minute)
         });
@@ -571,7 +604,10 @@ mod tests {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (owner, ()) = create_root(|| {
-            let main = GuideStore::new(Rc::new(ChannelList::new(0, Vec::new())));
+            let main = GuideStore::new(
+                Rc::new(ChannelList::new(0, Vec::new())),
+                GuideHooks::default(),
+            );
             main.command(GuideCommand::Tick {
                 now: 120,
                 view: empty_view(),
@@ -581,7 +617,7 @@ mod tests {
                 cursor: 300,
                 window: 300,
             });
-            let secondary = GuideStore::new_secondary(main);
+            let secondary = GuideStore::new_secondary(main, GuideHooks::default());
             assert_eq!(secondary.focus_now_untracked(), 120);
             assert_eq!(secondary.focus_untracked().cursor, 120);
             assert_eq!(secondary.focus_untracked().window, home_window(120));
@@ -613,7 +649,7 @@ mod tests {
                 &[],
             ));
             let view = ListView::new(schedule.clone(), list.clone());
-            let store = GuideStore::new(list);
+            let store = GuideStore::new(list, GuideHooks::default());
             let policy = Policy {
                 autoplay: true,
                 delay_ms: 500,

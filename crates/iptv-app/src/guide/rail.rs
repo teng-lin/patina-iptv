@@ -11,8 +11,10 @@ use iptv_presentation::guide::Pane;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::LIST_ITEM;
 use crate::kit::scale::Scale;
+use crate::stores::guide::{GuideCommand, GuideStore};
 use crate::theme::{FOCUSED_CELL, FOCUSED_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
 
@@ -29,24 +31,25 @@ fn item_height_for(available: f32, count: usize) -> f32 {
     (available / count - ITEM_MARGIN * 2.0).clamp(0.0, ITEM_H)
 }
 
-fn item_height(ui: nsh_core::prelude::Owner) -> f32 {
+fn item_height(store: GuideStore) -> f32 {
     // Background recorder startup can mount the main window while it has no
     // surface. Keep the rail's hit targets usable when that window is shown.
     if crate::kit::viewport::size().height.0 <= 0.0 {
         return ITEM_H;
     }
+    let hooks = store.hooks();
     let inset = safe_area();
     let available = crate::kit::viewport::size().height.0
-        - crate::playback::panels::header_now().0
+        - (hooks.header_height)()
         - inset.top.0
         - inset.bottom.0
         - 16.0;
-    item_height_for(available.max(0.0), crate::guide::lists::rail(ui).len())
+    item_height_for(available.max(0.0), (hooks.rail_items)().len())
 }
 
 /// The rail's width now (0 while the guide has the focus).
-pub fn width(owner: Owner) -> f32 {
-    match crate::root::guide::focus(owner).layout_pane() {
+pub(crate) fn width(store: GuideStore) -> f32 {
+    match store.focus().layout_pane() {
         Pane::Guide | Pane::Preview => 0.0,
         Pane::Groups => RAIL_W,
         Pane::Rail => RAIL_W + (RAIL_OPEN_W - RAIL_W) * crate::kit::scale::now(),
@@ -71,18 +74,20 @@ pub(crate) fn icon(item: RailItem) -> ImageSrc {
     crate::kit::ui_kit::icons::rail(item)
 }
 
-fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl IntoElement {
+fn item_view(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    item: RailItem,
+) -> impl IntoElement {
     // Its place in the rail now (discovery shelves follow imported VOD).
-    let index = move || {
-        crate::guide::lists::rail(ui)
-            .iter()
-            .position(|&i| i == item)
-    };
-    let open = move || crate::root::guide::focus(ui).layout_pane() == Pane::Rail;
+    let index = move || (store.hooks().rail_items)().iter().position(|&i| i == item);
+    let open = move || store.focus().layout_pane() == Pane::Rail;
     let focused = move || {
-        let focus = crate::root::guide::focus(ui);
+        let focus = store.focus();
         open()
-            && crate::root::chrome::keys_shown(ui)
+            && kit.keys_shown()
             && index().is_some()
             && focus.pane == Pane::Rail
             && focus.rail == item
@@ -91,7 +96,7 @@ fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl 
         if focused() {
             rgb(FOCUSED_TEXT)
         } else if item == RailItem::Tv {
-            rgb(crate::root::shared::theme(ui).accent.light)
+            rgb(kit.with_theme(|t| t.accent.light))
         } else {
             tint(WHITE, TEXT_SECONDARY_ALPHA)
         }
@@ -105,7 +110,7 @@ fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl 
         })
         .h(move || {
             px(if index().is_some() {
-                item_height(ui)
+                item_height(store)
             } else {
                 0.0
             })
@@ -129,14 +134,14 @@ fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl 
         // TalkBack, tests).
         .label(move || label(item))
         .on_press(move || {
-            crate::root::chrome::touched(ui);
+            touch.notify();
             if let Some(i) = index() {
-                crate::guide::lists::tap_rail(ui, i);
+                (store.hooks().tap_rail)(i);
             }
         })
         .child(
             svg(icon(item))
-                .size(move || px(item_height(ui).min(ICON)))
+                .size(move || px(item_height(store).min(ICON)))
                 .flex_shrink_0()
                 .text_color(color),
         )
@@ -149,7 +154,7 @@ fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl 
                 .accessibility_elements_hidden(move || !open())
                 .opacity(move || if open() { 1.0_f32 } else { 0.0 })
                 .text_size(move || {
-                    let room = item_height(ui) * 0.8 / font_scale().max(1.0);
+                    let room = item_height(store) * 0.8 / font_scale().max(1.0);
                     px(size.text_px(LIST_ITEM).0.min(room))
                 })
                 .text_color(color),
@@ -157,12 +162,14 @@ fn item_view(ui: nsh_core::prelude::Owner, size: Scale, item: RailItem) -> impl 
 }
 
 /// The rail: top items, then Playlists and Settings at the bottom.
-pub fn column(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+pub(crate) fn column(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let size = Scale::new();
+    let hooks = store.hooks();
+    let retain_items = hooks.rail_items.clone();
     effect(move || {
-        let items = crate::guide::lists::rail(ui);
-        if !items.contains(&crate::root::guide::focus_untracked(ui).rail) {
-            crate::root::guide::command(ui, crate::root::guide::GuideCommand::RetainRail(items));
+        let items = retain_items();
+        if !items.contains(&store.focus_untracked().rail) {
+            store.command(GuideCommand::RetainRail(items));
         }
     });
     let part = move |bottom: bool| {
@@ -174,19 +181,19 @@ pub fn column(ui: nsh_core::prelude::Owner) -> impl IntoElement {
             })
             .into_iter()
             .filter(move |i| i.at_bottom() == bottom)
-            .map(move |item| item_view(ui, size, item)),
+            .map(move |item| item_view(store, kit, touch, size, item)),
         )
     };
+    let pointer_events = hooks.guide_chrome_pointer_events.clone();
+    let surface_bg = hooks.surface_bg.clone();
     view()
         .test_id("navigation-rail")
-        .pointer_events(crate::wiring::navigation::guide_chrome_pointer_events)
-        .w(move || px(width(ui)))
+        .pointer_events(move || pointer_events())
+        .w(move || px(width(store)))
         .overflow_hidden()
         .py(px(8.0))
         .pb_safe_area()
-        .bg(move || {
-            crate::root::chrome::surface(ui, crate::root::shared::theme(ui).background.panel)
-        })
+        .bg(move || surface_bg(kit.with_theme(|t| t.background.panel)))
         .child(part(false))
         .child(view().flex_1())
         .child(part(true))

@@ -96,7 +96,7 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         }));
     }
     let rail_width = move || {
-        let width = crate::guide::rail::width(ui);
+        let width = crate::root::guide::rail_width(ui);
         if video_under_page && clear() {
             let w = crate::kit::viewport::size();
             let top = safe_area().top.0 + header_now().0;

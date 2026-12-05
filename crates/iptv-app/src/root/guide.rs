@@ -8,23 +8,42 @@ use iptv_presentation::guide::{Focus, Pane};
 use iptv_presentation::lists::{ChannelList, ListView};
 use nsh_core::prelude::*;
 
-pub(crate) use crate::stores::guide::{FocusStep, GuideCommand, GuideFacts, GuideStore};
+pub(crate) use crate::stores::guide::{
+    FocusStep, GuideCommand, GuideFacts, GuideHooks, GuideStore,
+};
 use crate::stores::window::WindowStores;
 
-pub(crate) fn build_guide_store() -> GuideStore {
+fn hooks(owner: Owner) -> GuideHooks {
+    GuideHooks {
+        rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
+        tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
+        header_height: Rc::new(|| crate::playback::panels::header_now().0),
+        surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
+        guide_chrome_pointer_events: Rc::new(
+            crate::wiring::navigation::guide_chrome_pointer_events,
+        ),
+    }
+}
+
+pub(crate) fn build_guide_store(owner: Owner) -> GuideStore {
     let initial = Rc::new(ChannelList::build(
         iptv_presentation::lists::ALL,
         &*crate::wiring::runtime_owner::schedule(),
         &[],
         &[],
     ));
-    GuideStore::new(initial)
+    GuideStore::new(initial, hooks(owner))
 }
 
-pub(crate) fn build_secondary_guide_store(parent: Owner) -> GuideStore {
+pub(crate) fn build_secondary_guide_store(parent: Owner, local: Owner) -> GuideStore {
+    let local_hooks = hooks(local);
     store(parent)
-        .map(GuideStore::new_secondary)
-        .unwrap_or_else(|| GuideStore::new(Rc::new(ChannelList::new(0, Vec::new()))))
+        .map(|s| GuideStore::new_secondary(s, local_hooks.clone()))
+        .unwrap_or_else(|| GuideStore::new(Rc::new(ChannelList::new(0, Vec::new())), local_hooks))
+}
+
+pub(crate) fn rail_width(owner: Owner) -> f32 {
+    store(owner).map_or(0.0, crate::guide::rail::width)
 }
 
 fn store(owner: Owner) -> Option<GuideStore> {

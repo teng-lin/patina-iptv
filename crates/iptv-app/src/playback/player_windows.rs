@@ -963,7 +963,10 @@ mod tests {
         let catalog: Rc<dyn Schedule> = Rc::new(SyntheticSchedule);
         let list = Rc::new(ChannelList::build(ALL, &*catalog, &[], &[]));
         let parent = Owner::current();
-        let parent_guide = crate::stores::guide::GuideStore::new(list.clone());
+        let parent_guide = crate::stores::guide::GuideStore::new(
+            list.clone(),
+            crate::stores::guide::GuideHooks::default(),
+        );
         crate::stores::window::WindowStores {
             guide: Some(parent_guide),
             ..crate::stores::window::WindowStores::default()
@@ -971,7 +974,10 @@ mod tests {
         .provide();
 
         let (local_owner, ()) = nsh_core::element::create_root(|| {
-            let local_guide = crate::stores::guide::GuideStore::new_secondary(parent_guide);
+            let local_guide = crate::stores::guide::GuideStore::new_secondary(
+                parent_guide,
+                crate::stores::guide::GuideHooks::default(),
+            );
             let initial_focus = local_guide.focus_untracked();
             local_guide.command(crate::root::guide::GuideCommand::RestorePlace {
                 channel: 2,

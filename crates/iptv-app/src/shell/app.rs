@@ -183,7 +183,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let chrome = crate::root::chrome::build_chrome_store(shared.settings_facts());
     let ui = nsh_core::prelude::Owner::current();
     let (player_store, main_player) = crate::root::player::build_player_store();
-    let guide_store = crate::root::guide::build_guide_store();
+    let guide_store = crate::root::guide::build_guide_store(ui);
     let external_player_store = crate::root::external_player::build_external_player_store();
     let rt = runtime();
     let guide_assign = GuideAssignStore::new(
@@ -750,7 +750,7 @@ fn install_secondary_window_stores(
     let local_chrome = crate::root::chrome::build_chrome_store(local_shared.settings_facts());
     let (local_player, local_native_player) =
         crate::root::player::build_secondary_player_store(parent, surface);
-    let local_guide = crate::root::guide::build_secondary_guide_store(parent);
+    let local_guide = crate::root::guide::build_secondary_guide_store(parent, local);
     let mut local_parental = ParentalStore::new(
         LiveParentalPort::new(Rc::clone(&rt)),
         LiveTaskPort,
@@ -1147,6 +1147,18 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
 /// is clear where the video shows through (the preview) and hidden in full
 /// screen. Every window's guide is this, over its own player.
 pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
+    let stores = WindowStores::of(ui);
+    let guide_store = stores
+        .guide
+        .expect("guide store provided before guide_layer");
+    let shared = stores
+        .shared
+        .expect("shared store provided before guide_layer");
+    let chrome = stores
+        .chrome
+        .expect("chrome store provided before guide_layer");
+    let kit = crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts());
+    let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
     let rows = element_ref();
     let groups = element_ref();
     // The focused channel's row and the selected group stay in view.
@@ -1211,7 +1223,7 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
             view()
                 .flex_1()
                 .flex_row()
-                .child(rail::column(ui))
+                .child(rail::column(guide_store, kit, touch))
                 .child(
                     when(
                         move || crate::root::organization::group_column_order_open(ui),
