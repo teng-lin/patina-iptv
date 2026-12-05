@@ -588,6 +588,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     settings_wiring::bind(ui);
     browse_playback::bind(ui);
     crate::root::rate_match::bind(ui, rate_match);
+    crate::root::multiview::bind_picker(ui);
     interruption::bind(ui);
     desktop::bind(ui);
     desktop::menus(ui);
@@ -987,16 +988,15 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         .child(player_panels::layer(ui))
         .child(multiview_view::layer(multiview, kit, touch))
         .child(channels_view::layer(channels_list, kit, touch))
-        .child(multiview_picker::layer(ui))
-        .child(search_view::layer(
-            search,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Search.accessibility_covered(ui),
-        ))
+        .child(multiview_picker::layer(multiview, kit, touch, move || {
+            Overlay::ChannelPicker.accessibility_covered(ui)
+        }))
+        .child(search_view::layer(search, kit, touch, move || {
+            Overlay::Search.accessibility_covered(ui)
+        }))
         .child(menu_view::layer(
             menu,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::Menu.accessibility_hidden(ui),
             move || Overlay::Description.accessibility_covered(ui),
@@ -1011,7 +1011,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         ))
         .child(chooser::layer(
             chooser,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             false,
             move || {
@@ -1027,21 +1027,15 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         // Over the popups it opens (choosers, program details), so its
         // buttons stay usable and toggle them.
         .child(play_bar::layer(ui, go_back))
-        .child(fav_editor::layer(
-            favorites_editor,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::FavoritesEditor.accessibility_hidden(ui),
-        ))
-        .child(settings_view::layer(
-            settings,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || crate::root::settings_screen::accessibility_covered(ui),
-        ))
+        .child(fav_editor::layer(favorites_editor, kit, touch, move || {
+            Overlay::FavoritesEditor.accessibility_hidden(ui)
+        }))
+        .child(settings_view::layer(settings, kit, touch, move || {
+            crate::root::settings_screen::accessibility_covered(ui)
+        }))
         .child(menu_view::playlist_layer(
             menu,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::PlaylistMenu.accessibility_hidden(ui),
             move || Overlay::PlaylistMenu.accessibility_covered(ui),
@@ -1054,44 +1048,29 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
                 }
             },
         ))
-        .child(vod_view::layer(
-            vod,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Vod.accessibility_covered(ui),
-        ))
-        .child(recordings_view::layer(
-            recordings,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Recordings.accessibility_covered(ui),
-        ))
+        .child(vod_view::layer(vod, kit, touch, move || {
+            Overlay::Vod.accessibility_covered(ui)
+        }))
+        .child(recordings_view::layer(recordings, kit, touch, move || {
+            Overlay::Recordings.accessibility_covered(ui)
+        }))
         .child(guide_assign_view::layer(
             guide_assign,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::GuideAssign.accessibility_covered(ui),
         ))
         // The playlists screen opens over settings, a guide sources screen
         // over both.
-        .child(playlists_view::layer(
-            playlists,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Playlists.accessibility_covered(ui),
-        ))
-        .child(remote_editor::layer(
-            remote_editor,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::RemoteEditor.accessibility_covered(ui),
-        ))
-        .child(custom_groups::layer(
-            custom_groups,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::CustomGroups.accessibility_covered(ui),
-        ))
+        .child(playlists_view::layer(playlists, kit, touch, move || {
+            Overlay::Playlists.accessibility_covered(ui)
+        }))
+        .child(remote_editor::layer(remote_editor, kit, touch, move || {
+            Overlay::RemoteEditor.accessibility_covered(ui)
+        }))
+        .child(custom_groups::layer(custom_groups, kit, touch, move || {
+            Overlay::CustomGroups.accessibility_covered(ui)
+        }))
         .child(organization_view::layer(
             organization,
             crate::root::chrome::kit(ui),

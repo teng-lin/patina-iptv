@@ -84,7 +84,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action) -> bool {
                 store.key(action);
             }
         }
-        Some(Overlay::ChannelPicker) => crate::playback::multiview_picker::key(ui, action),
+        Some(Overlay::ChannelPicker) => crate::root::multiview::picker_key(ui, action),
         Some(Overlay::ChannelList) => crate::root::channels_list::key(ui, action),
         Some(Overlay::Search) => crate::root::search::key(ui, action),
         Some(Overlay::Chooser | Overlay::Leave) => chooser(ui, action, top == Some(Overlay::Leave)),

@@ -119,10 +119,10 @@ pub fn live_only() -> bool {
     iptv_presentation::browse::live_only(playlists.iter().map(|p| (p.kind, p.policy.enabled)))
 }
 
-/// Localize built-in lists by identity; provider group names are opaque.
-pub fn entry_name(entry: usize, catalog: &dyn Schedule) -> String {
-    crate::guide::listing_labels::group(iptv_presentation::lists::entry_name(entry, catalog))
-}
+pub use crate::kit::listing_labels::entry_name;
+pub(crate) use crate::kit::listing_labels::{
+    browser_entry_name, playlist_arrow, playlist_expanded,
+};
 
 /// The name of the list on screen.
 pub fn list_name(ui: nsh_core::prelude::Owner) -> String {
@@ -735,35 +735,6 @@ fn toggle_playlist(entry: usize) -> bool {
         }
         _ => false,
     }
-}
-
-/// Expansion state of a playlist heading in a combined guide.
-pub(crate) fn playlist_expanded(entry: usize, schedule: &dyn Schedule) -> Option<bool> {
-    match Entry::at(entry) {
-        Entry::Group(group) if schedule.group_is_playlist(group) => {
-            Some(!schedule.group_is_collapsed(group))
-        }
-        _ => None,
-    }
-}
-
-/// The disclosure triangle of a playlist heading: ▶ folded, ▼ open.
-pub(crate) fn playlist_arrow(expanded: Option<bool>) -> &'static str {
-    match expanded {
-        Some(false) => "▶",
-        Some(true) => "▼",
-        None => "",
-    }
-}
-
-pub(crate) fn browser_entry_name(entry: usize, schedule: &dyn Schedule) -> String {
-    let name = entry_name(entry, schedule);
-    if let Entry::Group(group) = Entry::at(entry)
-        && schedule.group_depth(group) > 0
-    {
-        return format!("    {name}");
-    }
-    name
 }
 
 #[cfg(test)]

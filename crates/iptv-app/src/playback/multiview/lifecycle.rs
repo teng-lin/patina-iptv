@@ -147,8 +147,8 @@ pub fn collapse(ui: nsh_core::prelude::Owner) {
     if untracked(|| crate::root::search::picking(ui)) {
         crate::root::search::close(ui);
     }
-    if untracked(|| crate::playback::multiview_picker::is_open(ui)) {
-        crate::playback::multiview_picker::close(ui);
+    if untracked(|| crate::root::multiview::picker_is_open(ui)) {
+        crate::root::multiview::picker_command(ui, crate::root::multiview::PickerCommand::Close);
     }
     match heard {
         None => {}

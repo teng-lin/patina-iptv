@@ -2,236 +2,81 @@
 //! The portable picker owns selection, filtering and remote focus; the
 //! guide's list and the persistent player surfaces stay in place.
 
-use crate::guide::lists::entry_name;
-use crate::kit::i18n::{tr, trf};
-
-use iptv_core::guide::Schedule;
-use iptv_nav::Action;
-use iptv_presentation::channel_picker::{ChannelPicker, Pane};
-use iptv_presentation::lists::{Entry, ListId, VisibleEntries};
-use nsh_base::input;
-use nsh_core::prelude::*;
 use std::rc::Rc;
 
+use iptv_core::guide::Schedule;
+use iptv_presentation::channel_picker::{ChannelPicker, Pane};
+use iptv_presentation::lists::{ListId, VisibleEntries};
+use nsh_base::input;
+use nsh_core::prelude::*;
+
+use crate::kit::clock::clock;
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::CONDENSED;
+use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
+use crate::kit::listing_labels::{
+    browser_entry_name, entry_name, listing, playlist_arrow, playlist_expanded,
+};
 use crate::kit::scale::Scale;
-use crate::root::multiview::PickerCommand;
-use crate::{clock, kit::ui_kit};
+use crate::kit::ui_kit;
+use crate::stores::multiview::{MultiviewStore, PickerCommand};
 
-fn catalog(owner: Owner) -> Rc<dyn Schedule> {
-    crate::root::multiview::picker_catalog(owner).unwrap_or_else(crate::schedule)
+fn catalog(store: MultiviewStore) -> Rc<dyn Schedule> {
+    store
+        .picker_catalog()
+        .unwrap_or_else(|| (store.hooks().default_schedule)())
 }
 
-fn visible_entries(ui: nsh_core::prelude::Owner) -> VisibleEntries {
-    crate::guide::lists::entries_in(ui, &*catalog(ui))
+fn visible_entries(store: MultiviewStore) -> VisibleEntries {
+    let catalog = catalog(store);
+    (store.hooks().picker_visible_entries)(&*catalog)
 }
 
-pub fn is_open(owner: Owner) -> bool {
-    crate::root::multiview::picker_is_open(owner)
+fn state<T>(store: MultiviewStore, f: impl FnOnce(&ChannelPicker) -> T) -> Option<T> {
+    store.picker_state().as_ref().map(f)
 }
 
-fn state<T>(owner: Owner, f: impl FnOnce(&ChannelPicker) -> T) -> Option<T> {
-    crate::root::multiview::picker_state(owner).as_ref().map(f)
+fn focused(store: MultiviewStore, pane: Pane) -> bool {
+    state(store, |p| p.pane == pane).unwrap_or(false)
 }
 
-pub fn open(ui: nsh_core::prelude::Owner) {
-    let catalog = crate::wiring::runtime_owner::schedule();
-    let group = ListId::of(crate::root::guide::list_entry_untracked(ui), &*catalog);
-    let channel = crate::playback::multiview::pick_from(ui).and_then(|c| catalog.channel_key(c));
-    crate::root::multiview::picker_command(
-        ui,
-        PickerCommand::Open {
-            group,
-            channel,
-            catalog,
-        },
-    );
-    refresh(ui);
+pub fn layer(
+    store: MultiviewStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    when(
+        move || store.picker_is_open(),
+        move || screen(store, kit, touch, covered),
+    )
 }
 
-pub fn close(owner: Owner) {
-    crate::root::multiview::picker_command(owner, PickerCommand::Close);
-}
-
-fn refresh_args(owner: Owner) -> (Vec<usize>, Vec<usize>, VisibleEntries) {
-    let catalog = catalog(owner);
-    let favorites = crate::guide::favorites::favorite_channels();
-    let recent = crate::guide::favorites::recent_channels();
-    let entries = crate::guide::lists::entries_in(owner, &*catalog);
-    (favorites, recent, entries)
-}
-
-fn refresh(ui: nsh_core::prelude::Owner) {
-    let (favorites, recent, entries) = refresh_args(ui);
-    crate::root::multiview::picker_command(
-        ui,
-        PickerCommand::Refresh {
-            favorites,
-            recent,
-            entries,
-        },
-    );
-}
-
-/// A new data generation keeps picker-local expansion by source identity.
-/// Channel indices remain those of the shared catalog, so selecting a row
-/// still routes playback to its current source and stream.
-fn refresh_catalog(ui: nsh_core::prelude::Owner) {
-    let current = crate::wiring::runtime_owner::schedule();
-    crate::root::multiview::picker_command(ui, PickerCommand::SwapCatalog(current));
-    refresh(ui);
-}
-
-fn type_query(ui: nsh_core::prelude::Owner, query: &str) {
-    let (favorites, recent, entries) = refresh_args(ui);
-    crate::root::multiview::picker_command(
-        ui,
-        PickerCommand::TypeQuery {
-            query: query.to_owned(),
-            favorites,
-            recent,
-            entries,
-        },
-    );
-}
-
-fn choose(ui: nsh_core::prelude::Owner, row: usize) {
-    let key = state(ui, |p| p.channels().get(row).map(|c| c.key.clone())).flatten();
-    if let Some(channel) =
-        key.and_then(|key| crate::wiring::runtime_owner::schedule().find_channel(&key))
-    {
-        crate::root::multiview::picker_command(ui, PickerCommand::FocusRow(row));
-        if crate::playback::multiview::picked(ui, channel) {
-            close(ui);
-        }
-    } else {
-        refresh_catalog(ui);
-    }
-}
-
-fn group(ui: nsh_core::prelude::Owner, entry: usize, toggle: bool) {
-    crate::root::multiview::picker_command(ui, PickerCommand::Group { entry, toggle });
-    refresh(ui);
-}
-
-pub fn key(ui: nsh_core::prelude::Owner, action: Action) {
-    match action {
-        Action::MoveUp | Action::MoveDown | Action::PageUp | Action::PageDown => {
-            let by = match action {
-                Action::MoveUp => -1,
-                Action::MoveDown => 1,
-                Action::PageUp => -8,
-                _ => 8,
-            };
-            let (favorites, recent, entries) = refresh_args(ui);
-            crate::root::multiview::picker_command(
-                ui,
-                PickerCommand::Vertical {
-                    by,
-                    entries,
-                    favorites,
-                    recent,
-                },
-            );
-        }
-        Action::MoveLeft | Action::MoveRight => {
-            let entries = visible_entries(ui);
-            crate::root::multiview::picker_command(
-                ui,
-                PickerCommand::Horizontal {
-                    right: action == Action::MoveRight,
-                    entries,
-                },
-            );
-        }
-        Action::Select => match state(ui, |p| p.pane) {
-            Some(Pane::Search) => crate::root::multiview::picker_command(ui, PickerCommand::Edit),
-            Some(Pane::Clear) => type_query(ui, ""),
-            Some(Pane::Close) => close(ui),
-            Some(Pane::Channels) => {
-                if let Some(row) = state(ui, ChannelPicker::row).flatten() {
-                    choose(ui, row);
-                }
-            }
-            Some(Pane::Groups) => {
-                let catalog = catalog(ui);
-                if let Some(entry) = state(ui, |p| p.entry(&*catalog)) {
-                    if matches!(Entry::at(entry), Entry::Group(g) if catalog.group_is_playlist(g)) {
-                        group(ui, entry, true);
-                    } else {
-                        crate::root::multiview::picker_command(ui, PickerCommand::Results);
-                    }
-                }
-            }
-            None => {}
-        },
-        Action::Back => {
-            let (favorites, recent, entries) = refresh_args(ui);
-            crate::root::multiview::picker_back(ui, &favorites, &recent, entries);
-        }
-        Action::OpenSearch => crate::root::multiview::picker_command(ui, PickerCommand::Edit),
-        _ => {}
-    }
-}
-
-fn focused(owner: Owner, pane: Pane) -> bool {
-    state(owner, |p| p.pane == pane).unwrap_or(false)
-}
-
-pub fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    effect(move || {
-        crate::root::shared::data_version(ui);
-        if untracked(|| is_open(ui)) {
-            untracked(|| refresh_catalog(ui));
-        }
-    });
-    // A favorite starred, unstarred or moved elsewhere: the Favorites shown
-    // follow, keeping the picker's selection.
-    effect(move || {
-        crate::root::shared::list_version(ui);
-        untracked(|| {
-            if is_open(ui) {
-                refresh(ui);
-            }
-        });
-    });
-    let categories = computed(move || {
-        crate::guide::lists::category_preferences(&crate::wiring::settings_wiring::read(ui))
-    });
-    effect(move || {
-        categories.get();
-        untracked(|| {
-            if is_open(ui) {
-                refresh(ui);
-            }
-        });
-    });
-    effect(move || {
-        let picking = crate::root::multiview::picking_tracked(ui);
-        if !picking && crate::root::multiview::picker_is_open_untracked(ui) {
-            crate::root::multiview::picker_command(ui, PickerCommand::CloseOnly);
-        }
-    });
-    when(move || is_open(ui), move || screen(ui))
-}
-
-fn screen(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+fn screen(
+    store: MultiviewStore,
+    kit: Kit,
+    touch: TouchHook,
+    covered: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    let hooks = store.hooks();
     let size = Scale::new();
     let rows = element_ref();
     let groups = element_ref();
-    let row = computed(move || state(ui, ChannelPicker::row).flatten());
+    let row = computed(move || state(store, ChannelPicker::row).flatten());
+    let data_version_entry = hooks.data_version.clone();
     let entry = computed(move || {
-        crate::root::shared::data_version(ui);
-        state(ui, |p| p.entry(&*catalog(ui))).unwrap_or(0)
+        data_version_entry();
+        state(store, |p| p.entry(&*catalog(store))).unwrap_or(0)
     });
     // A touch scroll does not move selection. Changing the group or query must
     // reveal it again even when the selected channel still occupies the same
     // row (or a query keeps the exact same results).
+    let data_version_scroll = hooks.data_version.clone();
     let scroll_target = computed(move || {
-        crate::root::shared::data_version(ui);
-        let catalog = catalog(ui);
-        state(ui, |p| {
+        data_version_scroll();
+        let catalog = catalog(store);
+        state(store, |p| {
             let row = p.row()?;
             Some((
                 ListId::of(p.entry(&*catalog), &*catalog),
@@ -248,95 +93,119 @@ fn screen(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         }
     });
     effect(move || {
-        if let Some(position) = visible_entries(ui).position(entry.get()) {
+        if let Some(position) = visible_entries(store).position(entry.get()) {
             groups.scroll_to_index(position as u32, percentage(0.5), px(0.0), false);
         }
     });
-    ui_kit::screen_kit(crate::root::chrome::kit(ui), size)
-        .accessibility_elements_hidden(move || {
-            crate::kit::overlay::Overlay::ChannelPicker.accessibility_covered(ui)
-        })
+    let keys_shown_caption = hooks.keys_shown.clone();
+    let data_version_heading = hooks.data_version.clone();
+    let empty_favorites = hooks.picker_empty_favorites_text.clone();
+    ui_kit::screen_kit(kit, size)
+        .accessibility_elements_hidden(covered)
         .test_id("multiview-picker")
-        .child(header(ui, size))
+        .child(header(store, kit, touch, size))
         .child(ui_kit::caption(size, move || {
-            if crate::root::chrome::keys_shown(ui) {
+            if keys_shown_caption() {
                 tr("▲▼ move   ◀▶ groups / channels   OK choose   Back clear search or close")
             } else {
                 tr("Choose a group or search its channels, then tap a channel")
             }
         }))
         .child(
-            view().flex_row().flex_1().gap(move || size.px(20.0))
+            view()
+                .flex_row()
+                .flex_1()
+                .gap(move || size.px(20.0))
                 .child(
-                    view().w(move || size.px(240.0)).gap(move || size.px(8.0))
+                    view()
+                        .w(move || size.px(240.0))
+                        .gap(move || size.px(8.0))
                         .child(ui_kit::heading(size, move || tr("Groups")))
                         .child(
                             virtual_list(
-                                move || visible_entries(ui).len(),
-                                move |at| group_row(ui, at, size, entry),
-                            ).element_ref(&groups).estimated_item_size(list_rows::pitch(size, ROW)).flex_1(),
+                                move || visible_entries(store).len(),
+                                move |at| group_row(store, touch, at, size, entry),
+                            )
+                            .element_ref(&groups)
+                            .estimated_item_size(list_rows::pitch(size, ROW))
+                            .flex_1(),
                         ),
                 )
                 .child(
-                    view().flex_1().gap(move || size.px(8.0))
+                    view()
+                        .flex_1()
+                        .gap(move || size.px(8.0))
                         .child(ui_kit::heading(size, move || {
-                            crate::root::shared::data_version(ui);
-                            let catalog = catalog(ui);
-                            state(ui, |p| {
+                            data_version_heading();
+                            let catalog = catalog(store);
+                            state(store, |p| {
                                 let name = entry_name(p.entry(&*catalog), &*catalog);
                                 trf(
                                     "{name} · {count, plural, one {# channel} other {# channels}}",
                                     &[("name", (&name).into()), ("count", p.channels().len().into())],
                                 )
-                            }).unwrap_or_default()
+                            })
+                            .unwrap_or_default()
                         }))
                         .child(when(
-                            move || state(ui, |p| p.channels().is_empty()).unwrap_or(false),
-                            move || ui_kit::body(size, move || {
-                                let catalog = catalog(ui);
-                                let favorites = state(ui, |p| {
-                                    ListId::of(p.entry(&*catalog), &*catalog) == ListId::Favorites
+                            move || state(store, |p| p.channels().is_empty()).unwrap_or(false),
+                            move || {
+                                let empty_favorites = empty_favorites.clone();
+                                ui_kit::body(size, move || {
+                                    let catalog = catalog(store);
+                                    let favorites = state(store, |p| {
+                                        ListId::of(p.entry(&*catalog), &*catalog)
+                                            == ListId::Favorites
+                                    })
+                                    .unwrap_or(false);
+                                    if !state(store, |p| p.query().trim().is_empty())
+                                        .unwrap_or(true)
+                                    {
+                                        tr("No matching channels. Clear the search or choose another group.")
+                                            .to_owned()
+                                    } else if let Some(text) =
+                                        favorites.then(|| empty_favorites()).flatten()
+                                    {
+                                        text
+                                    } else {
+                                        tr("No channels in this group. Choose another group.")
+                                            .to_owned()
+                                    }
                                 })
-                                .unwrap_or(false);
-                                if !state(ui, |p| p.query().trim().is_empty()).unwrap_or(true) {
-                                    tr("No matching channels. Clear the search or choose another group.").to_owned()
-                                } else if let Some(text) = favorites
-                                    .then(crate::guide::missing_favorites::empty_list_text)
-                                    .flatten()
-                                {
-                                    text
-                                } else {
-                                    tr("No channels in this group. Choose another group.").to_owned()
-                                }
-                            }),
+                            },
                         ))
                         .child(
                             virtual_list(
-                                move || state(ui, |p| p.channels().len()).unwrap_or(0),
-                                move |at| channel_row(ui, at, size, row),
-                            ).test_id("multiview-picker-channels").element_ref(&rows).estimated_item_size(list_rows::pitch(size, ROW_TWO)).flex_1(),
+                                move || state(store, |p| p.channels().len()).unwrap_or(0),
+                                move |at| channel_row(store, touch, at, size, row),
+                            )
+                            .test_id("multiview-picker-channels")
+                            .element_ref(&rows)
+                            .estimated_item_size(list_rows::pitch(size, ROW_TWO))
+                            .flex_1(),
                         ),
                 ),
         )
 }
 
-fn header(ui: nsh_core::prelude::Owner, size: Scale) -> impl IntoElement {
+fn header(store: MultiviewStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
+    let hooks = store.hooks();
     let field = element_ref();
     let editing =
-        computed(move || state(ui, |p| p.keyboard && p.pane == Pane::Search).unwrap_or(false));
+        computed(move || state(store, |p| p.keyboard && p.pane == Pane::Search).unwrap_or(false));
     crate::kit::input::bind_field_focus(field, move || editing.get());
     crate::kit::keyboard::on_dismissed(
         move || editing.get(),
-        move || crate::root::multiview::picker_command(ui, PickerCommand::KeyboardHidden),
+        move || store.picker_command(PickerCommand::KeyboardHidden),
     );
-    let kit = crate::root::chrome::kit(ui);
-    let touch = crate::root::chrome::touch_hook(ui);
+    let type_query_change = hooks.picker_type_query.clone();
+    let type_query_clear = hooks.picker_type_query.clone();
     view()
         .flex_row()
         .items_center()
         .gap(move || size.px(12.0))
         .child(ui_kit::title(size, move || {
-            if crate::root::multiview::pick_is_replace(ui) {
+            if store.pick_is_replace() {
                 tr("Change channel")
             } else {
                 tr("Add screen")
@@ -347,62 +216,63 @@ fn header(ui: nsh_core::prelude::Owner, size: Scale) -> impl IntoElement {
                 .element_ref(&field)
                 .flex_1()
                 .test_id("multiview-channel-search")
-                .value(move || state(ui, |p| p.query().to_owned()).unwrap_or_default())
+                .value(move || state(store, |p| p.query().to_owned()).unwrap_or_default())
                 .placeholder(move || tr("Search this group by channel or number"))
                 .auto_capitalize(AutoCapitalize::None)
                 .auto_correct(false)
                 .return_key_type(ReturnKeyType::Search)
-                .bg(move || ui_kit::field_fill_on(kit, focused(ui, Pane::Search)))
+                .bg(move || ui_kit::field_fill_on(kit, focused(store, Pane::Search)))
                 .border(move || size.px(2.0))
-                .border_color(move || ui_kit::field_border_on(kit, focused(ui, Pane::Search)))
-                .on_change(move |text: &str| type_query(ui, text))
-                .on_submit(move |_: &str| {
-                    crate::root::multiview::picker_command(ui, PickerCommand::Results)
-                })
-                .on_focus(move || crate::root::multiview::picker_command(ui, PickerCommand::Edit))
-                .on_blur(move || {
-                    crate::root::multiview::picker_command(ui, PickerCommand::KeyboardHidden)
-                }),
+                .border_color(move || ui_kit::field_border_on(kit, focused(store, Pane::Search)))
+                .on_change(move |text: &str| type_query_change(text))
+                .on_submit(move |_: &str| store.picker_command(PickerCommand::Results))
+                .on_focus(move || store.picker_command(PickerCommand::Edit))
+                .on_blur(move || store.picker_command(PickerCommand::KeyboardHidden)),
         )
         .child(ui_kit::button_kit(
             kit,
             touch,
             size,
             tr("Clear"),
-            move || focused(ui, Pane::Clear),
-            move || type_query(ui, ""),
+            move || focused(store, Pane::Clear),
+            move || type_query_clear(""),
         ))
         .child(ui_kit::button_kit(
             kit,
             touch,
             size,
             tr("Close"),
-            move || focused(ui, Pane::Close),
-            move || close(ui),
+            move || focused(store, Pane::Close),
+            move || store.picker_command(PickerCommand::Close),
         ))
 }
 
 fn group_row(
-    ui: nsh_core::prelude::Owner,
+    store: MultiviewStore,
+    touch: TouchHook,
     at: Position,
     size: Scale,
     entry: Memo<usize>,
 ) -> impl IntoElement {
-    let visible = move || visible_entries(ui).entry(at.index());
+    let hooks = store.hooks();
+    let keys_shown = hooks.keys_shown.clone();
+    let picker_group = hooks.picker_group.clone();
+    let visible = move || visible_entries(store).entry(at.index());
     let selected = move || visible() == Some(entry.get());
     let mark = move || {
         Mark::of(
-            crate::root::chrome::keys_shown(ui) && focused(ui, Pane::Groups) && selected(),
+            keys_shown() && focused(store, Pane::Groups) && selected(),
             selected(),
         )
     };
     let name = move || {
         visible().map_or_else(String::new, |entry| {
-            crate::guide::lists::browser_entry_name(entry, &*catalog(ui))
+            browser_entry_name(entry, &*catalog(store))
         })
     };
-    let expanded = move || crate::guide::lists::playlist_expanded(visible()?, &*catalog(ui));
-    list_rows::row(size, ROW, mark)
+    let expanded = move || playlist_expanded(visible()?, &*catalog(store));
+    let mark_name = mark.clone();
+    list_rows::row(size, ROW, mark.clone())
         .flex_row()
         .items_center()
         .gap(move || size.px(8.0))
@@ -414,55 +284,57 @@ fn group_row(
             ..Default::default()
         })
         .on_press(move || {
-            crate::root::chrome::touched(ui);
+            touch.notify();
             if let Some(entry) = visible() {
-                group(ui, entry, true);
+                picker_group(entry, true);
             }
         })
         .child(
             list_rows::name(size, name)
                 .flex_1()
-                .text_color(move || mark().text()),
+                .text_color(move || mark_name().text()),
         )
         .child(when(
             move || expanded().is_some(),
             move || {
-                list_rows::triangle(
-                    size,
-                    move || crate::guide::lists::playlist_arrow(expanded()),
-                )
-                .test_id("playlist-disclosure")
-                .flex_shrink_0()
-                .text_color(move || mark().text())
+                let mark = mark.clone();
+                list_rows::triangle(size, move || playlist_arrow(expanded()))
+                    .test_id("playlist-disclosure")
+                    .flex_shrink_0()
+                    .text_color(move || mark().text())
             },
         ))
 }
 
 fn channel_row(
-    ui: nsh_core::prelude::Owner,
+    store: MultiviewStore,
+    touch: TouchHook,
     at: Position,
     size: Scale,
     row: Memo<Option<usize>>,
 ) -> impl IntoElement {
-    let channel = move || state(ui, |p| p.channels().get(at.index()).cloned()).flatten();
+    let hooks = store.hooks();
+    let keys_shown = hooks.keys_shown.clone();
+    let picker_choose = hooks.picker_choose.clone();
+    let focus_now = hooks.focus_now.clone();
+    let channel = move || state(store, |p| p.channels().get(at.index()).cloned()).flatten();
     let mark = move || {
         Mark::of(
-            crate::root::chrome::keys_shown(ui)
-                && focused(ui, Pane::Channels)
-                && row.get() == Some(at.index()),
+            keys_shown() && focused(store, Pane::Channels) && row.get() == Some(at.index()),
             false,
         )
     };
-    list_rows::row(size, ROW_TWO, mark)
+    let mark_name = mark.clone();
+    list_rows::row(size, ROW_TWO, mark.clone())
         .on_press(move || {
-            crate::root::chrome::touched(ui);
-            choose(ui, at.index());
+            touch.notify();
+            picker_choose(at.index());
         })
         .child(
             list_rows::name(size, move || {
                 channel().map_or(String::new(), |c| format!("{}  {}", c.number, c.name))
             })
-            .text_color(move || mark().text()),
+            .text_color(move || mark_name().text()),
         )
         .child(
             list_rows::second(
@@ -471,15 +343,13 @@ fn channel_row(
                     let Some(channel) = channel() else {
                         return String::new();
                     };
-                    let now = crate::root::guide::focus_now(ui);
-                    let catalog = catalog(ui);
+                    let now = focus_now();
+                    let catalog = catalog(store);
                     let program = catalog.program_at(channel.index, now);
                     format!(
                         "{}  {}",
                         clock(program.start),
-                        crate::kit::listing_labels::listing(
-                            catalog.listing(channel.index, program)
-                        )
+                        listing(catalog.listing(channel.index, program))
                     )
                 },
                 CONDENSED,

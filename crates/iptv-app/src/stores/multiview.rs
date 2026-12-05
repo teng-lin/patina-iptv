@@ -175,6 +175,13 @@ pub(crate) struct MultiviewHooks {
     pub(crate) listen: Rc<dyn Fn(usize)>,
     pub(crate) toggle_enlarge: Rc<dyn Fn(usize)>,
     pub(crate) remove: Rc<dyn Fn(usize)>,
+    pub(crate) picker_visible_entries: Rc<dyn Fn(&dyn Schedule) -> VisibleEntries>,
+    pub(crate) picker_type_query: Rc<dyn Fn(&str)>,
+    pub(crate) picker_group: Rc<dyn Fn(usize, bool)>,
+    pub(crate) picker_choose: Rc<dyn Fn(usize)>,
+    pub(crate) picker_empty_favorites_text: Rc<dyn Fn() -> Option<String>>,
+    pub(crate) focus_now: Rc<dyn Fn() -> i32>,
+    pub(crate) default_schedule: Rc<dyn Fn() -> Rc<dyn Schedule>>,
 }
 
 #[derive(Clone, Copy)]
@@ -640,6 +647,13 @@ mod tests {
                 listen: Rc::new(|_| {}),
                 toggle_enlarge: Rc::new(|_| {}),
                 remove: Rc::new(|_| {}),
+                picker_visible_entries: Rc::new(|_| VisibleEntries::all(0)),
+                picker_type_query: Rc::new(|_| {}),
+                picker_group: Rc::new(|_, _| {}),
+                picker_choose: Rc::new(|_| {}),
+                picker_empty_favorites_text: Rc::new(|| None),
+                focus_now: Rc::new(|| 0),
+                default_schedule: Rc::new(|| Rc::new(iptv_guide::EpgSchedule::empty())),
             });
             assert!(!store.session());
             assert!(!store.is_open());

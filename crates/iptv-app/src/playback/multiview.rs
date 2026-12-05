@@ -419,7 +419,7 @@ fn apply_step(ui: nsh_core::prelude::Owner, step: MultiviewStep) {
         Outcome::Stay => {}
         Outcome::PickChannel => {
             crate::root::play_bar::hide(ui);
-            crate::playback::multiview_picker::open(ui);
+            crate::root::multiview::open_picker(ui);
         }
         Outcome::SearchChannel => {
             crate::root::play_bar::hide(ui);
