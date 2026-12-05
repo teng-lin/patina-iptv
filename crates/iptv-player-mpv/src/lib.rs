@@ -28,10 +28,14 @@ pub use pip_window::PIP_VIEW;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", windows))]
 mod mpv;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", windows))]
-pub use mpv::{compact_main_window, register};
+pub use mpv::{arrange_compact_window, compact_main_window, register};
 
 /// The main window turns compact or back: where this adapter draws no
 /// desktop window (Android's picture in picture is its host's system
 /// window, `PipHost.kt`), there is nothing to ask of the window system.
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios", windows)))]
-pub fn compact_main_window(_compact: bool) {}
+pub fn compact_main_window(_size: Option<(f32, f32)>) {}
+
+/// Arranges or restores a compact desktop window after its presentation applies.
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios", windows)))]
+pub fn arrange_compact_window(_size: Option<(f32, f32)>) {}

@@ -145,15 +145,24 @@ pub fn register(components: &Components, policy: Policy) {
 }
 
 /// The app's main window turned into the compact picture-in-picture window
-/// (`compact`), or back. Linux asks the window manager to keep it above the
-/// others (X11) and arranges it among Patina's other compact windows
-/// (Hyprland); macOS and Windows take the window's floating level from its
-/// attributes, so there it does nothing.
-pub fn compact_main_window(compact: bool) {
+/// (`Some((width, height))`), or back (`None`). Linux asks the window manager
+/// to keep it above the others (X11) and floats, pins, sizes, and arranges it
+/// among Patina's other compact windows (Hyprland); macOS and Windows take the
+/// window's floating level from its attributes, so there it does nothing.
+pub fn compact_main_window(size: Option<(f32, f32)>) {
     #[cfg(all(target_os = "linux", not(test)))]
-    gtk::compact_main_window(compact);
+    gtk::compact_main_window(size);
     #[cfg(not(all(target_os = "linux", not(test))))]
-    let _ = compact;
+    let _ = size;
+}
+
+/// Arranges or restores a compact desktop window on compositors that require
+/// IPC placement (Hyprland) once its compact state has applied.
+pub fn arrange_compact_window(size: Option<(f32, f32)>) {
+    #[cfg(all(target_os = "linux", not(test)))]
+    gtk::arrange_compact_window(size);
+    #[cfg(not(all(target_os = "linux", not(test))))]
+    let _ = size;
 }
 use platform::{ComponentContext, Video};
 use worker::{Cmd, LoadId, Note, Worker};

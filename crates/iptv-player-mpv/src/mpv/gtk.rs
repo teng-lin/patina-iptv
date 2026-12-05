@@ -85,7 +85,7 @@ impl Video {
 /// stay above the others on every workspace, as a player window's compact
 /// presentation does (`gtk_pip.rs`), and Hyprland gives it a slot of its
 /// own (`gtk_placement.rs`).
-pub(super) fn compact_main_window(compact: bool) {
+pub(super) fn compact_main_window(size: Option<(f32, f32)>) {
     let window = super::PLAYERS.with(|players| {
         players
             .borrow()
@@ -94,10 +94,18 @@ pub(super) fn compact_main_window(compact: bool) {
             .find_map(|player| player.video.0.root().and_downcast::<gtk::Window>())
     });
     if let Some(window) = window {
-        super::x11::set_keep_above(&window, compact);
-        // Leaving too, so the next compact presentation is arranged afresh
-        // (as `gtk_pip::window_hints` does for player windows).
-        super::gtk_placement::arrange();
+        super::x11::set_keep_above(&window, size.is_some());
+        // Leaving too, so the window is unpinned/retiled and the next compact
+        // presentation is arranged afresh (as `gtk_pip::window_hints` does).
+        super::gtk_placement::arrange(size);
+    }
+}
+
+/// Arranges or restores a compact window when GTK is active (skipping
+/// headless test runs that never initialize GTK).
+pub(super) fn arrange_compact_window(size: Option<(f32, f32)>) {
+    if gtk::is_initialized() {
+        super::gtk_placement::arrange(size);
     }
 }
 

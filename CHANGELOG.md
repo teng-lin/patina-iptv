@@ -9,6 +9,9 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Picture in picture on Linux (Hyprland) now floats, pins, sizes, and positions
+  the compact window when entering from a tiled or full-screen window, and
+  restores the window's prior tiled or floating state when leaving.
 - Linux Cast discovery through Avahi now waits briefly after `AllForNow` for
   slower LAN receivers and resolves cross-family AirPlay addresses; casting to
   an unreachable Chromecast fails without retrying fallback transports, and

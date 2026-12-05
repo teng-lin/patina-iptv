@@ -89,12 +89,18 @@ pub(crate) fn window_attributes(
     attributes
 }
 
+type CompactApplied = Rc<dyn Fn(Option<(f32, f32)>)>;
+
 /// A window's compact presentation, applied once it is out of the
 /// operating system's full screen: at once when it is not in it, else when
 /// it has left it. macOS leaves full screen asynchronously, and a style or
 /// frame set on the way is lost (AppKit restores the frame it had before).
-#[derive(Clone, Default)]
-pub(crate) struct Compacting(Rc<RefCell<Option<Pending>>>);
+#[derive(Clone)]
+pub(crate) struct Compacting {
+    pending: Rc<RefCell<Option<Pending>>>,
+    restore_after_fullscreen: Rc<Cell<bool>>,
+    on_applied: CompactApplied,
+}
 
 /// What waits for a window to leave the operating system's full screen.
 enum Pending {
@@ -106,25 +112,48 @@ enum Pending {
 }
 
 impl Compacting {
+    /// Tracks a window's compact presentation and notifies `on_applied` once
+    /// each enter (`Some((width, height))`) or leave (`None`) has actually been
+    /// applied to the native window.
+    pub(crate) fn new(on_applied: impl Fn(Option<(f32, f32)>) + 'static) -> Self {
+        Self {
+            pending: Rc::new(RefCell::new(None)),
+            restore_after_fullscreen: Rc::new(Cell::new(false)),
+            on_applied: Rc::new(on_applied),
+        }
+    }
+
     /// Applies what waits once `window` reports leaving full screen.
     pub(crate) fn watch(&self, window: &WindowRef) {
-        let pending = self.clone();
+        let pending = self.pending.clone();
+        let restore_after_fullscreen = self.restore_after_fullscreen.clone();
+        let on_applied = self.on_applied.clone();
         let target = window.clone();
         window.on_mode_change(move |mode, _| {
             if mode == WindowMode::FullScreen {
                 return;
             }
-            let waiting = pending.0.borrow_mut().take();
+            let waiting = pending.borrow_mut().take();
             match waiting {
                 Some(Pending::Enter(attributes, frame)) => {
+                    restore_after_fullscreen.set(false);
+                    let size = frame.width.zip(frame.height).map(|(w, h)| (w.0, h.0));
                     target.set(attributes);
                     target.set_bounds(frame);
+                    on_applied(size);
                 }
                 Some(Pending::Leave(attributes, placement)) => {
+                    let returns_fullscreen =
+                        placement.is_some_and(|p| p.mode == WindowMode::FullScreen);
+                    restore_after_fullscreen.set(returns_fullscreen);
                     target.set(attributes);
                     if let Some(placement) = placement {
                         target.set_placement(placement);
                     }
+                    on_applied(None);
+                }
+                None if restore_after_fullscreen.replace(false) => {
+                    on_applied(None);
                 }
                 None => {}
             }
@@ -138,17 +167,20 @@ impl Compacting {
         attributes: WindowAttributes,
         frame: WindowFrame,
     ) {
+        self.restore_after_fullscreen.set(false);
         if window
             .state()
             .is_some_and(|s| s.mode == WindowMode::FullScreen)
         {
-            *self.0.borrow_mut() = Some(Pending::Enter(attributes, frame));
+            *self.pending.borrow_mut() = Some(Pending::Enter(attributes, frame));
             window.set_mode(WindowMode::Normal);
             return;
         }
+        let size = frame.width.zip(frame.height).map(|(w, h)| (w.0, h.0));
         window.set(attributes);
         window.set_mode(WindowMode::Normal);
         window.set_bounds(frame);
+        (self.on_applied)(size);
     }
 
     /// `window` leaves compact, back with `attributes` at `placement`.
@@ -160,16 +192,19 @@ impl Compacting {
         attributes: WindowAttributes,
         placement: Option<WindowPlacement>,
     ) {
-        let mut pending = self.0.borrow_mut();
+        let mut pending = self.pending.borrow_mut();
         if pending.is_some() {
             *pending = Some(Pending::Leave(attributes, placement));
             return;
         }
         drop(pending);
+        self.restore_after_fullscreen
+            .set(placement.is_some_and(|p| p.mode == WindowMode::FullScreen));
         window.set(attributes);
         if let Some(placement) = placement {
             window.set_placement(placement);
         }
+        (self.on_applied)(None);
     }
 }
 
@@ -182,7 +217,7 @@ pub fn bind_main(store: PipStore) {
     }
     let saved = Cell::new(None);
     let was = Cell::new(false);
-    let compacting = Compacting::default();
+    let compacting = Compacting::new(iptv_player_mpv::compact_main_window);
     crate::wiring::navigation::with_window(|window| compacting.watch(window));
     effect(move || {
         let compact = store.in_window();
@@ -214,7 +249,6 @@ pub fn bind_main(store: PipStore) {
                 }
                 window.focus();
             });
-            iptv_player_mpv::compact_main_window(compact);
         });
     });
 }

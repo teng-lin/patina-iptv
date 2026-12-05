@@ -111,7 +111,12 @@ impl NativeComponent for PipView {
 fn window_hints(host: &Host) {
     if let Some(window) = host.frame.root().and_downcast::<gtk::Window>() {
         super::x11::set_keep_above(&window, host.surface.is_none() || host.compact);
-        super::gtk_placement::arrange();
+        // Secondary player windows (`host.surface.is_some()`) are arranged by
+        // `Compacting` via `arrange_compact_window` with their exact compact
+        // bounds; arranging here would race with pre-compact default sizes.
+        if host.surface.is_none() {
+            super::gtk_placement::arrange(None);
+        }
     }
 }
 

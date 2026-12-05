@@ -420,7 +420,8 @@ fn bind_pip(
     use nsh_core::desktop::WindowFrame;
     let saved = std::cell::Cell::new(None);
     let was_compact = std::cell::Cell::new(false);
-    let compacting = crate::playback::pip_window::Compacting::default();
+    let compacting =
+        crate::playback::pip_window::Compacting::new(iptv_player_mpv::arrange_compact_window);
     compacting.watch(&window);
     let key_window = window.clone();
     on_key("escape", move |_| {
