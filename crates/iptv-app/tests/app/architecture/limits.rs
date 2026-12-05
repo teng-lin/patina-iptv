@@ -200,11 +200,23 @@ pub(super) fn owner_parameter_functions(source: &str) -> usize {
 }
 
 pub(super) fn root_call_sites(source: &str) -> usize {
+    root_call_sites_excluding(source, None)
+}
+
+fn root_module_stem(file: &str) -> Option<&str> {
+    let rest = file.strip_prefix("root/")?;
+    let stem = rest.split('/').next()?;
+    let stem = stem.strip_suffix(".rs").unwrap_or(stem);
+    (stem != "mod").then_some(stem)
+}
+
+fn root_call_sites_excluding(source: &str, own_root_module: Option<&str>) -> usize {
     let tokens: Vec<_> = tokens(source).collect();
     let mut count = 0usize;
     let mut i = 0usize;
     while i < tokens.len() {
         if tokens[i] == "root" && tokens.get(i + 1) == Some(&"::") {
+            let target_module = tokens.get(i + 2).copied();
             let mut j = i + 2;
             while tokens
                 .get(j)
@@ -237,12 +249,40 @@ pub(super) fn root_call_sites(source: &str) -> usize {
                 }
             }
             if tokens.get(j) == Some(&"(") {
-                count += 1;
+                let same_root_file = own_root_module
+                    .is_some_and(|own| target_module == Some(own) || target_module == Some("self"));
+                if !same_root_file {
+                    count += 1;
+                }
                 i = j + 1;
                 continue;
             }
         }
         i += 1;
+    }
+    count
+}
+
+pub(super) fn ambient_runtime_schedule_settings_calls(source: &str) -> usize {
+    let tokens = rust_tokens(source);
+    let mut count = 0usize;
+    for (i, &tok) in tokens.iter().enumerate() {
+        if matches!(tok, "runtime" | "schedule")
+            && tokens.get(i + 1) == Some(&"(")
+            && tokens.get(i + 2) == Some(&")")
+            && tokens.get(i.saturating_sub(1)) != Some(&".")
+            && tokens.get(i.saturating_sub(1)) != Some(&"fn")
+        {
+            count += 1;
+        }
+        if matches!(tok, "settings" | "settings_wiring")
+            && tokens.get(i + 1) == Some(&"::")
+            && tokens
+                .get(i + 2)
+                .is_some_and(|member| member.chars().next().is_some_and(is_word))
+        {
+            count += 1;
+        }
     }
     count
 }
@@ -296,16 +336,80 @@ fn root_call_site_count_only_shrinks() {
         ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
     for file in &files {
         let name = file_name(&root, file);
-        if name.ends_with("/tests.rs") || top_level_tree(&name) == "root" {
+        if name.ends_with("/tests.rs") {
             continue;
         }
-        *actual.entry(top_level_tree(&name)).or_default() += root_call_sites(&shipped(&code(file)));
+        let source = shipped(&code(file));
+        let calls = if top_level_tree(&name) == "root" {
+            root_call_sites_excluding(&source, root_module_stem(&name))
+        } else {
+            root_call_sites(&source)
+        };
+        *actual.entry(top_level_tree(&name)).or_default() += calls;
     }
     assert_tree_limits(
         actual,
         &ROOT_CALL_SITE_LIMITS,
         "root-call-site-limits",
-        "shipped `root::` call sites outside `root/` (ROOT_CALL_SITE_LIMITS)",
+        "shipped `root::` call sites including root-to-root (ROOT_CALL_SITE_LIMITS)",
+    );
+}
+
+#[test]
+fn ambient_service_call_count_only_shrinks() {
+    let (root, files) = app_sources();
+    let mut actual: BTreeMap<&'static str, usize> =
+        ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") {
+            continue;
+        }
+        *actual.entry(top_level_tree(&name)).or_default() +=
+            ambient_runtime_schedule_settings_calls(&shipped(&code(file)));
+    }
+    assert_tree_limits(
+        actual,
+        &AMBIENT_SERVICE_CALL_LIMITS,
+        "ambient-service-call-limits",
+        "shipped ambient `runtime()`, `schedule()`, and `settings::` calls across all trees (AMBIENT_SERVICE_CALL_LIMITS)",
+    );
+}
+
+#[test]
+fn root_to_root_and_ambient_service_counters_handle_edge_cases() {
+    let root_source = "
+        fn helper() {
+            crate::root::player::playing(owner);
+            crate::root::live_tune::tune(owner, 1, Playback::Live);
+            crate::root::self::local(owner);
+        }
+        #[cfg(test)]
+        mod tests {
+            fn ignored() {
+                crate::root::chrome::mode(owner);
+            }
+        }
+    ";
+    assert_eq!(
+        root_call_sites_excluding(&shipped(root_source), Some("live_tune")),
+        1
+    );
+    let ambient_source = "
+        fn runtime() {}
+        fn schedule() {}
+        fn f(obj: Foo) {
+            let _ = runtime();
+            let _ = obj.runtime();
+            let _ = crate::wiring::runtime_owner::schedule();
+            let _ = obj.schedule();
+            let _ = crate::wiring::settings::flag(keys::AUTOPLAY);
+            let _ = crate::wiring::settings_wiring::read(owner);
+        }
+    ";
+    assert_eq!(
+        ambient_runtime_schedule_settings_calls(&shipped(ambient_source)),
+        4
     );
 }
 

@@ -72,6 +72,7 @@ list!(WINDOW_STORES_OUTSIDE_SHELL_AND_ROOT, "window-stores-outside-shell-and-roo
 list!(STORE_ROOT_OPERATION_EDGES, "store-root-operation-edges", 2, (Name, Name), [caller, operation] => (caller, operation));
 list!(EXTERNAL_SIGNAL_WRITE_LIMITS, "external-signal-write-limits", 1, Limit, [name, n] => (name, count(n)));
 list!(VIEW_RUNTIME_SETTINGS_REF_LIMITS, "view-runtime-settings-ref-limits", 1, Limit, [name, n] => (name, count(n)));
+list!(AMBIENT_SERVICE_CALL_LIMITS, "ambient-service-call-limits", 1, Limit, [name, n] => (name, count(n)));
 
 /// The reviewed file sets for a converted store. Nested modules are expanded by the checker.
 pub(super) struct ConvertedStore {
