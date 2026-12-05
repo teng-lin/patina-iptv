@@ -40,7 +40,8 @@ use crate::shell::ports::{
     wizard::LiveWizardPort,
 };
 use crate::shell::{
-    chooser, desktop, exit_confirmation, input, menu_view, remote_editor, startup_view,
+    chooser, desktop, exit_confirmation, input, menu_view, remote_editor, startup_recovery_view,
+    startup_view,
 };
 use crate::stores::backup::{BackupHooks, BackupStore};
 use crate::stores::custom_groups::{CustomGroupsHooks, CustomGroupsStore};
@@ -1120,11 +1121,11 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             Overlay::CastPairing.accessibility_hidden(ui)
         }))
         .child(parental_view::layer(parental, kit, touch))
-        .child(startup_view::store_failure_layer(
+        .child(startup_recovery_view::store_failure_layer(
             chrome,
             kit,
             touch,
-            startup_view::RecoveryCallbacks {
+            startup_recovery_view::RecoveryCallbacks {
                 activate: Rc::new(move |action| startup_view::activate_action(ui, action)),
                 cancel_fresh: Rc::new(move || startup_view::cancel_fresh(ui)),
                 confirm_fresh: Rc::new(move || startup_view::confirm_fresh(ui)),
