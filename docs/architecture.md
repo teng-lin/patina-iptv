@@ -53,6 +53,15 @@ lists each difference and where the piece goes.
 | UI element state | State a view keeps for itself and loses on a rebuild: a scroll offset in points, an animation's progress, a hover. |
 | Front end | A crate that draws on one toolkit and carries out effects: `iptv-app` (also called the shell) and the bridge. |
 | Navigation | Which features are open and in what order, and where Back returns between them. Each front end keeps its own (`ViewMode` and the overlay list in `iptv-app`, `Mode` in the bridge). A holder asks for another feature through an effect. |
+| Crossing | One named dependency from a consumer to the owner of an operation, value, or signal. |
+| Disposition | The reviewed plan, source evidence, and verification status for a crossing. |
+| Entry point | A named operation that resolves or guards the caller's window. A forwarder simply exposes a store member. |
+| Controller | Code that coordinates a workflow, including when it reads facts, writes state, or uses a timer. |
+| Hooks | Callbacks supplied at construction for named facts, operations, or reactions. |
+| Fake port | An in-memory implementation of a store's port for focused tests. |
+| Pin | A focused test that records existing behavior such as write order, a tracked read, or what happens after a window closes. |
+| Page state | A named fixture that mounts a page and its store in a particular state. |
+| Window set | The typed `WindowSet` installed on a window's NSH owner. |
 
 Inside a state holder, these words name the fields. They are a vocabulary,
 not a reason to split the type:
@@ -169,7 +178,7 @@ The same shape elsewhere:
 | Application | Domain, Adapters | All I/O through `Ports`. Its default `native` feature holds the native ports (`iptv-net`, threads and Tokio) and the native-only services (recording, the playback relay); without it the crate builds for wasm32. Host JNI and credential brokers stay in the shell. | Presentation state, View, a toolkit |
 | Presentation state | Domain | Plain Rust. Time and the language arrive as arguments. | I/O, a clock, Adapters, Application, a toolkit, points |
 | Hosts | View and what it composes | A platform's own language and packaging. `iptv-tui` seeds a store for its synthetic playlist. | |
-| View | every layer | `iptv-app`: NSH, the runtime and the player wire contract; platform APIs and adapters in `src/host` (`host/native`, `host/web`), with only `main.rs` outside it still holding a platform `cfg` (listed in `tests/app/architecture.rs`). The bridge: a JavaScript host; no NSH, no Tokio, no native adapters. | |
+| View | every layer | `iptv-app`: NSH, the runtime and the player wire contract; platform APIs and adapters in `src/host` (`host/native`, `host/web`), with only `main.rs` outside it still holding a platform `cfg` (listed by the modules under `tests/app/architecture/`). The bridge: a JavaScript host; no NSH, no Tokio, no native adapters. | |
 
 Rules that follow:
 
@@ -364,9 +373,10 @@ executor, and the browser store on IndexedDB chunks in `host/web/store.rs`,
 the one shell file that names the store adapter). `hosts/tizen-nsh` builds
 the shell for Samsung TVs on the external NSH platform nsh-platform-tizen
 (its own workspace and lockfile, built by its `build.sh`). Screens ask the host's facade (`crate::host`) for platform facts
-instead of using `cfg`; `iptv-app/tests/app/architecture.rs` lists the files
-that still have one. `iptv-tui` runs the same shell in a
-terminal on nsh-platform-tui; it is built in CI and not packaged.
+instead of using `cfg`. The platform checks under
+`crates/iptv-app/tests/app/architecture/` list the files that still have one.
+`iptv-tui` runs the same shell in a terminal on nsh-platform-tui. CI builds
+the terminal host for local use.
 
 `iptv-web`'s bridge is the app for TV web runtimes, where NSH's web
 runtime cannot run (Samsung Tizen; see [hosts/tizen](../hosts/tizen/README.md)).
@@ -423,8 +433,9 @@ Exceptions that stay, each with its reason:
 | Only the bridge feature of `iptv-web` can name a state holder | `tools/ci/test-layers.py` enforces the feature edge, and the adapters-only wasm check builds without it |
 | The portable crates compile for wasm32 with no platform crate | the wasm32 builds ([Portability](#portability)) |
 | The runtime depends on and names only its listed crates, and no toolkit, shell or player | `iptv-runtime/tests/it/architecture.rs` |
-| The shell names only the listed runtime items and no store type; runtime events enter at one place | `iptv-runtime/tests/it/shell_boundary.rs` |
-| In the shell, only `host/web/store.rs` names the store adapter; platform `cfg` and the clocks stay in the host modules; the shell's statics are listed; all 33 feature stores keep private signals and count command-enum variants toward the 35-function budget (`converted_stores_stay_at_zero`), legacy `Ui` handles and external handle writes stay removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`), and `Owner` parameters (`OWNER_PARAMETER_LIMITS`), `root::` call sites (`ROOT_CALL_SITE_LIMITS`), `root/` budgets (`ROOT_FILE_LIMITS`), and store/root edges (`STORE_ROOT_OPERATION_EDGES`) match exact lists | `iptv-app/tests/app/architecture.rs` |
+| The runtime boundary test scans every Rust file under `iptv-app/src/`, including inline tests. Only `wiring/runtime_events.rs` handles `RuntimeEvent::` variants. The browser host is the store-adapter exception, with `host/web/store.rs` its point of use. | [`shell_boundary.rs`](../crates/iptv-runtime/tests/it/shell_boundary.rs) |
+| The host owns platform configuration and clocks. Feature stores keep private signals. The exact data files record store API budgets, window access, `Owner` functions, root calls and store-to-root edges. | [Architecture tests](../crates/iptv-app/tests/app/architecture/) and [checked-in data](../crates/iptv-app/tests/app/architecture-data/) |
+| The scanner records crossings, wiring, root functions, port calls, absence answers, and shipped lines. The inventory must match its checked-in lists. The coupling report prints head and merge-base figures. The pair-budget and pair-change lists are report-only review data. | [Round-two scanner](../crates/iptv-app/tests/app/architecture/round_two/) and [coupling report](../tools/ci/coupling-report.py) |
 
 The lists in those tests are exact: a new name fails until it is added on
 purpose, and an unused entry fails until it is removed.
@@ -526,8 +537,9 @@ view and its store on in-memory ports. They exercise rendered state and
 page actions at explicit viewport sizes and idioms. The full app
 scenarios cover shell navigation, input routing, and runtime integration.
 Page tests and the native preview share the `test-support` entry
-`iptv_app::mount_page_state`. That entry lists the VOD, Guide Assign,
-and Settings fixture names.
+`iptv_app::mount_page_state`. The 2026-12-05 page-state decision kept the VOD,
+Guide Assign, and Settings fixtures. The desktop edit-to-visible times fell
+by roughly 34% to 42%, short of the halving target.
 
 ```sh
 cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
@@ -535,41 +547,48 @@ cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
 
 ### Feature stores, root coordinators, and port inventory
 
-All 33 window/app state areas in `iptv-app` live in feature stores tracked by
-`crates/iptv-app/tests/app/architecture.rs` (`CONVERTED_STORES`,
-`CONVERTED_STORE_NEEDS`, `ROOT_FILE_LIMITS`, `OWNER_PARAMETER_LIMITS`,
-`ROOT_CALL_SITE_LIMITS`, and `STORE_ROOT_OPERATION_EDGES`), with legacy `Ui` /
-`ScreensUi` / `PlaybackUi` / `GuideUi` / `SharedUi` / `ChromeUi` / `CastUi`
-handles removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`):
+The shell's 33 feature stores and the limits on their APIs are listed in
+[the architecture data](../crates/iptv-app/tests/app/architecture-data/).
+The modules under [`tests/app/architecture/`](../crates/iptv-app/tests/app/architecture/)
+read those files and scan the code.
 
-- **Feature store (`stores/*.rs`)**: owns all private reactive signals for the
-  feature, exposes read-only fact projections (no localized prose, no raw
-  mutable signals) and typed commands, and talks to runtime/host services
-  through narrow port traits and root-wired hooks. Tested with plain
-  `cargo test` under an NSH `Owner` (with fake ports where a port trait exists).
-- **Live port (`shell/ports/*.rs`)**: implements a store's narrow runtime/host
-  port over `Rc<Runtime>` with zero `Ui`, zero ambient `runtime()` /
-  `schedule()` calls, and zero feature imports.
-- **Pure view (`library_ui/*`, `screens/*_view.rs`, and converted shell/guide
-  overlays listed in `page_files`)**: takes its own store, read-only `Kit`, and
-  explicit `TouchHook`; holds no `Owner`-based store lookup, no `iptv_runtime`
-  or `iptv_settings` references, and no sibling-feature imports, and formats
-  store facts into localized text.
-- **Unconverted pages (`playback/`, `guide/`, and remaining `shell/` pages)**:
-  do **not** yet meet the pure-view rule. Their state lives in feature stores,
-  but their pages still take an `Owner`, reach stores through `root/`
-  forwarders, and retain runtime/settings references and lateral imports. Those
-  remaining sites are ratcheted per tree by `OWNER_PARAMETER_LIMITS`,
-  `ROOT_CALL_SITE_LIMITS`, `VIEW_RUNTIME_SETTINGS_REF_LIMITS`, and
-  `CROSS_SCREEN_IMPORTS`.
-- **Per-window container (`stores/window.rs`, `WindowSet`)** holds the
-  window's required stores and playback picker. A secondary installs a
-  shadow on its owner before construction begins, then publishes its own
-  store set on that same owner. Explicit sharing uses the parent's owner.
-- **Root coordinators (`root/*.rs`)**: coordinate operations that span multiple
-  stores and runtime boundaries without coupling stores to one another (plus
-  shrink-only single-store forwarders for unconverted pages, tracked in
-  `ROOT_FILE_LIMITS`).
+- **Feature stores** in `stores/` own private reactive signals and expose
+  read-only facts and typed commands. Narrow ports supply runtime and host
+  services. Hooks supply named inputs or operations from other owners. Store
+  tests use fake ports where the store has a port trait.
+- **Live ports** in `shell/ports/` implement those traits over a supplied
+  runtime or host service.
+- **Views** in `library_ui/`, `screens/`, and the converted playback, guide,
+  and shell view modules receive their stores, display facts, and action
+  callbacks. The main shell in `shell/app.rs`, the secondary player window
+  in `playback/player_windows.rs`, and the startup splash in
+  `shell/startup_view.rs` combine assembly with drawing. Controllers remain
+  beside the feature views.
+- **Window sets** live in `stores/window.rs`. Each window publishes one
+  typed `WindowSet` with its stores and playback picker on its NSH owner.
+  Main installs `MainStores`. A secondary installs the construction shadow
+  before building its `SecondaryStores`
+  and publishes that set on the same owner. Services it shares come from the
+  parent explicitly.
+- **Root coordinators** in `root/` own cross-store workflows and form the
+  permanent window boundary. A caller such as the play bar, a panel, or a
+  key handler knows only which window it is in. A named entry point selects
+  the originating window and handles absence once for the operation. The
+  [caller ledger](../crates/iptv-app/tests/app/architecture-data/root-caller-ledger.tsv)
+  records the 89 entries retained for callers that can run in either window
+  or across its lifecycle.
+- **Playback and guide controllers** generally take an `Owner` and use the
+  root boundary to find the window's stores. List navigation in
+  `guide/lists.rs` follows this pattern. The 2026-12-05 decision kept the
+  window's liveness and role checks there. Media and pacing receive the
+  selected native `Stream`. Pacing diagnostics receive the native `Player`.
+  The picker receives its window's Chooser, Media, and Shared handles and
+  keeps the originating owner for its liveness check.
+- **Context menus** use the curated item order in `iptv-presentation`.
+  `MenuStore` coordinates availability, focus, closing, and dispatch through
+  `root/menu.rs` hooks. On 2026-12-05, the owner decided to keep the menu as a
+  hub (the two-feature pilot went from 7 to 3 edit places at +185 shipped lines
+  and removed no dependencies).
 
 #### Shared shell service ports (`stores/ports.rs`, `shell/ports.rs`)
 
@@ -896,10 +915,10 @@ refresh pool, file writer and shared two-worker Tokio executor. Refresh
 scheduling consumes foreground notifications and emits refresh requests;
 it does not wake a sleeping device. Platform handles, caches and UI gesture
 flags remain in the shell, with an explicit list in
-`iptv-app/tests/app/architecture.rs`. The boundary is a set of exact lists
-that only change on purpose: `iptv-runtime/tests/it/architecture.rs` lists the
-crates the runtime may name, the runtime modules that may name the store
-adapter, and its few process-lifetime statics (no thread-local);
+[the app architecture data](../crates/iptv-app/tests/app/architecture-data/).
+The boundary uses exact lists. `iptv-runtime/tests/it/architecture.rs` lists
+the crates the runtime may name, the runtime modules that may name the store
+adapter, and the runtime's process-lifetime statics (no thread-local).
 `iptv-runtime/tests/it/shell_boundary.rs` lists what the shell may name from the
 runtime, and keeps store types and the store dependency out of the shell.
 
