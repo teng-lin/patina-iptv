@@ -11,6 +11,7 @@ use iptv_presentation::channel_number::ChannelNumber;
 use iptv_presentation::panels::{Control, Panels, Pick, QuickAction, Shown, Timeouts};
 use iptv_presentation::playback_health::Waiting;
 use iptv_presentation::player_info::StreamFormat;
+use iptv_presentation::touch_zap::Outcome as SwipeOutcome;
 use iptv_search::ChannelId;
 use nsh_core::prelude::*;
 
@@ -115,6 +116,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) catalog: Rc<dyn Fn() -> Rc<dyn Schedule>>,
     pub(crate) channel_number: Rc<dyn Fn(usize) -> u32>,
     pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
+    pub(crate) takes_swipes: Rc<dyn Fn() -> bool>,
+    pub(crate) touch_zap_apply: Rc<dyn Fn(SwipeOutcome, f32)>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
@@ -393,6 +396,8 @@ mod tests {
             }),
             channel_number: Rc::new(|_| 0),
             channel_name: Rc::new(|_| String::new()),
+            takes_swipes: Rc::new(|| false),
+            touch_zap_apply: Rc::new(|_, _| {}),
         }
     }
 

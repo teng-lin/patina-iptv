@@ -976,7 +976,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
     let gesture = touch_zap::Gesture::new();
     view()
         .test_id("app-ui")
-        .on_touch(move |event: &nsh_core::TouchEvent| gesture.observe(ui, event))
+        .on_touch(move |event: &nsh_core::TouchEvent| gesture.observe(panels, event))
         .absolute()
         .inset_0()
         .accessibility_elements_hidden(move || !shown())
@@ -993,12 +993,12 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             // Made again when live video turns into a replay or back: only
             // live video has the channel actions (`touch_zap.rs`).
             when(
-                move || touch_zap::changes_channel(ui),
-                move || video_catcher(ui, true, gesture),
+                move || crate::root::panels::touch_zap_changes_channel(ui),
+                move || video_catcher(ui, panels, true, gesture),
             )
-            .otherwise(move || video_catcher(ui, false, gesture)),
+            .otherwise(move || video_catcher(ui, panels, false, gesture)),
         )
-        .child(touch_zap::layer(ui))
+        .child(touch_zap::layer(panels, kit))
         .child(player_panels::status(panels, kit, touch))
         .child(player_panels::layer(panels, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
@@ -1227,7 +1227,12 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
 /// pointer); over live video a vertical swipe and the accessibility
 /// actions change channel (`touch_zap.rs`). It lies above the video, which
 /// it never wraps.
-fn video_catcher(ui: nsh_core::prelude::Owner, live: bool, gesture: touch_zap::Gesture) -> View {
+fn video_catcher(
+    ui: nsh_core::prelude::Owner,
+    panels: crate::stores::panels::PanelsStore,
+    live: bool,
+    gesture: touch_zap::Gesture,
+) -> View {
     let fullscreen = move || crate::root::chrome::mode(ui) == ViewMode::Fullscreen;
     let swiped = gesture.swiped;
     let catcher = view()
@@ -1265,9 +1270,9 @@ fn video_catcher(ui: nsh_core::prelude::Owner, live: bool, gesture: touch_zap::G
     if !live {
         return catcher;
     }
-    touch_zap::watch(catcher, ui, gesture)
+    touch_zap::watch(catcher, panels, gesture)
         .accessibility_actions(touch_zap::actions())
-        .on_accessibility_action(move |action: &str| touch_zap::act(ui, action))
+        .on_accessibility_action(move |action: &str| crate::root::panels::touch_zap_act(ui, action))
 }
 
 /// A tap on full-screen video: the play bar on a device with a pointer,

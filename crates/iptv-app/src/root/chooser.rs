@@ -79,7 +79,7 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
             CastAction::PlayHere => crate::root::cast::play_here(ui),
             CastAction::Select(receiver) => crate::root::cast::select(ui, receiver),
         }),
-        touch_zap: Rc::new(move || crate::playback::touch_zap::touched(ui)),
+        touch_zap: Rc::new(move || crate::root::panels::touch_zap_touched(ui)),
     };
     ChooserStore::new(LiveChooserPort::new(rt), LiveTaskPort, hooks)
 }

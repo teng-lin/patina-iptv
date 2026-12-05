@@ -6,17 +6,19 @@ use iptv_core::tracks::Kind as Track;
 use iptv_presentation::panels::{CONTROLS, Control, Panels, Pick, Shown};
 use iptv_presentation::playback_health::Phase;
 use iptv_presentation::player_info::StreamFormat;
+use iptv_presentation::touch_zap::{Direction as SwipeDirection, Outcome as SwipeOutcome};
 use iptv_presentation::tracks::summary_in;
 use iptv_search::ChannelId;
+use iptv_settings::keys;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
-use crate::Playback;
 use crate::shell::ports::panels::LivePanelsPort;
 pub(crate) use crate::stores::panels::{
     MainHealthFact, PanelCommand, PanelsHooks, PanelsStore, SwipePreview,
 };
 use crate::stores::window::WindowStores;
+use crate::{Playback, ViewMode};
 
 fn store(owner: Owner) -> Option<PanelsStore> {
     WindowStores::of(owner).panels
@@ -131,6 +133,8 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             catalog: Rc::new(crate::wiring::runtime_owner::schedule),
             channel_number: Rc::new(move |ch| crate::guide::lists::number(owner, ch)),
             channel_name: Rc::new(crate::channel_name),
+            takes_swipes: Rc::new(move || touch_zap_takes_swipes(owner)),
+            touch_zap_apply: Rc::new(move |outcome, y| touch_zap_apply(owner, outcome, y)),
         },
     );
     store.bind_auto_hide();
@@ -225,19 +229,96 @@ pub(crate) fn select(owner: Owner) -> Pick {
     store(owner).map_or(Pick::Nothing, PanelsStore::select)
 }
 
-pub(crate) fn swipe_preview(owner: Owner) -> Option<SwipePreview> {
-    store(owner).and_then(PanelsStore::swipe_preview)
+pub(crate) fn touch_zap_live(owner: Owner) -> bool {
+    crate::root::chrome::mode(owner) == ViewMode::Fullscreen
+        && crate::root::player::playing(owner).is_some()
+        && touch_zap_changes_channel(owner)
+        && !crate::playback::multiview::is_open(owner)
 }
 
-pub(crate) fn set_swipe(owner: Owner, preview: Option<SwipePreview>) {
-    if let Some(s) = store(owner) {
-        s.set_swipe(preview);
+pub(crate) fn touch_zap_changes_channel(owner: Owner) -> bool {
+    crate::root::player::playback(owner) == Playback::Live
+        && !crate::playback::on_demand::active(owner)
+}
+
+fn touch_zap_takes_swipes(owner: Owner) -> bool {
+    touch_zap_live(owner)
+        && !crate::wiring::navigation::any_overlay_open(owner)
+        && crate::playback::pip::ui_shown(owner)
+        && crate::wiring::settings::flag(keys::SWIPE_TO_ZAP)
+}
+
+pub(crate) fn touch_zap_touched(owner: Owner) {
+    crate::playback::browse_playback::activity(owner);
+    crate::root::chrome::apply(owner, crate::root::chrome::ChromeCommand::UseLastPress);
+}
+
+pub(crate) fn touch_zap_zap(owner: Owner, direction: SwipeDirection) {
+    if !untracked(|| touch_zap_live(owner)) {
+        log::info!("iptv touch zap: {direction:?}: no live channel");
+        return;
+    }
+    let Some(to) = untracked(|| crate::playback::player_keys::zap_target(owner, direction.step()))
+    else {
+        log::info!("iptv touch zap: {direction:?}: no channel");
+        return;
+    };
+    log::info!("iptv touch zap: {direction:?} to {to}");
+    if crate::root::chooser::is_any_open_untracked(owner) {
+        crate::wiring::navigation::close_chooser(owner);
+    }
+    if crate::root::menu::is_description_open_untracked(owner) {
+        crate::root::menu::close_description(owner);
+    }
+    crate::playback::browse_playback::zap_by(owner, to, true);
+    if untracked(|| crate::root::play_bar::shows(owner)) {
+        crate::root::play_bar::used(owner);
+    } else {
+        show_playing(owner);
     }
 }
 
-pub(crate) fn clear_swipe(owner: Owner) {
-    if let Some(s) = store(owner) {
-        s.clear_swipe();
+pub(crate) fn touch_zap_act(owner: Owner, action: &str) {
+    match action {
+        "next_channel" | "increment" => touch_zap_zap(owner, SwipeDirection::Next),
+        "previous_channel" | "decrement" => touch_zap_zap(owner, SwipeDirection::Previous),
+        _ => {}
+    }
+}
+
+fn touch_zap_apply(owner: Owner, outcome: SwipeOutcome, y: f32) {
+    let set_swipe = |preview| {
+        if let Some(s) = store(owner) {
+            s.set_swipe(preview);
+        }
+    };
+    match outcome {
+        SwipeOutcome::None => {}
+        SwipeOutcome::Follow {
+            direction,
+            committing,
+            ..
+        } => {
+            let preview =
+                untracked(|| crate::playback::player_keys::zap_target(owner, direction.step()))
+                    .map(|channel| SwipePreview {
+                        channel,
+                        y,
+                        committing,
+                    });
+            set_swipe(preview);
+        }
+        SwipeOutcome::Commit(direction) => {
+            log::info!("iptv swipe: {direction:?}");
+            set_swipe(None);
+            touch_zap_touched(owner);
+            haptic(Haptic::Impact(HapticImpact::Light));
+            touch_zap_zap(owner, direction);
+        }
+        SwipeOutcome::Cancel => {
+            log::info!("iptv swipe: cancelled");
+            set_swipe(None);
+        }
     }
 }
 

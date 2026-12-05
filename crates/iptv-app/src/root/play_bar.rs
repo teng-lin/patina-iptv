@@ -78,7 +78,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 control_enabled: Rc::new(move |c| coord.enabled(c)),
                 control_label: Rc::new(move |c| label(owner, c)),
                 activate: Rc::new(move |c, w| activate(owner, c, w)),
-                touch_zap_touched: Rc::new(move || crate::playback::touch_zap::touched(owner)),
+                touch_zap_touched: Rc::new(move || crate::root::panels::touch_zap_touched(owner)),
                 apple_airplay_picker: Rc::new(|| {
                     crate::wiring::runtime_owner::runtime()
                         .native_cast_view()
@@ -226,7 +226,7 @@ impl PlayBarCoord {
         let ui = self.0;
         match control {
             Control::PreviousChannel | Control::NextChannel => {
-                pointer_available() && crate::playback::touch_zap::live(ui)
+                pointer_available() && crate::root::panels::touch_zap_live(ui)
             }
             Control::Rewind | Control::Forward | Control::Timeline => {
                 matches!(crate::root::player::playback(ui), Playback::CatchUp { .. })
@@ -514,12 +514,12 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
         ),
         Control::Listen => crate::wiring::listen::listen(owner),
         Control::Volume => open_chooser(owner, Kind::Volume),
-        Control::PreviousChannel => crate::playback::touch_zap::zap(
+        Control::PreviousChannel => crate::root::panels::touch_zap_zap(
             owner,
             iptv_presentation::touch_zap::Direction::Previous,
         ),
         Control::NextChannel => {
-            crate::playback::touch_zap::zap(owner, iptv_presentation::touch_zap::Direction::Next)
+            crate::root::panels::touch_zap_zap(owner, iptv_presentation::touch_zap::Direction::Next)
         }
         Control::Rewind | Control::Forward => {
             let steps = crate::playback::seek::steps();
