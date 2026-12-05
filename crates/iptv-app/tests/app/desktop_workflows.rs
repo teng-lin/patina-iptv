@@ -1593,16 +1593,21 @@ fn back_from_a_movie_keeps_a_deep_continue_watching_title_focused() {
     assert_eq!(iptv_app::player_opens(0), opens, "details open nothing");
 }
 
-/// The stream surface 0's player was given last.
-fn main_stream(seen: &Observed) -> String {
-    if seen.player(0).is_none() {
+/// The stream `surface`'s player was given last.
+fn surface_stream(seen: &Observed, surface: usize) -> String {
+    if seen.player(surface).is_none() {
         return String::new();
     }
-    let source = seen.prop(0, "source");
+    let source = seen.prop(surface, "source");
     crate::support::upstream_source(&source)["url"]
         .as_str()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// The stream surface 0's player was given last.
+fn main_stream(seen: &Observed) -> String {
+    surface_stream(seen, 0)
 }
 
 /// #156: with autoplay on, a right-click on another channel focuses it
@@ -1678,4 +1683,61 @@ fn with_autoplay_dismissing_a_right_clicked_menu_tunes_nothing() {
         );
         assert!(main_stream(&seen).ends_with("/8.m3u8"));
     }
+}
+
+/// A secondary player window's play-bar channel zap with a nonzero
+/// `guide.switch_delay` and `player.info_on_switch` off still shows its banner
+/// when the stream opens (#285): `start_secondary_admitted` must not clear
+/// `touch_zapped` before `browse_playback::run` reads it.
+#[test]
+fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start(home, |settings| {
+        settings
+            .set("guide.switch_delay", Setting::ms(5_000))
+            .unwrap();
+        settings
+            .set("player.info_on_switch", Setting::Bool(false))
+            .unwrap();
+    });
+    let app = &mut fixture.app;
+    let seen = fixture.seen.clone();
+
+    // Open a secondary player window playing Desk 05 in full screen.
+    step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
+    step(app.wait_for("id:menu-panel >> text:Open in new window"));
+    step(app.press("id:menu-panel >> text:Open in new window"));
+    step(
+        app.wait_outside("the secondary window plays", Duration::from_secs(5), || {
+            surface_stream(&seen, 1).ends_with("/5.m3u8")
+        }),
+    );
+    step(app.wait_for("id:auxiliary-player-1 >> label:Video"));
+
+    // Show the play bar in the secondary window, tap Next channel (Desk 04),
+    // and let the play bar auto-hide before the switch delay fires so the
+    // banner path runs when the stream opens.
+    step(app.hover("id:auxiliary-player-1 >> label:Video"));
+    if !app
+        .screen()
+        .matches("id:auxiliary-player-1 >> id:play-bar-next-channel")
+        .unwrap()
+    {
+        step(app.press("id:auxiliary-player-1 >> label:Video"));
+    }
+    step(app.wait_for("id:auxiliary-player-1 >> id:play-bar-next-channel"));
+    step(app.press("id:auxiliary-player-1 >> id:play-bar-next-channel"));
+    step(app.wait_for_gone(
+        "id:auxiliary-player-1 >> id:play-bar-next-channel",
+        Duration::from_secs(5),
+    ));
+
+    // Once the switch delay elapses and Desk 04 opens, the banner must show
+    // even though `player.info_on_switch` is off.
+    step(app.wait_outside(
+        "the secondary window switches to Desk 04",
+        Duration::from_secs(5),
+        || surface_stream(&seen, 1).ends_with("/4.m3u8"),
+    ));
+    step(app.wait_for("id:auxiliary-player-1 >> id:player-banner >> text:/Desk 04/"));
 }

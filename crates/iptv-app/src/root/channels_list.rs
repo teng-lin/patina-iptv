@@ -149,10 +149,7 @@ pub(crate) fn build_channels_list_store(ui: nsh_core::prelude::Owner) -> Channel
             crate::wiring::navigation::open_group_options(ui, entry);
         }),
         open_channel_menu: Rc::new(move |channel| {
-            crate::root::player::command(
-                ui,
-                crate::root::player::PlayerCommand::SetPendingZap(None),
-            );
+            crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
             crate::playback::browse_playback::hold(ui);
             crate::wiring::navigation::open_channel_menu(ui, channel);
         }),

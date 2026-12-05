@@ -662,7 +662,7 @@ fn player_content(
                 batch(|| {
                     crate::root::player::command(
                         local,
-                        crate::root::player::PlayerCommand::SetPendingZap(None),
+                        crate::root::player::PlayerCommand::CancelPendingZap,
                     );
                     crate::root::guide::command(
                         local,

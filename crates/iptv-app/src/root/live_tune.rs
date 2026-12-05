@@ -185,7 +185,7 @@ pub(crate) fn cast_remote_active(
 ) {
     crate::root::player::command(
         ui,
-        crate::root::player::PlayerCommand::SetCastRemoteActive {
+        crate::root::player::PlayerCommand::CastRemoteActivated {
             key,
             channel,
             paused,

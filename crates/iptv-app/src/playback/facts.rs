@@ -7,7 +7,9 @@ mod tests {
     use nsh_core::prelude::*;
 
     use crate::Playback;
-    use crate::stores::player::{PlayerStore, noop_hooks};
+    use std::rc::Rc;
+
+    use crate::stores::player::{PlayerHooks, PlayerStore};
 
     #[test]
     fn can_cast_live_allows_multiview_detour_and_android_pip_but_blocks_grid_and_desktop_pip() {
@@ -21,7 +23,21 @@ mod tests {
                 signal(Some("ch-1".to_owned())),
                 signal(None),
                 signal(None),
-                noop_hooks(),
+                PlayerHooks {
+                    surface_rect: Rc::new(|_| (0.0, 0.0, 0.0, 0.0)),
+                    source_prop: Rc::new(|_| None),
+                    surface_paused: Rc::new(|_| false),
+                    surface_seek: Rc::new(|_| None),
+                    picture_size: Rc::new(|_| String::new()),
+                    video_track: Rc::new(|_| String::new()),
+                    audio_track: Rc::new(|_| String::new()),
+                    text_track: Rc::new(|_| String::new()),
+                    surface_volume: Rc::new(|_| 100),
+                    surface_muted: Rc::new(|_| false),
+                    surface_audio_delay: Rc::new(|_| 0),
+                    surface_pip: Rc::new(|_| None),
+                    on_native_event: Rc::new(|_, _| {}),
+                },
             );
             let facts = store.facts();
             assert!(facts.can_cast_live(false, false));

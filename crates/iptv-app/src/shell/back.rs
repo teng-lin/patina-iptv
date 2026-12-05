@@ -122,7 +122,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
         crate::root::panels::take_channel_number(ui);
         return true;
     }
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     browse_playback::activity(ui);
     untracked(|| {
         let top = crate::wiring::navigation::top_overlay(ui);

@@ -59,10 +59,7 @@ pub fn play(owner: Owner, channel: usize, playback: Playback) {
 
 /// Starts an already-admitted channel on a secondary player window's surface.
 pub(crate) fn start_secondary_admitted(owner: Owner, channel: usize) {
-    crate::root::player::command(
-        owner,
-        crate::root::player::PlayerCommand::SetPendingZap(None),
-    );
+    crate::root::player::command(owner, crate::root::player::PlayerCommand::CancelPendingZap);
     if start_surface_admitted(owner, crate::root::player::surface(owner), channel) {
         // Accepted: the viewer's playback now (`interruption.rs`).
         crate::root::player::command(
@@ -566,7 +563,7 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     crate::playback::seek::cancel(ui);
     crate::root::player::player(ui).resume.set(false);
     crate::root::player::player(ui).early.set(None);
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
     crate::playback::on_demand::flush(ui, false);
     if let Some(target) = handoff {
@@ -593,7 +590,7 @@ pub fn play_recording(
     crate::root::player::player(ui).vod.set(None);
     crate::playback::multiview::close(ui);
     cancel_resolve(0);
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
     crate::root::player::player(ui).resume.set(false);
     crate::root::player::player(ui).early.set(None);
@@ -639,7 +636,7 @@ pub fn play_vod(
     crate::playback::multiview::close(ui);
     cancel_resolve(0);
     crate::wiring::runtime_owner::runtime().close_recording_playback();
-    crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
+    crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
     crate::root::player::player(ui).resume.set(false);
     crate::root::player::player(ui).early.set(None);

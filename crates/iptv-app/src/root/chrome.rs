@@ -174,10 +174,7 @@ pub(crate) fn touched(owner: Owner) {
     if crate::wiring::navigation::top_overlay(owner) != Some(Overlay::Parental) {
         crate::playback::external_player::cancel_pending(owner);
     }
-    crate::root::player::command(
-        owner,
-        crate::root::player::PlayerCommand::SetPendingZap(None),
-    );
+    crate::root::player::command(owner, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::playback::browse_playback::activity(owner);
     crate::root::guide::command(owner, crate::root::guide::GuideCommand::ClaimRow);
     apply(owner, ChromeCommand::ApplyLastPress);

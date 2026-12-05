@@ -109,8 +109,11 @@ pub(crate) enum PlayerCommand {
     SetPaused(bool),
     TogglePaused,
     SetStatus(String),
-    SetPendingZap(Option<ZapTarget>),
-    SetTouchZapped(bool),
+    SchedulePendingZap {
+        target: ZapTarget,
+        touch: bool,
+    },
+    CancelPendingZap,
     SetSeekTarget(Option<i32>),
     ViewerActed,
     ObservedInterruption {
@@ -122,7 +125,7 @@ pub(crate) enum PlayerCommand {
         playback: Playback,
     },
     StartSecondaryAdmitted,
-    SetCastRemoteActive {
+    CastRemoteActivated {
         key: String,
         channel: Option<usize>,
         paused: bool,
@@ -260,8 +263,14 @@ impl PlayerStore {
             PlayerCommand::SetPaused(paused) => self.paused.set(paused),
             PlayerCommand::TogglePaused => self.paused.update(|p| *p = !*p),
             PlayerCommand::SetStatus(status) => self.player_status.set(status),
-            PlayerCommand::SetPendingZap(target) => self.pending_zap.set(target),
-            PlayerCommand::SetTouchZapped(zapped) => self.touch_zapped.set(zapped),
+            PlayerCommand::SchedulePendingZap { target, touch } => {
+                self.touch_zapped.set(touch);
+                self.pending_zap.set(Some(target));
+            }
+            PlayerCommand::CancelPendingZap => {
+                self.pending_zap.set(None);
+                self.touch_zapped.set(false);
+            }
             PlayerCommand::SetSeekTarget(target) => self.seek_target.set(target),
             PlayerCommand::ViewerActed => {
                 self.interruptions.update(Interruptions::viewer_acted);
@@ -284,7 +293,7 @@ impl PlayerStore {
                 self.playback.set(Playback::Live);
                 self.paused.set(false);
             }
-            PlayerCommand::SetCastRemoteActive {
+            PlayerCommand::CastRemoteActivated {
                 key,
                 channel,
                 paused,
@@ -298,27 +307,26 @@ impl PlayerStore {
 }
 
 #[cfg(test)]
-pub(crate) fn noop_hooks() -> PlayerHooks {
-    PlayerHooks {
-        surface_rect: Rc::new(|_| (0.0, 0.0, 0.0, 0.0)),
-        source_prop: Rc::new(|_| None),
-        surface_paused: Rc::new(|_| false),
-        surface_seek: Rc::new(|_| None),
-        picture_size: Rc::new(|_| String::new()),
-        video_track: Rc::new(|_| String::new()),
-        audio_track: Rc::new(|_| String::new()),
-        text_track: Rc::new(|_| String::new()),
-        surface_volume: Rc::new(|_| 100),
-        surface_muted: Rc::new(|_| false),
-        surface_audio_delay: Rc::new(|_| 0),
-        surface_pip: Rc::new(|_| None),
-        on_native_event: Rc::new(|_, _| {}),
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn noop_hooks() -> PlayerHooks {
+        PlayerHooks {
+            surface_rect: Rc::new(|_| (0.0, 0.0, 0.0, 0.0)),
+            source_prop: Rc::new(|_| None),
+            surface_paused: Rc::new(|_| false),
+            surface_seek: Rc::new(|_| None),
+            picture_size: Rc::new(|_| String::new()),
+            video_track: Rc::new(|_| String::new()),
+            audio_track: Rc::new(|_| String::new()),
+            text_track: Rc::new(|_| String::new()),
+            surface_volume: Rc::new(|_| 100),
+            surface_muted: Rc::new(|_| false),
+            surface_audio_delay: Rc::new(|_| 0),
+            surface_pip: Rc::new(|_| None),
+            on_native_event: Rc::new(|_, _| {}),
+        }
+    }
 
     #[test]
     fn secondary_window_aliases_surface_channel_and_isolates_pause_and_seek() {

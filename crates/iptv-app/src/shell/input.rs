@@ -928,7 +928,7 @@ fn apply(ui: nsh_core::prelude::Owner, key: RemoteKey, press: Press, action: Act
         return;
     }
     if !matches!(action, Action::ChannelUp | Action::ChannelDown) {
-        crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPendingZap(None));
+        crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     }
     crate::playback::browse_playback::activity(ui);
     // The first key after touch or a pointer starts from a row on screen.

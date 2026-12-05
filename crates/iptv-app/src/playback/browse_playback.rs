@@ -237,10 +237,15 @@ fn run(ui: nsh_core::prelude::Owner) {
                 if chosen && crate::playback::external_player::maybe_open(ui, channel, None) {
                     crate::root::player::command(
                         ui,
-                        crate::root::player::PlayerCommand::SetPendingZap(None),
+                        crate::root::player::PlayerCommand::CancelPendingZap,
                     );
                     return;
                 }
+                // A touch's zap always shows its banner (#285). Read before
+                // `play(...)` because a secondary player window's admission
+                // path sends `CancelPendingZap`, which clears `touch_zapped`.
+                let touched = target.surface == Surface::Player
+                    && crate::root::player::touch_zapped_untracked(ui);
                 if !playing_live(ui, channel) {
                     let state = crate::root::guide::browse_playback_untracked(ui);
                     crate::playback::player::play(ui, channel, Playback::Live);
@@ -252,19 +257,11 @@ fn run(ui: nsh_core::prelude::Owner) {
                 if target.surface == Surface::Player {
                     crate::root::player::command(
                         ui,
-                        crate::root::player::PlayerCommand::SetPendingZap(None),
+                        crate::root::player::PlayerCommand::CancelPendingZap,
                     );
                     crate::guide::lists::show_channel(ui, channel);
                     let list = crate::root::guide::list_rc_untracked(ui);
                     crate::root::channels_list::follow(ui, channel, &list);
-                    // A touch's zap always shows its banner (#285).
-                    let touched = crate::root::player::touch_zapped_untracked(ui);
-                    if touched {
-                        crate::root::player::command(
-                            ui,
-                            crate::root::player::PlayerCommand::SetTouchZapped(false),
-                        );
-                    }
                     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
                         && (crate::wiring::settings::flag(keys::INFO_ON_SWITCH)
                             || (touched && !untracked(|| crate::root::play_bar::shows(ui))))
@@ -285,7 +282,7 @@ fn run(ui: nsh_core::prelude::Owner) {
             } else if target.surface == Surface::Player {
                 crate::root::player::command(
                     ui,
-                    crate::root::player::PlayerCommand::SetPendingZap(None),
+                    crate::root::player::PlayerCommand::CancelPendingZap,
                 );
             }
         }
@@ -320,17 +317,19 @@ fn full(ui: nsh_core::prelude::Owner) {
 }
 fn arm(ui: nsh_core::prelude::Owner) {
     if let Some(at) = crate::root::guide::browse_deadline_untracked(ui) {
-        drop(set_timeout(
-            Duration::from_millis(at.saturating_sub(crate::root::shared::now_ms(ui))),
-            move || {
-                // Input may have extended this deadline; old timers do nothing.
-                if crate::root::guide::browse_deadline_untracked(ui)
-                    .is_some_and(|at| crate::root::shared::now_ms(ui) >= at)
-                {
-                    run(ui);
-                }
-            },
-        ));
+        ui.run(|| {
+            drop(set_timeout(
+                Duration::from_millis(at.saturating_sub(crate::root::shared::now_ms(ui))),
+                move || {
+                    // Input may have extended this deadline; old timers do nothing.
+                    if crate::root::guide::browse_deadline_untracked(ui)
+                        .is_some_and(|at| crate::root::shared::now_ms(ui) >= at)
+                    {
+                        run(ui);
+                    }
+                },
+            ));
+        });
     }
 }
 pub fn bind(ui: nsh_core::prelude::Owner) {
@@ -397,15 +396,14 @@ pub fn zap_by(ui: nsh_core::prelude::Owner, channel: usize, touch: bool) {
     if let Some(key) = crate::wiring::runtime_owner::schedule().channel_key(channel) {
         crate::root::player::command(
             ui,
-            crate::root::player::PlayerCommand::SetTouchZapped(touch),
-        );
-        crate::root::player::command(
-            ui,
-            crate::root::player::PlayerCommand::SetPendingZap(Some(Target {
-                key,
-                source: crate::root::shared::library_shown_untracked(ui).map(|s| s.0),
-                surface: Surface::Player,
-            })),
+            crate::root::player::PlayerCommand::SchedulePendingZap {
+                target: Target {
+                    key,
+                    source: crate::root::shared::library_shown_untracked(ui).map(|s| s.0),
+                    surface: Surface::Player,
+                },
+                touch,
+            },
         );
         select(ui);
     }
