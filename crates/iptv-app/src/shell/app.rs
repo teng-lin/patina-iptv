@@ -1131,7 +1131,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
                 covered: Rc::new(move || Overlay::StoreStartupFailure.accessibility_covered(ui)),
             },
         ))
-        .child(desktop::quit_confirm::layer(
+        .child(desktop::quit_confirm_view::layer(
             chrome,
             kit,
             touch,

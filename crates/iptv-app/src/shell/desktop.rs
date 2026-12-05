@@ -15,6 +15,7 @@ use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, set_applic
 
 mod display_bounds;
 pub(crate) mod quit_confirm;
+pub(crate) mod quit_confirm_view;
 /// The desktop backends, where the app owns the window and the sound:
 /// Linux, macOS and Windows.
 pub const DESKTOP: bool = crate::host::DESKTOP;
