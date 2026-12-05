@@ -29,7 +29,7 @@ mod tests {
 
             // Open multiview grid blocks casting, while a full-screen detour tile allows it.
             assert!(!facts.can_cast_live(false, true));
-            let mut mv = crate::playback::multiview::State::open(
+            let mut mv = crate::stores::multiview::State::open(
                 1,
                 iptv_presentation::multiview::Limits {
                     decoders: 4,

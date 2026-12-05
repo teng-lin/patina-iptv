@@ -13,12 +13,13 @@ use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 
 use super::{PANEL_ALPHA, WHITE, device_limit, with_state};
+use crate::kit::facts::Kit;
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL};
 use crate::kit::i18n::tr;
 use crate::kit::ui_kit::icons::{self, Icon};
-use crate::playback::multiview;
+use crate::stores::multiview::MultiviewStore;
 use crate::theme::{RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{channel_name, tint};
+use crate::tint;
 
 /// The toolbar's band at the top center (px): a tile's buttons keep out
 /// of it.
@@ -37,19 +38,22 @@ fn target() -> f32 {
     }
 }
 
-fn panel(owner: Owner) -> Rgba {
-    tint(
-        crate::root::shared::theme(owner).background.panel,
-        PANEL_ALPHA,
-    )
+fn panel(kit: Kit) -> Rgba {
+    kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA))
 }
 
 /// Add screen (or the device's limit) and Exit multiview, at the top
 /// center.
-pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    let shown = computed(move || multiview::chrome_shows(ui));
-    let limit = move || with_state(ui, device_limit).flatten();
-    let pill = move |name: &'static str, act: fn(nsh_core::prelude::Owner), add: bool| {
+pub fn toolbar(store: MultiviewStore, kit: Kit) -> impl IntoElement {
+    let hooks = store.hooks();
+    let chrome_shows = hooks.chrome_shows.clone();
+    let shown = computed(move || chrome_shows());
+    let limit = move || with_state(store, device_limit).flatten();
+    let add_hook = hooks.add.clone();
+    let exit_hook = hooks.exit.clone();
+    let hover_enter = hooks.play_bar_hover.clone();
+    let hover_leave = hooks.play_bar_hover.clone();
+    let pill = move |name: &'static str, act: std::rc::Rc<dyn Fn()>, add: bool| {
         view()
             .role(AccessibilityRole::Button)
             .px(px(16.0))
@@ -61,7 +65,7 @@ pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
             .label(move || tr(name))
             .on_press(move || {
                 log::info!("iptv multiview toolbar: {name}");
-                act(ui);
+                act();
             })
             .child(
                 text(move || {
@@ -78,9 +82,13 @@ pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     when(
         move || shown.get(),
         move || {
+            let add_hook = add_hook.clone();
+            let exit_hook = exit_hook.clone();
+            let hover_enter = hover_enter.clone();
+            let hover_leave = hover_leave.clone();
             view()
                 .accessibility_elements_hidden(move || {
-                    with_state(ui, |state| state.dialog().is_some()).unwrap_or(false)
+                    with_state(store, |state| state.dialog().is_some()).unwrap_or(false)
                 })
                 .absolute()
                 .top(px(12.0))
@@ -97,16 +105,12 @@ pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                         .px(px(8.0))
                         .py(px(6.0))
                         .rounded(px(RADIUS_LARGE))
-                        .bg(move || panel(ui))
-                        .on_mouse_enter(move |_: &MouseEvent| {
-                            crate::playback::play_bar::hover(ui, true)
-                        })
-                        .on_mouse_leave(move |_: &MouseEvent| {
-                            crate::playback::play_bar::hover(ui, false)
-                        })
+                        .bg(move || panel(kit))
+                        .on_mouse_enter(move |_: &MouseEvent| hover_enter(true))
+                        .on_mouse_leave(move |_: &MouseEvent| hover_leave(false))
                         .child(when(
                             move || limit().is_none(),
-                            move || pill("Add screen", multiview::add, true),
+                            move || pill("Add screen", add_hook.clone(), true),
                         ))
                         .child(when(
                             move || limit().is_some(),
@@ -117,7 +121,7 @@ pub fn toolbar(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                                     .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
                             },
                         ))
-                        .child(pill("Exit multiview", multiview::exit, false)),
+                        .child(pill("Exit multiview", exit_hook.clone(), false)),
                 )
         },
     )
@@ -135,39 +139,50 @@ fn under_toolbar(tile: (f32, f32, f32, f32), buttons_w: f32, width: f32) -> bool
 /// Tile `index`'s Listen to this (when another tile is heard), enlarge
 /// (or reduce) and remove buttons, with two or more tiles while the
 /// pointer chrome shows.
-pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElement {
-    let several = move || with_state(ui, |m| m.tiles().len() > 1).unwrap_or(false);
-    let shown = computed(move || multiview::chrome_shows(ui) && several());
+pub fn tile_buttons(store: MultiviewStore, kit: Kit, index: usize) -> impl IntoElement {
+    let hooks = store.hooks();
+    let chrome_shows = hooks.chrome_shows.clone();
+    let several = move || with_state(store, |m| m.tiles().len() > 1).unwrap_or(false);
+    let shown = computed(move || chrome_shows() && several());
+    let data_version = hooks.data_version.clone();
+    let channel_name = hooks.channel_name.clone();
     let name = move || {
-        crate::root::shared::data_version(ui);
-        with_state(ui, |m| {
+        data_version();
+        with_state(store, |m| {
             m.tiles().get(index).map(|t| channel_name(t.channel))
         })
         .flatten()
         .unwrap_or_default()
     };
-    let enlarged = move || with_state(ui, |m| m.enlarged() == Some(index)).unwrap_or(false);
+    let enlarged = move || with_state(store, |m| m.enlarged() == Some(index)).unwrap_or(false);
     // A player window beside multiview may have the sound (#459): then
     // every tile offers Listen to this.
+    let other_window_audible = hooks.other_window_audible.clone();
     let heard = move || {
-        with_state(ui, |m| m.heard_index() == index).unwrap_or(true)
-            && crate::root::player_windows::audible(ui).is_none()
+        with_state(store, |m| m.heard_index() == index).unwrap_or(true) && !other_window_audible()
     };
     let size = target();
-    let buttons_w = move || {
-        let count = if heard() { 2.0 } else { 3.0 };
-        count * size + (count - 1.0) * 6.0
+    let buttons_w = {
+        let heard = heard.clone();
+        move || {
+            let count = if heard() { 2.0 } else { 3.0 };
+            count * size + (count - 1.0) * 6.0
+        }
     };
     // From the tile's left edge: at its top right, unless the toolbar is there.
+    let tile_rect = hooks.tile_rect.clone();
     let left = move || {
-        let rect = multiview::tile_rect(ui, index).unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let rect = tile_rect(index).unwrap_or((0.0, 0.0, 0.0, 0.0));
         if under_toolbar(rect, buttons_w(), crate::kit::viewport::size().width.0) {
             INSET
         } else {
             rect.2 - INSET - buttons_w()
         }
     };
-    let button = move |icon: Box<dyn Fn() -> Icon>, act: fn(nsh_core::prelude::Owner, usize)| {
+    let listen_hook = hooks.listen.clone();
+    let toggle_enlarge_hook = hooks.toggle_enlarge.clone();
+    let remove_hook = hooks.remove.clone();
+    let button = move |icon: Box<dyn Fn() -> Icon>, act: std::rc::Rc<dyn Fn(usize)>| {
         view()
             .role(AccessibilityRole::Button)
             .w(px(size))
@@ -175,9 +190,9 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
             .rounded(px(size / 2.0))
             .items_center()
             .justify_center()
-            .bg(move || panel(ui))
+            .bg(move || panel(kit))
             .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA * 3)))
-            .on_press(move || act(ui, index))
+            .on_press(move || act(index))
             .child(
                 svg(move || icons::src(icon()))
                     .size(px(size * 0.5))
@@ -187,6 +202,14 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
     when(
         move || shown.get(),
         move || {
+            let left = left.clone();
+            let heard = heard.clone();
+            let name_listen = name.clone();
+            let name_enlarge = name.clone();
+            let name_remove = name.clone();
+            let listen_hook = listen_hook.clone();
+            let toggle_enlarge_hook = toggle_enlarge_hook.clone();
+            let remove_hook = remove_hook.clone();
             view()
                 .absolute()
                 .top(px(INSET))
@@ -196,8 +219,9 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
                 .child(when(
                     move || !heard(),
                     move || {
-                        button(Box::new(|| Icon::Volume), multiview::listen)
-                            .label(move || format!("{}: {}", tr("Listen to this"), name()))
+                        let name_listen = name_listen.clone();
+                        button(Box::new(|| Icon::Volume), listen_hook.clone())
+                            .label(move || format!("{}: {}", tr("Listen to this"), name_listen()))
                     },
                 ))
                 .child(
@@ -209,7 +233,7 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
                                 Icon::FullScreen
                             }
                         }),
-                        multiview::toggle_enlarge,
+                        toggle_enlarge_hook.clone(),
                     )
                     .label(move || {
                         let what = if enlarged() {
@@ -217,12 +241,12 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
                         } else {
                             "Enlarge screen"
                         };
-                        format!("{}: {}", tr(what), name())
+                        format!("{}: {}", tr(what), name_enlarge())
                     }),
                 )
                 .child(
-                    button(Box::new(|| Icon::Close), multiview::remove)
-                        .label(move || format!("{}: {}", tr("Remove screen"), name())),
+                    button(Box::new(|| Icon::Close), remove_hook.clone())
+                        .label(move || format!("{}: {}", tr("Remove screen"), name_remove())),
                 )
         },
     )
@@ -230,10 +254,11 @@ pub fn tile_buttons(ui: nsh_core::prelude::Owner, index: usize) -> impl IntoElem
 
 /// The keys' hint at the top center: OK opens the tile's menu, Back
 /// watches it full screen. It goes with the first key or after a while.
-pub fn hint(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+pub fn hint(store: MultiviewStore, kit: Kit) -> impl IntoElement {
+    let keys_shown = store.hooks().keys_shown.clone();
     let shown = move || {
-        crate::root::chrome::keys_shown(ui)
-            && with_state(ui, |m| {
+        keys_shown()
+            && with_state(store, |m| {
                 m.hint() && m.dialog().is_none() && m.pick().is_none()
             })
             .unwrap_or(false)
@@ -251,7 +276,7 @@ pub fn hint(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                     .px(px(14.0))
                     .py(px(5.0))
                     .rounded(px(RADIUS_LARGE))
-                    .bg(move || panel(ui))
+                    .bg(move || panel(kit))
                     .text_size(px(OSD_BADGE))
                     .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA)),
             )

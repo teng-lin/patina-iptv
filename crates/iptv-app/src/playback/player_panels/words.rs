@@ -1,12 +1,12 @@
 //! The player's words: waiting and failures (short, no addresses), the
 //! action cards' labels and the keys' hints over the video.
 
-use crate::kit::i18n::{tr, trf};
+use crate::kit::i18n::tr;
 
-use iptv_core::playback::{Cause, ErrorKind};
+pub(crate) use crate::kit::playback_words::waiting_text;
+use iptv_core::playback::ErrorKind;
 use iptv_nav::Profile;
 use iptv_presentation::panels::{QuickAction, Shown};
-use iptv_presentation::playback_health::Waiting;
 
 /// An action card's label (ours); the favorite's shows its state.
 pub(crate) fn quick_label(action: QuickAction, favorite: bool, detour: bool) -> &'static str {
@@ -53,50 +53,17 @@ pub(crate) fn hint(
 
 /// Our own wording for a failure.
 pub(crate) fn failure_message(kind: &ErrorKind, catch_up: bool) -> String {
-    let fixed = match kind {
-        ErrorKind::Unavailable if catch_up => tr("This program can't be replayed."),
-        ErrorKind::Unavailable => tr("This channel has no stream address."),
-        ErrorKind::Account => tr("The provider refused this account."),
-        ErrorKind::StreamLimit => tr("No provider connection available; check Streams at once"),
-        ErrorKind::Http(404 | 410) => tr("The provider doesn't have this stream."),
-        _ if kind.cause() == Cause::Refused => return refused_message(),
-        ErrorKind::Http(_) => tr("The provider answered with an error."),
-        ErrorKind::Network => tr("Can't reach the provider. Check the connection."),
-        ErrorKind::Format => tr("This stream's format isn't supported."),
-        ErrorKind::Ended => tr("The stream ended."),
-        ErrorKind::Stalled => tr("The stream stopped sending video."),
-        ErrorKind::Resolve => tr("The portal didn't give a stream address."),
-        ErrorKind::Other => tr("Playback stopped with an error."),
-    };
-    fixed.to_owned()
-}
-
-/// The provider refuses the stream for now: most often every stream the
-/// account allows plays elsewhere.
-fn refused_message() -> String {
-    match crate::playback::multiview::account_limit() {
-        Some(n) => trf(
-            "{count, plural, \
-             one {Your provider allows # stream at once — another device may be using it.} \
-             other {Your provider allows # streams at once — another device may be using one.}}",
-            &[("count", n.into())],
-        ),
-        None => tr("The provider is refusing this stream for now.").into(),
-    }
-}
-
-/// The waiting pill's words.
-pub(crate) fn waiting_text(waiting: &Waiting) -> String {
-    match waiting {
-        Waiting::Loading => tr("Loading…").into(),
-        Waiting::Buffering => tr("Buffering…").into(),
-        Waiting::Reconnecting { .. } => tr("Reconnecting…").into(),
-    }
+    crate::kit::playback_words::failure_message(
+        kind,
+        catch_up,
+        crate::playback::multiview::account_limit(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iptv_presentation::playback_health::Waiting;
 
     #[test]
     fn hints_name_the_keys_that_act_now() {

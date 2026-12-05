@@ -9,10 +9,12 @@ use std::rc::Rc;
 
 use iptv_core::guide::Schedule;
 use iptv_core::multiview::MAX_SURFACES;
+use iptv_core::playback::ErrorKind;
 use iptv_guide::combined::CombinedSchedule;
 use iptv_presentation::channel_picker::ChannelPicker;
 use iptv_presentation::lists::{Entry, ListId, VisibleEntries};
 use iptv_presentation::multiview::{Key, Layout, Limits, Multiview, Outcome, Pick};
+use iptv_presentation::playback_health::Waiting;
 use nsh_core::prelude::*;
 
 pub(crate) type State = Multiview<usize>;
@@ -137,18 +139,62 @@ fn combined(catalog: &dyn Schedule) -> Option<&CombinedSchedule> {
 }
 
 /// Per-window multiview session and channel-picker state.
+/// Typed surface health snapshot for multiview tile overlays (no prose).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SurfaceStatusFact {
+    Playing,
+    Waiting(Waiting),
+    Failed {
+        kind: ErrorKind,
+        account_limit: Option<u32>,
+    },
+}
+
+/// Cross-owner hooks for [`MultiviewStore`].
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub(crate) struct MultiviewHooks {
+    pub(crate) data_version: Rc<dyn Fn() -> u64>,
+    pub(crate) guide_data: Rc<dyn Fn() -> u64>,
+    pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
+    pub(crate) other_window_audible: Rc<dyn Fn() -> bool>,
+    pub(crate) is_local_muted: Rc<dyn Fn() -> bool>,
+    pub(crate) channel_number: Rc<dyn Fn(usize) -> String>,
+    pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
+    pub(crate) surface_status: Rc<dyn Fn(usize) -> SurfaceStatusFact>,
+    pub(crate) retry_surface: Rc<dyn Fn(usize)>,
+    pub(crate) play_bar_hover: Rc<dyn Fn(bool)>,
+    pub(crate) chrome_shows: Rc<dyn Fn() -> bool>,
+    pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
+    pub(crate) tile_rect: Rc<dyn Fn(usize) -> Option<(f32, f32, f32, f32)>>,
+    pub(crate) tap: Rc<dyn Fn(usize)>,
+    pub(crate) long_press: Rc<dyn Fn(usize)>,
+    pub(crate) choose: Rc<dyn Fn(usize)>,
+    pub(crate) add: Rc<dyn Fn()>,
+    pub(crate) exit: Rc<dyn Fn()>,
+    pub(crate) listen: Rc<dyn Fn(usize)>,
+    pub(crate) toggle_enlarge: Rc<dyn Fn(usize)>,
+    pub(crate) remove: Rc<dyn Fn(usize)>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct MultiviewStore {
     session: Signal<Option<State>>,
     picker: Signal<Option<PickerScreen>>,
+    hooks: Stored<MultiviewHooks>,
 }
 
 impl MultiviewStore {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(hooks: MultiviewHooks) -> Self {
         Self {
             session: signal(None),
             picker: signal(None),
+            hooks: stored(hooks),
         }
+    }
+
+    pub(crate) fn hooks(&self) -> MultiviewHooks {
+        self.hooks.with(|h| h.clone())
     }
 
     pub(crate) fn subscribe(&self) {
@@ -157,10 +203,6 @@ impl MultiviewStore {
 
     pub(crate) fn session(&self) -> bool {
         self.session.with(Option::is_some)
-    }
-
-    pub(crate) fn try_session(&self) -> bool {
-        self.session.try_get().flatten().is_some()
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -576,7 +618,29 @@ mod tests {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (owner, ()) = nsh_core::element::create_root(|| {
-            let store = MultiviewStore::new();
+            let store = MultiviewStore::new(MultiviewHooks {
+                data_version: Rc::new(|| 0),
+                guide_data: Rc::new(|| 0),
+                any_overlay_open: Rc::new(|| false),
+                other_window_audible: Rc::new(|| false),
+                is_local_muted: Rc::new(|| false),
+                channel_number: Rc::new(|ch| ch.to_string()),
+                channel_name: Rc::new(|ch| format!("Ch {ch}")),
+                surface_status: Rc::new(|_| SurfaceStatusFact::Playing),
+                retry_surface: Rc::new(|_| {}),
+                play_bar_hover: Rc::new(|_| {}),
+                chrome_shows: Rc::new(|| false),
+                keys_shown: Rc::new(|| false),
+                tile_rect: Rc::new(|_| None),
+                tap: Rc::new(|_| {}),
+                long_press: Rc::new(|_| {}),
+                choose: Rc::new(|_| {}),
+                add: Rc::new(|| {}),
+                exit: Rc::new(|| {}),
+                listen: Rc::new(|_| {}),
+                toggle_enlarge: Rc::new(|_| {}),
+                remove: Rc::new(|_| {}),
+            });
             assert!(!store.session());
             assert!(!store.is_open());
 

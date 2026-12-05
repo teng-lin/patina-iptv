@@ -30,7 +30,6 @@ mod status;
 mod words;
 
 pub use status::status;
-pub(crate) use words::{failure_message, waiting_text};
 
 const WHITE: u32 = 0xFFFFFF;
 /// Panel fill over video: the theme's panel color, mostly opaque.

@@ -24,7 +24,7 @@ thread_local! {
 /// surfaces the player windows left free, so no window opens (#459).
 fn multiview_open(owner: Owner) -> bool {
     crate::root::multiview::session(owner)
-        || MAIN.get().is_some_and(crate::root::multiview::try_session)
+        || MAIN.get().is_some_and(crate::root::multiview::session)
 }
 
 pub fn can_open(owner: Owner, channel: usize) -> bool {

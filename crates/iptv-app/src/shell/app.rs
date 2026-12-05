@@ -518,7 +518,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let favorites_editor =
         crate::root::favorites_editor::build_favorites_editor_store(ui, Rc::clone(&rt));
     let media = crate::root::media::build_media_store(ui, player_store.surface(), shared.epoch());
-    let multiview = crate::root::multiview::build_multiview_store();
+    let multiview = crate::root::multiview::build_multiview_store(ui);
     let panels = crate::root::panels::build_panels_store(shared.epoch());
     let pip = crate::root::pip::build_pip_store(ui, true);
     let play_bar = crate::root::play_bar::build_play_bar_store(ui, shared.epoch());
@@ -696,6 +696,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 guide_inspect,
                 guide_repair,
                 menu,
+                multiview,
                 organization,
                 parental,
                 playlists,
@@ -914,6 +915,7 @@ struct MainStores {
     guide_inspect: GuideInspectStore,
     guide_repair: GuideRepairStore,
     menu: crate::stores::menu::MenuStore,
+    multiview: crate::stores::multiview::MultiviewStore,
     organization: OrganizationStore,
     parental: ParentalStore,
     playlists: PlaylistsStore,
@@ -940,6 +942,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         guide_inspect,
         guide_repair,
         menu,
+        multiview,
         organization,
         parental,
         playlists,
@@ -952,6 +955,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         vod,
         wizard,
     } = stores;
+    let kit = crate::root::chrome::kit(ui);
     let shown = move || pip::ui_shown(ui);
     let gesture = touch_zap::Gesture::new();
     view()
@@ -981,12 +985,8 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         .child(touch_zap::layer(ui))
         .child(player_panels::status(ui))
         .child(player_panels::layer(ui))
-        .child(multiview_view::layer(ui))
-        .child(channels_view::layer(
-            channels_list,
-            crate::root::chrome::kit(ui),
-            touch,
-        ))
+        .child(multiview_view::layer(multiview, kit, touch))
+        .child(channels_view::layer(channels_list, kit, touch))
         .child(multiview_picker::layer(ui))
         .child(search_view::layer(
             search,

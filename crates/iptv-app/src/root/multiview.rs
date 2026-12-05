@@ -10,12 +10,54 @@ use iptv_presentation::multiview::Layout;
 use nsh_core::prelude::*;
 
 pub(crate) use crate::stores::multiview::{
-    MultiviewCommand, MultiviewStep, MultiviewStore, PickerCommand, RetainResult, State, StepResult,
+    MultiviewCommand, MultiviewHooks, MultiviewStep, MultiviewStore, PickerCommand, RetainResult,
+    State, StepResult, SurfaceStatusFact,
 };
 use crate::stores::window::WindowStores;
 
-pub(crate) fn build_multiview_store() -> MultiviewStore {
-    MultiviewStore::new()
+pub(crate) fn build_multiview_store(owner: Owner) -> MultiviewStore {
+    MultiviewStore::new(MultiviewHooks {
+        data_version: Rc::new(move || crate::root::shared::data_version(owner)),
+        guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
+        any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
+        other_window_audible: Rc::new(move || {
+            crate::root::player_windows::audible(owner).is_some()
+        }),
+        is_local_muted: Rc::new(move || crate::root::media::is_local_muted(owner)),
+        channel_number: Rc::new(move |ch| crate::guide::lists::number(owner, ch).to_string()),
+        channel_name: Rc::new(crate::channel_name),
+        surface_status: Rc::new(move |surface| {
+            let now = crate::root::shared::now_ms(owner);
+            crate::root::player::try_player(owner).map_or(SurfaceStatusFact::Playing, |p| {
+                p.stream(surface).health.with(|h| match h.failure() {
+                    Some(f) => SurfaceStatusFact::Failed {
+                        kind: f.kind.clone(),
+                        account_limit: crate::playback::multiview::account_limit(),
+                    },
+                    None => h
+                        .indicator(now)
+                        .map_or(SurfaceStatusFact::Playing, SurfaceStatusFact::Waiting),
+                })
+            })
+        }),
+        retry_surface: Rc::new(move |surface| {
+            crate::playback::player::retry_surface(owner, surface)
+        }),
+        play_bar_hover: Rc::new(move |over| crate::playback::play_bar::hover(owner, over)),
+        chrome_shows: Rc::new(move || crate::playback::multiview::chrome_shows(owner)),
+        keys_shown: Rc::new(move || crate::root::chrome::keys_shown(owner)),
+        tile_rect: Rc::new(move |index| crate::playback::multiview::tile_rect(owner, index)),
+        tap: Rc::new(move |index| crate::playback::multiview::tap(owner, index)),
+        long_press: Rc::new(move |index| crate::playback::multiview::long_press(owner, index)),
+        choose: Rc::new(move |index| crate::playback::multiview::choose(owner, index)),
+        add: Rc::new(move || crate::playback::multiview::add(owner)),
+        exit: Rc::new(move || crate::playback::multiview::exit(owner)),
+        listen: Rc::new(move |index| crate::playback::multiview::listen(owner, index)),
+        toggle_enlarge: Rc::new(move |index| {
+            crate::playback::multiview::toggle_enlarge(owner, index)
+        }),
+        remove: Rc::new(move |index| crate::playback::multiview::remove(owner, index)),
+    })
 }
 
 fn store(owner: Owner) -> Option<MultiviewStore> {
@@ -30,10 +72,6 @@ pub(crate) fn subscribe(owner: Owner) {
 
 pub(crate) fn session(owner: Owner) -> bool {
     store(owner).is_some_and(|s| s.session())
-}
-
-pub(crate) fn try_session(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.try_session())
 }
 
 pub(crate) fn is_open(owner: Owner) -> bool {

@@ -12,9 +12,10 @@ use iptv_presentation::multiview::{Dialog, TileAction};
 use nsh_core::prelude::*;
 
 use super::with_state;
+use crate::kit::facts::Kit;
 use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::Scale;
-use crate::playback::multiview;
+use crate::stores::multiview::MultiviewStore;
 use crate::theme::RESTING_ALPHA;
 use crate::tint;
 
@@ -47,32 +48,27 @@ pub fn action_label(action: TileAction) -> &'static str {
 }
 
 /// The open menu's items and focus.
-fn content(owner: Owner) -> (Vec<TileAction>, usize) {
-    with_state(owner, |m| match m.dialog() {
+fn content(store: MultiviewStore) -> (Vec<TileAction>, usize) {
+    with_state(store, |m| match m.dialog() {
         Some(Dialog::Options { items, focus, .. }) => (items.clone(), *focus),
         _ => (Vec::new(), 0),
     })
     .unwrap_or_default()
 }
 
-pub fn panel(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+pub fn panel(store: MultiviewStore, kit: Kit) -> impl IntoElement {
     let size = Scale::new();
-    let content = computed(move || content(ui));
+    let content = computed(move || content(store));
     let item = move |i: usize| {
         let action = move || content.with(|c| c.0.get(i).copied());
-        let mark = move || {
-            Mark::of(
-                crate::root::chrome::keys_shown(ui) && content.with(|c| c.1 == i),
-                false,
-            )
-        };
+        let mark = move || Mark::of(kit.keys_shown() && content.with(|c| c.1 == i), false);
         when(
             move || action().is_some(),
             move || {
                 list_rows::row(size, ROW, mark)
                     .role(AccessibilityRole::Menuitem)
                     .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA)))
-                    .on_press(move || multiview::choose(ui, i))
+                    .on_press(move || (store.hooks().choose)(i))
                     .child(
                         list_rows::name(size, move || action().map_or("", action_label))
                             .text_color(move || mark().text()),
@@ -95,7 +91,7 @@ pub fn panel(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                 .w(move || size.px(PANEL_W))
                 .p(move || size.px(PAD))
                 .rounded(move || size.px(CORNER))
-                .bg(move || rgb(crate::root::shared::theme(ui).background.panel))
+                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
                 .pointer_events(PointerEvents::Auto)
                 // Between the rows: nothing (not the tile under it).
                 .on_press(|| {})

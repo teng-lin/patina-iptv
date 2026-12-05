@@ -46,7 +46,7 @@ mod pointer;
 use iptv_core::multiview::MAX_SURFACES;
 use iptv_nav::Action;
 use iptv_presentation::capabilities::{Availability, Device, MultiviewOffer};
-use iptv_presentation::multiview::{Key, Limits, Multiview, Outcome};
+use iptv_presentation::multiview::{Key, Limits, Outcome};
 use nsh_core::prelude::*;
 
 use crate::root::multiview::{MultiviewCommand, MultiviewStep};
@@ -56,8 +56,6 @@ pub use lifecycle::{bind, follow};
 pub use pointer::{
     add, choose, chrome_shows, dismiss, exit, listen, long_press, remove, tap, toggle_enlarge,
 };
-
-pub type State = Multiview<usize>;
 
 /// How multiview is offered in `ui`'s window now (reactive): the device's
 /// signals, whether the window is wider than tall, and the streams the
