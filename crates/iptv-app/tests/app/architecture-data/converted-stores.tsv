@@ -2,7 +2,7 @@ backup	stores/backup.rs	library_ui/backup.rs	shell/ports/backup.rs
 cast	stores/cast.rs	screens/airplay.rs,screens/cast_pairing.rs	shell/ports/cast.rs
 channels_list	stores/channels_list.rs	screens/channels_view.rs	-
 chooser	stores/chooser.rs	shell/chooser.rs	shell/ports/chooser.rs
-chrome	stores/chrome.rs	-	-
+chrome	stores/chrome.rs	shell/desktop/quit_confirm_view.rs,shell/startup_recovery_view.rs	-
 custom_groups	stores/custom_groups.rs	library_ui/custom_groups.rs	shell/ports/custom_groups.rs
 epg_sources	stores/epg_sources.rs	library_ui/epg_sources_view.rs	shell/ports/epg_sources.rs
 external_player	stores/external_player.rs	-	-

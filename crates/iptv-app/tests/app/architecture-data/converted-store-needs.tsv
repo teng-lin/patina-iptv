@@ -57,6 +57,11 @@ chooser	ChooserHooks::sleep_minutes	media
 chooser	ChooserHooks::stream_key	playback
 chooser	ChooserHooks::touch_zap	playback
 chooser	ChooserHooks::tracks	playback
+chrome	ChromeHooks::quit_confirm_choose	shell
+chrome	ChromeHooks::recovery_activate	shell
+chrome	ChromeHooks::recovery_cancel_fresh	shell
+chrome	ChromeHooks::recovery_confirm_fresh	shell
+chrome	ChromeHooks::recovery_covered	shell
 custom_groups	CustomGroupsHooks::open_reorder	organization
 custom_groups	CustomGroupsHooks::protected_settings	parental
 epg_sources	EpgSourcesHooks::open_inspect	guide_inspect

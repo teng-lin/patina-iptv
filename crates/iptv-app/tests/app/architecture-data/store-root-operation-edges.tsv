@@ -520,6 +520,7 @@ root/chrome.rs	root::player::PlayerCommand
 root/chrome.rs	root::player::command
 root/chrome.rs	root::shared::theme_facts
 root/chrome.rs	stores::chrome::ChromeCommand
+root/chrome.rs	stores::chrome::ChromeHooks
 root/chrome.rs	stores::chrome::ChromeStore
 root/chrome.rs	stores::window::WindowStores
 root/chrome.rs	stores::window::WindowStores.chrome
@@ -1118,7 +1119,7 @@ shell/desktop/quit_confirm.rs	root::chrome::ChromeCommand
 shell/desktop/quit_confirm.rs	root::chrome::apply
 shell/desktop/quit_confirm.rs	root::chrome::quit_confirm
 shell/desktop/quit_confirm.rs	root::chrome::quit_confirm_untracked
-shell/desktop/quit_confirm.rs	stores::chrome::ChromeStore
+shell/desktop/quit_confirm_view.rs	stores::chrome::ChromeStore
 shell/exit_confirmation.rs	root::chrome::ChromeCommand
 shell/exit_confirmation.rs	root::chrome::apply
 shell/exit_confirmation.rs	root::chrome::exit_deadline_untracked
@@ -1336,13 +1337,13 @@ shell/ports/wizard.rs	stores::wizard::WizardPort
 shell/remote_editor.rs	stores::remote_editor::RemoteEditorStore
 shell/remote_editor.rs	stores::remote_editor::RemoteSnapshot
 shell/remote_editor.rs	stores::remote_editor::RemoteStatus
+shell/startup_recovery_view.rs	stores::chrome::ChromeStore
 shell/startup_view.rs	root::backup::pickers
 shell/startup_view.rs	root::chrome::ChromeCommand
 shell/startup_view.rs	root::chrome::apply
 shell/startup_view.rs	root::chrome::store_failure_scroll
 shell/startup_view.rs	root::chrome::store_startup_failure
 shell/startup_view.rs	root::chrome::store_startup_failure_untracked
-shell/startup_view.rs	stores::chrome::ChromeStore
 stores/backup.rs	stores::ports::BoxFuture
 stores/backup.rs	stores::ports::NoticePort
 stores/backup.rs	stores::ports::StoreNotice

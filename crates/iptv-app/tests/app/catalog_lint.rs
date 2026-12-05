@@ -190,7 +190,7 @@ const CARRIED_MESSAGES: &[(&str, &str)] = &[
     ("iptv-app/src/screens/recordings_view.rs", "status_label"),
     ("iptv-app/src/screens/recordings_view.rs", "message"),
     ("iptv-app/src/shell/ports/recordings.rs", "message"),
-    ("iptv-app/src/shell/startup_view.rs", "reason"),
+    ("iptv-app/src/shell/startup_recovery_view.rs", "reason"),
     // What `tr` and `trf` hand to the presentation is what they were given.
     ("iptv-app/src/kit/i18n.rs", "source"),
     // `key(…)` constants.
