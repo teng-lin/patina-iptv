@@ -2,7 +2,7 @@ root/backup.rs	5	0	3
 root/cast.rs	31	0	25
 root/channels_list.rs	13	0	11
 root/chooser.rs	15	0	13
-root/chrome.rs	30	0	23
+root/chrome.rs	29	0	23
 root/epg_sources.rs	1	0	1
 root/external_player.rs	12	0	11
 root/favorites_editor.rs	2	0	1
