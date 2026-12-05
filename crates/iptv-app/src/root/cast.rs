@@ -165,7 +165,7 @@ pub(crate) fn airplay_picker(
     crate::screens::airplay::picker(
         s,
         is_main_non_pip,
-        move || crate::playback::play_bar::shows(ui),
+        move || crate::root::play_bar::shows(ui),
         touch,
     )
 }

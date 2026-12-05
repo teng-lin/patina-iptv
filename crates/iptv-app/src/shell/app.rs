@@ -621,7 +621,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     player::bind(ui);
     player::watch_time::bind(ui);
     data::pages::bind(ui);
-    play_bar::bind(ui);
+    crate::root::play_bar::bind(ui);
     lists::bind(ui);
     multiview::bind(ui);
     pip::bind(ui);
@@ -702,6 +702,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 organization,
                 panels,
                 parental,
+                play_bar,
                 playlists,
                 rate_match,
                 recordings,
@@ -923,6 +924,7 @@ struct MainStores {
     organization: OrganizationStore,
     panels: crate::stores::panels::PanelsStore,
     parental: ParentalStore,
+    play_bar: crate::stores::play_bar::PlayBarStore,
     playlists: PlaylistsStore,
     rate_match: crate::stores::rate_match::RateMatchStore,
     recordings: crate::stores::recordings::RecordingsStore,
@@ -951,6 +953,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         organization,
         panels,
         parental,
+        play_bar,
         playlists,
         rate_match,
         recordings,
@@ -962,6 +965,13 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         wizard,
     } = stores;
     let kit = crate::root::chrome::kit(ui);
+    let bar_bottom = move |pad: f32| {
+        if crate::root::play_bar::shows(ui) {
+            crate::root::play_bar::height(ui) + pad
+        } else {
+            40.0
+        }
+    };
     let shown = move || pip::ui_shown(ui);
     let gesture = touch_zap::Gesture::new();
     view()
@@ -1006,32 +1016,20 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             move || Overlay::Menu.accessibility_hidden(ui),
             move || Overlay::Description.accessibility_covered(ui),
             move || Overlay::Description.accessibility_hidden(ui),
-            move || {
-                if play_bar::shows(ui) {
-                    play_bar::height(ui) + 8.0
-                } else {
-                    40.0
-                }
-            },
+            move || bar_bottom(8.0),
         ))
         .child(chooser::layer(
             chooser,
             kit,
             touch,
             false,
-            move || {
-                if play_bar::shows(ui) {
-                    play_bar::height(ui) + 16.0
-                } else {
-                    40.0
-                }
-            },
+            move || bar_bottom(16.0),
             move || Overlay::Chooser.accessibility_hidden(ui),
             move || crate::root::cast::airplay_picker(ui, touch),
         ))
         // Over the popups it opens (choosers, program details), so its
         // buttons stay usable and toggle them.
-        .child(play_bar::layer(ui, go_back))
+        .child(play_bar::layer(play_bar, kit, touch, move || go_back(ui)))
         .child(fav_editor::layer(favorites_editor, kit, touch, move || {
             Overlay::FavoritesEditor.accessibility_hidden(ui)
         }))
@@ -1045,13 +1043,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             move || Overlay::PlaylistMenu.accessibility_hidden(ui),
             move || Overlay::PlaylistMenu.accessibility_covered(ui),
             move || Overlay::Description.accessibility_hidden(ui),
-            move || {
-                if play_bar::shows(ui) {
-                    play_bar::height(ui) + 8.0
-                } else {
-                    40.0
-                }
-            },
+            move || bar_bottom(8.0),
         ))
         .child(vod_view::layer(vod, kit, touch, move || {
             Overlay::Vod.accessibility_covered(ui)
@@ -1133,13 +1125,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
                     kit,
                     touch,
                     true,
-                    move || {
-                        if play_bar::shows(ui) {
-                            play_bar::height(ui) + 16.0
-                        } else {
-                            40.0
-                        }
-                    },
+                    move || bar_bottom(16.0),
                     move || Overlay::Leave.accessibility_hidden(ui),
                     view,
                 )
@@ -1148,8 +1134,8 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         .child(toast::layer(move || {
             if updates.overlay_open() || updates.notice_open() {
                 toast::Placement::Top
-            } else if play_bar::shows(ui) {
-                toast::Placement::BottomAbove(play_bar::height(ui))
+            } else if crate::root::play_bar::shows(ui) {
+                toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
             } else {
                 toast::Placement::Bottom
             }
@@ -1304,12 +1290,12 @@ pub(crate) fn toggle_panels(ui: nsh_core::prelude::Owner) {
             return;
         }
         if play_bar::pointer_available() {
-            play_bar::tapped(ui);
+            crate::root::play_bar::tapped(ui);
         }
         return;
     }
     if play_bar::pointer_available() {
-        play_bar::tapped(ui);
+        crate::root::play_bar::tapped(ui);
         return;
     }
     if crate::root::panels::shown(ui) == iptv_presentation::panels::Shown::Hidden {
@@ -1350,5 +1336,5 @@ pub(crate) fn pointer_moved(ui: nsh_core::prelude::Owner, e: &MouseEvent) {
         );
         crate::root::chrome::touched(ui);
     }
-    play_bar::pointer_moved(ui);
+    crate::root::play_bar::pointer_moved(ui);
 }

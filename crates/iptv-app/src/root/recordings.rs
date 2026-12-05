@@ -144,7 +144,7 @@ pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> RecordingsHooks {
                     crate::kit::mode::Action::EnterFullscreen,
                 ),
             );
-            crate::playback::play_bar::tapped(ui);
+            crate::root::play_bar::tapped(ui);
         }),
         focused_guide_origin: Rc::new(move || {
             let channel = crate::guide::lists::focused_channel(ui)?;

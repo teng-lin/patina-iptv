@@ -5,12 +5,14 @@ use iptv_presentation::tracks::fps_label;
 use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 
+use crate::kit::clock::clock;
 use crate::kit::fonts::{
     OSD_BADGE, OSD_COMPACT_DETAIL, OSD_COMPACT_TITLE, OSD_COMPACT_TV_TITLE, OSD_DETAIL,
 };
 use crate::kit::i18n::tr;
+use crate::stores::play_bar::PlayBarStore;
 use crate::theme::{RADIUS, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, channel_name, clock, tint};
+use crate::{Playback, tint};
 
 use super::{WHITE, progress};
 
@@ -29,15 +31,16 @@ struct ProgramInfo {
     next: Option<(String, String)>,
 }
 
-fn program_info(ui: nsh_core::prelude::Owner) -> Option<ProgramInfo> {
-    if crate::playback::on_demand::active(ui) || crate::root::player::playing(ui).is_none() {
+fn program_info(store: PlayBarStore) -> Option<ProgramInfo> {
+    let hooks = store.hooks();
+    if (hooks.on_demand_active)() || (hooks.playing_channel)().is_none() {
         return None;
     }
-    let (channel, program) = progress::program(ui);
-    let schedule = crate::wiring::runtime_owner::schedule();
-    let next = if crate::root::player::playback(ui) == Playback::Live {
-        let next = schedule.program_at(channel, program.end);
-        match schedule.listing(channel, next) {
+    let (channel, program) = progress::program(store);
+    let catalog = (hooks.catalog)();
+    let next = if (hooks.playback_kind)() == Playback::Live {
+        let next = catalog.program_at(channel, program.end);
+        match catalog.listing(channel, next) {
             Some(Listing::Title(title))
                 if next.start >= program.end && !title.trim().is_empty() =>
             {
@@ -51,46 +54,42 @@ fn program_info(ui: nsh_core::prelude::Owner) -> Option<ProgramInfo> {
     Some(ProgramInfo {
         channel: format!(
             "{}  {}",
-            crate::guide::lists::number(ui, channel),
-            channel_name(channel)
+            (hooks.channel_number)(channel),
+            (hooks.channel_name)(channel)
         ),
-        title: crate::kit::listing_labels::listing(schedule.listing(channel, program)),
+        title: crate::kit::listing_labels::listing(catalog.listing(channel, program)),
         next,
     })
 }
 
-pub(super) fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    let program = computed(move || program_info(ui));
+pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
+    let hooks = store.hooks();
+    let program = computed(move || program_info(store));
     let next = computed(move || program.with(|p| p.as_ref().and_then(|p| p.next.clone())));
-    let size = move || {
-        crate::root::player::player(ui)
-            .main()
-            .size
-            .get()
-            .filter(|&(w, h)| w > 0 && h > 0)
-    };
-    let fps = computed(move || {
-        fps_label(
-            crate::root::player::player(ui)
-                .main()
-                .format
-                .with(|f| f.fps),
-        )
-    });
-    let live = move || {
-        !crate::root::player::paused(ui) && crate::root::player::playback(ui) == Playback::Live
-    };
+    let video_size_a = hooks.video_size.clone();
+    let video_size_b = hooks.video_size.clone();
+    let stream_fps = hooks.stream_fps.clone();
+    let fps = computed(move || fps_label(stream_fps()));
+    let is_paused_live = hooks.is_paused.clone();
+    let playback_kind = hooks.playback_kind.clone();
+    let live = move || !is_paused_live() && playback_kind() == Playback::Live;
+    let is_paused_badge = hooks.is_paused.clone();
     let show_quality = move || {
         crate::kit::viewport::size().width.0 >= QUALITY_MIN_WIDTH && !crate::kit::scale::phone()
     };
     let show_next = move || {
         next.with(Option::is_some) && crate::kit::viewport::size().width.0 >= NEXT_MIN_WIDTH
     };
+    let on_demand_title_a = hooks.on_demand_title.clone();
     let has_title = move || {
-        crate::playback::on_demand::title(ui)
+        on_demand_title_a()
             .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
             .is_some_and(|title| !title.trim().is_empty())
     };
+    let on_demand_title_b = hooks.on_demand_title.clone();
+    let on_demand_active = hooks.on_demand_active.clone();
+    let playing_channel = hooks.playing_channel.clone();
+    let channel_name = hooks.channel_name.clone();
     let title_size = if idiom() == Idiom::Tv {
         OSD_COMPACT_TV_TITLE
     } else {
@@ -142,14 +141,13 @@ pub(super) fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                 ))
                 .child(
                     text(move || {
-                        crate::playback::on_demand::title(ui)
+                        on_demand_title_b()
                             .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
                             .filter(|title| !title.trim().is_empty())
                             .or_else(|| {
-                                (!crate::playback::on_demand::active(ui)
-                                    && program.with(Option::is_none))
-                                .then(|| crate::root::player::playing(ui).map(channel_name))
-                                .flatten()
+                                (!on_demand_active() && program.with(Option::is_none))
+                                    .then(|| playing_channel().map(|ch| channel_name(ch)))
+                                    .flatten()
                             })
                             .unwrap_or_default()
                     })
@@ -164,26 +162,34 @@ pub(super) fn header(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                 .child(when(
                     move || program.with(Option::is_some),
                     move || {
+                        let is_paused_badge = is_paused_badge.clone();
+                        let live_a = live.clone();
+                        let live_b = live.clone();
                         badge(
                             move || {
-                                let label = if crate::root::player::paused(ui) {
+                                let label = if is_paused_badge() {
                                     tr("PAUSED")
-                                } else if live() {
+                                } else if live_a() {
                                     tr("LIVE")
                                 } else {
                                     tr("CATCH-UP")
                                 };
                                 label.to_owned()
                             },
-                            move || if live() { rgb(LIVE_BG) } else { quality_bg() },
+                            move || if live_b() { rgb(LIVE_BG) } else { quality_bg() },
                         )
                     },
                 ))
                 .child(when(
-                    move || show_quality() && size().is_some(),
+                    move || show_quality() && video_size_a().is_some(),
                     move || {
+                        let video_size_b = video_size_b.clone();
                         badge(
-                            move || size().map(|(_, h)| format!("{h}p")).unwrap_or_default(),
+                            move || {
+                                video_size_b()
+                                    .map(|(_, h)| format!("{h}p"))
+                                    .unwrap_or_default()
+                            },
                             quality_bg,
                         )
                     },

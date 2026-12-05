@@ -131,7 +131,7 @@ fn surface(ui: &nsh_core::prelude::Owner) -> Surface {
     } else if crate::playback::multiview::is_open(owner) {
         InputOwner::Multiview
     } else if crate::root::chrome::mode(owner) == ViewMode::Fullscreen {
-        if crate::playback::play_bar::captures(owner) {
+        if crate::root::play_bar::captures(owner) {
             InputOwner::PlayBar
         } else {
             match crate::root::panels::shown(owner) {
@@ -331,7 +331,7 @@ pub fn context(ui: &nsh_core::prelude::Owner) -> Context {
         crate::root::guide::focus_pane(owner),
     ) {
         (ViewMode::Fullscreen, _)
-            if crate::playback::play_bar::captures(owner)
+            if crate::root::play_bar::captures(owner)
                 || crate::root::panels::captures_input(owner) =>
         {
             Context::Controls
@@ -870,8 +870,8 @@ fn keep_controls(ui: nsh_core::prelude::Owner) {
     if crate::root::panels::shown_untracked(ui) != iptv_presentation::panels::Shown::Hidden {
         crate::root::panels::command(ui, crate::root::panels::PanelCommand::Touch);
     }
-    if untracked(|| crate::playback::play_bar::shows(ui)) {
-        crate::playback::play_bar::used(ui);
+    if untracked(|| crate::root::play_bar::shows(ui)) {
+        crate::root::play_bar::used(ui);
     }
 }
 
@@ -891,7 +891,7 @@ fn release_controls(ui: nsh_core::prelude::Owner) {
         crate::root::panels::command(ui, crate::root::panels::PanelCommand::ReleaseHold);
     }
     if crate::root::play_bar::holding_untracked(ui) {
-        crate::playback::play_bar::release_hold(ui);
+        crate::root::play_bar::release_hold(ui);
     }
 }
 
@@ -900,8 +900,8 @@ fn keep_controls_until(ui: nsh_core::prelude::Owner, at: u64) {
     if crate::root::panels::shown_untracked(ui) != iptv_presentation::panels::Shown::Hidden {
         crate::root::panels::command(ui, crate::root::panels::PanelCommand::KeepUntil(at));
     }
-    if untracked(|| crate::playback::play_bar::shows(ui)) {
-        crate::playback::play_bar::keep_until(ui, at);
+    if untracked(|| crate::root::play_bar::shows(ui)) {
+        crate::root::play_bar::keep_until(ui, at);
     }
 }
 

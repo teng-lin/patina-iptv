@@ -122,7 +122,7 @@ pub(crate) fn apply(
             } else if key == RemoteKey::Ok && crate::playback::seek::pending(ui) {
                 crate::playback::seek::commit_now(ui);
             } else {
-                crate::playback::play_bar::remote(ui);
+                crate::root::play_bar::remote(ui);
             }
         }
         Action::ShowControls if key == RemoteKey::Menu => {

@@ -68,7 +68,7 @@ pub(super) fn preview(
                         crate::kit::mode::Action::EnterFullscreen,
                     ),
                 );
-                crate::playback::play_bar::remote(ui);
+                crate::root::play_bar::remote(ui);
             }
             Action::Back => {
                 crate::shell::back::go_back(ui);
@@ -90,6 +90,6 @@ pub(super) fn controls(
     action: Action,
     repeat: bool,
 ) -> bool {
-    crate::playback::play_bar::key(ui, key, action, repeat)
+    crate::root::play_bar::key(ui, key, action, repeat)
         || crate::playback::player_keys::apply(ui, key, press, action, repeat)
 }

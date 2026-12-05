@@ -1,47 +1,52 @@
 //! The play bar's interactive timeline (`line`) with start/end times for
 //! catch-up and on-demand playback (press or drag seeks, `seek.rs`).
 
-use crate::kit::i18n::tr;
+use iptv_presentation::play_bar::Control;
 use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
 
+use crate::kit::clock::{clock, hms};
+use crate::kit::facts::Kit;
+use crate::kit::i18n::tr;
+use crate::stores::play_bar::{PlayBarCommand, PlayBarStore};
 use crate::theme::{RADIUS, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, clock, tint};
+use crate::{Playback, tint};
 
 const WHITE: u32 = 0xFFFFFF;
 pub(super) const TIMELINE_HEIGHT: f32 = 20.0;
 
 /// The program shown on the bar: the pending zap target when a channel switch
 /// is waiting to tune, otherwise the currently playing live or replayed program.
-pub(super) fn program(ui: nsh_core::prelude::Owner) -> (usize, iptv_core::guide::Program) {
-    crate::root::shared::guide_data(ui);
-    let schedule = crate::wiring::runtime_owner::schedule();
-    if crate::root::player::playback(ui) == Playback::Live
-        && let Some(channel) = crate::playback::browse_playback::pending_channel(ui)
+pub(super) fn program(store: PlayBarStore) -> (usize, iptv_core::guide::Program) {
+    let hooks = store.hooks();
+    (hooks.guide_data)();
+    let catalog = (hooks.catalog)();
+    if (hooks.playback_kind)() == Playback::Live
+        && let Some(channel) = (hooks.pending_channel)()
     {
-        return (
-            channel,
-            schedule.program_at(channel, crate::root::guide::focus_now(ui)),
-        );
+        return (channel, catalog.program_at(channel, (hooks.focus_now)()));
     }
-    let channel = crate::root::player::playing(ui).unwrap_or(0);
-    let minute = match crate::root::player::playback(ui) {
-        Playback::Live => crate::root::guide::focus_now(ui),
+    let channel = (hooks.playing_channel)().unwrap_or(0);
+    let minute = match (hooks.playback_kind)() {
+        Playback::Live => (hooks.focus_now)(),
         Playback::CatchUp { start, .. } => start,
     };
-    (channel, schedule.program_at(channel, minute))
+    (channel, catalog.program_at(channel, minute))
 }
 
 /// The progress line with its times; in catch-up a press or a drag on it
 /// seeks.
-pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
+pub(super) fn line(store: PlayBarStore, kit: Kit) -> impl IntoElement {
+    let hooks = store.hooks();
     let width = signal(0.0_f32);
-    let catch_up = move || {
-        matches!(crate::root::player::playback(ui), Playback::CatchUp { .. })
-            || crate::playback::on_demand::seekable(ui)
-    };
-    let fraction = move || match crate::playback::seek::elapsed(ui) {
+    let playback_kind = hooks.playback_kind.clone();
+    let on_demand_seekable = hooks.on_demand_seekable.clone();
+    let catch_up =
+        move || matches!(playback_kind(), Playback::CatchUp { .. }) || on_demand_seekable();
+    let seek_elapsed_frac = hooks.seek_elapsed.clone();
+    let focus_now_frac = hooks.focus_now.clone();
+    let fraction = move || match seek_elapsed_frac() {
         Some((at, length)) => {
             if length > 0 {
                 at as f32 / length as f32
@@ -50,39 +55,42 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
             }
         }
         None => {
-            let (_, p) = program(ui);
-            p.progress(crate::root::guide::focus_now(ui))
+            let (_, p) = program(store);
+            p.progress(focus_now_frac())
         }
     };
-    let ends = move || match crate::playback::seek::elapsed(ui) {
+    let seek_elapsed_ends = hooks.seek_elapsed.clone();
+    let ends = move || match seek_elapsed_ends() {
         Some((at, length)) => (
-            crate::playback::seek::hms(at),
+            hms(at),
             if length > 0 {
-                crate::playback::seek::hms(length)
+                hms(length)
             } else {
                 "–:––".into()
             },
         ),
         None => {
-            let (_, p) = program(ui);
+            let (_, p) = program(store);
             (clock(p.start), clock(p.end))
         }
     };
+    let seek_span = hooks.seek_span.clone();
+    let seek_to = hooks.seek_to.clone();
     let seek = move |e: &TouchEvent| {
         let Some(p) = e.points.iter().find(|p| p.changed) else {
             return;
         };
-        let Some((length, limit)) = crate::playback::seek::span(ui) else {
+        let Some((length, limit)) = seek_span() else {
             return;
         };
         let target = seek_target(p.location.x.0, width.get_untracked(), length, limit);
         let done = matches!(e.phase, TouchPhase::End);
         if !matches!(e.phase, TouchPhase::Cancel) {
-            crate::playback::seek::to(ui, target, done);
+            seek_to(target, done);
         }
-        super::used(ui);
+        store.command(PlayBarCommand::Used);
     };
-    let accent = move || rgb(crate::root::shared::theme(ui).accent.light);
+    let accent = move || kit.with_theme(|t| rgb(t.accent.light));
     let time = move |s: Box<dyn Fn() -> String>| {
         text(s)
             .w(px(64.0))
@@ -96,13 +104,21 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
     } else {
         8.0
     };
+    let ends_start = ends.clone();
+    let ends_label = ends.clone();
+    let ends_end = ends;
+    let fraction_w = fraction.clone();
+    let fraction_left = fraction;
+    let catch_up_dot = catch_up.clone();
+    let catch_up_disabled = catch_up;
+    let seek_timeline = hooks.seek_timeline.clone();
     view()
         .test_id("play-bar-time-line")
         .flex_row()
         .items_center()
         .gap(px(10.0))
         .px(px(6.0))
-        .child(time(Box::new(move || ends().0)))
+        .child(time(Box::new(move || ends_start().0)))
         .child(
             view()
                 .flex_1()
@@ -118,7 +134,7 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                             view()
                                 .h_full()
                                 .rounded(px(2.0))
-                                .w(move || percentage(fraction()))
+                                .w(move || percentage(fraction_w()))
                                 .bg(accent),
                         ),
                 )
@@ -127,13 +143,13 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                     view()
                         .absolute()
                         .top(px((TIMELINE_HEIGHT - 12.0) / 2.0))
-                        .left(move || percentage(fraction()))
+                        .left(move || percentage(fraction_left()))
                         .ml(px(-6.0))
                         .w(px(12.0))
                         .h(px(12.0))
                         .rounded(px(6.0))
                         .bg(rgb(WHITE))
-                        .opacity(move || if catch_up() { 1.0_f32 } else { 0.0 }),
+                        .opacity(move || if catch_up_dot() { 1.0_f32 } else { 0.0 }),
                 )
                 // On top, for presses and drags along the whole line.
                 .child(
@@ -141,7 +157,8 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                         .test_id("play-bar-seek")
                         .role(AccessibilityRole::Adjustable)
                         .label(move || {
-                            format!("{} · {} / {}", tr("Playback position"), ends().0, ends().1)
+                            let (a, b) = ends_label();
+                            format!("{} · {a} / {b}", tr("Playback position"))
                         })
                         .accessibility_actions(vec![
                             nsh_core::AccessibilityActionDef {
@@ -154,31 +171,27 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                             },
                         ])
                         .on_accessibility_action(move |action: &str| match action {
-                            "increment" => super::seek_timeline(ui, true),
-                            "decrement" => super::seek_timeline(ui, false),
+                            "increment" => seek_timeline(true),
+                            "decrement" => seek_timeline(false),
                             _ => {}
                         })
-                        .disabled(move || !catch_up())
+                        .disabled(move || !catch_up_disabled())
                         .accessibility_state(move || AccessibilityState {
-                            selected: super::focused(
-                                ui,
-                                iptv_presentation::play_bar::Control::Timeline,
-                            ),
+                            selected: super::focused(store, Control::Timeline),
                             ..Default::default()
                         })
                         .border(px(2.0))
                         .border_color(move || {
-                            tint(
-                                crate::root::shared::theme(ui).accent.light,
-                                if super::focused(
-                                    ui,
-                                    iptv_presentation::play_bar::Control::Timeline,
-                                ) {
-                                    255
-                                } else {
-                                    0
-                                },
-                            )
+                            kit.with_theme(|t| {
+                                tint(
+                                    t.accent.light,
+                                    if super::focused(store, Control::Timeline) {
+                                        255
+                                    } else {
+                                        0
+                                    },
+                                )
+                            })
                         })
                         .absolute()
                         .inset_0()
@@ -192,7 +205,7 @@ pub(super) fn line(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                         .on_touch(seek),
                 ),
         )
-        .child(time(Box::new(move || ends().1)))
+        .child(time(Box::new(move || ends_end().1)))
 }
 
 /// Where a press `x` points into a progress bar `width` points wide seeks

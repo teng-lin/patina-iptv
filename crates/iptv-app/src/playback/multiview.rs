@@ -104,15 +104,6 @@ fn streams_for(channel: usize) -> Option<u32> {
     Some(owner.streams_at_once(source))
 }
 
-/// The reason multiview is drawn disabled in `ui`'s window now (a TV at
-/// the account's limit), for the entry points' accessibility descriptions.
-pub fn disabled_reason(ui: nsh_core::prelude::Owner) -> Option<&'static str> {
-    match offer(ui) {
-        MultiviewOffer::Disabled(why) => Some(crate::wiring::capabilities::reason(why)),
-        _ => None,
-    }
-}
-
 /// Whether multiview can open (or, on a detour, its grid come back) now.
 /// A session already open is not refused for a reason that disables it
 /// (the account's limit): its streams were admitted.

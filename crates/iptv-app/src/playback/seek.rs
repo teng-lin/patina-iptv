@@ -222,7 +222,7 @@ fn commit_later(ui: nsh_core::prelude::Owner, wait: Duration) {
 /// The info card shows where a remote's seek goes; a pointer's shows on
 /// the play bar.
 fn show_info(ui: nsh_core::prelude::Owner) {
-    if crate::root::chrome::keys_shown(ui) && !crate::playback::play_bar::captures(ui) {
+    if crate::root::chrome::keys_shown(ui) && !crate::root::play_bar::captures(ui) {
         crate::root::panels::command(ui, crate::root::panels::PanelCommand::ShowInfo);
     }
 }
@@ -257,10 +257,9 @@ fn commit(ui: nsh_core::prelude::Owner) {
 }
 
 /// `m:ss` or `h:mm:ss`.
-pub use crate::kit::clock::hms;
-
 #[cfg(test)]
 mod tests {
+    use crate::kit::clock::hms;
     use iptv_settings::Value;
 
     use super::*;

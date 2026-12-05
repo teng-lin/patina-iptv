@@ -522,7 +522,7 @@ fn corner_back(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         .child(crate::kit::ui_kit::round_back(
             crate::kit::ui_kit::TOUCH,
             0.0,
-            crate::playback::play_bar::back_bg(ui),
+            move || crate::tint(crate::root::shared::theme(ui).background.panel, 0xE0),
             move || {
                 if groups() { tr("Groups") } else { tr("Menu") }
             },

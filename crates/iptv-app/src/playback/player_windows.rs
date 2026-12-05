@@ -491,7 +491,7 @@ fn bind_pip(
                 );
             } else {
                 compacting.leave(&window, window_attributes(false), saved.take());
-                crate::playback::play_bar::pointer_moved(local);
+                crate::root::play_bar::pointer_moved(local);
             }
             window.focus();
         });
@@ -547,7 +547,7 @@ fn player_content(
         panels: local_panels,
         parental: local_parental,
         pip: local_pip,
-        play_bar: _local_play_bar,
+        play_bar: local_play_bar,
         player: _local_player,
         player_windows: _local_player_windows,
         search: local_search,
@@ -729,13 +729,13 @@ fn player_content(
         }
     });
     crate::playback::browse_playback::bind(local);
-    crate::playback::play_bar::bind(local);
-    crate::playback::play_bar::pointer_moved(local);
+    crate::root::play_bar::bind(local);
+    crate::root::play_bar::pointer_moved(local);
     #[cfg(feature = "test-support")]
     if std::env::var_os("PATINA_GUIDE_WINDOW_WALKTHROUGH").is_some() {
-        crate::playback::play_bar::hover(local, true);
+        crate::root::play_bar::hover(local, true);
         let _reveal = set_timeout(std::time::Duration::from_secs(9), move || {
-            crate::playback::play_bar::pointer_moved(local)
+            crate::root::play_bar::pointer_moved(local)
         });
         if std::env::var_os("PATINA_GUIDE_PIP_WALKTHROUGH").is_some() {
             let _compact = set_timeout(std::time::Duration::from_secs(2), move || {
@@ -746,7 +746,7 @@ fn player_content(
 
     // Keep the controls visible for the first moments of a newly opened player.
     let _show = set_timeout(std::time::Duration::from_millis(250), move || {
-        crate::playback::play_bar::pointer_moved(local)
+        crate::root::play_bar::pointer_moved(local)
     });
     // Where the window's video shows: all of it while compact, else where
     // its view mode puts its player (the guide's preview, full screen,
@@ -786,7 +786,7 @@ fn player_content(
                 })
             {
                 crate::root::chrome::touched(local);
-                crate::playback::play_bar::pointer_moved(local);
+                crate::root::play_bar::pointer_moved(local);
             }
         })
         .on_mouse_move(move |event: &MouseEvent| {
@@ -892,8 +892,8 @@ fn player_content(
                             crate::kit::overlay::Overlay::Description.accessibility_hidden(local)
                         },
                         move || {
-                            if crate::playback::play_bar::shows(local) {
-                                crate::playback::play_bar::height(local) + 8.0
+                            if crate::root::play_bar::shows(local) {
+                                crate::root::play_bar::height(local) + 8.0
                             } else {
                                 40.0
                             }
@@ -914,8 +914,8 @@ fn player_content(
                         local_touch,
                         false,
                         move || {
-                            if crate::playback::play_bar::shows(local) {
-                                crate::playback::play_bar::height(local) + 16.0
+                            if crate::root::play_bar::shows(local) {
+                                crate::root::play_bar::height(local) + 16.0
                             } else {
                                 40.0
                             }
@@ -929,13 +929,18 @@ fn player_content(
                         crate::root::chrome::kit(local),
                         local_touch,
                     ))
-                    .child(crate::playback::play_bar::layer(local, back_action))
+                    .child(crate::playback::play_bar::layer(
+                        local_play_bar,
+                        crate::root::chrome::kit(local),
+                        local_touch,
+                        move || back_action(local),
+                    ))
             },
         ))
         // Its own notice line, over everything else (also while compact).
         .child(crate::kit::toast::window_layer(surface, move || {
-            if !crate::playback::pip::in_window(local) && crate::playback::play_bar::shows(local) {
-                crate::kit::toast::Placement::BottomAbove(crate::playback::play_bar::height(local))
+            if !crate::playback::pip::in_window(local) && crate::root::play_bar::shows(local) {
+                crate::kit::toast::Placement::BottomAbove(crate::root::play_bar::height(local))
             } else {
                 crate::kit::toast::Placement::Bottom
             }

@@ -128,7 +128,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner, store: RateMatchStore) {
             focused_overlay: mode == ViewMode::Overlay
                 || top.is_some_and(|o| o != Overlay::KeepPictureMode)
                 || panels
-                || crate::playback::play_bar::shows(ui)
+                || crate::root::play_bar::shows(ui)
                 || crate::root::chrome::exit_deadline(ui).is_some(),
             foreground: lifecycle() != Lifecycle::Background,
         };

@@ -64,11 +64,11 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
             let schedule = crate::wiring::runtime_owner::schedule();
             crate::root::guide::facts(ui).map_or(0, |f| f.channel_number(ch, &*schedule))
         }),
-        play_bar_label: Rc::new(move |control| crate::playback::play_bar::label(ui, control)),
+        play_bar_label: Rc::new(move |control| crate::root::play_bar::label(ui, control)),
         play_bar_activate: Rc::new(move |control, window| {
-            crate::playback::play_bar::activate(ui, control, window);
+            crate::root::play_bar::activate(ui, control, window);
         }),
-        play_bar_overflow: Rc::new(move |width| crate::playback::play_bar::overflow(ui, width)),
+        play_bar_overflow: Rc::new(move |width| crate::root::play_bar::overflow(ui, width)),
         cast_state: Rc::new(move |query| match query {
             CastQuery::IsBusy => crate::root::cast::is_busy(ui),
             CastQuery::DestinationSelected(value) => {

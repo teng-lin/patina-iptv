@@ -267,7 +267,7 @@ fn run(ui: nsh_core::prelude::Owner) {
                     }
                     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
                         && (crate::wiring::settings::flag(keys::INFO_ON_SWITCH)
-                            || (touched && !untracked(|| crate::playback::play_bar::shows(ui))))
+                            || (touched && !untracked(|| crate::root::play_bar::shows(ui))))
                     {
                         crate::root::panels::show_playing(ui);
                     }

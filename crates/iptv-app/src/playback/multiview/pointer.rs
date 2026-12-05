@@ -71,13 +71,13 @@ pub fn chrome_shows(ui: nsh_core::prelude::Owner) -> bool {
 /// A tap on a tile shows the chrome (a tablet has no moving pointer).
 fn show_chrome(ui: nsh_core::prelude::Owner) {
     if crate::playback::play_bar::pointer_available() {
-        crate::playback::play_bar::pointer_moved(ui);
+        crate::root::play_bar::pointer_moved(ui);
     }
 }
 
 /// A button of the chrome acted: it stays a while longer.
 fn used_chrome(ui: nsh_core::prelude::Owner) {
-    crate::playback::play_bar::used(ui);
+    crate::root::play_bar::used(ui);
 }
 
 /// A tap beside the tiles while the menu (or the warning) is open: it

@@ -145,8 +145,8 @@ pub(crate) fn zap(ui: nsh_core::prelude::Owner, direction: Direction) {
         crate::root::menu::close_description(ui);
     }
     crate::playback::browse_playback::zap_by(ui, to, true);
-    if untracked(|| crate::playback::play_bar::shows(ui)) {
-        crate::playback::play_bar::used(ui);
+    if untracked(|| crate::root::play_bar::shows(ui)) {
+        crate::root::play_bar::used(ui);
     } else {
         crate::root::panels::show_playing(ui);
     }
