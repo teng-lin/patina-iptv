@@ -366,17 +366,16 @@ impl GuideStore {
                 self.focus.update(Focus::jump_to_now);
             }
             GuideCommand::PanTo { window, view } => {
-                // Publish anchor and focus in one batch so browse playback
-                // never sees a mismatched anchor/focus pair.
+                // Keep anchor and focus as two separate writes (matching
+                // `Pan::settle` before store extraction) so consecutive pans
+                // on one row still transition the browse-playback sync effect.
                 let mut next = self.focus.get_untracked();
                 next.pan_to(window, &view);
-                batch(|| {
-                    if self.pan_anchor.with_untracked(Option::is_some) {
-                        self.pan_anchor
-                            .update(|a| a.iter_mut().for_each(|a| a.panned(&next)));
-                    }
-                    self.focus.update(|f| f.pan_to(window, &view));
-                });
+                if self.pan_anchor.with_untracked(Option::is_some) {
+                    self.pan_anchor
+                        .update(|a| a.iter_mut().for_each(|a| a.panned(&next)));
+                }
+                self.focus.update(|f| f.pan_to(window, &view));
             }
             GuideCommand::RestorePlace {
                 channel,
@@ -575,6 +574,109 @@ mod tests {
             assert_eq!(main.focus_untracked().group, main_group);
             assert_eq!(secondary.focus_untracked().group, other_group);
         });
+        owner.dispose();
+    }
+
+    #[test]
+    fn two_consecutive_pans_rearm_browse_playback_via_separate_writes() {
+        use iptv_core::guide::Airing;
+        use iptv_presentation::browse_playback::{Policy, Surface, Target};
+        use std::cell::Cell;
+
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let now_ms = Rc::new(Cell::new(1_000u64));
+        let (owner, (store, view, key)) = create_root(|| {
+            let schedule: Rc<dyn iptv_core::guide::Schedule> = Rc::new(SyntheticSchedule);
+            let list = Rc::new(ChannelList::build(
+                iptv_presentation::lists::ALL,
+                &*schedule,
+                &[],
+                &[],
+            ));
+            let view = ListView::new(schedule.clone(), list.clone());
+            let store = GuideStore::new(list);
+            let policy = Policy {
+                autoplay: true,
+                delay_ms: 500,
+                fullscreen_ms: 0,
+                stay: true,
+            };
+            let key = schedule.channel_key(0).unwrap();
+
+            // Mirror `browse_playback::bind`'s sync effect: target is `None`
+            // when a non-live focus is not held by the current `pan_anchor`.
+            let effect_view = view.clone();
+            let effect_key = key.clone();
+            let effect_now = now_ms.clone();
+            effect(move || {
+                let focus = store.focus();
+                let live = focus.program(&effect_view).airing(focus.now) == Airing::Live;
+                let target = if !live {
+                    let held = store
+                        .pan_anchor()
+                        .as_ref()
+                        .is_some_and(|a| a.holds(&effect_key, &focus));
+                    held.then(|| Target {
+                        key: effect_key.clone(),
+                        source: None,
+                        surface: Surface::Guide,
+                    })
+                } else {
+                    Some(Target {
+                        key: effect_key.clone(),
+                        source: None,
+                        surface: Surface::Guide,
+                    })
+                };
+                untracked(|| {
+                    store.command(GuideCommand::BrowseFocus {
+                        target,
+                        policy,
+                        now_ms: effect_now.get(),
+                        playing_live_key: None,
+                    });
+                });
+            });
+            (store, view, key)
+        });
+
+        // Give the timeline a non-zero visible span (3 hours) so panning
+        // advances `focus.cursor` off the live program.
+        store.command(GuideCommand::SetVisibleSpan {
+            span: 180,
+            view: view.clone(),
+        });
+
+        // Initial autoplay armed at t = 1_000 -> deadline 1_500.
+        assert_eq!(store.browse_deadline_untracked(), Some(1_500));
+
+        // First pan away from live on the same row: focus is still live during
+        // the `pan_anchor` write and held during the `focus` write, so the
+        // initial deadline stays armed.
+        let initial = store.focus_untracked();
+        store.command(GuideCommand::SetPanAnchor(Some(PanAnchor::new(
+            key, &initial,
+        ))));
+        now_ms.set(1_200);
+        store.command(GuideCommand::PanTo {
+            window: initial.window + 180,
+            view: view.clone(),
+        });
+        let after_first = store.focus_untracked();
+        assert_ne!(after_first.cursor, initial.cursor);
+        assert_eq!(store.browse_deadline_untracked(), Some(1_500));
+
+        // Second consecutive pan on the same row without returning to live:
+        // separate `pan_anchor` and `focus` writes briefly leave `holds` false,
+        // dropping the old pending preview and re-arming at 2_000 + 500 = 2_500.
+        now_ms.set(2_000);
+        store.command(GuideCommand::PanTo {
+            window: initial.window + 360,
+            view,
+        });
+        assert_ne!(store.focus_untracked().cursor, after_first.cursor);
+        assert_eq!(store.browse_deadline_untracked(), Some(2_500));
         owner.dispose();
     }
 }
