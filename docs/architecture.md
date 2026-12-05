@@ -424,7 +424,7 @@ Exceptions that stay, each with its reason:
 | The portable crates compile for wasm32 with no platform crate | the wasm32 builds ([Portability](#portability)) |
 | The runtime depends on and names only its listed crates, and no toolkit, shell or player | `iptv-runtime/tests/it/architecture.rs` |
 | The shell names only the listed runtime items and no store type; runtime events enter at one place | `iptv-runtime/tests/it/shell_boundary.rs` |
-| In the shell, only `host/web/store.rs` names the store adapter; platform `cfg` and the clocks stay in the host modules; the shell's statics are listed; all 33 feature stores keep private signals (`converted_stores_stay_at_zero`), legacy `Ui` handles and external handle writes stay removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`), and `root/` budgets and edges match exact lists | `iptv-app/tests/app/architecture.rs` |
+| In the shell, only `host/web/store.rs` names the store adapter; platform `cfg` and the clocks stay in the host modules; the shell's statics are listed; all 33 feature stores keep private signals and count command-enum variants toward the 35-function budget (`converted_stores_stay_at_zero`), legacy `Ui` handles and external handle writes stay removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`), and `Owner` parameters (`OWNER_PARAMETER_LIMITS`), `root::` call sites (`ROOT_CALL_SITE_LIMITS`), `root/` budgets (`ROOT_FILE_LIMITS`), and store/root edges (`STORE_ROOT_OPERATION_EDGES`) match exact lists | `iptv-app/tests/app/architecture.rs` |
 
 The lists in those tests are exact: a new name fails until it is added on
 purpose, and an unused entry fails until it is removed.
@@ -510,31 +510,41 @@ headless, with the synthetic fixtures, each in its own process.
 
 ### Feature stores, root coordinators, and port inventory
 
-All 33 feature stores in `iptv-app` follow a strict boundary enforced by
+All 33 window/app state areas in `iptv-app` live in feature stores tracked by
 `crates/iptv-app/tests/app/architecture.rs` (`CONVERTED_STORES`,
-`CONVERTED_STORE_NEEDS`, `ROOT_FILE_LIMITS`, and `STORE_ROOT_OPERATION_EDGES`),
-with legacy `Ui` / `ScreensUi` / `PlaybackUi` / `GuideUi` / `SharedUi` /
-`ChromeUi` / `CastUi` handles removed (`UI_PARAMETER_LIMITS = 0`,
-`EXTERNAL_SIGNAL_WRITE_LIMITS = 0`):
+`CONVERTED_STORE_NEEDS`, `ROOT_FILE_LIMITS`, `OWNER_PARAMETER_LIMITS`,
+`ROOT_CALL_SITE_LIMITS`, and `STORE_ROOT_OPERATION_EDGES`), with legacy `Ui` /
+`ScreensUi` / `PlaybackUi` / `GuideUi` / `SharedUi` / `ChromeUi` / `CastUi`
+handles removed (`UI_PARAMETER_LIMITS = 0`, `EXTERNAL_SIGNAL_WRITE_LIMITS = 0`):
 
 - **Feature store (`stores/*.rs`)**: owns all private reactive signals for the
   feature, exposes read-only fact projections (no localized prose, no raw
   mutable signals) and typed commands, and talks to runtime/host services
   through narrow port traits and root-wired hooks. Tested with plain
-  `cargo test` under an NSH `Owner` and fake ports.
+  `cargo test` under an NSH `Owner` (with fake ports where a port trait exists).
 - **Live port (`shell/ports/*.rs`)**: implements a store's narrow runtime/host
   port over `Rc<Runtime>` with zero `Ui`, zero ambient `runtime()` /
   `schedule()` calls, and zero feature imports.
-- **Views (`screens/*_view.rs`, `library_ui/*`, `playback/*`, `guide/*`)**:
-  read facts from stores (or `Kit` / `TouchHook` for shared theme and input
-  mode) and dispatch typed commands through `root/*` without mutating another
-  feature's signals.
+- **Pure view (`library_ui/*`, `screens/*_view.rs`, and converted shell/guide
+  overlays listed in `page_files`)**: takes its own store, read-only `Kit`, and
+  explicit `TouchHook`; holds no `Owner`-based store lookup, no `iptv_runtime`
+  or `iptv_settings` references, and no sibling-feature imports, and formats
+  store facts into localized text.
+- **Unconverted pages (`playback/`, `guide/`, and remaining `shell/` pages)**:
+  do **not** yet meet the pure-view rule. Their state lives in feature stores,
+  but their pages still take an `Owner`, reach stores through `root/`
+  forwarders, and retain runtime/settings references and lateral imports. Those
+  remaining sites are ratcheted per tree by `OWNER_PARAMETER_LIMITS`,
+  `ROOT_CALL_SITE_LIMITS`, `VIEW_RUNTIME_SETTINGS_REF_LIMITS`, and
+  `CROSS_SCREEN_IMPORTS`.
 - **Per-window container (`stores/window.rs`, `WindowStores`)**: installed once
   per window root (`shell/app.rs` for the main window; secondary player windows
   install their own `WindowStores` sharing the parent's `SharedStore` while
   shadowing main-window modals).
 - **Root coordinators (`root/*.rs`)**: coordinate operations that span multiple
-  stores and runtime boundaries without coupling stores to one another.
+  stores and runtime boundaries without coupling stores to one another (plus
+  shrink-only single-store forwarders for unconverted pages, tracked in
+  `ROOT_FILE_LIMITS`).
 
 #### Shared shell service ports (`stores/ports.rs`, `shell/ports.rs`)
 

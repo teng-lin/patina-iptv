@@ -934,7 +934,42 @@ const UI_PARAMETER_LIMITS: &[(&str, usize)] = &[
     ("wiring", 0),
 ];
 
-fn ui_parameter_functions(source: &str) -> usize {
+/// Exact-match, shrink-only count of shipped functions taking an `Owner`
+/// parameter per top-level tree (including multi-line signatures and qualified
+/// paths). Tracks the handle that replaced `Ui` so unconverted pages shrink as
+/// they move to taking their own store.
+const OWNER_PARAMETER_LIMITS: &[(&str, usize)] = &[
+    ("crate", 0),
+    ("guide", 82),
+    ("host", 0),
+    ("kit", 0),
+    ("library_ui", 0),
+    ("playback", 352),
+    ("root", 438),
+    ("screens", 0),
+    ("shell", 82),
+    ("stores", 2),
+    ("wiring", 30),
+];
+
+/// Exact-match, shrink-only count of `root::…(` call sites from outside `root/`
+/// per top-level tree. Tracks forwarder reach so unconverted pages shrink as
+/// they talk directly to their own store.
+const ROOT_CALL_SITE_LIMITS: &[(&str, usize)] = &[
+    ("crate", 0),
+    ("guide", 235),
+    ("host", 0),
+    ("kit", 0),
+    ("library_ui", 0),
+    ("playback", 1001),
+    ("root", 0),
+    ("screens", 0),
+    ("shell", 366),
+    ("stores", 0),
+    ("wiring", 107),
+];
+
+fn parameter_type_functions(source: &str, target_type: &str, allow_any_path: bool) -> usize {
     let tokens: Vec<_> = tokens(source).collect();
     let mut count = 0usize;
     let mut i = 0usize;
@@ -975,7 +1010,7 @@ fn ui_parameter_functions(source: &str) -> usize {
         }
         let mut paren = 0usize;
         let mut angle = 0usize;
-        let mut takes_ui = false;
+        let mut takes_target = false;
         while i < tokens.len() {
             match tokens[i] {
                 "(" => paren += 1,
@@ -999,24 +1034,93 @@ fn ui_parameter_functions(source: &str) -> usize {
                             j += 1;
                         }
                     }
-                    while matches!(tokens.get(j), Some(&"crate" | &"super"))
-                        && tokens.get(j + 1) == Some(&"::")
-                    {
-                        j += 2;
+                    if allow_any_path {
+                        if tokens.get(j) == Some(&"::") {
+                            j += 1;
+                        }
+                        while tokens
+                            .get(j)
+                            .is_some_and(|t| t.chars().next().is_some_and(is_word))
+                            && tokens.get(j + 1) == Some(&"::")
+                        {
+                            j += 2;
+                        }
+                    } else {
+                        while matches!(tokens.get(j), Some(&"crate" | &"super"))
+                            && tokens.get(j + 1) == Some(&"::")
+                        {
+                            j += 2;
+                        }
                     }
-                    if tokens.get(j) == Some(&"Ui")
+                    if tokens.get(j) == Some(&target_type)
                         && matches!(tokens.get(j + 1), Some(&"," | &")"))
                     {
-                        takes_ui = true;
+                        takes_target = true;
                     }
                 }
                 _ => {}
             }
             i += 1;
         }
-        if takes_ui {
+        if takes_target {
             count += 1;
         }
+    }
+    count
+}
+
+fn ui_parameter_functions(source: &str) -> usize {
+    parameter_type_functions(source, "Ui", false)
+}
+
+fn owner_parameter_functions(source: &str) -> usize {
+    parameter_type_functions(source, "Owner", true)
+}
+
+fn root_call_sites(source: &str) -> usize {
+    let tokens: Vec<_> = tokens(source).collect();
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i] == "root" && tokens.get(i + 1) == Some(&"::") {
+            let mut j = i + 2;
+            while tokens
+                .get(j)
+                .is_some_and(|t| t.chars().next().is_some_and(is_word))
+            {
+                j += 1;
+                if tokens.get(j) == Some(&"::") {
+                    j += 1;
+                    if tokens.get(j) == Some(&"<") {
+                        let mut angle = 0usize;
+                        while j < tokens.len() {
+                            match tokens[j] {
+                                "<" => angle += 1,
+                                ">" if tokens.get(j.saturating_sub(1)) != Some(&"-") => {
+                                    angle -= 1;
+                                    if angle == 0 {
+                                        j += 1;
+                                        break;
+                                    }
+                                }
+                                ";" | "{" => break,
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if tokens.get(j) == Some(&"(") {
+                count += 1;
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
     }
     count
 }
@@ -1038,6 +1142,45 @@ fn ui_parameter_count_only_shrinks() {
         actual,
         UI_PARAMETER_LIMITS,
         "shipped functions taking whole `Ui` (UI_PARAMETER_LIMITS)",
+    );
+}
+
+#[test]
+fn owner_parameter_count_only_shrinks() {
+    let (root, files) = app_sources();
+    let mut actual: BTreeMap<&'static str, usize> =
+        ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") {
+            continue;
+        }
+        *actual.entry(top_level_tree(&name)).or_default() +=
+            owner_parameter_functions(&shipped(&code(file)));
+    }
+    assert_tree_limits(
+        actual,
+        OWNER_PARAMETER_LIMITS,
+        "shipped functions taking `Owner` (OWNER_PARAMETER_LIMITS)",
+    );
+}
+
+#[test]
+fn root_call_site_count_only_shrinks() {
+    let (root, files) = app_sources();
+    let mut actual: BTreeMap<&'static str, usize> =
+        ALL_TREES.iter().map(|&tree| (tree, 0usize)).collect();
+    for file in &files {
+        let name = file_name(&root, file);
+        if name.ends_with("/tests.rs") || top_level_tree(&name) == "root" {
+            continue;
+        }
+        *actual.entry(top_level_tree(&name)).or_default() += root_call_sites(&shipped(&code(file)));
+    }
+    assert_tree_limits(
+        actual,
+        ROOT_CALL_SITE_LIMITS,
+        "shipped `root::` call sites outside `root/` (ROOT_CALL_SITE_LIMITS)",
     );
 }
 
@@ -2210,7 +2353,18 @@ const STORE_PUBLIC_FN_BUDGET: usize = 35;
 /// Shrink-only exact-match exceptions for converted stores currently over
 /// `STORE_PUBLIC_FN_BUDGET`. Counts may only go down; remove an entry once
 /// the store is at or below `STORE_PUBLIC_FN_BUDGET`.
-const CONVERTED_STORE_PUBLIC_FN_EXCEPTIONS: &[(&str, usize)] = &[("parental", 43), ("vod", 49)];
+const CONVERTED_STORE_PUBLIC_FN_EXCEPTIONS: &[(&str, usize)] = &[
+    ("cast", 48),
+    ("chrome", 38),
+    ("guide", 72),
+    ("multiview", 54),
+    ("parental", 43),
+    ("player", 40),
+    ("recordings", 40),
+    ("settings", 36),
+    ("shared", 43),
+    ("vod", 49),
+];
 
 /// Valid owner labels for `CONVERTED_STORE_NEEDS` so typos like `"playbak"`
 /// fail immediately. Add a new feature/store or `root::*` owner here when a
@@ -6189,8 +6343,60 @@ fn names_window_stores(source: &str) -> bool {
     rust_tokens(source).contains(&"WindowStores")
 }
 
+fn local_enum_variants<'a>(tokens: &[&'a str]) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let mut local_enums: BTreeMap<&'a str, Vec<&'a str>> = BTreeMap::new();
+    let mut idx = 0usize;
+    while idx + 2 < tokens.len() {
+        if tokens[idx] == "enum" && tokens[idx + 1].chars().next().is_some_and(is_word) {
+            let enum_name = tokens[idx + 1];
+            let mut j = skip_balanced(tokens, idx + 2, "<", ">");
+            while j < tokens.len() && !matches!(tokens[j], "{" | ";") {
+                j += 1;
+            }
+            if tokens.get(j) == Some(&"{") {
+                let end = skip_balanced(tokens, j, "{", "}");
+                let mut variants = Vec::new();
+                let mut k = j + 1;
+                while k < end.saturating_sub(1) {
+                    if tokens[k] == "#" && tokens.get(k + 1) == Some(&"[") {
+                        k = skip_balanced(tokens, k + 1, "[", "]");
+                        continue;
+                    }
+                    if tokens[k].chars().next().is_some_and(is_word) {
+                        variants.push(tokens[k]);
+                        k += 1;
+                        let mut d = 0usize;
+                        while k < end.saturating_sub(1) {
+                            match tokens[k] {
+                                "(" | "{" | "[" => d += 1,
+                                ")" | "}" | "]" => d = d.saturating_sub(1),
+                                "," if d == 0 => {
+                                    k += 1;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            k += 1;
+                        }
+                        continue;
+                    }
+                    k += 1;
+                }
+                if !variants.is_empty() {
+                    local_enums.insert(enum_name, variants);
+                }
+                idx = end;
+                continue;
+            }
+        }
+        idx += 1;
+    }
+    local_enums
+}
+
 fn store_public_functions(source: &str) -> usize {
     let tokens = rust_tokens(source);
+    let local_enums = local_enum_variants(&tokens);
     let mut count = 0usize;
     let mut i = 0usize;
     while i < tokens.len() {
@@ -6228,8 +6434,54 @@ fn store_public_functions(source: &str) -> usize {
                 .get(j + 1)
                 .is_some_and(|name| name.chars().next().is_some_and(is_word))
         {
-            count += 1;
-            i = j + 2;
+            let mut k = skip_balanced(&tokens, j + 2, "<", ">");
+            let mut enum_variant_sum = 0usize;
+            if tokens.get(k) == Some(&"(") {
+                let end = skip_balanced(&tokens, k, "(", ")");
+                let mut p = k + 1;
+                let mut depth = 0usize;
+                let mut seen_enums = BTreeSet::new();
+                while p < end.saturating_sub(1) {
+                    match tokens[p] {
+                        "(" | "<" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                        ">" if tokens.get(p.saturating_sub(1)) != Some(&"-") => {
+                            depth = depth.saturating_sub(1);
+                        }
+                        ":" if depth == 0 => {
+                            let mut t = p + 1;
+                            if tokens.get(t) == Some(&"&") {
+                                t += 1;
+                                if tokens.get(t) == Some(&"'") {
+                                    t += 2;
+                                }
+                                if tokens.get(t) == Some(&"mut") {
+                                    t += 1;
+                                }
+                            }
+                            while tokens
+                                .get(t)
+                                .is_some_and(|w| w.chars().next().is_some_and(is_word))
+                                && tokens.get(t + 1) == Some(&"::")
+                            {
+                                t += 2;
+                            }
+                            if let Some(&ty_name) = tokens.get(t)
+                                && matches!(tokens.get(t + 1), Some(&"," | &")"))
+                                && let Some(variants) = local_enums.get(ty_name)
+                                && seen_enums.insert(ty_name)
+                            {
+                                enum_variant_sum += variants.len();
+                            }
+                        }
+                        _ => {}
+                    }
+                    p += 1;
+                }
+                k = end;
+            }
+            count += enum_variant_sum.max(1);
+            i = k;
             continue;
         }
         i += 1;
@@ -6820,6 +7072,24 @@ fn converted_store_detectors_catch_each_escape_hatch() {
             "DemoHooks::run::Gamma".to_owned(),
         ])
     );
+    // store_public_functions counts each variant of a local command-enum parameter.
+    let cmd_store = "pub(crate) enum DemoCmd { Alpha, Beta(u32), Gamma { x: bool } }\n\
+                     impl DemoStore {\n\
+                         pub(crate) fn apply(&self, cmd: DemoCmd) {}\n\
+                         pub(crate) fn open(&self) -> bool { false }\n\
+                     }";
+    assert_eq!(store_public_functions(cmd_store), 4);
+    // owner_parameter_functions handles multi-line signatures, refs, and qualified paths.
+    let owner_sample = "fn a(owner: Owner) {}\n\
+                        fn b(\n    ui: &nsh_core::prelude::Owner,\n) {}\n\
+                        fn c(f: fn(Owner)) {}\n\
+                        fn d(x: usize) {}";
+    assert_eq!(owner_parameter_functions(owner_sample), 2);
+    // root_call_sites counts root::...(...) calls including multi-line and turbofish calls.
+    let root_calls = "crate::root::chrome::mode(ui);\n\
+                      root::shared::with_favorites::<bool>(\n    ui,\n    |_| true,\n);\n\
+                      let _ = crate::root::chrome::ChromeCommand::Touched;";
+    assert_eq!(root_call_sites(root_calls), 2);
     // root_forwarder_functions counts store-lookup forwarders but not multi-store workflows.
     let root_sample = "pub(crate) fn fwd(owner: Owner) { if let Some(s) = store(owner) { s.open(); } }\n\
                        pub(crate) fn workflow(ui: Ui) { if let Some(s) = store(ui.owner) { crate::root::other::go(ui); s.open(); } }";
