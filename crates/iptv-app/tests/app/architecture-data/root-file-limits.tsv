@@ -6,7 +6,7 @@ root/chrome.rs	30	0	23
 root/epg_sources.rs	1	0	1
 root/external_player.rs	12	0	11
 root/favorites_editor.rs	2	0	1
-root/guide.rs	32	0	31
+root/guide.rs	37	0	30
 root/live_tune.rs	20	0	0
 root/media.rs	15	0	14
 root/menu.rs	28	0	25

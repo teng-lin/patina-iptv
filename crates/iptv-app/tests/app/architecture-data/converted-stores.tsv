@@ -7,7 +7,7 @@ custom_groups	stores/custom_groups.rs	library_ui/custom_groups.rs	shell/ports/cu
 epg_sources	stores/epg_sources.rs	library_ui/epg_sources_view.rs	shell/ports/epg_sources.rs
 external_player	stores/external_player.rs	-	-
 favorites_editor	stores/favorites_editor.rs	guide/fav_editor.rs	shell/ports/favorites_editor.rs
-guide	stores/guide.rs	-	-
+guide	stores/guide.rs	guide/grid.rs,guide/grid/cell.rs,guide/grid/channel.rs,guide/grid/keys.rs,guide/grid/pan.rs,guide/grid/ruler.rs,guide/grid/wheel.rs,guide/header.rs,guide/numbers.rs,guide/panels.rs,guide/rail.rs	-
 guide_assign	stores/guide_assign.rs	library_ui/guide_assign_view.rs	shell/ports/guide_assign.rs
 guide_inspect	stores/guide_inspect.rs	library_ui/guide_inspect_view.rs	shell/ports/guide_inspect.rs
 guide_repair	stores/guide_repair.rs	library_ui/guide_repair_view.rs	shell/ports/guide_repair.rs

@@ -244,9 +244,13 @@ fn page_runtime_or_settings_refs(source: &str, file: &str) -> Vec<String> {
     let mut violations = ambient_service_calls(source, file);
     let tokens = rust_tokens(source);
     for (i, &tok) in tokens.iter().enumerate() {
+        let is_enum_variant = i >= 2
+            && tokens[i - 1] == "::"
+            && tokens[i - 2].chars().next().is_some_and(char::is_uppercase);
         if matches!(tok, "iptv_runtime" | "iptv_settings")
             || (matches!(tok, "Runtime" | "Settings")
-                && tokens.get(i.saturating_sub(1)) != Some(&"fn"))
+                && tokens.get(i.saturating_sub(1)) != Some(&"fn")
+                && !is_enum_variant)
         {
             violations.push(tok.to_owned());
         }
@@ -1524,6 +1528,9 @@ fn converted_store_detectors_catch_each_escape_hatch() {
     );
     assert!(
         !page_runtime_or_settings_refs("use iptv_settings::Settings;", "screens/p.rs").is_empty()
+    );
+    assert!(
+        page_runtime_or_settings_refs("let _ = RailItem::Settings;", "guide/rail.rs").is_empty()
     );
     // sibling_feature_imports catches `super::` siblings, prefix collisions, and bare trees.
     let own = BTreeSet::from(["stores/vod_details.rs".to_owned()]);
