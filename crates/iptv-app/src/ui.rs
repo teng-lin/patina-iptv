@@ -107,19 +107,6 @@ pub struct SharedUi {
     pub account_streams: Signal<Option<u32>>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct CastUi {
-    pub(crate) external: external_player::ExternalUi,
-}
-
-impl CastUi {
-    pub(crate) fn new() -> Self {
-        Self {
-            external: external_player::ExternalUi::new(),
-        }
-    }
-}
-
 /// One window's presentation. Copying handles is only for regions of that window;
 /// a new window must allocate fresh state through `Ui::new`.
 #[derive(Clone, Copy)]
@@ -127,7 +114,6 @@ pub struct Ui {
     pub app: SharedUi,
     /// Owns work that must survive changes to controls inside this window.
     pub(crate) owner: Owner,
-    pub(crate) cast: CastUi,
     #[allow(dead_code)]
     pub(crate) guide: GuideUi,
     pub(crate) playback: PlaybackUi,
@@ -235,7 +221,6 @@ impl Ui {
         let ui = Self {
             app,
             owner: Owner::current(),
-            cast: CastUi::new(),
             guide: GuideUi {},
             playback: PlaybackUi {},
             screens: ScreensUi {},
@@ -277,7 +262,7 @@ impl Ui {
                 // PIN entry continues the choice that opened the prompt. Dismissing
                 // the prompt cancels it in `parental_view::abort`.
                 if ui.top_overlay() != Some(Overlay::Parental) {
-                    external_player::cancel_pending(ui.cast);
+                    external_player::cancel_pending(ui.owner);
                 }
                 crate::root::player::command(
                     ui.owner,

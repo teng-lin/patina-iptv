@@ -106,7 +106,7 @@ pub(crate) fn apply(ui: Ui, event: RuntimeEvent) {
         RuntimeEvent::GuideChanged => ui.app.guide_pages.update(|version| *version += 1),
         RuntimeEvent::LibraryChanged => {
             ui.app.library.version.update(|version| *version += 1);
-            crate::playback::external_player::enforce(ui.cast);
+            crate::playback::external_player::enforce(ui.owner);
         }
         RuntimeEvent::SettingsChanged => ui.app.settings.update(|version| *version += 1),
     }
@@ -159,7 +159,7 @@ fn schedule_changed(
         }
         crate::playback::player::enforce_guide_blocks(ui, &*current);
         if catalog_changed {
-            crate::playback::external_player::enforce(ui.cast);
+            crate::playback::external_player::enforce(ui.owner);
         } else {
             ui.app.data_version.update(|version| *version += 1);
         }

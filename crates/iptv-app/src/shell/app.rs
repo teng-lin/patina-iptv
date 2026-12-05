@@ -183,6 +183,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let ui = Ui::new(SharedUi::new());
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store();
+    let external_player_store = crate::root::external_player::build_external_player_store();
     let rt = runtime();
     let guide_assign = GuideAssignStore::new(
         LiveGuideAssignPort::new(Rc::clone(&rt)),
@@ -197,7 +198,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         LiveKeyboardPort,
         ParentalHooks {
             on_abort: Some(std::rc::Rc::new(move || {
-                crate::playback::external_player::cancel_pending(ui.cast);
+                crate::playback::external_player::cancel_pending(ui.owner);
             })),
             on_policy_changed: Some(std::rc::Rc::new(move || {
                 crate::root::live_tune::enforce(ui);
@@ -550,6 +551,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         chooser: Some(chooser),
         custom_groups: Some(custom_groups),
         epg_sources: Some(epg_sources),
+        external_player: Some(external_player_store),
         favorites_editor: Some(favorites_editor),
         guide: Some(guide_store),
         guide_assign: Some(guide_assign),
@@ -745,7 +747,7 @@ fn install_secondary_window_stores(
         LiveKeyboardPort,
         ParentalHooks {
             on_abort: Some(std::rc::Rc::new(move || {
-                crate::playback::external_player::cancel_pending(local.cast);
+                crate::playback::external_player::cancel_pending(local.owner);
             })),
             on_policy_changed: Some(std::rc::Rc::new(move || {
                 crate::root::live_tune::enforce(parent);
@@ -804,6 +806,7 @@ fn install_secondary_window_stores(
         chooser: Some(local_chooser),
         custom_groups: None,
         epg_sources: None,
+        external_player: None,
         favorites_editor: None,
         guide: Some(local_guide),
         guide_assign: None,

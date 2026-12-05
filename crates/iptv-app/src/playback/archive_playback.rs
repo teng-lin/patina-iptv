@@ -82,7 +82,7 @@ impl Choice {
             && self.playing_context
             && playing.is_none()
             && let Some(authority) = &self.authority
-            && crate::playback::external_player::pending_target(ui.cast).as_ref()
+            && crate::playback::external_player::pending_target(ui.owner).as_ref()
                 == Some(&iptv_core::parental::Target::live(
                     authority.source(),
                     authority.channel().id.as_str(),
@@ -162,12 +162,14 @@ pub(crate) fn select(
     };
     // Internal fallback uses the same captured choice after PIN entry. Ui::play
     // remains the internal player operation and still applies its own gates.
-    crate::playback::external_player::cancel_pending(ui.cast);
-    let ticket = ui.cast.external.request.get_untracked();
+    crate::playback::external_player::cancel_pending(ui.owner);
+    let ticket = crate::root::external_player::request_untracked(ui.owner);
     crate::playback::browse_playback::hold(ui);
     let guarded = choice.clone();
-    let current =
-        move || ui.cast.external.request.get_untracked() == ticket && guarded.resolve(ui).is_some();
+    let current = move || {
+        crate::root::external_player::request_untracked(ui.owner) == ticket
+            && guarded.resolve(ui).is_some()
+    };
     let before_play = current.clone();
     let play = move || {
         if !before_play() {

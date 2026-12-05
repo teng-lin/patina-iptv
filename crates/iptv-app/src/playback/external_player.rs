@@ -3,65 +3,21 @@ use crate::{Playback, Ui, ViewMode, host, kit::i18n::tr};
 use iptv_core::guide::{Program, Schedule};
 use iptv_core::parental::Target;
 use iptv_guide::playback::ResolutionAuthority;
-use iptv_presentation::external_player::{Handoff, State};
+use iptv_presentation::external_player::Handoff;
 use iptv_presentation::lists::{Entry, ListId};
 use iptv_runtime::Runtime;
 use iptv_runtime::model::{ResolveFailure, StreamPurpose};
-use nsh_core::prelude::{Memo, Signal, Stored, computed, signal, stored, untracked};
+use nsh_core::prelude::Owner;
 use std::rc::Rc;
 
-#[derive(Clone, Copy)]
-pub(crate) struct ExternalUi {
-    state: Signal<State>,
-    pub(crate) request: Memo<u64>,
-    session: Stored<Option<Transport>>,
-}
+use crate::root::external_player::ExternalTransport;
 
-impl ExternalUi {
-    pub(crate) fn new() -> Self {
-        let state = signal(State::default());
-        Self {
-            state,
-            request: computed(move || state.with(State::request)),
-            session: stored(None),
-        }
-    }
-
-    fn active(self) -> Option<Active> {
-        let handoff = self.state.with_untracked(|state| state.active().cloned())?;
-        let transport = self.session.get()?;
-        Some(Active { handoff, transport })
-    }
-
-    fn activate(self, handoff: Handoff, transport: Transport) -> bool {
-        if self.request.get_untracked() != handoff.ticket {
-            return false;
-        }
-        self.session.replace(Some(transport));
-        self.state.update(|state| state.activate(handoff));
-        true
-    }
-}
-
-#[derive(Clone)]
-struct Active {
-    handoff: Handoff,
-    transport: Transport,
-}
-
-#[derive(Clone)]
-struct Transport {
-    authority: ResolutionAuthority,
-    group: String,
-    session: host::ExternalSession,
-}
-
-pub fn enforce(cast: crate::CastUi) {
-    let Some(active) = cast.external.active() else {
+pub fn enforce(owner: Owner) {
+    let Some(active) = crate::root::external_player::active(owner) else {
         return;
     };
     if active.transport.session.is_retired() {
-        clear_retired(cast, &active.handoff);
+        clear_retired(owner, &active.handoff);
         return;
     }
     if !active.transport.session.is_open() {
@@ -71,83 +27,61 @@ pub fn enforce(cast: crate::CastUi) {
         active.transport.session.close();
         return;
     }
-    let owner = crate::wiring::runtime_owner::runtime();
+    let runtime = crate::wiring::runtime_owner::runtime();
     crate::wiring::tasks::spawn_in_app(async move {
-        let allowed = owner
+        let allowed = runtime
             .external_playback_allowed(active.transport.authority, active.transport.group)
             .await;
-        if !matches!(allowed, Ok(true)) && active_ticket(cast, active.handoff.ticket) {
+        if !matches!(allowed, Ok(true))
+            && crate::root::external_player::is_active(owner, active.handoff.ticket)
+        {
             active.transport.session.close();
         }
     });
 }
 
-fn active_ticket(cast: crate::CastUi, ticket: u64) -> bool {
-    cast.external
-        .state
-        .with_untracked(|state| state.is_active(ticket))
-}
-
-fn clear_retired(cast: crate::CastUi, handoff: &Handoff) {
-    if active_ticket(cast, handoff.ticket) {
-        cast.external.session.replace(None);
-        cast.external
-            .state
-            .update(|state| state.clear_active(handoff.ticket));
-        if pending_target(cast).as_ref() != Some(&handoff.target) {
-            crate::wiring::runtime_owner::runtime().parental_end_transfer(&handoff.target);
-        }
+fn clear_retired(owner: Owner, handoff: &Handoff) {
+    if crate::root::external_player::clear_active(owner, handoff.ticket)
+        && pending_target(owner).as_ref() != Some(&handoff.target)
+    {
+        crate::wiring::runtime_owner::runtime().parental_end_transfer(&handoff.target);
     }
 }
 
-pub(crate) fn pending_target(cast: crate::CastUi) -> Option<Target> {
-    cast.external
-        .state
-        .with_untracked(|state| state.pending_target().cloned())
+pub(crate) fn pending_target(owner: Owner) -> Option<Target> {
+    crate::root::external_player::pending_target(owner)
 }
 
 pub(crate) fn handoff_target(ui: Ui) -> Option<Target> {
-    pending_target(ui.cast).or_else(|| {
-        ui.cast
-            .external
-            .active()
+    pending_target(ui.owner).or_else(|| {
+        crate::root::external_player::active(ui.owner)
             .filter(|active| active.transport.session.is_open())
             .map(|active| active.handoff.target)
     })
 }
 
-pub(crate) fn is_playing(cast: crate::CastUi) -> bool {
-    cast.external.session.with(|transport| {
-        transport
-            .as_ref()
-            .is_some_and(|transport| transport.session.is_open())
-    })
+pub(crate) fn is_playing(owner: Owner) -> bool {
+    crate::root::external_player::is_playing(owner)
 }
 
-pub(crate) fn returned(cast: crate::CastUi) {
-    stop(cast);
+pub(crate) fn returned(owner: Owner) {
+    stop(owner);
     host::external_player_returned();
 }
 
-pub(crate) fn stop(cast: crate::CastUi) {
-    cancel_pending(cast);
-    if let Some(active) = cast.external.active() {
+pub(crate) fn stop(owner: Owner) {
+    cancel_pending(owner);
+    if let Some(active) = crate::root::external_player::active(owner) {
         active.transport.session.close();
         crate::wiring::runtime_owner::runtime().parental_end_transfer(&active.handoff.target);
     }
 }
 
-fn clear_pending_target(cast: crate::CastUi, ticket: Option<u64>) {
-    let external = cast.external;
-    let Some(mut state) = untracked(|| external.state.try_get()) else {
+fn clear_pending_target(owner: Owner, ticket: Option<u64>) {
+    let Some(target) = crate::root::external_player::clear_pending(owner, ticket) else {
         return;
     };
-    let Some(target) = state.clear_pending(ticket) else {
-        return;
-    };
-    external.state.set(state);
-    if !external
-        .active()
+    if !crate::root::external_player::active(owner)
         .is_some_and(|active| active.handoff.target == target && active.transport.session.is_open())
     {
         crate::wiring::runtime_owner::runtime().parental_end_transfer(&target);
@@ -166,20 +100,14 @@ impl PendingHandoff {
     }
 
     fn mark(&self, target: Target) {
-        self.ui
-            .cast
-            .external
-            .state
-            .update(|state| state.mark_pending(self.ticket, target));
+        crate::root::external_player::mark_pending(self.ui.owner, self.ticket, target);
     }
 
     fn return_to_internal(&self, target: &Target) {
-        if pending_target(self.ui.cast).as_ref() == Some(target) {
+        if pending_target(self.ui.owner).as_ref() == Some(target) {
             // The existing per-use grant follows the same content back to
             // the native player. Ui::play still checks its ordinary gates.
-            self.ui.cast.external.state.update(|state| {
-                state.clear_pending(Some(self.ticket));
-            });
+            let _ = crate::root::external_player::clear_pending(self.ui.owner, Some(self.ticket));
         }
     }
 }
@@ -187,7 +115,7 @@ impl PendingHandoff {
 impl Drop for PendingHandoff {
     fn drop(&mut self) {
         crate::wiring::runtime_owner::with_runtime(self.owner.clone(), || {
-            clear_pending_target(self.ui.cast, Some(self.ticket))
+            clear_pending_target(self.ui.owner, Some(self.ticket))
         });
     }
 }
@@ -247,7 +175,7 @@ impl PreviousPlayback {
         if !current()
             || crate::root::player::playing_untracked(ui.owner).is_some()
             || crate::playback::on_demand::active(ui.owner)
-            || ui.cast.external.active().is_some()
+            || crate::root::external_player::active(ui.owner).is_some()
         {
             return;
         }
@@ -288,14 +216,14 @@ fn group(owner: nsh_core::prelude::Owner) -> Option<(ListId, usize)> {
         .then(|| (ListId::of(entry, &*schedule), group))
 }
 
-pub fn cancel_pending(cast: crate::CastUi) {
+pub fn cancel_pending(owner: Owner) {
     crate::wiring::runtime_owner::runtime().cancel_stream_resolution(StreamPurpose::External);
-    cast.external.state.update(State::supersede);
-    clear_pending_target(cast, None);
-    if let Some(active) = cast.external.active()
+    crate::root::external_player::supersede(owner);
+    clear_pending_target(owner, None);
+    if let Some(active) = crate::root::external_player::active(owner)
         && active.transport.session.is_retired()
     {
-        clear_retired(cast, &active.handoff);
+        clear_retired(owner, &active.handoff);
     }
 }
 
@@ -449,11 +377,11 @@ fn open_from(
         };
         Some((epg.resolve(local, archive, clock), epg.shared_playback()))
     };
-    cancel_pending(ui.cast);
-    let ticket = ui.cast.external.request.get_untracked();
+    cancel_pending(ui.owner);
+    let ticket = crate::root::external_player::request_untracked(ui.owner);
     crate::playback::browse_playback::hold(ui);
     let current = move || {
-        ui.cast.external.request.get_untracked() == ticket
+        crate::root::external_player::request_untracked(ui.owner) == ticket
             && group(ui.owner).is_some_and(|(now, _)| now == list)
             && guarded
                 .as_ref()
@@ -549,9 +477,9 @@ async fn connect_handoff(
         unavailable();
         return;
     }
-    if let Some(previous) = ui.cast.external.active() {
+    if let Some(previous) = crate::root::external_player::active(ui.owner) {
         previous.transport.session.close_and_wait().await;
-        clear_retired(ui.cast, &previous.handoff);
+        clear_retired(ui.owner, &previous.handoff);
         if !current() {
             return;
         }
@@ -592,23 +520,19 @@ async fn connect_handoff(
         _ => None,
     };
     if let Some(session) = session {
-        let transport = Transport {
+        let transport = ExternalTransport {
             authority: expected,
             group: group_id,
             session,
         };
         let handoff = Handoff { ticket, target };
-        if !ui
-            .cast
-            .external
-            .activate(handoff.clone(), transport.clone())
-        {
+        if !crate::root::external_player::activate(ui.owner, handoff.clone(), transport.clone()) {
             transport.session.close();
             return;
         }
         crate::wiring::tasks::spawn_in_app(async move {
             transport.session.wait_retired().await;
-            clear_retired(ui.cast, &handoff);
+            clear_retired(ui.owner, &handoff);
         });
     } else {
         unavailable();

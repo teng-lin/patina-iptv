@@ -192,7 +192,7 @@ pub(crate) fn stop_playback(ui: Ui) {
         crate::root::cast::stop(ui.owner);
         return;
     }
-    crate::playback::external_player::stop(ui.cast);
+    crate::playback::external_player::stop(ui.owner);
     crate::playback::interruption::viewer_acted(ui.owner);
     log::info!("iptv player: stopped by the viewer");
     stopped(ui);

@@ -117,7 +117,7 @@ pub(crate) fn go_back(ui: Ui) -> bool {
     if crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp) {
         return true;
     }
-    external_player::cancel_pending(ui.cast);
+    external_player::cancel_pending(ui.owner);
     if crate::root::panels::channel_number_active(ui.owner) {
         crate::root::panels::take_channel_number(ui.owner);
         return true;

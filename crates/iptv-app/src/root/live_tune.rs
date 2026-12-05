@@ -141,7 +141,7 @@ pub(crate) fn tune_with_grant(
     if playback != Playback::Live && crate::root::cast::local_blocked(ui.owner) {
         return;
     }
-    crate::playback::external_player::cancel_pending(ui.cast);
+    crate::playback::external_player::cancel_pending(ui.owner);
     if !crate::playback::player::allow_guide_channel(channel) {
         return;
     }
@@ -412,7 +412,7 @@ fn prompt_for_tune(
 /// Enforces parental blocks across external playback, VOD, recordings, and all
 /// live surfaces.
 pub(crate) fn enforce(ui: Ui) {
-    crate::playback::external_player::enforce(ui.cast);
+    crate::playback::external_player::enforce(ui.owner);
     let owner = crate::wiring::runtime_owner::runtime();
     if let Some(vod) = WindowStores::of(ui.owner).vod {
         vod.enforce_parental(|key| owner.parental_allowed(&Runtime::vod_target(key)));

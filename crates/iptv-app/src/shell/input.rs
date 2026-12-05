@@ -907,7 +907,7 @@ fn apply(ui: Ui, key: RemoteKey, press: Press, action: Action, repeat: bool) {
         return;
     }
     if action != Action::Ignore {
-        crate::playback::external_player::cancel_pending(ui.cast);
+        crate::playback::external_player::cancel_pending(ui.owner);
     }
     if player_actions::auxiliary(ui, action) {
         return;
@@ -977,12 +977,22 @@ mod tests {
         let runtime = Rc::new(crate::wiring::runtime_owner::new_runtime(
             directory.path().to_owned(),
         ));
-        let ui =
-            crate::wiring::runtime_owner::with_runtime(runtime, || Ui::new(crate::SharedUi::new()));
-        crate::playback::external_player::cancel_pending(ui.cast);
+        let ui = crate::wiring::runtime_owner::with_runtime(runtime, || {
+            let ui = Ui::new(crate::SharedUi::new());
+            crate::stores::window::WindowStores {
+                external_player: Some(crate::root::external_player::build_external_player_store()),
+                ..Default::default()
+            }
+            .provide();
+            ui
+        });
+        crate::playback::external_player::cancel_pending(ui.owner);
         view()
             .child(text(move || {
-                format!("Request {}", ui.cast.external.request.get())
+                format!(
+                    "Request {}",
+                    crate::root::external_player::request(ui.owner)
+                )
             }))
             .child(
                 view().label("Repeat select").h(px(40.0)).on_press(move || {

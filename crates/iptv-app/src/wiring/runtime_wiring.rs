@@ -136,7 +136,7 @@ pub(crate) fn start(ui: Ui) {
             .or_else(|| runtime().cast_parental_target());
         runtime().set_foreground_for_external(!background, target.as_ref());
         if was_background.replace(background) && !background && crate::host::ANDROID {
-            crate::playback::external_player::returned(ui.cast);
+            crate::playback::external_player::returned(ui.owner);
         }
         if background && !runtime().flush_files(Duration::from_secs(2)) {
             log::warn!("iptv persistence: queued file writes did not finish in the background");

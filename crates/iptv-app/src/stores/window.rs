@@ -13,6 +13,7 @@ use crate::stores::channels_list::ChannelsListStore;
 use crate::stores::chooser::ChooserStore;
 use crate::stores::custom_groups::CustomGroupsStore;
 use crate::stores::epg_sources::EpgSourcesStore;
+use crate::stores::external_player::ExternalPlayerStore;
 use crate::stores::favorites_editor::FavoritesEditorStore;
 use crate::stores::guide::GuideStore;
 use crate::stores::guide_assign::GuideAssignStore;
@@ -47,6 +48,7 @@ pub(crate) struct WindowStores {
     pub(crate) chooser: Option<ChooserStore>,
     pub(crate) custom_groups: Option<CustomGroupsStore>,
     pub(crate) epg_sources: Option<EpgSourcesStore>,
+    pub(crate) external_player: Option<ExternalPlayerStore>,
     pub(crate) favorites_editor: Option<FavoritesEditorStore>,
     pub(crate) guide: Option<GuideStore>,
     pub(crate) guide_assign: Option<GuideAssignStore>,

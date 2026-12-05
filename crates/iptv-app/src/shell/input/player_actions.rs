@@ -22,7 +22,7 @@ pub(super) fn transport(ui: Ui, key: RemoteKey, press: Press, action: Action) ->
     }
     if action == Action::Stop
         && crate::root::player::surface(ui.owner) == 0
-        && crate::playback::external_player::is_playing(ui.cast)
+        && crate::playback::external_player::is_playing(ui.owner)
     {
         crate::playback::player_keys::stop_playback(ui);
         return true;
