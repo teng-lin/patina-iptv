@@ -694,6 +694,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 cast,
                 channels_list,
                 chooser,
+                chrome,
                 custom_groups,
                 epg_sources,
                 favorites_editor,
@@ -722,7 +723,12 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         // window only; the app shows where it went.
         .child(when(
             move || pip::beside_app(ui),
-            move || pip_placeholder(ui),
+            move || {
+                pip_placeholder(crate::kit::facts::Kit::new(
+                    shared.theme_facts(),
+                    chrome.input_facts(),
+                ))
+            },
         ))
         // A desktop's picture in picture: this window made compact, its
         // controls over the video (the UI above is hidden meanwhile).
@@ -883,7 +889,7 @@ fn install_secondary_window_stores(
 
 /// What covers the video while the iPad's picture-in-picture window plays
 /// it: the window's background and a line saying so.
-fn pip_placeholder(owner: Owner) -> View {
+fn pip_placeholder(kit: crate::kit::facts::Kit) -> View {
     let size = crate::kit::scale::Scale::new();
     view()
         .test_id("pip-placeholder")
@@ -891,7 +897,7 @@ fn pip_placeholder(owner: Owner) -> View {
         .inset_0()
         .items_center()
         .justify_center()
-        .bg(move || rgb(crate::root::shared::theme(owner).background.window))
+        .bg(move || rgb(kit.with_theme(|t| t.background.window)))
         .child(
             text(tr("Picture in picture is already open"))
                 .text_size(move || size.text_px(fonts::TITLE))
@@ -916,6 +922,7 @@ struct MainStores {
     cast: crate::stores::cast::CastStore,
     channels_list: crate::stores::channels_list::ChannelsListStore,
     chooser: crate::stores::chooser::ChooserStore,
+    chrome: crate::stores::chrome::ChromeStore,
     custom_groups: CustomGroupsStore,
     epg_sources: EpgSourcesStore,
     favorites_editor: crate::stores::favorites_editor::FavoritesEditorStore,
@@ -945,6 +952,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         cast,
         channels_list,
         chooser,
+        chrome,
         custom_groups,
         epg_sources,
         favorites_editor,
@@ -1113,7 +1121,12 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         }))
         .child(parental_view::layer(parental, kit, touch))
         .child(startup_view::store_failure_layer(ui))
-        .child(desktop::quit_confirm::layer(ui))
+        .child(desktop::quit_confirm::layer(
+            chrome,
+            kit,
+            touch,
+            Rc::new(move |choice| desktop::quit_confirm::choose(ui, choice)),
+        ))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
         .child(crate::playback::rate_match::layer(rate_match, kit, touch))
@@ -1143,7 +1156,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
                 toast::Placement::Bottom
             }
         }))
-        .child(exit_confirmation::layer(ui))
+        .child(exit_confirmation::layer(chrome))
 }
 
 /// The guide: header with the preview, rail, groups and channel rows. It

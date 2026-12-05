@@ -6,8 +6,12 @@
 //! Stop does, keeping what was recorded, then quits; Keep recording leaves
 //! everything as it was.
 
+use std::rc::Rc;
+
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::tr;
 use crate::kit::ui_kit;
+use crate::stores::chrome::ChromeStore;
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 
@@ -40,7 +44,7 @@ pub(crate) fn back(owner: Owner) -> bool {
     true
 }
 
-fn choose(ui: nsh_core::prelude::Owner, choice: Choice) {
+pub(crate) fn choose(ui: nsh_core::prelude::Owner, choice: Choice) {
     crate::root::chrome::apply(ui, crate::root::chrome::ChromeCommand::SetQuitConfirm(None));
     if choice == Choice::StopAndQuit {
         super::stop_recordings_and_quit(ui);
@@ -69,15 +73,23 @@ pub(crate) fn key(ui: nsh_core::prelude::Owner, action: Action) {
     }
 }
 
-pub(crate) fn layer(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    when(move || is_open(ui), move || sheet(ui))
+pub(crate) fn layer(
+    chrome: ChromeStore,
+    kit: Kit,
+    touch: TouchHook,
+    on_choose: Rc<dyn Fn(Choice)>,
+) -> impl IntoElement {
+    when(
+        move || chrome.quit_confirm().is_some(),
+        move || sheet(chrome, kit, touch, Rc::clone(&on_choose)),
+    )
 }
 
-fn sheet(ui: nsh_core::prelude::Owner) -> View {
-    let kit = crate::root::chrome::kit(ui);
-    let touch = crate::root::chrome::touch_hook(ui);
+fn sheet(chrome: ChromeStore, kit: Kit, touch: TouchHook, on_choose: Rc<dyn Fn(Choice)>) -> View {
     let size = crate::kit::scale::Scale::new();
-    let focused = move |choice| move || crate::root::chrome::quit_confirm(ui) == Some(choice);
+    let focused = move |choice| move || chrome.quit_confirm() == Some(choice);
+    let stop_choose = Rc::clone(&on_choose);
+    let keep_choose = on_choose;
     view()
         .absolute()
         .inset_0()
@@ -105,7 +117,7 @@ fn sheet(ui: nsh_core::prelude::Owner) -> View {
                                 size,
                                 move || tr("Stop recording and quit"),
                                 focused(Choice::StopAndQuit),
-                                move || choose(ui, Choice::StopAndQuit),
+                                move || stop_choose(Choice::StopAndQuit),
                             )
                             .test_id("quit-confirm-stop"),
                         )
@@ -116,7 +128,7 @@ fn sheet(ui: nsh_core::prelude::Owner) -> View {
                                 size,
                                 move || tr("Keep recording"),
                                 focused(Choice::Keep),
-                                move || choose(ui, Choice::Keep),
+                                move || keep_choose(Choice::Keep),
                             )
                             .test_id("quit-confirm-keep"),
                         ),

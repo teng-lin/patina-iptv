@@ -58,9 +58,10 @@ pub(crate) fn press(ui: nsh_core::prelude::Owner) -> bool {
     true
 }
 
-pub(crate) fn layer(owner: Owner) -> impl IntoElement {
+pub(crate) fn layer(chrome: crate::stores::chrome::ChromeStore) -> impl IntoElement {
     crate::kit::toast::line("exit-confirmation", move || {
-        crate::root::chrome::exit_deadline(owner)
+        chrome
+            .exit_deadline()
             .is_some()
             .then(|| prompt().to_owned())
     })
