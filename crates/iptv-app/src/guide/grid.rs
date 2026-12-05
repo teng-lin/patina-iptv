@@ -20,7 +20,7 @@ use crate::kit::reorder_drag::{DragList, order_outline_kit};
 mod cell;
 mod channel;
 use cell::RowFocus;
-pub(crate) use channel::{channel_logo, no_logo, show_channel_logos};
+pub(crate) use channel::{channel_logo, show_channel_logos};
 pub(crate) mod keys;
 mod pan;
 mod ruler;

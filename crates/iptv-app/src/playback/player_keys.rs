@@ -291,7 +291,7 @@ pub fn press_quick(ui: nsh_core::prelude::Owner, action: QuickAction) {
 pub fn press_control(ui: nsh_core::prelude::Owner, control: Control) {
     use crate::wiring::navigation::ChooserKind as Kind;
     crate::root::panels::command(ui, crate::root::panels::PanelCommand::Touch);
-    if !crate::playback::player_panels::enabled(ui, control) {
+    if !crate::root::panels::enabled(ui, control) {
         log::info!("iptv control {control:?} not available");
         // Multiview drawn disabled says why (a TV at the account's limit).
         if control == Control::Multiview

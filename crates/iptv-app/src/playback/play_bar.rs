@@ -713,7 +713,7 @@ fn enabled(ui: nsh_core::prelude::Owner, control: Control) -> bool {
                 || crate::playback::on_demand::seekable(ui)
         }
         Control::Record => {
-            crate::playback::player_panels::enabled(ui, iptv_presentation::panels::Control::Record)
+            crate::root::panels::enabled(ui, iptv_presentation::panels::Control::Record)
         }
         Control::Favorite | Control::Details => crate::root::player::playing(ui).is_some(),
         // Kept whenever this device plays a stream, so the bar does not

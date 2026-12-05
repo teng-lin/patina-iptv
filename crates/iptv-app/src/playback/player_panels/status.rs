@@ -3,16 +3,16 @@
 //! again once retries stopped (OK retries too). Compact in the guide's
 //! preview.
 
-use crate::kit::i18n::{tr, trf};
-
-use iptv_presentation::playback_health::Phase;
 use nsh_core::prelude::*;
 
-use super::words::{failure_message, waiting_text};
 use super::{PANEL_ALPHA, WHITE};
+use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{OSD_BADGE, OSD_TEXT, OSD_TITLE};
+use crate::kit::i18n::{tr, trf};
+use crate::kit::playback_words::{failure_message, waiting_text};
+use crate::stores::panels::{MainHealthFact, PanelsStore};
 use crate::theme::{FOCUS_ALPHA, RADIUS, RADIUS_LARGE, TEXT_SECONDARY_ALPHA};
-use crate::{Playback, ViewMode, channel_name, tint};
+use crate::{Playback, ViewMode, tint};
 
 /// What the status layer shows over the video.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,16 +28,17 @@ enum Status {
     Over,
 }
 
-fn status_of(ui: nsh_core::prelude::Owner) -> Status {
-    let channel = crate::root::player::playing(ui);
-    let demand = crate::playback::on_demand::active(ui);
+fn status_of(store: PanelsStore) -> Status {
+    let hooks = store.hooks();
+    let channel = (hooks.playing_channel)();
+    let demand = (hooks.on_demand_active)();
     if channel.is_none() && !demand {
         return Status::Hidden;
     }
-    if crate::root::chrome::mode(ui) == ViewMode::Overlay {
+    if (hooks.mode)() == ViewMode::Overlay {
         return Status::Hidden; // the guide covers the video
     }
-    if crate::playback::multiview::is_open(ui) {
+    if (hooks.multiview_open)() {
         return Status::Hidden; // each tile shows its own
     }
     let detail_text = |detail: &str| match detail {
@@ -46,121 +47,154 @@ fn status_of(ui: nsh_core::prelude::Owner) -> Status {
         "no account" => tr("no account").to_owned(),
         _ => detail.to_owned(),
     };
-    let catch_up = matches!(crate::root::player::playback(ui), Playback::CatchUp { .. });
-    let now = crate::root::shared::now_ms(ui);
-    crate::root::player::player(ui)
-        .main()
-        .health
-        .with(|h| match (h.phase(), h.failure()) {
-            (Phase::Idle, _) if catch_up || demand => Status::Over,
-            // Retries may go on behind the card: it goes once the stream plays.
-            (_, Some(f)) => Status::Failed {
-                title: trf(
-                    "Can't play {name}",
-                    &[(
-                        "name",
-                        crate::playback::on_demand::title(ui)
-                            .unwrap_or_else(|| channel_name(channel.unwrap_or(0)))
-                            .as_str()
-                            .into(),
-                    )],
+    let catch_up = matches!((hooks.playback_kind)(), Playback::CatchUp { .. });
+    match (hooks.main_health_status)() {
+        MainHealthFact::Hidden => Status::Hidden,
+        MainHealthFact::Over => Status::Over,
+        MainHealthFact::Waiting(w) => Status::Waiting(waiting_text(&w)),
+        MainHealthFact::Failed {
+            kind,
+            detail,
+            attempts,
+            retrying,
+            account_limit,
+        } => Status::Failed {
+            title: trf(
+                "Can't play {name}",
+                &[(
+                    "name",
+                    (hooks.on_demand_title)()
+                        .unwrap_or_else(|| (hooks.channel_name)(channel.unwrap_or(0)))
+                        .as_str()
+                        .into(),
+                )],
+            ),
+            message: failure_message(&kind, catch_up, account_limit),
+            detail: match (attempts, retrying) {
+                (_, true) => trf(
+                    "{detail} · still trying",
+                    &[("detail", detail_text(&detail).as_str().into())],
                 ),
-                message: failure_message(&f.kind, catch_up),
-                detail: match (f.attempts, f.retrying) {
-                    (_, true) => trf(
-                        "{detail} · still trying",
-                        &[("detail", detail_text(&f.detail).as_str().into())],
-                    ),
-                    (0, false) => detail_text(&f.detail),
-                    (n, false) => trf(
-                        "{count, plural, one {{detail} · tried # time} \
-                         other {{detail} · tried # times}}",
-                        &[
-                            ("detail", detail_text(&f.detail).as_str().into()),
-                            ("count", n.into()),
-                        ],
-                    ),
-                },
+                (0, false) => detail_text(&detail),
+                (n, false) => trf(
+                    "{count, plural, one {{detail} · tried # time} \
+                     other {{detail} · tried # times}}",
+                    &[
+                        ("detail", detail_text(&detail).as_str().into()),
+                        ("count", n.into()),
+                    ],
+                ),
             },
-            // A quick reconnect keeps the last frame without a pill.
-            _ => h
-                .indicator(now)
-                .map_or(Status::Hidden, |w| Status::Waiting(waiting_text(&w))),
-        })
+        },
+    }
 }
 
 /// The status over the video, in the player's rectangle.
-pub fn status(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    let status = computed(move || status_of(ui));
-    let compact = move || crate::root::chrome::mode(ui) == ViewMode::Guide;
-    let panel = move || tint(crate::root::shared::theme(ui).background.panel, PANEL_ALPHA);
-    let size = move |full: f32| px(if compact() { full * 0.6 } else { full });
+pub fn status(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+    let hooks = store.hooks();
+    let status = computed(move || status_of(store));
+    let mode = hooks.mode.clone();
+    let compact = move || mode() == ViewMode::Guide;
+    let panel = move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA));
+    let compact_size = compact.clone();
+    let size = move |full: f32| px(if compact_size() { full * 0.6 } else { full });
     let waiting = move || matches!(status.get(), Status::Waiting(_));
     let card = move || matches!(status.get(), Status::Failed { .. } | Status::Over);
     let secondary = move || tint(WHITE, TEXT_SECONDARY_ALPHA);
-    let retry_active = move || {
-        !crate::wiring::navigation::any_overlay_open(ui)
-            && !crate::playback::play_bar::captures(ui)
-            && !crate::root::panels::captures_input(ui)
-    };
-    let retry_keys = move || crate::root::chrome::keys_shown(ui) && retry_active();
+    let any_overlay_retry = hooks.any_overlay_open.clone();
+    let play_bar_captures = hooks.play_bar_captures.clone();
+    let retry_active =
+        move || !any_overlay_retry() && !play_bar_captures() && !store.captures_input();
+    let keys_shown = hooks.keys_shown.clone();
+    let retry_active_keys = retry_active.clone();
+    let retry_keys = move || keys_shown() && retry_active_keys();
+    let any_overlay_hidden = hooks.any_overlay_open.clone();
+    let rect_x = hooks.video_rect.clone();
+    let rect_y = hooks.video_rect.clone();
+    let rect_w = hooks.video_rect.clone();
+    let rect_h = hooks.video_rect.clone();
+    let on_demand_full = hooks.on_demand_active.clone();
+    let on_demand_title = hooks.on_demand_active.clone();
+    let on_demand_msg = hooks.on_demand_active.clone();
+    let on_demand_btn = hooks.on_demand_active.clone();
+    let on_demand_press = hooks.on_demand_active.clone();
+    let toggle_pause = hooks.toggle_pause.clone();
+    let retry_playback = hooks.retry_playback.clone();
+    let size_waiting = size.clone();
+    let size_card = size;
     view()
-        .accessibility_elements_hidden(move || crate::wiring::navigation::any_overlay_open(ui))
+        .accessibility_elements_hidden(move || any_overlay_hidden())
         .absolute()
-        .left(move || px(crate::playback::video::rect(ui).0))
-        .top(move || px(crate::playback::video::rect(ui).1))
-        .w(move || px(crate::playback::video::rect(ui).2))
-        .h(move || px(crate::playback::video::rect(ui).3))
+        .left(move || px(rect_x().0))
+        .top(move || px(rect_y().1))
+        .w(move || px(rect_w().2))
+        .h(move || px(rect_h().3))
         .items_center()
         .justify_center()
         .pointer_events(PointerEvents::BoxNone)
         .child(when(waiting, move || {
+            let size_px = size_waiting.clone();
+            let size_py = size_waiting.clone();
+            let size_text = size_waiting.clone();
             text(move || match status.get() {
                 Status::Waiting(t) => t,
                 _ => String::new(),
             })
-            .px(size(18.0))
-            .py(size(8.0))
+            .px(size_px(18.0))
+            .py(size_py(8.0))
             .rounded(px(RADIUS_LARGE))
             .bg(panel)
-            .text_size(move || size(OSD_TEXT))
+            .text_size(move || size_text(OSD_TEXT))
             .text_color(rgb(WHITE))
             // Taps go through to the video (the play bar).
             .pointer_events(PointerEvents::None)
         }))
         .child(when(card, move || {
             let failed = move || matches!(status.get(), Status::Failed { .. });
-            let full = move || (failed() || crate::playback::on_demand::active(ui)) && !compact();
+            let on_demand_full = on_demand_full.clone();
+            let compact = compact.clone();
+            let full = move || (failed() || on_demand_full()) && !compact();
+            let on_demand_title = on_demand_title.clone();
+            let on_demand_msg = on_demand_msg.clone();
+            let on_demand_btn = on_demand_btn.clone();
+            let on_demand_press = on_demand_press.clone();
+            let retry_keys = retry_keys.clone();
+            let retry_active = retry_active.clone();
+            let toggle_pause = toggle_pause.clone();
+            let retry_playback = retry_playback.clone();
+            let size_gap = size_card.clone();
+            let size_px = size_card.clone();
+            let size_py = size_card.clone();
+            let size_title = size_card.clone();
+            let size_msg = size_card.clone();
             view()
                 .items_center()
-                .gap(size(10.0))
-                .px(size(28.0))
-                .py(size(20.0))
+                .gap(size_gap(10.0))
+                .px(size_px(28.0))
+                .py(size_py(20.0))
                 .rounded(px(RADIUS_LARGE))
                 .bg(panel)
                 .pointer_events(PointerEvents::Auto)
                 .child(
                     text(move || match status.get() {
                         Status::Failed { title, .. } => title,
-                        _ if crate::playback::on_demand::active(ui) => {
-                            tr("Playback finished").into()
-                        }
+                        _ if on_demand_title() => tr("Playback finished").into(),
                         _ => tr("The program has ended").to_owned(),
                     })
-                    .text_size(move || size(OSD_TITLE))
+                    .text_size(move || size_title(OSD_TITLE))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE)),
                 )
                 .child(
                     text(move || match status.get() {
                         Status::Failed { message, .. } => message,
-                        _ if crate::playback::on_demand::active(ui) => String::new(),
+                        _ if on_demand_msg() => String::new(),
                         _ => tr("Next (⏭) returns to live.").to_owned(),
                     })
-                    .text_size(move || size(OSD_TEXT))
+                    .text_size(move || size_msg(OSD_TEXT))
                     .text_color(secondary()),
                 )
-                .child(when(full, move || {
+                .child(when(full.clone(), move || {
                     text(move || match status.get() {
                         Status::Failed { detail, .. } => detail,
                         _ => String::new(),
@@ -169,10 +203,18 @@ pub fn status(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                     .text_color(secondary())
                 }))
                 .child(when(full, move || {
+                    let on_demand_btn = on_demand_btn.clone();
+                    let on_demand_press = on_demand_press.clone();
+                    let retry_keys_label = retry_keys.clone();
+                    let retry_keys_state = retry_keys.clone();
+                    let retry_active_bg = retry_active.clone();
+                    let retry_active_border = retry_active.clone();
+                    let toggle_pause = toggle_pause.clone();
+                    let retry_playback = retry_playback.clone();
                     text(move || {
-                        if crate::playback::on_demand::active(ui) && !failed() {
+                        if on_demand_btn() && !failed() {
                             tr("Play again").to_owned()
-                        } else if retry_keys() {
+                        } else if retry_keys_label() {
                             tr("OK  Try again").to_owned()
                         } else {
                             tr("Try again").to_owned()
@@ -181,7 +223,7 @@ pub fn status(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                     .test_id("player-retry")
                     .role(AccessibilityRole::Button)
                     .accessibility_state(move || AccessibilityState {
-                        selected: retry_keys(),
+                        selected: retry_keys_state(),
                         ..Default::default()
                     })
                     .mt(px(6.0))
@@ -191,28 +233,29 @@ pub fn status(ui: nsh_core::prelude::Owner) -> impl IntoElement {
                     .text_size(px(OSD_TEXT))
                     .text_color(rgb(WHITE))
                     .bg(move || {
-                        tint(
-                            crate::root::shared::theme(ui).accent.main,
-                            if retry_active() {
-                                FOCUS_ALPHA
-                            } else {
-                                crate::theme::RESTING_ALPHA
-                            },
-                        )
+                        kit.with_theme(|t| {
+                            tint(
+                                t.accent.main,
+                                if retry_active_bg() {
+                                    FOCUS_ALPHA
+                                } else {
+                                    crate::theme::RESTING_ALPHA
+                                },
+                            )
+                        })
                     })
                     .border(px(2.0))
                     .border_color(move || {
-                        tint(
-                            crate::root::shared::theme(ui).accent.light,
-                            if retry_active() { 255 } else { 0 },
-                        )
+                        kit.with_theme(|t| {
+                            tint(t.accent.light, if retry_active_border() { 255 } else { 0 })
+                        })
                     })
                     .on_press(move || {
-                        crate::root::chrome::touched(ui);
-                        if crate::playback::on_demand::active(ui) && !failed() {
-                            crate::playback::player::toggle_pause(ui);
+                        touch.notify();
+                        if on_demand_press() && !failed() {
+                            toggle_pause();
                         } else {
-                            crate::playback::player::retry(ui);
+                            retry_playback();
                         }
                     })
                 }))

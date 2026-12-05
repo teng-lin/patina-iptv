@@ -653,7 +653,13 @@ mod tests {
                 picker_choose: Rc::new(|_| {}),
                 picker_empty_favorites_text: Rc::new(|| None),
                 focus_now: Rc::new(|| 0),
-                default_schedule: Rc::new(|| Rc::new(iptv_guide::EpgSchedule::empty())),
+                default_schedule: Rc::new(|| {
+                    Rc::new(iptv_guide::EpgSchedule::new(
+                        vec![],
+                        iptv_epg::GuideStore::default(),
+                        0,
+                    ))
+                }),
             });
             assert!(!store.session());
             assert!(!store.is_open());

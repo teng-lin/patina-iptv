@@ -589,6 +589,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     browse_playback::bind(ui);
     crate::root::rate_match::bind(ui, rate_match);
     crate::root::multiview::bind_picker(ui);
+    crate::root::panels::bind_offered(ui);
     interruption::bind(ui);
     desktop::bind(ui);
     desktop::menus(ui);
@@ -699,6 +700,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                 menu,
                 multiview,
                 organization,
+                panels,
                 parental,
                 playlists,
                 rate_match,
@@ -845,6 +847,7 @@ fn install_secondary_window_stores(
     }
     .provide();
     crate::root::menu::bind(local, local_menu);
+    crate::root::panels::bind_offered(local);
     LiveTuneEpoch::new().provide();
     effect(move || {
         if crate::root::chrome::mode(local) != ViewMode::Fullscreen {
@@ -918,6 +921,7 @@ struct MainStores {
     menu: crate::stores::menu::MenuStore,
     multiview: crate::stores::multiview::MultiviewStore,
     organization: OrganizationStore,
+    panels: crate::stores::panels::PanelsStore,
     parental: ParentalStore,
     playlists: PlaylistsStore,
     rate_match: crate::stores::rate_match::RateMatchStore,
@@ -945,6 +949,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         menu,
         multiview,
         organization,
+        panels,
         parental,
         playlists,
         rate_match,
@@ -984,8 +989,8 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             .otherwise(move || video_catcher(ui, false, gesture)),
         )
         .child(touch_zap::layer(ui))
-        .child(player_panels::status(ui))
-        .child(player_panels::layer(ui))
+        .child(player_panels::status(panels, kit, touch))
+        .child(player_panels::layer(panels, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
         .child(channels_view::layer(channels_list, kit, touch))
         .child(multiview_picker::layer(multiview, kit, touch, move || {
@@ -1086,54 +1091,37 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
         ))
         .child(guide_inspect_view::layer(
             guide_inspect,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::GuideInspection.accessibility_covered(ui),
         ))
         .child(guide_repair_view::layer(
             guide_repair,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::GuideRepair.accessibility_covered(ui),
         ))
-        .child(wizard_view::layer(
-            wizard,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::Wizard.accessibility_covered(ui),
-        ))
-        .child(backup::layer(
-            backup,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::RestoreReview.accessibility_covered(ui),
-        ))
+        .child(wizard_view::layer(wizard, kit, touch, move || {
+            Overlay::Wizard.accessibility_covered(ui)
+        }))
+        .child(backup::layer(backup, kit, touch, move || {
+            Overlay::RestoreReview.accessibility_covered(ui)
+        }))
         .child(crate::screens::updates_view::layer(
             updates,
-            crate::root::chrome::kit(ui),
+            kit,
             touch,
             move || Overlay::AppUpdate.accessibility_covered(ui),
         ))
-        .child(cast_pairing::layer(
-            cast,
-            crate::root::chrome::kit(ui),
-            touch,
-            move || Overlay::CastPairing.accessibility_hidden(ui),
-        ))
-        .child(parental_view::layer(
-            parental,
-            crate::root::chrome::kit(ui),
-            touch,
-        ))
+        .child(cast_pairing::layer(cast, kit, touch, move || {
+            Overlay::CastPairing.accessibility_hidden(ui)
+        }))
+        .child(parental_view::layer(parental, kit, touch))
         .child(startup_view::store_failure_layer(ui))
         .child(desktop::quit_confirm::layer(ui))
         // Frame-rate matching's notice and its trial prompt, under the
         // question before leaving (`Overlay::ALL`'s order).
-        .child(crate::playback::rate_match::layer(
-            rate_match,
-            crate::root::chrome::kit(ui),
-            touch,
-        ))
+        .child(crate::playback::rate_match::layer(rate_match, kit, touch))
         // The question before leaving, over every screen it can be asked
         // from (the first run's welcome screen too); mounted only while it
         // is asked.
@@ -1142,7 +1130,7 @@ fn ui_layers(ui: nsh_core::prelude::Owner, stores: MainStores, touch: TouchHook)
             move || {
                 chooser::layer(
                     chooser,
-                    crate::root::chrome::kit(ui),
+                    kit,
                     touch,
                     true,
                     move || {

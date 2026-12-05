@@ -56,6 +56,17 @@ pub(crate) fn now_minute_in(schedule: &dyn guide::Schedule) -> i32 {
     guide::now_minute(schedule, wall_unix(), shown_secs())
 }
 
+/// Format a duration in seconds as `H:MM:SS` or `M:SS`.
+pub fn hms(secs: i32) -> String {
+    let s = secs.max(0);
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 /// Guide `minute` as local wall-clock time on the current schedule, with
 /// the weekday and date when it is not today.
 pub fn clock(minute: i32) -> String {

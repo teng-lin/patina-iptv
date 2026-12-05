@@ -1,12 +1,10 @@
 //! The player's words: waiting and failures (short, no addresses), the
 //! action cards' labels and the keys' hints over the video.
 
-use crate::kit::i18n::tr;
-
-pub(crate) use crate::kit::playback_words::waiting_text;
-use iptv_core::playback::ErrorKind;
 use iptv_nav::Profile;
 use iptv_presentation::panels::{QuickAction, Shown};
+
+use crate::kit::i18n::tr;
 
 /// An action card's label (ours); the favorite's shows its state.
 pub(crate) fn quick_label(action: QuickAction, favorite: bool, detour: bool) -> &'static str {
@@ -51,19 +49,9 @@ pub(crate) fn hint(
     }
 }
 
-/// Our own wording for a failure.
-pub(crate) fn failure_message(kind: &ErrorKind, catch_up: bool) -> String {
-    crate::kit::playback_words::failure_message(
-        kind,
-        catch_up,
-        crate::playback::multiview::account_limit(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iptv_presentation::playback_health::Waiting;
 
     #[test]
     fn hints_name_the_keys_that_act_now() {
@@ -108,70 +96,5 @@ mod tests {
             quick_label(QuickAction::Multiview, false, false),
             "Multiview"
         );
-    }
-
-    #[test]
-    fn every_failure_has_its_own_words_without_addresses() {
-        let replay = failure_message(&ErrorKind::Unavailable, true);
-        assert_eq!(replay, "This program can't be replayed.");
-        let cases = [
-            (
-                ErrorKind::Unavailable,
-                "This channel has no stream address.",
-            ),
-            (ErrorKind::Account, "The provider refused this account."),
-            (
-                ErrorKind::StreamLimit,
-                "No provider connection available; check Streams at once",
-            ),
-            (
-                ErrorKind::Http(410),
-                "The provider doesn't have this stream.",
-            ),
-            (ErrorKind::Http(500), "The provider answered with an error."),
-            (ErrorKind::Format, "This stream's format isn't supported."),
-            (ErrorKind::Ended, "The stream ended."),
-            (ErrorKind::Stalled, "The stream stopped sending video."),
-            (
-                ErrorKind::Resolve,
-                "The portal didn't give a stream address.",
-            ),
-            (ErrorKind::Other, "Playback stopped with an error."),
-        ];
-        for (kind, words) in cases {
-            assert_eq!(failure_message(&kind, false), words, "{kind:?}");
-        }
-        assert_eq!(waiting_text(&Waiting::Loading), "Loading…");
-        assert_eq!(waiting_text(&Waiting::Buffering), "Buffering…");
-    }
-
-    #[test]
-    fn a_refusal_names_the_accounts_streams_when_known() {
-        crate::playback::multiview::set_account_streams(None);
-        let refused = failure_message(&ErrorKind::Http(509), false);
-        assert_eq!(refused, "The provider is refusing this stream for now.");
-        crate::playback::multiview::set_account_streams(Some(2));
-        let full = failure_message(&ErrorKind::Http(403), false);
-        assert!(
-            full.starts_with("Your provider allows 2 streams at once"),
-            "{full}"
-        );
-        crate::playback::multiview::set_account_streams(Some(1));
-        let one = failure_message(&ErrorKind::Http(429), false);
-        assert!(
-            one.starts_with("Your provider allows 1 stream at once"),
-            "{one}"
-        );
-        assert_eq!(
-            failure_message(&ErrorKind::Http(404), false),
-            "The provider doesn't have this stream."
-        );
-        let network = failure_message(&ErrorKind::Network, false);
-        assert!(!network.contains("://"), "no addresses");
-        assert_eq!(
-            waiting_text(&Waiting::Reconnecting { attempt: 9 }),
-            "Reconnecting…"
-        );
-        crate::playback::multiview::set_account_streams(None);
     }
 }

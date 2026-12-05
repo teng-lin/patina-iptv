@@ -1,5 +1,5 @@
 //! One host projection for feature controls and action admission.
-use iptv_presentation::capabilities::{Reason, RecordNow};
+use iptv_presentation::capabilities::RecordNow;
 
 /// Where Record now is offered on the device as it is now (reactive): by
 /// its form factor ([`iptv_presentation::capabilities::record_now`]), and
@@ -23,20 +23,4 @@ pub fn recordings_library_untracked(owner: nsh_core::prelude::Owner) -> bool {
     nsh_core::prelude::untracked(|| recordings_library(owner))
 }
 
-pub fn reason(reason: Reason) -> &'static str {
-    use crate::kit::i18n::tr;
-    match reason {
-        Reason::Casting => tr("Stop casting to open multiview."),
-        Reason::WaitingForPlayer => tr("Waiting for player availability"),
-        Reason::UnsupportedPip => tr("Picture in picture is unavailable on this device"),
-        Reason::PlaybackRequired => tr("Play a channel first"),
-        Reason::ExtraPlayerWindows => tr("Close the extra player windows before opening multiview"),
-        Reason::DecoderLimit => tr("No additional player surface is available"),
-        Reason::PipAlreadyActive => tr("Picture in picture is already open"),
-        Reason::MainPlayerRequired => tr("Use the main player for multiview"),
-        Reason::PhoneUpright => tr("Turn the phone sideways for multiview"),
-        Reason::WindowTooSmall => tr("Make the window larger for multiview"),
-        Reason::MeteredNetwork => tr("Multiview is unavailable on a metered network"),
-        Reason::ConnectionLimit => tr("Your provider allows one stream at a time"),
-    }
-}
+pub use crate::kit::playback_words::reason;

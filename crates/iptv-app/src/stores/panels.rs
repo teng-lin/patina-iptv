@@ -3,10 +3,18 @@
 
 use std::rc::Rc;
 
+use iptv_core::guide::Schedule;
+use iptv_core::playback::ErrorKind;
+use iptv_core::tracks::Kind as TrackKind;
+use iptv_presentation::capabilities::{MultiviewOffer, Reason};
 use iptv_presentation::channel_number::ChannelNumber;
-use iptv_presentation::panels::{Control, Panels, Pick, Shown, Timeouts};
+use iptv_presentation::panels::{Control, Panels, Pick, QuickAction, Shown, Timeouts};
+use iptv_presentation::playback_health::Waiting;
+use iptv_presentation::player_info::StreamFormat;
 use iptv_search::ChannelId;
 use nsh_core::prelude::*;
+
+use crate::{Playback, ViewMode};
 
 /// The banner a swipe under way drags: the channel it would change to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +55,68 @@ pub(crate) enum PanelCommand {
     FocusControl(Control),
 }
 
+/// Typed main-player health snapshot for [`PanelsStore`] status overlays (no prose).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MainHealthFact {
+    Hidden,
+    Waiting(Waiting),
+    Failed {
+        kind: ErrorKind,
+        detail: String,
+        attempts: u32,
+        retrying: bool,
+        account_limit: Option<u32>,
+    },
+    Over,
+}
+
+/// Cross-owner hooks for [`PanelsStore`].
+#[derive(Clone)]
+#[allow(clippy::type_complexity)]
+pub(crate) struct PanelsHooks {
+    pub(crate) mode: Rc<dyn Fn() -> ViewMode>,
+    pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
+    pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
+    pub(crate) seek_keys_choice: Rc<dyn Fn() -> &'static str>,
+    pub(crate) multiview_open: Rc<dyn Fn() -> bool>,
+    pub(crate) multiview_detour: Rc<dyn Fn() -> bool>,
+    pub(crate) multiview_offer: Rc<dyn Fn() -> MultiviewOffer>,
+    pub(crate) multiview_available: Rc<dyn Fn() -> bool>,
+    pub(crate) pip_disabled_reason: Rc<dyn Fn() -> Option<Reason>>,
+    pub(crate) control_enabled: Rc<dyn Fn(Control) -> bool>,
+    pub(crate) press_quick: Rc<dyn Fn(QuickAction)>,
+    pub(crate) press_control: Rc<dyn Fn(Control)>,
+    pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
+    pub(crate) pending_channel: Rc<dyn Fn() -> Option<usize>>,
+    pub(crate) playback_kind: Rc<dyn Fn() -> Playback>,
+    pub(crate) is_paused: Rc<dyn Fn() -> bool>,
+    pub(crate) is_favorite: Rc<dyn Fn() -> bool>,
+    pub(crate) on_demand_active: Rc<dyn Fn() -> bool>,
+    pub(crate) on_demand_title: Rc<dyn Fn() -> Option<String>>,
+    pub(crate) vod_active: Rc<dyn Fn() -> bool>,
+    pub(crate) vod_title: Rc<dyn Fn() -> Option<String>>,
+    pub(crate) recorded_info: Rc<dyn Fn() -> Option<(String, String)>>,
+    pub(crate) recording_active: Rc<dyn Fn() -> bool>,
+    pub(crate) stream_format: Rc<dyn Fn() -> StreamFormat>,
+    pub(crate) track_summary: Rc<dyn Fn(TrackKind) -> Option<String>>,
+    pub(crate) audio_delay_ms: Rc<dyn Fn() -> i32>,
+    pub(crate) picture_name: Rc<dyn Fn() -> &'static str>,
+    pub(crate) sleep_remaining_minutes: Rc<dyn Fn() -> Option<u64>>,
+    pub(crate) display_hz: Rc<dyn Fn() -> Option<f64>>,
+    pub(crate) seek_elapsed: Rc<dyn Fn() -> Option<(i32, i32)>>,
+    pub(crate) seek_target_active: Rc<dyn Fn() -> bool>,
+    pub(crate) video_rect: Rc<dyn Fn() -> (f32, f32, f32, f32)>,
+    pub(crate) play_bar_captures: Rc<dyn Fn() -> bool>,
+    pub(crate) main_health_status: Rc<dyn Fn() -> MainHealthFact>,
+    pub(crate) retry_playback: Rc<dyn Fn()>,
+    pub(crate) toggle_pause: Rc<dyn Fn()>,
+    pub(crate) guide_data: Rc<dyn Fn() -> u64>,
+    pub(crate) focus_now: Rc<dyn Fn() -> i32>,
+    pub(crate) catalog: Rc<dyn Fn() -> Rc<dyn Schedule>>,
+    pub(crate) channel_number: Rc<dyn Fn(usize) -> u32>,
+    pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
+}
+
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
 #[derive(Clone, Copy)]
 pub(crate) struct PanelsStore {
@@ -54,16 +124,22 @@ pub(crate) struct PanelsStore {
     swipe: Signal<Option<SwipePreview>>,
     channel_number: Signal<ChannelNumber<ChannelId>>,
     port: Stored<Rc<dyn PanelsPort>>,
+    hooks: Stored<PanelsHooks>,
 }
 
 impl PanelsStore {
-    pub(crate) fn new(port: impl PanelsPort + 'static) -> Self {
+    pub(crate) fn new(port: impl PanelsPort + 'static, hooks: PanelsHooks) -> Self {
         Self {
             panels: signal(Panels::default()),
             swipe: signal(None),
             channel_number: signal(ChannelNumber::default()),
             port: stored(Rc::new(port) as Rc<dyn PanelsPort>),
+            hooks: stored(hooks),
         }
+    }
+
+    pub(crate) fn hooks(self) -> PanelsHooks {
+        self.hooks.with(|h| h.clone())
     }
 
     fn port(self) -> Rc<dyn PanelsPort> {
@@ -268,6 +344,58 @@ mod tests {
         }
     }
 
+    fn noop_hooks() -> PanelsHooks {
+        PanelsHooks {
+            mode: Rc::new(|| ViewMode::Fullscreen),
+            keys_shown: Rc::new(|| false),
+            any_overlay_open: Rc::new(|| false),
+            seek_keys_choice: Rc::new(|| ""),
+            multiview_open: Rc::new(|| false),
+            multiview_detour: Rc::new(|| false),
+            multiview_offer: Rc::new(|| MultiviewOffer::Tiles(4)),
+            multiview_available: Rc::new(|| false),
+            pip_disabled_reason: Rc::new(|| None),
+            control_enabled: Rc::new(|_| false),
+            press_quick: Rc::new(|_| {}),
+            press_control: Rc::new(|_| {}),
+            playing_channel: Rc::new(|| None),
+            pending_channel: Rc::new(|| None),
+            playback_kind: Rc::new(|| Playback::Live),
+            is_paused: Rc::new(|| false),
+            is_favorite: Rc::new(|| false),
+            on_demand_active: Rc::new(|| false),
+            on_demand_title: Rc::new(|| None),
+            vod_active: Rc::new(|| false),
+            vod_title: Rc::new(|| None),
+            recorded_info: Rc::new(|| None),
+            recording_active: Rc::new(|| false),
+            stream_format: Rc::new(StreamFormat::default),
+            track_summary: Rc::new(|_| None),
+            audio_delay_ms: Rc::new(|| 0),
+            picture_name: Rc::new(|| ""),
+            sleep_remaining_minutes: Rc::new(|| None),
+            display_hz: Rc::new(|| None),
+            seek_elapsed: Rc::new(|| None),
+            seek_target_active: Rc::new(|| false),
+            video_rect: Rc::new(|| (0.0, 0.0, 0.0, 0.0)),
+            play_bar_captures: Rc::new(|| false),
+            main_health_status: Rc::new(|| MainHealthFact::Hidden),
+            retry_playback: Rc::new(|| {}),
+            toggle_pause: Rc::new(|| {}),
+            guide_data: Rc::new(|| 0),
+            focus_now: Rc::new(|| 0),
+            catalog: Rc::new(|| {
+                Rc::new(iptv_guide::EpgSchedule::new(
+                    vec![],
+                    iptv_epg::GuideStore::default(),
+                    0,
+                ))
+            }),
+            channel_number: Rc::new(|_| 0),
+            channel_name: Rc::new(|_| String::new()),
+        }
+    }
+
     #[test]
     fn panels_show_auto_hide_and_channel_number_entry() {
         let rt = nsh_core::element::Runtime::default();
@@ -275,7 +403,7 @@ mod tests {
         let port = Rc::new(FakePanelsPort::default());
 
         let (owner, store) = create_root(|| {
-            let store = PanelsStore::new(Rc::clone(&port));
+            let store = PanelsStore::new(Rc::clone(&port), noop_hooks());
             store.bind_auto_hide();
             store
         });

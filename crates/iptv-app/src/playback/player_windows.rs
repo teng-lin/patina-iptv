@@ -544,7 +544,7 @@ fn player_content(
         media: local_media,
         menu: local_menu,
         organization: local_organization,
-        panels: _local_panels,
+        panels: local_panels,
         parental: local_parental,
         pip: local_pip,
         play_bar: _local_play_bar,
@@ -859,8 +859,16 @@ fn player_content(
                                 }
                             })
                     }))
-                    .child(crate::playback::player_panels::status(local))
-                    .child(crate::playback::player_panels::layer(local))
+                    .child(crate::playback::player_panels::status(
+                        local_panels,
+                        crate::root::chrome::kit(local),
+                        local_touch,
+                    ))
+                    .child(crate::playback::player_panels::layer(
+                        local_panels,
+                        crate::root::chrome::kit(local),
+                        local_touch,
+                    ))
                     .child(crate::screens::channels_view::layer(
                         local_channels_list,
                         crate::root::chrome::kit(local),
