@@ -120,9 +120,7 @@ pub fn live_only() -> bool {
 }
 
 pub use crate::kit::listing_labels::entry_name;
-pub(crate) use crate::kit::listing_labels::{
-    browser_entry_name, playlist_arrow, playlist_expanded,
-};
+pub(crate) use crate::kit::listing_labels::{browser_entry_name, playlist_expanded};
 
 /// The name of the list on screen.
 pub fn list_name(ui: nsh_core::prelude::Owner) -> String {

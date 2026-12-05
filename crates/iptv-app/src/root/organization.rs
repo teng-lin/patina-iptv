@@ -169,9 +169,9 @@ pub(crate) fn draft_playlist(owner: Owner, channel: usize) -> Option<String> {
 
 pub(crate) fn inline_layout(owner: Owner) -> (f32, f32, f32) {
     (
-        crate::guide::panels::header_now().0,
+        crate::root::guide::header_now().0,
         crate::root::guide::rail_width(owner),
-        crate::guide::panels::groups_width(owner),
+        crate::root::guide::groups_width(owner),
     )
 }
 

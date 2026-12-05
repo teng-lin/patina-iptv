@@ -539,8 +539,8 @@ fn player_content(
     let crate::stores::window::SecondaryStores {
         channels_list: local_channels_list,
         chooser: local_chooser,
-        chrome: _local_chrome,
-        guide: _local_guide,
+        chrome: local_chrome,
+        guide: local_guide,
         media: local_media,
         menu: local_menu,
         organization: local_organization,
@@ -551,8 +551,10 @@ fn player_content(
         player: _local_player,
         player_windows: _local_player_windows,
         search: local_search,
-        shared: _local_shared,
+        shared: local_shared,
     } = install_stores(local, parent, surface);
+    let local_kit =
+        crate::kit::facts::Kit::new(local_shared.theme_facts(), local_chrome.input_facts());
     // A window opened on a channel plays it full screen; New window's opens
     // on its guide.
     if initial.playing {
@@ -798,7 +800,7 @@ fn player_content(
         // window); none in the compact presentation, all video.
         .child(when(
             move || !crate::playback::pip::in_window(local),
-            move || crate::guide::panels::backdrop(local),
+            move || crate::guide::panels::backdrop(local_guide, local_kit),
         ))
         // One video view for the window's life: the view mode moves it
         // (the guide's preview, full screen), never hides or remounts it.

@@ -237,7 +237,7 @@ pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) 
         crate::root::channels_list::preview_rect(owner, w.width.0, w.height.0)
             .unwrap_or((0.0, 0.0, w.width.0, w.height.0))
     } else {
-        crate::guide::panels::preview_rect()
+        crate::root::guide::preview_rect()
     }
 }
 

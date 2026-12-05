@@ -2,20 +2,21 @@
 //! layer, the groups column (shown with the rail while either has the
 //! focus) and the geometry of the header (`header.rs`) and its preview.
 
-use crate::guide::lists;
-use crate::kit::layout::GuideHeader;
+use iptv_presentation::guide::Pane;
 use nsh_core::prelude::*;
 
+use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::layout::GuideHeader;
 use crate::kit::list_rows::{self, Mark, ROW};
 use crate::kit::scale::Scale;
-use iptv_presentation::guide::Pane;
+use crate::stores::guide::GuideStore;
 
 /// The groups column's width at full size (scaled with the guide).
 pub const GROUPS_W: f32 = 260.0;
 
 /// The groups column's width now (0 while the guide has the focus).
-pub fn groups_width(owner: Owner) -> f32 {
-    if crate::guide::lists::columns_shown(owner) {
+pub(crate) fn groups_width(store: GuideStore) -> f32 {
+    if (store.hooks().columns_shown)() {
         (GROUPS_W * crate::kit::scale::now()).round()
     } else {
         0.0
@@ -26,30 +27,10 @@ pub fn groups_width(owner: Owner) -> f32 {
 pub use crate::kit::layout::PREVIEW_MARGIN;
 pub const PREVIEW_RADIUS: f32 = 10.0;
 
-/// The header in the window now (reactive): the guide's scale and the
-/// viewer's text size decide the layout and how tall the header is.
-pub fn guide_header_now() -> GuideHeader {
+/// The header geometry for `text_factor` in the current viewport (reactive).
+pub(crate) fn guide_header_for(text_factor: f32) -> GuideHeader {
     let w = crate::kit::viewport::size();
-    GuideHeader::of(
-        w.width.0,
-        w.height.0,
-        crate::kit::scale::now(),
-        crate::wiring::settings::text_factor(),
-    )
-}
-
-/// The header's height and the preview's width and height now (reactive).
-pub fn header_now() -> (f32, f32, f32) {
-    let g = guide_header_now();
-    (g.height, g.preview.0, g.preview.1)
-}
-
-/// The rectangle the video layer occupies in guide mode (x, y, width,
-/// height): the preview, below the status bar.
-pub fn preview_rect() -> (f32, f32, f32, f32) {
-    let top = safe_area().top.0;
-    let (_, w, h) = header_now();
-    (PREVIEW_MARGIN, top + PREVIEW_MARGIN, w, h)
+    GuideHeader::of(w.width.0, w.height.0, crate::kit::scale::now(), text_factor)
 }
 
 /// The opaque colors of the regions, drawn under the video layer with the
@@ -64,11 +45,11 @@ pub fn preview_rect() -> (f32, f32, f32, f32) {
 /// keeps its colors everywhere else, as the native layers look: the
 /// window color in strips around the rectangle (none in full screen) and
 /// the rail's strip only where the video is not.
-pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
-    let panel = move || rgb(crate::root::shared::theme(ui).background.panel);
-    let window_color = move || rgb(crate::root::shared::theme(ui).background.window);
-    let clear = move || crate::root::player::backdrop_clear(ui);
-    let video_under_page = crate::host::video_under_page();
+pub(crate) fn backdrop(store: GuideStore, kit: Kit) -> impl IntoElement {
+    let panel = move || rgb(kit.with_theme(|t| t.background.panel));
+    let window_color = move || rgb(kit.with_theme(|t| t.background.window));
+    let clear = move || (store.hooks().backdrop_clear)();
+    let video_under_page = store.hooks().video_under_page;
     let mut backdrop = view()
         .test_id("video-backdrop")
         .absolute()
@@ -79,7 +60,7 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         let strips = computed(move || {
             if clear() {
                 let w = crate::kit::viewport::size();
-                strips_around(crate::root::player::rect(ui), (w.width.0, w.height.0))
+                strips_around((store.hooks().player_rect)(), (w.width.0, w.height.0))
             } else {
                 [EMPTY; 4]
             }
@@ -96,12 +77,12 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         }));
     }
     let rail_width = move || {
-        let width = crate::root::guide::rail_width(ui);
+        let width = crate::guide::rail::width(store);
         if video_under_page && clear() {
             let w = crate::kit::viewport::size();
-            let top = safe_area().top.0 + header_now().0;
+            let top = safe_area().top.0 + (store.hooks().header_height)();
             let strip = (0.0, top, width, w.height.0 - top);
-            if overlaps(strip, crate::root::player::rect(ui)) {
+            if overlaps(strip, (store.hooks().player_rect)()) {
                 return 0.0;
             }
         }
@@ -111,7 +92,7 @@ pub fn backdrop(ui: nsh_core::prelude::Owner) -> impl IntoElement {
         .child(
             view()
                 .pt_safe_area()
-                .child(view().h(move || px(header_now().0))),
+                .child(view().h(move || px((store.hooks().header_height)()))),
         )
         .child(
             view()
@@ -158,33 +139,31 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 /// The groups column: Favorites, Recently watched, All channels, then the
 /// playlist's groups, in the guide's type on the window color; the focus
 /// is the guide's light pill. Moving over (or tapping) one shows its list.
-pub fn group_column(ui: nsh_core::prelude::Owner, groups: ElementRef) -> impl IntoElement {
+pub(crate) fn group_column(
+    store: GuideStore,
+    kit: Kit,
+    touch: TouchHook,
+    groups: ElementRef,
+) -> impl IntoElement {
     let size = Scale::new();
     virtual_list(
-        move || lists::visible_entries(ui).len(),
+        move || (store.hooks().visible_entries)().len(),
         move |at| {
-            let entry = move || lists::visible_entries(ui).entry(at.index());
+            let entry = move || (store.hooks().visible_entries)().entry(at.index());
             // The list shown; while a groups column step waits for the
             // focus to rest (`lists::navigate`), the focus is on another.
-            let current = move || entry() == Some(crate::root::guide::list_entry(ui));
+            let current = move || entry() == Some(store.list_entry());
             let focused = move || {
-                entry() == Some(crate::root::guide::focus(ui).group)
-                    && crate::root::guide::focus_pane(ui) == Pane::Groups
-                    && crate::root::chrome::keys_shown(ui)
+                entry() == Some(store.focus().group)
+                    && store.focus_pane() == Pane::Groups
+                    && kit.keys_shown()
             };
             let mark = move || Mark::of(focused(), current());
-            let name = move || {
-                crate::root::shared::guide_data(ui);
-                entry().map_or_else(String::new, |entry| {
-                    lists::browser_entry_name(entry, &*crate::wiring::runtime_owner::schedule())
-                })
-            };
-            let expanded = move || {
-                crate::root::shared::guide_data(ui);
-                lists::playlist_expanded(entry()?, &*crate::wiring::runtime_owner::schedule())
-            };
+            let name =
+                move || entry().map_or_else(String::new, |entry| (store.hooks().entry_name)(entry));
+            let expanded = move || (store.hooks().entry_expanded)(entry()?);
             let color = move || match mark() {
-                Mark::Current => rgb(crate::root::shared::theme(ui).accent.light),
+                Mark::Current => rgb(kit.with_theme(|t| t.accent.light)),
                 m => m.text(),
             };
             list_rows::row(size, ROW, mark)
@@ -200,25 +179,25 @@ pub fn group_column(ui: nsh_core::prelude::Owner, groups: ElementRef) -> impl In
                 })
                 .mx(px(8.0))
                 .on_press(move || {
-                    crate::root::chrome::touched(ui);
+                    touch.notify();
                     if let Some(entry) = entry() {
                         if idiom() == nsh_core::platform::Idiom::Desktop {
-                            lists::activate_entry(ui, entry);
+                            (store.hooks().activate_entry)(entry);
                         } else {
-                            lists::tap_entry(ui, entry);
+                            (store.hooks().tap_entry)(entry);
                         }
                     }
                 })
                 .on_long_press(move || {
-                    crate::root::chrome::touched(ui);
+                    touch.notify();
                     if let Some(entry) = entry() {
-                        crate::wiring::navigation::open_group_options(ui, entry);
+                        (store.hooks().open_group_options)(entry);
                     }
                 })
                 .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
-                    crate::root::chrome::touched(ui);
+                    touch.notify();
                     if let Some(entry) = entry() {
-                        crate::wiring::navigation::open_group_options(ui, entry);
+                        (store.hooks().open_group_options)(entry);
                     }
                 })
                 .child(list_rows::name(size, name).flex_1().text_color(color))
@@ -226,7 +205,7 @@ pub fn group_column(ui: nsh_core::prelude::Owner, groups: ElementRef) -> impl In
                     move || expanded().is_some(),
                     move || {
                         list_rows::triangle(size, move || {
-                            crate::guide::lists::playlist_arrow(expanded())
+                            crate::kit::listing_labels::playlist_arrow(expanded())
                         })
                         .test_id("playlist-disclosure")
                         .flex_shrink_0()
@@ -236,13 +215,13 @@ pub fn group_column(ui: nsh_core::prelude::Owner, groups: ElementRef) -> impl In
         },
     )
     .test_id("guide-groups")
-    .pointer_events(crate::wiring::navigation::guide_chrome_pointer_events)
-    .accessibility_elements_hidden(move || !crate::guide::lists::columns_shown(ui))
+    .pointer_events(move || (store.hooks().guide_chrome_pointer_events)())
+    .accessibility_elements_hidden(move || !(store.hooks().columns_shown)())
     .estimated_item_size(list_rows::pitch(size, ROW))
     .element_ref(&groups)
-    .w(move || px(groups_width(ui)))
+    .w(move || px(groups_width(store)))
     .py(px(6.0))
-    .bg(move || crate::root::chrome::surface(ui, crate::root::shared::theme(ui).background.window))
+    .bg(move || (store.hooks().surface_bg)(kit.with_theme(|t| t.background.window)))
 }
 
 #[cfg(test)]

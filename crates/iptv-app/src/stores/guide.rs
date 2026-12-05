@@ -15,7 +15,7 @@ use iptv_presentation::browse_playback::{
     Target as BrowseTarget,
 };
 use iptv_presentation::guide::{Focus, Move, Pane, home_window, page_row};
-use iptv_presentation::lists::{ChannelList, ListView};
+use iptv_presentation::lists::{ChannelList, ListView, VisibleEntries};
 use nsh_core::prelude::*;
 
 /// Read-only projection of one window's guide state.
@@ -137,6 +137,16 @@ pub(crate) struct GuideHooks {
     pub(crate) header_height: Rc<dyn Fn() -> f32>,
     pub(crate) surface_bg: Rc<dyn Fn(u32) -> Rgba>,
     pub(crate) guide_chrome_pointer_events: Rc<dyn Fn() -> PointerEvents>,
+    pub(crate) columns_shown: Rc<dyn Fn() -> bool>,
+    pub(crate) visible_entries: Rc<dyn Fn() -> VisibleEntries>,
+    pub(crate) entry_name: Rc<dyn Fn(usize) -> String>,
+    pub(crate) entry_expanded: Rc<dyn Fn(usize) -> Option<bool>>,
+    pub(crate) activate_entry: Rc<dyn Fn(usize)>,
+    pub(crate) tap_entry: Rc<dyn Fn(usize)>,
+    pub(crate) open_group_options: Rc<dyn Fn(usize)>,
+    pub(crate) backdrop_clear: Rc<dyn Fn() -> bool>,
+    pub(crate) player_rect: Rc<dyn Fn() -> (f32, f32, f32, f32)>,
+    pub(crate) video_under_page: bool,
 }
 
 #[cfg(test)]
@@ -148,6 +158,16 @@ impl Default for GuideHooks {
             header_height: Rc::new(|| 0.0),
             surface_bg: Rc::new(rgb),
             guide_chrome_pointer_events: Rc::new(|| PointerEvents::Auto),
+            columns_shown: Rc::new(|| false),
+            visible_entries: Rc::new(|| VisibleEntries::all(0)),
+            entry_name: Rc::new(|_| String::new()),
+            entry_expanded: Rc::new(|_| None),
+            activate_entry: Rc::new(|_| {}),
+            tap_entry: Rc::new(|_| {}),
+            open_group_options: Rc::new(|_| {}),
+            backdrop_clear: Rc::new(|| false),
+            player_rect: Rc::new(|| (0.0, 0.0, 0.0, 0.0)),
+            video_under_page: false,
         }
     }
 }

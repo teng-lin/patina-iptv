@@ -676,7 +676,10 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         }))
         .child(keyboard::bridge())
         .child(device_bridge)
-        .child(panels::backdrop(ui))
+        .child(panels::backdrop(
+            guide_store,
+            crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts()),
+        ))
         .child(video::layer(player_store, 0))
         .children((1..player::SURFACES).map(move |s| {
             when(
@@ -1227,9 +1230,9 @@ pub(crate) fn guide_layer(ui: nsh_core::prelude::Owner) -> View {
                 .child(
                     when(
                         move || crate::root::organization::group_column_order_open(ui),
-                        move || view().w(move || px(panels::groups_width(ui))),
+                        move || view().w(move || px(panels::groups_width(guide_store))),
                     )
-                    .otherwise(move || panels::group_column(ui, groups)),
+                    .otherwise(move || panels::group_column(guide_store, kit, touch, groups)),
                 )
                 .child(grid::guide(ui, rows)),
         )

@@ -17,12 +17,65 @@ fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
-        header_height: Rc::new(|| crate::guide::panels::header_now().0),
+        header_height: Rc::new(|| header_now().0),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
         guide_chrome_pointer_events: Rc::new(
             crate::wiring::navigation::guide_chrome_pointer_events,
         ),
+        columns_shown: Rc::new(move || crate::guide::lists::columns_shown(owner)),
+        visible_entries: Rc::new(move || crate::guide::lists::visible_entries(owner)),
+        entry_name: Rc::new(move |entry| {
+            crate::root::shared::guide_data(owner);
+            crate::guide::lists::browser_entry_name(
+                entry,
+                &*crate::wiring::runtime_owner::schedule(),
+            )
+        }),
+        entry_expanded: Rc::new(move |entry| {
+            crate::root::shared::guide_data(owner);
+            crate::guide::lists::playlist_expanded(
+                entry,
+                &*crate::wiring::runtime_owner::schedule(),
+            )
+        }),
+        activate_entry: Rc::new(move |entry| crate::guide::lists::activate_entry(owner, entry)),
+        tap_entry: Rc::new(move |entry| crate::guide::lists::tap_entry(owner, entry)),
+        open_group_options: Rc::new(move |entry| {
+            crate::wiring::navigation::open_group_options(owner, entry);
+        }),
+        backdrop_clear: Rc::new(move || crate::root::player::backdrop_clear(owner)),
+        player_rect: Rc::new(move || crate::root::player::rect(owner)),
+        video_under_page: crate::host::video_under_page(),
     }
+}
+
+/// The header in the window now (reactive): the guide's scale and the
+/// viewer's text size decide the layout and how tall the header is.
+pub(crate) fn guide_header_now() -> crate::kit::layout::GuideHeader {
+    crate::guide::panels::guide_header_for(crate::wiring::settings::text_factor())
+}
+
+/// The header's height and the preview's width and height now (reactive).
+pub(crate) fn header_now() -> (f32, f32, f32) {
+    let g = guide_header_now();
+    (g.height, g.preview.0, g.preview.1)
+}
+
+/// The rectangle the video layer occupies in guide mode (x, y, width,
+/// height): the preview, below the status bar.
+pub(crate) fn preview_rect() -> (f32, f32, f32, f32) {
+    let top = safe_area().top.0;
+    let (_, w, h) = header_now();
+    (
+        crate::kit::layout::PREVIEW_MARGIN,
+        top + crate::kit::layout::PREVIEW_MARGIN,
+        w,
+        h,
+    )
+}
+
+pub(crate) fn groups_width(owner: Owner) -> f32 {
+    store(owner).map_or(0.0, crate::guide::panels::groups_width)
 }
 
 pub(crate) fn build_guide_store(owner: Owner) -> GuideStore {
