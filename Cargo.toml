@@ -93,6 +93,30 @@ tempfile = "3"
 [profile.dev.package."*"]
 debug = "line-tables-only"
 
+# Parental PIN verification runs 210,000 iterations of PBKDF2-HMAC-SHA256
+# (`iptv-runtime/src/store_service/parental_repo.rs`). Optimizing only the
+# crates in that hash loop keeps iterations, salts, and stored verifiers
+# identical while cutting one hash from ~816 ms to ~537 ms on Linux debug
+# (~34% faster; the remaining outer generic loop monomorphizes in
+# `iptv-runtime`). Affects dev/test profiles only; release is untouched.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.crypto-common]
+opt-level = 3
+
 # Debug info stays in the object files under target/ (split DWARF, the
 # default on macOS) instead of being copied into every binary: the app's
 # test binary goes from ~530 to ~175 MB and its link from ~2 to ~1.2 GB.
