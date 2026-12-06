@@ -143,16 +143,20 @@ async fn send_stored_after(
     let started = Instant::now();
     let (from, to) = first_screen(now);
     let resumes = super::settings::flag(&settings, iptv_settings::keys::RESUME_LAST_CHANNEL);
-    let focus = if resumes {
-        let accepted = services.clone();
-        services
-            .read(move |_| Ok(super::playback::load_last_channel(&accepted, Some(id))))
-            .await
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
+    let focus =
+        if resumes {
+            let accepted = services.clone();
+            services
+                .read(move |_| {
+                    Ok(super::playback::load_last_channel(&accepted, Some(id))
+                        .map(|last| last.channel))
+                })
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
     let keys = first_rows(&channels, focus.as_deref());
     let query_keys = keys.clone();
     if let Ok(guide) = services

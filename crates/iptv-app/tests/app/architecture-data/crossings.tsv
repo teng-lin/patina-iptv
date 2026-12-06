@@ -133,6 +133,7 @@ event::OpenPlaylists	playlists	open	method
 event::RefreshProgress	shared	apply::SharedCommand::SetLibraryActivity	enum-variant
 event::ResumeChannel	guide	lists::resumed	method
 event::ResumeChannel	live_tune	admitted	workflow
+event::ResumeChannel	playback	player::TuneGroup::Saved	method
 event::ResumeChannel	playback	player::play	method
 event::ResumeChannel	player	playing_untracked	method
 event::ResumeFullscreen	chrome	apply::ChromeCommand::ApplyMode	enum-variant

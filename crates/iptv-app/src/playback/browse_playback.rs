@@ -1,4 +1,5 @@
 //! Adapter for the core's cancelable live-preview policy.
+use crate::playback::player::TuneGroup;
 use crate::{Playback, ViewMode};
 use iptv_core::capabilities::{FormFactor, Host};
 use iptv_core::guide::Airing;
@@ -216,7 +217,12 @@ fn run(ui: nsh_core::prelude::Owner) {
                     && crate::root::player::touch_zapped_untracked(ui);
                 if !playing_live(ui, channel) {
                     let state = crate::root::guide::browse_playback_untracked(ui);
-                    crate::playback::player::play(ui, channel, Playback::Live);
+                    let group = if target.surface == Surface::Player {
+                        TuneGroup::Zap
+                    } else {
+                        TuneGroup::Current
+                    };
+                    crate::playback::player::play(ui, channel, Playback::Live, group);
                     crate::root::guide::command(
                         ui,
                         crate::root::guide::GuideCommand::SetBrowsePlayback(state),

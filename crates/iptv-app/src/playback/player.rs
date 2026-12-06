@@ -14,11 +14,9 @@
 //! The last channel starts at a cold start as soon as the store is open,
 //! before the guide is read (`resume.rs`); else (a Stalker channel) after
 //! the startup refresh of a stored source shows the guide (never under the
-//! first-run wizard). Each playlist has its own: a
-//! one-line file, `last_channel-<source id>` in [`crate::wiring::data::data_dir`],
-//! holding the channel's content key (never a list index); builds before
-//! that kept one `last_channel` file, still read when a playlist has none.
-//! It moves to the store's history once the store keeps one for playback.
+//! first-run wizard). Each playlist has its own `last_channel-<source id>`
+//! file with the channel's content key and its optional named guide group.
+//! The original shared `last_channel` file remains a fallback.
 
 use crate::kit::i18n::key;
 
@@ -52,9 +50,22 @@ pub(crate) mod watch_time;
 use recover::{fail, watch_stall};
 pub use recover::{failed, on_error, on_state, retry, retry_surface, surface_failed};
 
+/// Where a live tune gets its last-watched guide group.
+#[derive(Clone)]
+pub(crate) enum TuneGroup {
+    /// Use the guide list the viewer tuned from.
+    Current,
+    /// Follow a zap to the channel's group if it leaves the current list.
+    Zap,
+    /// Keep the stored group when resuming the same channel after a handoff.
+    Continue,
+    /// Use the startup record, including its absence of a group.
+    Saved(Option<String>),
+}
+
 /// Starts `channel` live or from the archive.
-pub fn play(owner: Owner, channel: usize, playback: Playback) {
-    crate::root::live_tune::tune(owner, channel, playback);
+pub(crate) fn play(owner: Owner, channel: usize, playback: Playback, group: TuneGroup) {
+    crate::root::live_tune::tune(owner, channel, playback, group);
 }
 
 /// Starts an already-admitted channel on a secondary player window's surface.
@@ -77,6 +88,7 @@ pub(crate) fn start_main_admitted(
     owner: Owner,
     channel: usize,
     playback: Playback,
+    group: TuneGroup,
     reset_browse: impl FnOnce(),
 ) {
     use crate::root::player::{PlayerCommand, command};
@@ -112,7 +124,7 @@ pub(crate) fn start_main_admitted(
     command(owner, PlayerCommand::SetPaused(false));
     #[cfg(test)]
     observe(owner, StartPhase::ChannelPublished);
-    start(&owner, channel);
+    start(&owner, channel, group);
     #[cfg(test)]
     observe(owner, StartPhase::PlayerStarted);
 }
@@ -410,7 +422,7 @@ fn real_schedule(s: &Rc<dyn Schedule>) -> Option<&EpgSchedule> {
 
 /// Called by [`Ui::play`] after it set `channel` playing and the playback:
 /// opens the stream with a fresh health session.
-pub fn start(ui: &nsh_core::prelude::Owner, channel: usize) {
+fn start(ui: &nsh_core::prelude::Owner, channel: usize, group: TuneGroup) {
     let ui = *ui;
     let live = crate::root::player::playback_untracked(ui) == Playback::Live;
     let now = crate::root::shared::now_ms(ui);
@@ -427,18 +439,49 @@ pub fn start(ui: &nsh_core::prelude::Owner, channel: usize) {
         crate::root::player::player(ui)
             .history
             .update(|h| h.played(&key));
-        if changed {
+        if changed || !matches!(group, TuneGroup::Continue) {
+            let group = match group {
+                TuneGroup::Saved(group) => group,
+                TuneGroup::Current | TuneGroup::Zap | TuneGroup::Continue => {
+                    use iptv_presentation::lists::Entry;
+
+                    let view = untracked(|| crate::guide::lists::view(ui));
+                    let catalog = &**view.catalog();
+                    let group = if view.list().row_of(channel).is_some() {
+                        match Entry::at(view.list().entry()) {
+                            Entry::Group(group) => Some(group),
+                            _ => None,
+                        }
+                    } else if matches!(group, TuneGroup::Zap) {
+                        iptv_core::lists::group_of(catalog, channel)
+                    } else {
+                        None
+                    };
+                    group.map(|index| catalog.group_key(index))
+                }
+            };
+            let group = group.as_deref();
             if crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime()) {
                 if let Some((source, local)) = crate::wiring::data::combined::owner(
                     &crate::wiring::runtime_owner::runtime(),
                     &key,
                 ) {
-                    save_last_channel(Some(source), &local);
+                    let local_group = group
+                        .and_then(iptv_guide::combined::split_key)
+                        .filter(|(group_source, _)| *group_source == source.0)
+                        .map(|(_, group)| group);
+                    save_last_channel(Some(source), &local, local_group);
                 }
-                crate::wiring::runtime_owner::runtime().save_combined_channel(&key);
+                crate::wiring::runtime_owner::runtime().save_combined_last_watched(&key, group);
             } else {
-                save_last_channel(crate::root::shared::library_shown_untracked(ui), &key);
+                save_last_channel(
+                    crate::root::shared::library_shown_untracked(ui),
+                    &key,
+                    group,
+                );
             }
+        }
+        if changed {
             crate::guide::favorites::played(&key);
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpListVersion);
         }
@@ -565,11 +608,24 @@ pub(crate) fn start_surface_with_grant(
         return false;
     };
     if surface == 0 {
-        crate::root::live_tune::tune_with_grant(ui, channel, Playback::Live, grant);
+        crate::root::live_tune::tune_with_grant(
+            ui,
+            channel,
+            Playback::Live,
+            grant,
+            TuneGroup::Current,
+        );
         return crate::root::player::playing_untracked(ui) == Some(channel);
     }
     if !allow_guide_channel(channel)
-        || !admit_and_reserve_for_play(ui, surface, channel, Playback::Live, grant)
+        || !admit_and_reserve_for_play(
+            ui,
+            surface,
+            channel,
+            Playback::Live,
+            grant,
+            &TuneGroup::Current,
+        )
     {
         let previous = player.stream(surface).channel.get_untracked();
         crate::root::multiview::command(
@@ -1517,7 +1573,7 @@ pub fn previous_channel(ui: nsh_core::prelude::Owner) {
         return;
     };
     show_channel(ui, channel);
-    crate::playback::player::play(ui, channel, Playback::Live);
+    crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
         && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
     {
@@ -1531,7 +1587,7 @@ pub fn go_live(ui: nsh_core::prelude::Owner) {
         crate::root::player::playing_untracked(ui),
         crate::root::player::playback_untracked(ui),
     ) {
-        crate::playback::player::play(ui, channel, Playback::Live);
+        crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Continue);
         if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen {
             crate::root::panels::show_playing(ui);
         }
@@ -1549,12 +1605,18 @@ pub fn forget_source(source: iptv_runtime::model::SourceId) {
 }
 /// The last channel of playlist `source` (the shared one of older builds
 /// for none), a write still queued included.
-fn load_last_channel(source: Option<iptv_runtime::model::SourceId>) -> Option<String> {
-    crate::wiring::runtime_owner::runtime().load_last_channel(source)
+fn load_last_channel(
+    source: Option<iptv_runtime::model::SourceId>,
+) -> Option<iptv_runtime::model::LastWatched> {
+    crate::wiring::runtime_owner::runtime().load_last_watched(source)
 }
 /// Queues the write: a zap never waits for the disk.
-fn save_last_channel(source: Option<iptv_runtime::model::SourceId>, key: &str) {
-    crate::wiring::runtime_owner::runtime().save_last_channel(source, key);
+fn save_last_channel(
+    source: Option<iptv_runtime::model::SourceId>,
+    key: &str,
+    group: Option<&str>,
+) {
+    crate::wiring::runtime_owner::runtime().save_last_watched(source, key, group);
 }
 
 /// Another playlist is about to be shown (`data.rs`): what plays and the
@@ -1706,10 +1768,10 @@ pub fn source_ready(ui: nsh_core::prelude::Owner, refresh: bool) {
     {
         return;
     }
-    let last = load_last_channel(crate::root::shared::library_shown_untracked(ui));
-    let Some(channel) =
-        last.and_then(|k| crate::wiring::runtime_owner::schedule().find_channel(&k))
-    else {
+    let Some(last) = load_last_channel(crate::root::shared::library_shown_untracked(ui)) else {
+        return;
+    };
+    let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&last.channel) else {
         return;
     };
     if crate::wiring::runtime_owner::schedule().channel_block(channel)
@@ -1723,11 +1785,17 @@ pub fn source_ready(ui: nsh_core::prelude::Owner, refresh: bool) {
     // (at once, or after its PIN): a canceled PIN leaves the guide as it
     // was.
     live_admitted(ui, channel, move || {
-        crate::playback::player::play(ui, channel, Playback::Live);
+        let group = last.group.as_deref();
+        crate::playback::player::play(
+            ui,
+            channel,
+            Playback::Live,
+            TuneGroup::Saved(last.group.clone()),
+        );
         if crate::root::player::playing_untracked(ui) != Some(channel) {
             return;
         }
-        crate::guide::lists::show_resumed(ui, channel);
+        crate::guide::lists::show_resumed(ui, channel, group);
         crate::root::chrome::apply(
             ui,
             crate::root::chrome::ChromeCommand::ApplyMode(
@@ -1860,7 +1928,7 @@ mod pending_archive_regressions {
             with_runtime(runtime.clone(), || {
                 crate::playback::player_keys::stop_playback(secondary);
                 start_secondary_admitted(secondary, 7);
-                play(secondary, 7, Playback::Live);
+                play(secondary, 7, Playback::Live, TuneGroup::Current);
                 retry(secondary);
             });
             assert_eq!(main.playing_untracked(), Some(3));

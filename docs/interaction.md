@@ -86,11 +86,12 @@ under Settings.
 
 - **Now:** Live TV is the start screen. With **Play the last channel on start**
   (`general.resume_last_channel`, on by default) the last channel starts full
-  screen over it. The guide behind shows Favorites, so Back lands there on the
-  channel, if it is one of the playlist's favorites and that category is offered
-  (`channels.show_favorites`); otherwise All channels
-  (`iptv_presentation::lists::resume_entry`). The list is chosen once the channel
-  plays (after any PIN); later favorite edits and viewer choices are left alone.
+  screen over it. Back returns to the named guide group the channel was tuned
+  from if that group still shows the channel. Otherwise, the guide uses Favorites
+  when the channel is a favorite and that category is offered
+  (`channels.show_favorites`), or its usual list. The app chooses the list when
+  playback starts, after any PIN. Later favorite edits and viewer choices are
+  left alone.
 - **Now:** Movies and Shows appear before the first playlist and whenever an
   enabled playlist is Xtream Codes or Stalker (even with movie and series import
   off). Once every enabled playlist is M3U, which never carries them, they leave

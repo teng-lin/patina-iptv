@@ -12,6 +12,7 @@
 //! blocked one, or one the store no longer has starts as before, once the
 //! guide is shown (`player::source_ready`).
 
+use crate::playback::player::TuneGroup;
 use iptv_core::playback::PlaySource;
 use iptv_guide::playback::{Resolution, resolve};
 use iptv_library::StoredSource;
@@ -25,6 +26,7 @@ use crate::{Playback, ViewMode};
 pub struct Early {
     /// The channel's content key (finds it in the guide).
     pub key: String,
+    group: Option<String>,
     pub source_id: i64,
     pub source: PlaySource,
     pub authority: iptv_guide::playback::ResolutionAuthority,
@@ -52,7 +54,11 @@ pub async fn early(ui: nsh_core::prelude::Owner, stored: &StoredSource) -> bool 
     else {
         return false;
     };
-    let Some(key) = super::load_last_channel(Some(stored.id)) else {
+    let Some(iptv_runtime::model::LastWatched {
+        channel: key,
+        group,
+    }) = super::load_last_channel(Some(stored.id))
+    else {
         return false;
     };
     let id = stored.id;
@@ -106,6 +112,7 @@ pub async fn early(ui: nsh_core::prelude::Owner, stored: &StoredSource) -> bool 
         authority: authority.clone(),
         source_id: stored.id.0,
         key,
+        group,
         source: source.clone(),
     }));
     super::load_authorized(ui, 0, session, source, Some(authority));
@@ -178,11 +185,11 @@ pub fn adopt(ui: nsh_core::prelude::Owner) -> bool {
         crate::root::player::player(ui).early.set(None);
     });
     crate::guide::favorites::played(&early.key);
-    crate::guide::lists::show_resumed(ui, channel);
+    crate::guide::lists::show_resumed(ui, channel, early.group.as_deref());
     if !requested {
         // It closed meanwhile (stopped, or failed for good): start it as
         // the guide has it.
-        crate::playback::player::play(ui, channel, Playback::Live);
+        crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Saved(early.group));
     }
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen {
         crate::root::panels::show_playing(ui);

@@ -1,4 +1,5 @@
 //! Handoff for an explicit channel choice in a group with external playback.
+use crate::playback::player::TuneGroup;
 use crate::{Playback, ViewMode, host, kit::i18n::tr};
 use iptv_core::guide::{Program, Schedule};
 use iptv_core::parental::Target;
@@ -193,7 +194,7 @@ impl PreviousPlayback {
             return;
         }
         pending.return_to_internal(&target);
-        crate::playback::player::play(ui, channel, playback);
+        crate::playback::player::play(ui, channel, playback, TuneGroup::Continue);
         if crate::root::player::playing_untracked(ui) == Some(channel) {
             crate::root::chrome::apply(
                 ui,

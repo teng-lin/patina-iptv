@@ -6,6 +6,7 @@
 //! the previous channel's parental unlock or starts playback on another
 //! surface.
 
+use crate::playback::player::TuneGroup;
 use iptv_core::guide::Schedule;
 use iptv_core::parental::Target;
 use iptv_runtime::Runtime;
@@ -125,8 +126,13 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
 
 /// Starts `channel` live or from the archive, coordinating cast guards,
 /// external-player cancellation, parental + capacity admission, and handover.
-pub(crate) fn tune(ui: nsh_core::prelude::Owner, channel: usize, playback: Playback) {
-    tune_with_grant(ui, channel, playback, None);
+pub(crate) fn tune(
+    ui: nsh_core::prelude::Owner,
+    channel: usize,
+    playback: Playback,
+    group: TuneGroup,
+) {
+    tune_with_grant(ui, channel, playback, None, group);
 }
 
 /// Starts `channel` with an optional pre-verified parental grant.
@@ -135,6 +141,7 @@ pub(crate) fn tune_with_grant(
     channel: usize,
     playback: Playback,
     grant: Option<VerifiedGrant>,
+    group: TuneGroup,
 ) {
     let Some(surface) = crate::root::player::surface(ui) else {
         return;
@@ -152,7 +159,7 @@ pub(crate) fn tune_with_grant(
     if !crate::playback::player::allow_guide_channel(channel) {
         return;
     }
-    if !admit_and_reserve_for_play(ui, surface, channel, playback, grant) {
+    if !admit_and_reserve_for_play(ui, surface, channel, playback, grant, &group) {
         return;
     }
     if surface == 0 && playback == Playback::Live && crate::root::cast::change(ui, channel) {
@@ -162,7 +169,7 @@ pub(crate) fn tune_with_grant(
         crate::playback::player::start_secondary_admitted(ui, channel);
         return;
     }
-    crate::playback::player::start_main_admitted(ui, channel, playback, || {
+    crate::playback::player::start_main_admitted(ui, channel, playback, group, || {
         crate::root::guide::command(ui, crate::root::guide::GuideCommand::ResetBrowsePlayback);
     });
 }
@@ -190,7 +197,7 @@ pub(crate) fn cast_return(
 ) {
     #[cfg(feature = "test-support")]
     let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(0, "cast_return");
-    tune(ui, channel, Playback::Live);
+    tune(ui, channel, Playback::Live, TuneGroup::Continue);
     if let Some(old_paused) = restore_paused
         && crate::root::player::playing_untracked(ui) == Some(channel)
     {
@@ -205,7 +212,7 @@ pub(crate) fn cast_return(
 pub(crate) fn play_recent(ui: nsh_core::prelude::Owner, channel: usize) {
     crate::guide::lists::show_channel(ui, channel);
     if !crate::root::player::facts(ui).is_some_and(|f| f.is_playing_live_untracked(channel)) {
-        tune(ui, channel, Playback::Live);
+        tune(ui, channel, Playback::Live, TuneGroup::Current);
     }
     crate::root::chrome::apply(
         ui,
@@ -276,6 +283,7 @@ pub(crate) fn admit_and_reserve_for_play(
     channel: usize,
     playback: Playback,
     grant: Option<VerifiedGrant>,
+    group: &TuneGroup,
 ) -> bool {
     let tune_epoch = LiveTuneEpoch::of(ui);
     let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
@@ -327,7 +335,16 @@ pub(crate) fn admit_and_reserve_for_play(
             false
         }
         ViewingAdmission::ParentalRequired(required) => {
-            prompt_for_tune(ui, surface, required, channel, playback, tune_epoch, ticket);
+            let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
+            prompt_for_tune(
+                ui,
+                surface,
+                required,
+                channel,
+                playback,
+                group,
+                still_current,
+            );
             false
         }
     }
@@ -339,13 +356,12 @@ fn prompt_for_tune(
     target: Target,
     channel: usize,
     playback: Playback,
-    tune_epoch: Option<LiveTuneEpoch>,
-    ticket: u64,
+    group: &TuneGroup,
+    still_current: impl Fn() -> bool + 'static,
 ) {
     let Some(parental) = ui.run(WindowSet::lookup).parental() else {
         return;
     };
-    let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
     match playback {
         Playback::CatchUp { start, offset } => {
             let schedule = crate::wiring::runtime_owner::schedule();
@@ -356,7 +372,7 @@ fn prompt_for_tune(
                     if let Some((channel, playback)) =
                         pending.remap(&*crate::wiring::runtime_owner::schedule())
                     {
-                        tune_with_grant(ui, channel, playback, grant);
+                        tune_with_grant(ui, channel, playback, grant, TuneGroup::Current);
                     } else {
                         crate::kit::toast::notify(crate::kit::i18n::tr(
                             "Guide time changed. Choose the program again.",
@@ -369,6 +385,7 @@ fn prompt_for_tune(
             // Capture channel identity so a guide refresh during PIN entry
             // never tunes a different channel that moved into the old row index.
             let channel_key = crate::wiring::runtime_owner::schedule().channel_key(channel);
+            let group = group.clone();
             parental.request_grant_if(target, still_current, move |grant| {
                 let resolved = match &channel_key {
                     Some(key) => crate::wiring::runtime_owner::schedule().find_channel(key),
@@ -381,7 +398,7 @@ fn prompt_for_tune(
                     return;
                 };
                 if surface == window_surface {
-                    tune_with_grant(ui, channel, playback, grant);
+                    tune_with_grant(ui, channel, playback, grant, group);
                 } else {
                     crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
                 }

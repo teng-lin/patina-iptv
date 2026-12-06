@@ -11,6 +11,7 @@
 //! a few times a second, faster the longer it is held
 //! (`iptv_presentation::seek_hold`); OK opens the archive at the target at once.
 
+use crate::playback::player::TuneGroup;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -251,6 +252,7 @@ fn commit(ui: nsh_core::prelude::Owner) {
             start,
             offset: target,
         },
+        TuneGroup::Current,
     );
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetSeekTarget(None));
     show_info(ui);

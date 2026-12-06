@@ -417,11 +417,21 @@ impl Runtime {
     /// Remembers `key` as the last channel of `source` (a zap never waits
     /// for the disk).
     pub fn save_last_channel(&self, source: Option<SourceId>, key: &str) {
-        crate::playback::save_last_channel(&self.services(), source, key);
+        self.save_last_watched(source, key, None);
+    }
+
+    /// Queues the playlist's channel and optional group together.
+    pub fn save_last_watched(&self, source: Option<SourceId>, key: &str, group: Option<&str>) {
+        crate::playback::save_last_channel(&self.services(), source, key, group);
     }
 
     /// The last channel of `source`, a write still queued included.
     pub fn load_last_channel(&self, source: Option<SourceId>) -> Option<String> {
+        self.load_last_watched(source).map(|last| last.channel)
+    }
+
+    /// Reads the playlist's channel and optional group, including a queued write.
+    pub fn load_last_watched(&self, source: Option<SourceId>) -> Option<crate::model::LastWatched> {
         crate::playback::load_last_channel(&self.services(), source)
     }
 
@@ -432,12 +442,17 @@ impl Runtime {
 
     /// Remembers `key` as the last channel of the combined browser.
     pub fn save_combined_channel(&self, key: &str) {
-        crate::playback::save_combined_channel(&self.services(), key);
+        self.save_combined_last_watched(key, None);
+    }
+
+    /// Queues the combined browser's channel and optional group together.
+    pub fn save_combined_last_watched(&self, key: &str, group: Option<&str>) {
+        crate::playback::save_combined_channel(&self.services(), key, group);
     }
 
     /// The last channel of the combined browser, a queued write included.
     pub fn load_combined_channel(&self) -> Option<String> {
-        crate::playback::load_combined_channel(&self.services())
+        crate::playback::load_combined_channel(&self.services()).map(|last| last.channel)
     }
 
     /// Keeps a picked playlist file in this owner's files (a picked

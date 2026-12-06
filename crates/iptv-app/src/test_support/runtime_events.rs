@@ -275,7 +275,7 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
             }
         });
 
-        apply(owner, RuntimeEvent::ResumeChannel(1));
+        apply(owner, RuntimeEvent::ResumeChannel(1, None));
         let focus_updates = focused_playback.borrow().len();
         assert!(focus_updates > 0);
         assert!(
@@ -286,7 +286,7 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
         );
         assert_eq!(crate::root::player::playing_untracked(owner), Some(1));
 
-        apply(owner, RuntimeEvent::ResumeChannel(0));
+        apply(owner, RuntimeEvent::ResumeChannel(0, None));
         assert_eq!(focused_playback.borrow().len(), focus_updates);
         assert_eq!(crate::root::player::playing_untracked(owner), Some(1));
         assert_eq!(guide.list_rc().channel(guide.focus_channel()), Some(1));

@@ -1,6 +1,7 @@
 //! Typed catalog and library repositories over an owner's accepted store lane.
 
 use super::{ParentalRepo, Services, StoreError};
+use crate::model::LastWatched;
 use crate::parental::gate::{ExternalPlaybackAuthorization, Snapshot, policy_settings};
 use crate::state::{LibrarySnapshot, RefreshSource};
 use iptv_core::membership::Member;
@@ -29,23 +30,58 @@ fn last_channel_path(services: &Services, source: Option<SourceId>) -> std::path
     })
 }
 
+/// Keep the channel and group in one atomic write. The bare channel key
+/// remains the format when no group was selected, including old profiles.
+fn last_watched_bytes(channel: &str, group: Option<&str>) -> Vec<u8> {
+    use iptv_import::backup_manifest::entry_limit;
+
+    if let Some(group) = group
+        && entry_limit(LAST_CHANNEL_FILE, group.len() as u64).is_ok()
+    {
+        let bytes = serde_json::json!([channel, group]).to_string().into_bytes();
+        if entry_limit(LAST_CHANNEL_FILE, bytes.len() as u64).is_ok() {
+            return bytes;
+        }
+    }
+    channel.as_bytes().to_vec()
+}
+
+fn read_last_watched(services: &Services, path: &std::path::Path) -> Option<LastWatched> {
+    let bytes = services.files().read(path)?;
+    let text = std::str::from_utf8(&bytes).ok()?.trim();
+    if let Ok((channel, group)) = serde_json::from_str::<(String, String)>(text) {
+        return (!channel.is_empty()).then_some(LastWatched {
+            channel,
+            group: Some(group),
+        });
+    }
+    (!text.is_empty()).then(|| LastWatched {
+        channel: text.to_owned(),
+        group: None,
+    })
+}
+
 /// Queues the write: a zap never waits for the disk (`file_writer`).
-pub(crate) fn save_last_channel(services: &Services, source: Option<SourceId>, key: &str) {
-    drop(
-        services
-            .files()
-            .write(last_channel_path(services, source), key.as_bytes().to_vec()),
-    );
+pub(crate) fn save_last_channel(
+    services: &Services,
+    source: Option<SourceId>,
+    key: &str,
+    group: Option<&str>,
+) {
+    drop(services.files().write(
+        last_channel_path(services, source),
+        last_watched_bytes(key, group),
+    ));
 }
 
 /// Includes a write still queued, so a zap is remembered at once.
-pub(crate) fn load_last_channel(services: &Services, source: Option<SourceId>) -> Option<String> {
-    let read = |path: std::path::PathBuf| {
-        let key = String::from_utf8(services.files().read(&path)?).ok()?;
-        let key = key.trim();
-        (!key.is_empty()).then(|| key.to_owned())
-    };
-    read(last_channel_path(services, source)).or_else(|| read(last_channel_path(services, None)))
+pub(crate) fn load_last_channel(
+    services: &Services,
+    source: Option<SourceId>,
+) -> Option<LastWatched> {
+    read_last_watched(services, &last_channel_path(services, source)).or_else(|| {
+        source.and_then(|_| read_last_watched(services, &last_channel_path(services, None)))
+    })
 }
 
 /// Playlist `source` was deleted: its last channel goes too (after any
@@ -58,19 +94,15 @@ pub(crate) fn forget_source(services: &Services, source: SourceId) {
     );
 }
 
-pub(crate) fn save_combined_channel(services: &Services, key: &str) {
+pub(crate) fn save_combined_channel(services: &Services, key: &str, group: Option<&str>) {
     drop(services.files().write(
         services.directory().join(COMBINED_CHANNEL_FILE),
-        key.as_bytes().to_vec(),
+        last_watched_bytes(key, group),
     ));
 }
 
-pub(crate) fn load_combined_channel(services: &Services) -> Option<String> {
-    let bytes = services
-        .files()
-        .read(&services.directory().join(COMBINED_CHANNEL_FILE))?;
-    let key = String::from_utf8(bytes).ok()?;
-    (!key.trim().is_empty()).then(|| key.trim().to_owned())
+pub(crate) fn load_combined_channel(services: &Services) -> Option<LastWatched> {
+    read_last_watched(services, &services.directory().join(COMBINED_CHANNEL_FILE))
 }
 
 /// A stored source's live groups and channels, in provider order, from an open store.
@@ -289,20 +321,28 @@ impl CatalogRepo {
             .call(move |store| store.set_guide_sort(source, &scope, sort))
     }
 
-    pub(crate) async fn combined_resume_key(self) -> Result<Option<String>, StoreError> {
+    pub(crate) async fn combined_resume(self) -> Result<Option<LastWatched>, StoreError> {
         let files = self.services.clone();
         self.services
             .read(move |store| {
                 Ok(load_combined_channel(&files)
-                    .or(store.combined_last_channel()?)
+                    .or(store.combined_last_channel()?.map(|channel| LastWatched {
+                        channel,
+                        group: None,
+                    }))
                     .or_else(|| {
                         // The first combined browse may still use a legacy single-source file.
                         let source = store.active_source().ok().flatten()?;
                         if !store.source_policy(source).ok()?.enabled {
                             return None;
                         }
-                        let key = load_last_channel(&files, Some(source))?;
-                        Some(iptv_guide::combined::qualified_key(source.0, &key))
+                        let last = load_last_channel(&files, Some(source))?;
+                        Some(LastWatched {
+                            channel: iptv_guide::combined::qualified_key(source.0, &last.channel),
+                            group: last
+                                .group
+                                .map(|key| iptv_guide::combined::qualified_key(source.0, &key)),
+                        })
                     }))
             })
             .await
@@ -999,6 +1039,17 @@ mod policy_tests {
         SecretUrl,
         model::{M3uSourceConfig, Source},
     };
+    #[test]
+    fn an_oversized_group_keeps_the_channel_record_backupable() {
+        let channel = "generated-channel";
+        for group in ["x".repeat(65_537), "\"".repeat(32_768)] {
+            assert_eq!(
+                last_watched_bytes(channel, Some(&group)),
+                channel.as_bytes()
+            );
+        }
+    }
+
     #[test]
     fn startup_ignores_disabled_active_source_and_recovers_when_reenabled() {
         let mut s = Store::open_in_memory().unwrap();

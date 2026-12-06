@@ -1,4 +1,5 @@
 //! The shell's single application-event entry point.
+use crate::playback::player::TuneGroup;
 use iptv_core::guide::Schedule;
 use iptv_runtime::{RuntimeEvent, ScheduleCause};
 use nsh_core::prelude::batch;
@@ -6,12 +7,17 @@ use std::rc::Rc;
 
 pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) {
     match event {
-        RuntimeEvent::ResumeChannel(channel) => {
+        RuntimeEvent::ResumeChannel(channel, group) => {
             if crate::root::player::playing_untracked(ui).is_none() {
                 crate::root::live_tune::admitted(ui, channel, move || {
-                    crate::playback::player::play(ui, channel, crate::Playback::Live);
+                    crate::playback::player::play(
+                        ui,
+                        channel,
+                        crate::Playback::Live,
+                        TuneGroup::Saved(group.clone()),
+                    );
                     if crate::root::player::playing_untracked(ui) == Some(channel) {
-                        crate::guide::lists::resumed(ui, channel);
+                        crate::guide::lists::resumed(ui, channel, group.as_deref());
                     }
                 });
             }

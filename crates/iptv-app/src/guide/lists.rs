@@ -420,8 +420,8 @@ pub fn show_channel(ui: nsh_core::prelude::Owner, channel: usize) {
 /// ([`resume_entry`]), so Back from full screen lands on it; else where
 /// [`show_channel`] shows any channel. Decided once: later favorite
 /// edits and the viewer's own choices are left alone.
-pub fn show_resumed(ui: nsh_core::prelude::Owner, channel: usize) {
-    if !into_resume_list(ui, channel) {
+pub fn show_resumed(ui: nsh_core::prelude::Owner, channel: usize, group: Option<&str>) {
+    if !into_resume_list(ui, channel, group) {
         show_channel(ui, channel);
     }
 }
@@ -429,20 +429,21 @@ pub fn show_resumed(ui: nsh_core::prelude::Owner, channel: usize) {
 /// The combined playlists' resumed channel, once it plays: as
 /// [`show_resumed`], except that its usual place keeps the focus where it
 /// was.
-pub fn resumed(ui: nsh_core::prelude::Owner, channel: usize) {
-    into_resume_list(ui, channel);
+pub fn resumed(ui: nsh_core::prelude::Owner, channel: usize, group: Option<&str>) {
+    into_resume_list(ui, channel, group);
 }
 
 /// Selects the list the core puts a resumed `channel` in and focuses the
 /// channel when that list has its row. False when the core leaves the
 /// usual place.
-fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize) -> bool {
+fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize, group: Option<&str>) -> bool {
     let catalog = crate::wiring::runtime_owner::schedule();
     let Some(entry) = resume_entry(
         channel,
         &*catalog,
         &crate::guide::favorites::favorite_channels(),
         crate::wiring::settings::flag(iptv_settings::keys::SHOW_FAVORITES),
+        group,
     ) else {
         return false;
     };

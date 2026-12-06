@@ -662,11 +662,19 @@ pub(crate) fn guide_page(
 pub fn combined_resume_key(
     owner: &crate::Runtime,
 ) -> impl std::future::Future<Output = Result<Option<String>, crate::Error>> + use<> {
+    let resume = combined_resume(owner);
+    async move { Ok(resume.await?.map(|last| last.channel)) }
+}
+
+pub(crate) fn combined_resume(
+    owner: &crate::Runtime,
+) -> impl std::future::Future<Output = Result<Option<crate::model::LastWatched>, crate::Error>> + use<>
+{
     let services = owner.services();
     async move {
         services
             .catalog()
-            .combined_resume_key()
+            .combined_resume()
             .await
             .map_err(crate::Error::from)
     }

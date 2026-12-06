@@ -234,9 +234,30 @@ fn zapping_wraps_within_the_list() {
 fn a_resumed_favorite_is_shown_in_favorites() {
     let catalog = Catalog::small();
     let favorites = [5, 1];
-    assert_eq!(resume_entry(1, &catalog, &favorites, true), Some(FAVORITES));
+    assert_eq!(
+        resume_entry(1, &catalog, &favorites, true, None),
+        Some(FAVORITES)
+    );
     let list = ChannelList::build(FAVORITES, &catalog, &favorites, &[]);
     assert_eq!(list.row_of(1), Some(1));
+}
+
+#[test]
+fn a_saved_group_takes_precedence_only_while_it_contains_the_resumed_channel() {
+    let catalog = Catalog::small();
+    let favorites = [1];
+    assert_eq!(
+        resume_entry(1, &catalog, &favorites, true, Some("News")),
+        Some(Entry::Group(0).index())
+    );
+    assert_eq!(
+        resume_entry(1, &catalog, &favorites, true, Some("Sports")),
+        Some(FAVORITES)
+    );
+    assert_eq!(
+        resume_entry(1, &catalog, &favorites, true, Some("Removed")),
+        Some(FAVORITES)
+    );
 }
 
 #[test]
@@ -244,12 +265,12 @@ fn a_resumed_channel_keeps_its_usual_list_otherwise() {
     let catalog = Catalog::small();
     // Not a favorite of this playlist (another playlist's favorites are
     // not among this catalog's channels).
-    assert_eq!(resume_entry(3, &catalog, &[5, 1], true), None);
-    assert_eq!(resume_entry(3, &catalog, &[], true), None);
+    assert_eq!(resume_entry(3, &catalog, &[5, 1], true, None), None);
+    assert_eq!(resume_entry(3, &catalog, &[], true, None), None);
     // The Favorites category is not offered.
-    assert_eq!(resume_entry(1, &catalog, &[5, 1], false), None);
+    assert_eq!(resume_entry(1, &catalog, &[5, 1], false, None), None);
     // A channel the catalog does not have.
-    assert_eq!(resume_entry(42, &catalog, &[42], true), None);
+    assert_eq!(resume_entry(42, &catalog, &[42], true, None), None);
 }
 
 #[test]
@@ -295,10 +316,10 @@ fn a_resumed_hidden_channel_keeps_all_channels() {
     }
     let catalog = Hiding(Catalog::small());
     // Hidden: no list has its row, favorite or not.
-    assert_eq!(resume_entry(1, &catalog, &[1], true), Some(ALL));
-    assert_eq!(resume_entry(1, &catalog, &[], true), Some(ALL));
+    assert_eq!(resume_entry(1, &catalog, &[1], true, None), Some(ALL));
+    assert_eq!(resume_entry(1, &catalog, &[], true, None), Some(ALL));
     assert_eq!(ChannelList::build(ALL, &catalog, &[1], &[]).row_of(1), None);
-    assert_eq!(resume_entry(5, &catalog, &[5], true), Some(FAVORITES));
+    assert_eq!(resume_entry(5, &catalog, &[5], true, None), Some(FAVORITES));
 }
 
 #[test]

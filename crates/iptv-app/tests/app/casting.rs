@@ -671,6 +671,93 @@ fn remote_controls_and_play_here_recover_one_connection_after_disconnect() {
 }
 
 #[test]
+fn a_cast_return_keeps_the_saved_group_after_its_pin() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    iptv_app::install_test_cast_port(Arc::new(fake.clone()));
+    let mut settings = Settings::new();
+    settings.set("guide.switch_delay", Value::ms(0)).unwrap();
+    settings
+        .set("parental.live_enabled", Value::Bool(true))
+        .unwrap();
+    settings
+        .set("parental.unlock_window", Value::choice("every_time"))
+        .unwrap();
+    let parsed = iptv_providers::m3u::parse_m3u(personalization::M3U);
+    let key = parsed.channels.items[0].id.as_str();
+    let mut fixture = personalization::launch_prepared(
+        home,
+        settings,
+        false,
+        |path, source| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            crate::resume_favorites::set_pin(&mut store);
+            store
+                .set_parental_blocked(&iptv_core::parental::Target::live(source.0, key), true)
+                .unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press("id:guide-groups >> role:tab[News]"));
+    step(app.press_key("right"));
+    step(app.wait_for("role:grid[News]"));
+    step(app.press_key("enter"));
+    crate::resume_favorites::unlock(app);
+    step(app.wait_outside(
+        "the protected channel plays",
+        Duration::from_secs(5),
+        || iptv_app::player_has_source(0),
+    ));
+    step(app.press_key("enter"));
+
+    let file = fixture
+        .home
+        .data_dir()
+        .join(format!("last_channel-{}", fixture.source.0));
+    let saved = serde_json::json!([key, parsed.groups[0].id.as_str()]);
+    let stored = || {
+        std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+    };
+    step(
+        app.wait_outside("the News group is saved", Duration::from_secs(5), || {
+            stored().as_ref() == Some(&saved)
+        }),
+    );
+
+    open_cast(app);
+    pick_generated_tv(app, false);
+    step(
+        app.wait_outside("handoff to TV", Duration::from_secs(10), || {
+            fake.events.lock().unwrap().contains(&"allow") && !iptv_app::player_has_source(0)
+        }),
+    );
+    show_controls_afresh(app);
+    step(app.press("id:play-bar-back"));
+    step(app.wait_for("role:grid[News]"));
+    step(app.open_guide_groups());
+    step(app.press("id:guide-groups >> role:tab[Sport]"));
+    step(app.press_key("right"));
+    step(app.wait_for("role:grid[Sport]"));
+    step(app.press("id:guide-preview"));
+    open_cast(app);
+    step(app.press("id:chooser-items >> text:This device"));
+    crate::resume_favorites::unlock(app);
+    step(
+        app.wait_outside("local playback resumes", Duration::from_secs(10), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    drop(fixture.app);
+
+    assert_eq!(stored(), Some(saved));
+}
+
+#[test]
 fn play_here_restores_local_playback_and_reports_unconfirmed_stop() {
     let Some(home) = isolated!() else { return };
     take_handoff_writes();

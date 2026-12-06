@@ -207,6 +207,7 @@ impl ListId {
 /// catalog and favorites are both installed (the runtime installs the
 /// favorites before it shows the catalog, and resumes after):
 ///
+/// - The saved group if it still contains and shows the channel.
 /// - Favorites when that category is offered and the channel is one of
 ///   this catalog's favorites (`favorites`; a channel favorited in
 ///   another playlist is not among them).
@@ -219,6 +220,7 @@ pub fn resume_entry(
     catalog: &dyn Schedule,
     favorites: &[usize],
     favorites_offered: bool,
+    group: Option<&str>,
 ) -> Option<usize> {
     if channel >= catalog.channel_count() {
         return None;
@@ -226,7 +228,16 @@ pub fn resume_entry(
     if catalog.channel_hidden(channel) {
         return Some(ALL);
     }
-    (favorites_offered && favorites.contains(&channel)).then_some(FAVORITES)
+    let favorite = favorites.contains(&channel);
+    if let Some(key) = group
+        && let Some(group) =
+            (0..catalog.group_count()).find(|&group| catalog.group_key(group) == key)
+        && (!catalog.group_preferences(group).favorites_only || favorite)
+        && catalog.group_channels(group).contains(&channel)
+    {
+        return Some(Entry::Group(group).index());
+    }
+    (favorites_offered && favorite).then_some(FAVORITES)
 }
 
 /// The channels a list shows: catalog indices in display order.

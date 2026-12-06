@@ -1,4 +1,5 @@
 //! Numeric keys select current displayed numbers, retaining identity until commit.
+use crate::playback::player::TuneGroup;
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 use std::time::Duration;
@@ -56,7 +57,7 @@ fn commit(ui: nsh_core::prelude::Owner, identity: Option<iptv_search::ChannelId>
         return;
     }
     crate::guide::lists::show_channel(ui, channel);
-    crate::playback::player::play(ui, channel, crate::Playback::Live);
+    crate::playback::player::play(ui, channel, crate::Playback::Live, TuneGroup::Current);
     crate::root::chrome::apply(
         ui,
         crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::EnterFullscreen),

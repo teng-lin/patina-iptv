@@ -1,5 +1,6 @@
 //! Cross-feature root coordinator for per-window search screens.
 
+use crate::playback::player::TuneGroup;
 use std::rc::Rc;
 
 use iptv_nav::Action;
@@ -97,7 +98,7 @@ pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> SearchHooks {
         watch: Rc::new(move |channel, playback| {
             let now = crate::root::guide::focus_now(ui);
             crate::guide::lists::tap(ui, channel, now);
-            crate::playback::player::play(ui, channel, playback);
+            crate::playback::player::play(ui, channel, playback, TuneGroup::Current);
             crate::root::chrome::apply(
                 ui,
                 crate::root::chrome::ChromeCommand::ApplyMode(

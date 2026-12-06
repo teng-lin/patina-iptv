@@ -133,6 +133,7 @@ event::OpenPlaylists	playlists	open	stay	command	proposal		Keep the named action
 event::RefreshProgress	shared	apply::SharedCommand::SetLibraryActivity	stay	command	proposal		Keep the named action on the owner that carries it out.
 event::ResumeChannel	guide	lists::resumed	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 event::ResumeChannel	live_tune	admitted	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
+event::ResumeChannel	playback	player::TuneGroup::Saved	stay	command	traced	wiring/runtime_events.rs:10–23	Startup passes the saved group, including its absence, to the live tune.
 event::ResumeChannel	playback	player::play	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 event::ResumeChannel	player	playing_untracked	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 event::ResumeFullscreen	chrome	apply::ChromeCommand::ApplyMode	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.

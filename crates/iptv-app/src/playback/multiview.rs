@@ -43,6 +43,7 @@
 mod lifecycle;
 mod pointer;
 
+use crate::playback::player::TuneGroup;
 use iptv_core::multiview::MAX_SURFACES;
 use iptv_nav::Action;
 use iptv_presentation::capabilities::{Availability, Device, MultiviewOffer};
@@ -248,7 +249,7 @@ pub fn open(ui: nsh_core::prelude::Owner) {
         return;
     }
     if crate::root::player::playback_untracked(ui) != Playback::Live {
-        crate::playback::player::play(ui, channel, Playback::Live);
+        crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Continue);
     }
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
     crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
@@ -443,7 +444,7 @@ fn leave(ui: nsh_core::prelude::Owner, channel: usize, surface: usize) {
     end(ui);
     if surface != 0 || crate::root::player::playing_untracked(ui) != Some(channel) {
         crate::guide::lists::show_channel(ui, channel);
-        crate::playback::player::play(ui, channel, Playback::Live);
+        crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
     }
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
         && crate::root::chrome::keys_shown(ui)

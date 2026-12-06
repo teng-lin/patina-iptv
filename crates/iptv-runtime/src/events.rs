@@ -14,7 +14,7 @@ pub enum ScheduleCause {
 }
 
 pub enum RuntimeEvent {
-    ResumeChannel(usize),
+    ResumeChannel(usize, Option<String>),
     SchedulePresented(Vec<(&'static str, std::time::Duration)>),
     CatalogChanged,
     EarlyResume {

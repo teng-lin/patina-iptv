@@ -13,6 +13,15 @@ use iptv_settings::SettingsError;
 /// The sole adapter-owned boundary value: the credential broker supplies an
 /// opaque, redacting key; commands never return storage records or errors.
 pub use iptv_store_sqlite::DatabaseKey;
+/// The last live channel and the named guide group it was tuned from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastWatched {
+    /// Channel content key in the saved browser's catalog.
+    pub channel: String,
+    /// Group content key in that same catalog, when tuned from a named group.
+    pub group: Option<String>,
+}
+
 /// Supported SQLite catalog schema version, exposed for diagnostic headers.
 pub const STORE_SCHEMA_VERSION: u32 = iptv_store_sqlite::SCHEMA_VERSION;
 

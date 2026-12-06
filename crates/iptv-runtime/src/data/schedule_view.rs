@@ -599,11 +599,13 @@ pub(super) fn resume_combined(owner: &Rc<crate::Runtime>) {
         owner.imports.resume.with(|r| r.set(false));
         return;
     }
-    let loaded = crate::commands::combined_resume_key(owner);
+    let loaded = crate::commands::combined_resume(owner);
     owner.spawn({
         let owner = owner.clone();
         async move {
-            let key = loaded.await.ok().flatten();
+            let Some(last) = loaded.await.ok().flatten() else {
+                return;
+            };
             if !owner.imports.resume.with(Cell::get)
                 || owner.browser().playing
                 || !combined::active(&owner)
@@ -611,7 +613,7 @@ pub(super) fn resume_combined(owner: &Rc<crate::Runtime>) {
                 return;
             }
             let schedule = owner.schedule();
-            if let Some(c) = key.and_then(|k| schedule.find_channel(&k)) {
+            if let Some(c) = schedule.find_channel(&last.channel) {
                 // Another playlist's import may call resume while the target portal is
                 // still only cached rows. Wait for that owning source's authentication.
                 if iptv_guide::combined::epg_channel(&*schedule, c)
@@ -623,7 +625,7 @@ pub(super) fn resume_combined(owner: &Rc<crate::Runtime>) {
                 if schedule.channel_block(c) != iptv_core::organization::Block::None {
                     return;
                 }
-                owner.emit(crate::RuntimeEvent::ResumeChannel(c));
+                owner.emit(crate::RuntimeEvent::ResumeChannel(c, last.group));
                 owner.emit(crate::RuntimeEvent::ResumeFullscreen);
             }
         }

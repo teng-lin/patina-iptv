@@ -1,5 +1,6 @@
 //! Explicit archive choices keep their list and occurrence through authorization.
 use crate::Playback;
+use crate::playback::player::TuneGroup;
 use iptv_core::guide::{Program, Schedule};
 use iptv_guide::playback::ResolutionAuthority;
 use iptv_presentation::lists::{ChannelList, ListId};
@@ -185,6 +186,7 @@ pub(crate) fn select(
                 start: program.start,
                 offset: 0,
             },
+            TuneGroup::Current,
         );
         if ui.is_live()
             && main.health.with_untracked(|health| health.session()) != session

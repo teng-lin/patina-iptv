@@ -35,12 +35,12 @@ fn step(result: Result<(), String>) {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Favorite {
-    /// Local C, the resumed channel, is a favorite of the shown playlist.
+    /// The resumed channel is a favorite of the shown playlist.
     Here,
-    /// Local C is a favorite only of another playlist with the same key
+    /// The resumed channel is a favorite only of another playlist with the same key
     /// (both playlists show merged, as All playlists).
     Elsewhere,
-    /// Local C is a favorite of the resumed playlist, beside another one.
+    /// The resumed channel is a favorite of this playlist, beside another one.
     HereBeside,
     /// Only Local A is a favorite.
     Not,
@@ -51,9 +51,11 @@ enum Favorite {
 struct Setup {
     favorite: Favorite,
     offer_favorites: bool,
-    /// Local C is hidden in its playlist.
+    offer_all: bool,
+    resume_news: bool,
+    /// The resumed channel is hidden in its playlist.
     hidden: bool,
-    /// Local C is protected by the parental PIN 2468.
+    /// The resumed channel is protected by the parental PIN 2468.
     locked: bool,
 }
 
@@ -62,6 +64,8 @@ impl Setup {
         Setup {
             favorite,
             offer_favorites: true,
+            offer_all: true,
+            resume_news: false,
             hidden: false,
             locked: false,
         }
@@ -98,8 +102,7 @@ fn add_playlist(store: &mut Store, home: &Home, name: &str) -> SourceId {
     source
 }
 
-/// A stored playlist whose last channel is Local C, then the app's cold
-/// start, before anything plays.
+/// Seeds a legacy channel key, then starts the app.
 fn launch(home: &Home, setup: Setup) -> Headless {
     let dir = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&dir).unwrap();
@@ -108,6 +111,7 @@ fn launch(home: &Home, setup: Setup) -> Headless {
         ("general.resume_last_channel", true),
         ("guide.autoplay", false),
         ("channels.show_favorites", setup.offer_favorites),
+        ("channels.show_all_channels", setup.offer_all),
         ("parental.live_enabled", setup.locked),
     ] {
         settings.set(key, Value::Bool(value)).unwrap();
@@ -116,47 +120,40 @@ fn launch(home: &Home, setup: Setup) -> Headless {
     let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
     let source = add_playlist(&mut store, home, "Synthetic resume");
     let m = iptv_providers::m3u::parse_m3u(M3U);
-    let [a, _, c] = [0, 1, 2].map(|i| m.channels.items[i].id.clone());
-    store.set_favorite(source, &a, true).unwrap();
+    let [a, b, c] = [0, 1, 2].map(|i| &m.channels.items[i].id);
+    let last = if setup.resume_news { b } else { c };
+    store.set_favorite(source, a, true).unwrap();
     match setup.favorite {
-        Favorite::Here => store.set_favorite(source, &c, true).unwrap(),
+        Favorite::Here => store.set_favorite(source, last, true).unwrap(),
         Favorite::Elsewhere => {
             let other = add_playlist(&mut store, home, "Synthetic other");
-            store.set_favorite(other, &c, true).unwrap();
+            store.set_favorite(other, last, true).unwrap();
         }
         Favorite::HereBeside => {
-            store.set_favorite(source, &c, true).unwrap();
+            store.set_favorite(source, last, true).unwrap();
             add_playlist(&mut store, home, "Synthetic other");
         }
         Favorite::Not => {}
     }
     if setup.hidden {
-        store.set_hidden(source, &c, true).unwrap();
+        store.set_hidden(source, last, true).unwrap();
     }
     if setup.locked {
-        // Generated PIN 2468, salt 0x63, PBKDF2-SHA256/210000.
-        store
-            .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-                salt: [0x63; 16],
-                verifier: [
-                    108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123,
-                    169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-                ],
-                recovery_verifier: [0; 32],
-                failures: 0,
-                retry_after: 0,
-            })
-            .unwrap();
+        set_pin(&mut store);
         store
             .set_parental_blocked(
-                &iptv_core::parental::Target::live(source.0, c.as_str()),
+                &iptv_core::parental::Target::live(source.0, last.as_str()),
                 true,
             )
             .unwrap();
     }
     store.set_active_source(source).unwrap();
     drop(store);
-    std::fs::write(dir.join(format!("last_channel-{}", source.0)), c.as_str()).unwrap();
+    std::fs::write(
+        dir.join(format!("last_channel-{}", source.0)),
+        last.as_str(),
+    )
+    .unwrap();
     crate::cov_data::start()
 }
 
@@ -321,6 +318,33 @@ fn a_hidden_resumed_channel_focuses_nothing_in_its_place() {
     );
 }
 
+pub(super) fn set_pin(store: &mut Store) {
+    // Generated PIN 2468, salt 0x63, PBKDF2-SHA256/210000.
+    store
+        .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
+            salt: [0x63; 16],
+            verifier: [
+                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
+                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
+            ],
+            recovery_verifier: [0; 32],
+            failures: 0,
+            retry_after: 0,
+        })
+        .unwrap();
+}
+
+pub(super) fn unlock(app: &mut Headless) {
+    step(app.wait_for_within(
+        "id:parental-layer >> text:Enter parental PIN",
+        Duration::from_secs(20),
+    ));
+    for digit in "2468".chars() {
+        step(app.press_key(&digit.to_string()));
+    }
+    step(app.press("id:parental-layer >> text:Continue"));
+}
+
 #[test]
 fn a_locked_resumed_favorite_moves_the_guide_only_after_its_pin() {
     let Some(home) = isolated!() else { return };
@@ -330,14 +354,7 @@ fn a_locked_resumed_favorite_moves_the_guide_only_after_its_pin() {
         ..Setup::new(Favorite::Here)
     };
     let mut app = launch(&home, locked);
-    step(app.wait_for_within(
-        "id:parental-layer >> text:Enter parental PIN",
-        Duration::from_secs(20),
-    ));
-    for digit in "2468".chars() {
-        step(app.press_key(&digit.to_string()));
-    }
-    step(app.press("id:parental-layer >> text:Continue"));
+    unlock(&mut app);
     playing(&mut app, before);
     to_guide(&mut app);
     lands_in(&mut app, "Favorites", "Local C");
@@ -364,4 +381,158 @@ fn a_canceled_pin_leaves_the_guide_on_all_channels() {
     step(app.wait_for("role:grid[All channels]"));
     assert_eq!(iptv_app::player_opens(0), before, "nothing plays");
     assert!(!iptv_app::player_has_source(0));
+}
+
+/// Tunes a new channel from a provider group, then drops the app to flush
+/// the same queued writes a normal shutdown uses.
+fn play_from_news(home: &Home, setup: Setup) {
+    let mut app = resume(home, setup);
+    select_group(&mut app, "News");
+    tune_local_b(&mut app);
+}
+
+fn select_group(app: &mut Headless, group: &str) {
+    step(app.open_guide_groups());
+    step(app.press(&format!("id:guide-groups >> role:tab[{group}] >> nth=0")));
+    step(app.press_key("right"));
+    step(app.wait_for(&format!("role:grid[{group}]")));
+}
+
+fn tune_local_b(app: &mut Headless) {
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:guide-ui >> label:Local B"));
+    // The configured switch delay is 500 ms.
+    step(app.run_for(Duration::from_millis(500)));
+    step(
+        app.wait_outside("Local B starts", Duration::from_secs(10), || {
+            iptv_app::player_has_source(0) && iptv_app::player_opens(0) > before
+        }),
+    );
+}
+
+fn playing_named(app: &mut Headless, before: u64, name: &str) {
+    step(app.wait_for_within(
+        &format!("id:player-banner >> text:/{name}( · Synthetic resume)?$/"),
+        Duration::from_secs(20),
+    ));
+    step(
+        app.wait_outside("the resumed source opens", Duration::from_secs(5), || {
+            iptv_app::player_has_source(0) && iptv_app::player_opens(0) > before
+        }),
+    );
+}
+
+fn relaunch_for(name: &str) -> Headless {
+    let before = iptv_app::player_opens(0);
+    let mut app = crate::cov_data::start();
+    playing_named(&mut app, before, name);
+    to_guide(&mut app);
+    app
+}
+
+#[test]
+fn a_named_group_is_restored_when_the_app_resumes_playback() {
+    let Some(home) = isolated!() else { return };
+    play_from_news(&home, Setup::new(Favorite::Not));
+    lands_in(&mut relaunch_for("Local B"), "News", "Local B");
+}
+
+#[test]
+fn retuning_the_same_channel_after_stop_remembers_its_new_group() {
+    let Some(home) = isolated!() else { return };
+    let mut app = resume(&home, Setup::new(Favorite::Not));
+    tune_local_b(&mut app);
+    step(app.press_remote(nsh_tv::RemoteKey::Stop));
+    step(
+        app.wait_outside("the player stops", Duration::from_secs(5), || {
+            !iptv_app::player_has_source(0)
+        }),
+    );
+    select_group(&mut app, "News");
+    tune_local_b(&mut app);
+    drop(app);
+
+    lands_in(&mut relaunch_for("Local B"), "News", "Local B");
+}
+
+#[test]
+fn a_combined_guide_restores_the_named_group_in_its_own_playlist() {
+    let Some(home) = isolated!() else { return };
+    play_from_news(&home, Setup::new(Favorite::HereBeside));
+    let mut app = relaunch_for("Local B");
+    lands_in(&mut app, "News", "Local B");
+    step(app.wait_for("id:guide-header-details >> text:Synthetic resume · News"));
+    drop(app);
+
+    // The combined startup tune itself also writes the last channel.
+    lands_in(&mut relaunch_for("Local B"), "News", "Local B");
+}
+
+#[test]
+fn a_channel_that_left_its_saved_group_still_resumes() {
+    let Some(home) = isolated!() else { return };
+    play_from_news(&home, Setup::new(Favorite::Not));
+
+    // News still exists, but the resumed channel is now in Sport.
+    let m3u = M3U.replace(
+        "group-title=\"News\",Local B",
+        "group-title=\"Sport\",Local B",
+    );
+    let revised = iptv_providers::m3u::parse_m3u(&m3u);
+    std::fs::write(home.path().join("Synthetic resume.m3u"), m3u).unwrap();
+    let mut store = crate::isolated::open_database(home.data_dir().join("iptv.sqlite")).unwrap();
+    let source = store.active_source().unwrap().unwrap();
+    store
+        .replace_catalog(source, &revised.groups, &revised.channels.items, &[], &[])
+        .unwrap();
+    drop(store);
+
+    lands_in(&mut relaunch_for("Local B"), "All channels", "Local B");
+}
+
+#[test]
+fn a_late_resume_without_a_saved_group_keeps_the_favorites_fallback() {
+    let Some(home) = isolated!() else { return };
+    let before = iptv_app::player_opens(0);
+    let mut app = launch(
+        &home,
+        Setup {
+            offer_all: false,
+            resume_news: true,
+            locked: true,
+            ..Setup::new(Favorite::Here)
+        },
+    );
+    unlock(&mut app);
+    playing_named(&mut app, before, "Local B");
+    to_guide(&mut app);
+    lands_in(&mut app, "Favorites", "Local B");
+    drop(app);
+
+    let before = iptv_app::player_opens(0);
+    let mut app = crate::cov_data::start();
+    unlock(&mut app);
+    playing_named(&mut app, before, "Local B");
+    to_guide(&mut app);
+    lands_in(&mut app, "Favorites", "Local B");
+}
+
+#[test]
+fn a_fullscreen_zap_remembers_the_group_it_follows() {
+    let Some(home) = isolated!() else { return };
+    let mut app = resume(&home, Setup::new(Favorite::Not));
+    select_group(&mut app, "News");
+    tune_local_b(&mut app);
+    select_group(&mut app, "Sport");
+
+    // The Sport guide does not contain the playing Local B. A zap from
+    // fullscreen follows News to its preceding channel, Local A.
+    step(app.press("id:guide-preview"));
+    let before = iptv_app::player_opens(0);
+    step(app.press_remote(nsh_tv::RemoteKey::ChannelDown));
+    step(app.run_for(Duration::from_millis(500)));
+    playing_named(&mut app, before, "Local A");
+    drop(app);
+
+    lands_in(&mut relaunch_for("Local A"), "News", "Local A");
 }
