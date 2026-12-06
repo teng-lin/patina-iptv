@@ -569,6 +569,22 @@ Useful environment variables: `IPTV_RS_AUDIO=null` (mute),
 `IPTV_RS_HWDEC` (mpv `hwdec`), `RUST_LOG=info` (player state, never stream
 addresses).
 
+Launch the desktop app with `IPTV_RS_PLAYBACK_STATS=1` to sample active
+libmpv playback every second. Filter the local diagnostic log for
+`iptv_player_mpv::playback_stats` to see one JSON record per sample. Each
+record includes decoded dimensions, frame rates, decoder, mpv drop counters,
+estimated demuxer buffer and input rate, and buffering and pause flags. Missing
+values are `null`. Compare successive drop counters during uninterrupted
+playback within the same `worker` and `entry`. Start a new comparison after a
+seek or video reconfiguration, or if a counter decreases. Input rate is
+measured at mpv's demuxer and can drop between batches or while the cache is
+full. The counters cover mpv's decoder and video output. The compositor has
+its own presentation timing.
+When the player buffers with an empty cache, check the same timestamps for
+provider request failures or a live relay wait for new media. Rising frame
+drops while the cache has video are a cue to check decoder load, stream
+timestamps, and presentation timing.
+
 - [CONTRIBUTING.md](CONTRIBUTING.md): setup, checks and commit style;
   [AGENTS.md](AGENTS.md) has the project rules for contributors and coding
   agents.

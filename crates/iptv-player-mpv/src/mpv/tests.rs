@@ -26,6 +26,25 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// load (nothing waits for it unless something is wrong).
 const PATIENCE: Duration = Duration::from_secs(60);
 
+fn assert_child_succeeds(mut child: std::process::Child, timeout: Duration, scenario: &str) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .expect("read the player test child's status")
+        {
+            assert!(status.success(), "{scenario} child failed: {status}");
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{scenario} exceeded its child deadline");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// One test's players at a time.
 pub(super) fn serial() -> MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
@@ -561,6 +580,71 @@ fn rig() -> Option<(tempfile::TempDir, Gpu)> {
 }
 
 // ---- Playback ----
+
+#[test]
+fn playback_stats_report_the_active_video() {
+    const CHILD: &str = "IPTV_PLAYBACK_STATS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mpv::tests::playback_stats_report_the_active_video",
+            ])
+            .env(CHILD, "1")
+            .env("IPTV_RS_PLAYBACK_STATS", "1")
+            .spawn()
+            .expect("start the playback stats test child");
+        assert_child_succeeds(child, PATIENCE * 2, "playback stats");
+        return;
+    }
+
+    struct StatsLog(Mutex<Option<Value>>);
+    impl log::Log for StatsLog {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.target() == "iptv_player_mpv::playback_stats"
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                *self.0.lock().unwrap() =
+                    Some(serde_json::from_str(&record.args().to_string()).unwrap());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+    static LOG: StatsLog = StatsLog(Mutex::new(None));
+    log::set_logger(&LOG).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+
+    let Some((dir, gpu)) = rig() else { return };
+    let Some(video) = clip(dir.path(), "blue", 6.0) else {
+        return;
+    };
+    let server = Server::start(vec![("/stats.ts", Answer::Body(video))]);
+    let mut player = Player::new();
+    assert!(player.inner.create_render());
+    player.set(
+        "source",
+        json!({ "url": server.url("/stats.ts"), "token": 1 }),
+    );
+    player.wait(
+        Some(&gpu),
+        "a playback stats sample with a decoded picture",
+        |_| {
+            LOG.0.lock().unwrap().as_ref().is_some_and(|sample| {
+                sample["width"] == 320
+                    && sample["height"] == 180
+                    && sample["paused"].as_bool() == Some(false)
+            })
+        },
+    );
+    let sample = LOG.0.lock().unwrap().clone().unwrap();
+    assert_eq!(sample["container_fps"], 25.0);
+    assert!(sample["vo_drops"].is_u64());
+    assert!(sample["decoder_drops"].is_u64());
+    assert!(!sample.to_string().contains("/stats.ts"));
+}
 
 /// A source waits for the render context, then plays: `buffering`, then
 /// `ready` with its size, tracks and format; black until it plays, then its
@@ -1811,24 +1895,17 @@ fn dropping_a_render_owner_waits_for_its_pending_control_command_in_a_bounded_ch
     let _serial = serial();
     const CHILD: &str = "IPTV_PENDING_CONTROL_DROP_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "mpv::tests::dropping_a_render_owner_waits_for_its_pending_control_command_in_a_bounded_child", "--nocapture"])
             .env(CHILD, "1")
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success(), "pending-control child failed: {status}");
-                return;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("pending-control component removal exceeded its child deadline");
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert_child_succeeds(
+            child,
+            Duration::from_secs(30),
+            "pending-control component removal",
+        );
+        return;
     }
     let Some((dir, gpu)) = rig() else { return };
     let Some(red) = clip(dir.path(), "red", 3.0) else {

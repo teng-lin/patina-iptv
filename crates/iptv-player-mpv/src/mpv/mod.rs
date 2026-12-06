@@ -61,6 +61,7 @@ mod handle;
 mod held;
 mod map;
 mod pip;
+mod stats;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]

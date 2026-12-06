@@ -207,6 +207,16 @@ impl Mpv {
             .then_some(v)
     }
 
+    pub(super) fn get_flag(&self, name: &CStr) -> Option<bool> {
+        let mut value: std::ffi::c_int = 0;
+        self.get_raw(
+            name,
+            ffi::MPV_FORMAT_FLAG,
+            std::ptr::from_mut(&mut value).cast(),
+        )
+        .then_some(value != 0)
+    }
+
     /// Reads property `name` in `format` into `data` (sized for it).
     fn get_raw(&self, name: &CStr, format: std::ffi::c_int, data: *mut std::ffi::c_void) -> bool {
         // SAFETY: a live handle; callers pass storage of `format`'s type.

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use super::ffi;
 use super::handle::Mpv;
+use super::stats::PlaybackStats;
 
 /// mpv's warning level: what the failure clues read.
 const LOG_WARN: c_int = 30;
@@ -281,6 +282,7 @@ fn run(
     bridge: &mut Bridge,
     guarded: &AtomicBool,
 ) {
+    let mut stats = PlaybackStats::opt_in();
     loop {
         if quit.load(Ordering::Acquire) {
             return;
@@ -294,7 +296,11 @@ fn run(
         }
         // Waits for an event or a wake-up (`send`, `drop`), then takes
         // whatever else is queued.
-        let mut timeout = if sent { 0.0 } else { -1.0 };
+        let mut timeout = if sent {
+            0.0
+        } else {
+            stats.as_ref().map_or(-1.0, PlaybackStats::timeout)
+        };
         loop {
             // SAFETY: a live handle; the event is valid until the next wait,
             // and only this thread waits.
@@ -322,6 +328,7 @@ fn run(
                             // teardown and refuse subsequent source loads.
                             bridge.guarded = false;
                             guarded.store(false, Ordering::Release);
+                            stats = None;
                             sent |= tx
                                 .send(Note::GuardFailed {
                                     load: bridge.load_request.clone(),
@@ -356,6 +363,9 @@ fn run(
                         sent |= tx.send(Note::TransportError(code)).is_ok();
                     }
                     if let Some(note) = bridge.event(mpv, ev).or_else(|| convert(mpv, ev)) {
+                        if let Some(stats) = &mut stats {
+                            stats.note(&note, Instant::now());
+                        }
                         sent |= tx.send(note).is_ok();
                     }
                 }
@@ -363,6 +373,9 @@ fn run(
         }
         if sent {
             notify();
+        }
+        if let Some(stats) = &mut stats {
+            stats.sample(mpv);
         }
     }
 }
