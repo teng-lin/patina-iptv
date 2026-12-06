@@ -3,7 +3,7 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use crate::headless::{Headless, KeyPhase};
@@ -30,13 +30,13 @@ fn wait_for_requests(
     expected: usize,
 ) {
     use std::sync::atomic::Ordering;
-    let deadline = Instant::now() + crate::isolated::scaled_duration(timeout);
-    // A held HTTP request updates only the mock server's counter. Waiting
-    // for a UI batch can sleep until the deadline after the request arrived.
-    while requests.load(Ordering::SeqCst) < expected {
-        assert!(Instant::now() < deadline, "{what} did not arrive");
-        step(app.wait(Duration::from_millis(10)));
-    }
+    // A held HTTP request updates only the mock server's counter. Wait on
+    // the counter directly with a fixed clock.
+    step(
+        app.wait_outside(what, timeout.max(Duration::from_secs(60)), || {
+            requests.load(Ordering::SeqCst) >= expected
+        }),
+    );
     assert_eq!(requests.load(Ordering::SeqCst), expected, "{what}");
 }
 
@@ -271,6 +271,7 @@ fn failed_guide_source_actions_follow_focus_inside_large_text_tv() {
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = nsh_core::platform::Idiom::Tv;
@@ -392,6 +393,7 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -598,6 +600,7 @@ fn second_playlist_first(
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -895,6 +898,7 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -980,7 +984,7 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     let failure =
         "id:app-notice >> text:The change could not be saved. Reopen the list and try again.";
     step(app.press(hide));
-    step(app.wait_for(failure));
+    step(app.wait_for_within_fixed_clock(failure, Duration::from_secs(60)));
     step(app.wait_for(hide));
     assert!(load().source_policy(beta).unwrap().enabled);
     writer
@@ -996,6 +1000,8 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     step(app.wait_for("id:playlist-delete-confirmation >> text:Delete “Beta”?"));
     step(app.press(&format!("{confirmation} >> text:Keep it")));
     hidden(&mut app);
+    // real-time window for canceled delete not to remove Beta from SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(load().source(beta).unwrap().is_some());
     step(app.press(delete));
     step(app.press(&format!("{confirmation} >> text:Delete")));
@@ -1088,6 +1094,8 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     step(app.press(settings_delete));
     step(app.wait_for("id:playlist-delete-confirmation >> text:Delete “Gamma”?"));
     step(app.press(&format!("{confirmation} >> text:Keep it")));
+    // real-time window for canceled delete not to remove Gamma from SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(load().source(gamma).unwrap().is_some());
     step(app.press(settings_delete));
     step(app.press(&format!("{confirmation} >> text:Delete")));
@@ -1124,6 +1132,7 @@ fn playlist_order_options_apply_distinct_guide_orders_and_keep_the_custom_order(
     drop(store);
     let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
@@ -1196,6 +1205,7 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
 
     let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = Idiom::Desktop;
@@ -1209,7 +1219,7 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
             step(app.press_key(digit));
         }
         step(app.press("id:parental-continue"));
-        step(app.wait_for_gone("id:parental-continue", Duration::from_secs(10)));
+        step(app.wait_for_gone_fixed_clock("id:parental-continue", Duration::from_secs(60)));
     };
     step(app.right_click("id:guide-groups >> role:tab[Zulu]"));
     unlock(&mut app);
@@ -1246,6 +1256,8 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
     };
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for("id:parental-continue"));
+    // real-time window for locked Save not to write playlist order to SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert_eq!(saved(), [alpha, zulu]);
     unlock(&mut app);
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
@@ -1406,6 +1418,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.press("id:playlist-menu-panel >> text:Playlist order: Custom order"));
     step(app.wait_for("id:menu-panel >> text:Custom order"));
     step(app.press("id:menu-panel >> text:By name"));
+    step(app.wait_for_gone("id:menu-panel >> text:By name", Duration::from_secs(5)));
     playlists(&mut app);
     assert!(!app.shows("id:settings-content >> text:Reorder playlists"));
     step(app.press("id:settings-content >> role:button[Close]"));
@@ -1424,8 +1437,9 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
         .unwrap();
     writer.execute_batch("CREATE TRIGGER fail_reorder BEFORE UPDATE OF position ON sources BEGIN SELECT RAISE(ABORT,'synthetic order failure'); END;").unwrap();
     step(app.press("id:organization-screen >> text:Save"));
-    step(app.wait_for(
+    step(app.wait_for_within(
         "id:app-notice >> text:The change could not be saved. Reopen the list and try again.",
+        Duration::from_secs(60),
     ));
     assert_eq!(persisted(), [alpha, beta, gamma]);
     step(app.wait_for("id:organization-row-0 >> text:Beta"));
@@ -1444,8 +1458,9 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     let blocked_settings = settings_path.with_extension("json.tmp");
     std::fs::create_dir(&blocked_settings).unwrap();
     step(app.press("id:organization-screen >> text:Save"));
-    step(app.wait_for(
+    step(app.wait_for_within(
         "id:app-notice >> text:Playlist positions saved. Could not switch to Custom order. Try saving again.",
+        Duration::from_secs(60),
     ));
     assert_eq!(persisted(), [beta, alpha, gamma]);
     step(app.wait_for("id:organization-row-0 >> text:Beta"));
@@ -1478,7 +1493,12 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.right_click(alpha_heading));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: Custom order"));
     step(app.press("id:menu-panel >> text:By date added"));
+    step(app.wait_for_gone(
+        "id:menu-panel >> text:By date added",
+        Duration::from_secs(5),
+    ));
     step(app.right_click(alpha_heading));
+    step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.back());
     step(app.right_click("id:guide-groups >> role:tab[All playlists]"));
@@ -1488,11 +1508,13 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.right_click(alpha_heading));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.press("id:menu-panel >> text:Custom order"));
+    step(app.wait_for_gone("id:menu-panel >> text:Custom order", Duration::from_secs(5)));
     restored(&mut app);
 
     // A TV remote can pick any heading even when it has no pointer.
     step(app.set_environment("tv", |env| env.idiom = Idiom::Tv));
     playlists(&mut app);
+    step(app.wait_for("id:settings-content >> text:Reorder playlists"));
     step(app.press("id:settings-content >> text:Reorder playlists"));
     order_screen(&mut app);
     step(app.press_key("down"));
@@ -1502,6 +1524,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.back());
     step(app.wait_for("text:Save the new order?"));
     step(app.press_key("enter"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     restored(&mut app);
     assert_eq!(persisted(), [alpha, beta, gamma]);
 }
@@ -1530,6 +1553,7 @@ fn persisted_combined_mode_recovers_disabled_and_failed_sources_and_deletion() {
     std::fs::remove_file(home.path().join("Alpha.m3u")).unwrap();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -1574,6 +1598,8 @@ fn persisted_combined_mode_recovers_disabled_and_failed_sources_and_deletion() {
     step(app.wait_for("id:playlist-delete-confirmation >> text:Delete “Alpha”?"));
     step(app.press_key("enter"));
     step(app.wait_for_gone(confirmation, Duration::from_secs(3)));
+    // real-time window for canceled delete not to remove Alpha from SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(
         crate::isolated::open_database(&path)
             .unwrap()
@@ -1709,6 +1735,7 @@ fn guide_browses_playlist_sections_by_touch_and_remote_and_remembers_expansion()
     let start = || {
         Headless::start(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
+            clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
             ..EngineConfig::new(Root::of::<iptv_app::App>())
         })
         .unwrap()
@@ -1791,6 +1818,7 @@ fn playlist_section_navigation_does_not_wait_for_the_expansion_writer() {
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -1862,6 +1890,7 @@ fn a_failed_expansion_save_preserves_a_newer_choice_and_recovers_the_last_failur
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -1935,6 +1964,7 @@ fn adding_second_playlist_opens_combined_browser_without_management_switch() {
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -2248,6 +2278,7 @@ fn automatic_join_reloads_previous_source_whose_account_refresh_is_still_pending
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -2712,6 +2743,7 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
     let start = || {
         Headless::start(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
+            clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
             ..EngineConfig::new(Root::of::<iptv_app::App>())
         })
         .unwrap()
@@ -2850,6 +2882,7 @@ fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
     drop(store);
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -2959,6 +2992,7 @@ fn favorites_fixture(
     drop(store);
     let app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -3209,6 +3243,8 @@ fn missing_favorites_are_shown_and_removed_on_request() {
     ));
     step(app.press("id:chooser-layer >> text:Keep favorites"));
     step(app.wait_for(banner));
+    // real-time window for Keep favorites not to delete rows from SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert_eq!(saved_favorites(&path, alpha).len(), 3);
     step(app.press("id:missing-favorites-review"));
     step(app.press("id:chooser-layer >> text:Remove 1"));

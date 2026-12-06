@@ -380,7 +380,7 @@ fn deep_focus(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     };
     store.set_source_policy(source, quiet).unwrap();
     drop(store);
-    let mut app = Headless::start(engine(idiom)).unwrap();
+    let mut app = Headless::start(manual_engine(idiom)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     let surface = player(&app);
     step(app.open_guide_groups());
@@ -630,6 +630,12 @@ fn rebind(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
             .ends_with("/movie/generated-user/generated-new-pass/10.mp4"),
         "the playlist's current credentials: {opened}"
     );
+}
+
+fn manual_engine(idiom: nsh_core::platform::Idiom) -> EngineConfig {
+    let mut config = engine(idiom);
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    config
 }
 
 pub(crate) fn engine(idiom: nsh_core::platform::Idiom) -> EngineConfig {
@@ -2148,7 +2154,7 @@ fn refreshing_the_catalog_keeps_focus_on_the_vod_rail_item() {
         )
         .unwrap();
     drop(store);
-    let mut app = Headless::start(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start(manual_engine(nsh_core::platform::Idiom::Desktop)).unwrap();
     step(app.wait_for_within("text:Generated live", IMPORT));
     step(app.open_guide_groups());
     step(app.wait_for("id:navigation-rail >> label:Recently added"));
@@ -2193,7 +2199,7 @@ fn failed_then_empty(home: crate::isolated::Home, idiom: nsh_core::platform::Idi
         .unwrap();
     drop(store);
     let tv = idiom == nsh_core::platform::Idiom::Tv;
-    let mut app = Headless::start(engine(idiom)).unwrap();
+    let mut app = Headless::start(manual_engine(idiom)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     open_movies(&mut app);
     step(app.wait_for("text:Last refresh failed: no answer from the server"));
@@ -2267,7 +2273,7 @@ fn a_movie_list_that_failed_offers_retry_not_an_empty_catalog() {
     provider.lock().unwrap().failing_movies = true;
     let base = provider_server(provider.clone());
     provider_playlist(&home, &base, true);
-    let mut app = Headless::start(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start(manual_engine(nsh_core::platform::Idiom::Desktop)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     open_movies(&mut app);
     empty_action(&mut app, false, "Refresh now");
@@ -2320,7 +2326,7 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     store.set_active_source(local).unwrap();
     store.set_all_playlists(false).unwrap();
     drop(store);
-    let mut app = Headless::start(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start(manual_engine(nsh_core::platform::Idiom::Desktop)).unwrap();
     step(app.wait_for_within("text:/^Generated local live/", Duration::from_secs(20)));
     // The M3U playlist alone on screen, from its Settings → Playlists row.
     step(app.open_playlist_actions("Generated file playlist"));
@@ -2381,7 +2387,7 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
         .unwrap();
     store.set_all_playlists(true).unwrap();
     drop(store);
-    let mut app = Headless::start(engine(nsh_core::platform::Idiom::Tv)).unwrap();
+    let mut app = Headless::start(manual_engine(nsh_core::platform::Idiom::Tv)).unwrap();
     // The combined guide's channel, not its groups column (see `discover`).
     step(app.wait_for_within(
         "id:guide-row >> text:Generated live",
@@ -2398,8 +2404,8 @@ fn tv_remote_never_moves_onto_another_playlists_action() {
     // OK where the remote now is (the categories) retries nothing.
     step(app.press_key("enter"));
     step(app.wait_for("id:vod-empty >> label:Retry"));
-    std::thread::sleep(Duration::from_millis(300));
-    app.settle();
+    // real-time window for no retry request to reach the second playlist server
+    app.idle(Duration::from_millis(500)).unwrap();
     assert_eq!(
         second.lock().unwrap().requests,
         asked,
@@ -2422,7 +2428,7 @@ fn an_import_switched_off_opens_that_playlists_import_switch() {
     let Some(home) = isolated!() else { return };
     let base = provider_server(provider(false, true));
     provider_playlist(&home, &base, false);
-    let mut app = Headless::start(engine(nsh_core::platform::Idiom::Desktop)).unwrap();
+    let mut app = Headless::start(manual_engine(nsh_core::platform::Idiom::Desktop)).unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     open_movies(&mut app);
     step(app.wait_for("text:Movie and series imports are off for this playlist."));

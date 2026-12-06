@@ -227,7 +227,7 @@ fn a_store_read_does_not_wait_for_a_busy_writer() {
 fn root_shutdown_drains_a_favorite_write_that_is_waiting_for_sqlite() {
     use crate::personalization::{menu, start};
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, iptv_settings::Settings::new(), false);
+    let mut fixture = start(home, iptv_settings::Settings::new(), true);
     let lock = rusqlite::Connection::open(&fixture.path).unwrap();
     lock.pragma_update(None, "key", format!("x'{}'", "54".repeat(32)))
         .unwrap();

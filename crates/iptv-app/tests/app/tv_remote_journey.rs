@@ -1459,7 +1459,7 @@ fn a_keyboard_key_a_prompt_took_holds_its_repeats_until_pressed_again() {
         .set("guide.stay_on_guide", Value::Bool(true))
         .unwrap();
     let mut fixture =
-        personalization::launch_prepared(home, settings, false, protect_local_c, |_| {}, |_| {});
+        personalization::launch_prepared(home, settings, true, protect_local_c, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.open_guide_groups());
     step(app.press_key("right"));

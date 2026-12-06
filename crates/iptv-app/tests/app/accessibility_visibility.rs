@@ -692,6 +692,7 @@ fn first_run_large_text_exposes_source_choices_and_scrolls_focused_fields() {
     )
     .unwrap();
     let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>());
+    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     config.viewport = Size::new(px(960.0), px(540.0));
     config.environment.idiom = Idiom::Tv;
     config.environment.font_scale = 1.3;

@@ -145,6 +145,7 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
 
     let config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let engine = Counting::default();
@@ -189,6 +190,11 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
         step(app.press_key("down"));
     }
     step(app.wait(Duration::from_secs(1)));
+    // Wait for the warm-up channel's SQLite description lookup to finish before counting.
+    step(app.wait_for(&format!(
+        "text:/A synthetic description of program {}-/",
+        1 + WARM
+    )));
 
     mounted.lock().unwrap().counting = true;
     let (prepared, laid_out) = (
@@ -199,6 +205,11 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
         step(app.press_key("down"));
     }
     step(app.wait(Duration::from_secs(1)));
+    // Wait for the final channel's SQLite description lookup so its layout/mount cost is counted.
+    step(app.wait_for(&format!(
+        "text:/A synthetic description of program {}-/",
+        1 + WARM + PRESSES
+    )));
     assert!(
         app.shows(&format!("Test Channel {:03}", 1 + WARM + PRESSES)),
         "the focus scrolled the list: {:?}",

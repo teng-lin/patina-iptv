@@ -66,7 +66,11 @@ fn external_completion_is_observed_without_a_ui_batch() {
             text("Generated quiet fixture")
         }
     }
-    let mut app = Headless::start(nsh_engine::EngineConfig::new(Root::of::<Quiet>())).unwrap();
+    let mut app = Headless::start(nsh_engine::EngineConfig {
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
+        ..nsh_engine::EngineConfig::new(Root::of::<Quiet>())
+    })
+    .unwrap();
     step(app.first_render());
     let completed = Arc::new(AtomicBool::new(false));
     let observed = completed.clone();

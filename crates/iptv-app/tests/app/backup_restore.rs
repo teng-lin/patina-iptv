@@ -219,7 +219,10 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     step(app.press(&message("Restore a backup")));
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(app.wait_for(&message("Scheduled restore canceled")));
+    step(app.wait_for_within(
+        &message("Scheduled restore canceled"),
+        Duration::from_secs(60),
+    ));
     step(app.wait_for_gone(
         &message("Scheduled for next launch"),
         Duration::from_secs(3),
@@ -414,15 +417,30 @@ fn schedule(app: &mut Headless) {
 }
 
 fn start_app() -> Headless {
-    start_app_at(Size::new(px(1920.), px(1080.)))
+    start_app_with(Size::new(px(1920.), px(1080.)), false)
 }
 
 fn start_app_at(viewport: Size<Points>) -> Headless {
-    Headless::start(EngineConfig {
+    start_app_with(viewport, false)
+}
+
+fn start_app_manual() -> Headless {
+    start_app_with(Size::new(px(1920.), px(1080.)), true)
+}
+
+fn start_app_manual_at(viewport: Size<Points>) -> Headless {
+    start_app_with(viewport, true)
+}
+
+fn start_app_with(viewport: Size<Points>, manual: bool) -> Headless {
+    let mut config = EngineConfig {
         viewport,
         ..EngineConfig::new(Root::of::<iptv_app::App>())
-    })
-    .unwrap()
+    };
+    if manual {
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    }
+    Headless::start(config).unwrap()
 }
 
 /// Opens Settings on its first page (General) from the guide.
@@ -449,7 +467,7 @@ fn ipad_settings_show_no_backup_rows() {
     iptv_app::set_pickers_for_test(iptv_app::Pickers::of(
         iptv_core::capabilities::Platform::Ipad,
     ));
-    let mut fixture = crate::personalization::start(home, Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, Settings::default(), true);
     let app = &mut fixture.app;
     open_settings(app);
     for label in ["Back up", "Restore a backup"] {
@@ -468,7 +486,7 @@ fn each_backup_action_follows_its_own_picker() {
         create: true,
         open: false,
     });
-    let mut fixture = crate::personalization::start(home, Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, Settings::default(), true);
     {
         let app = &mut fixture.app;
         open_settings(app);
@@ -483,7 +501,7 @@ fn each_backup_action_follows_its_own_picker() {
         create: false,
         open: true,
     });
-    let mut app = start_app();
+    let mut app = start_app_manual();
     step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -506,7 +524,7 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
     let mut fixture = crate::personalization::launch_prepared(
         home,
         Settings::default(),
-        false,
+        true,
         |path, source| {
             let stored = path.parent().unwrap().join("playlists/generated/list.m3u");
             std::fs::create_dir_all(stored.parent().unwrap()).unwrap();
@@ -540,9 +558,16 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
         open_settings(app);
         step(app.wait_for(&message("Data and privacy")));
         step(app.on_pick_save_path(Some(archive.clone())));
-        app.on_dialog(|_| DialogAnswer::Press(word("Choose file…")));
+        app.answer_dialogs_myself();
+        let dialogs_before = app.screen().dialogs().len();
         step(app.press(&message("Back up")));
-        step(app.wait_for_within(&message("Backup saved"), Duration::from_secs(20)));
+        step(app.wait_until(
+            "backup confirmation dialog is shown",
+            Duration::from_secs(10),
+            |screen| screen.dialogs().len() > dialogs_before,
+        ));
+        step(app.answer_dialog(DialogAnswer::Press(word("Choose file…"))));
+        step(app.wait_for_within_fixed_clock(&message("Backup saved"), Duration::from_secs(60)));
         step(app.on_pick_paths(vec![archive.clone()]));
         schedule(app);
         assert!(pending.exists());
@@ -551,7 +576,7 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
     drop(app);
 
     iptv_app::set_pickers_for_test(iptv_app::Pickers::NONE);
-    let mut app = start_app();
+    let mut app = start_app_manual();
     step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -577,7 +602,10 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
         step(app.press_key("enter"));
         step(app.wait_for_gone("id:settings-editor", Duration::from_secs(3)));
     }
-    step(app.wait_for(&message("Scheduled restore canceled")));
+    step(app.wait_for_within_fixed_clock(
+        &message("Scheduled restore canceled"),
+        Duration::from_secs(60),
+    ));
     assert!(!pending.exists());
     let buttons = buttons.lock().unwrap().clone();
     assert_eq!(buttons.len(), 2, "{buttons:?}");
@@ -659,7 +687,7 @@ fn first_run_explains_backup_compatibility_and_keeps_the_scheduled_restore() {
     let Some(home) = isolated!() else { return };
     let root = home.data_dir();
     std::fs::create_dir_all(&root).unwrap();
-    let mut app = start_app_at(Size::new(px(400.), px(700.)));
+    let mut app = start_app_manual_at(Size::new(px(400.), px(700.)));
     step(app.wait_for("id:wizard-welcome"));
     exercise_compatibility_failures(&mut app, home.path(), &root, true);
     step(app.wait_for("id:wizard-welcome"));
@@ -675,7 +703,7 @@ fn first_run_explains_backup_compatibility_and_keeps_the_scheduled_restore() {
 #[test]
 fn settings_explains_backup_compatibility_and_keeps_current_data_and_scheduled_restore() {
     let Some(home) = isolated!() else { return };
-    let mut fixture = crate::personalization::start(home, Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, Settings::default(), true);
     open_settings(&mut fixture.app);
     let root = fixture.home.data_dir();
     let settings = std::fs::read(root.join("settings.json")).unwrap();
@@ -1099,6 +1127,7 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
     {
         let mut app = Headless::start(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
+            clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
             ..EngineConfig::new(Root::of::<MountableApp>())
         })
         .unwrap();
@@ -1126,6 +1155,8 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
         let callbacks_before = ui_callbacks.load(Ordering::SeqCst);
         step(app.press("id:unmount-app"));
         step(app.wait_for_gone("id:app-ui", Duration::from_secs(5)));
+        // real-time window for no runtime UI callback or backup write after root disposal
+        app.idle(Duration::from_millis(100)).unwrap();
         assert_eq!(
             ui_callbacks.load(Ordering::SeqCst),
             callbacks_before,
@@ -1158,6 +1189,7 @@ fn root_disposal_and_engine_drop_with_pending_backup_do_not_invoke_ui_callbacks(
     {
         let mut app = Headless::start(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
+            clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
             ..EngineConfig::new(Root::of::<iptv_app::App>())
         })
         .unwrap();

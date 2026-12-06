@@ -132,6 +132,7 @@ fn manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty() {
 
     let mut app = crate::headless::Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();

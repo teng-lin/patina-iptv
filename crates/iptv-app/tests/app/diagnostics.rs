@@ -48,7 +48,7 @@ fn send_logs_confirms_and_exports_redacted_diagnostics_with_last_panic() {
     )
     .unwrap();
 
-    let mut fixture = crate::personalization::start(home, Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, Settings::default(), true);
     let app = &mut fixture.app;
 
     log::info!(
@@ -84,6 +84,8 @@ fn send_logs_confirms_and_exports_redacted_diagnostics_with_last_panic() {
     ));
     step(app.press("text:Cancel"));
     step(app.wait_for_gone("text:Send a diagnostic log?", Duration::from_secs(3)));
+    // real-time window for canceled diagnostics export not to write a file
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(!exported_path.exists());
 
     // Confirming exports the header, prior panic and buffered redacted events.
@@ -153,7 +155,7 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
     iptv_app::install_diagnostics();
     iptv_app::set_pickers_for_test(iptv_app::Pickers::NONE);
 
-    let mut fixture = crate::personalization::start(home, Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, Settings::default(), true);
     let app = &mut fixture.app;
 
     log::info!(

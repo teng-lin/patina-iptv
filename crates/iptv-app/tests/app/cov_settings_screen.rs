@@ -633,8 +633,7 @@ fn leaving(app: &mut Headless) {
 #[test]
 fn favorites_bulk_removal_keeps_other_lists() {
     let Some(home) = isolated!() else { return };
-    let mut fixture =
-        crate::personalization::start(home, iptv_settings::Settings::default(), false);
+    let mut fixture = crate::personalization::start(home, iptv_settings::Settings::default(), true);
     let app = &mut fixture.app;
     crate::personalization::menu(app, "Manage favorites…");
     step(app.wait_for("text:/ · 3 of 3$/"));

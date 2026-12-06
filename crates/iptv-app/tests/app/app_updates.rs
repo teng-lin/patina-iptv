@@ -236,7 +236,7 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
@@ -483,7 +483,7 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_outside(
@@ -508,24 +508,18 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
     step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
     let schedule = iptv_runtime::backup::sibling(fixture.path.parent().unwrap(), "app-update")
         .join("schedule.json");
-    let deadline =
-        std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
     // The persistence worker can finish after the panel's final view update.
-    // Poll the file while pumping the app instead of waiting for a view update.
-    loop {
-        let skipped = std::fs::read(&schedule)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|state| state["skipped_version"] == "9.8.7");
-        if skipped {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "skipped version did not reach the durable update schedule"
-        );
-        step(app.wait(Duration::from_millis(10)));
-    }
+    // Wait on the durable file directly without advancing the clock.
+    step(app.wait_outside(
+        "skipped version did not reach the durable update schedule",
+        Duration::from_secs(60),
+        || {
+            std::fs::read(&schedule)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|state| state["skipped_version"] == "9.8.7")
+        },
+    ));
     step(app.press("id:settings-content >> text:Check for updates"));
     step(app.wait_for("text:/Latest version: 9.8.7/"));
     api.serve(503, "{}".into());
@@ -554,7 +548,7 @@ fn newer_release_without_matching_package_is_not_reported_as_up_to_date() {
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("text:A newer version is available, but there is no compatible package for this installation."));
@@ -583,7 +577,7 @@ fn the_launch_notice_uses_the_saved_palette_and_sits_at_the_bottom_center() {
         accent: *ACCENTS.iter().find(|a| a.name == "Red").unwrap(),
         background: *BACKGROUNDS.iter().find(|b| b.name == "Gray").unwrap(),
     };
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.wait_for("id:app-update-notice"));
     let surface = theme.notice().surface;
@@ -648,7 +642,7 @@ fn default_launch_notice_yes_triggers_update_and_about_hides_frequency_picker() 
     let Some(home) = isolated!() else { return };
     let api = Api::start();
     api.serve(200, release("9.8.7", true));
-    let mut fixture = personalization::launch(home, Settings::new(), false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, Settings::new(), true, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.wait_for(
         "id:app-update-notice >> text:A new version of Patina is available. Update now?",
@@ -726,12 +720,14 @@ fn default_launch_notice_physical_right_selects_no_without_opening_or_downloadin
     let Some(home) = isolated!() else { return };
     let api = Api::start();
     api.serve(200, release("9.8.7", true));
-    let mut fixture = personalization::launch(home, Settings::new(), false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, Settings::new(), true, |_| {}, |_| {});
     let app = &mut fixture.app;
     step(app.wait_for("id:app-update-notice"));
     step(app.press_key("right"));
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    // real-time window for No not to open a URL or start a download
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(
         !app.screen().matches("id:app-update-panel").unwrap(),
         "No dismisses rather than opening the update panel"
@@ -746,7 +742,7 @@ fn default_launch_notice_physical_right_selects_no_without_opening_or_downloadin
 fn closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus() {
     let Some(home) = isolated!() else { return };
     let api = Api::start();
-    let mut fixture = personalization::launch(home, Settings::new(), false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, Settings::new(), true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:Checking…"));
@@ -759,6 +755,8 @@ fn closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
         step(app.back());
     }
     step(app.wait_for("id:app-update-notice"));
+    // real-time window for no duplicate update HTTP request to arrive
+    app.idle(Duration::from_millis(300)).unwrap();
     assert_eq!(
         api.requests(),
         1,
@@ -804,7 +802,7 @@ fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable(
     settings
         .set("appearance.font_size", Value::choice("extra_large"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("text:/Latest version: 9.8.7/"));
@@ -923,6 +921,8 @@ fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable(
     }
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
+    // real-time window for Later not to open a URL or start a download
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(
         app.screen().opened_urls().is_empty(),
         "remote dismissal does not activate a download"
@@ -950,12 +950,14 @@ fn closing_a_manual_check_before_android_metadata_does_not_discard_it_under_neve
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     super::device_signals::report(app, "tv", false, true);
     about(app);
     step(app.wait_for("id:app-update-panel >> text:Checking…"));
     step(app.press("id:app-update-panel >> text:Later"));
+    // real-time window for no update HTTP request before Android metadata arrives
+    app.idle(Duration::from_millis(200)).unwrap();
     assert_eq!(api.requests(), 0);
     android_distribution(
         app,
@@ -994,7 +996,7 @@ fn first_discovery_failure_keeps_the_public_releases_browser_route() {
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:Update check failed. Try again."));
@@ -1020,7 +1022,7 @@ fn update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_not
     let mut fixture = personalization::launch_prepared(
         home,
         settings,
-        false,
+        true,
         |path, _| {
             crate::isolated::open_database(path)
                 .unwrap()
@@ -1043,9 +1045,13 @@ fn update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_not
     step(app.wait_for("id:app-update-notice"));
     step(app.press_key("enter"));
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    // real-time window for locked accept not to open a URL
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(app.screen().opened_urls().is_empty());
     step(app.back());
     step(app.wait_for("id:app-update-notice"));
+    // real-time window for canceled PIN not to open a URL
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(app.screen().opened_urls().is_empty());
     step(app.press_key("enter"));
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
@@ -1053,11 +1059,11 @@ fn update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_not
         step(app.press_key(digit));
     }
     step(app.press("id:parental-layer >> text:Continue"));
-    step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    step(app.wait_for_gone_fixed_clock("id:app-update-notice", Duration::from_secs(60)));
     let expected_url = yes_opens("9.8.7");
     step(app.wait_until(
         "Yes invokes the update action after PIN verification",
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         |screen| screen.opened_urls() == [expected_url.as_str()],
     ));
 }
@@ -1079,7 +1085,7 @@ fn legacy_weekly_setting_with_recent_check_still_checks_on_launch_and_prompts() 
     let mut fixture = personalization::launch_prepared(
         home,
         settings,
-        false,
+        true,
         move |path, _| {
             let schedule = iptv_runtime::backup::sibling(path.parent().unwrap(), "app-update")
                 .join("schedule.json");
@@ -1241,7 +1247,7 @@ fn a_signed_manifest_supplies_the_release_summary_and_a_forged_one_is_an_error()
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     // Devices without a browser read the signed plain-text summary here.
@@ -1748,7 +1754,7 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
-    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let mut fixture = personalization::launch(home, settings, true, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
@@ -1785,6 +1791,8 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     step(app.press_key("backspace"));
     step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
     step(app.wait_for("id:app-update-panel >> text:Update ready to install."));
+    // real-time window for canceled AppImage confirmation not to replace the file
+    app.idle(Duration::from_millis(300)).unwrap();
     assert_eq!(
         std::fs::read(&image).unwrap(),
         b"previous image",
@@ -1798,6 +1806,8 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     step(app.press_key("tab"));
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:app-update-prompt", Duration::from_secs(5)));
+    // real-time window for canceled desktop confirmation not to replace the file
+    app.idle(Duration::from_millis(100)).unwrap();
     assert_eq!(std::fs::read(&image).unwrap(), b"previous image");
     step(app.press("id:app-update-panel >> role:button[Install update]"));
     step(app.wait_for("id:app-update-prompt >> text:Install update?"));

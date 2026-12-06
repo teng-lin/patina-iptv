@@ -130,6 +130,7 @@ fn desktop_app() -> Headless {
     use nsh_core::platform::{Idiom, Os};
     let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = Idiom::Desktop;
@@ -191,7 +192,7 @@ fn closing_a_window_during_pin_recovery_passes_the_result_to_the_main_window() {
     let main_pin = "id:app-ui >> id:parental-layer";
     let secondary_row = "id:auxiliary-player-1 >> id:guide-row >> text:Channel Alpha";
     let secondary_pin = "id:auxiliary-player-1 >> id:parental-layer";
-    let wait = Duration::from_secs(20);
+    let wait = Duration::from_secs(60);
 
     app.wait_for(main_row).unwrap();
     app.right_click(main_row).unwrap();

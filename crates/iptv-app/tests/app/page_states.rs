@@ -18,6 +18,7 @@ fn open(state: &str, marker: &str) -> Headless {
 fn open_at(state: &str, marker: &str, idiom: Idiom, width: f32, height: f32) -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(width), px(height)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(iptv_app::mount_page_state(state).unwrap())
     };
     config.environment.idiom = idiom;

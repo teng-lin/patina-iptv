@@ -106,6 +106,7 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
     let mut t = T::new(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     });
     t.wait("text:/Synthetic Viewer/", 10);
@@ -138,6 +139,8 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
     t.key("backspace");
     t.press("text:Synthetic Amber East");
     t.wait("text:/Synthetic Unmatched Program/", 10);
+    // real-time window for no re-fetch of /guide.xml to arrive
+    t.app.idle(std::time::Duration::from_millis(200)).unwrap();
     assert!(!t.shows("text:/Changed After Probe/"));
     // Close returns to the original source screen; reopening starts a fresh request namespace.
     for _ in 0..3 {
@@ -191,6 +194,8 @@ fn inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices
     assert!(!t.shows("text:Guide evidence changed; inspect again"));
     t.press("text:Synthetic Extra >> nth=0");
     t.wait("text:/Synthetic Extra Program/", 10);
+    // real-time window for probe inspection not to write to SQLite
+    t.app.idle(std::time::Duration::from_millis(200)).unwrap();
     let store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
     assert_eq!(store.active_source().unwrap(), Some(sources[0]));
     assert!(store.epg_overrides(sources[1]).unwrap().is_empty());

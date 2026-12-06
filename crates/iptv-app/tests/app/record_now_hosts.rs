@@ -235,7 +235,7 @@ fn android_rail_follows_a_form_change_while_open() {
         return;
     };
     let (url, server) = local_capture();
-    let (mut app, _, _, _) = fixture(&home, Idiom::Tv, &url, None);
+    let (mut app, _, _, _) = crate::recordings::fixture_manual(&home, Idiom::Tv, &url, None);
     report(&mut app, "tv");
     step(app.open_guide_groups());
     let recordings = "id:navigation-rail >> label:Recordings";

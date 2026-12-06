@@ -43,7 +43,7 @@ fn continue_entry(app: &mut Headless) {
 fn wait(app: &mut Headless, text: &str) {
     step(app.wait_for_within(
         &format!("id:parental-layer >> text:{text}"),
-        Duration::from_secs(20),
+        Duration::from_secs(60),
     ));
 }
 fn settings_menu(app: &mut Headless) {
@@ -114,6 +114,7 @@ fn aggregate_playlist_reorder_requires_the_settings_pin() {
     drop(store);
     let mut app = Headless::start(nsh_engine::EngineConfig {
         viewport: nsh_core::Size::new(nsh_core::prelude::px(1920.0), nsh_core::prelude::px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -135,7 +136,10 @@ fn aggregate_playlist_reorder_requires_the_settings_pin() {
     reorder(app);
     digits(app, "2468");
     continue_entry(app);
-    step(app.wait_for("id:organization-screen >> text:Reorder playlists"));
+    step(app.wait_for_within_fixed_clock(
+        "id:organization-screen >> text:Reorder playlists",
+        Duration::from_secs(60),
+    ));
 }
 
 #[test]
@@ -153,7 +157,7 @@ fn an_open_playlist_menu_checks_the_settings_pin_again_before_changing_policy() 
     let fixture = personalization::launch_prepared(
         home,
         settings,
-        false,
+        true,
         |path, _| {
             crate::isolated::open_database(path)
                 .unwrap()
@@ -178,7 +182,7 @@ fn an_open_playlist_menu_checks_the_settings_pin_again_before_changing_policy() 
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "2468");
     continue_entry(&mut app);
-    step(app.wait_for("id:settings-screen"));
+    step(app.wait_for_within_fixed_clock("id:settings-screen", Duration::from_secs(60)));
     step(app.open_settings_playlists());
     step(
         app.press("id:settings-content >> role:button[More options for Synthetic personalization]"),
@@ -214,13 +218,18 @@ fn an_open_playlist_menu_checks_the_settings_pin_again_before_changing_policy() 
     wait(&mut app, "Enter parental PIN");
     step(app.press("id:parental-cancel"));
     step(app.wait_for(refresh));
+    // real-time window for canceled PIN not to write refresh_seconds to SQLite
+    app.idle(Duration::from_millis(200)).unwrap();
     assert_eq!(interval(), 0);
 
     step(app.press(refresh));
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "2468");
     continue_entry(&mut app);
-    step(app.wait_for("id:playlist-menu-panel >> text:Automatic refresh: every hour"));
+    step(app.wait_for_within_fixed_clock(
+        "id:playlist-menu-panel >> text:Automatic refresh: every hour",
+        Duration::from_secs(60),
+    ));
     assert_eq!(interval(), 3600);
 }
 
@@ -253,7 +262,7 @@ fn guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store() {
     let fixture = personalization::launch_prepared(
         home,
         settings,
-        false,
+        true,
         |path, source| {
             crate::isolated::open_database(path)
                 .unwrap()
@@ -312,7 +321,9 @@ fn guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store() {
             Some(pin) => {
                 digits(app, pin);
                 continue_entry(app);
-                step(app.wait_for("id:settings-screen"));
+                step(
+                    app.wait_for_within_fixed_clock("id:settings-screen", Duration::from_secs(60)),
+                );
             }
             None => {
                 step(app.press("id:parental-cancel"));
@@ -335,6 +346,8 @@ fn guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store() {
         step(app.wait_for("text:Guide data · Synthetic personalization"));
     };
     open_settings(&mut app, None);
+    // real-time window for canceled PIN not to mutate guide data in SQLite
+    app.idle(Duration::from_millis(200)).unwrap();
     assert_eq!(snapshot(), before);
     // Unlocked as they open, the settings' grant covers the update and
     // the source edit made there.
@@ -363,6 +376,8 @@ fn guide_data_mutations_wait_for_pin_and_cancel_keeps_the_store() {
     let before_clear = snapshot();
     assert_eq!(before_clear.0.as_ref().unwrap().feeds[0].program_count, 1);
     open_settings(&mut app, None);
+    // real-time window for canceled PIN not to clear guide data in SQLite
+    app.idle(Duration::from_millis(200)).unwrap();
     assert_eq!(snapshot(), before_clear);
     open_settings(&mut app, Some("2468"));
     guide_data(&mut app);
@@ -386,7 +401,7 @@ fn setup_block_remote_unlock_change_and_recovery() {
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
-    let fixture = personalization::start(home, settings, false);
+    let fixture = personalization::start(home, settings, true);
     let (mut app, path, source) = (fixture.app, fixture.path, fixture.source);
     personalization::menu(&mut app, "Protect channel with PIN");
     wait(&mut app, "Choose a new PIN");
@@ -455,6 +470,8 @@ fn setup_block_remote_unlock_change_and_recovery() {
     );
     step(app.press_key("enter"));
     step(app.wait_for_gone("text:Blocked content", Duration::from_secs(3)));
+    // real-time window for canceled unblock not to remove parental block in SQLite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(
         !crate::isolated::open_database(&path)
             .unwrap()
@@ -496,7 +513,7 @@ fn setup_block_remote_unlock_change_and_recovery() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "2468");
     continue_entry(&mut app);
-    step(app.wait_for("id:wizard-form"));
+    step(app.wait_for_within_fixed_clock("id:wizard-form", Duration::from_secs(60)));
     step(app.back());
     step(app.wait_for_gone("id:wizard-form", Duration::from_secs(5)));
     step(app.close_settings());
@@ -528,7 +545,7 @@ fn setup_block_remote_unlock_change_and_recovery() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "8642");
     continue_entry(&mut app);
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone_fixed_clock("text:Enter parental PIN", Duration::from_secs(60)));
     // No credential or recovery code is persisted in the public settings JSON.
     let saved = std::fs::read_to_string(fixture.home.data_dir().join("settings.json")).unwrap();
     assert!(!saved.contains(&code));
@@ -553,7 +570,7 @@ fn six_digit_pins_by_dpad_and_number_keys() {
             Value::Enum("blocked_content_and_settings".into()),
         )
         .unwrap();
-    let fixture = personalization::start(home, settings, false);
+    let fixture = personalization::start(home, settings, true);
     let mut app = fixture.app;
     personalization::menu(&mut app, "Protect channel with PIN");
     wait(&mut app, "Choose a new PIN");
@@ -569,7 +586,7 @@ fn six_digit_pins_by_dpad_and_number_keys() {
     settings_menu(&mut app);
     wait(&mut app, "Enter parental PIN");
     keypad(&mut app, "246813");
-    step(app.wait_for("text:Parental control"));
+    step(app.wait_for_within_fixed_clock("text:Parental control", Duration::from_secs(60)));
     // Changing it on number keys: OK submits after the sixth digit.
     step(app.press("text:Parental control"));
     step(app.press("text:Set the PIN"));
@@ -590,7 +607,7 @@ fn six_digit_pins_by_dpad_and_number_keys() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "135790");
     step(app.press_key("enter"));
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone_fixed_clock("text:Enter parental PIN", Duration::from_secs(60)));
 }
 
 #[test]
@@ -607,7 +624,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
             Value::Enum("blocked_content_and_settings".into()),
         )
         .unwrap();
-    let fixture = personalization::start(home, settings, false);
+    let fixture = personalization::start(home, settings, true);
     let (mut app, path) = (fixture.app, fixture.path);
     personalization::menu(&mut app, "Protect channel with PIN");
     wait(&mut app, "Choose a new PIN");
@@ -632,7 +649,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     wait(&mut app, "Enter parental PIN");
     digits(&mut app, "2468");
     step(app.press_key("enter"));
-    step(app.wait_for("text:Parental control"));
+    step(app.wait_for_within_fixed_clock("text:Parental control", Duration::from_secs(60)));
     step(app.press("text:Parental control"));
     step(app.press("text:Set the PIN"));
     wait(&mut app, "Enter current PIN");
@@ -664,7 +681,7 @@ fn number_key_entry_protects_settings_and_changes_an_existing_pin() {
     wait(&mut app, "Incorrect PIN or recovery code");
     digits(&mut app, "1357");
     step(app.press_key("enter"));
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(20)));
+    step(app.wait_for_gone_fixed_clock("text:Enter parental PIN", Duration::from_secs(60)));
 }
 
 #[test]
@@ -675,7 +692,7 @@ fn parental_setting_without_pin_requires_setup_under_default_policy() {
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
     settings.set("guide.autoplay", Value::Bool(false)).unwrap();
-    let fixture = personalization::start(home, settings, false);
+    let fixture = personalization::start(home, settings, true);
     let mut app = fixture.app;
     // Ordinary settings open without a PIN under the default policy.
     settings_menu(&mut app);

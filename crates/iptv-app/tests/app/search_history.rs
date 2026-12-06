@@ -25,6 +25,7 @@ fn a_recent_search_shows_its_matches_again() {
          #EXTINF:-1 group-title=\"Local\",US : New Haven\nhttp://stream.example.test/3.m3u8\n";
     let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start(config).unwrap();
@@ -96,6 +97,7 @@ fn an_old_history_file_moves_into_the_store() {
     let start = || {
         Headless::start(EngineConfig {
             viewport: Size::new(px(1920.0), px(1080.0)),
+            clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
             ..EngineConfig::new(Root::of::<iptv_app::App>())
         })
         .unwrap()
@@ -154,7 +156,7 @@ fn keyboard_search_keeps_the_editor_and_reaches_named_results_at_narrow_width() 
     use nsh_core::platform::Idiom;
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = personalization::start(home, Settings::new(), false);
+    let mut fixture = personalization::start(home, Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_environment("desktop layout", |env| env.idiom = Idiom::Desktop));
     step(app.press_key("mod+f"));

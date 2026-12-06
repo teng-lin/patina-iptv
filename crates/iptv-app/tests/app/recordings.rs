@@ -42,7 +42,21 @@ pub(crate) fn fixture(
     iptv_library::SourceId,
     Option<(i64, i64)>,
 ) {
-    fixture_in(home, idiom, media_url, guide_fixture, "en")
+    fixture_in(home, idiom, media_url, guide_fixture, "en", false)
+}
+
+pub(crate) fn fixture_manual(
+    home: &crate::isolated::Home,
+    idiom: Idiom,
+    media_url: &str,
+    guide_fixture: Option<GuideFixture>,
+) -> (
+    Headless,
+    std::path::PathBuf,
+    iptv_library::SourceId,
+    Option<(i64, i64)>,
+) {
+    fixture_in(home, idiom, media_url, guide_fixture, "en", true)
 }
 
 fn fixture_in(
@@ -51,6 +65,7 @@ fn fixture_in(
     media_url: &str,
     guide_fixture: Option<GuideFixture>,
     locale: &str,
+    manual: bool,
 ) -> (
     Headless,
     std::path::PathBuf,
@@ -153,6 +168,9 @@ fn fixture_in(
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    if manual {
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    }
     config.environment.idiom = idiom;
     config.environment.os = if idiom == Idiom::Desktop {
         nsh_core::platform::Os::MacOs
@@ -220,19 +238,21 @@ fn wait_for_jobs(
     what: &str,
     done: impl Fn(&[iptv_core::recording::Job]) -> bool,
 ) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    while !done(&jobs(path)) {
-        assert!(std::time::Instant::now() < deadline, "{what}");
-        app.idle(Duration::from_millis(200)).unwrap();
-    }
+    step(app.wait_outside(what, Duration::from_secs(60), || done(&jobs(path))));
 }
 
 /// Scheduling is retired (#273): no menu offers it, and jobs scheduled
 /// before stay listed and can be canceled, but not edited.
-fn exercise(home: crate::isolated::Home, idiom: Idiom) {
+fn exercise(home: crate::isolated::Home, idiom: Idiom, manual: bool) {
     use iptv_core::recording::Status;
-    let (mut app, path, source, _) =
-        fixture(&home, idiom, "https://example.test/generated.ts", None);
+    let (mut app, path, source, _) = fixture_in(
+        &home,
+        idiom,
+        "https://example.test/generated.ts",
+        None,
+        "en",
+        manual,
+    );
     crate::personalization::open_program_menu(&mut app);
     step(app.wait_for("text:Manage favorites…"));
     assert!(!app.shows("text:Schedule a recording…"));
@@ -294,6 +314,8 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
     // Back cancels and a later attempt needs its own confirmation.
     step(app.back());
     step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(2)));
+    // real-time window for a canceled delete not to remove a SQLite job
+    app.idle(Duration::from_millis(100)).unwrap();
     assert_eq!(jobs(&path).len(), 2);
     if idiom == Idiom::Tv {
         step(app.press_key("m"));
@@ -308,6 +330,7 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
     wait_for_jobs(&mut app, &path, "the one-off job is deleted", |jobs| {
         jobs.len() == 1 && jobs[0].id.0 == 2
     });
+    step(app.wait_for_gone("id:recording-delete-confirmation", Duration::from_secs(5)));
     step(app.back());
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(2)));
 }
@@ -317,27 +340,27 @@ fn tv_lists_and_cancels_scheduled_jobs_without_editing_them() {
     let Some(home) = isolated!() else {
         return;
     };
-    exercise(home, Idiom::Tv);
+    exercise(home, Idiom::Tv, true);
 }
 #[test]
 fn tablet_lists_cancels_and_deletes_scheduled_jobs_without_editing_them() {
     let Some(home) = isolated!() else {
         return;
     };
-    exercise(home, Idiom::Pad);
+    exercise(home, Idiom::Pad, true);
 }
 #[test]
 fn desktop_lists_cancels_and_deletes_scheduled_jobs_without_editing_them() {
     let Some(home) = isolated!() else {
         return;
     };
-    exercise(home, Idiom::Desktop);
+    exercise(home, Idiom::Desktop, true);
 }
 
 /// A future program offers no way to record it: not its menu, not the
 /// Record key, not its details.
 fn future_program(home: crate::isolated::Home, idiom: Idiom, listing: GuideFixture) {
-    let (mut app, path, _, _) = fixture(
+    let (mut app, path, _, _) = fixture_manual(
         &home,
         idiom,
         "https://example.test/generated.ts",
@@ -409,6 +432,8 @@ fn future_program(home: crate::isolated::Home, idiom: Idiom, listing: GuideFixtu
         Duration::from_secs(5),
     ));
     assert!(!app.screen().matches("id:recordings-screen").unwrap());
+    // real-time window for no recording job to be written to SQLite
+    app.idle(Duration::from_millis(400)).unwrap();
     assert!(jobs(&path).is_empty(), "no job is scheduled");
 }
 
@@ -441,6 +466,7 @@ fn stored_title_in_japanese_guide(home: crate::isolated::Home, title: &'static s
         "https://example.test/generated.ts",
         Some(GuideFixture::Listing(title)),
         "ja",
+        true,
     );
     step(app.wait_for(&format!("role:cell[{title}]")));
     step(app.wait_for("role:cell[情報なし]"));
@@ -494,7 +520,7 @@ fn long_press_on_a_current_program_offers_record_now_in_the_channel_menu() {
 fn details_record_on_a_current_program_records_now_without_a_form() {
     let Some(home) = isolated!() else { return };
     let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(
+    let (mut app, path, _, _) = fixture_manual(
         &home,
         Idiom::Pad,
         &url,
@@ -864,7 +890,7 @@ fn a_recordings_screen_opened_during_record_now_stays_open_after_save() {
 fn one_recording_list_keeps_scheduled_and_finished_jobs_visible() {
     let Some(home) = isolated!() else { return };
     let (mut app, path, source, _) =
-        fixture(&home, Idiom::Tv, "https://example.test/generated.ts", None);
+        fixture_manual(&home, Idiom::Tv, "https://example.test/generated.ts", None);
     use iptv_core::recording::{JobId, Request, Status};
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -952,7 +978,7 @@ fn channel_menu_offering(app: &mut Headless, cell: &str, item: &str) {
 fn record_key_and_channel_menu_start_and_stop_a_program_on_now() {
     let Some(home) = isolated!() else { return };
     let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(
+    let (mut app, path, _, _) = fixture_manual(
         &home,
         Idiom::Pad,
         &url,
@@ -1011,7 +1037,7 @@ fn record_key_and_channel_menu_start_and_stop_a_program_on_now() {
 fn channel_menu_cancels_a_job_scheduled_before_scheduling_was_retired() {
     use iptv_core::recording::{JobId, Request, Status};
     let Some(home) = isolated!() else { return };
-    let (mut app, path, source, expected) = fixture(
+    let (mut app, path, source, expected) = fixture_manual(
         &home,
         Idiom::Pad,
         "https://example.test/generated.ts",

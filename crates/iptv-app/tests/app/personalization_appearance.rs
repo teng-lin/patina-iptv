@@ -51,7 +51,7 @@ fn width(app: &Headless, id: &str) -> f32 {
 #[test]
 fn appearance_controls_apply_live_persist_and_change_actual_guide_geometry() {
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new(), false);
+    let mut f = start(home, Settings::new(), true);
     let app = &mut f.app;
     let before = app
         .screen()
@@ -139,7 +139,7 @@ fn appearance_controls_apply_live_persist_and_change_actual_guide_geometry() {
 fn the_about_page_shows_the_privacy_address_before_opening_and_after_browser_failure() {
     const URL: &str = "https://teng-lin.github.io/patina-iptv/privacy-policy/";
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, Settings::new(), false);
+    let mut fixture = start(home, Settings::new(), true);
     let app = &mut fixture.app;
     settings(app);
     step(app.press("text:About"));
@@ -181,7 +181,7 @@ fn the_about_update_action_keeps_manual_downloads_viewer_initiated() {
     let api = Api::start();
     // Keep the default launch discovery in flight while navigating the actual
     // About page; the manual check then joins or refreshes that owned request.
-    let mut fixture = start(home, Settings::new(), false);
+    let mut fixture = start(home, Settings::new(), true);
     let app = &mut fixture.app;
     settings(app);
     step(app.press("text:About"));

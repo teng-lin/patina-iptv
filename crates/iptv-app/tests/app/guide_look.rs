@@ -60,6 +60,7 @@ fn the_guide_uses_the_bundled_fonts_and_proportions() {
     }
     let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start(config).unwrap();

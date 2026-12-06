@@ -21,6 +21,7 @@ fn secondary_screens_use_the_shared_type() {
          #EXTINF:-1 group-title=\"News\",Test Channel Two\nhttp://stream.example.test/2.m3u8\n";
     let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start(config).unwrap();

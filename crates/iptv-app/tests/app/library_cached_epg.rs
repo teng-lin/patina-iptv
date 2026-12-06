@@ -83,6 +83,7 @@ fn cached_playlist_still_downloads_its_missing_guide_when_updates_are_on_request
     std::fs::write(&file, "#EXTM3U\n").unwrap();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -114,29 +115,27 @@ fn cached_playlist_still_downloads_its_missing_guide_when_updates_are_on_request
         .unwrap();
     let mut app = Headless::start(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
     app.wait_for_within("text:Independent guide refresh", Duration::from_secs(20))
         .unwrap();
-    let end = std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
-    loop {
-        let store = crate::isolated::open_database(&path).unwrap();
-        if store
-            .epg_guide(source)
-            .unwrap()
-            .unwrap()
-            .last_error
-            .is_some()
-        {
-            assert!(store.import_status(source).unwrap().last_error.is_none());
-            assert!(store.epg_guide(source).unwrap().unwrap().bound_channels > 0);
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < end,
-            "guide failure was not recorded"
-        );
-        app.wait(Duration::from_millis(50)).unwrap();
-    }
+    app.wait_outside(
+        "guide failure was not recorded",
+        Duration::from_secs(60),
+        || {
+            let store = crate::isolated::open_database(&path).unwrap();
+            store
+                .epg_guide(source)
+                .unwrap()
+                .unwrap()
+                .last_error
+                .is_some()
+        },
+    )
+    .unwrap();
+    let store = crate::isolated::open_database(&path).unwrap();
+    assert!(store.import_status(source).unwrap().last_error.is_none());
+    assert!(store.epg_guide(source).unwrap().unwrap().bound_channels > 0);
 }

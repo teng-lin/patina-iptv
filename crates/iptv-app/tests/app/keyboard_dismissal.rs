@@ -36,19 +36,19 @@ fn unfocused(app: &Headless, field: NodeId) -> bool {
         .any(|(id, command)| *id == field && matches!(command, Command::Blur))
 }
 
-fn fixture(here: &str) -> Option<personalization::Fixture> {
+fn fixture(here: &str, manual: bool) -> Option<personalization::Fixture> {
     let home = crate::isolated::run_with_env(here, &[("IPTV_TEST_FLOATING_IME", "1")])?;
     Some(personalization::start(
         home,
         iptv_settings::Settings::new(),
-        false,
+        manual,
     ))
 }
 
 #[test]
 fn search_blurs_only_after_the_floating_keyboard_was_shown_and_hidden() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here)) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), true) else {
         return;
     };
     let app = &mut fixture.app;
@@ -93,7 +93,7 @@ fn search_blurs_only_after_the_floating_keyboard_was_shown_and_hidden() {
 #[test]
 fn multiview_picker_blurs_after_the_floating_keyboard_is_hidden() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here)) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), false) else {
         return;
     };
     let app = &mut fixture.app;

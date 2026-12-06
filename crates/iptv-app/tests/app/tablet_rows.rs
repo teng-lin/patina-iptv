@@ -51,6 +51,7 @@ fn a_tablet_first_run_shows_whole_numbers_and_no_development_defaults() {
 
     let config = EngineConfig {
         viewport: Size::new(px(1280.0), px(800.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start(config).unwrap();

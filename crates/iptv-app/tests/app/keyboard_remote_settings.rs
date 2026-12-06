@@ -28,9 +28,9 @@ const AUTOPLAY: &str = "text:Play the focused channel by itself";
 /// The keys that seek in replays, now with the keys' settings.
 const SEEK_KEYS: &str = "text:Seek in replays with";
 
-fn fixture(here: &str, settings: Settings) -> Option<personalization::Fixture> {
+fn fixture(here: &str, settings: Settings, manual: bool) -> Option<personalization::Fixture> {
     let home = crate::isolated::run_with_env(here, &[("IPTV_TEST_DEVICE_SIGNALS", "1")])?;
-    let mut fixture = personalization::start(home, settings, false);
+    let mut fixture = personalization::start(home, settings, manual);
     step(fixture.app.set_viewport(Size::new(px(1280.0), px(720.0))));
     fixture.app.settle();
     Some(fixture)
@@ -118,7 +118,7 @@ fn a_touch_only_phone_has_no_keys_page() {
     fn here() {}
     let mut settings = Settings::new();
     settings.set("guide.autoplay", Value::Bool(true)).unwrap();
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), settings) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), settings, false) else {
         return;
     };
     let app = &mut fixture.app;
@@ -154,7 +154,8 @@ fn a_touch_only_phone_has_no_keys_page() {
 #[test]
 fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new(), true)
+    else {
         return;
     };
     let path = fixture.path.with_file_name("settings.json");
@@ -195,7 +196,8 @@ fn handheld_replay_jumps_are_editable_in_advanced_without_connected_keys() {
 #[test]
 fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new(), true)
+    else {
         return;
     };
     let app = &mut fixture.app;
@@ -235,7 +237,8 @@ fn a_keyboard_attached_to_a_tablet_shows_keyboard_settings_at_once() {
 #[test]
 fn a_d_pad_shows_remote_settings_with_every_key() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new(), true)
+    else {
         return;
     };
     let app = &mut fixture.app;
@@ -253,7 +256,8 @@ fn a_d_pad_shows_remote_settings_with_every_key() {
 #[test]
 fn a_desktop_keeps_keyboard_settings_and_puts_zapping_in_advanced() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new(), true)
+    else {
         return;
     };
     let app = &mut fixture.app;
@@ -281,7 +285,8 @@ fn a_desktop_keeps_keyboard_settings_and_puts_zapping_in_advanced() {
 #[test]
 fn a_tv_keeps_remote_settings_and_puts_zapping_in_advanced() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new()) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), Settings::new(), true)
+    else {
         return;
     };
     let app = &mut fixture.app;
@@ -311,7 +316,7 @@ fn a_hold_is_offered_where_keys_report_their_release() {
     let mut fixture = personalization::launch(
         home,
         settings,
-        false,
+        true,
         |config| config.viewport = Size::new(px(1280.0), px(720.0)),
         |_| {},
     );

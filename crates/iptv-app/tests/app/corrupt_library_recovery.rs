@@ -39,6 +39,7 @@ fn start_app() -> Headless {
     let size = Size::new(px(1280.0), px(720.0));
     let mut config = EngineConfig {
         viewport: size,
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.window = size;
@@ -227,6 +228,8 @@ fn corrupt_library_start_fresh_requires_confirmation_defaults_to_cancel_and_open
     // Initial focus on confirmation MUST be Cancel: pressing Enter cancels without moving files.
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:store-recovery-confirm-fresh", Duration::from_secs(3)));
+    // real-time window for canceled start-fresh not to move iptv.sqlite
+    app.idle(Duration::from_millis(100)).unwrap();
     assert!(app.screen().matches("id:store-startup-failure").unwrap());
     assert_eq!(fs::read(&db_path).unwrap(), db_at_recovery);
     assert!(!root.join("recovered").exists());

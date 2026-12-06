@@ -59,9 +59,9 @@ fn expect(app: &mut Headless, signals: &str) {
     );
 }
 
-fn fixture(here: &str) -> Option<personalization::Fixture> {
+fn fixture(here: &str, manual: bool) -> Option<personalization::Fixture> {
     let home = crate::isolated::run_with_env(here, &[("IPTV_TEST_DEVICE_SIGNALS", "1")])?;
-    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), false);
+    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), manual);
     step(fixture.app.set_viewport(Size::new(px(1280.0), px(720.0))));
     fixture.app.settle();
     Some(fixture)
@@ -70,7 +70,7 @@ fn fixture(here: &str) -> Option<personalization::Fixture> {
 #[test]
 fn each_form_factor_reaches_the_gates() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here)) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), true) else {
         return;
     };
     let app = &mut fixture.app;
@@ -94,7 +94,7 @@ fn each_form_factor_reaches_the_gates() {
 #[test]
 fn a_window_class_change_reaches_the_gates() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here)) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), true) else {
         return;
     };
     let app = &mut fixture.app;
@@ -127,7 +127,7 @@ fn a_narrow_android_tablet_keeps_its_scale_and_a_tv_uses_its_reported_form() {
     ) else {
         return;
     };
-    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), false);
+    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_viewport(Size::new(px(490.0), px(660.0))));
     step(app.set_environment("narrow Android window", |env| {
@@ -146,7 +146,7 @@ fn a_narrow_android_tablet_keeps_its_scale_and_a_tv_uses_its_reported_form() {
 #[test]
 fn a_keyboard_attach_and_detach_keeps_the_strip_focus() {
     fn here() {}
-    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here)) else {
+    let Some(mut fixture) = fixture(std::any::type_name_of_val(&here), false) else {
         return;
     };
     let app = &mut fixture.app;
@@ -188,7 +188,7 @@ fn ipad_keyboard_reports_attach_and_detach_without_changing_form_factor() {
     ) else {
         return;
     };
-    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), false);
+    let mut fixture = personalization::start(home, iptv_settings::Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
     for keyboard in [false, true, false] {

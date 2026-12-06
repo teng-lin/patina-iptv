@@ -56,13 +56,13 @@ impl Words {
 }
 
 /// The app with the personalization playlist, in `language` on `clock`.
-fn start_in(home: crate::isolated::Home, language: &str, clock: &str) -> Fixture {
+fn start_in(home: crate::isolated::Home, language: &str, clock: &str, manual: bool) -> Fixture {
     let mut initial = Settings::new();
     initial
         .set("general.language", Value::text(language))
         .unwrap();
     initial.set("general.clock", Value::choice(clock)).unwrap();
-    personalization::start(home, initial, false)
+    personalization::start(home, initial, manual)
 }
 
 #[track_caller]
@@ -102,7 +102,7 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
     initial.set("general.language", Value::text("en")).unwrap();
     let exposure = crate::accessibility_visibility::Exposure::default();
     let observed = exposure.clone();
-    let mut fixture = personalization::start_with_setup(home, initial, false, move |app| {
+    let mut fixture = personalization::start_with_setup(home, initial, true, move |app| {
         app.observe(move |_, batch| observed.record(batch));
     });
     let app = &mut fixture.app;
@@ -203,7 +203,7 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
 fn playlists_organization_and_failures_speak_the_interface_language() {
     let Some(home) = isolated!() else { return };
     let de = Words::of("de");
-    let mut fixture = start_in(home, "de", "auto");
+    let mut fixture = start_in(home, "de", "auto", true);
     let playlist = fixture.home.path().join("synthetic.m3u");
     let app = &mut fixture.app;
     // The ruler's date: German names and order, and its 24-hour clock.
@@ -254,6 +254,10 @@ fn playlists_organization_and_failures_speak_the_interface_language() {
     shown(app, &de.t("Hidden"));
     step(app.press("id:organization-row-0"));
     press(app, &de.t("Show group"));
+    step(app.wait_for(&format!(
+        "id:organization-row-0 >> text:{}",
+        de.t("Visible")
+    )));
     step(app.back());
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(3)));
     // A refresh that fails says so, and why, in German. Refresh returns
@@ -324,7 +328,7 @@ fn pattern_free(text: &str) -> &str {
 fn custom_groups_and_guide_assignment_speak_the_interface_language() {
     let Some(home) = isolated!() else { return };
     let ru = Words::of("ru");
-    let mut fixture = start_in(home, "ru", "auto");
+    let mut fixture = start_in(home, "ru", "auto", true);
     let app = &mut fixture.app;
     step(app.wait_for(r"text:/^(пн|вт|ср|чт|пт|сб|вс), \d{1,2} \S+  \d\d:\d\d$/"));
     crate::personalization::open_program_menu(app);
@@ -402,7 +406,7 @@ fn custom_groups_and_guide_assignment_speak_the_interface_language() {
 fn backup_remote_keys_and_the_clock_speak_the_interface_language() {
     let Some(home) = isolated!() else { return };
     let ja = Words::of("ja");
-    let mut fixture = start_in(home, "ja", "h12");
+    let mut fixture = start_in(home, "ja", "h12", true);
     let app = &mut fixture.app;
     // The ruler: the Japanese date, then a 12-hour time with its half of
     // the day first.
@@ -416,11 +420,18 @@ fn backup_remote_keys_and_the_clock_speak_the_interface_language() {
     step(app.press(&format!("text:{} >> nth=0", ja.t("Settings"))));
     shown(app, &ja.t("Back up"));
     // Backing up asks first, in Japanese; the answer here is "Cancel".
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let seen = asked.clone();
     let cancel = ja.t("Cancel");
-    app.on_dialog(move |dialog| {
-        seen.lock().unwrap().push((
+    app.answer_dialogs_myself();
+    let dialogs_before = app.screen().dialogs().len();
+    press(app, &ja.t("Back up"));
+    step(app.wait_until(
+        "backup confirmation dialog is shown",
+        Duration::from_secs(10),
+        |screen| screen.dialogs().len() > dialogs_before,
+    ));
+    let (title, message, buttons) = {
+        let dialog = app.pending_dialog().expect("no dialog was shown");
+        (
             dialog.title.clone().unwrap_or_default(),
             dialog.message.clone().unwrap_or_default(),
             dialog
@@ -428,11 +439,9 @@ fn backup_remote_keys_and_the_clock_speak_the_interface_language() {
                 .iter()
                 .map(|button| button.text.clone())
                 .collect::<Vec<_>>(),
-        ));
-        DialogAnswer::Press(cancel.clone())
-    });
-    press(app, &ja.t("Back up"));
-    let (title, message, buttons) = asked.lock().unwrap().pop().expect("no dialog was shown");
+        )
+    };
+    step(app.answer_dialog(DialogAnswer::Press(cancel)));
     assert_eq!(title, ja.t("Back up Patina"));
     assert_eq!(
         message,
@@ -494,7 +503,7 @@ fn backup_remote_keys_and_the_clock_speak_the_interface_language() {
 fn a_settings_write_failure_is_localized_once_and_keeps_the_previous_value() {
     let Some(home) = isolated!() else { return };
     let de = Words::of("de");
-    let mut fixture = start_in(home, "de", "auto");
+    let mut fixture = start_in(home, "de", "auto", true);
     let path = fixture.path.parent().unwrap().join("settings.json");
     let saved = std::fs::read(&path).unwrap();
     // A directory in the temporary file's place makes publication fail on
@@ -531,7 +540,7 @@ fn a_settings_write_failure_is_localized_once_and_keeps_the_previous_value() {
     });
     step(app.press(&format!("text:{row}")));
     let notice = de.t("Settings could not be saved. Check storage permissions and try again.");
-    shown(app, &notice);
+    step(app.wait_for_within_fixed_clock(&format!("text:{notice}"), Duration::from_secs(60)));
     assert_eq!(
         std::fs::read(&path).unwrap(),
         saved,
@@ -567,7 +576,7 @@ fn pseudolocalized_labels_keep_their_accessible_name_at_large_text_sizes() {
     settings
         .set("appearance.font_size", Value::choice("extra_large"))
         .unwrap();
-    let mut fixture = personalization::start(home, settings, false);
+    let mut fixture = personalization::start(home, settings, true);
     let app = &mut fixture.app;
     let expanded = |source| iptv_app::pseudo_fixed_for_test(source).unwrap();
     shown(app, "★ Local A");
@@ -682,7 +691,7 @@ fn long_channel_order_values_fit_the_menu_at_large_text_sizes() {
     let mut fixture = personalization::launch_prepared(
         home,
         settings,
-        false,
+        true,
         |path, source| {
             crate::isolated::open_database(path)
                 .unwrap()
@@ -723,7 +732,7 @@ fn long_channel_order_values_fit_the_menu_at_large_text_sizes() {
 #[test]
 fn cjk_settings_help_and_live_language_labels_do_not_fall_back_to_english() {
     let Some(home) = isolated!() else { return };
-    let mut fixture = start_in(home, "ja", "auto");
+    let mut fixture = start_in(home, "ja", "auto", true);
     let app = &mut fixture.app;
     let ja = Words::of("ja");
     rail(app);

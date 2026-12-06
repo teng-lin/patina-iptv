@@ -11,7 +11,7 @@ use nsh_core::{Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 pub const M3U: &str = "#EXTM3U\n\
                        #EXTINF:-1 group-title=\"News\" tvg-logo=\"http://example.test/logo.svg\",Local A\n\
@@ -42,21 +42,27 @@ pub fn saved_settings(
     path: &Path,
     expected: impl Fn(&Settings) -> bool,
 ) -> Settings {
-    let deadline = Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
-    loop {
-        if let Ok(text) = std::fs::read_to_string(path)
-            && let Ok((settings, report)) = Settings::from_json(&text)
-            && report.is_clean()
-            && expected(&settings)
-        {
-            return settings;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "settings did not reach the expected durable state"
-        );
-        step(app.wait(Duration::from_millis(10)));
-    }
+    let accepted = std::cell::RefCell::new(None);
+    step(app.wait_outside(
+        "settings did not reach the expected durable state",
+        Duration::from_secs(60),
+        || {
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| Settings::from_json(&text).ok())
+                .is_some_and(|(settings, report)| {
+                    if report.is_clean() && expected(&settings) {
+                        *accepted.borrow_mut() = Some(settings);
+                        true
+                    } else {
+                        false
+                    }
+                })
+        },
+    ));
+    accepted
+        .into_inner()
+        .expect("wait_outside returned before matching settings")
 }
 /// `home`: the scenario's own (`isolated!()`).
 pub fn start(home: Home, settings: Settings, manual: bool) -> Fixture {
@@ -246,6 +252,7 @@ pub fn group(app: &mut Headless, name: &str) {
     step(app.open_guide_groups());
     step(app.wait_for(&format!("id:guide-groups >> text:{name}")));
     step(app.press(&format!("id:guide-groups >> text:{name}")));
+    step(app.wait_for(&format!("role:grid[{name}]")));
     step(app.press_key("right"));
 }
 #[track_caller]

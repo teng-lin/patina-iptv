@@ -480,7 +480,7 @@ fn wait_outside_advancing_count_only_shrinks() {
 /// Shrink-only cap on `thread::sleep` calls across `tests/app/` (excluding
 /// harness internals `isolated.rs` and `support.rs`). Prefer deterministic
 /// waits (`wait_outside`, `wait_for*`, manual-clock `run_for`) or latches.
-const TEST_THREAD_SLEEP_LIMIT: usize = 26;
+const TEST_THREAD_SLEEP_LIMIT: usize = 25;
 
 fn count_thread_sleeps(source: &str) -> usize {
     let tokens = rust_tokens(source);

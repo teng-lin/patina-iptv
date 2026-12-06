@@ -342,6 +342,7 @@ fn a_host_that_asks_before_leaving_confirms_recovery_after_details_close() {
     });
     let mut config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = nsh_core::platform::Idiom::Tv;

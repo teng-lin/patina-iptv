@@ -52,7 +52,7 @@ http://example.test/e
     let mut fixture = launch_playlist(
         home,
         Settings::new(),
-        false,
+        true,
         playlist,
         |path, source| {
             let mut store = crate::isolated::open_database(path).unwrap();
@@ -125,8 +125,11 @@ http://example.test/e
     let sport_scope = OrganizationScope::GroupChannels(sport.id);
 
     let pick = |app: &mut crate::Headless, label, sort| {
-        step(app.press(&format!("id:organization-sort >> text:/^(✓ )?{label}$/")));
+        let choice = format!("id:organization-sort >> text:/^(✓ )?{label}$/");
+        step(app.wait_for(&choice));
+        step(app.press(&choice));
         if sort == Sort::Manual {
+            step(app.wait_for("id:organization-screen >> text:Done"));
             step(app.press("id:organization-screen >> text:Done"));
         }
         step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
@@ -268,7 +271,7 @@ fn reorder_favorites(app: &mut crate::headless::Headless, row: usize) {
 #[test]
 fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new(), false);
+    let mut f = start(home, Settings::new(), true);
     let app = &mut f.app;
     group(app, "Favorites");
     reorder_favorites(app, 2);
@@ -345,6 +348,8 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     step(app.wait_for("text:Discard changes"));
     step(app.press("text:Discard changes"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    // real-time window for discarded draft not to persist to SQLite
+    app.idle(Duration::from_millis(300)).unwrap();
     open_inline_order(app);
     step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local A"));
     step(app.back());
@@ -356,6 +361,8 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     // Custom positions are only activated by saving the editor.
     step(app.press("id:organization-screen >> text:Close"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+    // real-time window for closed editor not to persist Custom order to SQLite
+    app.idle(Duration::from_millis(300)).unwrap();
     menu(app, "/^Channel order:/");
     step(app.wait_for("text:✓ Playlist order"));
     step(app.press("text:Custom order"));
@@ -371,7 +378,7 @@ fn tv_reorders_channels_in_the_guide_and_grabs_only_after_ok() {
     use nsh_core::platform::Idiom;
 
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new(), false);
+    let mut f = start(home, Settings::new(), true);
     let app = &mut f.app;
     step(app.set_environment("a TV", |env| env.idiom = Idiom::Tv));
     step(app.press_key("tab"));
@@ -486,7 +493,7 @@ fn custom_channel_order_from_a_group_menu_opens_the_drag_editor() {
     };
 
     let Some(home) = isolated!() else { return };
-    let mut f = start(home, Settings::new(), false);
+    let mut f = start(home, Settings::new(), true);
     let app = &mut f.app;
     step(app.set_environment("a Linux desktop", |env| {
         env.os = Os::Linux;
@@ -658,7 +665,7 @@ fn tablet_channel_grip_keeps_a_diagonal_drag_across_the_timeline() {
     use nsh_core::{geometry::point, platform::Idiom, prelude::px};
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, Settings::new(), false);
+    let mut fixture = start(home, Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_environment("Android tablet", |env| {
         env.idiom = Idiom::Pad;
@@ -688,7 +695,7 @@ fn tablet_channel_drop_uses_the_position_delivered_on_finger_up() {
     };
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, Settings::new(), false);
+    let mut fixture = start(home, Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_environment("iPad", |env| {
         env.idiom = Idiom::Pad;
@@ -745,7 +752,7 @@ fn channel_context_reorders_inline_with_the_pointer() {
     use nsh_core::{geometry::point, platform::Idiom, prelude::px};
 
     let Some(home) = isolated!() else { return };
-    let mut fixture = start(home, Settings::new(), false);
+    let mut fixture = start(home, Settings::new(), true);
     let app = &mut fixture.app;
     step(app.set_environment("desktop input", |env| {
         env.idiom = Idiom::Desktop;

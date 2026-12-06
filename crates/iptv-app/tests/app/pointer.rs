@@ -526,6 +526,9 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
+    if device == Idiom::Tv {
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    }
     config.environment.idiom = device;
     config.environment.os = if device == Idiom::Desktop {
         nsh_core::platform::Os::Linux

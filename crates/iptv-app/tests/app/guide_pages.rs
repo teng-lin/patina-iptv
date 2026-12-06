@@ -57,6 +57,7 @@ fn older_days_are_read_in_when_browsing_back() {
 
     let config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start(config).unwrap();

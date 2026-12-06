@@ -55,6 +55,7 @@ fn choosing_a_channels_guide_data() {
     );
     let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut t = T::new(config);
@@ -163,6 +164,7 @@ fn back_to_one(t: &mut T) {
 
 fn lists_and_narrows(t: &mut T) {
     open_three(t);
+    t.wait("text:5 shown · OK to switch", 5);
     for text in [
         "Now: no guide channel matches it",
         "Tap the field to search, a row to choose it",
@@ -198,7 +200,11 @@ fn lists_and_narrows(t: &mut T) {
     t.submit();
     t.key("enter");
     // Nothing stored for it yet: the guide downloads, then shows it.
-    t.wait("text:Saved; the guide is downloading to show it", 5);
+    let notice = t.app.wait_for_within_fixed_clock(
+        "text:Saved; the guide is downloading to show it",
+        std::time::Duration::from_secs(60),
+    );
+    t.ok("Saved; the guide is downloading to show it", notice);
     back_to_one(t);
     t.wait("text:Alt Bulletin", 15);
 }
@@ -206,6 +212,7 @@ fn lists_and_narrows(t: &mut T) {
 fn choices(t: &mut T, database: &std::path::Path) {
     open_three(t);
     t.wait("text:Now: Alt News (Alt Guide, chosen by you)", 2);
+    t.wait("text:5 shown · OK to switch", 5);
     assert!(t.shows("text:alt-news · Alt Guide · in use"));
     // Keys: the hint; the current choice again closes it, saving nothing.
     t.key("pagedown");
@@ -224,7 +231,11 @@ fn choices(t: &mut T, database: &std::path::Path) {
     let harbour = t.app.screen().count("text:Quiet Harbour").unwrap();
     open_three(t);
     t.press("text:Guide One");
-    t.wait("text:Guide data changed", 5);
+    let changed = t.app.wait_for_within_fixed_clock(
+        "text:Guide data changed",
+        std::time::Duration::from_secs(60),
+    );
+    t.ok("Guide data changed", changed);
     back_to_one(t);
     t.count("text:Quiet Harbour", harbour + 1, 5);
     assert!(!t.shows("text:Alt Bulletin"));
@@ -236,6 +247,7 @@ fn choices(t: &mut T, database: &std::path::Path) {
     let held = iptv_app::hold_writer();
     assert!(held.wait_entered(std::time::Duration::from_secs(5)));
     t.press("text:No guide data");
+    t.wait("text:Applying…", 2);
     t.key("backspace");
     back_to_one(t);
     open_three(t);
@@ -258,6 +270,7 @@ fn choices(t: &mut T, database: &std::path::Path) {
         },
     );
     t.ok("old guide choice committed", result);
+    t.wait("text:5 shown · OK to switch", 5);
     assert!(
         t.shows(TITLE),
         "old assignment completion cannot close a reopened picker"
@@ -271,6 +284,7 @@ fn choices(t: &mut T, database: &std::path::Path) {
     t.press_beside("Automatic");
     back_to_one(t);
     open_three(t);
+    t.wait("text:5 shown · OK to switch", 5);
     for _ in 0..4 {
         t.key("up");
     }
@@ -358,6 +372,7 @@ fn guide_assign_handoff_held_key_cover_ime_and_accessibility() {
     );
     let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     let mut t = T::new(config);
