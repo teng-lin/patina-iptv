@@ -533,6 +533,24 @@ Include skipped matrix rows and the reason. This section is a procedure, not a
 blanket accessibility certification; untested host integrations and unobserved
 speech remain open validation limits.
 
+## Linux video presentation cadence
+
+On a visible 60 Hz Wayland monitor, run the following check alone with the
+pinned Linux libmpv runtime installed in the workspace. Keep the generated
+player window visible for the whole sample.
+
+```sh
+LD_LIBRARY_PATH="$PWD/target/mpv-runtime-linux/lib" python3 tools/ci/check-plan.py wayland-cadence
+```
+
+The test opens a generated 720p60 H.264 channel from the guide and checks the
+full-window player on a loopback stream. It requires an average of at least
+59 distinct presentation timestamps per second for video texture updates over
+15 seconds after warm-up. It also reports gaps longer than one and a half
+refresh intervals. The player follows the scale reported for its window. For
+comparisons, keep the same output, scale and window size across both builds. The headless
+Linux CI lane checks main and PiP surfaces, decoding and context recovery on X11.
+
 ## Reproducible performance journeys
 
 ### Running the journeys

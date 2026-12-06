@@ -110,7 +110,10 @@ pub(super) fn arrange_compact_window(size: Option<(f32, f32)>) {
 }
 
 /// The component NSH holds.
-struct Player(Rc<Inner>);
+struct Player {
+    inner: Rc<Inner>,
+    widget: gtk::Box,
+}
 
 impl Player {
     fn new(ctx: ComponentContext) -> Self {
@@ -141,7 +144,9 @@ impl Player {
             }
             glib::Propagation::Stop
         });
-        Player(inner)
+        let widget = super::gtk_surface::container();
+        widget.append(area);
+        Player { inner, widget }
     }
 }
 
@@ -164,16 +169,16 @@ fn realize(p: &Inner) {
 
 impl NativeComponent for Player {
     fn widget(&self) -> gtk::Widget {
-        self.0.video.0.clone().upcast()
+        self.widget.clone().upcast()
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
         if name == "popupSurface" {
             if let Some(surface) = value.and_then(Value::as_u64) {
-                super::gtk_pip::register_surface(surface as usize, self.0.id);
+                super::gtk_pip::register_surface(surface as usize, self.inner.id);
             }
         } else {
-            self.0.set_prop(name, value);
+            self.inner.set_prop(name, value);
         }
     }
 }

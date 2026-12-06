@@ -1,5 +1,5 @@
-//! Real Linux GTK/GL surfaces and a generated stream. Run in the explicit Xvfb
-//! lane, separate from the display-independent shell scenarios.
+//! Real Linux GTK/GL surfaces playing generated streams. The lifecycle lane
+//! runs under Xvfb. The cadence test uses a visible Wayland output.
 #![cfg(all(target_os = "linux", debug_assertions))]
 use gtk::{glib, prelude::*};
 use nsh_core::prelude::*;
@@ -119,6 +119,26 @@ fn areas(widget: &gtk::Widget) -> Vec<gtk::GLArea> {
     }
     found
 }
+fn assert_video_framebuffer(area: &gtk::GLArea) {
+    let window = area.root().and_downcast::<gtk::Window>().unwrap();
+    let surface = window.surface().expect("mapped player window");
+    let bounds = area.compute_bounds(&window).expect("video in window");
+    let backing_scale = area.scale_factor();
+    let scale = surface.scale();
+    for (allocation, extent) in [
+        (area.width(), bounds.width()),
+        (area.height(), bounds.height()),
+    ] {
+        let backing = f64::from(allocation * backing_scale);
+        let output = f64::from(extent) * scale;
+        // The child allocation is in integer logical pixels. Allow that
+        // rounding plus subpixel error in GSK's single-precision transform.
+        assert!(
+            backing >= output - 0.01 && backing < output + f64::from(backing_scale) + 0.01,
+            "GL framebuffer spans {backing} pixels for {output:.2} physical output pixels"
+        );
+    }
+}
 struct Server {
     address: SocketAddr,
     requests: Arc<AtomicUsize>,
@@ -224,7 +244,7 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
     {
         return;
     }
-    let (directory, server) = generated_environment();
+    let (directory, server) = generated_environment(Clip::Lifecycle);
     let mut cleanup = Cleanup::default();
     let (main, view) = window(Root::of::<PlayerProbe>(), directory.path());
     cleanup.0.push((main.clone(), view.clone()));
@@ -238,6 +258,7 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
     });
     let primary = areas(&view.widget()).pop().expect("persistent player area");
     assert!(primary.is_realized());
+    assert_video_framebuffer(&primary);
     let context = primary.context().expect("native GL context");
     let original_requests = server.requests.load(Ordering::SeqCst);
     assert!(original_requests > 0);
@@ -250,6 +271,7 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
             .any(|a| a.is_realized() && a.context().is_some())
     });
     let shared = areas(&pip.widget()).pop().unwrap();
+    assert_video_framebuffer(&shared);
     assert_eq!(shared.context().unwrap(), context);
     assert_eq!(areas(&view.widget())[0], primary);
     assert_eq!(
@@ -295,7 +317,102 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
     wait("main surface teardown", || !primary.is_realized());
 }
 
-fn generated_environment() -> (tempfile::TempDir, Server) {
+/// Run on a visible 60 Hz Wayland output. The Xvfb lifecycle test exercises the
+/// ordinary composited fallback but has no hardware presentation feedback.
+#[test]
+#[cfg(feature = "test-support")]
+#[ignore = "requires a visible 60 Hz Wayland display"]
+fn native_wayland_video_keeps_up_with_60hz_presentation() {
+    if !isolated_native("native_wayland_video_keeps_up_with_60hz_presentation") {
+        return;
+    }
+    run_selection(Clip::Cadence);
+}
+
+#[cfg(feature = "test-support")]
+fn measure_presentations(window: &gtk::Window, area: &gtk::GLArea) {
+    let bounds = area
+        .compute_bounds(window)
+        .expect("video inside the window");
+    assert!(
+        bounds.width() >= (window.width() - 1) as f32
+            && bounds.height() >= (window.height() - 1) as f32,
+        "the selected channel must fill the window (video {bounds:?}, window {}x{})",
+        window.width(),
+        window.height()
+    );
+    let surface = window.surface().expect("mapped Wayland window");
+    let display = surface.display();
+    assert_eq!(display.type_().name(), "GdkWaylandDisplay");
+    let monitor = display
+        .monitor_at_surface(&surface)
+        .expect("visible output");
+    let refresh = monitor.refresh_rate();
+    assert!(
+        (59_000..=61_000).contains(&refresh),
+        "requires a 60 Hz output, got {refresh} mHz"
+    );
+    let clock = area.frame_clock().unwrap();
+    let paintable = gtk::WidgetPaintable::new(Some(area));
+    let frames = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let collected = frames.clone();
+    let handler = paintable.connect_invalidate_contents(move |_| {
+        if let Some(timing) = clock.current_timings() {
+            collected.borrow_mut().push(timing);
+        }
+    });
+    const SAMPLE_SECONDS: i64 = 15;
+    let start = glib::monotonic_time() + 2_000_000;
+    let end = start + SAMPLE_SECONDS * 1_000_000;
+    // Observe both sides of the sample: the decoder warms up before it starts
+    // and the compositor can acknowledge the last paint after it ends.
+    wait("Wayland presentation sample", || {
+        glib::monotonic_time() >= end + 100_000
+    });
+    paintable.disconnect(handler);
+    let samples = frames.borrow();
+    let paints = samples
+        .iter()
+        .filter(|t| (start..end).contains(&t.frame_time()))
+        .count();
+    let mut presentations: Vec<_> = samples
+        .iter()
+        .map(|timing| timing.presentation_time())
+        .filter(|time| (start..end).contains(time))
+        .collect();
+    presentations.sort_unstable();
+    presentations.dedup();
+    let fps = presentations.len() as f64 / SAMPLE_SECONDS as f64;
+    let refresh_us = 1_000_000_000.0 / f64::from(refresh);
+    let long_gaps = presentations
+        .windows(2)
+        .filter(|pair| (pair[1] - pair[0]) as f64 > 1.5 * refresh_us)
+        .count();
+    eprintln!(
+        "generated video: {} presentations in {SAMPLE_SECONDS}s ({fps:.2} fps), {paints} GTK updates, \
+         {long_gaps} intervals longer than 1.5 refreshes, output scale {}",
+        presentations.len(),
+        surface.scale()
+    );
+    assert!(
+        fps >= 59.0,
+        "60 fps generated video presented at {fps:.1} fps"
+    );
+    assert_video_framebuffer(area);
+}
+
+#[derive(Clone, Copy)]
+enum Clip {
+    Lifecycle,
+    #[cfg(feature = "test-support")]
+    Cadence,
+}
+fn generated_environment(clip: Clip) -> (tempfile::TempDir, Server) {
+    let (size, fps, seconds, codec) = match clip {
+        Clip::Lifecycle => ((160, 90), 10, 120, "mpeg2video"),
+        #[cfg(feature = "test-support")]
+        Clip::Cadence => ((1280, 720), 60, 30, "libx264"),
+    };
     let _ = env_logger::Builder::new()
         .filter_level(log::LevelFilter::Info)
         .is_test(true)
@@ -314,12 +431,12 @@ fn generated_environment() -> (tempfile::TempDir, Server) {
                 "-f",
                 "lavfi",
                 "-i",
-                "testsrc2=s=160x90:r=10",
+                &format!("testsrc2=s={}x{}:r={fps}", size.0, size.1),
                 "-t",
-                "120",
+                &seconds.to_string(),
                 "-an",
                 "-c:v",
-                "mpeg2video",
+                codec,
                 "-f",
                 "mpegts"
             ])
@@ -341,13 +458,22 @@ fn native_selection_reaches_a_correlated_render_submission() {
     if !isolated_native("native_selection_reaches_a_correlated_render_submission") {
         return;
     }
+    run_selection(Clip::Lifecycle);
+}
+
+#[cfg(feature = "test-support")]
+fn run_selection(clip: Clip) {
     use iptv_providers::{
         SecretUrl,
         model::{M3uSourceConfig, Source, SourceConfig},
     };
     use iptv_store_sqlite::{DatabaseKey, SourcePolicy, Store};
     let home = tempfile::tempdir().unwrap();
-    let sample = std::env::var_os("IPTV_PERF_SAMPLE")
+    let shared_sample = match clip {
+        Clip::Lifecycle => std::env::var_os("IPTV_PERF_SAMPLE"),
+        Clip::Cadence => None,
+    };
+    let sample = shared_sample
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| home.path().join("selection.json"));
     if sample.exists() {
@@ -366,7 +492,7 @@ fn native_selection_reaches_a_correlated_render_submission() {
         std::env::set_var("IPTV_PERF_NATIVE_READY", &ready);
     }
     iptv_app::install_test_key([0x54; 32]);
-    let (directory, server) = generated_environment();
+    let (directory, server) = generated_environment(clip);
     let data = home.path().join(".local/share/iptv-rs");
     std::fs::create_dir_all(&data).unwrap();
     let _recording_host = RecordingHost(data.clone());
@@ -410,6 +536,12 @@ fn native_selection_reaches_a_correlated_render_submission() {
     settings
         .set("epg.update", iptv_settings::Value::choice("on_request"))
         .unwrap();
+    if matches!(clip, Clip::Cadence) {
+        // Enter in overlay mode opens the selected channel full-window.
+        settings
+            .set("guide.browse_mode", iptv_settings::Value::choice("overlay"))
+            .unwrap();
+    }
     std::fs::write(data.join("settings.json"), settings.to_json_string()).unwrap();
     let mut cleanup = Cleanup::default();
     let (main, view) = window(Root::of::<iptv_app::App>(), directory.path());
@@ -437,6 +569,10 @@ fn native_selection_reaches_a_correlated_render_submission() {
         evidence["counters"]["player_opens"], 1,
         "one actual App player open"
     );
+    if matches!(clip, Clip::Cadence) {
+        let area = areas(&view.widget()).pop().expect("active player area");
+        measure_presentations(&main, &area);
+    }
     drop(cleanup);
 }
 

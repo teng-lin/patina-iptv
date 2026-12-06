@@ -55,11 +55,7 @@ struct PipView(Rc<RefCell<Host>>);
 
 impl PipView {
     fn new() -> PipView {
-        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        frame.set_hexpand(true);
-        frame.set_vexpand(true);
-        frame.set_can_target(false);
-        frame.set_focusable(false);
+        let frame = super::gtk_surface::container();
         let host = Rc::new(RefCell::new(Host {
             frame,
             surface: None,

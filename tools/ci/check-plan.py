@@ -24,6 +24,7 @@ INSPECTION = "foundation_inspection::a_hundred_thousand_channel_analysis_keeps_d
 LATENCY = "store_latency::guide_input_stays_under_budget_while_the_database_writer_is_locked"
 BUSY_READER = "store_latency::a_store_read_does_not_wait_for_a_busy_writer"
 GTK_LIFECYCLE = "native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss"
+WAYLAND_CADENCE = "native_wayland_video_keeps_up_with_60hz_presentation"
 COVERAGE_FEATURES = "iptv-runtime/test-support,iptv-app/test-support"
 WASM_CLIPPY = ("cargo", "clippy", "--locked", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings")
 PERFORMANCE_HARNESSES = {"app", "native_player"}
@@ -571,6 +572,7 @@ def main(argv=None):
                             help="run one of the two parallel CI parts instead of the whole plan")
         action.add_argument("--app-tests", action="store_true",
                             help="also run the application harnesses in the macOS native tier")
+    actions.add_parser("wayland-cadence", help="measure native video on a visible 60 Hz Wayland display")
     actions.add_parser("format", help="check formatting of workspace packages only")
     inventory = actions.add_parser("inventory", help="print the shared crate inventory")
     inventory.add_argument("--kind", choices=("workspace", "libraries", "portable"), default="workspace")
@@ -586,6 +588,10 @@ def main(argv=None):
         print(" ".join(package_args(crates)) if options.cargo_args else "\n".join(crates))
     elif options.action == "coverage-args":
         print(" ".join(coverage_args()))
+    elif options.action == "wayland-cadence":
+        return run([step("wayland-cadence", "cargo", "test", "--locked", "-p", "iptv-app",
+                         "--features", "test-support", "--test", "native_player", WAYLAND_CADENCE,
+                         "--", "--ignored", "--exact", "--nocapture")])
     elif options.action == "format":
         failure_summary = Path(path) if (path := os.environ.get("IPTV_CI_FAILURE_SUMMARY")) else None
         return run(format_plan(), failure_summary=failure_summary)

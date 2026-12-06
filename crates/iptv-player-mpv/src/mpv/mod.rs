@@ -77,6 +77,8 @@ mod gtk_pip;
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 #[cfg_attr(test, allow(dead_code))]
 mod gtk_placement;
+#[cfg(target_os = "linux")]
+mod gtk_surface;
 #[cfg(all(target_os = "linux", not(test)))]
 mod x11;
 #[cfg(all(target_os = "linux", not(test)))]
