@@ -156,6 +156,7 @@ pub fn label(key: &str) -> &'static str {
         "general.restore" => tr("Restore a backup"),
         "general.reset_watch_time" => tr("Forget viewing time"),
         "general.restart" => tr("Restart the app"),
+        "general.playback_diagnostics" => tr("Playback diagnostics"),
         "general.send_logs" => tr("Send a diagnostic log"),
         "general.check_updates" => tr("Check for updates"),
         "general.about" => tr("About this app"),

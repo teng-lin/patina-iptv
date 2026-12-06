@@ -68,7 +68,11 @@ impl Drop for SourceObservation {
 }
 
 /// Player surface `surface` (0: the full-screen one).
-pub fn layer(store: PlayerStore, surface: usize) -> impl IntoElement {
+pub fn layer(
+    store: PlayerStore,
+    surface: usize,
+    playback_diagnostics: Signal<bool>,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let observation = SourceObservation {
         surface,
@@ -114,6 +118,11 @@ pub fn layer(store: PlayerStore, surface: usize) -> impl IntoElement {
         .top(move || px(rect_y(surface).1))
         .w(move || px(rect_w(surface).2))
         .h(move || px(rect_h(surface).3));
+    if crate::host::DESKTOP {
+        player = player.prop(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP, move || {
+            serde_json::json!(playback_diagnostics.get())
+        });
+    }
     // Desktop prototype routing metadata; the shared player wire stays unchanged.
     if crate::host::PLAYER_POPUPS {
         player = player.prop("popupSurface", move || serde_json::json!(surface));

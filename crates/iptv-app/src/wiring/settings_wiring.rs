@@ -23,7 +23,8 @@ pub(crate) fn refresh(owner: Owner) {
 
 /// Applies the settings that live in presentation state: colors and panel
 /// timeouts, now and after every change.
-pub fn bind(ui: nsh_core::prelude::Owner) {
+pub fn bind(ui: nsh_core::prelude::Owner) -> Signal<bool> {
+    let playback_diagnostics = signal(false);
     if let Some(rev) = crate::root::shared::settings_facts(ui) {
         settings::bind_revision(rev);
     }
@@ -32,6 +33,7 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
     }
     effect(move || {
         let s = read(ui);
+        playback_diagnostics.set(s.bool(keys::PLAYBACK_DIAGNOSTICS, &Target::Global));
         let theme = crate::theme::theme_of(&s);
         let timeouts = timeouts_of(
             &s,
@@ -54,6 +56,7 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
             );
         });
     });
+    playback_diagnostics
 }
 
 /// The player panels' auto-hide delays: fixed defaults except for TV

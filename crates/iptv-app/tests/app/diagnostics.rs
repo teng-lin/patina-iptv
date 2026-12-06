@@ -24,6 +24,50 @@ fn open_settings(app: &mut Headless) {
     step(app.wait_for("text:Clear history"));
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn playback_diagnostics_switch_updates_the_mounted_player_and_persists() {
+    let Some(home) = isolated!() else { return };
+    let mut props = None;
+    let mut fixture =
+        crate::personalization::start_with_setup(home, Settings::default(), false, |app| {
+            props = Some(crate::vod_library::observe_props(app));
+        });
+    let props = props.unwrap();
+    let app = &mut fixture.app;
+    let path = fixture.path.with_file_name("settings.json");
+    let observed = |enabled| {
+        props
+            .lock()
+            .unwrap()
+            .get(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP)
+            .and_then(serde_json::Value::as_bool)
+            == Some(enabled)
+    };
+    step(
+        app.wait_outside("diagnostics off on startup", Duration::from_secs(5), || {
+            observed(false)
+        }),
+    );
+    let player = crate::vod_library::player(app);
+    open_settings(app);
+    for enabled in [true, false] {
+        step(app.press("text:Playback diagnostics"));
+        step(app.wait_outside(
+            "player receives diagnostics preference",
+            Duration::from_secs(5),
+            || observed(enabled),
+        ));
+        crate::personalization::saved_settings(app, &path, |settings| {
+            settings.bool(
+                iptv_settings::keys::PLAYBACK_DIAGNOSTICS,
+                &iptv_settings::Target::Global,
+            ) == enabled
+        });
+        assert_eq!(crate::vod_library::player(app), player);
+    }
+}
+
 #[test]
 fn send_logs_confirms_and_exports_redacted_diagnostics_with_last_panic() {
     let Some(home) = isolated!() else { return };

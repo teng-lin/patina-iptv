@@ -130,6 +130,12 @@ pub static GENERAL: &[Setting] = &[
         boolean(false),
         key("Always use the HTTP relay for Chromecast. Your TV may need firewall access."),
     ),
+    general(
+        "privacy",
+        "general.playback_diagnostics",
+        boolean(false),
+        key("Record frame rates, dropped frames and buffering in the local diagnostic log every second during playback."),
+    ),
     // default: ours
     general(
         "privacy",

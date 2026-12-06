@@ -585,16 +585,19 @@ fn rig() -> Option<(tempfile::TempDir, Gpu)> {
 fn playback_stats_report_the_active_video() {
     const CHILD: &str = "IPTV_PLAYBACK_STATS_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
+        for mode in ["environment", "setting"] {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args([
                 "--exact",
                 "mpv::tests::playback_stats_report_the_active_video",
             ])
-            .env(CHILD, "1")
-            .env("IPTV_RS_PLAYBACK_STATS", "1")
-            .spawn()
-            .expect("start the playback stats test child");
-        assert_child_succeeds(child, PATIENCE * 2, "playback stats");
+            .env(CHILD, mode)
+            .env_remove("IPTV_RS_PLAYBACK_STATS");
+            if mode == "environment" {
+                cmd.env("IPTV_RS_PLAYBACK_STATS", "1");
+            }
+            assert_child_succeeds(cmd.spawn().unwrap(), PATIENCE * 2, "playback stats");
+        }
         return;
     }
 
@@ -628,6 +631,13 @@ fn playback_stats_report_the_active_video() {
         "source",
         json!({ "url": server.url("/stats.ts"), "token": 1 }),
     );
+    let from_settings = std::env::var(CHILD).as_deref() == Ok("setting");
+    if from_settings {
+        player.wait_state(Some(&gpu), "ready");
+        player.idle(Some(&gpu), 1100);
+        assert!(LOG.0.lock().unwrap().is_none());
+        player.set(crate::PLAYBACK_DIAGNOSTICS_PROP, json!(true));
+    }
     player.wait(
         Some(&gpu),
         "a playback stats sample with a decoded picture",
@@ -644,6 +654,23 @@ fn playback_stats_report_the_active_video() {
     assert!(sample["vo_drops"].is_u64());
     assert!(sample["decoder_drops"].is_u64());
     assert!(!sample.to_string().contains("/stats.ts"));
+    if from_settings {
+        player.set(crate::PLAYBACK_DIAGNOSTICS_PROP, json!(false));
+        // The pause command follows disable in the same worker queue.
+        player.set("paused", json!(true));
+        player.wait(Some(&gpu), "pause after disabling diagnostics", |p| {
+            p.prop(c"pause").as_deref() == Some("yes")
+        });
+        LOG.0.lock().unwrap().take();
+        player.idle(Some(&gpu), 1200);
+        assert!(LOG.0.lock().unwrap().is_none());
+        player.set(crate::PLAYBACK_DIAGNOSTICS_PROP, json!(true));
+        player.wait(Some(&gpu), "diagnostics resume on the same entry", |_| {
+            LOG.0.lock().unwrap().as_ref().is_some_and(|resumed| {
+                resumed["entry"] == sample["entry"] && resumed["paused"] == true
+            })
+        });
+    }
 }
 
 /// A source waits for the render context, then plays: `buffering`, then

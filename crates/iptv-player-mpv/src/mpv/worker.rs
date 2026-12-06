@@ -85,6 +85,7 @@ pub enum Cmd {
         options: Vec<(&'static str, String)>,
     },
     Stop,
+    PlaybackDiagnostics(bool),
     Set(&'static str, String),
     /// The HTTP options for the next load.
     Http {
@@ -282,7 +283,7 @@ fn run(
     bridge: &mut Bridge,
     guarded: &AtomicBool,
 ) {
-    let mut stats = PlaybackStats::opt_in();
+    let mut stats = PlaybackStats::new();
     loop {
         if quit.load(Ordering::Acquire) {
             return;
@@ -296,10 +297,13 @@ fn run(
         }
         // Waits for an event or a wake-up (`send`, `drop`), then takes
         // whatever else is queued.
+        let measure = bridge.guarded && stats.enabled(bridge.playback_diagnostics);
         let mut timeout = if sent {
             0.0
+        } else if measure {
+            stats.timeout()
         } else {
-            stats.as_ref().map_or(-1.0, PlaybackStats::timeout)
+            -1.0
         };
         loop {
             // SAFETY: a live handle; the event is valid until the next wait,
@@ -328,7 +332,6 @@ fn run(
                             // teardown and refuse subsequent source loads.
                             bridge.guarded = false;
                             guarded.store(false, Ordering::Release);
-                            stats = None;
                             sent |= tx
                                 .send(Note::GuardFailed {
                                     load: bridge.load_request.clone(),
@@ -363,9 +366,7 @@ fn run(
                         sent |= tx.send(Note::TransportError(code)).is_ok();
                     }
                     if let Some(note) = bridge.event(mpv, ev).or_else(|| convert(mpv, ev)) {
-                        if let Some(stats) = &mut stats {
-                            stats.note(&note, Instant::now());
-                        }
+                        stats.note(&note);
                         sent |= tx.send(note).is_ok();
                     }
                 }
@@ -374,7 +375,7 @@ fn run(
         if sent {
             notify();
         }
-        if let Some(stats) = &mut stats {
+        if measure && bridge.guarded {
             stats.sample(mpv);
         }
     }
@@ -383,6 +384,10 @@ fn run(
 /// Runs `cmd`; what it answers.
 fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge) -> Vec<Note> {
     match cmd {
+        Cmd::PlaybackDiagnostics(enabled) => {
+            bridge.playback_diagnostics = enabled;
+            Vec::new()
+        }
         #[cfg(all(test, target_os = "linux"))]
         Cmd::DisableBridge => {
             bridge.enabled = false;
@@ -637,6 +642,7 @@ struct Bridge {
     guard_fault: Option<GuardFault>,
     policy: super::Policy,
     guarded: bool,
+    playback_diagnostics: bool,
     enabled: bool,
     headers: Vec<(String, String)>,
     transport: Option<iptv_net::playback::PlaybackRelay>,
@@ -683,6 +689,7 @@ impl Bridge {
             guard_fault: None,
             policy: super::default_policy,
             guarded: true,
+            playback_diagnostics: false,
             enabled: !off,
             headers: Vec::new(),
             transport: None,

@@ -12,24 +12,28 @@ const INTERVAL: Duration = Duration::from_secs(1);
 const LOG_TARGET: &str = "iptv_player_mpv::playback_stats";
 
 pub(super) struct PlaybackStats {
+    from_env: bool,
     worker: u64,
     active: Option<(i64, Instant)>,
 }
 
 impl PlaybackStats {
-    pub(super) fn opt_in() -> Option<Self> {
+    pub(super) fn new() -> Self {
         static NEXT_WORKER: AtomicU64 = AtomicU64::new(1);
-        (std::env::var("IPTV_RS_PLAYBACK_STATS").as_deref() == Ok("1")
-            && log::log_enabled!(target: LOG_TARGET, log::Level::Info))
-        .then(|| Self {
+        Self {
+            from_env: std::env::var("IPTV_RS_PLAYBACK_STATS").as_deref() == Ok("1"),
             worker: NEXT_WORKER.fetch_add(1, Ordering::Relaxed),
             active: None,
-        })
+        }
     }
 
-    pub(super) fn note(&mut self, note: &Note, now: Instant) {
+    pub(super) fn enabled(&self, setting: bool) -> bool {
+        (setting || self.from_env) && log::log_enabled!(target: LOG_TARGET, log::Level::Info)
+    }
+
+    pub(super) fn note(&mut self, note: &Note) {
         match *note {
-            Note::Started(entry) => self.active = Some((entry, now + INTERVAL)),
+            Note::Started(entry) => self.active = Some((entry, Instant::now() + INTERVAL)),
             Note::Ended { entry, .. } if self.active.is_some_and(|(id, _)| id == entry) => {
                 self.active = None;
             }
@@ -95,28 +99,30 @@ mod tests {
     #[test]
     fn sampler_follows_the_active_playlist_entry() {
         let mut stats = PlaybackStats {
+            from_env: false,
             worker: 1,
             active: None,
         };
         let start = Instant::now();
-        let tick = start + INTERVAL;
         assert_eq!(stats.timeout(), -1.0);
-        stats.note(&Note::Started(10), start);
+        stats.note(&Note::Started(10));
+        let tick = stats.active.unwrap().1;
         assert_eq!(stats.due(start), None);
         assert_eq!(stats.due(tick), Some(10));
         assert_eq!(stats.due(tick), None);
 
-        stats.note(&Note::Bridged(11), tick);
+        stats.note(&Note::Bridged(11));
         assert_eq!(stats.timeout(), -1.0);
-        stats.note(&Note::Started(11), tick);
+        stats.note(&Note::Started(11));
+        let second_tick = stats.active.unwrap().1;
         let ended = |entry| Note::Ended {
             entry,
             reason: 0,
             error: 0,
         };
-        stats.note(&ended(10), tick);
-        assert_eq!(stats.due(tick + INTERVAL), Some(11));
-        stats.note(&ended(11), tick);
-        assert_eq!(stats.due(tick + INTERVAL), None);
+        stats.note(&ended(10));
+        assert_eq!(stats.due(second_tick), Some(11));
+        stats.note(&ended(11));
+        assert_eq!(stats.due(second_tick), None);
     }
 }

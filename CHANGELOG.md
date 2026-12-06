@@ -7,6 +7,11 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop users can turn on playback diagnostics in Settings to record frame rates,
+  dropped frames and buffering in the local diagnostic log.
+
 ### Fixed
 
 - Resuming the last-watched channel also restores its guide group when the

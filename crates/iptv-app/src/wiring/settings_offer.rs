@@ -17,6 +17,7 @@ pub const WIRED: &[&str] = &[
     "vod.autoplay_next_episode",
     "general.language",
     "general.double_back_to_exit",
+    "general.playback_diagnostics",
     "general.airplay_casting",
     "general.chromecast_provider_url",
     "general.chromecast_http_relay",
@@ -272,6 +273,17 @@ pub fn offer(device: Device, key: &str) -> Offer {
         return Offer::Hidden;
     }
     if matches!(key, "general.backup" | "general.restore") && !crate::root::backup::offered(key) {
+        return Offer::Hidden;
+    }
+    if key == "general.playback_diagnostics"
+        && (crate::host::is_tui_mode()
+            || !matches!(
+                host.platform,
+                iptv_core::capabilities::Platform::Linux
+                    | iptv_core::capabilities::Platform::Macos
+                    | iptv_core::capabilities::Platform::Windows
+            ))
+    {
         return Offer::Hidden;
     }
     if key == "general.send_logs"

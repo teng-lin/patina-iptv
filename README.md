@@ -569,8 +569,10 @@ Useful environment variables: `IPTV_RS_AUDIO=null` (mute),
 `IPTV_RS_HWDEC` (mpv `hwdec`), `RUST_LOG=info` (player state, never stream
 addresses).
 
-Launch the desktop app with `IPTV_RS_PLAYBACK_STATS=1` to sample active
-libmpv playback every second. Filter the local diagnostic log for
+On desktop, turn on **Settings → General → Data and privacy → Playback diagnostics**
+to sample active playback every second. The switch takes effect while a stream
+is playing and is saved for the next launch. For scripted runs,
+`IPTV_RS_PLAYBACK_STATS=1` enables sampling regardless of the switch. Filter the local diagnostic log for
 `iptv_player_mpv::playback_stats` to see one JSON record per sample. Each
 record includes decoded dimensions, frame rates, decoder, mpv drop counters,
 estimated demuxer buffer and input rate, and buffering and pause flags. Missing

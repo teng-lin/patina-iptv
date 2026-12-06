@@ -600,7 +600,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     crate::root::menu::bind(ui, menu);
     LiveTuneEpoch::new().provide();
     let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
-    settings_wiring::bind(ui);
+    let playback_diagnostics = settings_wiring::bind(ui);
     browse_playback::bind(ui);
     crate::root::rate_match::bind(ui, rate_match);
     crate::root::multiview::bind_picker(ui);
@@ -693,11 +693,11 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             guide_store,
             crate::kit::facts::Kit::new(shared.theme_facts(), chrome.input_facts()),
         ))
-        .child(video::layer(player_store, 0))
+        .child(video::layer(player_store, 0, playback_diagnostics))
         .children((1..player::SURFACES).map(move |s| {
             when(
                 move || multiview::mounted(ui, s) || player_windows::mounted(ui, s),
-                move || video::layer(player_store, s),
+                move || video::layer(player_store, s, playback_diagnostics),
             )
         }))
         .child(ui_layers(ui, stores, touch))

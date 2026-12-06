@@ -301,6 +301,7 @@ struct Inner {
     worker: RefCell<Option<Worker>>,
     /// A control thread that ended, kept until its replacement starts.
     dead: RefCell<Option<Worker>>,
+    playback_diagnostics: Cell<bool>,
     render: Cell<*mut ffi::mpv_render_context>,
     #[cfg(not(windows))]
     gl: Cell<Option<gl::Gl>>,
@@ -361,6 +362,7 @@ impl Inner {
             mpv,
             worker: RefCell::new(worker),
             dead: RefCell::default(),
+            playback_diagnostics: Cell::new(false),
             render: Cell::new(std::ptr::null_mut()),
             #[cfg(not(windows))]
             gl: Cell::new(None),
@@ -449,6 +451,13 @@ impl Inner {
 
     /// Prop `name` of the contract changed; any other name is ignored.
     fn set_prop(&self, name: &str, value: Option<&Value>) {
+        if name == crate::PLAYBACK_DIAGNOSTICS_PROP {
+            let enabled = value.and_then(Value::as_bool).unwrap_or(false);
+            if self.playback_diagnostics.replace(enabled) != enabled {
+                self.send(Cmd::PlaybackDiagnostics(enabled));
+            }
+            return;
+        }
         let Some(prop) = PlayerProp::from_wire(name) else {
             return;
         };
@@ -557,6 +566,7 @@ impl Inner {
             }
         };
         log::info!("iptv mpv {}: started a new control thread", self.id);
+        replacement.send(Cmd::PlaybackDiagnostics(self.playback_diagnostics.get()));
         *self.worker.borrow_mut() = Some(replacement);
         // The new thread has the handle's properties, not the old one's
         // HTTP options (they belong to its relay).
