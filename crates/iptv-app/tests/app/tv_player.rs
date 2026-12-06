@@ -79,9 +79,9 @@ fn the_remote_shows_one_time_line_a_banner_on_zap_the_card_on_ok_and_the_strip_o
     assert_eq!(count(&app, LINE), 1, "one time line");
     assert_eq!(count(&app, CARD) + count(&app, ACTIONS), 0, "no card");
 
-    // Down zaps: the banner again, for the next channel; it hides by
+    // Up zaps: the banner again, for the next channel; it hides by
     // itself (3 s).
-    step(app.press_key("down"));
+    step(app.press_key("up"));
     step(app.wait_for(&format!("{BANNER} >> text:/Test Channel Two$/")));
     assert_eq!(count(&app, LINE), 1);
     step(app.wait_for_gone(BANNER, Duration::from_secs(5)));
@@ -110,8 +110,8 @@ fn the_remote_shows_one_time_line_a_banner_on_zap_the_card_on_ok_and_the_strip_o
     step(app.press_key("backspace"));
     step(gone(&mut app, "text:Recently watched"));
 
-    // Up still zaps with the card up: the card follows the channel.
-    step(app.press_key("up"));
+    // Down zaps back with the card up: the card follows the channel.
+    step(app.press_key("down"));
     step(app.wait_for(&format!("{CARD} >> text:/Test Channel One$/")));
 
     // Menu opens the same bar as desktop/tablet, with remote focus on

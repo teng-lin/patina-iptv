@@ -1714,7 +1714,7 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
     );
     step(app.wait_for("id:auxiliary-player-1 >> label:Video"));
 
-    // Show the play bar in the secondary window, tap Next channel (Desk 04),
+    // Show the play bar in the secondary window, tap Next channel (Desk 06),
     // and let the play bar auto-hide before the switch delay fires so the
     // banner path runs when the stream opens.
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
@@ -1732,12 +1732,12 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
         Duration::from_secs(5),
     ));
 
-    // Once the switch delay elapses and Desk 04 opens, the banner must show
+    // Once the switch delay elapses and Desk 06 opens, the banner must show
     // even though `player.info_on_switch` is off.
     step(app.wait_outside(
-        "the secondary window switches to Desk 04",
+        "the secondary window switches to Desk 06",
         Duration::from_secs(5),
-        || surface_stream(&seen, 1).ends_with("/4.m3u8"),
+        || surface_stream(&seen, 1).ends_with("/6.m3u8"),
     ));
-    step(app.wait_for("id:auxiliary-player-1 >> id:player-banner >> text:/Desk 04/"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:player-banner >> text:/Desk 06/"));
 }

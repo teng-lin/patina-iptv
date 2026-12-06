@@ -803,7 +803,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     step(app.wait_for("text:The provider is refusing this stream for now."));
 
     // Zapping starts a new session: the card goes.
-    step(app.press_key("down"));
+    step(app.press_key("up"));
     step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
     step(app.wait_for("id:player-banner >> text:/Test Channel Two$/"));
     wait_live_source(&mut app, &props, &two);
@@ -878,7 +878,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     }
     step(app.back());
     step(app.wait_for_gone(STRIP, Duration::from_secs(1)));
-    step(app.press_key("up"));
+    step(app.press_key("down"));
     step(app.wait_for("id:player-banner >> text:/Test Channel One$/"));
     wait_live_source(&mut app, &props, &one);
     app.settle();

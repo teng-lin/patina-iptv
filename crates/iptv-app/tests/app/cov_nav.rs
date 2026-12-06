@@ -488,8 +488,8 @@ fn channel_list_keys(app: &mut Headless) {
     step(app.press_key("enter"));
     step(app.wait_for("text:2  Test Channel Two  ▶"));
     assert!(list_open(app.screen()));
-    // Ch+ zaps back to channel one, the list following.
-    step(app.press_key("="));
+    // Ch− zaps back to channel one, the list following.
+    step(app.press_key("-"));
     step(app.wait_until("following", WAIT, |s| lit(s, "1  Test Channel One  ▶")));
     // Space pauses and plays.
     step(app.press_key("space"));
@@ -734,7 +734,7 @@ fn multiview_keys(app: &mut Headless) {
     // Full screen again, then a zap: the session ends there.
     choose(app, "Full screen");
     gone(app, TILE);
-    step(app.press_key("="));
+    step(app.press_key("-"));
     step(app.wait(Duration::from_millis(300)));
     step(app.press_key("m"));
     step(app.wait_for("text:Multiview"));

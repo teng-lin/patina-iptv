@@ -420,10 +420,10 @@ fn channel_list_by_touch(app: &mut Headless) {
     step(app.wait_for(&format!("{GROUPS} >> text:All channels")));
     step(app.press(&format!("{GROUPS} >> text:All channels")));
     step(app.wait_for("text:4  Test Channel Four  ▶"));
-    // A tap beside the list closes it: Up then zaps (in the list it would
+    // A tap beside the list closes it: Down then zaps (in the list it would
     // move its focus).
     step(app.press(BESIDE));
-    step(app.press_key("up"));
+    step(app.press_key("down"));
     step(app.wait_for("text:3  Test Channel Three  ▶"));
 }
 
