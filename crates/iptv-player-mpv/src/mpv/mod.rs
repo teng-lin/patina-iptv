@@ -123,6 +123,20 @@ thread_local! {
     static POLICY: Cell<Policy> = const { Cell::new(default_policy) };
 }
 
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+thread_local! {
+    static FRESH_FRAMES: RefCell<Weak<Cell<u64>>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Count successful renders of new mpv pictures on this thread while the
+/// handle lives. The native cadence scenario runs one player in its own process.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub fn observe_fresh_video_frames() -> Rc<Cell<u64>> {
+    let frames = Rc::new(Cell::new(0));
+    FRESH_FRAMES.with_borrow_mut(|observer| *observer = Rc::downgrade(&frames));
+    frames
+}
+
 fn default_policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
     iptv_net::playback::PlaybackPolicy {
         public_only,
@@ -792,6 +806,10 @@ impl Inner {
         // pending non-redraw/non-repeat video frame as well as current entry identity.
         // SAFETY: this render context is live and this thread owns the GL context.
         let update = unsafe { ffi::mpv_render_context_update(render) };
+        #[cfg(all(target_os = "linux", feature = "test-support"))]
+        let observing = FRESH_FRAMES.with_borrow(Weak::upgrade);
+        #[cfg(all(target_os = "linux", feature = "test-support"))]
+        let pending_evidence = pending_evidence || observing.is_some();
         let fresh = if pending_evidence && update & ffi::MPV_RENDER_UPDATE_FRAME != 0 {
             let mut frame = ffi::mpv_render_frame_info {
                 flags: 0,
@@ -814,6 +832,13 @@ impl Inner {
         };
         let target = held.target(view, width, height);
         let rendered = Self::render_into(render, target.unwrap_or(view), width, height);
+        #[cfg(all(target_os = "linux", feature = "test-support"))]
+        if rendered
+            && fresh
+            && let Some(count) = observing
+        {
+            count.set(count.get() + 1);
+        }
         if target.is_some() {
             held.show(view, width, height);
         }

@@ -353,11 +353,15 @@ fn measure_presentations(window: &gtk::Window, area: &gtk::GLArea) {
         "requires a 60 Hz output, got {refresh} mHz"
     );
     let clock = area.frame_clock().unwrap();
-    let paintable = gtk::WidgetPaintable::new(Some(area));
+    let fresh = iptv_player_mpv::observe_fresh_video_frames();
+    let last = std::cell::Cell::new(fresh.get());
     let frames = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let collected = frames.clone();
-    let handler = paintable.connect_invalidate_contents(move |_| {
-        if let Some(timing) = clock.current_timings() {
+    let handler = clock.connect_after_paint(move |clock| {
+        let count = fresh.get();
+        if last.replace(count) != count
+            && let Some(timing) = clock.current_timings()
+        {
             collected.borrow_mut().push(timing);
         }
     });
@@ -369,7 +373,7 @@ fn measure_presentations(window: &gtk::Window, area: &gtk::GLArea) {
     wait("Wayland presentation sample", || {
         glib::monotonic_time() >= end + 100_000
     });
-    paintable.disconnect(handler);
+    clock.disconnect(handler);
     let samples = frames.borrow();
     let paints = samples
         .iter()
@@ -389,7 +393,7 @@ fn measure_presentations(window: &gtk::Window, area: &gtk::GLArea) {
         .filter(|pair| (pair[1] - pair[0]) as f64 > 1.5 * refresh_us)
         .count();
     eprintln!(
-        "generated video: {} presentations in {SAMPLE_SECONDS}s ({fps:.2} fps), {paints} GTK updates, \
+        "generated video: {} presentations in {SAMPLE_SECONDS}s ({fps:.2} fps), {paints} fresh mpv paints, \
          {long_gaps} intervals longer than 1.5 refreshes, output scale {}",
         presentations.len(),
         surface.scale()

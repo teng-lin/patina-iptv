@@ -545,8 +545,8 @@ LD_LIBRARY_PATH="$PWD/target/mpv-runtime-linux/lib" python3 tools/ci/check-plan.
 
 The test opens a generated 720p60 H.264 channel from the guide and checks the
 full-window player on a loopback stream. It requires an average of at least
-59 distinct presentation timestamps per second for video texture updates over
-15 seconds after warm-up. It also reports gaps longer than one and a half
+59 distinct presentation timestamps per second for freshly rendered mpv frames
+over 15 seconds after warm-up. Repaints of a retained video frame are excluded. It also reports gaps longer than one and a half
 refresh intervals. The player follows the scale reported for its window. For
 comparisons, keep the same output, scale and window size across both builds. The headless
 Linux CI lane checks main and PiP surfaces, decoding and context recovery on X11.

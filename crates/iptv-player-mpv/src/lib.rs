@@ -30,6 +30,9 @@ mod mpv;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", windows))]
 pub use mpv::{arrange_compact_window, compact_main_window, register};
 
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub use mpv::observe_fresh_video_frames;
+
 /// The main window turns compact or back: where this adapter draws no
 /// desktop window (Android's picture in picture is its host's system
 /// window, `PipHost.kt`), there is nothing to ask of the window system.

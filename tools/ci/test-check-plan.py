@@ -311,6 +311,10 @@ class Plan(unittest.TestCase):
         for name in ["workspace-tests", "workspace-doctests"]:
             self.assertNotIn("--ignored", self.by_name[name])
 
+    def test_wayland_cadence_requires_linux(self):
+        with patch.object(sys, "platform", "darwin"), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            checks.main(["wayland-cadence"])
+
     def test_exact_filters_name_existing_ignored_tests(self):
         sources = {
             checks.REPAIR: "crates/iptv-runtime/src/guide_repair/tests.rs",

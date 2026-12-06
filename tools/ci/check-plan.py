@@ -589,6 +589,8 @@ def main(argv=None):
     elif options.action == "coverage-args":
         print(" ".join(coverage_args()))
     elif options.action == "wayland-cadence":
+        if sys.platform != "linux":
+            parser.error("wayland-cadence requires a visible Linux Wayland display")
         return run([step("wayland-cadence", "cargo", "test", "--locked", "-p", "iptv-app",
                          "--features", "test-support", "--test", "native_player", WAYLAND_CADENCE,
                          "--", "--ignored", "--exact", "--nocapture")])
