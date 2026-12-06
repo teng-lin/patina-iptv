@@ -58,9 +58,9 @@ crates by what they may depend on.
                            ▼        │                        │
   Runtime   iptv-runtime: imports, the store, refresh,       │
             admission, recording ──────────────────► playback relay
-                           │ ports
+                           │
                            ▼
-  Adapters  network (iptv-net)   store (iptv-store-sqlite)   receivers (iptv-cast)
+  Adapters  network (iptv-net)   store (iptv-store-sqlite)
 ```
 
 - **The shell draws and the runtime owns.** The shell (`iptv-app`) turns
@@ -68,15 +68,18 @@ crates by what they may depend on.
   views from the stores. The runtime (`iptv-runtime`) owns everything
   durable or long-running: the catalog, the guide, settings, imports,
   recordings.
-- **Commands go down and events come back.** The shell sends the runtime
-  named commands through ports. Results return as `RuntimeEvent` values at
-  one file, `wiring/runtime_events.rs`.
-- **The player is a native component under the UI.** It never receives
-  provider credentials. It reads from a loopback relay in `iptv-net`
-  ([The video layer](#the-video-layer)).
+- **Commands go down and announcements come back.** The shell sends the
+  runtime named commands, and a command's result returns to its caller.
+  What the runtime announces on its own, such as a changed catalog or
+  schedule, arrives as `RuntimeEvent` values at one file,
+  `wiring/runtime_events.rs`.
+- **The player is a native component under the UI.** On native hosts it
+  never receives provider credentials: it reads from a loopback relay in
+  `iptv-net` ([The video layer](#the-video-layer)).
 - **Samsung TVs have two packages.** `hosts/tizen-nsh` runs this same shell
-  and runtime in the browser. `hosts/tizen` runs the bridge, a smaller
-  application in `iptv-web`, which is the supported app on Tizen 5.5.
+  and runtime in the browser and is experimental. `hosts/tizen` runs the
+  bridge, a smaller application in `iptv-web`, which is the supported app
+  on Tizen 5.5.
 
 ## Layers
 
@@ -431,7 +434,7 @@ State has four lifetimes, and each has one owner.
 | Presentation state | the focused program, the open panel and its timer, a wizard's step and its input | the feature's state holder, held by the front end | while the feature is open, across view rebuilds |
 | UI element state | a scroll offset in points, an animation's progress, a measured size | the view | until a rebuild |
 
-One press travels the same loop in both front ends. In the shell:
+One press through the shell:
 
 1. **Input.** NSH reports a keystroke. `iptv-app/src/shell/input.rs` turns
    it into an `iptv_nav::RemoteKey` with a phase, a `PressDetector` decides
@@ -443,12 +446,13 @@ One press travels the same loop in both front ends. In the shell:
    a transition is a method that is tested without a UI.
 3. **Effects.** A holder answers with an outcome or an effect as a value
    (`browse::Outcome`, `panels::Pick`, `WizardEffect`). The shell carries it
-   out: it tunes, sends the runtime a named command through a port, or
-   opens another feature. The runtime's results come back as events at
-   `runtime_events::apply`, which hands them on as values.
-4. **Views.** Each view reads the facts it needs from its store and
-   re-renders when they change. A view holds no state that matters after a
-   rebuild.
+   out: it tunes, sends the runtime a named command, or opens another
+   feature. A command's result returns to its caller. What the runtime
+   announces arrives as events at `runtime_events::apply`, which hands
+   them on as values.
+4. **Views.** Each region (header, rail, groups, grid, player panels)
+   reads the facts it needs from its store and re-renders when they
+   change. A view holds no state that matters after a rebuild.
 
 Focus is restored by content identity, never by list index. A list can be
 re-sorted, filtered or refreshed between two frames, so the state remembers
@@ -460,16 +464,29 @@ saved the same way, by its content key.
 
 ## Inside the shell
 
-`iptv-app` is the NSH front end and the composition root. Its design in
-three rules:
+`iptv-app` is the front end on NSH, the UI toolkit
+([The NSH boundary](#the-nsh-boundary)), and the composition root. Two NSH
+words recur below. A **signal** is a reactive value: a view that reads one
+re-renders when it changes. An **`Owner`** is the handle for a scope of the
+view tree. A window's root `Owner` identifies the window, and what is
+published on it is found by code running under it.
+
+The shell's design in three rules:
 
 1. **A feature's state lives in one store.** The store keeps its signals
-   private. Nothing else writes them.
+   private. Nothing else writes them. This holds for every store.
 2. **A view draws what its store hands it.** It reads facts and sends
-   commands. It does not call the runtime.
-3. **Everything outside a feature reaches it through a named function.**
-   Those functions are in `root/`, which also knows which window a call
-   came from.
+   commands. It does not call the runtime. This holds in `screens/` and
+   `library_ui/`. Views in `guide/`, `playback/` and `shell/` still depart
+   from it in counted places.
+3. **Other code reaches a store through a named function in `root/`.**
+   `root/` also knows which window a call came from. `shell/` itself, which
+   routes input and Back, may look a window's stores up directly. The
+   feature trees (`guide/`, `playback/`, `library_ui/`, `screens/`) do not
+   import one another.
+
+Where a rule is not fully met, the counts are in
+[Where the code departs from the rules](#where-the-code-departs-from-the-rules).
 
 ### Modules
 
@@ -478,7 +495,7 @@ All paths are under `crates/iptv-app/src/`.
 | Module | Holds |
 | --- | --- |
 | `stores/` | One file per feature store. Also `ports.rs` (service ports every store may use), `window.rs` (the window set) and `fakes/` (in-memory ports for tests). |
-| `shell/ports/` | The live implementation of each store's port, over the runtime or the host. |
+| `shell/ports/` | The live implementation of each store's port, over the runtime or the host. `shell/ports.rs` holds the live service ports. |
 | `root/` | Coordinators for workflows that span stores, and the named entry points other code calls. |
 | `library_ui/`, `screens/` | Views for playlist setup, library editing, search, recordings, on-demand, settings. |
 | `guide/`, `playback/` | Views and controllers for the guide and the player. |
@@ -490,15 +507,26 @@ All paths are under `crates/iptv-app/src/`.
 
 ```mermaid
 flowchart TD
-  input["shell/input: keys and touch"] --> root
-  views["Views: screens/, library_ui/, guide/, playback/"] -->|"read facts, send commands"| stores["Feature stores: stores/"]
-  ctl["Controllers: playback/, guide/"] -->|"named entry points"| root["root/: coordinators and the window boundary"]
+  keys["shell/input: keys"] --> root
+  keys --> ctl
+  views["Views"] -->|"read facts, send commands"| stores["Feature stores: stores/"]
+  ctl["Controllers: playback/, guide/"] -->|"entry points"| root["root/: coordinators and the window boundary"]
   root -->|"finds the window's store"| stores
+  root -->|"hooks"| ctl
   stores -->|"port traits"| ports["Live ports: shell/ports/"]
-  ports -->|"commands"| runtime["iptv-runtime"]
+  ports --> runtime["iptv-runtime and the host"]
   runtime -->|"RuntimeEvent"| events["wiring/runtime_events.rs"]
   events --> root
+  events --> ctl
+  views -.-> root
+  ctl -.-> runtime
+  root -.-> runtime
 ```
+
+Solid arrows are the design. Dotted arrows are paths that exist today and
+are counted: guide, playback and shell views that call `root/`, and
+controllers and coordinators that call the runtime without a port. Touch
+reaches a store through its view's callbacks.
 
 ### A feature, end to end
 
@@ -508,7 +536,7 @@ Search is a typical feature. It is five files:
 | --- | --- |
 | `stores/search.rs` | `SearchStore`: private signals, commands (`open`, `close`, `apply`), read-only facts (`is_open`, `read_screen`). It also declares `SearchPort` and `SearchHooks`. |
 | `shell/ports/search.rs` | `LiveSearchPort`: `SearchPort` over the runtime and the host. |
-| `stores/fakes/search.rs` | An in-memory `SearchPort` for store tests and page fixtures. |
+| `stores/fakes/search.rs` | An in-memory `SearchPort` for window and controller tests. |
 | `screens/search_view.rs` | The view: `layer(store, kit, touch, covered)`. |
 | `root/search.rs` | Entry points such as `open(owner)` and `key(owner, action)`, and `hooks(owner)`, which builds `SearchHooks`. |
 
@@ -520,22 +548,22 @@ A store owns one feature's state and is the only writer of it.
   facts. Its signals are private to its module.
 - **A port for I/O.** A store that needs the runtime or the host declares
   one narrow trait beside itself (`SearchPort`) and receives an
-  implementation at construction. It may name the runtime's value types.
-  It never holds the runtime.
+  implementation at construction. It may name value types of the runtime
+  and the host. It never holds the runtime.
 - **Hooks for other features.** What a store needs from another feature
   arrives as a callback in its hooks struct: a fact (`playing_channel`), an
   operation (`watch`), or a reaction (`return_to_browse`). The code that
   assembles the window fills them in. A store does not import another
   store.
-- **Shared service ports.** Four ports in `stores/ports.rs` serve every
-  store:
+- **Shared service ports.** Four ports in `stores/ports.rs` are available
+  to every store. Their live implementations are in `shell/ports.rs`:
 
 | Port | Purpose | Live implementation |
 | --- | --- | --- |
 | `TaskPort` | Spawn local async work bound to the app task owner | `LiveTaskPort` (`wiring::tasks::spawn_in_app`) |
 | `NoticePort` | Deliver typed `StoreNotice` values as localized toasts | `LiveNoticePort` (`kit::toast::notify`) |
 | `KeyboardPort` | Dismiss the on-screen keyboard | `LiveKeyboardPort` (`kit::input::dismiss_keyboard`) |
-| `ClipboardPort` | Copy text to the platform clipboard | `LiveClipboardPort` (`host::clipboard::copy`) |
+| `ClipboardPort` | Read plain text from the platform clipboard | `LiveClipboardPort` (`nsh_core::prelude::clipboard_string`) |
 
 The stores and the limits on their public APIs are listed in
 [`converted-stores.tsv`](../crates/iptv-app/tests/app/architecture-data/converted-stores.tsv)
@@ -556,33 +584,40 @@ pub(crate) fn layer(
 ) -> impl IntoElement
 ```
 
-A view does not look anything up, write another feature's state, or call
-the runtime. Three views also assemble what they draw and are the
-exception: the main shell in `shell/app.rs`, the secondary player window in
+The rule: a view does not look anything up, write another feature's
+state, or call the runtime. The views in `screens/` and `library_ui/` meet
+it, and a check holds them at zero. Views in `guide/`, `playback/` and
+`shell/` still call `root/` and, in counted places, the runtime or
+settings. Three views also combine assembly with drawing: the main shell
+in `shell/app.rs`, the secondary player window in
 `playback/player_windows.rs`, and the startup splash in
 `shell/startup_view.rs`.
 
 ### Windows and the window set
 
 The app has two kinds of window. The main window has every feature. A
-secondary player window (a detached player on a desktop) has a player of
-its own and little else.
+secondary player window, opened on a desktop, has its own guide and its
+own player presentation over one of the main window's player surfaces. It
+has no playlist setup, settings, recordings or cast. It is not picture in
+picture, which shows the main player in a second window
+([The video layer](#the-video-layer)).
 
 Each window publishes one typed `WindowSet` (`stores/window.rs`) on its NSH
 `Owner`:
 
 - `WindowSet::Main(MainStores)` holds every store.
-- `WindowSet::Secondary(SecondaryStores)` holds the window's own guide,
-  panels, play bar, player, menu, chooser and search stores (the
-  `shared_stores!` list), and no library, settings, recordings or cast
-  store.
+- `WindowSet::Secondary(SecondaryStores)` holds the `shared_stores!`
+  list: the window's own channel list, chooser, chrome, guide, media,
+  menu, organization, panels, parental, picture in picture, play bar,
+  player and search stores, a picker, and the parent's `shared` and
+  `player_windows` handles.
 
 `shell/app.rs` builds both. A secondary window first installs a marker
 that hides the parent's set (`WindowSet::begin_secondary`), then builds its
-stores, then publishes them. While it is being built, a lookup answers
-"not ready" and can never return the main window's stores. What a
-secondary shares with the main window, such as `SharedStore`, the parent
-passes in explicitly.
+stores, then publishes them. Until then a lookup on the new window's
+`Owner` answers "not ready", so code running under the new window is never
+handed the main window's stores by accident. The builder takes what the
+window shares by naming the parent's `Owner`.
 
 ### `root/`: coordinators and the window boundary
 
@@ -592,8 +627,9 @@ passes in explicitly.
 parental admission, capacity reservation and playback; that sequence is in
 `root/live_tune.rs`, not in any one store.
 
-**Entry points** are how other code reaches a store. A caller such as the
-play bar, a panel or a key handler knows only which window it is in. It
+**Entry points** are how code outside `shell/` reaches a store. A caller
+such as the play bar, a panel or a key handler knows only which window it
+is in. It
 passes that window's `Owner`, and the entry point finds the store:
 
 ```rust
@@ -620,8 +656,10 @@ point decides once what absence means for its operation (do nothing,
 
 This boundary is permanent. The
 [caller ledger](../crates/iptv-app/tests/app/architecture-data/root-caller-ledger.tsv)
-records, for each entry point, the callers that can run in either kind of
-window or after a window closed.
+records the entry points kept because their callers can run in either
+kind of window or after a window closed, with those callers and the
+reason. A hook built in `root/` may call a controller, which is how one
+feature triggers another's workflow.
 
 ### Controllers
 
@@ -631,14 +669,15 @@ handling, multiview, picture in picture and the stream lifetime are
 controllers in `playback/`. List navigation is one in `guide/lists.rs`.
 
 Controllers take the window's `Owner` and reach stores through `root/`.
-Three hold what they use directly, because their callers can supply it:
-media and pacing receive the selected native `Stream`, and the picker
-receives its window's chooser, media and shared handles.
+Some still call the runtime directly, in counted places. Three hold what
+they use, because their callers can supply it: media and pacing receive
+the selected native `Stream`, and the picker receives its window's
+chooser, media and shared handles.
 
 ### The context menu and the chooser
 
 Two features serve the others. The context menu acts on whatever is
-focused (a channel, a program, a recording), and the chooser presents a
+focused (a channel, a program, a group), and the chooser presents a
 list another feature hands it. Both are hubs by design.
 
 The menu's items and their order are curated in
@@ -650,10 +689,15 @@ and the wiring for it.
 
 ### Runtime events and wiring
 
-`wiring/runtime_events.rs::apply` is the only place that handles
-`RuntimeEvent` variants. It calls entry points in `root/` and the
-controllers. `wiring/` also holds the runtime owner, settings wiring,
-device facts and the task spawner.
+`wiring/runtime_events.rs::apply`, with its test module, is the only
+place that handles `RuntimeEvent` variants. It calls entry points in
+`root/` and the controllers. `wiring/` also holds the runtime owner,
+settings wiring, device facts and the task spawner.
+
+`wiring::runtime_owner::runtime()` is the ambient way to reach the
+runtime. Do not add calls to it. Stores, `screens/` and `library_ui/` have
+none, and the calls elsewhere are counted and may only fall. New runtime
+work goes through a store's port.
 
 ### The host facade
 
@@ -690,14 +734,23 @@ and [two-root tests](../crates/iptv-app/tests/app/two_roots.rs).
 | To | Edit |
 | --- | --- |
 | Change what a screen draws | Its view file. |
+| Add a feature | The store in `stores/`, its field in `MainStores` (and in `shared_stores!` if a secondary window needs it), its construction in `shell/app.rs`, its entry points in `root/`, and its row in `converted-stores.tsv`. |
 | Change a feature's state or its rules | Its store in `stores/`. If the rule has no toolkit in it and the bridge needs it too, the holder in `iptv-presentation`. |
 | Call the runtime or the host from a feature | Add a method to the store's port trait. Implement it in `shell/ports/` and in `stores/fakes/`. |
-| Let one feature read or trigger another | Add a hook to the consuming store and fill it where the window is assembled. |
+| Let one feature read or trigger another | Add a hook to the consuming store. Fill it where the window is assembled: `shell/app.rs`, or a `hooks(owner)` function in `root/`. |
 | Add a workflow across several stores | A coordinator in `root/`. |
 | Let a controller or key handler reach a store | An entry point in `root/` that takes the `Owner`. |
 | React to something the runtime reports | `wiring/runtime_events.rs`. |
 | Add a context menu item | `iptv-presentation/src/menu.rs`, `stores/menu.rs` and `root/menu.rs`. |
 | Ask a platform fact | The `host` facade. No platform `cfg` outside it. |
+
+Most shell edits change one of the exact lists described in
+[How the boundaries are checked](#how-the-boundaries-are-checked): a new
+entry point, a new call into `root/`, a new dependency between features.
+The `architecture::` tests then fail until the record is updated on
+purpose. The
+[records README](../crates/iptv-app/tests/app/architecture-data/README.md)
+has the commands.
 
 ### How the shell is tested
 
@@ -706,12 +759,13 @@ and [two-root tests](../crates/iptv-app/tests/app/two_roots.rs).
 | Store tests | One store on fake ports, with failure cases | `#[cfg(test)]` in `stores/*.rs` and `stores/fakes/` |
 | Workflow tests | One coordinator over several stores | `#[cfg(test)]` in `root/*.rs` |
 | Controller pins | A controller's order of writes, tracked reads and behavior after a window closes | `stores/fakes/playback_controllers_tests/` and the controllers' own test modules |
-| Page tests | One real view and its store, mounted in a named state at a given size and idiom | `tests/app/page_states.rs` |
-| Scenarios | The whole app, headless, on synthetic fixtures, each in its own process | `tests/app/` |
+| Page tests | One real view and its store on in-memory ports, mounted in a named state at a given size and idiom. They exist for on-demand, Guide Assign and Settings. | `tests/app/page_states.rs` |
+| Scenarios | The whole app, headless, on synthetic fixtures, each in its own process. They cover shell navigation, input routing and runtime integration. | `tests/app/` |
 
 [`test-tiers.tsv`](../crates/iptv-app/tests/app/architecture-data/test-tiers.tsv)
-lists every test by tier. Page tests and the native preview share one entry
-point, `iptv_app::mount_page_state`:
+lists the store, workflow, page and scenario tests the scanner recognizes.
+Page tests and the native preview share one entry point,
+`iptv_app::mount_page_state`:
 
 ```sh
 cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
@@ -723,8 +777,8 @@ cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
 the player. [Application runtime and commands](architecture/runtime.md) has
 the detail; the points a shell change needs:
 
-- **One owner, no globals.** The shell holds one `Rc<Runtime>` and passes
-  it to every call. Every operation is given the `Runtime` it acts for.
+- **One owner, no ambient owner.** Every operation is given the `Runtime`
+  it acts for. The shell holds one `Rc<Runtime>`.
 - **`Ports` is the whole I/O boundary.** The shell constructs
   `Runtime::new(Ports)` with network, execution and entropy
   implementations. Native builds use `iptv-net` and threads. The browser
@@ -732,8 +786,9 @@ the detail; the points a shell change needs:
 - **Commands take and return values.** A command takes Domain values and
   returns Domain values or the runtime's own result types. Store records,
   connections and worker handles stay private.
-- **No SQLite on the UI thread.** A writer lane and a read-only lane each
-  own a connection to the encrypted catalog.
+- **On native hosts, no SQLite on the UI thread.** A writer lane and a
+  read-only lane each own a connection to the encrypted catalog. The
+  browser build runs its lanes in turns on one thread.
 - **Late replies cannot cross owners.** Work that leaves the UI thread
   carries its owner's services and epoch. Closing first stops admission and
   then drains accepted writes.
@@ -848,20 +903,23 @@ adapters own platform I/O.
 | Only the bridge feature of `iptv-web` can name a state holder | `tools/ci/test-layers.py` enforces the feature edge, and the adapters-only wasm check builds without it |
 | The portable crates compile for wasm32 with no platform crate | the wasm32 builds ([Portability](#portability)) |
 | The runtime depends on and names only its listed crates, and no toolkit, shell or player | `iptv-runtime/tests/it/architecture.rs` |
-| No file under `iptv-app/src/`, tests included, names the store adapter or handles a `RuntimeEvent` variant. The exceptions are `host/web/store.rs` for the adapter and `wiring/runtime_events.rs` for events. | [`shell_boundary.rs`](../crates/iptv-runtime/tests/it/shell_boundary.rs) |
-| Store signals stay private, platform `cfg` stays in `host`, and the shell's process statics are listed | [Architecture tests](../crates/iptv-app/tests/app/architecture/) against the [checked-in records](../crates/iptv-app/tests/app/architecture-data/) |
-| Every dependency from one feature to another is on a list | The scanner in [`architecture/round_two/`](../crates/iptv-app/tests/app/architecture/round_two/) must reproduce `crossings.tsv` and its sibling lists |
+| No file under `iptv-app/src/`, tests included, names the store adapter or handles a `RuntimeEvent` variant. The exceptions are the browser host (`host/web`, with `store.rs` its point of use) for the adapter, and `wiring/runtime_events.rs` with its test module for events. | [`shell_boundary.rs`](../crates/iptv-runtime/tests/it/shell_boundary.rs) |
+| The host owns platform configuration and clocks. Store signals stay private. The records hold each store's API budget, window access, the functions that take an `Owner`, calls into `root/`, direct runtime calls, and the shell's process statics. | [Architecture tests](../crates/iptv-app/tests/app/architecture/) against the [checked-in records](../crates/iptv-app/tests/app/architecture-data/) |
+| Every dependency from one feature to another is on a list | The scanner in [`architecture/round_two/`](../crates/iptv-app/tests/app/architecture/round_two/) records crossings, wiring, root functions, port calls, absence answers and shipped lines, and must reproduce the checked-in lists |
 
 The lists in those tests are exact: a new name fails until it is added on
 purpose, and an unused entry fails until it is removed. The
 [records README](../crates/iptv-app/tests/app/architecture-data/README.md)
-explains each file and how to update one.
+explains the format and how to update a record.
 
-The coupling counts are reported, not enforced. CI runs
+Two kinds of count sit on top of the lists. The per-tree limits (functions
+that take an `Owner`, calls into `root/`, direct runtime calls, view
+references to the runtime or settings, imports between feature trees) are
+enforced: a count may fall and may not rise. The counts of dependencies
+between pairs of features are reported and not enforced. CI runs
 [`coupling-report.py`](../tools/ci/coupling-report.py) on a PR's head and
-its merge base and attaches both sets of figures. No merge is blocked on a
-count's direction. A reviewer reads what a change removed, what it added
-and what it only rerouted.
+its merge base and attaches both sets of figures, so a reviewer reads what
+a change removed, what it added and what it only rerouted.
 
 ## Where the code departs from the rules
 
@@ -872,9 +930,10 @@ These departures remain.
 | A lookup that reads a file | In a browser package the first lookup of a language reads a package file inside `translate`, and a failed read stays an empty catalog | 4 | The host loads a language's catalog and hands it in; `translate` only looks up. |
 | Untyped message IDs | `key` marks a string in `iptv_core::message`. Its type also admits unmarked sentences. | 7 | A typed message ID. |
 | One crate in two layers | `iptv-web`: browser adapters, and behind `bridge` the bridge | 1 | Two crates, with one owner for the wasm entry points both workers call. It waits for the decision on the bridge's future. |
-| Views that assemble | `shell/app.rs`, `playback/player_windows.rs` and `shell/startup_view.rs` build stores and draw in one file | [Views](#views) | Assembly apart from drawing, when one of them is next reworked. |
-| Views that name the runtime or settings | The references listed in `view-runtime-settings-ref-limits.tsv`, in guide, playback and shell views | [Views](#views) | A fact on the view's store. The list only shrinks. |
-| Imports between feature trees | The pairs in `cross-screen-imports.tsv` | [Stores](#stores) | A hook, or a move of the shared piece to its owner. The list only shrinks. |
+| Views that assemble | `shell/app.rs`, `playback/player_windows.rs` and `shell/startup_view.rs` combine assembly with drawing | [Views](#views) | Assembly apart from drawing, when one of them is next reworked. |
+| Views that name the runtime or settings | Guide, playback and shell views, counted per tree in `view-runtime-settings-ref-limits.tsv` | [Views](#views) | A fact on the view's store. The counts may only fall. |
+| Runtime calls without a port | Coordinators, controllers and wiring that call `wiring::runtime_owner::runtime()`, counted per tree in `ambient-service-call-limits.tsv` | [Runtime events and wiring](#runtime-events-and-wiring) | A method on a store's port. The counts may only fall. |
+| Imports between feature trees | The pairs in `cross-screen-imports.tsv`, all from `playback/` into another tree | [Inside the shell](#inside-the-shell), rule 3 | A hook, or a move of the shared piece to its owner. The list may only shrink. |
 
 Exceptions that stay, each with its reason:
 
@@ -894,13 +953,13 @@ Exceptions that stay, each with its reason:
 - **Controllers take the whole window.** A controller's callers know only
   their window, and the controller needs that window's liveness and role
   checks. Giving controllers their stores directly was tried on seek,
-  browse and key handling: it removed no dependency and moved the lookups
-  to the callers.
+  browse and key handling (#651): it removed no dependency and moved the
+  lookups to the callers.
 - **`root/` stays.** The entry points are the window boundary, not
   leftovers of a conversion.
 - **The context menu is a hub.** Its item order is curated in one place.
-  Letting each feature register its own items was prototyped and cost more
-  code than it saved.
+  Letting each feature register its own items was prototyped (#654) and
+  cost more code than it saved.
 
 ## Terms
 
@@ -928,13 +987,15 @@ Inside the shell:
 
 | Term | Meaning |
 | --- | --- |
+| Signal | NSH's reactive value. A view that reads one re-renders when it changes. |
+| `Owner` | NSH's handle for a scope of the view tree. A window's root `Owner` identifies the window. |
 | Store | The shell's owner of one feature's state: private signals around the feature's holders, with commands and read-only facts. |
 | Port | A trait a store declares for the runtime or host work it needs. |
 | Fake port | An in-memory implementation of a port, for store tests and page fixtures. |
 | Hooks | Callbacks a store receives at construction for named facts, operations or reactions from other features. |
 | Window set | The typed `WindowSet` a window publishes on its NSH `Owner`: every store for the main window, a smaller set for a secondary. |
 | Coordinator | A module in `root/` that owns a workflow across several stores. |
-| Entry point | A function in `root/` that takes a window's `Owner`, finds the store and answers once for the case where it is absent. |
+| Entry point | A function in `root/` that takes a window's `Owner`, finds the store and answers once for the case where it is absent. A forwarder is one that only exposes a store member. |
 | Controller | Code that coordinates a workflow over time: when it reads facts, writes state or uses a timer. |
 | Crossing | One named dependency from a consumer to the owner of an operation, value or signal. The scanner lists every one. |
 | Pin | A focused test that records existing behavior such as write order, a tracked read, or what happens after a window closes. |
