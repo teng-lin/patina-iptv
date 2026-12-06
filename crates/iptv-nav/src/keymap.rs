@@ -76,7 +76,7 @@ pub enum Action {
     ChannelUp,
     ChannelDown,
     /// Back to the channel played before the current one (again: return).
-    PreviousChannel,
+    LastChannel,
     /// From catch-up back to the live stream of the playing channel.
     GoLive,
     /// The playing group's channels as a list over full-screen video.
@@ -241,7 +241,7 @@ impl Keymap {
             b(g, K::Search, Short, A::OpenSearch),
             // Previous/Next (⏮/⏭): last channel and back to live. Free on
             // every remote with media keys; no seeking uses them yet.
-            b(g, K::Previous, Short, A::PreviousChannel),
+            b(g, K::Previous, Short, A::LastChannel),
             b(g, K::Next, Short, A::GoLive),
             // Guide: the reference UX's documented long presses; Hold Left
             // shows the groups from anywhere in the grid.
@@ -265,11 +265,11 @@ impl Keymap {
             b(Some(Player), K::Down, Short, A::ChannelDown),
             b(Some(Player), K::Left, Short, A::ShowChannels),
             b(Some(Player), K::Left, Long, A::ShowChannelsPreview),
-            b(Some(Player), K::Right, Short, A::PreviousChannel),
+            b(Some(Player), K::Right, Short, A::LastChannel),
             b(Some(Player), K::Right, Long, A::ShowHistory),
             b(Some(Player), K::Back, Long, A::Stop),
             // Remotes without media keys: hold 0 for the last channel.
-            b(Some(Player), K::Digit(0), Long, A::PreviousChannel),
+            b(Some(Player), K::Digit(0), Long, A::LastChannel),
             // With the buttons up: Left/Right/OK move and press them (the
             // global moves); Up/Down still zap, the card following; Long OK
             // opens the strip, Menu opens or closes it.
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(r(RemoteKey::Back, Long), Some(Action::Stop));
         assert_eq!(r(RemoteKey::Left, Short), Some(Action::ShowChannels));
         assert_eq!(r(RemoteKey::Left, Long), Some(Action::ShowChannelsPreview));
-        assert_eq!(r(RemoteKey::Right, Short), Some(Action::PreviousChannel));
+        assert_eq!(r(RemoteKey::Right, Short), Some(Action::LastChannel));
         assert_eq!(r(RemoteKey::Right, Long), Some(Action::ShowHistory));
         assert_eq!(r(RemoteKey::Up, Short), Some(Action::ChannelUp));
         assert_eq!(r(RemoteKey::Down, Short), Some(Action::ChannelDown));
@@ -920,7 +920,7 @@ mod tests {
         for ctx in [Guide, Groups, Player, Controls] {
             assert_eq!(
                 k.resolve(ctx, RemoteKey::Previous, Press::Short),
-                Some(Action::PreviousChannel)
+                Some(Action::LastChannel)
             );
             assert_eq!(
                 k.resolve(ctx, RemoteKey::Next, Press::Short),
@@ -929,7 +929,7 @@ mod tests {
         }
         assert_eq!(
             k.resolve(Player, RemoteKey::Digit(0), Press::Long),
-            Some(Action::PreviousChannel)
+            Some(Action::LastChannel)
         );
         assert_eq!(
             k.resolve(Player, RemoteKey::Digit(0), Press::Short),

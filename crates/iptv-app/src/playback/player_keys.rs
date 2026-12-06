@@ -145,7 +145,7 @@ pub(crate) fn apply(
         Action::TimeBarForward => seek(crate::playback::seek::steps().timebar),
         Action::ChannelUp => zap(ui, -1),
         Action::ChannelDown => zap(ui, 1),
-        Action::PreviousChannel => crate::playback::player::previous_channel(ui),
+        Action::LastChannel => crate::playback::player::previous_channel(ui),
         Action::ShowChannels => crate::root::channels_list::open(ui, ListMode::Overlay),
         Action::ShowChannelsPreview => crate::root::channels_list::open(ui, ListMode::Preview),
         Action::Stop => stop_playback(ui),
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn seek_keys_choose_the_time_bar_keys() {
         // The player's Left/Right: the channel list and the most recent channel.
-        let (list, recent) = (Some(Action::ShowChannels), Some(Action::PreviousChannel));
+        let (list, recent) = (Some(Action::ShowChannels), Some(Action::LastChannel));
         let (up, down) = (Some(Action::ChannelUp), Some(Action::ChannelDown));
         let back = Some(Action::TimeBarBack);
         let forward = Some(Action::TimeBarForward);
