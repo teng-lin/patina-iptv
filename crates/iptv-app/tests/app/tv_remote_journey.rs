@@ -852,8 +852,8 @@ fn the_remote_journey_browses_without_retuning_and_returns_to_the_guide() {
     step(app.back());
     assert!(!list_open(app), "Back closes the list");
 
-    // Zap down to Local B, then the previous channel (Right) is Local A.
-    step(app.remote_tap(RemoteKey::Down));
+    // Zap up to Local B, then the previous channel (Right) is Local A.
+    step(app.remote_tap(RemoteKey::Up));
     plays(app, &lifetime, "http://example.test/b", 2);
     step(app.remote_tap(RemoteKey::Right));
     plays(app, &lifetime, "http://example.test/a", 3);
@@ -1383,7 +1383,7 @@ fn a_zap_or_menu_during_a_hold_does_not_cut_it_short_or_restart_it() {
     step(app.remote_tap(RemoteKey::Ok));
     step(app.wait_for("id:player-actions"));
     step(app.remote_tap(RemoteKey::Right));
-    step(app.remote_tap(RemoteKey::Down));
+    step(app.remote_tap(RemoteKey::Up));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.run_for(Duration::from_millis(1_500)));
     // The zap finishes on a worker. Waiting for it must leave the held key
@@ -2409,4 +2409,200 @@ fn repeat_near_non_default_long_press_threshold_uses_source_timestamps() {
     assert_eq!(ok_decisions(), (before.0, before.1 + 1, before.2));
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Up, 9_000, 9_000 + fallback + 100));
     assert_eq!(ok_decisions(), (before.0, before.1 + 1, before.2));
+}
+
+/// #648: Up/Down, CH+/CH−, and Page Up/Page Down step to the next (+1) and
+/// previous (−1) channel in fullscreen and Controls, while Guide and the
+/// channel list keep Up moving to the row above, and wrap/skip of blocked
+/// channels is preserved in the new direction.
+#[test]
+fn channel_up_and_down_step_next_and_previous_across_surfaces_and_wrap_skipping_blocked() {
+    let Some(home) = tv_isolated!() else { return };
+    let (mut fixture, lifetime, player) = tv_with(
+        home,
+        |_| {},
+        |path, source| {
+            let mut m3u = String::from(
+                "#EXTM3U\n\
+                 #EXTINF:-1 tvg-id=\"a\" group-title=\"News\",Local A\n\
+                 http://example.test/a\n",
+            );
+            for i in 2..=8 {
+                m3u.push_str(&format!(
+                    "#EXTINF:-1 tvg-id=\"ch{i}\" group-title=\"News\",Ch {i}\n\
+                     http://example.test/ch{i}\n"
+                ));
+            }
+            let parsed = iptv_providers::m3u::parse_m3u(&m3u);
+            let mut store = crate::isolated::open_database(path).unwrap();
+            store
+                .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
+                .unwrap();
+            // Block Ch 8 so wrap skips it in both directions.
+            store
+                .set_guide_block(
+                    source,
+                    iptv_core::organization::BlockKind::Channel,
+                    parsed.channels.items[7].id.as_str(),
+                    true,
+                )
+                .unwrap();
+        },
+    );
+    let app = &mut fixture.app;
+    let focused_color = nsh_core::Color((iptv_app::theme::FOCUSED_TEXT << 8) | 0xff);
+
+    // Guide: move to the 6th row (Ch 6); Up highlights the 5th (Ch 5) without
+    // tuning.
+    for _ in 0..5 {
+        step(app.remote_tap(RemoteKey::Down));
+    }
+    step(app.wait_for("id:guide-header-details >> text:Ch 6"));
+    step(app.remote_tap(RemoteKey::Up));
+    step(app.wait_for("id:guide-header-details >> text:Ch 5"));
+    assert_eq!(
+        iptv_app::player_opens(0),
+        0,
+        "browsing the guide never tunes"
+    );
+
+    // Return to Ch 6 and tune fullscreen (first OK previews, second enters
+    // fullscreen).
+    step(app.remote_tap(RemoteKey::Down));
+    step(app.remote_tap(RemoteKey::Ok));
+    let mut opens = 1;
+    plays(app, &lifetime, "http://example.test/ch6", opens);
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:player-banner >> text:/Ch 6/"));
+
+    // Channel list over video: from the 6th row, Up highlights the 5th without
+    // tuning.
+    let row5 = "id:channel-list >> role:row >> text:5  Ch 5";
+    let row6 = "id:channel-list >> role:row >> text:6  Ch 6";
+    step(app.remote_tap(RemoteKey::Left));
+    assert_eq!(
+        app.screen().span_style(row6).unwrap().color,
+        focused_color,
+        "channel list opens on the 6th row"
+    );
+    step(app.remote_tap(RemoteKey::Up));
+    assert_eq!(
+        app.screen().span_style(row5).unwrap().color,
+        focused_color,
+        "Up in the channel list highlights the 5th row"
+    );
+    assert_eq!(
+        iptv_app::player_opens(0),
+        opens,
+        "browsing the channel list never tunes"
+    );
+    step(app.back());
+    assert_ne!(
+        app.screen().span_style(row5).unwrap().color,
+        focused_color,
+        "Back closes the channel list"
+    );
+
+    // Fullscreen: Up/Down, CH+/CH−, and PageUp/PageDown all step +1 / −1.
+    for (up, down) in [
+        (RemoteKey::Up, RemoteKey::Down),
+        (RemoteKey::ChannelUp, RemoteKey::ChannelDown),
+    ] {
+        step(app.remote_tap(up));
+        opens += 1;
+        plays(app, &lifetime, "http://example.test/ch7", opens);
+        step(app.remote_tap(down));
+        opens += 1;
+        plays(app, &lifetime, "http://example.test/ch6", opens);
+    }
+    step(app.raw_key_tap("PageUp"));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch7", opens);
+    step(app.raw_key_tap("PageDown"));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch6", opens);
+
+    // Controls (play bar open): CH+/CH− and PageUp/PageDown step +1 / −1.
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for("id:play-bar-layer"));
+    step(app.remote_tap(RemoteKey::ChannelUp));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch7", opens);
+    step(app.remote_tap(RemoteKey::ChannelDown));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch6", opens);
+    step(app.raw_key_tap("PageUp"));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch7", opens);
+    step(app.raw_key_tap("PageDown"));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch6", opens);
+    step(app.back());
+    step(app.wait_for_gone("id:play-bar-layer", Duration::from_secs(2)));
+
+    // Wrap and skip of blocked Ch 8 in both directions:
+    // Ch 6 -> Up -> Ch 7 -> Up -> skips blocked Ch 8 -> Ch 1 -> Down -> Ch 7.
+    step(app.remote_tap(RemoteKey::Up));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch7", opens);
+    step(app.remote_tap(RemoteKey::Up));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/a", opens);
+    step(app.remote_tap(RemoteKey::Down));
+    opens += 1;
+    plays(app, &lifetime, "http://example.test/ch7", opens);
+
+    persistent(app, &lifetime, player);
+}
+
+/// #648: a custom remap bound to `channel_up` follows +1, a stored remap with
+/// the legacy `previous_channel` token still loads as `LastChannel`, and
+/// `remote.player_up_down = channel_list` still opens the channel list.
+#[test]
+fn custom_remaps_and_player_up_down_channel_list_follow_channel_up_direction() {
+    let Some(home) = tv_isolated!() else { return };
+    let (mut fixture, lifetime, player) = tv(home, |settings| {
+        settings
+            .set("remote.player_up_down", Value::Enum("channel_list".into()))
+            .unwrap();
+        settings
+            .set(
+                keys::KEY_OVERRIDES.as_str(),
+                Value::KeyBindings(vec![
+                    KeyBinding::new(Some("player"), "green", PressKind::Short, "channel_up"),
+                    KeyBinding::new(
+                        Some("player"),
+                        "yellow",
+                        PressKind::Short,
+                        "previous_channel",
+                    ),
+                ]),
+            )
+            .unwrap();
+    });
+    let app = &mut fixture.app;
+    first_channel_fullscreen(app, &lifetime);
+
+    // Custom remap bound to `channel_up` steps +1 (Local A -> Local B).
+    step(app.remote_tap(RemoteKey::Green));
+    plays(app, &lifetime, "http://example.test/b", 2);
+
+    // Stored remap with legacy `previous_channel` loads as LastChannel
+    // (Local B -> Local A).
+    step(app.remote_tap(RemoteKey::Yellow));
+    plays(app, &lifetime, "http://example.test/a", 3);
+
+    // `remote.player_up_down = channel_list` opens the list on Up and Down
+    // instead of zapping.
+    step(app.remote_tap(RemoteKey::Up));
+    assert!(list_open(app), "Up opens the channel list");
+    step(app.back());
+    assert!(!list_open(app));
+    step(app.remote_tap(RemoteKey::Down));
+    assert!(list_open(app), "Down opens the channel list");
+    step(app.back());
+    assert!(!list_open(app));
+    assert_eq!(iptv_app::player_opens(0), 3, "neither Up nor Down zapped");
+
+    persistent(app, &lifetime, player);
 }

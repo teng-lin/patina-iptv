@@ -47,7 +47,9 @@ impl Action {
             Self::ShowHistory => "show_history",
             Self::ChannelUp => "channel_up",
             Self::ChannelDown => "channel_down",
-            Self::PreviousChannel => "previous_channel",
+            // Keep the serialized token `"previous_channel"` for backward
+            // compatibility with stored remaps and backups.
+            Self::LastChannel => "previous_channel",
             Self::GoLive => "go_live",
             Self::ShowChannels => "show_channels",
             Self::ShowChannelsPreview => "show_channels_preview",
@@ -94,7 +96,7 @@ impl Action {
             "show_history" => Self::ShowHistory,
             "channel_up" => Self::ChannelUp,
             "channel_down" => Self::ChannelDown,
-            "previous_channel" => Self::PreviousChannel,
+            "previous_channel" | "last_channel" => Self::LastChannel,
             "go_live" => Self::GoLive,
             "show_channels" => Self::ShowChannels,
             "show_channels_preview" => Self::ShowChannelsPreview,
@@ -174,7 +176,7 @@ pub fn allowed(context: Context, key: RemoteKey, press: Press, action: Action) -
                 | Action::ShowGuide
                 | Action::ChannelUp
                 | Action::ChannelDown
-                | Action::PreviousChannel
+                | Action::LastChannel
                 | Action::ShowInfo
                 | Action::ShowPanels
                 | Action::ShowControls
@@ -250,7 +252,7 @@ pub const ACTIONS: &[Action] = &[
     Action::ShowHistory,
     Action::ChannelUp,
     Action::ChannelDown,
-    Action::PreviousChannel,
+    Action::LastChannel,
     Action::GoLive,
     Action::ShowChannels,
     Action::ShowChannelsPreview,
@@ -453,6 +455,18 @@ mod coverage_tests {
         }
         assert_eq!(Action::Digit(2).token(), "digit");
         assert_eq!(Action::from_token("digit"), None);
+        // Stored remaps from released versions use `"previous_channel"` for LastChannel.
+        assert_eq!(
+            Action::from_token("previous_channel"),
+            Some(Action::LastChannel)
+        );
+        assert_eq!(Action::LastChannel.token(), "previous_channel");
+        assert_eq!(
+            Action::from_token("last_channel"),
+            Some(Action::LastChannel)
+        );
+        let legacy = checked_binding("player", "green", false, "previous_channel").unwrap();
+        assert_eq!(legacy.action, Action::LastChannel);
         assert_eq!(Context::from_token("unsupported"), None);
         assert_eq!(Action::from_token("unsupported"), None);
         for (context, action) in [

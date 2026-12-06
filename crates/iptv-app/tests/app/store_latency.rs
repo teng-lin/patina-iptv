@@ -267,8 +267,8 @@ fn root_shutdown_saves_the_channel_zapped_to_just_before() {
     let mut fixture = start(home, iptv_settings::Settings::new(), true);
     let app = &mut fixture.app;
     crate::browse_fixture::choose_fullscreen(app);
-    step(app.press_key("down"));
-    step(app.press_key("down"));
+    step(app.press_key("up"));
+    step(app.press_key("up"));
     // The zap opens once the switch delay is over.
     step(app.run_for(Duration::from_millis(600)));
     let file = crate::isolated::data_dir(fixture.home.path())

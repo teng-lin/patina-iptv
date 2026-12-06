@@ -54,11 +54,11 @@ impl Direction {
     }
 
     /// The step along the channel list Ch± takes for this direction: Ch+
-    /// (`Next`) goes to the row above, as the remote's Up does.
+    /// (`Next`) goes to the next channel, as the remote's Up does.
     pub fn step(self) -> isize {
         match self {
-            Direction::Next => -1,
-            Direction::Previous => 1,
+            Direction::Next => 1,
+            Direction::Previous => -1,
         }
     }
 }
@@ -292,10 +292,10 @@ mod tests {
         let mut s = Swipe::default();
         let out = swipe(&mut s, (640.0, 600.0), (0.0, -300.0));
         assert_eq!(out.last(), Some(&Outcome::Commit(Direction::Next)));
-        assert_eq!(Direction::Next.step(), -1, "as Ch+");
+        assert_eq!(Direction::Next.step(), 1, "as Ch+");
         let out = swipe(&mut s, (640.0, 200.0), (4.0, 300.0));
         assert_eq!(out.last(), Some(&Outcome::Commit(Direction::Previous)));
-        assert_eq!(Direction::Previous.step(), 1, "as Ch-");
+        assert_eq!(Direction::Previous.step(), -1, "as Ch-");
         assert!(!s.swiping());
     }
 

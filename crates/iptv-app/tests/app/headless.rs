@@ -503,6 +503,32 @@ impl Headless {
         self.remote_phase(key, KeyPhase::Up)
     }
 
+    /// A quick tap of a raw DOM key name (e.g. `"PageUp"`, `"PageDown"`)
+    /// through the mounted raw key listener.
+    pub fn raw_key_tap(&mut self, name: &'static str) -> Result<(), String> {
+        for kind in [EventKind::KeyDown, EventKind::KeyUp] {
+            self.ready_for_input()?;
+            let mut event = KeyEvent::default();
+            event.key = name.into();
+            event.code = name.into();
+            let root = self
+                .0
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.id != ROOT_ID && node.parent == ROOT_ID)
+                .ok_or("missing mounted app root")?;
+            self.0.step(format!("raw key {name} {kind:?}"));
+            self.0
+                .engine()
+                .control()
+                .dispatch_event(root.id, kind, EventPayload::Key(event));
+            self.0.settle();
+            self.0.wait(Duration::ZERO)?;
+        }
+        Ok(())
+    }
+
     pub fn back(&mut self) -> Result<(), String> {
         self.ready_for_input()?;
         self.0.back()
