@@ -43,6 +43,9 @@ const KEEPALIVE: Duration = if cfg!(test) {
 /// The relay's and the player's read timeout: a wait at least this long is
 /// one the keepalive saved from a reconnect, so the diagnostic log shows it.
 const LONG_WAIT: Duration = KEEPALIVE.saturating_mul(3);
+/// How long a new player GET waits for its first media chunk before answering
+/// `503 Service Unavailable` instead of holding the socket without headers.
+const FIRST_CHUNK_TIMEOUT: Duration = Duration::from_secs(10);
 /// MPEG-TS stuffing (PID 0x1FFF), which every demuxer discards.
 const NULL_PACKET: [u8; 188] = {
     let mut packet = [0xff; 188];
@@ -60,6 +63,8 @@ struct Buffer {
     bytes: usize,
     /// Every byte accepted from the provider, for the diagnostic log.
     received: u64,
+    /// When the last whole media packets arrived from the provider.
+    last_media_at: Option<tokio::time::Instant>,
     ended: Option<Failure>,
     readers: BTreeMap<u64, u64>,
     reader_id: u64,
@@ -311,6 +316,35 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 /// the provider ends the HTTP response, so players stay connected instead of
 /// hitting a 503 and waiting for the stall watchdog. First-segment failures
 /// and complete HLS playlists (`#EXT-X-ENDLIST`) still end the input at once.
+trait LiveReceive {
+    fn receive<'a>(
+        &'a mut self,
+        sink: &'a mut Fanout,
+        state: &'a mut CaptureState,
+    ) -> impl Future<Output = Result<(), Failure>> + Send + 'a;
+    fn cancel_inflight(&mut self) -> impl Future<Output = ()> + Send + '_ {
+        async {}
+    }
+}
+
+struct RelayReceive<'r> {
+    client: &'r reqwest::Client,
+    relay: &'r PlaybackRelay,
+}
+
+impl LiveReceive for RelayReceive<'_> {
+    fn receive<'a>(
+        &'a mut self,
+        sink: &'a mut Fanout,
+        state: &'a mut CaptureState,
+    ) -> impl Future<Output = Result<(), Failure>> + Send + 'a {
+        recording::receive(self.client, self.relay, sink, state)
+    }
+    fn cancel_inflight(&mut self) -> impl Future<Output = ()> + Send + '_ {
+        self.relay.cancel_inflight()
+    }
+}
+
 async fn receive_with_retries(
     client: &reqwest::Client,
     relay: &PlaybackRelay,
@@ -318,17 +352,30 @@ async fn receive_with_retries(
     state: &mut CaptureState,
     port: u16,
 ) -> Result<(), Failure> {
+    let mut upstream = RelayReceive { client, relay };
+    receive_with_retries_using(sink, state, port, &mut upstream).await
+}
+
+async fn receive_with_retries_using(
+    sink: &mut Fanout,
+    state: &mut CaptureState,
+    port: u16,
+    upstream: &mut impl LiveReceive,
+) -> Result<(), Failure> {
     let mut received = 0;
-    let mut quiet_since = Instant::now();
+    let started_at = tokio::time::Instant::now();
     loop {
-        let attempt_started = Instant::now();
-        let result = recording::receive(client, relay, sink, state).await;
-        let now = sink.shared.lock().received;
+        let attempt_started = tokio::time::Instant::now();
+        let result = upstream.receive(sink, state).await;
+        let (now, last_media_at) = {
+            let buffer = sink.shared.lock();
+            (buffer.received, buffer.last_media_at)
+        };
         let made_progress = now > received;
         if made_progress {
             received = now;
-            quiet_since = Instant::now();
         }
+        let quiet_since = last_media_at.unwrap_or(started_at);
         let retry = result == Err(Failure::Network)
             // A first segment that fails ends the input, so its strikes can
             // send the stream to the provider's own transport.
@@ -347,10 +394,16 @@ async fn receive_with_retries(
         }
         // A progressive live TS server that ended a sustained response is
         // reopened at once so the player's buffer bridges without a gap;
+        // a client-side rate abort cancels any in-flight relay request and
+        // awaits its upstream teardown before opening its replacement (limit 1);
         // rapid EOFs and failures without new media back off to avoid spinning.
+        let rate_aborted = state.take_rate_aborted();
         let immediate =
             !state.resumes_hls() && made_progress && attempt_started.elapsed() >= RETRY_DELAY;
-        if immediate {
+        if rate_aborted {
+            log::info!("iptv live input {port}: provider throughput stalled; reopening");
+            upstream.cancel_inflight().await;
+        } else if immediate {
             log::info!("iptv live input {port}: the provider ended the response; reopening");
         } else {
             log::info!("iptv live input {port}: a provider request failed; retrying");
@@ -414,6 +467,9 @@ impl Sink for Fanout {
     fn live_start_back(&self) -> usize {
         LIVE_START_BACK
     }
+    fn checks_live_rate(&self) -> bool {
+        true
+    }
     fn segment_complete(&mut self) {
         self.partial = false;
         if let Some(validated) = self.validated.take() {
@@ -469,6 +525,7 @@ impl Sink for Fanout {
             buffer.next = buffer.next.checked_add(1).ok_or(Failure::Limit)?;
             buffer.bytes += chunk.len();
             buffer.received += chunk.len() as u64;
+            buffer.last_media_at = Some(tokio::time::Instant::now());
             buffer.chunks.push_back((sequence, Arc::from(chunk)));
             while buffer.bytes > BUFFER {
                 let (_, removed) = buffer.chunks.pop_front().expect("nonempty buffer");
@@ -660,9 +717,9 @@ async fn serve(
     } else if method == "HEAD" {
         None
     } else {
-        match reader.next().await {
-            Ok(bytes) => Some(bytes),
-            Err(_) => return unavailable(&mut socket).await,
+        match tokio::time::timeout(FIRST_CHUNK_TIMEOUT, reader.next()).await {
+            Ok(Ok(bytes)) => Some(bytes),
+            Ok(Err(_)) | Err(_) => return unavailable(&mut socket).await,
         }
     };
     socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;

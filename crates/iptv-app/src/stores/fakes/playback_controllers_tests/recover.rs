@@ -314,9 +314,9 @@ fn recover_watch_stall_triggers_retry_when_buffering_exceeds_deadline() {
     run_seeded_clock(
         SeedOptions::default(),
         &[
-            ("armed", Duration::from_secs(10)),
-            ("before_stall", Duration::from_secs(20)),
-            ("stalled", Duration::from_secs(5)),
+            ("armed", Duration::from_secs(5)),
+            ("before_stall", Duration::from_secs(5)),
+            ("stalled", Duration::from_millis(100)),
         ],
         move |env, stage| {
             let fx = FixtureStores::new(Rc::clone(&env.runtime));
@@ -343,10 +343,10 @@ fn recover_watch_stall_triggers_retry_when_buffering_exceeds_deadline() {
                 .health
                 .with_untracked(|h| h.stall_deadline())
                 .expect("buffering arms a stall deadline");
-            assert!(deadline > 10_000, "unexpected stall deadline {deadline}");
+            assert!(deadline > 5_000, "unexpected stall deadline {deadline}");
 
             let rt_mid = Rc::clone(&env.runtime);
-            drop(set_timeout(Duration::from_secs(10), move || {
+            drop(set_timeout(Duration::from_secs(5), move || {
                 with_runtime(Rc::clone(&rt_mid), || {
                     assert!(
                         main.health
@@ -355,20 +355,21 @@ fn recover_watch_stall_triggers_retry_when_buffering_exceeds_deadline() {
                     );
                 });
                 let rt_stalled = Rc::clone(&rt_mid);
-                drop(set_timeout(Duration::from_secs(20), move || {
+                drop(set_timeout(Duration::from_secs(5), move || {
                     with_runtime(Rc::clone(&rt_stalled), || {
                         assert!(
                             main.health
                                 .with_untracked(|h| matches!(h.phase(), Phase::Retrying { .. })),
-                            "exceeding stall deadline must enter Phase::Retrying"
+                            "exceeding buffering deadline must enter Phase::Retrying"
                         );
                     });
                     let rt_done = Rc::clone(&rt_stalled);
-                    drop(set_timeout(Duration::from_secs(5), move || {
+                    drop(set_timeout(Duration::from_millis(100), move || {
                         with_runtime(Rc::clone(&rt_done), || {
-                            let retried = main
-                                .health
-                                .with_untracked(|h| matches!(h.phase(), Phase::Resolving));
+                            let retried = main.health.with_untracked(|h| {
+                                matches!(h.phase(), Phase::Resolving | Phase::Loading)
+                                    && h.reconnecting()
+                            });
                             out.store(retried, Ordering::SeqCst);
                             fx.dispose();
                         });

@@ -9,6 +9,9 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Stalled live streams now recover automatically on a fresh provider connection
+  instead of hanging on "Reconnecting…", including slow trickling streams and
+  streams shared with an active recording.
 - Picture in picture on Linux (Hyprland) now floats, pins, sizes, and positions
   the compact window when entering from a tiled or full-screen window, and
   restores the window's prior tiled or floating state when leaving.

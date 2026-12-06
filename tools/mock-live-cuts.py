@@ -49,6 +49,7 @@ import argparse
 import http.server
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -60,22 +61,78 @@ import time
 ARGS = None
 LIVE_DIR = None
 STARTED = time.time()
-# Server-clock windows (time.time()) of a full account and of an outage.
+# Server-clock windows (time.time()) of a full account, outage, trickle, silence.
 REFUSE = {"until": 0.0, "status": 509}
 DROP = {"until": 0.0}
+TRICKLE = {"started": 0.0, "until": 0.0, "rate": 0.05}
+SILENT = {"started": 0.0, "until": 0.0}
+CONN_LOCK = threading.Lock()
+ACTIVE_CONNS = 0
+PEAK_CONNS = 0
+ALIASES = {}
 
 
-def schedule(window, at, secs):
+def schedule(window, at, secs, label):
     """Opens `window` `at` seconds after the start, for `secs` seconds."""
     def run():
         time.sleep(max(at - (time.time() - STARTED), 0))
-        window["until"] = time.time() + secs
-        log("%s for %.0f s" % ("refusing opens" if window is REFUSE else "network down", secs))
+        now = time.time()
+        window["started"] = now
+        window["until"] = now + secs
+        log("%s for %.0f s" % (label, secs))
     threading.Thread(target=run, daemon=True).start()
 
 
 def dropped():
     return time.time() < DROP["until"]
+
+
+def trickling(conn_started=None):
+    now = time.time()
+    if now >= TRICKLE["until"]:
+        return False
+    return conn_started is None or conn_started < TRICKLE["started"]
+
+
+def silent(conn_started=None):
+    now = time.time()
+    if now >= SILENT["until"]:
+        return False
+    return conn_started is None or conn_started < SILENT["started"]
+
+
+def acquire_conn(path):
+    """Enforces --max-connections and tracks active/peak connections."""
+    global ACTIVE_CONNS, PEAK_CONNS
+    with CONN_LOCK:
+        if ARGS.max_connections > 0 and ACTIVE_CONNS >= ARGS.max_connections:
+            log("%d open %s (max-connections %d reached; active=%d peak=%d)"
+                % (ARGS.refuse_status, path, ARGS.max_connections, ACTIVE_CONNS, PEAK_CONNS))
+            return False
+        ACTIVE_CONNS += 1
+        if ACTIVE_CONNS > PEAK_CONNS:
+            PEAK_CONNS = ACTIVE_CONNS
+        log("conn +1 %s (active=%d peak=%d)" % (path, ACTIVE_CONNS, PEAK_CONNS))
+        return True
+
+
+def release_conn(path):
+    global ACTIVE_CONNS
+    with CONN_LOCK:
+        ACTIVE_CONNS = max(0, ACTIVE_CONNS - 1)
+        log("conn -1 %s (active=%d peak=%d)" % (path, ACTIVE_CONNS, PEAK_CONNS))
+
+
+def peer_closed(sock):
+    """Non-blocking check whether the client closed its TCP socket."""
+    try:
+        r, _, _ = select.select([sock], [], [], 0)
+        if not r:
+            return False
+        data = sock.recv(1, 0x02)  # MSG_PEEK
+        return len(data) == 0
+    except OSError:
+        return True
 SEG_RE = re.compile(r"seg(\d+)\.ts$")
 
 
@@ -184,12 +241,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/control/drop":
             DROP["until"] = time.time() + secs
             log("network down for %.0f s" % secs)
+        elif path == "/control/trickle":
+            now = time.time()
+            TRICKLE["rate"] = max(float(params.get("rate", TRICKLE["rate"])), 0.001)
+            TRICKLE["started"] = now
+            TRICKLE["until"] = now + secs
+            log("trickling at %.3fx for %.0f s" % (TRICKLE["rate"], secs))
+        elif path == "/control/silent":
+            now = time.time()
+            SILENT["started"] = now
+            SILENT["until"] = now + secs
+            log("silent for %.0f s" % secs)
         else:
             return self.reply(404, b"not found")
         self.reply(200, b"ok")
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
+        if path in ALIASES:
+            path = ALIASES[path]
         parts = [p for p in path.split("/") if p]
         if parts[:1] == ["control"]:
             return self.control(path, query)
@@ -247,19 +317,58 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = f.read()
         except OSError:
             return self.reply(404, b"gone")
-        self.reply(200, body, "video/mp2t")
+        if not acquire_conn(self.path):
+            return self.reply(ARGS.refuse_status, b"max connections reached")
+        try:
+            if silent():
+                log("HLS segment silent %s" % name)
+                while silent() and not dropped() and not peer_closed(self.connection):
+                    time.sleep(0.1)
+                if dropped() or peer_closed(self.connection):
+                    return
+            if trickling():
+                rate = max(TRICKLE["rate"], 0.001)
+                log("HLS segment trickle %s at %.3fx" % (name, rate))
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp2t")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                if self.command == "HEAD":
+                    return
+                step = 188 * 10
+                chunks = [body[i:i + step] for i in range(0, len(body), step)]
+                delay = (2.0 / rate) / max(len(chunks), 1)
+                try:
+                    for chunk in chunks:
+                        if dropped() or peer_closed(self.connection):
+                            return
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                        if trickling():
+                            time.sleep(delay)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                return
+            self.reply(200, body, "video/mp2t")
+        finally:
+            release_conn(self.path)
 
     def stream_ts(self, path):
         """The live segments as one endless TS body, closed after a while."""
         segs = segment_numbers()
         if not segs:
             return self.reply(503, b"starting")
+        if not acquire_conn(path):
+            return self.reply(ARGS.refuse_status, b"max connections reached")
         log("TS open %s (closes in %.0f s)" % (path, ARGS.ts_close_secs))
         self.send_response(200)
         self.send_header("Content-Type", "video/mp2t")
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command == "HEAD":
+            release_conn(path)
             return
         self.close_connection = True
         opened = time.time()
@@ -270,6 +379,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if dropped():
                     log("TS cut %s (network down)" % path)
                     return self.reset()
+                if silent(opened):
+                    if peer_closed(self.connection):
+                        log("TS client left %s during silence after %.1f s"
+                            % (path, time.time() - opened))
+                        return
+                    time.sleep(0.1)
+                    continue
                 listed = segment_numbers()
                 if listed and nxt < listed[0]:
                     nxt = listed[0]
@@ -280,16 +396,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     data = f.read()
                 nxt += 1
                 # Paced over the segment's 2 s, as a live server sends it.
-                chunks = [data[i:i + 18800] for i in range(0, len(data), 18800)]
+                step = 188 * 10 if trickling(opened) else 18800
+                chunks = [data[i:i + step] for i in range(0, len(data), step)]
                 for chunk in chunks:
                     if time.time() - opened >= ARGS.ts_close_secs:
                         break
+                    if dropped():
+                        log("TS cut %s (network down)" % path)
+                        return self.reset()
+                    while silent(opened) and time.time() - opened < ARGS.ts_close_secs:
+                        if peer_closed(self.connection):
+                            log("TS client left %s during silence after %.1f s"
+                                % (path, time.time() - opened))
+                            return
+                        time.sleep(0.1)
                     self.wfile.write(chunk)
                     self.wfile.flush()
-                    time.sleep(1.8 / max(len(chunks), 1))
+                    rate = max(TRICKLE["rate"], 0.001) if trickling(opened) else 1.0
+                    sleep_for = (1.8 / rate) / max(len(chunks), 1)
+                    end_sleep = time.time() + sleep_for
+                    while time.time() < end_sleep:
+                        if peer_closed(self.connection) or dropped():
+                            break
+                        time.sleep(min(0.1, max(0.0, end_sleep - time.time())))
         except (BrokenPipeError, ConnectionResetError):
             log("TS client left %s after %.1f s" % (path, time.time() - opened))
             return
+        finally:
+            release_conn(path)
         log("TS close %s after %.1f s" % (path, time.time() - opened))
 
 
@@ -320,12 +454,34 @@ def main():
     p.add_argument("--drop-at", type=float, default=None,
                    help="seconds after start when the network goes down")
     p.add_argument("--drop-secs", type=float, default=20.0)
+    p.add_argument("--trickle-at", type=float, default=None,
+                   help="seconds after start when delivery slows to --trickle-rate")
+    p.add_argument("--trickle-secs", type=float, default=30.0)
+    p.add_argument("--trickle-rate", type=float, default=0.05,
+                   help="fraction of real-time pacing during --trickle-secs")
+    p.add_argument("--silent-at", type=float, default=None,
+                   help="seconds after start when open connections stop sending bytes")
+    p.add_argument("--silent-secs", type=float, default=30.0)
+    p.add_argument("--max-connections", type=int, default=0,
+                   help="max concurrent live connections (0 = unlimited; excess refused)")
+    p.add_argument("--alias", action="append", default=[],
+                   help="map request path SRC=DST (e.g. /ch0/index.m3u8=/live/a.ts)")
     ARGS = p.parse_args()
+    for item in ARGS.alias:
+        if "=" in item:
+            src, dst = item.split("=", 1)
+            ALIASES[src] = dst
     REFUSE["status"] = ARGS.refuse_status
+    TRICKLE["rate"] = max(ARGS.trickle_rate, 0.001)
     if ARGS.refuse_at is not None:
-        schedule(REFUSE, ARGS.refuse_at, ARGS.refuse_secs)
+        schedule(REFUSE, ARGS.refuse_at, ARGS.refuse_secs, "refusing opens")
     if ARGS.drop_at is not None:
-        schedule(DROP, ARGS.drop_at, ARGS.drop_secs)
+        schedule(DROP, ARGS.drop_at, ARGS.drop_secs, "network down")
+    if ARGS.trickle_at is not None:
+        schedule(TRICKLE, ARGS.trickle_at, ARGS.trickle_secs,
+                 "trickling at %.3fx" % TRICKLE["rate"])
+    if ARGS.silent_at is not None:
+        schedule(SILENT, ARGS.silent_at, ARGS.silent_secs, "silent")
     LIVE_DIR = tempfile.mkdtemp(prefix="mock-live-cuts-")
     encoder = start_encoder(LIVE_DIR)
 

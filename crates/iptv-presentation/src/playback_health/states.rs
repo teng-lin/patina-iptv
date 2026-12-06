@@ -23,8 +23,12 @@ pub struct RetryPolicy {
     pub background_delay_ms: u64,
     /// Playing this long without trouble resets the attempt count.
     pub stable_ms: u64,
-    /// Loading or buffering longer than this is a stall.
+    /// Resolving or loading longer than this is a stall.
     pub stall_ms: u64,
+    /// Buffering after playback started longer than this is a stall: the
+    /// player's cache reserve has already drained before entering Buffering,
+    /// and recovery replaces the stalled input cheaply.
+    pub buffering_stall_ms: u64,
     /// A stream that played and is being reconnected keeps its last frame
     /// and shows no waiting indicator for this long (most reconnects of a
     /// live stream the server closed take less).
@@ -43,6 +47,7 @@ impl Default for RetryPolicy {
             background_delay_ms: 30_000,
             stable_ms: 10_000,
             stall_ms: 15_000,
+            buffering_stall_ms: 8_000,
             quiet_reconnect_ms: 1_000,
         }
     }

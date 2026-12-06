@@ -11,7 +11,7 @@ use iptv_core::playback::{ErrorKind, PlayerState};
 use iptv_presentation::playback_health::Retry;
 use nsh_core::prelude::*;
 
-use super::{Stream, later, open, target};
+use super::{Stream, begin_recovery, later, open, target};
 use crate::Playback;
 
 pub(super) fn fail(
@@ -80,6 +80,11 @@ fn run_retry(ui: Owner, stream: Stream, surface: usize, retry: Retry) {
         if surface == 0 {
             resume_position(ui);
         }
+        // Recovery never reuses this surface's own input: marking recovery
+        // retires a sole-viewer input without dropping replacement admission,
+        // while a shared input still held by a recording or another surface
+        // stays alive and is re-attached.
+        begin_recovery(surface);
         open(ui, surface, retry.session);
     }
 }
@@ -237,6 +242,7 @@ pub fn retry_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     let stream = crate::root::player::player(ui).stream(surface);
     stream.parked.set(None);
     stream.health.update(|h| session = h.retry_now(now));
+    begin_recovery(surface);
     open(ui, surface, session);
 }
 

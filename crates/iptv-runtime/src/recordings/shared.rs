@@ -255,7 +255,15 @@ impl Data {
             .is_some_and(|registered| !registered.closing)
     }
     pub(super) fn shared_for(&self, source: i64, channel: &str) -> Option<Arc<Incoming>> {
-        self.shared_matching(source, channel, |_| true)
+        self.shared_matching(source, channel, None, |_| true)
+    }
+    pub(super) fn shared_for_other(
+        &self,
+        source: i64,
+        channel: &str,
+        excluding_surface: usize,
+    ) -> Option<Arc<Incoming>> {
+        self.shared_matching(source, channel, Some(excluding_surface), |_| true)
     }
     pub(super) fn shared_resolved(
         &self,
@@ -264,7 +272,7 @@ impl Data {
         source: &PlaySource,
         policy: &PlaybackPolicy,
     ) -> Option<Arc<Incoming>> {
-        self.shared_matching(identity.source, &identity.channel, |incoming| {
+        self.shared_matching(identity.source, &identity.channel, None, |incoming| {
             incoming.identity == *identity
                 && incoming.config == *config
                 && incoming.source == *source
@@ -275,12 +283,20 @@ impl Data {
         &self,
         source: i64,
         channel: &str,
+        excluding_surface: Option<usize>,
         matches: impl Fn(&Incoming) -> bool,
     ) -> Option<Arc<Incoming>> {
         let (incarnation, config) = self.scopes.get(&source)?;
         self.viewers
-            .values()
-            .chain(self.suspended_viewers.values())
+            .iter()
+            .filter(|(surface, _)| Some(**surface) != excluding_surface)
+            .map(|(_, lease)| lease)
+            .chain(
+                self.suspended_viewers
+                    .iter()
+                    .filter(|(surface, _)| Some(**surface) != excluding_surface)
+                    .map(|(_, lease)| lease),
+            )
             .chain(self.active.values().map(|(lease, _)| lease))
             .filter_map(|lease| lease.input.as_ref())
             .find(|incoming| {
@@ -433,7 +449,12 @@ impl Runtime {
             return false;
         }
         let mut data = self.recordings.shared().lock();
-        let input = data.shared_for(source.0, channel);
+        let recovery = data.force_fresh.remove(&surface);
+        let input = if recovery {
+            data.shared_for_other(source.0, channel, surface)
+        } else {
+            data.shared_for(source.0, channel)
+        };
         if (!data.active.is_empty()
             || data.external_viewer.is_some()
             || !data.cast_viewers.is_empty())

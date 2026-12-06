@@ -1501,3 +1501,294 @@ async fn a_first_segment_failing_after_its_first_packets_falls_back_on_retry() {
     assert!(owner.drain_services());
     server.abort();
 }
+
+#[tokio::test]
+async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/generated.ts", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let req_s = requests.clone();
+    let active_s = active.clone();
+    let peak_s = peak.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let attempt = req_s.fetch_add(1, Ordering::SeqCst) + 1;
+            let active_c = active_s.clone();
+            let peak_c = peak_s.clone();
+            tokio::spawn(async move {
+                struct Active(Arc<AtomicUsize>);
+                impl Drop for Active {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await?);
+                }
+                let current = active_c.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_c.fetch_max(current, Ordering::SeqCst);
+                let _guard = Active(active_c);
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n",
+                    )
+                    .await?;
+                let (mut reader, mut writer) = socket.into_split();
+                let mut pkt = [attempt as u8; 188];
+                pkt[0] = 0x47;
+                if attempt == 1 {
+                    // Send initial packets so the input becomes ready, then trickle slowly.
+                    writer.write_all(&pkt.repeat(8)).await?;
+                    let mut slow = tokio::time::interval(Duration::from_millis(250));
+                    loop {
+                        tokio::select! {
+                            _ = reader.read_u8() => break,
+                            _ = slow.tick() => {
+                                if writer.write_all(&pkt).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let burst = pkt.repeat(8);
+                    let mut fast = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        tokio::select! {
+                            _ = reader.read_u8() => break,
+                            _ = fast.tick() => {
+                                if writer.write_all(&burst).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok::<(), std::io::Error>(())
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("playlists.max_connections", iptv_settings::Value::Int(1))
+        .unwrap();
+    std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
+    let owner = owner(dir.path());
+    crate::settings::load(&owner);
+    let request = seed(&owner, &url).await;
+    let first = open(&owner, &request).await;
+    let _p1 = player(&first).await;
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+    // Recovery unconditionally marks the surface's own input for replacement
+    // while keeping its lease intact for replacement admission accounting.
+    let started = std::time::Instant::now();
+    owner.begin_viewing_recovery(0);
+    let second = open(&owner, &request).await;
+    assert_ne!(
+        first.url, second.url,
+        "sole viewer recovery must replace the stalled LiveInput"
+    );
+    let mut p2 = player(&second).await;
+    let mut buf = [0u8; 188 * 4];
+    p2.read_exact(&mut buf).await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "sole viewer recovery took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        peak.load(Ordering::SeqCst),
+        1,
+        "limit 1: second connection must open only after first closes"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    drop(p2);
+    owner.release_viewing(0);
+    assert!(owner.drain_services());
+    server.abort();
+}
+
+#[tokio::test]
+async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_limit_one() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/generated.ts", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let req_s = requests.clone();
+    let active_s = active.clone();
+    let peak_s = peak.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let attempt = req_s.fetch_add(1, Ordering::SeqCst) + 1;
+            let active_c = active_s.clone();
+            let peak_c = peak_s.clone();
+            tokio::spawn(async move {
+                struct Active(Arc<AtomicUsize>);
+                impl Drop for Active {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await?);
+                }
+                let current = active_c.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_c.fetch_max(current, Ordering::SeqCst);
+                let _guard = Active(active_c);
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n",
+                    )
+                    .await?;
+                let (mut reader, mut writer) = socket.into_split();
+                let mut pkt = [attempt as u8; 188];
+                pkt[0] = 0x47;
+                let full_chunk = pkt.repeat(16); // ~300 KiB/s at 10 ms
+                if attempt == 1 {
+                    let start = tokio::time::Instant::now();
+                    let mut fast = tokio::time::interval(Duration::from_millis(10));
+                    while start.elapsed() < Duration::from_secs(5) {
+                        tokio::select! {
+                            _ = reader.read_u8() => return Ok::<(), std::io::Error>(()),
+                            _ = fast.tick() => {
+                                if writer.write_all(&full_chunk).await.is_err() {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    // Drop to ~5% of baseline rate while keeping the socket open.
+                    let mut slow = tokio::time::interval(Duration::from_millis(25));
+                    loop {
+                        tokio::select! {
+                            _ = reader.read_u8() => break,
+                            _ = slow.tick() => {
+                                if writer.write_all(&pkt).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let mut fast = tokio::time::interval(Duration::from_millis(10));
+                    loop {
+                        tokio::select! {
+                            _ = reader.read_u8() => break,
+                            _ = fast.tick() => {
+                                if writer.write_all(&full_chunk).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok::<(), std::io::Error>(())
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("playlists.max_connections", iptv_settings::Value::Int(1))
+        .unwrap();
+    std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
+    let owner = owner(dir.path());
+    crate::settings::load(&owner);
+    let request = seed(&owner, &url).await;
+    let first = open(&owner, &request).await;
+    let _p1 = player(&first).await;
+    let id = record_now(&owner, request.clone()).await;
+    let _ = until(&owner, id, |job| job.bytes >= 188).await;
+
+    // Even if the viewer retries while the recording holds the shared input,
+    // it re-attaches without exceeding limit 1, and the ingestor's rate test
+    // reconnects upstream in place so the recording keeps its file intact.
+    owner.begin_viewing_recovery(0);
+    let reopened = open(&owner, &request).await;
+    assert_eq!(
+        reopened.url, first.url,
+        "viewer re-attaches to the recording's shared input"
+    );
+    let _p2 = player(&reopened).await;
+
+    tokio::time::timeout(Duration::from_secs(24), async {
+        while requests.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("ingestor must reconnect in place after trickle");
+    let at_reconnect = until(&owner, id, |_| true).await.bytes;
+    let after = tokio::time::timeout(
+        Duration::from_secs(10),
+        until(&owner, id, |job| job.bytes > at_reconnect + 4096),
+    )
+    .await
+    .expect("post-reconnect bytes must reach the recording file");
+    assert_eq!(after.status, Status::Recording);
+    assert_eq!(
+        peak.load(Ordering::SeqCst),
+        1,
+        "connection count must never exceed 1"
+    );
+    owner.stop_recording(id).await.unwrap();
+    let stopped = until(&owner, id, |job| !job.status.active()).await;
+    assert_eq!(stopped.status, Status::Completed);
+    assert!(stopped.bytes > at_reconnect);
+    owner.release_viewing(0);
+    assert!(owner.drain_services());
+    server.abort();
+}
+
+#[tokio::test]
+async fn multiview_tile_sharing_keeps_input_alive_while_surface_zero_recovers() {
+    let fixture = Fixture::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("playlists.max_connections", iptv_settings::Value::Int(1))
+        .unwrap();
+    std::fs::write(dir.path().join("settings.json"), settings.to_json_string()).unwrap();
+    let owner = owner(dir.path());
+    crate::settings::load(&owner);
+    let request = seed(&owner, &fixture.url).await;
+
+    let first = open(&owner, &request).await;
+    let _p0 = player(&first).await;
+    // Surface 1 (multiview tile) shares the same live input under limit 1.
+    assert!(owner.reserve_live_viewing(1, SourceId(request.source), &request.channel));
+    let tile_src = source(&owner, &request).await;
+    let tile = owner
+        .prepare_current_live_source(
+            1,
+            SourceId(request.source),
+            request.channel.clone(),
+            tile_src,
+        )
+        .await
+        .unwrap();
+    assert_eq!(tile.url, first.url);
+    let _p1 = player(&tile).await;
+
+    // Surface 0 recovers: marking recovery must not tear down surface 1's shared input.
+    owner.begin_viewing_recovery(0);
+    let reopened = open(&owner, &request).await;
+    assert_eq!(reopened.url, first.url);
+    assert_eq!(fixture.peak.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.requests.load(Ordering::SeqCst), 1);
+
+    owner.release_viewing(0);
+    owner.release_viewing(1);
+    assert!(owner.drain_services());
+}

@@ -312,8 +312,9 @@ impl Health {
         }
         let delay = if card {
             p.background_delay_ms
-        } else if kind == ErrorKind::Ended && attempt == 1 {
-            // A live stream that closed after playing reconnects at once.
+        } else if matches!(kind, ErrorKind::Ended | ErrorKind::Stalled) && attempt == 1 {
+            // A live stream that closed, or already waited out its stall
+            // deadline, reconnects at once.
             0
         } else {
             p.live_delay_ms(attempt)
@@ -344,10 +345,12 @@ impl Health {
 
     /// When [`Health::tick`] should next run (a stall deadline), if ever.
     pub fn stall_deadline(&self) -> Option<u64> {
+        if self.paused {
+            return None;
+        }
         match self.phase {
-            Phase::Resolving | Phase::Loading | Phase::Buffering if !self.paused => {
-                Some(self.since_ms + self.policy.stall_ms)
-            }
+            Phase::Resolving | Phase::Loading => Some(self.since_ms + self.policy.stall_ms),
+            Phase::Buffering => Some(self.since_ms + self.policy.buffering_stall_ms),
             _ => None,
         }
     }
@@ -405,6 +408,7 @@ mod tests {
             background_delay_ms: 30_000,
             stable_ms: 10_000,
             stall_ms: 15_000,
+            buffering_stall_ms: 8_000,
             quiet_reconnect_ms: 1_000,
         }
     }
@@ -620,6 +624,7 @@ mod tests {
         assert_eq!(h.stall_deadline(), Some(15_100));
         assert_eq!(h.tick(15_099), None);
         let r = h.tick(15_100).expect("stall retries");
+        assert_eq!(r.at_ms, 15_100, "first stall reconnects at once");
         assert_eq!(
             h.phase(),
             &Phase::Retrying {
@@ -632,13 +637,42 @@ mod tests {
         playing(&mut h, r.at_ms);
         assert_eq!(h.stall_deadline(), None, "no deadline while playing");
         h.on_state(PlayerState::Buffering, 30_000);
-        assert_eq!(h.stall_deadline(), Some(45_000));
+        assert_eq!(h.stall_deadline(), Some(38_000));
         // Paused: waiting is expected, the deadline restarts on resume.
         h.set_paused(true, 31_000);
         assert_eq!(h.stall_deadline(), None);
         assert_eq!(h.tick(50_000), None);
         h.set_paused(false, 50_000);
-        assert_eq!(h.stall_deadline(), Some(65_000));
+        assert_eq!(h.stall_deadline(), Some(58_000));
+    }
+
+    #[test]
+    fn buffering_stall_reconnects_immediately_then_backs_off_and_resets_after_stable_play() {
+        let mut h = Health::new(policy());
+        h.start(true, 0);
+        playing(&mut h, 0);
+        // Buffering after playing uses the 8 s buffering deadline, not Loading's 15 s.
+        assert_eq!(h.on_state(PlayerState::Buffering, 20_000), None);
+        assert_eq!(h.stall_deadline(), Some(28_000));
+        assert_eq!(h.tick(27_999), None);
+        let r1 = h.tick(28_000).expect("buffering stall triggers at 8 s");
+        assert_eq!(r1.attempt, 1);
+        assert_eq!(r1.at_ms, 28_000, "first stall reconnects with 0 ms delay");
+        assert!(h.reconnecting());
+        // Reopening enters Loading (15 s deadline); a second stall backs off.
+        assert!(h.due(r1, 28_000));
+        h.resolved(28_050);
+        assert_eq!(h.stall_deadline(), Some(43_050));
+        let r2 = h.tick(43_050).expect("loading stall triggers at 15 s");
+        assert_eq!(r2.attempt, 2);
+        assert_eq!(r2.at_ms, 45_050, "second stall waits 2 s backoff");
+        // After stable playback (>= stable_ms), the next buffering stall gets 0 ms again.
+        assert!(h.due(r2, 45_050));
+        playing(&mut h, 45_100);
+        assert_eq!(h.on_state(PlayerState::Buffering, 60_000), None);
+        let r3 = h.tick(68_000).expect("fresh buffering stall");
+        assert_eq!(r3.attempt, 1);
+        assert_eq!(r3.at_ms, 68_000);
     }
 
     #[test]

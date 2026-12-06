@@ -134,6 +134,7 @@ impl Runtime {
         !self.recordings.is_detached()
     }
     pub fn release_viewing(&self, _surface: usize) {}
+    pub fn begin_viewing_recovery(&self, _surface: usize) {}
     pub fn recording_snapshot(&self) -> Vec<Job> {
         Vec::new()
     }

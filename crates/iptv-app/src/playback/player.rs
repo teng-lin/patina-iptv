@@ -656,7 +656,7 @@ pub fn play_recording(
     );
     native_player.recorded.set(Some((job, source.clone())));
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
-    crate::wiring::runtime_owner::runtime().release_viewing(0);
+    release_viewing(0);
     let mut session = 0;
     native_player
         .main()
@@ -748,11 +748,19 @@ pub fn stop_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     }
 }
 
+pub(super) fn begin_recovery(surface: usize) {
+    crate::wiring::runtime_owner::runtime().begin_viewing_recovery(surface);
+}
+
+fn release_viewing(surface: usize) {
+    crate::wiring::runtime_owner::runtime().release_viewing(surface);
+}
+
 fn close(owner: Owner, surface: usize) {
     let Some(player) = crate::root::player::try_player(owner) else {
         return;
     };
-    crate::wiring::runtime_owner::runtime().release_viewing(surface);
+    release_viewing(surface);
     cancel_resolve(surface);
     let stream = player.stream(surface);
     stream.publication.update(|publication| publication.clear());

@@ -149,6 +149,11 @@ struct Data {
     limits: HashMap<i64, u32>,
     provider_limits: HashMap<i64, u32>,
     viewers: HashMap<usize, Lease>,
+    /// Surfaces whose next `reserve_live_viewing` is a recovery open and must
+    /// not reuse their own prior `LiveInput` (while keeping their lease intact
+    /// until reservation so replacement admission counts the old sole input as
+    /// superseded rather than an extra connection).
+    force_fresh: std::collections::HashSet<usize>,
     external_viewer: Option<Lease>,
     cast_viewers: HashMap<u64, Lease>,
     inputs: HashMap<u64, shared::Registered>,
@@ -769,10 +774,23 @@ impl Runtime {
         }
         let mut data = self.recordings.shared().lock();
         *data.viewer_revision.entry(surface).or_default() += 1;
+        data.force_fresh.remove(&surface);
         data.viewers.remove(&surface);
         data.suspended_viewers.remove(&surface);
         drop(data);
         self.retire_previous_viewing(surface);
+    }
+    /// Marks `surface`'s next live reservation as a recovery open: it will not
+    /// reuse its own prior input, while keeping its viewer lease in place until
+    /// `reserve_live_viewing` so replacement admission excludes its retiring
+    /// sole input from account capacity.
+    pub fn begin_viewing_recovery(&self, surface: usize) {
+        self.recordings.shared().cancel_preparation(surface);
+        if self.recordings.is_detached() {
+            return;
+        }
+        let mut data = self.recordings.shared().lock();
+        data.force_fresh.insert(surface);
     }
     pub fn recording_snapshot(&self) -> Vec<Job> {
         self.recordings.shared().lock().jobs.clone()

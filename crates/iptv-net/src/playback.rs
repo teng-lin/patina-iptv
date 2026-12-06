@@ -90,6 +90,7 @@ pub struct PlaybackRelay {
     url_auth: Option<HeaderValue>,
     cookies: Arc<OriginCookies>,
     stop: Option<oneshot::Sender<()>>,
+    cancel_inflight: tokio::sync::mpsc::UnboundedSender<oneshot::Sender<()>>,
     closed: Option<oneshot::Receiver<()>>,
     headers: Arc<Mutex<HeaderMap>>,
     error: Arc<Mutex<Option<FetchErrorKind>>>,
@@ -893,6 +894,8 @@ impl PlaybackRelay {
         });
         let prefix = session.prefix.clone();
         let (stop, stopped) = oneshot::channel();
+        let (cancel_inflight, mut cancel_rx) =
+            tokio::sync::mpsc::unbounded_channel::<oneshot::Sender<()>>();
         let (closed_tx, closed) = oneshot::channel();
         std::thread::Builder::new()
             .name("iptv-playback-http".into())
@@ -943,6 +946,11 @@ impl PlaybackRelay {
                                 }
                             }
                             _ = &mut stopped => break,
+                            Some(reply) = cancel_rx.recv() => {
+                                tasks.abort_all();
+                                while tasks.join_next().await.is_some() {}
+                                let _ = reply.send(());
+                            }
                             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
                             connection = listener.accept(), if tasks.len() < MAX_CONNECTIONS => {
                                 let Ok((socket, remote)) = connection else {
@@ -970,6 +978,7 @@ impl PlaybackRelay {
             url_auth,
             cookies,
             stop: Some(stop),
+            cancel_inflight,
             closed: Some(closed),
             headers: fields,
             error,
@@ -1053,6 +1062,16 @@ impl PlaybackRelay {
     }
 
     /// A sanitized upstream failure for the native player's existing error UI.
+    /// Aborts any in-flight upstream requests (including during `fetch`/`sniff`
+    /// before response headers are sent) and awaits their teardown so a new
+    /// request cannot overlap a stalled connection under a 1-connection limit.
+    pub async fn cancel_inflight(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self.cancel_inflight.send(tx).is_ok() {
+            let _ = rx.await;
+        }
+    }
+
     pub fn take_error_code(&self) -> Option<&'static str> {
         self.error.lock().ok()?.take().map(|kind| match kind {
             FetchErrorKind::Connect => "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
