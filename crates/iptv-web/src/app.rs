@@ -896,8 +896,8 @@ impl App {
                 _ => {}
             },
             Action::Back if self.bar.shown => self.bar.hide(),
-            Action::ChannelUp => self.zap(-1),
-            Action::ChannelDown => self.zap(1),
+            Action::ChannelUp => self.zap(1),
+            Action::ChannelDown => self.zap(-1),
             Action::ShowPanels if self.playing.is_some() => {
                 self.bar.open_on(Control::Favorite, now);
             }

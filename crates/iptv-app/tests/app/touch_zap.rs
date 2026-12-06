@@ -438,23 +438,23 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     let opened = streams(&tuned).len();
 
     // Up past the threshold, held: the banner of the channel Ch+ tunes
-    // (the row above) follows the finger.
+    // (the next channel) follows the finger.
     let from = (SCREEN.0 / 2.0, 600.0);
     finger(&mut app, from, &[(from.0, 560.0)], true);
     assert!(
         app.screen()
-            .matches(&format!("id:swipe-preview >> text:/{}$/", name(2)))
+            .matches(&format!("id:swipe-preview >> text:/{}$/", name(4)))
             .unwrap(),
-        "the banner of channel two"
+        "the banner of channel four"
     );
     assert!(
         app.screen()
-            .matches("id:swipe-preview >> text:Z2 Now")
+            .matches("id:swipe-preview >> text:Z4 Now")
             .unwrap()
     );
     let low = preview_top(&app);
     // On up, and released past a quarter of the height: the banner names
-    // channel two at once, and its stream waits for the switch delay.
+    // channel four at once, and its stream waits for the switch delay.
     let (target, path) = video_path(&app);
     let mut t = 2_000.0;
     for y in (300..560).rev().step_by(10) {
@@ -483,15 +483,15 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     );
     assert!(!app.screen().matches("id:swipe-preview").unwrap());
     assert!(
-        banner_names(&app, 2),
-        "the banner names channel two at once"
+        banner_names(&app, 4),
+        "the banner names channel four at once"
     );
     assert_eq!(
         streams(&tuned).len(),
         opened,
         "nothing tunes before the delay"
     );
-    tunes(&mut app, &tuned, 2, "swipe up: Ch+");
+    tunes(&mut app, &tuned, 4, "swipe up: Ch+");
 
     // Down: Ch−, back to three.
     swipe(&mut app, 300.0);
@@ -520,8 +520,8 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     lift_press(&mut app);
     app.settle();
     assert!(!app.screen().matches("id:play-bar-layer").unwrap());
-    assert!(banner_names(&app, 2), "the lift alone swiped up");
-    tunes(&mut app, &tuned, 2, "a swipe reported only at its lift");
+    assert!(banner_names(&app, 4), "the lift alone swiped up");
+    tunes(&mut app, &tuned, 4, "a swipe reported only at its lift");
     swipe(&mut app, 300.0);
     tunes(&mut app, &tuned, 3, "swipe down again");
 
@@ -596,51 +596,51 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     tunes(
         &mut app,
         &tuned,
-        2,
+        4,
         "a new pointer recovers after the chooser",
     );
     finger_id(&mut app, 4, mid, &[(mid.0, mid.1 + 300.0)], false);
     tunes(&mut app, &tuned, 3, "return before the burst");
 
     // A burst of swipes up: only the last channel's stream opens, after
-    // the delay. Three up from three wraps to five.
+    // the delay. Three up from three wraps to one.
     let opened = streams(&tuned).len();
     let opens = iptv_app::player_opens(0);
     for _ in 0..3 {
         swipe(&mut app, -300.0);
     }
     assert!(
-        banner_names(&app, 5),
+        banner_names(&app, 1),
         "the banner follows the burst: {:?}",
         app.screen().texts()
     );
     assert_eq!(streams(&tuned).len(), opened, "the burst opens nothing yet");
-    tunes(&mut app, &tuned, 5, "the burst's last channel");
+    tunes(&mut app, &tuned, 1, "the burst's last channel");
     quiet(&mut app);
     let after: Vec<_> = streams(&tuned).into_iter().skip(opened).collect();
-    assert_eq!(after, [url(5)], "only the burst's last channel opens");
+    assert_eq!(after, [url(1)], "only the burst's last channel opens");
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 
-    // Ch− wraps from five to one. The swipe starts from that pending
+    // Ch− wraps from one to five. The swipe starts from that pending
     // channel, and Ch+ in turn starts from the swipe's pending channel.
     let opened = streams(&tuned).len();
     let opens = iptv_app::player_opens(0);
     step(app.press_remote(RemoteKey::ChannelDown));
     step(app.run_for(Duration::from_millis(400)));
     swipe(&mut app, 300.0);
-    assert!(banner_names(&app, 2), "the swipe follows pending Ch−");
+    assert!(banner_names(&app, 4), "the swipe follows pending Ch−");
     step(app.run_for(Duration::from_millis(400)));
     step(app.press_remote(RemoteKey::ChannelUp));
-    assert!(banner_names(&app, 1), "Ch+ follows the pending swipe");
+    assert!(banner_names(&app, 5), "Ch+ follows the pending swipe");
     step(app.run_for(DELAY - Duration::from_millis(100)));
     assert_eq!(
         streams(&tuned).len(),
         opened,
         "only the last input's switch delay can open a stream"
     );
-    tunes(&mut app, &tuned, 1, "the mixed burst's last channel");
+    tunes(&mut app, &tuned, 5, "the mixed burst's last channel");
     quiet(&mut app);
-    assert_eq!(&streams(&tuned)[opened..], &[url(1)]);
+    assert_eq!(&streams(&tuned)[opened..], &[url(5)]);
     assert_eq!(iptv_app::player_opens(0), opens + 1);
 
     // Multiview: a swipe on the video under it changes nothing.
@@ -742,7 +742,7 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
     assert_eq!(streams(&tuned).len(), opened, "the swipe is off");
 
     // The play bar's next button, beside Play/Pause: the bar's line names
-    // channel two at once.
+    // channel four at once.
     if !app.screen().matches("id:play-bar-next-channel").unwrap() {
         step(app.press("id:video"));
     }
@@ -750,23 +750,39 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
     step(app.press("id:play-bar-next-channel"));
     assert!(
         app.screen()
-            .matches(&format!("id:play-bar-layer >> text:/{}$/", name(2)))
+            .matches(&format!("id:play-bar-layer >> text:/{}$/", name(4)))
             .unwrap(),
-        "the bar names channel two at once"
+        "the bar names channel four at once"
     );
     assert_eq!(streams(&tuned).len(), opened, "it waits for the delay");
-    tunes(&mut app, &tuned, 2, "next: Ch+");
+    tunes(&mut app, &tuned, 4, "next: Ch+");
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "previous: Ch−");
 
+    // Pin that ChannelUp/ChannelDown and the play bar's Next/Previous channel
+    // buttons agree on direction.
+    step(app.press_remote(RemoteKey::ChannelUp));
+    tunes(&mut app, &tuned, 4, "ChannelUp agrees with Next channel");
+    step(app.press_remote(RemoteKey::ChannelDown));
+    tunes(
+        &mut app,
+        &tuned,
+        3,
+        "ChannelDown agrees with Previous channel",
+    );
+    if !app.screen().matches("id:play-bar-next-channel").unwrap() {
+        step(app.press("id:video"));
+    }
+    step(app.wait_for("id:play-bar-next-channel"));
+
     // Rapid consecutive presses before the switch delay skip channels and open
-    // only the final stream (3 -> 2 -> 1).
+    // only the final stream (3 -> 4 -> 5).
     let opened = streams(&tuned).len();
     step(app.press("id:play-bar-next-channel"));
     step(app.press("id:play-bar-next-channel"));
     assert_eq!(streams(&tuned).len(), opened, "burst waits for the delay");
-    tunes(&mut app, &tuned, 1, "double next: Ch+ twice");
-    assert_eq!(&streams(&tuned)[opened..], &[url(1)]);
+    tunes(&mut app, &tuned, 5, "double next: Ch+ twice");
+    assert_eq!(&streams(&tuned)[opened..], &[url(5)]);
     step(app.press("id:play-bar-previous-channel"));
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "double previous back to 3");
@@ -777,7 +793,7 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
     step(app.wait_for("id:chooser-panel >> text:Picture size"));
     step(app.press("id:play-bar-next-channel"));
     step(app.wait_for_gone("id:chooser-panel >> text:Picture size", WAIT));
-    tunes(&mut app, &tuned, 2, "next over a chooser");
+    tunes(&mut app, &tuned, 4, "next over a chooser");
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "previous again");
 
@@ -786,9 +802,9 @@ fn with_swiping_off_the_buttons_and_accessibility_actions_still_zap() {
     step(app.run_for(Duration::from_secs(15)));
     assert!(!app.screen().matches("id:play-bar-next-channel").unwrap());
     act(&mut app, "next_channel");
-    assert!(banner_names(&app, 2), "a touch's zap shows its banner");
-    tunes(&mut app, &tuned, 2, "the next channel action");
-    assert!(banner_names(&app, 2), "and again as it tunes");
+    assert!(banner_names(&app, 4), "a touch's zap shows its banner");
+    tunes(&mut app, &tuned, 4, "the next channel action");
+    assert!(banner_names(&app, 4), "and again as it tunes");
     act(&mut app, "previous_channel");
     tunes(&mut app, &tuned, 3, "the previous channel action");
 }
@@ -856,7 +872,7 @@ fn a_second_finger_on_the_play_bar_cancels_the_video_swipe() {
     tunes(
         &mut app,
         &tuned,
-        2,
+        4,
         "a fresh single-finger swipe still works",
     );
 
@@ -971,7 +987,7 @@ fn a_reused_pointer_recovers_after_both_multitouch_lifts_are_lost() {
     tunes(
         &mut app,
         &tuned,
-        2,
+        4,
         "a reused primary pointer recovers after lost lifts",
     );
 }
@@ -1015,7 +1031,7 @@ fn a_new_pointer_tap_clears_a_swipe_whose_lift_was_lost() {
     tunes(
         &mut app,
         &tuned,
-        2,
+        4,
         "a fresh swipe still follows the recovered tap",
     );
 }
@@ -1051,11 +1067,11 @@ fn a_screen_reader_keeps_channel_buttons_reachable_and_its_actions_zap() {
     exposure.shown(&app, "play-bar-next-channel", true);
     exposure.shown(&app, "play-bar-previous-channel", true);
     step(app.press("id:play-bar-next-channel"));
-    tunes(&mut app, &tuned, 2, "TalkBack next button");
+    tunes(&mut app, &tuned, 4, "TalkBack next button");
     step(app.press("id:play-bar-previous-channel"));
     tunes(&mut app, &tuned, 3, "TalkBack previous button");
     act(&mut app, "next_channel");
-    tunes(&mut app, &tuned, 2, "TalkBack custom next action");
+    tunes(&mut app, &tuned, 4, "TalkBack custom next action");
     act(&mut app, "previous_channel");
     tunes(&mut app, &tuned, 3, "TalkBack custom previous action");
 }

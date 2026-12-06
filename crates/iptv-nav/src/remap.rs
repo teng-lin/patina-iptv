@@ -455,6 +455,18 @@ mod coverage_tests {
         }
         assert_eq!(Action::Digit(2).token(), "digit");
         assert_eq!(Action::from_token("digit"), None);
+        // Stored remaps from released versions use `"previous_channel"` for LastChannel.
+        assert_eq!(
+            Action::from_token("previous_channel"),
+            Some(Action::LastChannel)
+        );
+        assert_eq!(Action::LastChannel.token(), "previous_channel");
+        assert_eq!(
+            Action::from_token("last_channel"),
+            Some(Action::LastChannel)
+        );
+        let legacy = checked_binding("player", "green", false, "previous_channel").unwrap();
+        assert_eq!(legacy.action, Action::LastChannel);
         assert_eq!(Context::from_token("unsupported"), None);
         assert_eq!(Action::from_token("unsupported"), None);
         for (context, action) in [

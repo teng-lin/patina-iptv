@@ -279,7 +279,7 @@ impl Keymap {
             b(Some(Controls), K::Menu, Short, A::ShowControls),
             b(Some(Controls), K::Back, Long, A::Stop),
             // Over video there is no list to page: Page Up/Down (CH+/CH- on
-            // many remotes, and a PC keyboard's) zap, as in the guide's rows.
+            // many remotes, and a PC keyboard's) zap next/previous channel.
             b(Some(Player), K::PageUp, Short, A::ChannelUp),
             b(Some(Player), K::PageDown, Short, A::ChannelDown),
             b(Some(Controls), K::PageUp, Short, A::ChannelUp),

@@ -7,6 +7,15 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Changed
+
+- In fullscreen live playback, D-pad Up / Down, CH+ / CH−, Page Up / Page Down,
+  vertical touch swipes, the play bar's Next / Previous channel buttons, and
+  custom remaps bound to `channel_up` / `channel_down` now tune the next channel
+  (+1) on Up / CH+ / Next and the previous channel (−1) on Down / CH− / Previous.
+  D-pad Up / Down in the guide, groups, and channel list still move focus up and
+  down the list.
+
 ### Fixed
 
 - Stalled live streams now recover automatically on a fresh provider connection

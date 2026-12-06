@@ -313,7 +313,7 @@ impl ChannelsListStore {
                 if (self.hooks().is_picking_multiview)() => {}
             Action::ChannelUp | Action::ChannelDown => {
                 self.update_state(false, rest);
-                (self.hooks().zap)(if action == Action::ChannelUp { -1 } else { 1 });
+                (self.hooks().zap)(if action == Action::ChannelUp { 1 } else { -1 });
                 if let Some(ch) = (self.hooks().playing_channel)() {
                     self.update_state(false, |c, l, _| {
                         c.follow(ch, l);

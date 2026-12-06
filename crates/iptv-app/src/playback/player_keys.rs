@@ -4,7 +4,7 @@
 //! | --- | --- | --- |
 //! | OK on TV | play bar | play bar |
 //! | Menu | control strip (again: hide) | – |
-//! | Up / Down | channel up / down (`remote.player_up_down`: the channel list) | repeats |
+//! | Up / Down | next / previous channel (`remote.player_up_down`: the channel list) | repeats |
 //! | Left | channel list over the video | channel list beside it |
 //! | Right | most recent channel | History |
 //! | Back | hide the panels, then the guide | stop playback |
@@ -143,8 +143,8 @@ pub(crate) fn apply(
         Action::SeekForward => seek(crate::playback::seek::steps().forward),
         Action::TimeBarBack => seek(-crate::playback::seek::steps().timebar),
         Action::TimeBarForward => seek(crate::playback::seek::steps().timebar),
-        Action::ChannelUp => zap(ui, -1),
-        Action::ChannelDown => zap(ui, 1),
+        Action::ChannelUp => zap(ui, 1),
+        Action::ChannelDown => zap(ui, -1),
         Action::LastChannel => crate::playback::player::previous_channel(ui),
         Action::ShowChannels => crate::root::channels_list::open(ui, ListMode::Overlay),
         Action::ShowChannelsPreview => crate::root::channels_list::open(ui, ListMode::Preview),

@@ -303,7 +303,7 @@ fn imports_a_playlist_and_its_guide_then_plays_and_zaps() {
     key("ok");
     assert_eq!(last_view(&fake)["mode"], "full");
     assert_eq!(plays(&fake), 1);
-    key("down");
+    key("up");
     assert_eq!(
         last_of(&fake, "play")["url"],
         "http://media.example.com/two.ts"
@@ -473,7 +473,7 @@ fn an_xtream_account_plays_raw_ts_from_its_live_path() {
     assert_eq!(view["grid"]["rows"]["total"], 3, "{view}");
     assert_eq!(view["guide"], true, "{view}");
 
-    // Page Down clamps to the last row; OK plays it; Channel Up in full
+    // Page Down clamps to the last row; OK plays it; Channel Down in full
     // screen zaps to the one before, and Back shows its row.
     key("pagedown");
     assert_eq!(last_view(&fake)["grid"]["rows"]["focus"], 2);
@@ -483,7 +483,7 @@ fn an_xtream_account_plays_raw_ts_from_its_live_path() {
         "http://tv.example.com/live/demo/secret/103.ts"
     );
     key("ok");
-    key("chup");
+    key("chdown");
     assert_eq!(
         last_of(&fake, "play")["url"],
         "http://tv.example.com/live/demo/secret/102.ts"
@@ -1524,14 +1524,14 @@ fn the_play_bar_favorites_the_playing_channel_and_back_never_leaves() {
     assert_eq!(last_view(&fake)["bar"]["favorite"], true);
     assert_eq!(last_of(&fake, "notice")["text"], "Added to Favorites");
 
-    // The focus clamps at both ends; Down still zaps under the bar.
+    // The focus clamps at both ends; Up still zaps under the bar.
     for _ in 0..6 {
         key("right");
     }
     assert_eq!(last_view(&fake)["bar"]["focus"], "search");
     key("left");
     assert_eq!(last_view(&fake)["bar"]["focus"], "guide");
-    key("down");
+    key("up");
     let view = last_view(&fake);
     assert_eq!(view["playing"]["name"], "Demo Two");
     assert_eq!(view["bar"]["favorite"], false);
@@ -2185,7 +2185,7 @@ fn a_failure_of_a_stream_since_replaced_is_ignored() {
     open_live_full_screen();
     let first = last_of(&fake, "play")["id"].as_u64().unwrap();
     // The viewer zaps on; then the first stream reports its failure.
-    key("down");
+    key("up");
     let second = last_of(&fake, "play")["id"].as_u64().unwrap();
     assert!(second > first);
     send(serde_json::json!({ "cmd": "playFailed", "id": first }));
@@ -2474,4 +2474,30 @@ fn stored_placeholder_words_are_program_titles_on_the_grid_and_player() {
     assert_eq!(view["mode"], "full");
     assert_eq!(view["playing"]["now"]["title"], "Loading…");
     assert_eq!(view["playing"]["next"]["title"], "No information");
+}
+
+#[test]
+fn fullscreen_channel_up_tunes_next_and_channel_down_tunes_previous() {
+    let fake = Rc::new(Fake::default());
+    install(fake.clone());
+    m3u_launch(&fake);
+    open_live_full_screen();
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example One");
+    // Up and CH+ step forward (+1) and wrap from last to first.
+    key("up");
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example Two");
+    key("chup");
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example Three");
+    key("up");
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example One");
+    // Down and CH- step backward (-1) and wrap from first to last.
+    key("down");
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example Three");
+    key("chdown");
+    assert_eq!(last_view(&fake)["playing"]["name"], "Example Two");
+    // Back in the guide, Up still moves focus to the row above (1 -> 0).
+    key("back");
+    assert_eq!(last_view(&fake)["grid"]["rows"]["focus"], 1);
+    key("up");
+    assert_eq!(last_view(&fake)["grid"]["rows"]["focus"], 0);
 }
