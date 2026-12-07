@@ -736,8 +736,10 @@ impl AngleContext {
                 has_frame: false,
             });
         }
-        if let Some(Err(err)) = self.fences.as_mut().map(Fences::reuse_oldest) {
-            self.stop_fences("reuse", &err);
+        if let Some(Err(err)) = self.fences.as_mut().map(Fences::reuse_oldest)
+            && !self.stop_fences("reuse", &err)
+        {
+            return false;
         }
         let Some(targets) = self.targets.as_ref() else {
             return false;
@@ -767,18 +769,14 @@ impl AngleContext {
             unsafe { (self.lib.gl_flush)() };
             fences.frame_drawn()
         });
-        let waited = match fenced {
-            Some(Ok(())) => false,
-            Some(Err(err)) => {
-                self.stop_fences("signal", &err);
-                true
-            }
-            None => {
-                // SAFETY: as above.
-                unsafe { (self.lib.gl_finish)() };
-                true
-            }
-        };
+        if let Some(Err(err)) = &fenced {
+            self.drop_fences("signal", err);
+        }
+        let waited = !matches!(fenced, Some(Ok(())));
+        if waited {
+            // SAFETY: as above.
+            unsafe { (self.lib.gl_finish)() };
+        }
         if let Some(targets) = self.targets.as_mut() {
             targets.front = (targets.front + 1) % targets.slots.len();
             targets.has_frame = true;
@@ -786,15 +784,24 @@ impl AngleContext {
         waited
     }
 
-    /// Waits for the frames drawn so far, and for each later one as it is drawn.
-    fn stop_fences(&mut self, step: &str, err: &windows::core::Error) {
+    /// From here on, this thread waits for each frame it draws.
+    fn drop_fences(&mut self, step: &str, err: &windows::core::Error) {
         log::warn!("iptv mpv angle: GPU fence {step} failed: {err}");
         self.fences = None;
+    }
+
+    /// Drops the fences and waits for the frames drawn so far. Returns false if
+    /// it could not wait: those frames may be unfinished.
+    #[must_use]
+    fn stop_fences(&mut self, step: &str, err: &windows::core::Error) -> bool {
+        self.drop_fences(step, err);
         // Another player's context may be current.
-        if self.make_current() {
+        let current = self.make_current();
+        if current {
             // SAFETY: this player's context is current on this thread.
             unsafe { (self.lib.gl_finish)() };
         }
+        current
     }
 
     /// The fixed label of the GPU ANGLE renders on ([`super::frame_timing`]).
@@ -852,7 +859,9 @@ impl AngleContext {
                 self.host_d3d_cache.remove(&dc_key);
                 return Ok(None);
             }
-            self.stop_fences("wait", &err);
+            if !self.stop_fences("wait", &err) {
+                return Err(());
+            }
         }
         let Some(targets) = self.targets.as_ref() else {
             return Ok(None);
@@ -1477,7 +1486,7 @@ mod tests {
         };
         assert!(angle.begin_frame(320, 180));
         clear_current(&angle, 1.0, 0.0, 0.0, 1.0);
-        angle.stop_fences("test", &windows::core::Error::empty());
+        assert!(angle.stop_fences("test", &windows::core::Error::empty()));
         assert!(angle.begin_frame(320, 180));
         clear_current(&angle, 0.0, 0.0, 1.0, 1.0);
         assert!(angle.finish_and_flip(), "the UI thread waits");
