@@ -22,7 +22,7 @@
 - **State ownership.** The runtime owns content and operations. Feature
   holders in `iptv-presentation` track focus by content identity. Views
   render state and send actions.
-- **NSH pin.** Use the Patina NSH fork (`teng-lin/nsh`, branch `patina`) at
+- **NSH pin.** Use upstream NSH (`longbridge/nsh`) at
   `../nsh-patina` and the exact revision in `nsh.rev`. Patina consumes TV input through
   `vendor/nsh-tv` and NSH's public keyboard API.
 - **Minimize test executables.** Each test target costs a separate link. Add

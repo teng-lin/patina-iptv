@@ -356,12 +356,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "atomic_refcell"
-version = "0.1.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21e4227379beff4205943696e6c3e0cd809bacdf3f0edd6e3dd153e2269571a4"
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -498,9 +492,9 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.12.1"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
 dependencies = [
  "hybrid-array",
 ]
@@ -547,9 +541,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.3"
+version = "9.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13"
+checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -791,7 +785,7 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
 dependencies = [
- "block-buffer 0.12.1",
+ "block-buffer 0.12.2",
  "crypto-common 0.2.2",
  "inout 0.2.6",
 ]
@@ -884,9 +878,9 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "constant_time_eq"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
 dependencies = [
  "rustversion",
 ]
@@ -1045,9 +1039,9 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto-bigint"
-version = "0.7.11"
+version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "914c195c4d7fbc5ed7f88d14cbf85914d5c664967658d43404b263913a477e82"
+checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
 dependencies = [
  "cpubits",
  "ctutils",
@@ -1111,9 +1105,9 @@ dependencies = [
 
 [[package]]
 name = "ctutils"
-version = "0.4.8"
+version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
+checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
 dependencies = [
  "cmov",
  "subtle",
@@ -1121,31 +1115,15 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "4.1.3"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "curve25519-dalek-derive",
- "digest 0.10.7",
- "fiat-crypto 0.2.9",
- "rustc_version",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "curve25519-dalek"
-version = "5.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "curve25519-dalek-derive",
  "digest 0.11.3",
- "fiat-crypto 0.3.0",
+ "fiat-crypto",
  "rand_core 0.10.1",
  "rustc_version",
  "subtle",
@@ -1273,7 +1251,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.1",
+ "block-buffer 0.12.2",
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
  "ctutils",
@@ -1336,19 +1314,9 @@ dependencies = [
  "digest 0.11.3",
  "elliptic-curve",
  "rfc6979",
- "signature 3.0.0",
+ "signature",
  "spki 0.8.1",
  "zeroize",
-]
-
-[[package]]
-name = "ed25519"
-version = "2.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53"
-dependencies = [
- "pkcs8 0.10.2",
- "signature 2.2.0",
 ]
 
 [[package]]
@@ -1357,22 +1325,8 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
 dependencies = [
- "pkcs8 0.11.0",
- "signature 3.0.0",
-]
-
-[[package]]
-name = "ed25519-dalek"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
-dependencies = [
- "curve25519-dalek 4.1.3",
- "ed25519 2.2.3",
- "serde",
- "sha2 0.10.9",
- "subtle",
- "zeroize",
+ "pkcs8",
+ "signature",
 ]
 
 [[package]]
@@ -1381,12 +1335,12 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
- "ed25519 3.0.0",
+ "curve25519-dalek",
+ "ed25519",
  "rand_core 0.10.1",
  "serde",
- "sha2 0.11.1",
- "signature 3.0.0",
+ "sha2 0.11.3",
+ "signature",
  "subtle",
  "zeroize",
 ]
@@ -1411,7 +1365,7 @@ dependencies = [
  "group",
  "hkdf 0.13.0",
  "hybrid-array",
- "pkcs8 0.11.0",
+ "pkcs8",
  "rand_core 0.10.1",
  "sec1",
  "subtle",
@@ -1617,12 +1571,6 @@ dependencies = [
 
 [[package]]
 name = "fiat-crypto"
-version = "0.2.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
-
-[[package]]
-name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
@@ -1639,9 +1587,9 @@ dependencies = [
 
 [[package]]
 name = "filetime"
-version = "0.2.29"
+version = "0.2.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
 dependencies = [
  "cfg-if",
  "libc",
@@ -1967,14 +1915,14 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "r-efi 6.0.0",
+ "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
 ]
@@ -2248,128 +2196,6 @@ dependencies = [
  "graphene-sys",
  "libc",
  "pango-sys",
- "system-deps 9.0.1",
-]
-
-[[package]]
-name = "gstreamer"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4237e2066a25ecb7e54be6c066409e30615920265b9799b8d560ef8ac9857c6"
-dependencies = [
- "cfg-if",
- "futures-channel",
- "futures-core",
- "futures-util",
- "glib",
- "gstreamer-sys",
- "itertools 0.15.0",
- "kstring",
- "libc",
- "muldiv",
- "num-integer",
- "num-rational",
- "option-operations",
- "pastey",
- "pin-project-lite",
- "smallvec",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "gstreamer-app"
-version = "0.25.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97f8ae9238c2352398dcc084de28df3f7099af216ac6c160b52318d23f25c010"
-dependencies = [
- "futures-core",
- "futures-sink",
- "glib",
- "gstreamer",
- "gstreamer-app-sys",
- "gstreamer-base",
- "libc",
-]
-
-[[package]]
-name = "gstreamer-app-sys"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0798b8aef6694341d40bb81edc759f8979b896b59f9f0f45d8cfa3bb7bf2e743"
-dependencies = [
- "glib-sys",
- "gstreamer-base-sys",
- "gstreamer-sys",
- "libc",
- "system-deps 9.0.1",
-]
-
-[[package]]
-name = "gstreamer-audio"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "544f14e19e3b7221845be0e5c2f2cf284576b7baa16835ac16def6e734bfa866"
-dependencies = [
- "cfg-if",
- "glib",
- "gstreamer",
- "gstreamer-audio-sys",
- "gstreamer-base",
- "libc",
- "smallvec",
-]
-
-[[package]]
-name = "gstreamer-audio-sys"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09a010deb715bc29953a07c6714249132e736b3daf3a529e70586b58a7063888"
-dependencies = [
- "glib-sys",
- "gobject-sys",
- "gstreamer-base-sys",
- "gstreamer-sys",
- "libc",
- "system-deps 9.0.1",
-]
-
-[[package]]
-name = "gstreamer-base"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17cbd8f59586a369c40d4b0d2f3a61cf9e9287b3cf5503cdcd8e7c5faa99265e"
-dependencies = [
- "atomic_refcell",
- "cfg-if",
- "glib",
- "gstreamer",
- "gstreamer-base-sys",
- "libc",
-]
-
-[[package]]
-name = "gstreamer-base-sys"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b05f77bfd76b5afee6b29c27dae19eaf5018b5cf8d0d17520f3de44c6385c32"
-dependencies = [
- "glib-sys",
- "gobject-sys",
- "gstreamer-sys",
- "libc",
- "system-deps 9.0.1",
-]
-
-[[package]]
-name = "gstreamer-sys"
-version = "0.25.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "436d9532847489a8285d57b8c3670762c12a18f777fdc2ab159b52e0e6f521b9"
-dependencies = [
- "cfg-if",
- "glib-sys",
- "gobject-sys",
- "libc",
  "system-deps 9.0.1",
 ]
 
@@ -2985,7 +2811,7 @@ dependencies = [
  "env_logger",
  "futures-channel",
  "futures-util",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "imagesize",
  "iptv-cast",
  "iptv-core",
@@ -3009,6 +2835,7 @@ dependencies = [
  "log",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-ios",
  "nsh-platform-linux",
  "nsh-platform-macos",
@@ -3114,7 +2941,7 @@ version = "0.2.2"
 dependencies = [
  "chrono",
  "cookie_store",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "iptv-import",
  "iptv-providers",
  "libc",
@@ -3187,7 +3014,7 @@ version = "0.2.2"
 dependencies = [
  "chrono",
  "futures-channel",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "iptv-core",
  "iptv-epg",
  "iptv-guide",
@@ -3291,15 +3118,6 @@ name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
 dependencies = [
  "either",
 ]
@@ -3448,15 +3266,15 @@ version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
 ]
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -3514,15 +3332,6 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
-
-[[package]]
-name = "kstring"
-version = "2.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a09b82a7f771ed02dc0dd9b27130a0fa5499fa15ed3027116c1e5e4e591bd9e"
-dependencies = [
- "static_assertions",
-]
 
 [[package]]
 name = "kurbo"
@@ -3668,16 +3477,6 @@ checksum = "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4"
 
 [[package]]
 name = "md-5"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
-dependencies = [
- "cfg-if",
- "digest 0.10.7",
-]
-
-[[package]]
-name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
@@ -3813,12 +3612,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3720a0d1569be60cd7b0ff00d31c8e1397f6928957a5d9ad0724592f3e78f24c"
 
 [[package]]
-name = "muldiv"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "956787520e75e9bd233246045d19f42fb73242759cc57fba9611d940ae96d4b0"
-
-[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3851,6 +3644,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ndk-context"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
+
+[[package]]
 name = "ndk-sys"
 version = "0.6.0+11769913"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3880,9 +3679,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -3925,217 +3724,236 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-android"
+name = "nsh-app-iptv-app-638cd1a8-android"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-android",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-describe"
+name = "nsh-app-iptv-app-638cd1a8-describe"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-core",
+ "nsh-extra",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-hack"
+name = "nsh-app-iptv-app-638cd1a8-hack"
 version = "0.0.0"
 
 [[package]]
-name = "nsh-app-iptv-app-ios-app"
+name = "nsh-app-iptv-app-638cd1a8-ios-app"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-ios-app",
  "nsh-platform-ios",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-ios-host"
+name = "nsh-app-iptv-app-638cd1a8-ios-host"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-ios-host",
  "nsh-platform-ios",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-linux-app"
+name = "nsh-app-iptv-app-638cd1a8-linux-app"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-linux-app",
  "nsh-platform-linux",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-linux-host"
+name = "nsh-app-iptv-app-638cd1a8-linux-host"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-linux-host",
  "nsh-platform-linux",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-macos-app"
+name = "nsh-app-iptv-app-638cd1a8-macos-app"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-macos-app",
  "nsh-platform-macos",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-macos-host"
+name = "nsh-app-iptv-app-638cd1a8-macos-host"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-macos-host",
  "nsh-platform-macos",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-android"
+name = "nsh-app-iptv-app-638cd1a8-rust-android"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-android",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-app"
+name = "nsh-app-iptv-app-638cd1a8-rust-app"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-ios"
+name = "nsh-app-iptv-app-638cd1a8-rust-ios"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-ios-app",
  "nsh-platform-ios",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-linux"
+name = "nsh-app-iptv-app-638cd1a8-rust-linux"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-linux-app",
  "nsh-platform-linux",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-macos"
+name = "nsh-app-iptv-app-638cd1a8-rust-macos"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-macos-app",
  "nsh-platform-macos",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-web"
+name = "nsh-app-iptv-app-638cd1a8-rust-web"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-web",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-rust-windows"
+name = "nsh-app-iptv-app-638cd1a8-rust-windows"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-windows",
  "nsh-windows-app",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-test"
+name = "nsh-app-iptv-app-638cd1a8-test"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-testing",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-web"
+name = "nsh-app-iptv-app-638cd1a8-web"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-web",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-windows-app"
+name = "nsh-app-iptv-app-638cd1a8-windows-app"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-windows",
  "nsh-windows-app",
 ]
 
 [[package]]
-name = "nsh-app-iptv-app-windows-host"
+name = "nsh-app-iptv-app-638cd1a8-windows-host"
 version = "0.0.0"
 dependencies = [
  "iptv-app",
- "nsh-app-iptv-app-hack",
+ "nsh-app-iptv-app-638cd1a8-hack",
  "nsh-base",
  "nsh-core",
+ "nsh-extra",
  "nsh-platform-windows",
  "nsh-windows-host",
 ]
 
 [[package]]
 name = "nsh-base"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "html5ever",
@@ -4153,9 +3971,10 @@ dependencies = [
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
+ "skrifa",
  "syntect",
- "ttf-parser",
  "two-face",
+ "unicode-linebreak",
  "unicode-segmentation",
  "unicode-width",
  "vte",
@@ -4164,15 +3983,15 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "cap-std",
- "chrono",
  "crc32fast",
  "flate2",
  "futures-util",
  "gif",
  "httpdate",
+ "image",
  "imagesize",
  "libc",
  "log",
@@ -4180,6 +3999,7 @@ dependencies = [
  "nsh-macros",
  "nsh-updater",
  "ordered-float",
+ "percent-encoding",
  "resvg",
  "rust-i18n",
  "rustc-hash 2.1.3",
@@ -4187,13 +4007,12 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "simplecss",
- "slab",
+ "skrifa",
  "taffy",
  "tokio",
  "tokio-tungstenite",
- "ttf-parser",
  "unicode-linebreak",
  "unicode-properties",
  "ureq",
@@ -4204,7 +4023,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-dev"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -4216,7 +4035,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -4224,6 +4043,7 @@ dependencies = [
  "libc",
  "log",
  "nsh-core",
+ "nsh-gpu",
  "nsh-js",
  "nsh-package",
  "nsh-updater",
@@ -4243,12 +4063,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-extra"
+version = "0.8.0"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "js-sys",
+ "libc",
+ "log",
+ "ndk-context",
+ "nsh-core",
+ "nsh-platform-android",
+ "nsh-platform-apple",
+ "nsh-platform-ios",
+ "nsh-platform-macos",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "tokio",
+ "url",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "nsh-gpu"
+version = "0.8.0"
+dependencies = [
+ "nsh-core",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "nsh-i18n"
-version = "0.6.0"
+version = "0.8.0"
 
 [[package]]
 name = "nsh-ios-app"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4259,7 +4112,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-ios-host"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4270,10 +4123,10 @@ dependencies = [
 
 [[package]]
 name = "nsh-js"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "futures-util",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "libc",
  "log",
  "nsh-core",
@@ -4282,20 +4135,23 @@ dependencies = [
  "quickjs-jit",
  "quickjs-jit-stdlib",
  "rustc-hash 2.1.3",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
  "url",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
 name = "nsh-linux-app"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
+ "nsh-core",
  "nsh-engine",
  "nsh-platform-linux",
  "serde_json",
@@ -4303,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-linux-host"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4314,10 +4170,11 @@ dependencies = [
 
 [[package]]
 name = "nsh-macos-app"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
+ "nsh-core",
  "nsh-engine",
  "nsh-platform-apple",
  "nsh-platform-macos",
@@ -4326,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macos-host"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4337,38 +4194,38 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "imagesize",
  "proc-macro2",
  "quote",
+ "skrifa",
  "syn 2.0.119",
- "ttf-parser",
  "wuff",
 ]
 
 [[package]]
 name = "nsh-package"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "getrandom 0.3.4",
- "nsh-core",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "nsh-platform-android"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "jni 0.21.1",
  "jni 0.22.4",
  "libc",
  "log",
+ "ndk-context",
  "nsh-base",
  "nsh-core",
  "nsh-dev",
@@ -4377,13 +4234,13 @@ dependencies = [
  "rustc-hash 2.1.3",
  "rustls-platform-verifier",
  "serde_json",
+ "skrifa",
  "tokio",
- "ttf-parser",
 ]
 
 [[package]]
 name = "nsh-platform-apple"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "block2",
  "cc",
@@ -4400,13 +4257,14 @@ dependencies = [
  "objc2-foundation",
  "objc2-image-io",
  "objc2-ui-kit",
+ "rustc-hash 2.1.3",
  "serde_json",
  "unicode-bidi",
 ]
 
 [[package]]
 name = "nsh-platform-ios"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4435,14 +4293,12 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-linux"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "crossbeam-channel",
- "gstreamer",
- "gstreamer-app",
- "gstreamer-audio",
  "gtk4",
  "image",
+ "libloading",
  "log",
  "nsh-base",
  "nsh-core",
@@ -4453,13 +4309,13 @@ dependencies = [
  "pangocairo",
  "rustc-hash 2.1.3",
  "serde_json",
- "ttf-parser",
+ "skrifa",
  "webkit6",
 ]
 
 [[package]]
 name = "nsh-platform-macos"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -4489,15 +4345,15 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-web"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "brotli",
  "crc32c",
  "crc32fast",
  "flate2",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "log",
- "md-5 0.10.6",
+ "md-5",
  "nsh-base",
  "nsh-core",
  "nsh-dev",
@@ -4505,18 +4361,17 @@ dependencies = [
  "nsh-testing",
  "rustc-hash 2.1.3",
  "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "ttf-parser",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "skrifa",
  "unicode-bidi",
- "unicode-properties",
  "url",
  "zstd",
 ]
 
 [[package]]
 name = "nsh-platform-windows"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "crossbeam-channel",
  "image",
@@ -4528,7 +4383,7 @@ dependencies = [
  "nsh-testing",
  "rustc-hash 2.1.3",
  "serde_json",
- "ttf-parser",
+ "skrifa",
  "url",
  "webview2-com",
  "windows",
@@ -4538,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-testing"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -4565,26 +4420,28 @@ dependencies = [
 
 [[package]]
 name = "nsh-updater"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "flate2",
  "semver",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tar",
  "thiserror 2.0.21",
  "zip",
+ "zstd",
 ]
 
 [[package]]
 name = "nsh-windows-app"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
+ "nsh-core",
  "nsh-engine",
  "nsh-platform-windows",
  "serde_json",
@@ -4592,7 +4449,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-windows-host"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4930,15 +4787,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "option-operations"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aca39cf52b03268400c16eeb9b56382ea3c3353409309b63f5c8f0b1faf42754"
-dependencies = [
- "pastey",
-]
-
-[[package]]
 name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4986,7 +4834,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4997,10 +4845,10 @@ checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
  "ecdsa",
  "elliptic-curve",
- "fiat-crypto 0.3.0",
+ "fiat-crypto",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5014,7 +4862,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5093,12 +4941,6 @@ dependencies = [
  "smallvec",
  "windows-link",
 ]
-
-[[package]]
-name = "pastey"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pbkdf2"
@@ -5288,16 +5130,6 @@ checksum = "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650"
 dependencies = [
  "der 0.8.3",
  "spki 0.8.1",
-]
-
-[[package]]
-name = "pkcs8"
-version = "0.10.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
-dependencies = [
- "der 0.7.10",
- "spki 0.7.3",
 ]
 
 [[package]]
@@ -5621,7 +5453,7 @@ dependencies = [
  "ctutils",
  "der 0.8.3",
  "ecdsa",
- "ed25519-dalek 3.0.0",
+ "ed25519-dalek",
  "elliptic-curve",
  "flate2",
  "half",
@@ -5631,7 +5463,7 @@ dependencies = [
  "itoa",
  "keccak",
  "libc",
- "md-5 0.11.0",
+ "md-5",
  "memchr",
  "once_cell",
  "p256",
@@ -5639,7 +5471,7 @@ dependencies = [
  "p521",
  "pbkdf2 0.13.0",
  "phf 0.14.0",
- "pkcs8 0.11.0",
+ "pkcs8",
  "quickjs-jit",
  "rand 0.10.3",
  "rsa",
@@ -5686,9 +5518,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
@@ -5718,7 +5550,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c9fb96cbc91e3478eaae79a69fcd3f1ae4ad052e471fe6732fff548984b4af"
 dependencies = [
  "chacha20",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 
@@ -5927,9 +5759,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relative-path"
-version = "2.0.3"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38540a682c6e9bca04a8bca9e5ec5a6ba168dfbb04c9998fe517a9befb92eb68"
+checksum = "860463dbb4c1d8d2df5b9938771d671ec6f30a8acea945add969ad74987b2ff0"
 dependencies = [
  "serde_core",
 ]
@@ -6075,10 +5907,10 @@ dependencies = [
  "crypto-primes",
  "digest 0.11.3",
  "pkcs1",
- "pkcs8 0.11.0",
+ "pkcs8",
  "rand_core 0.10.1",
- "sha2 0.11.1",
- "signature 3.0.0",
+ "sha2 0.11.3",
+ "signature",
  "spki 0.8.1",
  "zeroize",
 ]
@@ -6524,9 +6356,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -6575,15 +6407,6 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
-]
-
-[[package]]
-name = "signature"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
-dependencies = [
- "rand_core 0.6.4",
 ]
 
 [[package]]
@@ -7022,9 +6845,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.15.1"
+version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31f7bd2d97198df05186f93a3a3c306845f40e8b3c22bf9279cdd7e5cf5fea7d"
+checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "serde",
  "slotmap",
@@ -7054,7 +6877,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -7440,12 +7263,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
-name = "ttf-parser"
-version = "0.25.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
 name = "tungstenite"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7605,9 +7422,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
-version = "3.5.1"
+version = "3.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7be76686bdf7198002062423ca0d8cf9b75a27c8e1de804513b97e97b555d9d"
+checksum = "3ac5cecf619ca81f66a96482db09687c9f7465af65f4300a8c30cca05bd5a59d"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -7807,11 +7624,12 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409"
 dependencies = [
  "cfg-if",
+ "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -7819,9 +7637,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "3cbab34de2d982e9b48e18d216d04c4a6f641066ff19ffb699980f591ee3610e"
 dependencies = [
  "js-sys",
  "tokio",
@@ -7830,9 +7648,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -7840,9 +7658,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -7853,9 +7671,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.129"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
 dependencies = [
  "unicode-ident",
 ]
@@ -7874,9 +7692,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "88261b9deccee56594c11a3460c462c41f58d148598fe70ad77070126a68aba4"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -8578,7 +8396,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek",
  "rand_core 0.10.1",
  "zeroize",
 ]
@@ -8808,18 +8626,18 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.5.0"
+version = "9.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0700e6c427aff64acdbf02e85fbfd946c2ee12319d1af013092f3a2178914ff8"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
  "flate2",
- "getrandom 0.4.3",
+ "getrandom 0.4.4",
  "indexmap",
  "libc",
  "memchr",
- "nix 0.31.3",
+ "nix 0.32.0",
  "typed-path",
  "windows-sys 0.61.2",
  "zeroize",
@@ -8852,27 +8670,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.14.4"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad5020ab8f27bfc0024ad0a07aed6bf022a16208f479686fbed4fdd0c85eb0b3"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "8.3.0"
+version = "8.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a9ea9cc2576c2fcc104e9cec04f46e3ede564f4fbc206831e4ef7e859a4140d"
+checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.1.3+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
  "pkg-config",
@@ -8932,4 +8750,12 @@ dependencies = [
 
 [[patch.unused]]
 name = "nsh-bundler"
-version = "0.6.0"
+version = "0.8.0"
+
+[[patch.unused]]
+name = "nsh-platform-tui"
+version = "0.8.0"
+
+[[patch.unused]]
+name = "nsh-tui-host"
+version = "0.8.0"

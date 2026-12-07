@@ -248,7 +248,7 @@ On Windows (PowerShell):
 - **Rust:** checks or installs the release pinned in `rust-toolchain.toml` with
   `clippy`, `rustfmt` and the `wasm32-unknown-unknown` target (for Android add
   `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`).
-- **NSH:** clones or updates the sibling [Patina NSH fork](docs/development.md#nsh-pin) at
+- **NSH:** clones or updates the sibling [NSH checkout](docs/development.md#nsh-pin) at
   `../nsh-patina` to `nsh.rev` and builds `nsh-cli` (`--skip-nsh` skips this).
 - **Linux host packages:** checks (or installs with `--install-packages`) the
   same package list as CI (`tools/ci/linux-packages.txt`, plus `dnf` and

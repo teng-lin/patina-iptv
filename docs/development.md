@@ -204,7 +204,7 @@ feature needs it; this map does not prescribe a wholesale rewrite.
 
 ## NSH pin
 
-Patina uses the `patina` branch of the `teng-lin/nsh` fork. The exact commit in
+Patina pins a commit of upstream [`longbridge/nsh`](https://github.com/longbridge/nsh). The exact commit in
 [`nsh.rev`](../nsh.rev) pins the framework crates, CLI and Android Java runtime.
 
 `tools/bootstrap.sh` (or `./tools/bootstrap.ps1` on Windows) handles both
@@ -221,7 +221,7 @@ repository root (a manual `cargo build` does not write bootstrap's
 `-CheckOnly`):
 
 ```sh
-git clone --branch patina https://github.com/teng-lin/nsh.git ../nsh-patina
+git clone https://github.com/longbridge/nsh.git ../nsh-patina
 git -C ../nsh-patina checkout --detach "$(cat nsh.rev)"
 cargo build --release --locked --manifest-path ../nsh-patina/Cargo.toml -p nsh-cli
 ```
@@ -230,7 +230,7 @@ When the pin changes, re-run `tools/bootstrap.sh` (or fetch the new commit and
 rebuild the CLI manually):
 
 ```sh
-git -C ../nsh-patina fetch origin "$(cat nsh.rev)"
+git -C ../nsh-patina fetch https://github.com/longbridge/nsh.git "$(cat nsh.rev)"
 git -C ../nsh-patina checkout --detach "$(cat nsh.rev)"
 cargo build --release --locked --manifest-path ../nsh-patina/Cargo.toml -p nsh-cli
 ```

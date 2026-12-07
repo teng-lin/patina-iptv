@@ -314,9 +314,9 @@ try {
         } else {
             $item = Get-Item -LiteralPath $nshDir -Force -ErrorAction SilentlyContinue
             if ($null -eq $item) {
-                Write-Host "  [clone] Cloning teng-lin/nsh (branch patina) into $nshDir"
-                & git clone --branch patina https://github.com/teng-lin/nsh.git $nshDir
-                if ($LASTEXITCODE -ne 0) { throw 'Failed to clone teng-lin/nsh' }
+                Write-Host "  [clone] Cloning longbridge/nsh into $nshDir"
+                & git clone https://github.com/longbridge/nsh.git $nshDir
+                if ($LASTEXITCODE -ne 0) { throw 'Failed to clone longbridge/nsh' }
                 & git -C $nshDir checkout --detach $nshRev
                 if ($LASTEXITCODE -ne 0) { throw "Failed to check out $nshRev" }
             } elseif (!(Test-Path -LiteralPath $nshDir -PathType Container) -or !(Test-Path -LiteralPath (Join-Path $nshDir '.git'))) {
@@ -342,7 +342,11 @@ try {
                         $catProbe = Invoke-NativeProbe { git -C $nshDir cat-file -e "$nshRev^{commit}" }
                         if ($catProbe.ExitCode -ne 0) {
                             & git -C $nshDir fetch origin $nshRev
-                            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $nshRev in $nshDir" }
+                            $catAfterOrigin = Invoke-NativeProbe { git -C $nshDir cat-file -e "$nshRev^{commit}" }
+                            if ($LASTEXITCODE -ne 0 -or $catAfterOrigin.ExitCode -ne 0) {
+                                & git -C $nshDir fetch https://github.com/longbridge/nsh.git $nshRev
+                                if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $nshRev in $nshDir" }
+                            }
                         }
                         & git -C $nshDir checkout --detach $nshRev
                         if ($LASTEXITCODE -ne 0) { throw "Failed to check out $nshRev in $nshDir" }

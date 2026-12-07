@@ -637,8 +637,8 @@ else
       exec 8>"$clone_lock"
       python3 -B -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
       if [ ! -e "$nsh_dir" ] && [ ! -L "$nsh_dir" ]; then
-        echo "  [clone] Cloning teng-lin/nsh (branch patina) into $nsh_dir"
-        git clone --branch patina https://github.com/teng-lin/nsh.git "$nsh_dir" 8>&-
+        echo "  [clone] Cloning longbridge/nsh into $nsh_dir"
+        git clone https://github.com/longbridge/nsh.git "$nsh_dir" 8>&-
         just_cloned=true
       fi
       exec 8>&-
@@ -681,7 +681,10 @@ PY
         else
           echo "  [update] Checking out pinned NSH commit $nsh_rev"
           if ! GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" cat-file -e "${nsh_rev}^{commit}" 2>/dev/null 9>&-; then
-            GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" fetch origin "$nsh_rev" 9>&-
+            if ! GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" fetch origin "$nsh_rev" 2>/dev/null 9>&- \
+              || ! GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" cat-file -e "${nsh_rev}^{commit}" 2>/dev/null 9>&-; then
+              GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" fetch https://github.com/longbridge/nsh.git "$nsh_rev" 9>&-
+            fi
           fi
           GIT_CEILING_DIRECTORIES="$nsh_ceiling" git -C "$real_nsh" checkout --detach "$nsh_rev" 9>&-
         fi

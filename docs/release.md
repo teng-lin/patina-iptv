@@ -50,9 +50,9 @@ smoke is selected. `Android packages` can manually build an ARM debug APK for
 investigation; debug AABs are not distribution evidence. Trusted master candidates
 build unsigned release APK/AAB once, checking both ABIs, notices, Gradle unit tests
 and release lint before promotion to isolated signing jobs.
-The [Patina NSH fork](development.md#nsh-pin) at `../nsh-patina` uses the commit in `nsh.rev`.
+The [pinned NSH checkout](development.md#nsh-pin) at `../nsh-patina` uses the commit in `nsh.rev`.
 GitHub Actions, the Windows build and `tools/check.sh` read the pin through
-`tools/ci/pins.py`. Update `nsh.rev` when adopting changes from the fork.
+`tools/ci/pins.py`. Update `nsh.rev` when adopting upstream NSH changes.
 
 Local Android builds: `tools/sync-host.sh` first (it builds the Rust library
 and copies it and the app's assets into the Gradle host; Gradle does not run

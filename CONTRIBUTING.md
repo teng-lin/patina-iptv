@@ -19,7 +19,7 @@ Under the hood, a full local check environment needs:
 
 - Rust, the version pinned in `rust-toolchain.toml` (rustup installs it
   automatically), with the `wasm32-unknown-unknown` target.
-- The pinned [Patina NSH fork and CLI](docs/development.md#nsh-pin).
+- The pinned [NSH checkout and CLI](docs/development.md#nsh-pin).
 - The platform libraries listed under
   [Build from source](README.md#build-from-source) in the README
   (`tools/ci/linux-packages.txt` on Debian/Ubuntu).

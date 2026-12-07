@@ -257,7 +257,7 @@ def upstream_license(commit):
         revision = data.read(42).decode().strip()
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Invalid NSH revision for the staged CLI")
-    return read_license(f"https://raw.githubusercontent.com/teng-lin/nsh/{revision}/{LICENSE}")
+    return read_license(f"https://raw.githubusercontent.com/longbridge/nsh/{revision}/{LICENSE}")
 
 
 def read_license(url):
