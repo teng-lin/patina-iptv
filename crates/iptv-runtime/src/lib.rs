@@ -60,6 +60,7 @@ pub mod recordings;
 #[cfg(not(feature = "native"))]
 #[path = "recordings_unavailable.rs"]
 pub mod recordings;
+pub mod sync;
 pub mod vod;
 pub use error::Error;
 pub use model::StoreQueueStats;

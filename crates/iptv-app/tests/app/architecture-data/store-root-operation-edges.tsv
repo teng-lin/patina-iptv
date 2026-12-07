@@ -72,6 +72,10 @@ library_ui/custom_groups.rs	stores::custom_groups::ControlFact
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStatus
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStore
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsSummary
+library_ui/device_sync.rs	stores::device_sync::DeviceSyncStore
+library_ui/device_sync.rs	stores::device_sync::SyncFailure
+library_ui/device_sync.rs	stores::device_sync::SyncFocus
+library_ui/device_sync.rs	stores::device_sync::SyncPhase
 library_ui/epg_sources_view.rs	stores::epg_sources::EpgSourcesStore
 library_ui/epg_sources_view.rs	stores::epg_sources::GuideStatusFact
 library_ui/guide_assign_view.rs	stores::guide_assign::GuideAssignStore
@@ -884,6 +888,7 @@ root/settings_screen.rs	stores::settings_screen::SettingsHooks
 root/settings_screen.rs	stores::settings_screen::SettingsPlaylistAction
 root/settings_screen.rs	stores::settings_screen::SettingsStore
 root/settings_screen.rs	stores::window::WindowSet
+root/settings_screen.rs	stores::window::WindowSet.device_sync
 root/settings_screen.rs	stores::window::WindowSet.parental
 root/settings_screen.rs	stores::window::WindowSet.settings
 root/shared.rs	stores::shared::SharedCommand
@@ -1017,6 +1022,9 @@ shell/app.rs	stores::cast::CastStore
 shell/app.rs	stores::cast::PairingAction
 shell/app.rs	stores::custom_groups::CustomGroupsHooks
 shell/app.rs	stores::custom_groups::CustomGroupsStore
+shell/app.rs	stores::device_sync::DeviceSyncStore
+shell/app.rs	stores::device_sync::LiveDeviceSyncPort
+shell/app.rs	stores::device_sync::SyncPhase
 shell/app.rs	stores::epg_sources::EpgSourcesHooks
 shell/app.rs	stores::epg_sources::EpgSourcesStore
 shell/app.rs	stores::guide_assign::GuideAssignStore
@@ -1041,6 +1049,7 @@ shell/app.rs	stores::vod::VodStore
 shell/app.rs	stores::window::MainStores
 shell/app.rs	stores::window::SecondaryStores
 shell/app.rs	stores::window::WindowSet
+shell/app.rs	stores::window::WindowSet.device_sync
 shell/app.rs	stores::window::WindowSet.guide_repair
 shell/app.rs	stores::window::WindowSet.parental
 shell/app.rs	stores::window::WindowSet.player_windows
@@ -1090,6 +1099,7 @@ shell/back.rs	root::vod::return_from_player
 shell/back.rs	stores::window::WindowSet
 shell/back.rs	stores::window::WindowSet.backup
 shell/back.rs	stores::window::WindowSet.custom_groups
+shell/back.rs	stores::window::WindowSet.device_sync
 shell/back.rs	stores::window::WindowSet.epg_sources
 shell/back.rs	stores::window::WindowSet.favorites_editor
 shell/back.rs	stores::window::WindowSet.guide_assign
@@ -1195,6 +1205,7 @@ shell/input/modal_actions.rs	stores::window::WindowSet
 shell/input/modal_actions.rs	stores::window::WindowSet.backup
 shell/input/modal_actions.rs	stores::window::WindowSet.chooser
 shell/input/modal_actions.rs	stores::window::WindowSet.custom_groups
+shell/input/modal_actions.rs	stores::window::WindowSet.device_sync
 shell/input/modal_actions.rs	stores::window::WindowSet.epg_sources
 shell/input/modal_actions.rs	stores::window::WindowSet.favorites_editor
 shell/input/modal_actions.rs	stores::window::WindowSet.guide_assign
@@ -1246,6 +1257,7 @@ shell/overlays.rs	root::updates::overlay_open
 shell/overlays.rs	stores::window::WindowSet
 shell/overlays.rs	stores::window::WindowSet.backup
 shell/overlays.rs	stores::window::WindowSet.custom_groups
+shell/overlays.rs	stores::window::WindowSet.device_sync
 shell/overlays.rs	stores::window::WindowSet.epg_sources
 shell/overlays.rs	stores::window::WindowSet.favorites_editor
 shell/overlays.rs	stores::window::WindowSet.guide_assign
@@ -1410,6 +1422,7 @@ stores/window.rs	stores::channels_list::ChannelsListStore
 stores/window.rs	stores::chooser::ChooserStore
 stores/window.rs	stores::chrome::ChromeStore
 stores/window.rs	stores::custom_groups::CustomGroupsStore
+stores/window.rs	stores::device_sync::DeviceSyncStore
 stores/window.rs	stores::epg_sources::EpgSourcesStore
 stores/window.rs	stores::external_player::ExternalPlayerStore
 stores/window.rs	stores::favorites_editor::FavoritesEditorStore

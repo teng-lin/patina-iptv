@@ -381,6 +381,7 @@ settings	SettingsHooks::backup_create_picker	backup
 settings	SettingsHooks::change_pin	parental
 settings	SettingsHooks::clear_search_history	search
 settings	SettingsHooks::format_timestamp	guide
+settings	SettingsHooks::open_device_sync	device_sync
 settings	SettingsHooks::open_remote_editor	remote_editor
 settings	SettingsHooks::open_updates	updates
 settings	SettingsHooks::pacing_so_far	playback
@@ -423,4 +424,5 @@ wizard	WizardHooks::ask_before_leaving	shell
 wizard	WizardHooks::on_playlist_added	shared
 wizard	WizardHooks::request_restore	backup
 wizard	WizardHooks::request_settings_access	parental
+wizard	WizardHooks::request_sync	device_sync
 wizard	WizardHooks::restore_availability	backup

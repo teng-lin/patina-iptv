@@ -886,7 +886,7 @@ fn send_held(owner: &Rc<super::Runtime>) {
 
 /// Reads the saved list again, after every edit queued so far, and
 /// installs it with the edits made after replayed onto it.
-fn resync(owner: &Rc<super::Runtime>) {
+pub(crate) fn resync(owner: &Rc<super::Runtime>) {
     let ops = owner
         .organization
         .favorites()

@@ -24,6 +24,14 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action) -> bool {
             }
         }
         Some(Overlay::CastPairing) => crate::root::cast::pairing_key(ui, action),
+        Some(Overlay::DeviceSync) => {
+            if let Some(store) = ui
+                .run(crate::stores::window::WindowSet::lookup)
+                .main(|main| main.device_sync)
+            {
+                store.key(action);
+            }
+        }
         Some(Overlay::RestoreReview) => {
             if let Some(store) = ui
                 .run(crate::stores::window::WindowSet::lookup)

@@ -59,6 +59,7 @@ pub(crate) struct WizardHooks {
     /// Returns `(picks_files, restore_available)` from the backup owner.
     pub(crate) restore_availability: Rc<dyn Fn() -> (bool, bool)>,
     pub(crate) request_restore: Rc<dyn Fn()>,
+    pub(crate) request_sync: Rc<dyn Fn()>,
     pub(crate) on_playlist_added: Rc<dyn Fn()>,
     pub(crate) ask_before_leaving: Rc<dyn Fn() -> bool>,
 }
@@ -201,7 +202,11 @@ impl WizardStore {
             return;
         }
         let (_, restore_available) = (self.hooks().restore_availability)();
-        self.open_with(Wizard::first_run().with_restore(restore_available));
+        self.open_with(
+            Wizard::first_run()
+                .with_restore(restore_available)
+                .with_sync(crate::host::HAS_WORKERS),
+        );
     }
 
     /// Opens the add-playlist form.
@@ -221,6 +226,20 @@ impl WizardStore {
 
     pub(crate) fn is_open(&self) -> bool {
         self.open.with(Option::is_some)
+    }
+
+    /// Closes the wizard when playlists arrive from another flow (e.g. Device Sync).
+    pub(crate) fn close_after_external_import(&self) {
+        if !self.is_open() {
+            return;
+        }
+        if let Some(Step::Processing { id, .. } | Step::Canceling { id }) = self.read(Wizard::step)
+        {
+            self.deps().cancel_import(id, false);
+        }
+        self.deps().parental_content_closed();
+        (self.hooks().on_playlist_added)();
+        self.open.set(None);
     }
 
     pub(crate) fn is_open_untracked(&self) -> bool {
@@ -292,6 +311,15 @@ impl WizardStore {
     fn perform(&self, effect: WizardEffect) {
         let store = *self;
         match effect {
+            WizardEffect::SyncDevice => {
+                if self.deps().parental_settings_blocked() {
+                    (self.hooks().request_settings_access)(Box::new(move || {
+                        (store.hooks().request_sync)();
+                    }));
+                } else {
+                    (self.hooks().request_sync)();
+                }
+            }
             WizardEffect::RestoreBackup => (self.hooks().request_restore)(),
             WizardEffect::EditField { field } => {
                 self.open.update(|w| {
@@ -471,6 +499,10 @@ impl WizardStore {
 
     pub(crate) fn can_restore(&self) -> bool {
         self.read(Wizard::can_restore).unwrap_or(false)
+    }
+
+    pub(crate) fn can_sync(&self) -> bool {
+        self.read(Wizard::can_sync).unwrap_or(false)
     }
 
     pub(crate) fn kinds(&self) -> Vec<PlaylistKind> {
@@ -694,6 +726,7 @@ mod tests {
                 request_restore: Rc::new(move || {
                     s3.restore_requested.set(s3.restore_requested.get() + 1);
                 }),
+                request_sync: Rc::new(|| {}),
                 on_playlist_added: Rc::new(move || {
                     s4.playlist_added.set(s4.playlist_added.get() + 1);
                 }),

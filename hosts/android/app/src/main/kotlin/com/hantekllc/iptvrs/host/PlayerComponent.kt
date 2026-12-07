@@ -216,6 +216,7 @@ class PlayerComponent(
     private class Opened(
         val token: Long,
         val atMs: Long,
+        val diagnosticEntry: Long,
     )
 
     /** The current source showed a frame (its errors keep it: [listener]). */
@@ -255,6 +256,7 @@ class PlayerComponent(
             period = { vsync.periodNs },
         )
     private val pacingReport = PacingReport(pacing) { SystemClock.elapsedRealtime() }
+    private val diagnostics = PlaybackDiagnostics(pacing)
 
     /** This player's audio sink (made when the player is built). */
     private var sink: DelayedAudioSink? = null
@@ -410,7 +412,10 @@ class PlayerComponent(
                 renderTimeMs: Long,
             ) {
                 val stream = opened ?: return
-                if (renderTimeMs > stream.atMs) emit(PlayerEvent.FirstRender(stream.token))
+                if (renderTimeMs > stream.atMs) {
+                    diagnostics.firstFrame(stream.diagnosticEntry)
+                    emit(PlayerEvent.FirstRender(stream.token))
+                }
             }
         }
 
@@ -470,6 +475,7 @@ class PlayerComponent(
                 reason: Int,
             ) {
                 if (!playWhenReady) pacingReport.dirty()
+                diagnostics.setPlayingIntent(playWhenReady)
                 keepScreen()
             }
 
@@ -634,7 +640,10 @@ class PlayerComponent(
                         ),
                     )
                 }
-                if (!away) pacingReport.tick(facts())?.let { emitPacing(it) }
+                if (!away) {
+                    pacingReport.tick(facts())?.let { emitPacing(it) }
+                    diagnostics.sample(player) { surface.display }?.let { nsh.emit("playbackDiagnostics", it) }
+                }
                 ticker.postDelayed(this, 1_000)
             }
         }
@@ -733,12 +742,16 @@ class PlayerComponent(
             }
         }
 
-    /** A name outside the contract sets nothing ([PlayerProps.setProp]). */
+    /** The common props plus the optional native diagnostics preference. */
     override fun setProp(
         name: String,
         value: Any?,
     ) {
-        props.setProp(name, value)
+        if (name == "playbackDiagnostics") {
+            diagnostics.setEnabled(value == true, player.playWhenReady)
+        } else {
+            props.setProp(name, value)
+        }
     }
 
     private fun choose(next: PlayerTracks.Choice) {
@@ -764,6 +777,7 @@ class PlayerComponent(
         applyHeaders()
         reportAudible()
         if (!changed) return
+        diagnostics.close()
         pacingReport.open(if (next != null) nextToken else 0L, facts())?.let { emitPacing(it) }
         seekId = 0
         triedOtherFormat = false
@@ -793,6 +807,7 @@ class PlayerComponent(
     fun background() {
         if (away) return
         away = true
+        diagnostics.close()
         pacingReport.dirty()
         vsync.stop()
         ticker.removeCallbacks(tick)
@@ -851,6 +866,7 @@ class PlayerComponent(
         target: String,
         mime: String?,
     ) {
+        diagnostics.close()
         val local =
             try {
                 transport.open(target, headers, publicOnly)
@@ -873,6 +889,7 @@ class PlayerComponent(
         }
         val item = builder.build()
         this.mime = mime
+        val diagnosticEntry = diagnostics.open(player.playWhenReady)
         val progressive =
             Util.inferContentTypeForUriAndMimeType(Uri.parse(target), mime) == C.CONTENT_TYPE_OTHER
         if (live && progressive) {
@@ -884,7 +901,7 @@ class PlayerComponent(
         // before it prepares them: before any of their frames renders.
         val opening = token
         player
-            .createMessage { _, _ -> opened = Opened(opening, SystemClock.elapsedRealtime()) }
+            .createMessage { _, _ -> opened = Opened(opening, SystemClock.elapsedRealtime(), diagnosticEntry) }
             .send()
         itemStartedAt = SystemClock.elapsedRealtime()
         player.prepare()
@@ -892,6 +909,7 @@ class PlayerComponent(
 
     override fun destroy() {
         ticker.removeCallbacks(tick)
+        diagnostics.close()
         pacingReport.open(0L, facts())?.let { emitPacing(it) }
         vsync.stop()
         player.removeListener(listener)

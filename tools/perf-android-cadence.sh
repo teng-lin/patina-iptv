@@ -58,11 +58,11 @@ adb=(adb -s "$serial")
 pid=$("${adb[@]}" shell pidof -s "$pkg" | tr -d '\r')
 [ -n "$pid" ] || { echo "$pkg is not running on $serial" >&2; exit 2; }
 # The app's video layers, oldest (lowest id) first. Android 15 and later
-# list each as `RequestedLayerState{<name> parentId=...}`, its name
-# starting with the window's hash.
+# list each as `RequestedLayerState{<name> parentId=...}`. Some devices
+# prefix the window hash and include a display suffix such as `@0`.
 layers=$("${adb[@]}" shell dumpsys SurfaceFlinger --list | tr -d '\r' |
   sed -E 's/^RequestedLayerState\{(.*) parentId=.*$/\1/' |
-  grep -E "^([0-9a-f]+ )?SurfaceView\\[${pkg//./\\.}/.*\\]\\(BLAST\\)#[0-9]+$" |
+  grep -E "^([0-9a-f]+ )?SurfaceView\\[${pkg//./\\.}/.*\\](@[0-9]+)?\\(BLAST\\)#[0-9]+$" |
   awk -F'#' '{ print $NF "\t" $0 }' | sort -n | cut -f2-)
 layer=$(printf '%s\n' "$layers" | head -n 1)
 [ -n "$layer" ] || { echo "no video layer (SurfaceView BLAST) of $pkg on screen" >&2; exit 2; }

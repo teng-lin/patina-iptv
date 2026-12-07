@@ -85,6 +85,14 @@ custom_groups	notify_organization_changed
 custom_groups	remove_custom_members
 custom_groups	save_custom_group
 custom_groups	transfer_custom_members
+device_sync	cancel
+device_sync	connect_ticket
+device_sync	current_status
+device_sync	load_peers
+device_sync	remove_peer
+device_sync	set_scope
+device_sync	start_host
+device_sync	sync_peer
 epg_sources	clear_source
 epg_sources	edit_guides
 epg_sources	guide_status

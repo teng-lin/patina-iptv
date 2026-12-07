@@ -35,6 +35,10 @@ Overlay::Description	playback/player_windows.rs	2
 Overlay::Description	shell/app.rs	3
 Overlay::Description	shell/input/modal_actions.rs	3
 Overlay::Description	shell/overlays.rs	2
+Overlay::DeviceSync	shell/app.rs	1
+Overlay::DeviceSync	shell/back.rs	1
+Overlay::DeviceSync	shell/input/modal_actions.rs	3
+Overlay::DeviceSync	shell/overlays.rs	2
 Overlay::FavoritesEditor	shell/app.rs	1
 Overlay::FavoritesEditor	shell/back.rs	1
 Overlay::FavoritesEditor	shell/input/modal_actions.rs	3
@@ -129,6 +133,7 @@ Overlay::keeps_pointer_from_play_bar	shell/app.rs	1
 Overlay::top	shell/overlays.rs	1
 library_ui::backup	shell/app.rs	1
 library_ui::custom_groups	shell/app.rs	1
+library_ui::device_sync	shell/app.rs	1
 library_ui::epg_sources_view	shell/app.rs	1
 library_ui::guide_assign_view	shell/app.rs	1
 library_ui::guide_inspect_view	shell/app.rs	1

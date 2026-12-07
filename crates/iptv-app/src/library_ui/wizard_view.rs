@@ -161,6 +161,7 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
     let scrolling = ui_kit::FocusScroll::new();
     // Live: Android reports its document pickers after this is built.
     let can_restore = move || store.can_restore();
+    let can_sync = move || store.can_sync();
     let content = view()
         .gap(move || size.px(10.0))
         .child(
@@ -177,6 +178,20 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
             )
             .test_id("wizard-welcome-add"),
         )
+        .child(when(can_sync, move || {
+            choice(
+                store,
+                kit,
+                touch,
+                size,
+                scrolling,
+                Target::SyncDevice,
+                || tr("Sync from another device"),
+                || tr("Copy playlists and watch history without an account"),
+                Some(Icon::BackToApp),
+            )
+            .test_id("wizard-welcome-sync")
+        }))
         .child(when(can_restore, move || {
             choice(
                 store,
@@ -202,7 +217,7 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                 size,
                 || tr("Set up your library"),
                 move || {
-                    if can_restore() {
+                    if can_restore() || can_sync() {
                         tr("Add a playlist from your TV provider, or bring your library over from another Patina installation.")
                     } else {
                         tr("Add a playlist from your TV provider.")

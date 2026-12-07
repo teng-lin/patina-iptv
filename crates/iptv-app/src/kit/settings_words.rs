@@ -152,6 +152,7 @@ pub fn label(key: &str) -> &'static str {
         "general.app_update_frequency" => tr("Automatically check for app updates"),
         "general.auto_update" => tr("Update by itself"),
         "general.beta_updates" => tr("Offer test versions"),
+        "general.sync_devices" => tr("Sync devices"),
         "general.backup" => tr("Back up"),
         "general.restore" => tr("Restore a backup"),
         "general.reset_watch_time" => tr("Forget viewing time"),

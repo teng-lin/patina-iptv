@@ -11,6 +11,7 @@ use crate::stores::channels_list::ChannelsListStore;
 use crate::stores::chooser::ChooserStore;
 use crate::stores::chrome::ChromeStore;
 use crate::stores::custom_groups::CustomGroupsStore;
+use crate::stores::device_sync::DeviceSyncStore;
 use crate::stores::epg_sources::EpgSourcesStore;
 use crate::stores::external_player::ExternalPlayerStore;
 use crate::stores::favorites_editor::FavoritesEditorStore;
@@ -47,6 +48,7 @@ pub(crate) struct MainStores {
     pub(crate) chooser: ChooserStore,
     pub(crate) chrome: ChromeStore,
     pub(crate) custom_groups: CustomGroupsStore,
+    pub(crate) device_sync: DeviceSyncStore,
     pub(crate) epg_sources: EpgSourcesStore,
     pub(crate) external_player: ExternalPlayerStore,
     pub(crate) favorites_editor: FavoritesEditorStore,

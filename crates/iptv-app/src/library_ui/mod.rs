@@ -2,6 +2,7 @@
 
 pub(crate) mod backup;
 pub(crate) mod custom_groups;
+pub(crate) mod device_sync;
 pub(crate) mod epg_sources_view;
 pub(crate) mod guide_assign_view;
 pub(crate) mod guide_inspect_view;

@@ -3,6 +3,8 @@
 //! rectangle in the guide's header, or the whole screen under an overlay or under
 //! nothing. Changing modes changes layout only; the player is never recreated.
 
+mod diagnostics;
+
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -118,7 +120,7 @@ pub fn layer(
         .top(move || px(rect_y(surface).1))
         .w(move || px(rect_w(surface).2))
         .h(move || px(rect_h(surface).3));
-    if crate::host::DESKTOP {
+    if crate::host::DESKTOP || crate::host::ANDROID {
         player = player.prop(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP, move || {
             serde_json::json!(playback_diagnostics.get())
         });
@@ -131,5 +133,13 @@ pub fn layer(
     for (prop, value) in props.into_wire() {
         player = player.prop(prop.wire(), value);
     }
-    player.on_native_event(move |e: &NativeEvent| on_native_event(surface, e))
+    player.on_native_event(move |e: &NativeEvent| {
+        if crate::host::ANDROID && e.name.as_ref() == "playbackDiagnostics" {
+            if playback_diagnostics.get_untracked() {
+                diagnostics::log_android(surface, &e.data);
+            }
+            return;
+        }
+        on_native_event(surface, e);
+    })
 }

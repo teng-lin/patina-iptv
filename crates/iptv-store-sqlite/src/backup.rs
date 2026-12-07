@@ -53,6 +53,7 @@ const STRIP_DOWNLOADED_GUIDE: &str = "
     DELETE FROM epg_programs;
     UPDATE epg_guides SET replaced_at = NULL, attempted_at = NULL,
         last_error_kind = NULL, ends_at = NULL;
+    DELETE FROM store_meta WHERE key IN ('sync.identity_key', 'sync.paired_peers');
 ";
 
 impl Store {
@@ -264,9 +265,14 @@ impl Store {
         let deleted = self
             .conn
             .execute("DELETE FROM source_credentials WHERE name = 'origin'", []);
+        let stripped_sync = self.conn.execute(
+            "DELETE FROM store_meta WHERE key IN ('sync.identity_key', 'sync.paired_peers')",
+            [],
+        );
         self.conn
             .pragma_update(None, "secure_delete", secure != 0)?;
         deleted?;
+        stripped_sync?;
         Ok(())
     }
 

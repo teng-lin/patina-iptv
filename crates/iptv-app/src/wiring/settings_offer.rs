@@ -62,6 +62,7 @@ pub const COMMANDS: &[&str] = &[
     "parental.change_pin",
     "general.check_updates",
     "about.privacy_policy",
+    "general.sync_devices",
     "general.backup",
     "general.restore",
     "general.send_logs",
@@ -272,6 +273,9 @@ pub fn offer(device: Device, key: &str) -> Offer {
     if !crate::host::HAS_WORKERS && key.starts_with("recordings.") {
         return Offer::Hidden;
     }
+    if key == "general.sync_devices" && !crate::host::HAS_WORKERS {
+        return Offer::Hidden;
+    }
     if matches!(key, "general.backup" | "general.restore") && !crate::root::backup::offered(key) {
         return Offer::Hidden;
     }
@@ -279,7 +283,8 @@ pub fn offer(device: Device, key: &str) -> Offer {
         && (crate::host::is_tui_mode()
             || !matches!(
                 host.platform,
-                iptv_core::capabilities::Platform::Linux
+                iptv_core::capabilities::Platform::Android
+                    | iptv_core::capabilities::Platform::Linux
                     | iptv_core::capabilities::Platform::Macos
                     | iptv_core::capabilities::Platform::Windows
             ))

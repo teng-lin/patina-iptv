@@ -18,6 +18,7 @@ pub(crate) enum Overlay {
     StoreStartupFailure,
     Parental,
     CastPairing,
+    DeviceSync,
     RestoreReview,
     AppUpdate,
     AppUpdateNotice,
@@ -61,6 +62,7 @@ impl Overlay {
             | Self::AppUpdate
             | Self::AppUpdateNotice
             | Self::CastPairing
+            | Self::DeviceSync
             | Self::Wizard
             | Self::Vod
             | Self::Recordings
@@ -87,7 +89,7 @@ impl Overlay {
     }
 
     /// Every overlay, topmost layer first.
-    pub(crate) const ALL: [Overlay; 29] = [
+    pub(crate) const ALL: [Overlay; 30] = [
         Overlay::QuitConfirm,
         Overlay::Leave,
         Overlay::KeepPictureMode,
@@ -96,6 +98,7 @@ impl Overlay {
         Overlay::CastPairing,
         Overlay::AppUpdate,
         Overlay::AppUpdateNotice,
+        Overlay::DeviceSync,
         Overlay::RestoreReview,
         Overlay::Wizard,
         Overlay::Recordings,
@@ -128,6 +131,7 @@ impl Overlay {
             | Overlay::StoreStartupFailure
             | Overlay::Parental
             | Overlay::CastPairing
+            | Overlay::DeviceSync
             | Overlay::RestoreReview
             | Overlay::AppUpdate
             | Overlay::Wizard
@@ -171,6 +175,7 @@ impl Overlay {
             | Overlay::StoreStartupFailure
             | Overlay::Parental
             | Overlay::CastPairing
+            | Overlay::DeviceSync
             | Overlay::RestoreReview
             | Overlay::AppUpdate
             | Overlay::AppUpdateNotice
@@ -240,6 +245,7 @@ mod tests {
             | Overlay::StoreStartupFailure
             | Overlay::Parental
             | Overlay::CastPairing
+            | Overlay::DeviceSync
             | Overlay::RestoreReview
             | Overlay::AppUpdate
             | Overlay::AppUpdateNotice
@@ -265,7 +271,7 @@ mod tests {
             | Overlay::ChannelList => Overlay::ALL.contains(&overlay),
         };
         assert!(Overlay::ALL.into_iter().all(listed));
-        assert_eq!(Overlay::ALL.len(), 29);
+        assert_eq!(Overlay::ALL.len(), 30);
     }
 
     #[test]

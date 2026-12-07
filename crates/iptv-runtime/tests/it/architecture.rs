@@ -27,6 +27,7 @@ const DEPENDENCIES: &[&str] = &[
     "iptv-search",
     "iptv-settings",
     "iptv-store-sqlite",
+    "iptv-sync",
     "libc",
     "log",
     "pbkdf2", // Native PIN/recovery verification; hashing stays off the UI thread.

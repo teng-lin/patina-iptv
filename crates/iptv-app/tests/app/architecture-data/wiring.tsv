@@ -28,11 +28,11 @@ callback	root/recordings.rs	hooks	11
 callback	root/recordings.rs	is_busy_or_starting	1
 callback	root/recordings.rs	subscribe	1
 callback	root/search.rs	hooks	10
-callback	root/settings_screen.rs	build_settings_store	18
+callback	root/settings_screen.rs	build_settings_store	19
 callback	root/updates.rs	hooks	7
 callback	shell/app.rs	install_secondary_window_stores	3
-callback	shell/app.rs	ready_app	47
-callback	shell/app.rs	ui_layers	29
+callback	shell/app.rs	ready_app	48
+callback	shell/app.rs	ui_layers	30
 effect	root/channels_list.rs	build_channels_list_store	2
 effect	root/menu.rs	bind	1
 effect	root/multiview.rs	bind_picker	4
@@ -47,6 +47,6 @@ registration	root/live_tune.rs	LiveTuneEpoch::provide	1
 registration	root/player.rs	build_player_store	1
 registration	root/player.rs	build_secondary_player_store	1
 registration	shell/app.rs	App	1
-registration	shell/app.rs	ready_app	4
+registration	shell/app.rs	ready_app	5
 registration	shell/app.rs	ui_layers	1
 registration	shell/app.rs	video_catcher	3

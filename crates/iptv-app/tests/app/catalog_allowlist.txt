@@ -412,3 +412,11 @@ iptv-app/src/host/updates/linux.rs	sudo dnf install
 iptv-app/src/host/updates/linux.rs	sudo pacman -U
 # The remembered display modes file's header (`rate_match/memory.rs`).
 iptv-presentation/src/rate_match/memory.rs	patina-rate-match 2
+# Redacted Debug variant names for SyncPhase and internal error-substring match.
+iptv-runtime/src/model.rs	Completed
+iptv-runtime/src/model.rs	Connecting
+iptv-runtime/src/model.rs	Failed
+iptv-runtime/src/model.rs	Hosting
+iptv-runtime/src/model.rs	Idle
+iptv-runtime/src/model.rs	StartingHost
+iptv-runtime/src/sync.rs	no sync categories

@@ -19,6 +19,7 @@ members = [
     "crates/iptv-player-mpv",
     "crates/iptv-library",
     "crates/iptv-runtime",
+    "crates/iptv-sync",
     "crates/iptv-web",
     "vendor/nsh-tv",
 ]
@@ -37,6 +38,7 @@ publish = false
 # Members that run natively enable its `native` feature (the shell does so
 # per target); a browser build leaves it off.
 iptv-runtime = { path = "crates/iptv-runtime", default-features = false }
+iptv-sync = { path = "crates/iptv-sync", default-features = false }
 iptv-library = { path = "crates/iptv-library" }
 iptv-player-mpv = { path = "crates/iptv-player-mpv" }
 iptv-cast = { path = "crates/iptv-cast" }

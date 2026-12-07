@@ -1,0 +1,65 @@
+//! Headless Device Sync UI scenario: opens Device Sync from the first-run
+//! wizard, exercises scope toggles, invalid pairing code feedback, keyboard
+//! navigation, and closing back to the wizard.
+
+use std::time::Duration;
+
+use crate::headless::Headless;
+use nsh_core::{Size, element::Root, prelude::*};
+use nsh_engine::EngineConfig;
+
+const WAIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn first_run_device_sync_screen_handles_scope_invalid_ticket_and_close() {
+    let Some(_home) = isolated!() else { return };
+    let config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start(config).unwrap();
+
+    app.wait_for("id:wizard-welcome").unwrap();
+    app.press("text:Sync from another device").unwrap();
+    app.wait_for("id:device-sync-screen").unwrap();
+
+    // Toggle all three scope checkboxes off (wait for each checkmark to leave).
+    for checked in [
+        "text:✓ Playlists and logins",
+        "text:✓ Favorites and groups",
+        "text:✓ Watch history",
+    ] {
+        app.press(checked).unwrap();
+        app.wait_until("scope checkbox unchecked", WAIT, |s| {
+            !s.matches(checked).unwrap_or(false)
+        })
+        .unwrap();
+    }
+
+    // Starting sharing with empty scope shows the localized EmptyScope alert.
+    app.press("text:Start sharing").unwrap();
+    app.wait_for("text:Select at least one item to sync.")
+        .unwrap();
+
+    // Re-enable playlists and submit an invalid pairing code.
+    app.press("text:Playlists and logins").unwrap();
+    app.wait_for("text:✓ Playlists and logins").unwrap();
+    app.type_text("id:sync-ticket-input", "not-a-valid-ticket")
+        .unwrap();
+    app.press("text:Connect and sync").unwrap();
+    app.wait_for("text:That pairing code is not valid.")
+        .unwrap();
+
+    // Keyboard navigation moves focus across controls without panicking.
+    for key in ["down", "down", "up", "up"] {
+        app.press_key(key).unwrap();
+    }
+
+    // Close returns cleanly to the first-run welcome wizard.
+    app.press("text:Close").unwrap();
+    app.wait_until("device sync closed", WAIT, |s| {
+        !s.matches("id:device-sync-screen").unwrap_or(false)
+    })
+    .unwrap();
+    assert!(app.screen().matches("id:wizard-welcome").unwrap());
+}

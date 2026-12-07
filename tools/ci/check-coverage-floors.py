@@ -23,6 +23,7 @@ FLOORS = {
     "iptv-player-mpv": 94.0,
     "iptv-library": 98.0,
     "iptv-runtime": 90.0,
+    "iptv-sync": 80.0,
     "iptv-app": 90.0,
     "iptv-tui": 80.0,
     # The wasm-only host bindings (exports and imports) run on the TV only.

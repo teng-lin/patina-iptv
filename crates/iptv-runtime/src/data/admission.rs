@@ -121,6 +121,35 @@ pub fn refresh_all(owner: &Rc<crate::Runtime>) {
     }
 }
 
+/// Activates synced playlists after a device-sync commit: cancels stale running
+/// imports for updated sources, switches to the first synced playlist when
+/// nothing is shown yet (e.g. first-run setup), and refreshes the rest.
+#[cfg(feature = "native")]
+pub(crate) fn activate_after_sync(
+    owner: &Rc<crate::Runtime>,
+    added: &[SourceId],
+    updated: &[SourceId],
+) {
+    for &id in updated {
+        crate::library::replace_running(owner, id);
+    }
+    if owner.catalog.shown_source().is_none() && !combined::active(owner) {
+        let first = added
+            .first()
+            .copied()
+            .or_else(|| crate::library::newest(owner).ok().flatten().map(|s| s.id));
+        if let Some(id) = first
+            && let Some(stored) = crate::library::load(owner, id)
+        {
+            run_import(owner, stored, Purpose::Switch, false);
+        }
+    }
+    refresh_all(owner);
+    if combined::active(owner) {
+        super::schedule_view::rebuild_combined(owner);
+    }
+}
+
 pub fn try_details(owner: &Rc<crate::Runtime>, id: SourceId, source: Source) {
     let Some(mut stored) = crate::library::load(owner, id) else {
         return;

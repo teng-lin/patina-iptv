@@ -463,6 +463,11 @@ fn ready_app(
             request_restore: std::rc::Rc::new(move || {
                 backup.request_restore();
             }),
+            request_sync: std::rc::Rc::new(move || {
+                if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+                    store.open();
+                }
+            }),
             on_playlist_added: std::rc::Rc::new(move || {
                 if let Some(playlists) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
                     playlists.close();
@@ -602,6 +607,20 @@ fn ready_app(
             }
         });
     });
+    let device_sync = crate::stores::device_sync::DeviceSyncStore::new(Rc::new(
+        crate::stores::device_sync::LiveDeviceSyncPort::new(Rc::clone(&rt)),
+    ));
+    rt.on_sync_status(Rc::new(move |status| {
+        let added_sources = matches!(
+            status.phase,
+            crate::stores::device_sync::SyncPhase::Completed { summary, .. }
+                if summary.sources_added > 0
+        );
+        device_sync.on_runtime_status(status);
+        if added_sources && wizard.is_open() {
+            wizard.close_after_external_import();
+        }
+    }));
     let stores = Rc::new(crate::stores::window::MainStores {
         backup,
         cast,
@@ -609,6 +628,7 @@ fn ready_app(
         chooser,
         chrome,
         custom_groups,
+        device_sync,
         epg_sources,
         external_player: external_player_store,
         favorites_editor,
@@ -928,6 +948,7 @@ fn ui_layers(
         chooser,
         chrome,
         custom_groups,
+        device_sync,
         epg_sources,
         favorites_editor,
         guide_assign,
@@ -1085,6 +1106,12 @@ fn ui_layers(
         .child(backup::layer(backup, kit, touch, move || {
             Overlay::RestoreReview.accessibility_covered(ui)
         }))
+        .child(crate::library_ui::device_sync::layer(
+            device_sync,
+            kit,
+            touch,
+            move || Overlay::DeviceSync.accessibility_covered(ui),
+        ))
         .child(crate::screens::updates_view::layer(
             updates,
             kit,

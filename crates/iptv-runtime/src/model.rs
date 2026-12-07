@@ -241,3 +241,69 @@ pub enum SaveFailure {
 
 #[cfg(test)]
 pub use iptv_library::FeedResult;
+pub use iptv_sync::{PairedPeer, SyncMergeSummary, SyncScope, SyncTicket};
+
+/// Typed user-facing failure reason mapped to localized messages in the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncFailure {
+    EmptyScope,
+    InvalidTicket,
+    PeerNotFound,
+    Unauthorized,
+    NoCommonCategories,
+    IncompatibleProtocol,
+    Timeout,
+    ConnectionFailed,
+    LibraryReadFailed,
+    LibrarySaveFailed,
+    Interrupted,
+}
+
+/// Current lifecycle phase of an on-demand device sync operation.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum SyncPhase {
+    #[default]
+    Idle,
+    /// Preparing the local Iroh endpoint before a pairing ticket is ready.
+    StartingHost,
+    /// Waiting for another Patina device to connect using `ticket` (or paired identity).
+    Hosting { ticket: String, device_name: String },
+    /// Connecting outbound to a peer and exchanging playlists/history.
+    Connecting,
+    /// Last sync finished cleanly.
+    Completed {
+        peer_name: String,
+        summary: SyncMergeSummary,
+    },
+    /// Last sync failed or timed out.
+    Failed(SyncFailure),
+}
+
+impl std::fmt::Debug for SyncPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Idle => f.write_str("Idle"),
+            Self::StartingHost => f.write_str("StartingHost"),
+            Self::Hosting { device_name, .. } => f
+                .debug_struct("Hosting")
+                .field("ticket", &"<redacted>")
+                .field("device_name", device_name)
+                .finish(),
+            Self::Connecting => f.write_str("Connecting"),
+            Self::Completed { peer_name, summary } => f
+                .debug_struct("Completed")
+                .field("peer_name", peer_name)
+                .field("summary", summary)
+                .finish(),
+            Self::Failed(reason) => f.debug_tuple("Failed").field(reason).finish(),
+        }
+    }
+}
+
+/// Snapshot of sync UI state emitted on [`crate::RuntimeEvent::SyncUpdated`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub phase: SyncPhase,
+    pub peers: Vec<PairedPeer>,
+    pub scope: SyncScope,
+}
