@@ -53,6 +53,8 @@ pub use crate::imports::{Job, Purpose, Update};
 use crate::Runtime;
 #[cfg(test)]
 use crate::imports::kept_file_name;
+#[cfg(feature = "native")]
+pub(crate) use admission::activate_after_sync;
 pub(super) use admission::*;
 pub use admission::{
     delete, edit_guides, next_playlist_after_deletion, order_changed, refresh, refresh_all, rename,

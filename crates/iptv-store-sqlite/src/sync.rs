@@ -5,14 +5,14 @@
 use std::collections::{BTreeMap, HashMap};
 
 use iptv_sync::{
-    PairedPeer, SYNC_SCHEMA_VERSION, SyncScope, SyncState, SyncedChannelOverlay, SyncedCustomGroup,
-    SyncedFavorite, SyncedGuideSource, SyncedSource, SyncedVodProgress, SyncedWatchHistory,
-    SyncedWatchTime,
+    PairedPeer, SYNC_SCHEMA_VERSION, SyncMergeSummary, SyncScope, SyncState, SyncedChannelOverlay,
+    SyncedCustomGroup, SyncedFavorite, SyncedGuideSource, SyncedSource, SyncedVodProgress,
+    SyncedWatchHistory, SyncedWatchTime, merge_states,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use zeroize::Zeroizing;
 
-use crate::error::Result;
+use crate::error::{Result, StoreError};
 use crate::{SourceId, Store};
 
 const META_SYNC_IDENTITY_KEY: &str = "sync.identity_key";
@@ -118,225 +118,335 @@ impl Store {
     /// Device-local M3U playlists (anything other than `http://` / `https://`)
     /// are skipped because their paths are unreachable from another device.
     pub fn export_sync_state(&self, scope: SyncScope) -> Result<SyncState> {
-        let mut state = SyncState {
-            version: SYNC_SCHEMA_VERSION,
-            ..SyncState::default()
-        };
+        export_sync_state_in(&self.conn, scope)
+    }
 
-        let mut uid_by_id: HashMap<i64, String> = HashMap::new();
-        let mut stmt = self.conn.prepare(
-            "SELECT s.id, s.uid, s.kind, s.name, s.config, s.position, s.created_at, s.updated_at,
+    /// Transactionally merges a remote peer's [`SyncState`] against the current
+    /// local database snapshot inside a single `IMMEDIATE` transaction, so local
+    /// deletions made while the network exchange was in flight are never
+    /// resurrected from a stale pre-sync snapshot.
+    pub fn merge_and_apply_sync_state(
+        &mut self,
+        peer_state: &SyncState,
+        scope: SyncScope,
+    ) -> Result<(SyncApplyResult, SyncMergeSummary)> {
+        validate_sync_limits(peer_state)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let fresh_local = export_sync_state_in(&tx, scope)?;
+        let (merged, mut summary) = merge_states(&fresh_local, peer_state, scope);
+        validate_sync_limits(&merged)?;
+        let result = apply_sync_state_in(&tx, &merged, scope)?;
+        summary.sources_added = result.added_source_ids.len();
+        summary.sources_updated = result.updated_source_ids.len();
+        tx.commit()?;
+        Ok((result, summary))
+    }
+
+    /// Transactionally applies a merged [`SyncState`] into the local database.
+    pub fn apply_sync_state(
+        &mut self,
+        merged: &SyncState,
+        scope: SyncScope,
+    ) -> Result<SyncApplyResult> {
+        validate_sync_limits(merged)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = apply_sync_state_in(&tx, merged, scope)?;
+        tx.commit()?;
+        Ok(result)
+    }
+}
+
+fn validate_sync_limits(state: &SyncState) -> Result<()> {
+    if state.sources.len() > MAX_SYNC_SOURCES
+        || state.guide_sources.len() > MAX_SYNC_ITEMS
+        || state.favorites.len() > MAX_SYNC_ITEMS
+        || state.channel_overlays.len() > MAX_SYNC_ITEMS
+        || state.custom_groups.len() > MAX_SYNC_ITEMS
+        || state.watch_history.len() > MAX_SYNC_ITEMS
+        || state.channel_watch_time.len() > MAX_SYNC_ITEMS
+        || state.vod_progress.len() > MAX_SYNC_ITEMS
+    {
+        return Err(StoreError::Unavailable("sync_limit_exceeded"));
+    }
+    Ok(())
+}
+
+fn load_credentials_map_in(conn: &Connection, source_id: i64) -> Result<BTreeMap<String, String>> {
+    let mut stmt =
+        conn.prepare("SELECT name, value FROM source_credentials WHERE source_id = ?1")?;
+    let rows = stmt
+        .query_map([source_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows.into_iter().collect())
+}
+
+fn export_sync_state_in(conn: &Connection, scope: SyncScope) -> Result<SyncState> {
+    let mut state = SyncState {
+        version: SYNC_SCHEMA_VERSION,
+        ..SyncState::default()
+    };
+
+    let mut uid_by_id: HashMap<i64, String> = HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT s.id, s.uid, s.kind, s.name, s.config, s.position, s.created_at, s.updated_at,
                     ss.epg_url, ss.updated_at
              FROM sources s
              LEFT JOIN source_settings ss ON ss.source_id = s.id
              ORDER BY s.position, s.id",
+    )?;
+    let raw_sources = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<i64>>(9)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    for (id, uid, kind, name, config, position, created_at, updated_at, epg_url, epg_updated) in
+        raw_sources
+    {
+        let Some(uid) = uid else {
+            continue;
+        };
+        let credentials = load_credentials_map_in(conn, id)?;
+        // Skip device-local M3U files (`file://`, `/`, `C:\`, `content://`, etc.).
+        if kind == "m3u"
+            && !credentials
+                .get("location")
+                .is_some_and(|loc| is_http_url(loc))
+        {
+            continue;
+        }
+        let safe_epg_url = epg_url.filter(|u| is_http_url(u));
+        uid_by_id.insert(id, uid.clone());
+        if scope.playlists {
+            state.sources.push(SyncedSource {
+                uid,
+                kind,
+                name,
+                config,
+                position,
+                created_at,
+                updated_at,
+                epg_url: safe_epg_url,
+                epg_url_updated_at: epg_updated,
+                credentials,
+            });
+        }
+    }
+
+    if scope.playlists {
+        let mut stmt = conn.prepare(
+            "SELECT source_id, url, position, enabled, updated_at
+                 FROM guide_sources
+                 WHERE provider_index IS NULL
+                 ORDER BY source_id, position, feed_id",
         )?;
-        let raw_sources = stmt
+        let rows = stmt
             .query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
-                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                    r.get::<_, i64>(4)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (source_id, url, position, enabled, updated_at) in rows {
+            if !is_http_url(&url) {
+                continue;
+            }
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                state.guide_sources.push(SyncedGuideSource {
+                    source_uid: source_uid.clone(),
+                    url,
+                    position,
+                    enabled,
+                    added_at: updated_at,
+                    updated_at,
+                });
+            }
+        }
+    }
+
+    if scope.favorites_and_organization {
+        let mut feed_url_by_key: HashMap<(i64, i64), String> = HashMap::new();
+        {
+            let mut fstmt = conn.prepare("SELECT source_id, feed_id, url FROM guide_sources")?;
+            let frows = fstmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, i64>(7)?,
+                ))
+            })?;
+            for row in frows {
+                let (source_id, feed_id, url) = row?;
+                if is_http_url(&url) {
+                    feed_url_by_key.insert((source_id, feed_id), url);
+                }
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT source_id, channel_id, position, added_at
+                 FROM favorites
+                 ORDER BY position, source_id, channel_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (source_id, channel_id, position, added_at) in rows {
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                state.favorites.push(SyncedFavorite {
+                    source_uid: source_uid.clone(),
+                    channel_id,
+                    position,
+                    added_at,
+                });
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT source_id, channel_id, custom_name, custom_number, hidden, blocked,
+                        epg_mode, epg_source, epg_channel, updated_at
+                 FROM channel_overlays",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                    r.get::<_, i64>(5)? != 0,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
                     r.get::<_, Option<String>>(8)?,
-                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, i64>(9)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (
+            source_id,
+            channel_id,
+            custom_name,
+            custom_number,
+            hidden,
+            blocked,
+            epg_mode,
+            epg_source,
+            epg_channel,
+            updated_at,
+        ) in rows
+        {
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                let (out_epg_mode, out_epg_source, out_epg_feed_url, out_epg_channel) =
+                    match epg_mode.as_deref() {
+                        Some("xmltv") => {
+                            let feed_id = epg_source
+                                .as_deref()
+                                .and_then(|s| s.strip_prefix('+').unwrap_or(s).parse::<i64>().ok());
+                            if let Some(url) =
+                                feed_id.and_then(|fid| feed_url_by_key.get(&(source_id, fid)))
+                            {
+                                (
+                                    Some("xmltv".to_owned()),
+                                    None,
+                                    Some(url.clone()),
+                                    epg_channel,
+                                )
+                            } else {
+                                (None, None, None, None)
+                            }
+                        }
+                        Some("none") => (Some("none".to_owned()), None, None, None),
+                        _ => (None, None, None, None),
+                    };
+                state.channel_overlays.push(SyncedChannelOverlay {
+                    source_uid: source_uid.clone(),
+                    channel_id,
+                    custom_name,
+                    custom_number,
+                    hidden,
+                    blocked,
+                    epg_mode: out_epg_mode,
+                    epg_source: out_epg_source,
+                    epg_feed_url: out_epg_feed_url,
+                    epg_channel: out_epg_channel,
+                    updated_at,
+                });
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT id, source_id, name, position, created_at
+                 FROM custom_groups
+                 ORDER BY source_id, position, id",
+        )?;
+        let groups = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
 
-        for (id, uid, kind, name, config, position, created_at, updated_at, epg_url, epg_updated) in
-            raw_sources
-        {
-            let Some(uid) = uid else {
+        let mut member_stmt = conn.prepare(
+            "SELECT channel_id FROM custom_group_members
+                 WHERE group_id = ?1 ORDER BY position, channel_id",
+        )?;
+        for (group_id, source_id, name, position, created_at) in groups {
+            let Some(source_uid) = uid_by_id.get(&source_id) else {
                 continue;
             };
-            let credentials = self.load_credentials_map(id)?;
-            // Skip device-local M3U files (`file://`, `/`, `C:\`, `content://`, etc.).
-            if kind == "m3u"
-                && !credentials
-                    .get("location")
-                    .is_some_and(|loc| is_http_url(loc))
-            {
-                continue;
-            }
-            let safe_epg_url = epg_url.filter(|u| is_http_url(u));
-            uid_by_id.insert(id, uid.clone());
-            if scope.playlists {
-                state.sources.push(SyncedSource {
-                    uid,
-                    kind,
-                    name,
-                    config,
-                    position,
-                    created_at,
-                    updated_at,
-                    epg_url: safe_epg_url,
-                    epg_url_updated_at: epg_updated,
-                    credentials,
-                });
-            }
+            let members = member_stmt
+                .query_map([group_id], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            state.custom_groups.push(SyncedCustomGroup {
+                source_uid: source_uid.clone(),
+                name,
+                position,
+                created_at,
+                members,
+            });
         }
+    }
 
-        if scope.playlists {
-            let mut stmt = self.conn.prepare(
-                "SELECT source_id, url, position, enabled, updated_at
-                 FROM guide_sources
-                 WHERE provider_index IS NULL
-                 ORDER BY source_id, position, feed_id",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)? != 0,
-                        r.get::<_, i64>(4)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (source_id, url, position, enabled, updated_at) in rows {
-                if !is_http_url(&url) {
-                    continue;
-                }
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.guide_sources.push(SyncedGuideSource {
-                        source_uid: source_uid.clone(),
-                        url,
-                        position,
-                        enabled,
-                        added_at: updated_at,
-                        updated_at,
-                    });
-                }
-            }
-        }
-
-        if scope.favorites_and_organization {
-            let mut stmt = self.conn.prepare(
-                "SELECT source_id, channel_id, position, added_at
-                 FROM favorites
-                 ORDER BY position, source_id, channel_id",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (source_id, channel_id, position, added_at) in rows {
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.favorites.push(SyncedFavorite {
-                        source_uid: source_uid.clone(),
-                        channel_id,
-                        position,
-                        added_at,
-                    });
-                }
-            }
-
-            let mut stmt = self.conn.prepare(
-                "SELECT source_id, channel_id, custom_name, custom_number, hidden, blocked,
-                        epg_mode, epg_source, epg_channel, updated_at
-                 FROM channel_overlays",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, Option<i64>>(3)?,
-                        r.get::<_, i64>(4)? != 0,
-                        r.get::<_, i64>(5)? != 0,
-                        r.get::<_, Option<String>>(6)?,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, Option<String>>(8)?,
-                        r.get::<_, i64>(9)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (
-                source_id,
-                channel_id,
-                custom_name,
-                custom_number,
-                hidden,
-                blocked,
-                epg_mode,
-                epg_source,
-                epg_channel,
-                updated_at,
-            ) in rows
-            {
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.channel_overlays.push(SyncedChannelOverlay {
-                        source_uid: source_uid.clone(),
-                        channel_id,
-                        custom_name,
-                        custom_number,
-                        hidden,
-                        blocked,
-                        epg_mode,
-                        epg_source,
-                        epg_channel,
-                        updated_at,
-                    });
-                }
-            }
-
-            let mut stmt = self.conn.prepare(
-                "SELECT id, source_id, name, position, created_at
-                 FROM custom_groups
-                 ORDER BY source_id, position, id",
-            )?;
-            let groups = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, i64>(3)?,
-                        r.get::<_, i64>(4)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            drop(stmt);
-
-            let mut member_stmt = self.conn.prepare(
-                "SELECT channel_id FROM custom_group_members
-                 WHERE group_id = ?1 ORDER BY position, channel_id",
-            )?;
-            for (group_id, source_id, name, position, created_at) in groups {
-                let Some(source_uid) = uid_by_id.get(&source_id) else {
-                    continue;
-                };
-                let members = member_stmt
-                    .query_map([group_id], |r| r.get::<_, String>(0))?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                state.custom_groups.push(SyncedCustomGroup {
-                    source_uid: source_uid.clone(),
-                    name,
-                    position,
-                    created_at,
-                    members,
-                });
-            }
-        }
-
-        if scope.watch_history {
-            // Deterministic latest row per (source_id, item_id, kind).
-            let mut stmt = self.conn.prepare(
-                "SELECT source_id, item_id, kind, watched_at, position_secs
+    if scope.watch_history {
+        // Deterministic latest row per (source_id, item_id, kind).
+        let mut stmt = conn.prepare(
+            "SELECT source_id, item_id, kind, watched_at, position_secs
                  FROM (
                      SELECT source_id, item_id, kind, watched_at, position_secs,
                             ROW_NUMBER() OVER (
@@ -347,168 +457,149 @@ impl Store {
                  )
                  WHERE rn = 1
                  ORDER BY watched_at DESC",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, i64>(3)?,
-                        r.get::<_, Option<i64>>(4)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (source_id, item_id, kind, watched_at, position_secs) in rows {
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.watch_history.push(SyncedWatchHistory {
-                        source_uid: source_uid.clone(),
-                        item_id,
-                        kind,
-                        watched_at,
-                        position_secs,
-                    });
-                }
-            }
-
-            let mut stmt = self
-                .conn
-                .prepare("SELECT source_id, channel_id, watched_ms FROM channel_watch_time")?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (source_id, channel_id, watched_ms) in rows {
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.channel_watch_time.push(SyncedWatchTime {
-                        source_uid: source_uid.clone(),
-                        channel_id,
-                        watched_ms,
-                    });
-                }
-            }
-
-            let mut stmt = self.conn.prepare(
-                "SELECT source_id, kind, content_id, parent_id, position_ms, duration_ms,
-                        completed, last_episode_id, updated_at
-                 FROM vod_progress",
-            )?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, i64>(4)?,
-                        r.get::<_, Option<i64>>(5)?,
-                        r.get::<_, i64>(6)? != 0,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, i64>(8)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            for (
-                source_id,
-                kind,
-                content_id,
-                parent_id,
-                position_ms,
-                duration_ms,
-                completed,
-                last_episode_id,
-                updated_at,
-            ) in rows
-            {
-                if let Some(source_uid) = uid_by_id.get(&source_id) {
-                    state.vod_progress.push(SyncedVodProgress {
-                        source_uid: source_uid.clone(),
-                        kind,
-                        content_id,
-                        parent_id,
-                        position_ms,
-                        duration_ms,
-                        completed,
-                        last_episode_id,
-                        updated_at,
-                    });
-                }
-            }
-        }
-
-        Ok(state)
-    }
-
-    /// Transactionally applies a merged [`SyncState`] into the local database.
-    pub fn apply_sync_state(
-        &mut self,
-        merged: &SyncState,
-        scope: SyncScope,
-    ) -> Result<SyncApplyResult> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut result = SyncApplyResult::default();
-
-        let mut id_by_uid: HashMap<String, i64> = HashMap::new();
-        {
-            let mut stmt = tx.prepare("SELECT id, uid FROM sources WHERE uid IS NOT NULL")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            for row in rows {
-                let (id, uid) = row?;
-                id_by_uid.insert(uid, id);
-            }
-        }
-
-        if scope.playlists {
-            apply_sources(&tx, &merged.sources, &mut id_by_uid, &mut result)?;
-            apply_guide_sources(&tx, &merged.guide_sources, &id_by_uid)?;
-        }
-
-        if scope.favorites_and_organization {
-            if apply_favorites(&tx, &merged.favorites, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-            if apply_overlays(&tx, &merged.channel_overlays, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-            if apply_custom_groups(&tx, &merged.custom_groups, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-        }
-
-        if scope.watch_history {
-            if apply_watch_history(&tx, &merged.watch_history, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-            if apply_watch_time(&tx, &merged.channel_watch_time, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-            if apply_vod_progress(&tx, &merged.vod_progress, &id_by_uid)? {
-                result.user_data_changed = true;
-            }
-        }
-
-        tx.commit()?;
-        Ok(result)
-    }
-
-    fn load_credentials_map(&self, source_id: i64) -> Result<BTreeMap<String, String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT name, value FROM source_credentials WHERE source_id = ?1")?;
+        )?;
         let rows = stmt
-            .query_map([source_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows.into_iter().collect())
+        for (source_id, item_id, kind, watched_at, position_secs) in rows {
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                state.watch_history.push(SyncedWatchHistory {
+                    source_uid: source_uid.clone(),
+                    item_id,
+                    kind,
+                    watched_at,
+                    position_secs,
+                });
+            }
+        }
+
+        let mut stmt =
+            conn.prepare("SELECT source_id, channel_id, watched_ms FROM channel_watch_time")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (source_id, channel_id, watched_ms) in rows {
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                state.channel_watch_time.push(SyncedWatchTime {
+                    source_uid: source_uid.clone(),
+                    channel_id,
+                    watched_ms,
+                });
+            }
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT source_id, kind, content_id, parent_id, position_ms, duration_ms,
+                        completed, last_episode_id, updated_at
+                 FROM vod_progress",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, i64>(6)? != 0,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, i64>(8)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (
+            source_id,
+            kind,
+            content_id,
+            parent_id,
+            position_ms,
+            duration_ms,
+            completed,
+            last_episode_id,
+            updated_at,
+        ) in rows
+        {
+            if let Some(source_uid) = uid_by_id.get(&source_id) {
+                state.vod_progress.push(SyncedVodProgress {
+                    source_uid: source_uid.clone(),
+                    kind,
+                    content_id,
+                    parent_id,
+                    position_ms,
+                    duration_ms,
+                    completed,
+                    last_episode_id,
+                    updated_at,
+                });
+            }
+        }
     }
+
+    Ok(state)
+}
+
+fn apply_sync_state_in(
+    tx: &Transaction<'_>,
+    merged: &SyncState,
+    scope: SyncScope,
+) -> Result<SyncApplyResult> {
+    let mut result = SyncApplyResult::default();
+
+    let mut id_by_uid: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = tx.prepare("SELECT id, uid FROM sources WHERE uid IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, uid) = row?;
+            id_by_uid.insert(uid, id);
+        }
+    }
+
+    if scope.playlists {
+        apply_sources(tx, &merged.sources, &mut id_by_uid, &mut result)?;
+        apply_guide_sources(tx, &merged.guide_sources, &id_by_uid)?;
+    }
+
+    if scope.favorites_and_organization {
+        if apply_favorites(tx, &merged.favorites, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+        if apply_overlays(tx, &merged.channel_overlays, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+        if apply_custom_groups(tx, &merged.custom_groups, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+    }
+
+    if scope.watch_history {
+        if apply_watch_history(tx, &merged.watch_history, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+        if apply_watch_time(tx, &merged.channel_watch_time, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+        if apply_vod_progress(tx, &merged.vod_progress, &id_by_uid)? {
+            result.user_data_changed = true;
+        }
+    }
+
+    Ok(result)
 }
 
 fn is_http_url(url: &str) -> bool {
@@ -587,12 +678,16 @@ fn apply_sources(
         let updated_at = src.updated_at.max(0);
 
         if let Some(&existing_id) = id_by_uid.get(&src.uid) {
-            let local_updated: i64 = tx.query_row(
-                "SELECT updated_at FROM sources WHERE id = ?1",
+            let (old_kind, old_config, local_updated): (String, String, i64) = tx.query_row(
+                "SELECT kind, config, updated_at FROM sources WHERE id = ?1",
                 [existing_id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             if updated_at > local_updated {
+                let old_credentials = load_credentials_map_in(tx, existing_id)?;
+                let identity_changed = old_kind != src.kind
+                    || old_config != src.config
+                    || old_credentials != src.credentials;
                 tx.execute(
                     "UPDATE sources SET kind = ?1, name = ?2, config = ?3, updated_at = ?4
                      WHERE id = ?5",
@@ -607,6 +702,18 @@ fn apply_sources(
                         "INSERT INTO source_credentials (source_id, name, value)
                          VALUES (?1, ?2, ?3)",
                         params![existing_id, name, value],
+                    )?;
+                }
+                if identity_changed {
+                    tx.execute(
+                        "UPDATE guide_revisions SET incarnation=lower(hex(randomblob(16))),
+                         configuration_revision=configuration_revision+1 WHERE source_id=?1",
+                        [existing_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE guide_feed_incarnations SET incarnation=lower(hex(randomblob(16)))
+                         WHERE source_id=?1",
+                        [existing_id],
                     )?;
                 }
                 result.updated_source_ids.push(SourceId(existing_id));
@@ -791,15 +898,65 @@ fn apply_overlays(
         let Some(&source_id) = id_by_uid.get(&ov.source_uid) else {
             continue;
         };
-        let updated_at = ov.updated_at.max(0);
-        let existing: Option<i64> = tx
+        struct ExistingOverlay {
+            updated_at: i64,
+            epg_mode: Option<String>,
+            epg_source: Option<String>,
+            epg_channel: Option<String>,
+        }
+        let existing: Option<ExistingOverlay> = tx
             .query_row(
-                "SELECT updated_at FROM channel_overlays WHERE source_id = ?1 AND channel_id = ?2",
+                "SELECT updated_at, epg_mode, epg_source, epg_channel
+                 FROM channel_overlays WHERE source_id = ?1 AND channel_id = ?2",
                 params![source_id, ov.channel_id],
-                |r| r.get(0),
+                |r| {
+                    Ok(ExistingOverlay {
+                        updated_at: r.get(0)?,
+                        epg_mode: r.get(1)?,
+                        epg_source: r.get(2)?,
+                        epg_channel: r.get(3)?,
+                    })
+                },
             )
             .optional()?;
-        if existing.is_none_or(|local| updated_at > local) {
+        let (resolved_epg_mode, resolved_epg_source, resolved_epg_channel) = match valid_epg_mode {
+            Some("none") => (Some("none".to_owned()), None, None),
+            Some("xmltv") => {
+                if let Some(url) = ov.epg_feed_url.as_deref().filter(|u| is_http_url(u)) {
+                    let feed_id: Option<i64> = tx
+                        .query_row(
+                            "SELECT feed_id FROM guide_sources WHERE source_id = ?1 AND url = ?2 LIMIT 1",
+                            params![source_id, url],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if let Some(fid) = feed_id {
+                        (
+                            Some("xmltv".to_owned()),
+                            Some(fid.to_string()),
+                            ov.epg_channel.clone(),
+                        )
+                    } else {
+                        (None, None, None)
+                    }
+                } else if let Some(cur) = &existing {
+                    // Feed URL was withheld (e.g. playlists scope disabled): keep local mapping.
+                    (
+                        cur.epg_mode.clone(),
+                        cur.epg_source.clone(),
+                        cur.epg_channel.clone(),
+                    )
+                } else {
+                    (None, None, None)
+                }
+            }
+            _ => (None, None, None),
+        };
+        let updated_at = ov.updated_at.max(0);
+        if existing
+            .as_ref()
+            .is_none_or(|cur| updated_at > cur.updated_at)
+        {
             tx.execute(
                 "INSERT INTO channel_overlays
                     (source_id, channel_id, custom_name, custom_number, hidden, blocked,
@@ -821,9 +978,9 @@ fn apply_overlays(
                     ov.custom_number,
                     i64::from(ov.hidden),
                     i64::from(ov.blocked),
-                    valid_epg_mode,
-                    ov.epg_source,
-                    ov.epg_channel,
+                    resolved_epg_mode,
+                    resolved_epg_source,
+                    resolved_epg_channel,
                     updated_at
                 ],
             )?;
@@ -923,7 +1080,7 @@ fn apply_watch_history(
             continue;
         };
         let watched_at = entry.watched_at.max(0);
-        let position_secs = entry.position_secs.map(|p| p.max(0));
+        let position_secs = entry.position_secs.map(|p| p.clamp(0, i64::from(u32::MAX)));
         let local_latest: Option<i64> = tx
             .query_row(
                 "SELECT MAX(watched_at) FROM watch_history
@@ -1210,6 +1367,7 @@ mod tests {
             blocked: false,
             epg_mode: Some("invalid-mode".to_owned()),
             epg_source: None,
+            epg_feed_url: None,
             epg_channel: None,
             updated_at: 10,
         });
@@ -1329,6 +1487,7 @@ mod tests {
             blocked: false,
             epg_mode: Some("none".to_owned()),
             epg_source: None,
+            epg_feed_url: None,
             epg_channel: None,
             updated_at: 400,
         });
@@ -1405,5 +1564,173 @@ mod tests {
         let after = store.export_sync_state(SyncScope::ALL).unwrap();
         assert_eq!(after.vod_progress[0].position_ms, 88_000);
         assert!(after.vod_progress[0].completed);
+    }
+
+    #[test]
+    fn merge_and_apply_preserves_local_unfavorite_rotates_incarnation_maps_feeds_and_rejects_oversized()
+     {
+        let mut device_a = Store::open_in_memory().unwrap();
+        let mut device_b = Store::open_in_memory().unwrap();
+
+        let src_a = device_a
+            .add_source(&Source {
+                name: "Playlist A".to_owned(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://synthetic.invalid/a.m3u"),
+                    origin: None,
+                    user_agent: None,
+                    referrer: None,
+                }),
+            })
+            .unwrap();
+        device_a
+            .set_favorite(src_a, &ContentId::from_stored("ch-1"), true)
+            .unwrap();
+
+        // Device A unfavorites ch-1 before merge_and_apply runs against peer B (which never had it).
+        device_a
+            .set_favorite(src_a, &ContentId::from_stored("ch-1"), false)
+            .unwrap();
+        let peer_b = device_b.export_sync_state(SyncScope::ALL).unwrap();
+        device_a
+            .merge_and_apply_sync_state(&peer_b, SyncScope::ALL)
+            .unwrap();
+        let exported_a = device_a.export_sync_state(SyncScope::ALL).unwrap();
+        assert!(exported_a.favorites.is_empty());
+
+        // Oversized payload is rejected before writing anything.
+        let mut oversized = SyncState::empty();
+        for i in 0..=MAX_SYNC_SOURCES {
+            oversized.sources.push(SyncedSource {
+                uid: format!("src-{i}"),
+                kind: "m3u".to_owned(),
+                name: format!("P{i}"),
+                config: "{}".to_owned(),
+                position: i as i64,
+                created_at: 1,
+                updated_at: 1,
+                epg_url: None,
+                epg_url_updated_at: None,
+                credentials: BTreeMap::from([(
+                    "location".to_owned(),
+                    format!("https://synthetic.invalid/{i}.m3u"),
+                )]),
+            });
+        }
+        assert!(
+            device_b
+                .apply_sync_state(&oversized, SyncScope::ALL)
+                .is_err()
+        );
+        assert!(device_b.sources().unwrap().is_empty());
+
+        // Portable XMLTV overlay resolves by feed URL even when local feed_ids differ.
+        device_b
+            .apply_sync_state(&exported_a, SyncScope::ALL)
+            .unwrap();
+        let src_b = device_b.sources().unwrap()[0].id;
+        let uid = exported_a.sources[0].uid.clone();
+        // Give device_b two guide sources so target feed gets a different local feed_id.
+        let mut feeds = SyncState::empty();
+        feeds.guide_sources.push(SyncedGuideSource {
+            source_uid: uid.clone(),
+            url: "https://epg.synthetic.invalid/other.xml".to_owned(),
+            position: 0,
+            enabled: true,
+            added_at: 10,
+            updated_at: 10,
+        });
+        feeds.guide_sources.push(SyncedGuideSource {
+            source_uid: uid.clone(),
+            url: "https://epg.synthetic.invalid/target.xml".to_owned(),
+            position: 1,
+            enabled: true,
+            added_at: 10,
+            updated_at: 10,
+        });
+        device_b.apply_sync_state(&feeds, SyncScope::ALL).unwrap();
+
+        let mut ov_state = SyncState::empty();
+        ov_state.channel_overlays.push(SyncedChannelOverlay {
+            source_uid: uid.clone(),
+            channel_id: "ch-1".to_owned(),
+            custom_name: Some("News".to_owned()),
+            custom_number: None,
+            hidden: false,
+            blocked: false,
+            epg_mode: Some("xmltv".to_owned()),
+            epg_source: Some("999".to_owned()),
+            epg_feed_url: Some("https://epg.synthetic.invalid/target.xml".to_owned()),
+            epg_channel: Some("news.ch".to_owned()),
+            updated_at: 500,
+        });
+        device_b
+            .apply_sync_state(&ov_state, SyncScope::ALL)
+            .unwrap();
+        let (epg_mode, epg_source): (Option<String>, Option<String>) = device_b
+            .conn
+            .query_row(
+                "SELECT epg_mode, epg_source FROM channel_overlays WHERE source_id = ?1 AND channel_id = 'ch-1'",
+                [src_b.0],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let target_feed_id: i64 = device_b
+            .conn
+            .query_row(
+                "SELECT feed_id FROM guide_sources WHERE source_id = ?1 AND url = 'https://epg.synthetic.invalid/target.xml'",
+                [src_b.0],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(epg_mode.as_deref(), Some("xmltv"));
+        assert_eq!(
+            epg_source.as_deref(),
+            Some(target_feed_id.to_string().as_str())
+        );
+
+        // Name-only source update keeps incarnation; credential/config change rotates it.
+        let inc_before: String = device_b
+            .conn
+            .query_row(
+                "SELECT incarnation FROM guide_revisions WHERE source_id = ?1",
+                [src_b.0],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let mut rename_only = exported_a.clone();
+        rename_only.sources[0].name = "Renamed Playlist A".to_owned();
+        rename_only.sources[0].updated_at += 10;
+        device_b
+            .apply_sync_state(&rename_only, SyncScope::ALL)
+            .unwrap();
+        let inc_after_rename: String = device_b
+            .conn
+            .query_row(
+                "SELECT incarnation FROM guide_revisions WHERE source_id = ?1",
+                [src_b.0],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(inc_before, inc_after_rename);
+
+        let mut url_change = rename_only;
+        url_change.sources[0].credentials.insert(
+            "location".to_owned(),
+            "https://synthetic.invalid/a-v2.m3u".to_owned(),
+        );
+        url_change.sources[0].updated_at += 10;
+        device_b
+            .apply_sync_state(&url_change, SyncScope::ALL)
+            .unwrap();
+        let inc_after_url: String = device_b
+            .conn
+            .query_row(
+                "SELECT incarnation FROM guide_revisions WHERE source_id = ?1",
+                [src_b.0],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_ne!(inc_before, inc_after_url);
     }
 }

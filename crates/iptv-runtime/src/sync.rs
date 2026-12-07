@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 #[cfg(feature = "native")]
-use futures_channel::oneshot;
+use iptv_sync::transport::SyncCancel;
 
 pub use crate::model::{
     PairedPeer, SyncFailure, SyncMergeSummary, SyncPhase, SyncScope, SyncStatus, SyncTicket,
@@ -38,7 +38,7 @@ struct Inner {
     generation: u64,
     listener: Option<Rc<dyn Fn(SyncStatus)>>,
     #[cfg(feature = "native")]
-    cancel: Option<oneshot::Sender<()>>,
+    cancel: Option<SyncCancel>,
     #[cfg(all(feature = "native", feature = "test-support"))]
     loopback_only: bool,
 }
@@ -71,20 +71,20 @@ impl Runtime {
 
     /// Updates which categories (playlists, favorites/groups, history) are synced.
     ///
-    /// If a hosting session is currently active, cancels it so the host never
-    /// serves categories the user just turned off.
+    /// If any hosting or connecting session is currently active, cancels it so
+    /// neither side ever sends or applies categories the user just turned off.
     pub fn set_sync_scope(&self, scope: SyncScope) {
         let status = {
             let mut inner = self.backup.sync.inner.borrow_mut();
             inner.status.scope = scope;
             if matches!(
                 inner.status.phase,
-                SyncPhase::StartingHost | SyncPhase::Hosting { .. }
+                SyncPhase::StartingHost | SyncPhase::Hosting { .. } | SyncPhase::Connecting
             ) {
                 inner.generation = inner.generation.wrapping_add(1);
                 #[cfg(feature = "native")]
-                if let Some(tx) = inner.cancel.take() {
-                    let _ = tx.send(());
+                if let Some(cancel) = inner.cancel.take() {
+                    cancel.cancel();
                 }
                 inner.status.phase = SyncPhase::Idle;
             }
@@ -115,24 +115,37 @@ impl Runtime {
         });
     }
 
+    fn parental_blocks_sync(&self) -> bool {
+        self.parental_has_pin() && !self.parental_settings_allowed()
+    }
+
     /// Removes a previously paired device from the local peer list.
     ///
-    /// If a hosting session is currently active, cancels it so the removed peer
-    /// cannot authenticate against the active session.
+    /// If any hosting or connecting session is currently active, cancels it so
+    /// the removed peer cannot authenticate or be re-inserted by a pending sync.
     pub fn remove_paired_peer(self: &Rc<Self>, endpoint_id: String) {
-        {
+        if self.parental_blocks_sync() {
+            return;
+        }
+        let canceled_status = {
             let mut inner = self.backup.sync.inner.borrow_mut();
             if matches!(
                 inner.status.phase,
-                SyncPhase::StartingHost | SyncPhase::Hosting { .. }
+                SyncPhase::StartingHost | SyncPhase::Hosting { .. } | SyncPhase::Connecting
             ) {
                 inner.generation = inner.generation.wrapping_add(1);
                 #[cfg(feature = "native")]
-                if let Some(tx) = inner.cancel.take() {
-                    let _ = tx.send(());
+                if let Some(cancel) = inner.cancel.take() {
+                    cancel.cancel();
                 }
                 inner.status.phase = SyncPhase::Idle;
+                Some(inner.status.clone())
+            } else {
+                None
             }
+        };
+        if let Some(status) = canceled_status {
+            self.notify_sync_status(status);
         }
         let services = self.services();
         let owner = Rc::clone(self);
@@ -157,8 +170,8 @@ impl Runtime {
             let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             #[cfg(feature = "native")]
-            if let Some(tx) = inner.cancel.take() {
-                let _ = tx.send(());
+            if let Some(cancel) = inner.cancel.take() {
+                cancel.cancel();
             }
             inner.status.phase = SyncPhase::Idle;
             inner.status.clone()
@@ -170,17 +183,22 @@ impl Runtime {
     /// ticket so another Patina device can connect and merge playlists/history.
     #[cfg(feature = "native")]
     pub fn start_sync_host(self: &Rc<Self>, device_name: String) {
-        let (generation, scope, mode, cancel_rx) = {
+        if self.parental_blocks_sync() {
+            let generation = self.bump_sync_generation();
+            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
+            return;
+        }
+        let (generation, scope, mode, cancel) = {
             let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             if let Some(prev) = inner.cancel.take() {
-                let _ = prev.send(());
+                prev.cancel();
             }
-            let (tx, rx) = oneshot::channel();
-            inner.cancel = Some(tx);
+            let cancel = SyncCancel::new();
+            inner.cancel = Some(cancel.clone());
             inner.status.phase = SyncPhase::StartingHost;
             let mode = transport_mode(&inner);
-            (inner.generation, inner.status.scope, mode, rx)
+            (inner.generation, inner.status.scope, mode, cancel)
         };
         self.notify_sync_status(self.sync_status());
 
@@ -266,21 +284,16 @@ impl Runtime {
             }
             owner.notify_sync_status(owner.sync_status());
 
+            let cancel_for_wait = cancel.clone();
             let outcome = services
-                .spawn(async move {
-                    session
-                        .wait_for_sync(HOST_TIMEOUT, async move {
-                            let _ = cancel_rx.await;
-                        })
-                        .await
-                })
+                .spawn(async move { session.wait_for_sync(HOST_TIMEOUT, cancel_for_wait).await })
                 .await;
 
             let outcome = match outcome {
                 Ok(res) => res,
                 Err(_) => Err(iptv_sync::SyncError::Canceled),
             };
-            owner.apply_sync_outcome(generation, outcome).await;
+            owner.apply_sync_outcome(generation, cancel, outcome).await;
         });
     }
 
@@ -296,6 +309,11 @@ impl Runtime {
     /// playlists, favorites, and watch history bidirectionally.
     #[cfg(feature = "native")]
     pub fn connect_sync_ticket(self: &Rc<Self>, ticket_text: String, device_name: String) {
+        if self.parental_blocks_sync() {
+            let generation = self.bump_sync_generation();
+            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
+            return;
+        }
         let ticket = match SyncTicket::decode(&ticket_text) {
             Ok(ticket) => ticket,
             Err(err) => {
@@ -322,6 +340,11 @@ impl Runtime {
     /// Re-syncs with an already-paired device (without needing a new pairing code).
     #[cfg(feature = "native")]
     pub fn sync_with_paired_peer(self: &Rc<Self>, endpoint_id: String, device_name: String) {
+        if self.parental_blocks_sync() {
+            let generation = self.bump_sync_generation();
+            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
+            return;
+        }
         let peer = self
             .backup
             .sync
@@ -359,7 +382,7 @@ impl Runtime {
         let mut inner = self.backup.sync.inner.borrow_mut();
         inner.generation = inner.generation.wrapping_add(1);
         if let Some(prev) = inner.cancel.take() {
-            let _ = prev.send(());
+            prev.cancel();
         }
         inner.generation
     }
@@ -375,17 +398,17 @@ impl Runtime {
         target: iptv_sync::transport::SyncTarget,
         device_name: String,
     ) {
-        let (generation, scope, mode, cancel_rx) = {
+        let (generation, scope, mode, cancel) = {
             let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             if let Some(prev) = inner.cancel.take() {
-                let _ = prev.send(());
+                prev.cancel();
             }
-            let (tx, rx) = oneshot::channel();
-            inner.cancel = Some(tx);
+            let cancel = SyncCancel::new();
+            inner.cancel = Some(cancel.clone());
             inner.status.phase = SyncPhase::Connecting;
             let mode = transport_mode(&inner);
-            (inner.generation, inner.status.scope, mode, rx)
+            (inner.generation, inner.status.scope, mode, cancel)
         };
         self.notify_sync_status(self.sync_status());
 
@@ -416,6 +439,7 @@ impl Runtime {
                 }
             };
 
+            let cancel_for_connect = cancel.clone();
             let outcome = services
                 .spawn(async move {
                     iptv_sync::transport::connect_and_sync(
@@ -426,9 +450,7 @@ impl Runtime {
                         scope,
                         local_name,
                         CONNECT_TIMEOUT,
-                        async move {
-                            let _ = cancel_rx.await;
-                        },
+                        cancel_for_connect,
                     )
                     .await
                 })
@@ -438,7 +460,7 @@ impl Runtime {
                 Ok(res) => res,
                 Err(_) => Err(iptv_sync::SyncError::Canceled),
             };
-            owner.apply_sync_outcome(generation, outcome).await;
+            owner.apply_sync_outcome(generation, cancel, outcome).await;
         });
     }
 
@@ -446,9 +468,14 @@ impl Runtime {
     async fn apply_sync_outcome(
         self: &Rc<Self>,
         generation: u64,
+        cancel: SyncCancel,
         outcome: Result<iptv_sync::transport::SyncOutcome, iptv_sync::SyncError>,
     ) {
-        if !self.is_current_sync(generation) {
+        if !self.is_current_sync(generation) || cancel.is_canceled() {
+            return;
+        }
+        if self.parental_blocks_sync() {
+            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
             return;
         }
         let outcome = match outcome {
@@ -465,45 +492,60 @@ impl Runtime {
         let mut peer = outcome.peer;
         peer.last_synced_at = Some(now);
         let peer_name = peer.device_name.clone();
-        let summary = outcome.summary;
-        let merged = outcome.merged;
+        let peer_state = outcome.peer_state;
         let effective_scope = outcome.effective_scope;
+        let cancel_for_write = cancel.clone();
 
         let applied = self
             .services()
             .call(move |store| {
-                let apply_result = store.apply_sync_state(&merged, effective_scope)?;
+                if cancel_for_write.is_canceled() {
+                    return Ok(None);
+                }
+                let (apply_result, summary) =
+                    store.merge_and_apply_sync_state(&peer_state, effective_scope)?;
                 let peers = store.upsert_paired_sync_peer(peer)?;
-                Ok((apply_result, peers))
+                Ok(Some((apply_result, peers, summary)))
             })
             .await;
 
-        if !self.is_current_sync(generation) {
-            return;
-        }
-
         match applied {
-            Ok((apply_result, peers)) => {
+            Ok(None) => {}
+            Ok(Some((apply_result, peers, summary))) => {
                 let sources_changed = !apply_result.added_source_ids.is_empty()
                     || !apply_result.updated_source_ids.is_empty();
+                // Always reconcile the library once a write commits, even if the
+                // sync screen was closed or canceled while the commit ran.
                 if sources_changed && let Ok(snapshot) = crate::library::snapshot(self).await {
                     crate::library::install(self, snapshot);
                 }
 
-                let status = {
-                    let mut inner = self.backup.sync.inner.borrow_mut();
-                    inner.cancel = None;
-                    inner.status.peers = peers;
-                    inner.status.phase = SyncPhase::Completed { peer_name, summary };
-                    inner.status.clone()
-                };
-                self.notify_sync_status(status);
+                if self.is_current_sync(generation) {
+                    let status = {
+                        let mut inner = self.backup.sync.inner.borrow_mut();
+                        inner.cancel = None;
+                        inner.status.peers = peers;
+                        inner.status.phase = SyncPhase::Completed { peer_name, summary };
+                        inner.status.clone()
+                    };
+                    self.notify_sync_status(status);
+                }
 
                 if sources_changed || apply_result.user_data_changed {
                     self.emit(RuntimeEvent::LibraryChanged);
                 }
+                if apply_result.user_data_changed {
+                    crate::favorites::resync(self);
+                    if let Some(shown) = self.catalog.shown_source() {
+                        crate::data::organization_changed(self, shown);
+                    }
+                }
                 if sources_changed {
-                    crate::data::refresh_all(self);
+                    crate::data::activate_after_sync(
+                        self,
+                        &apply_result.added_source_ids,
+                        &apply_result.updated_source_ids,
+                    );
                 }
             }
             Err(err) => {

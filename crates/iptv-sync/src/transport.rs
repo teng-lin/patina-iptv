@@ -1,13 +1,15 @@
 //! Native Iroh 1.6 P2P QUIC transport for on-demand device pairing and sync.
 
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::net::SocketAddr;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use iroh::endpoint::{RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
+use tokio::sync::Notify;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::SyncError;
@@ -91,10 +93,44 @@ pub enum SyncTarget {
     },
 }
 
+/// Cooperative cancellation token shared across transport and commit stages.
+#[derive(Clone, Default)]
+pub struct SyncCancel {
+    flag: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+}
+
+impl SyncCancel {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    #[must_use]
+    pub fn is_canceled(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    pub async fn cancelled(&self) {
+        let notified = self.notify.notified();
+        if self.is_canceled() {
+            return;
+        }
+        notified.await;
+    }
+}
+
 /// Result of a completed bidirectional sync session.
 #[derive(Clone, Debug)]
 pub struct SyncOutcome {
     pub merged: SyncState,
+    /// Scope-filtered state contributed by the remote peer, for fresh-snapshot merge inside the apply transaction.
+    pub peer_state: SyncState,
     pub summary: SyncMergeSummary,
     pub peer: PairedPeer,
     pub effective_scope: SyncScope,
@@ -168,21 +204,21 @@ impl HostSession {
     /// Waits for one authorized peer to connect, exchange state, and complete sync,
     /// always closing the underlying Iroh endpoint cleanly on completion, timeout,
     /// or cancellation.
-    pub async fn wait_for_sync<C>(
+    pub async fn wait_for_sync(
         self,
         timeout: Duration,
-        cancel: C,
-    ) -> Result<SyncOutcome, SyncError>
-    where
-        C: Future<Output = ()>,
-    {
+        cancel: SyncCancel,
+    ) -> Result<SyncOutcome, SyncError> {
         let endpoint = self.endpoint;
-        tokio::pin!(cancel);
 
         let result = tokio::select! {
-            _ = &mut cancel => Err(SyncError::Canceled),
+            biased;
+            () = cancel.cancelled() => Err(SyncError::Canceled),
             timed = tokio::time::timeout(timeout, async {
                 loop {
+                    if cancel.is_canceled() {
+                        return Err(SyncError::Canceled);
+                    }
                     let Some(incoming) = endpoint.accept().await else {
                         return Err(SyncError::Canceled);
                     };
@@ -200,6 +236,7 @@ impl HostSession {
                         self.scope,
                         &self.device_name,
                         &self.paired_peers,
+                        &cancel,
                     )
                     .await
                     {
@@ -234,7 +271,7 @@ impl HostSession {
 /// Connects to a hosting peer (by ticket or previously paired peer) and runs a
 /// bidirectional sync, always closing the Iroh endpoint cleanly on return.
 #[allow(clippy::too_many_arguments)]
-pub async fn connect_and_sync<C>(
+pub async fn connect_and_sync(
     identity: &SyncIdentity,
     mode: TransportMode,
     target: SyncTarget,
@@ -242,18 +279,15 @@ pub async fn connect_and_sync<C>(
     scope: SyncScope,
     device_name: String,
     timeout: Duration,
-    cancel: C,
-) -> Result<SyncOutcome, SyncError>
-where
-    C: Future<Output = ()>,
-{
+    cancel: SyncCancel,
+) -> Result<SyncOutcome, SyncError> {
     let (addr, auth, fallback_name, relay_hint) = build_dial_target(&target)?;
     let endpoint = bind_endpoint(identity, mode, false).await?;
     let clean_name = sanitize_device_name(&device_name);
-    tokio::pin!(cancel);
 
     let result = tokio::select! {
-        _ = &mut cancel => Err(SyncError::Canceled),
+        biased;
+        () = cancel.cancelled() => Err(SyncError::Canceled),
         timed = tokio::time::timeout(timeout, async {
             let conn = endpoint
                 .connect(addr, SYNC_ALPN)
@@ -300,12 +334,16 @@ where
                     _ => return Err(SyncError::Protocol("unexpected handshake reply")),
                 };
 
-            // Never send or merge categories the local device disabled.
+            // Never send or merge categories the local device disabled, and
+            // abort immediately if cancellation arrived before transmitting state.
             let effective_scope = scope.intersect(host_effective_scope);
             if !effective_scope.any() {
                 return Err(SyncError::Rejected(
                     "devices have no sync categories in common".to_owned(),
                 ));
+            }
+            if cancel.is_canceled() {
+                return Err(SyncError::Canceled);
             }
 
             let outbound = local_state.filtered(effective_scope);
@@ -316,7 +354,8 @@ where
                 _ => return Err(SyncError::Protocol("expected state payload from host")),
             };
 
-            let (merged, summary) = merge_states(&local_state, &remote_state, effective_scope);
+            let peer_state = remote_state.filtered(effective_scope);
+            let (merged, summary) = merge_states(&local_state, &peer_state, effective_scope);
             write_msg(&mut send, &WireMessage::Done { summary }).await?;
             let _ = send.finish();
 
@@ -334,6 +373,7 @@ where
 
             Ok(SyncOutcome {
                 merged,
+                peer_state,
                 summary,
                 peer: PairedPeer {
                     endpoint_id: remote_id,
@@ -437,6 +477,7 @@ async fn handle_incoming_connection(
     host_scope: SyncScope,
     host_name: &str,
     paired_peers: &BTreeSet<String>,
+    cancel: &SyncCancel,
 ) -> Result<SyncOutcome, IncomingError> {
     let remote_id = conn.remote_id().to_string();
 
@@ -547,12 +588,17 @@ async fn handle_incoming_connection(
         }
     };
 
+    if cancel.is_canceled() {
+        return Err(IncomingError::PostAuth(SyncError::Canceled));
+    }
+
     let outbound = local_state.filtered(effective_scope);
     write_msg(&mut send, &WireMessage::StatePayload { state: outbound })
         .await
         .map_err(IncomingError::PostAuth)?;
 
-    let (merged, summary) = merge_states(local_state, &remote_state, effective_scope);
+    let peer_state = remote_state.filtered(effective_scope);
+    let (merged, summary) = merge_states(local_state, &peer_state, effective_scope);
 
     match read_msg(&mut recv, MAX_CONTROL_FRAME_BYTES)
         .await
@@ -574,6 +620,7 @@ async fn handle_incoming_connection(
 
     Ok(SyncOutcome {
         merged,
+        peer_state,
         summary,
         peer: PairedPeer {
             endpoint_id: remote_id,
@@ -682,7 +729,7 @@ mod tests {
         let decoded_ticket = SyncTicket::decode(&encoded_ticket).unwrap();
 
         let host_task =
-            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), SyncCancel::new()));
         let client_outcome = connect_and_sync(
             &client_id,
             TransportMode::LoopbackOnly,
@@ -691,7 +738,7 @@ mod tests {
             SyncScope::ALL,
             "My Phone".to_owned(),
             Duration::from_secs(10),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await
         .unwrap();
@@ -737,7 +784,7 @@ mod tests {
         let direct_addrs = host.ticket().direct_addrs.clone();
 
         let host_task =
-            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), SyncCancel::new()));
 
         let intruder_res = connect_and_sync(
             &intruder_id,
@@ -747,7 +794,7 @@ mod tests {
             SyncScope::ALL,
             "Intruder".to_owned(),
             Duration::from_secs(5),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await;
         assert!(matches!(intruder_res, Err(SyncError::Unauthorized)));
@@ -768,7 +815,7 @@ mod tests {
             SyncScope::ALL,
             "Tablet".to_owned(),
             Duration::from_secs(5),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await
         .unwrap();
@@ -791,11 +838,9 @@ mod tests {
         .await
         .unwrap();
 
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let host_task = tokio::spawn(host.wait_for_sync(Duration::from_secs(30), async move {
-            let _ = rx.await;
-        }));
-        let _ = tx.send(());
+        let cancel = SyncCancel::new();
+        let host_task = tokio::spawn(host.wait_for_sync(Duration::from_secs(30), cancel.clone()));
+        cancel.cancel();
         let res = host_task.await.unwrap();
         assert!(matches!(res, Err(SyncError::Canceled)));
     }
@@ -829,7 +874,7 @@ mod tests {
         .unwrap();
         let ticket = host.ticket().clone();
         let host_task =
-            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), SyncCancel::new()));
         let client_res = connect_and_sync(
             &client_id,
             TransportMode::LoopbackOnly,
@@ -838,7 +883,7 @@ mod tests {
             history_only,
             "Client".to_owned(),
             Duration::from_secs(10),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await;
         assert!(matches!(client_res, Err(SyncError::Rejected(_))));
@@ -872,7 +917,7 @@ mod tests {
         .unwrap();
         let ticket = host.ticket().clone();
         let host_task =
-            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), SyncCancel::new()));
         let client_out = connect_and_sync(
             &client_id,
             TransportMode::LoopbackOnly,
@@ -881,7 +926,7 @@ mod tests {
             history_only,
             "Client".to_owned(),
             Duration::from_secs(10),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await
         .unwrap();
@@ -914,7 +959,7 @@ mod tests {
             build_dial_target(&SyncTarget::Ticket(good_ticket.clone())).unwrap();
 
         let host_task =
-            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), SyncCancel::new()));
 
         // Attacker connects and claims a 10 MiB Hello frame (above MAX_CONTROL_FRAME_BYTES).
         let attacker_ep = bind_endpoint(&attacker_id, TransportMode::LoopbackOnly, false)
@@ -936,7 +981,7 @@ mod tests {
             SyncScope::ALL,
             "Good Client".to_owned(),
             Duration::from_secs(10),
-            std::future::pending(),
+            SyncCancel::new(),
         )
         .await
         .unwrap();

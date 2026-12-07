@@ -110,7 +110,17 @@ impl SyncState {
                 Vec::new()
             },
             channel_overlays: if scope.favorites_and_organization {
-                self.channel_overlays.clone()
+                self.channel_overlays
+                    .iter()
+                    .map(|ov| {
+                        let mut ov = ov.clone();
+                        if !scope.playlists {
+                            ov.epg_feed_url = None;
+                            ov.epg_source = None;
+                        }
+                        ov
+                    })
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -230,7 +240,7 @@ pub struct SyncedFavorite {
 }
 
 /// Per-channel user overlay keyed by `(source_uid, channel_id)`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncedChannelOverlay {
     pub source_uid: String,
     pub channel_id: String,
@@ -240,8 +250,35 @@ pub struct SyncedChannelOverlay {
     pub blocked: bool,
     pub epg_mode: Option<String>,
     pub epg_source: Option<String>,
+    /// Portable guide feed URL corresponding to `epg_source` when `epg_mode == "xmltv"`.
+    #[serde(default)]
+    pub epg_feed_url: Option<String>,
     pub epg_channel: Option<String>,
     pub updated_at: i64,
+}
+
+impl fmt::Debug for SyncedChannelOverlay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncedChannelOverlay")
+            .field("source_uid", &self.source_uid)
+            .field("channel_id", &self.channel_id)
+            .field("custom_name", &self.custom_name)
+            .field("custom_number", &self.custom_number)
+            .field("hidden", &self.hidden)
+            .field("blocked", &self.blocked)
+            .field("epg_mode", &self.epg_mode)
+            .field("has_epg_feed_url", &self.epg_feed_url.is_some())
+            .field("epg_channel", &self.epg_channel)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+impl Drop for SyncedChannelOverlay {
+    fn drop(&mut self) {
+        self.epg_feed_url.zeroize();
+        self.epg_source.zeroize();
+    }
 }
 
 /// A user-created custom group and its ordered channel IDs.

@@ -576,7 +576,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         );
         device_sync.on_runtime_status(status);
         if added_sources && wizard.is_open() {
-            let _ = wizard.back();
+            wizard.close_after_external_import();
         }
     }));
     let stores = Rc::new(crate::stores::window::MainStores {

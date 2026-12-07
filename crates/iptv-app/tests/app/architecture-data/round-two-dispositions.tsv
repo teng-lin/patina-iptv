@@ -1224,6 +1224,7 @@ shell	vod	source_vods	stay	root-workflow	proposal		Keep the named cross-owner wo
 shell	vod	where_watched	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	wizard	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	wizard	back_leaves	stay	reaction	proposal		Keep the owner subscription and the action it wakes.
+shell	wizard	close_after_external_import	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	wizard	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	wizard	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	wizard	open_add	stay	command	proposal		Keep the named action on the owner that carries it out.

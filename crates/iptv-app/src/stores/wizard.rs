@@ -228,6 +228,20 @@ impl WizardStore {
         self.open.with(Option::is_some)
     }
 
+    /// Closes the wizard when playlists arrive from another flow (e.g. Device Sync).
+    pub(crate) fn close_after_external_import(&self) {
+        if !self.is_open() {
+            return;
+        }
+        if let Some(Step::Processing { id, .. } | Step::Canceling { id }) = self.read(Wizard::step)
+        {
+            self.deps().cancel_import(id, false);
+        }
+        self.deps().parental_content_closed();
+        (self.hooks().on_playlist_added)();
+        self.open.set(None);
+    }
+
     pub(crate) fn is_open_untracked(&self) -> bool {
         self.open.with_untracked(Option::is_some)
     }
@@ -297,7 +311,15 @@ impl WizardStore {
     fn perform(&self, effect: WizardEffect) {
         let store = *self;
         match effect {
-            WizardEffect::SyncDevice => (self.hooks().request_sync)(),
+            WizardEffect::SyncDevice => {
+                if self.deps().parental_settings_blocked() {
+                    (self.hooks().request_settings_access)(Box::new(move || {
+                        (store.hooks().request_sync)();
+                    }));
+                } else {
+                    (self.hooks().request_sync)();
+                }
+            }
             WizardEffect::RestoreBackup => (self.hooks().request_restore)(),
             WizardEffect::EditField { field } => {
                 self.open.update(|w| {

@@ -586,6 +586,7 @@ mod tests {
             blocked: false,
             epg_mode: None,
             epg_source: None,
+            epg_feed_url: None,
             epg_channel: None,
             updated_at: 100,
         });
@@ -635,6 +636,7 @@ mod tests {
             blocked: false,
             epg_mode: Some("none".to_owned()),
             epg_source: None,
+            epg_feed_url: None,
             epg_channel: None,
             updated_at: 200,
         });
