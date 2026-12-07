@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -376,11 +375,10 @@ class BootstrapPosixTests(unittest.TestCase):
         os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n', encoding="utf-8")
         setup = SETUP_ACTION.read_text(encoding="utf-8")
         section = setup.split("    - name: Identify the Linux packages\n", 1)[1]
-        raw_script = textwrap.dedent(section.split("      run: |\n", 1)[1].split("    - uses:", 1)[0])
-        script = raw_script.replace("/etc/os-release", shlex.quote(str(os_release)))
+        script = textwrap.dedent(section.split("      run: |\n", 1)[1].split("    - uses:", 1)[0])
         out = self.tmp / "github-output"
         out.write_text("", encoding="utf-8")
-        base = clean_base_env()
+        base = clean_base_env() | {"PATINA_OS_RELEASE": str(os_release)}
         subprocess.run(
             ["bash", "-euo", "pipefail", "-c", script],
             cwd=ROOT,
