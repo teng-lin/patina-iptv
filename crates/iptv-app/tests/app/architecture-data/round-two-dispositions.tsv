@@ -96,6 +96,8 @@ custom_groups	parental	protected_settings	stay	command	traced	shell/app.rs:335�
 custom_groups	playback	external_player::cancel_pending	stay	root-workflow	disputed	shell/app.rs:330–346; stores/organization.rs:275–286; stores/custom_groups.rs:605–618	CustomGroups explicitly calls the parental gate or Organization.open_mode. This operation is in the captured handle initialization or downstream implementation. Charge it to that owner under ruling 1. Trace Custom Groups access and cancellation separately to see whether either calls the pending external-player cancellation or only arms Parental's abort callback.
 custom_groups	shared	library_version	stay	reaction	source-traced	shell/app.rs:509–512	The library subscription wakes the CustomGroupsStore reload.
 custom_groups	shell	Overlay::CustomGroups.accessibility_covered	stay	read-fact	traced	shell/app.rs:1082	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
+device_sync	chrome	touched	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
+device_sync	shell	Overlay::DeviceSync.accessibility_covered	stay	read-fact	traced	shell/app.rs	Page visibility reads the independently supplied shell stacking predicate.
 epg_sources	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
 epg_sources	guide_inspect	open	stay	command	traced	shell/app.rs:399–401	The EPG source screen opens Guide Inspect directly.
 epg_sources	guide_repair	add	stay	root-workflow	disputed	shell/app.rs:348–402; stores/epg_sources.rs:126–138	Opening Guide Inspect does not execute its repair hooks. Policy and cancellation called by Parental are also owned by the invoked workflow, not EPG Sources. Do not count these deeper operations here. Trace EPG Sources opening Guide Inspect and then adding a repair to identify the precise action that calls GuideRepairStore.add.
@@ -853,6 +855,7 @@ settings	backup	request_restore	stay	command	source-anchor	root/settings_screen.
 settings	cast	airplay_ports	stay	read-fact	source-anchor	root/settings_screen.rs:52	Keep the foreign value, with the current tracked or untracked access.
 settings	cast	pairing_action	stay	read-fact	source-anchor	root/cast.rs:134; root/settings_screen.rs:21–107	Keep the foreign value, with the current tracked or untracked access.
 settings	chrome	touched	stay	command	source-anchor	root/chrome.rs:178; root/settings_screen.rs:21–107	Keep the named request so its owning feature performs the action.
+settings	device_sync	open	stay	command	source-anchor	root/settings_screen.rs	Keep the named request so its owning feature performs the action.
 settings	guide	SettingsHooks::format_timestamp	stay	own-port-read	source-anchor	root/settings_screen.rs:84	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
 settings	navigation	add_playlist	stay	command	source-anchor	root/settings_screen.rs:57	Keep the named request so its owning feature performs the action.
 settings	navigation	guide_sources	stay	command	source-anchor	root/settings_screen.rs:70	Keep the named request so its owning feature performs the action.
@@ -942,6 +945,10 @@ shell	custom_groups	is_open	stay	read-fact	proposal		Keep the independent suppli
 shell	custom_groups	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	custom_groups	open	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	custom_groups	reload	stay	command	proposal		Keep the named action on the owner that carries it out.
+shell	device_sync	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	device_sync	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
+shell	device_sync	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	device_sync	on_runtime_status	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	epg_sources	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	epg_sources	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	epg_sources	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.

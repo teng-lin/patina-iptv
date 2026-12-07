@@ -10,6 +10,7 @@ pub(crate) mod channels_list;
 pub(crate) mod chooser;
 pub(crate) mod chrome;
 pub(crate) mod custom_groups;
+pub(crate) mod device_sync;
 pub(crate) mod epg_sources;
 pub(crate) mod external_player;
 #[cfg(any(test, feature = "test-support"))]

@@ -47,6 +47,11 @@ pub(crate) fn build_settings_store(
             BackupCommand::Export => crate::root::backup::export(ui),
             BackupCommand::RequestRestore => crate::root::backup::request_restore(ui),
         }),
+        open_device_sync: Rc::new(move || {
+            if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+                store.open();
+            }
+        }),
         backup_create_picker: Rc::new(move || crate::root::backup::pickers().create),
         open_updates: Rc::new(move || crate::root::updates::open(ui)),
         open_remote_editor: Rc::new(move || crate::root::remote_editor::open(ui)),

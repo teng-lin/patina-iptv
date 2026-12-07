@@ -12,7 +12,7 @@ default = ["native"]
 # What only native hosts have: the iptv-net adapter, thread-based executors
 # and the native-only services (recording, backup files, the credential
 # store, staged probes). Without it the crate builds for wasm32.
-native = ["dep:iptv-net", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:minisign-verify", "dep:url", "dep:tempfile", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
+native = ["dep:iptv-net", "iptv-sync/native", "dep:getrandom", "tokio/fs", "tokio/io-util", "dep:minisign-verify", "dep:url", "dep:tempfile", "dep:semver", "tokio/rt", "tokio/rt-multi-thread", "tokio/time"]
 # Synthetic latency controls and iptv-net's hermetic test DNS, absent from
 # production packages.
 test-support = ["iptv-net?/test-support"]
@@ -28,6 +28,7 @@ iptv-net = { workspace = true, optional = true }
 iptv-store-sqlite.workspace = true
 iptv-search.workspace = true
 iptv-settings.workspace = true
+iptv-sync.workspace = true
 getrandom = { version = "0.4", optional = true }
 futures-channel = "0.3"
 tokio = { version = "1", default-features = false, features = ["sync"] }

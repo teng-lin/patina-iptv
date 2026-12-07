@@ -105,6 +105,7 @@ mod search;
 mod search_history;
 mod source_settings;
 mod sources;
+mod sync;
 mod vod;
 
 use std::path::Path;
@@ -125,6 +126,7 @@ pub use organize::{CustomGroup, CustomGroupId, MoveTarget, OrderScope};
 pub use overlay::{EpgOverride, FavoriteBatch, FavoriteOp, OrphanedOverlay};
 pub use search::SearchBackend;
 pub use sources::{CatalogCounts, ImportErrorKind, ImportStatus, SourceSummary, StoredSource};
+pub use sync::SyncApplyResult;
 
 pub use iptv_library::SourceId;
 

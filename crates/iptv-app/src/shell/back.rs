@@ -166,6 +166,10 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 crate::root::cast::close_pairing(ui);
                 true
             }
+            _ if top == Some(Overlay::DeviceSync) => ui
+                .run(crate::stores::window::WindowSet::lookup)
+                .main(|main| main.device_sync)
+                .is_some_and(|store| store.back()),
             _ if top == Some(Overlay::RestoreReview) => ui
                 .run(crate::stores::window::WindowSet::lookup)
                 .main(|main| main.backup)

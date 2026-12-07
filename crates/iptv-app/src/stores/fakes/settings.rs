@@ -145,6 +145,7 @@ pub(crate) fn hooks() -> SettingsHooks {
         settings_guarded: Rc::new(|run| run()),
         change_pin: Rc::new(|_| {}),
         backup_command: Rc::new(|_| {}),
+        open_device_sync: Rc::new(|| {}),
         backup_create_picker: Rc::new(|| false),
         open_updates: Rc::new(|| {}),
         open_remote_editor: Rc::new(|| {}),

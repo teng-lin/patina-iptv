@@ -96,6 +96,8 @@ custom_groups	parental	protected_settings	closure-body
 custom_groups	playback	external_player::cancel_pending	closure-body
 custom_groups	shared	library_version	trigger
 custom_groups	shell	Overlay::CustomGroups.accessibility_covered	argument
+device_sync	chrome	touched	argument
+device_sync	shell	Overlay::DeviceSync.accessibility_covered	argument
 epg_sources	chrome	touched	argument
 epg_sources	guide_inspect	open	closure-body
 epg_sources	guide_repair	add	closure-body
@@ -853,6 +855,7 @@ settings	backup	request_restore	enum-variant
 settings	cast	airplay_ports	callback
 settings	cast	pairing_action	callback
 settings	chrome	touched	argument
+settings	device_sync	open	callback
 settings	guide	SettingsHooks::format_timestamp	callback
 settings	navigation	add_playlist	enum-variant
 settings	navigation	guide_sources	enum-variant
@@ -942,6 +945,10 @@ shell	custom_groups	is_open	method
 shell	custom_groups	key	method
 shell	custom_groups	open	method
 shell	custom_groups	reload	method
+shell	device_sync	back	method
+shell	device_sync	is_open	method
+shell	device_sync	key	method
+shell	device_sync	on_runtime_status	method
 shell	epg_sources	back	method
 shell	epg_sources	is_open	method
 shell	epg_sources	key	method

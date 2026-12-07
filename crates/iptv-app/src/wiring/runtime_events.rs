@@ -130,6 +130,7 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) {
         RuntimeEvent::SettingsChanged => {
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpSettings)
         }
+        RuntimeEvent::SyncUpdated(_) => {}
     }
 }
 

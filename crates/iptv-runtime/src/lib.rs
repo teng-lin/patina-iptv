@@ -60,6 +60,7 @@ pub mod recordings;
 #[cfg(not(feature = "native"))]
 #[path = "recordings_unavailable.rs"]
 pub mod recordings;
+pub mod sync;
 pub mod vod;
 pub use error::Error;
 pub use model::StoreQueueStats;
@@ -173,6 +174,7 @@ pub struct Runtime {
     inspection: inspection::Vault,
     settings: settings::State,
     backup: backup::State,
+    sync: sync::State,
     search: search::State,
     organization: organization::State,
     catalog: catalog::State,
@@ -203,6 +205,7 @@ impl Runtime {
             inspection: inspection::Vault::new(entropy),
             settings: settings::State::default(),
             backup: backup::State::default(),
+            sync: sync::State::default(),
             search: search::State::default(),
             organization: organization::State::new(favorites::State::with_catalog(&*schedule)),
             catalog: catalog::State::new(schedule),

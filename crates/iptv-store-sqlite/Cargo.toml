@@ -13,6 +13,7 @@ iptv-library.workspace = true
 iptv-providers.workspace = true
 iptv-epg.workspace = true
 iptv-import.workspace = true
+iptv-sync.workspace = true
 rusqlite = { workspace = true, features = ["backup", "hooks"] }
 serde_json.workspace = true
 

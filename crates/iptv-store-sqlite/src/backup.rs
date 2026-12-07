@@ -53,6 +53,7 @@ const STRIP_DOWNLOADED_GUIDE: &str = "
     DELETE FROM epg_programs;
     UPDATE epg_guides SET replaced_at = NULL, attempted_at = NULL,
         last_error_kind = NULL, ends_at = NULL;
+    DELETE FROM store_meta WHERE key = 'sync.identity_key';
 ";
 
 impl Store {
