@@ -223,8 +223,8 @@ class SparkleConfiguration(unittest.TestCase):
             verify.assert_called_once()
             self.assertEqual(verify.call_args.args[0][:4], ["codesign", "--verify", "--deep", "--strict"])
             info = plistlib.loads(path.read_bytes())
-            # Sparkle compares sparkle:version with CFBundleVersion.
-            self.assertEqual(info["CFBundleVersion"], "0.2.0")
+            # Sparkle compares sparkle:version with CFBundleVersion (4-part ordered build version).
+            self.assertEqual(info["CFBundleVersion"], "0.2.0.99")
             self.assertEqual(info["CFBundleShortVersionString"], "0.2.0")
             self.assertTrue(info["PatinaSparkleEnabled"])
             self.assertEqual((info["SUFeedURL"], info["SUPublicEDKey"]), (SPARKLE.FEED, self.KEY))
