@@ -3151,6 +3151,7 @@ dependencies = [
  "objc2-ui-kit",
  "serde",
  "serde_json",
+ "windows",
 ]
 
 [[package]]
