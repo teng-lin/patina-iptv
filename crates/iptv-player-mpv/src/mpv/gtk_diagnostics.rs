@@ -13,7 +13,6 @@ use serde_json::json;
 use super::Inner;
 
 const LOG_TARGET: &str = "iptv_player_mpv::frame_timing";
-const INTERVAL_US: i64 = 1_000_000;
 const MAX_PENDING: usize = 120;
 
 /// mpv calls from its render thread. Keep the oldest request until GTK draws.
@@ -149,7 +148,12 @@ impl Trace {
         let mode = player.waker.frame_request.mode.load(Ordering::Acquire);
         let entry = if mode & 1 != 0 {
             let state = player.state.borrow();
-            if player.current(&state) && state.playing && !state.paused && !state.buffering {
+            if player.current(&state)
+                && state.playing
+                && !state.paused
+                && !state.buffering
+                && state.seek_id == state.diagnostics_seek_ack
+            {
                 state.entry
             } else {
                 None
@@ -194,7 +198,12 @@ impl Trace {
         self.fresh += 1;
         self.framebuffer = [width, height];
         self.renderer.get_or_insert_with(render_gpu);
-        if let Some(timing) = area.frame_clock().and_then(|clock| clock.current_timings()) {
+        if let Some(timing) = area.frame_clock().and_then(|clock| clock.current_timings())
+            && self
+                .pending
+                .back()
+                .is_none_or(|(previous, _)| previous.frame_counter() != timing.frame_counter())
+        {
             if self.pending.len() == MAX_PENDING {
                 self.pending.pop_front();
             }
@@ -233,15 +242,17 @@ impl Trace {
         let mut max_presentation_gap_us = None;
         self.pending.retain(|(timing, start)| {
             if !timing.is_complete() {
-                return now - start <= INTERVAL_US;
+                return true;
             }
             let presented = timing.presentation_time();
-            if presented > last_presentation && presented >= *start {
-                if last_presentation > 0 {
-                    max_presentation_gap_us =
-                        max_presentation_gap_us.max(Some(presented - last_presentation));
+            if presented > 0 && presented >= *start {
+                if presented > last_presentation {
+                    if last_presentation > 0 {
+                        max_presentation_gap_us =
+                            max_presentation_gap_us.max(Some(presented - last_presentation));
+                    }
+                    last_presentation = presented;
                 }
-                last_presentation = presented;
                 presentations += 1;
                 max_draw_to_present_us = max_draw_to_present_us.max(Some(presented - start));
             }

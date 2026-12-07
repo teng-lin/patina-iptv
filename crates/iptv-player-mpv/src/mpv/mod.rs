@@ -240,6 +240,8 @@ struct State {
     url: Option<String>,
     token: i64,
     seek_id: u64,
+    #[cfg(all(target_os = "linux", not(test)))]
+    diagnostics_seek_ack: u64,
     #[cfg(windows)]
     last_seekable_ms: Option<u64>,
     first_rendered: bool,
@@ -380,6 +382,8 @@ impl Inner {
                 url: None,
                 token: 0,
                 seek_id: 0,
+                #[cfg(all(target_os = "linux", not(test)))]
+                diagnostics_seek_ack: 0,
                 #[cfg(windows)]
                 last_seekable_ms: None,
                 first_rendered: false,
@@ -631,6 +635,10 @@ impl Inner {
             st.token = token;
             if changed {
                 st.seek_id = 0;
+                #[cfg(all(target_os = "linux", not(test)))]
+                {
+                    st.diagnostics_seek_ack = 0;
+                }
                 #[cfg(windows)]
                 {
                     st.last_seekable_ms = None;
@@ -1163,6 +1171,14 @@ impl Inner {
                     self.current(&state) && !state.live && state.token as u64 == token
                 };
                 if matches {
+                    #[cfg(all(target_os = "linux", not(test)))]
+                    {
+                        let mut state = self.state.borrow_mut();
+                        if state.seek_id == seek_id && state.diagnostics_seek_ack != seek_id {
+                            state.diagnostics_seek_ack = seek_id;
+                            self.waker.frame_request.reset();
+                        }
+                    }
                     let ms = (seconds.max(0.0) * 1000.0).round() as u64;
                     #[cfg(windows)]
                     if seekable {
