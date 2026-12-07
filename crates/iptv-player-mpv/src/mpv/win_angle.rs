@@ -846,6 +846,12 @@ impl AngleContext {
         };
 
         if let Some(Err(err)) = self.fences.as_mut().map(|fences| fences.wait_on(&host_d3d)) {
+            // NSH replaces a lost device and draws again.
+            // SAFETY: a live device, lost or not.
+            if unsafe { host_d3d.GetDeviceRemovedReason() }.is_err() {
+                self.host_d3d_cache.remove(&dc_key);
+                return Ok(None);
+            }
             self.stop_fences("wait", &err);
         }
         let Some(targets) = self.targets.as_ref() else {
@@ -1212,10 +1218,9 @@ mod tests {
         assert_eq!((sc.width, sc.height), (320, 180));
     }
 
-    /// Draws `count` frames, each a colour of its own, as fast as the devices
-    /// take them, with slow GPU work on either side. Returns how many frames
+    /// Draws frames, each a colour of its own, as fast as the devices take them, with slow GPU work on either side. Returns how many frames
     /// the host's picture did not match.
-    fn mismatched_frames(angle: &mut AngleContext, count: usize, slow_host: bool) -> Option<usize> {
+    fn mismatched_frames(angle: &mut AngleContext, slow_host: bool) -> Option<usize> {
         use windows::Win32::Graphics::{
             Direct2D::{
                 D2D1_BITMAP_OPTIONS_TARGET, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
@@ -1228,10 +1233,18 @@ mod tests {
             },
             Dxgi::IDXGIDevice,
         };
-        const SIZE: (i32, i32) = (640, 360);
+        // Enough work that either missing fence shows on a GPU. Windows' software
+        // renderer would take most of a minute for it; its smaller load reliably
+        // shows only a missing `ready`.
+        let (width, height, count, angle_loops, host_draws) =
+            match (is_software(&angle.d3d11_device), slow_host) {
+                (false, false) => (1280, 720, 120, 600, 1),
+                (false, true) => (1280, 720, 120, 1, 200),
+                (true, false) => (256, 144, 40, 60, 1),
+                (true, true) => (256, 144, 40, 1, 60),
+            };
         // Primes keep the colours of nearby frames apart.
         let color = |frame: usize| [frame * 37 % 251, frame * 91 % 241, frame * 53 % 239];
-        let (angle_loops, host_draws) = if slow_host { (10, 40) } else { (600, 1) };
         // SAFETY: serialized by `test_lock()`. Every object is live and belongs to the
         // device it is used with, GL runs with `angle` current, and `pixels` stays
         // mapped while it is read.
@@ -1251,10 +1264,10 @@ mod tests {
             .ok()?;
             let host = host?;
             let context = host.GetImmediateContext().expect("host context");
-            let texture = |width, height, usage, bind, cpu| {
+            let texture = |columns, rows, usage, bind, cpu| {
                 let desc = D3D11_TEXTURE2D_DESC {
-                    Width: width,
-                    Height: height,
+                    Width: columns,
+                    Height: rows,
                     MipLevels: 1,
                     ArraySize: 1,
                     Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -1273,8 +1286,8 @@ mod tests {
                 texture.expect("host texture")
             };
             let target = texture(
-                SIZE.0 as u32,
-                SIZE.1 as u32,
+                width as u32,
+                height as u32,
                 D3D11_USAGE_DEFAULT,
                 (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
                 0,
@@ -1318,8 +1331,8 @@ mod tests {
             let viewport: unsafe extern "system" fn(i32, i32, i32, i32) =
                 dll_sym(angle.lib.gles_mod, c"glViewport").expect("glViewport");
             for frame in 0..count {
-                assert!(angle.begin_frame(SIZE.0, SIZE.1));
-                viewport(0, 0, SIZE.0, SIZE.1);
+                assert!(angle.begin_frame(width, height));
+                viewport(0, 0, width, height);
                 set_color(color(frame).map(|c| c as f32 / 255.0));
                 draw(GL_TRIANGLES, 0, 3);
                 assert_eq!(angle.finish_and_flip(), angle.fences.is_none());
@@ -1337,11 +1350,11 @@ mod tests {
                 }
                 dc.EndDraw(None, None).expect("EndDraw");
                 let middle = D3D11_BOX {
-                    left: 320,
-                    top: 180,
+                    left: width as u32 / 2,
+                    top: height as u32 / 2,
                     front: 0,
-                    right: 321,
-                    bottom: 181,
+                    right: width as u32 / 2 + 1,
+                    bottom: height as u32 / 2 + 1,
                     back: 1,
                 };
                 let row = frame as u32;
@@ -1368,6 +1381,19 @@ mod tests {
             context.Unmap(&pixels, 0);
             Some(wrong)
         }
+    }
+
+    fn is_software(device: &ID3D11Device) -> bool {
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice,
+        };
+        let device: IDXGIDevice = device.cast().expect("IDXGIDevice");
+        // SAFETY: a live device and its adapter.
+        let desc = unsafe {
+            let adapter: IDXGIAdapter1 = device.GetAdapter().expect("adapter").cast().unwrap();
+            adapter.GetDesc1().expect("adapter description")
+        };
+        desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
     }
 
     const GL_TRIANGLES: u32 = 4;
@@ -1423,19 +1449,19 @@ mod tests {
     #[test]
     fn every_frame_reaches_direct2d_finished_and_not_overwritten() {
         let _guard = test_lock();
-        for fenced in [true, false] {
-            for slow_host in [false, true] {
-                let Some(mut angle) = AngleContext::new() else {
-                    return;
-                };
-                if !fenced {
-                    angle.fences = None;
-                }
-                let Some(wrong) = mismatched_frames(&mut angle, 120, slow_host) else {
-                    return;
-                };
-                assert_eq!(wrong, 0, "fenced {fenced}, slow host {slow_host}");
+        // Waiting on the UI thread orders ANGLE's work only; NSH's swap chain
+        // keeps the host from falling behind then.
+        for (fenced, slow_host) in [(true, false), (true, true), (false, false)] {
+            let Some(mut angle) = AngleContext::new() else {
+                return;
+            };
+            if !fenced {
+                angle.fences = None;
             }
+            let Some(wrong) = mismatched_frames(&mut angle, slow_host) else {
+                return;
+            };
+            assert_eq!(wrong, 0, "fenced {fenced}, slow host {slow_host}");
         }
     }
 

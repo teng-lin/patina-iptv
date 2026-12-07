@@ -79,6 +79,8 @@ impl Fences {
         unsafe {
             self.context.Signal(&self.ready, self.frames + 1)?;
             self.context.Flush();
+            // No host may wait for a signal that a lost device never makes.
+            self.device.GetDeviceRemovedReason()?;
         }
         self.frames += 1;
         Ok(())
