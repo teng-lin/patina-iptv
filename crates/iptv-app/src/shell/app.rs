@@ -63,6 +63,12 @@ use crate::{IOS, Input, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("main")
+        .content(app_content)
+}
+
+fn app_content() -> impl IntoElement {
     host::diagnostics::install();
     startup::mark("rust root");
     host::log_library_base();
@@ -78,7 +84,8 @@ pub fn App() -> impl IntoElement {
                 .child(text(i18n::tr("Private app storage is unavailable")))
                 .child(text(i18n::tr(
                     "Check your home directory and file permissions, then reopen Patina.",
-                )));
+                )))
+                .into_element();
         }
     };
     let owner = Rc::new(runtime_owner::new_runtime(directory.clone()));
@@ -90,7 +97,8 @@ pub fn App() -> impl IntoElement {
             .flex_1()
             .items_center()
             .justify_center()
-            .child(text(i18n::tr(message)));
+            .child(text(i18n::tr(message)))
+            .into_element();
     }
     // The host stop callback can flush this root as soon as it owns storage.
     cleanup(host::register_host_stop(host_owner));
@@ -143,7 +151,7 @@ pub fn App() -> impl IntoElement {
         Some(Err(_)) => false,
     };
     let input = stored(None);
-    input::window(view().flex_1(), input)
+    input::window(view().flex_1().test_id("remote-input-root"), input)
         .child(
             view()
                 .flex_1()
@@ -171,6 +179,7 @@ pub fn App() -> impl IntoElement {
                 })),
         )
         .child(when(splash, startup_view::splash))
+        .into_element()
 }
 
 /// Constructed once after recovery; all player surfaces belong to this owner.

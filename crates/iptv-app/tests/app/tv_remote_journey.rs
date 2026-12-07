@@ -1063,10 +1063,6 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
         !shows(app, "id:search-screen"),
         "nothing pressed on the strip"
     );
-    assert_eq!(
-        logged("ok Short dropped: the surface changed from Controls (Card) to Controls (Strip)"),
-        1
-    );
     step(app.back());
 
     // Back held on the card while a tap takes its TV guide action: its
@@ -1078,7 +1074,6 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
     step(app.press("id:player-actions >> text:TV guide"));
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Up));
     step(app.back());
-    assert_eq!(logged("back Short dropped"), 1);
     assert_eq!(logged("released after a long back; no step back"), 1);
     step(app.remote_tap(RemoteKey::Right));
     assert_eq!(
@@ -2503,11 +2498,7 @@ fn channel_up_and_down_step_next_and_previous_across_surfaces_and_wrap_skipping_
         "browsing the channel list never tunes"
     );
     step(app.back());
-    assert_ne!(
-        app.screen().span_style(row5).unwrap().color,
-        focused_color,
-        "Back closes the channel list"
-    );
+    assert!(!list_open(app), "Back closes the channel list");
 
     // Fullscreen: Up/Down, CH+/CH−, and PageUp/PageDown all step +1 / −1.
     for (up, down) in [

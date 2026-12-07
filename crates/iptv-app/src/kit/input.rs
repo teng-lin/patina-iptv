@@ -90,7 +90,7 @@ pub(crate) fn source_timestamps() -> bool {
     if REMOTE_PHASES.load(std::sync::atomic::Ordering::Relaxed) {
         return true;
     }
-    cfg!(target_os = "android")
+    crate::host::ANDROID
 }
 
 /// Whether `key` tells a tap from a hold: where keys report their

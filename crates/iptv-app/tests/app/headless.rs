@@ -359,24 +359,25 @@ impl Headless {
             }
             .into();
         }
-        let root = self
-            .0
-            .screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| match test_id {
-                Some(id) => node.test_id.as_deref() == Some(id),
-                None => node.id != ROOT_ID && node.parent == ROOT_ID,
-            })
-            .ok_or("missing mounted app root")?;
+        let root_id = match test_id {
+            Some(id) => self
+                .0
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.test_id.as_deref() == Some(id))
+                .map(|node| node.id)
+                .ok_or("missing mounted app root")?,
+            None => self.remote_input_root()?,
+        };
         self.0.step(format!("press remote {key:?}"));
         let control = self.0.engine().control();
         control.dispatch_event(
-            root.id,
+            root_id,
             EventKind::KeyDown,
             EventPayload::Key(event.clone()),
         );
-        control.dispatch_event(root.id, EventKind::KeyUp, EventPayload::Key(event));
+        control.dispatch_event(root_id, EventKind::KeyUp, EventPayload::Key(event));
         self.0.settle();
         self.0.wait(Duration::ZERO)
     }
@@ -412,21 +413,29 @@ impl Headless {
         self.remote_phase_with(key, phase, Some(event_ms), false)
     }
 
+    fn remote_input_root(&self) -> Result<nsh_core::NodeId, String> {
+        let nodes = self.0.screen().layout_nodes();
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("remote-input-root"))
+            .or_else(|| {
+                nodes
+                    .iter()
+                    .find(|node| node.id != ROOT_ID && node.parent == ROOT_ID)
+            })
+            .map(|node| node.id)
+            .ok_or_else(|| "missing mounted app root".to_owned())
+    }
+
     /// Blurs the mounted app root (simulating focus loss while a hold is pending).
     pub fn remote_blur(&mut self) -> Result<(), String> {
         self.ready_for_input()?;
-        let root = self
-            .0
-            .screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| node.id != ROOT_ID && node.parent == ROOT_ID)
-            .ok_or("missing mounted app root")?;
+        let root_id = self.remote_input_root()?;
         self.0.step("remote blur");
         self.0
             .engine()
             .control()
-            .dispatch_event(root.id, EventKind::Blur, EventPayload::None);
+            .dispatch_event(root_id, EventKind::Blur, EventPayload::None);
         self.0.settle();
         self.0.wait(Duration::ZERO)
     }
@@ -475,13 +484,7 @@ impl Headless {
         if let Some(event_ms) = event_ms {
             event.timestamp = event_ms as f64;
         }
-        let root = self
-            .0
-            .screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| node.id != ROOT_ID && node.parent == ROOT_ID)
-            .ok_or("missing mounted app root")?;
+        let root_id = self.remote_input_root()?;
         self.0.step(format!("remote {key:?} {phase:?}"));
         let kind = if phase == KeyPhase::Up {
             EventKind::KeyUp
@@ -491,7 +494,7 @@ impl Headless {
         self.0
             .engine()
             .control()
-            .dispatch_event(root.id, kind, EventPayload::Key(event));
+            .dispatch_event(root_id, kind, EventPayload::Key(event));
         if settle {
             self.0.settle();
             self.0.wait(Duration::ZERO)?;
@@ -513,18 +516,12 @@ impl Headless {
             let mut event = KeyEvent::default();
             event.key = name.into();
             event.code = name.into();
-            let root = self
-                .0
-                .screen()
-                .layout_nodes()
-                .into_iter()
-                .find(|node| node.id != ROOT_ID && node.parent == ROOT_ID)
-                .ok_or("missing mounted app root")?;
+            let root_id = self.remote_input_root()?;
             self.0.step(format!("raw key {name} {kind:?}"));
             self.0
                 .engine()
                 .control()
-                .dispatch_event(root.id, kind, EventPayload::Key(event));
+                .dispatch_event(root_id, kind, EventPayload::Key(event));
             self.0.settle();
             self.0.wait(Duration::ZERO)?;
         }
@@ -556,7 +553,10 @@ impl Headless {
     }
 
     /// Starts the headless runner using a custom text engine.
-    pub fn start_with_text_engine<M, F>(mut config: EngineConfig, factory: F) -> std::io::Result<Self>
+    pub fn start_with_text_engine<M, F>(
+        mut config: EngineConfig,
+        factory: F,
+    ) -> std::io::Result<Self>
     where
         M: TextEngine + 'static,
         F: FnOnce() -> M + Send + 'static,

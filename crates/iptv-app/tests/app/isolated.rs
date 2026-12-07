@@ -901,7 +901,9 @@ mod tests {
         fn ExitAppView() -> impl IntoElement {
             let stop = signal(false);
             view()
-                .child(text(move || if stop.get() { "StopEngine" } else { "Running" }))
+                .child(text(
+                    move || if stop.get() { "StopEngine" } else { "Running" },
+                ))
                 .child(text("ExitNow").on_press(move || {
                     stop.set(true);
                 }))
@@ -982,7 +984,9 @@ mod tests {
             let picked = signal(String::new());
             let stop = signal(false);
             view()
-                .child(text(move || if stop.get() { "StopEngine" } else { "Running" }))
+                .child(text(
+                    move || if stop.get() { "StopEngine" } else { "Running" },
+                ))
                 .child(text("WorkerSignal").on_press(move || {
                     worker_ready.set(true);
                 }))

@@ -206,7 +206,12 @@ impl Nav {
         }
     }
 
-    fn source_time(&mut self, key: RemoteKey, phase: Phase, event: &KeyEvent) -> Option<SourceTime> {
+    fn source_time(
+        &mut self,
+        key: RemoteKey,
+        phase: Phase,
+        event: &KeyEvent,
+    ) -> Option<SourceTime> {
         let event_ms = event_time_ms(event);
         match phase {
             Phase::Down => {
@@ -269,9 +274,30 @@ impl InputScope {
         }
     }
 
-    /// Treats all held keys as released when focus or app activity is lost:
-    /// upstream NSH delivers no cancelled `KeyUp` event (#4271, #4296).
-    fn release_held_keys(&self) {
+    /// Cancels any pending hold when the root element loses focus (for example,
+    /// a button or text field inside the same app taking focus). Leaves `raw`,
+    /// `consumed`, and `back_in` intact so prompts opening mid-hold still cut
+    /// short held keys.
+    fn focus_lost(&self) {
+        self.owner.run(|| {
+            let mut nav = self.nav.borrow_mut();
+            let held = nav.presses.held_key();
+            nav.down_times.clear();
+            nav.presses.cancel();
+            drop(nav);
+            if held == Some(RemoteKey::Back) {
+                swallow_release(self.ui);
+            }
+            if held.is_some() {
+                release_controls(self.ui);
+            }
+        });
+    }
+
+    /// Treats all held keys as released when app activity is lost (window focus
+    /// loss, system overlays, backgrounding): upstream NSH delivers no
+    /// cancelled `KeyUp` event (#4271, #4296).
+    fn lifecycle_lost(&self) {
         self.owner.run(|| {
             let mut nav = self.nav.borrow_mut();
             let had_pending = nav.presses.held_key().is_some();
@@ -339,7 +365,7 @@ pub(crate) fn window<V: Interactive>(view: V, input: Stored<Option<InputScope>>)
         })
         .on_blur(move || {
             if let Some(input) = input.get() {
-                input.release_held_keys();
+                input.focus_lost();
             }
         })
 }
@@ -464,7 +490,7 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     let lifecycle_input = input.clone();
     effect(move || {
         if lifecycle() != nsh_core::platform::Lifecycle::Active {
-            lifecycle_input.release_held_keys();
+            lifecycle_input.lifecycle_lost();
         }
     });
     if crate::shell::desktop::DESKTOP {

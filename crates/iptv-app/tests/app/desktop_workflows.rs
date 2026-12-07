@@ -234,14 +234,14 @@ fn start_with(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
-    for i in 0..recordings {
+    for (i, item) in parsed.channels.items.iter().enumerate().take(recordings) {
         let start = now + 3600 * (i as i64 + 1);
         store
             .schedule_recording(
                 iptv_core::recording::JobId(890 + i as i64),
                 &iptv_core::recording::Request {
                     source: source.0,
-                    channel: parsed.channels.items[i].id.as_str().into(),
+                    channel: item.id.as_str().into(),
                     channel_name: channel(i + 1),
                     title: format!("Generated recording {:02}", i + 1),
                     start,

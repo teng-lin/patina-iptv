@@ -533,7 +533,7 @@ mod wasm_support {
                 };
             }
         }
-        let _ = nsh_core::element::set_clipboard_text(content);
+        drop(nsh_core::element::set_clipboard_text(content));
         ExportOutcome::CopiedToClipboard
     }
 }

@@ -241,7 +241,8 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
         // The export runs in a task after the key settles, and the first
         // share's "shared" notice is still on screen for the second: wait
         // for this share itself.
-        let deadline = std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
+        let deadline =
+            std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
         loop {
             if shared_files(app).len() == shared
                 && app.screen().matches("text:Diagnostic log shared").unwrap()

@@ -1058,6 +1058,9 @@ fn a_split_screen_tablet_keeps_every_play_bar_button_inside_the_window() {
     step(app.wait_for("text:Play"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
+    step(app.wait_outside("movie source published", WAIT, || {
+        !sources(&seen).is_empty()
+    }));
     let movie = sources(&seen);
     assert_eq!(movie.len(), 1, "{movie:?}");
     for size in [(400.0, 1280.0), (800.0, 640.0), (640.0, 800.0)] {

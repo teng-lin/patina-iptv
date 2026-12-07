@@ -138,7 +138,7 @@ impl CastPort for LiveCastPort {
     }
 
     fn copy_clipboard(&self, text: String) {
-        let _ = set_clipboard_text(text);
+        drop(set_clipboard_text(text));
     }
 
     fn plan_channel(&self, channel: usize) -> Option<CastChannelPlan> {

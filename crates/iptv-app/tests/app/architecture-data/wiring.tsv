@@ -46,7 +46,7 @@ effect	shell/app.rs	ready_app	11
 registration	root/live_tune.rs	LiveTuneEpoch::provide	1
 registration	root/player.rs	build_player_store	1
 registration	root/player.rs	build_secondary_player_store	1
-registration	shell/app.rs	App	1
+registration	shell/app.rs	app_content	1
 registration	shell/app.rs	ready_app	3
 registration	shell/app.rs	ui_layers	1
 registration	shell/app.rs	video_catcher	3
