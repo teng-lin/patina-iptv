@@ -60,21 +60,23 @@ impl FrameRequest {
     fn switch(&self, enabled: bool) {
         let mode = self.mode.load(Ordering::Relaxed);
         if (mode & 1 != 0) != enabled {
+            self.mode.store(mode.wrapping_add(1), Ordering::SeqCst);
             self.clear();
-            self.mode.store(mode.wrapping_add(1), Ordering::Release);
         }
     }
 
     /// Discard timing across a pause or rebuffer, including transitions
     /// shorter than a paint or the report interval.
     pub(super) fn reset(&self) {
+        self.mode.fetch_add(2, Ordering::SeqCst);
         self.clear();
-        self.mode.fetch_add(2, Ordering::Release);
     }
 
+    /// Runs after the mode changed: a request noted across the change is
+    /// either cleared here or taken back by [`Self::note`].
     fn clear(&self) {
-        self.requested_at.store(0, Ordering::Relaxed);
-        self.queued_at.store(0, Ordering::Relaxed);
+        self.requested_at.store(0, Ordering::SeqCst);
+        self.queued_at.store(0, Ordering::SeqCst);
         self.max_main_wait.store(0, Ordering::Relaxed);
     }
 
@@ -99,12 +101,19 @@ impl FrameRequest {
 
     /// mpv has an update (its render thread).
     pub(super) fn notify(&self) {
-        if self.mode() & 1 == 0 {
-            return;
+        let mode = self.mode();
+        if mode & 1 != 0 {
+            self.note(mode, now_us());
         }
-        let now = now_us();
+    }
+
+    /// Notes a request made at `now` in the cycle `mode`.
+    fn note(&self, mode: u64, now: i64) {
         for at in [&self.requested_at, &self.queued_at] {
-            let _ = at.compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
+            let noted = at.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
+            if noted.is_ok() && self.mode.load(Ordering::SeqCst) != mode {
+                let _ = at.compare_exchange(now, 0, Ordering::SeqCst, Ordering::SeqCst);
+            }
         }
     }
 
@@ -428,6 +437,9 @@ mod tests {
         assert_eq!(request.pending_since(), 0);
         assert_ne!(request.mode(), mode);
         assert_eq!(request.mode() & 1, 1, "still on");
+        // mpv's thread read the mode and the time just before the reset.
+        request.note(mode, now_us());
+        assert_eq!(request.pending_since(), 0);
         request.reached_main();
         assert_eq!(request.take_main_wait(), None);
     }

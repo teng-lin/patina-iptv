@@ -97,10 +97,25 @@ impl Trace {
                 .is_none_or(|(previous, _)| previous.frame_counter() != timing.frame_counter())
         {
             if self.pending.len() == MAX_PENDING {
+                self.collect();
+            }
+            if self.pending.len() == MAX_PENDING {
                 self.pending.pop_front();
             }
             self.pending.push_back((timing, start));
         }
+    }
+
+    /// Takes the presentation times GTK has by now.
+    fn collect(&mut self) {
+        let timing = &mut self.timing;
+        self.pending.retain(|(feedback, start)| {
+            let complete = feedback.is_complete();
+            if complete {
+                timing.presented(*start, feedback.presentation_time());
+            }
+            !complete
+        });
     }
 
     fn report(&mut self, player: &Inner, area: &gtk::GLArea, popup: bool) -> bool {
@@ -124,13 +139,7 @@ impl Trace {
         if !self.timing.has_drawn() {
             return false;
         }
-        let timing = &mut self.timing;
-        self.pending.retain(|(feedback, start)| {
-            if feedback.is_complete() {
-                timing.presented(*start, feedback.presentation_time());
-            }
-            !feedback.is_complete()
-        });
+        self.collect();
         let refresh_millihz = surface
             .as_ref()
             .and_then(|surface| {
