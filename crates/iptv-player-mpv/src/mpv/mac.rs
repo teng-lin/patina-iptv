@@ -15,6 +15,7 @@
 // needs it.
 #![allow(deprecated)]
 
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -24,7 +25,7 @@ use objc2::rc::Retained;
 use objc2::{
     AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
 };
-use objc2_app_kit::{NSResponder, NSView};
+use objc2_app_kit::{NSResponder, NSView, NSWindow, NSWindowOcclusionState};
 use objc2_core_video::CVTimeStamp;
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect};
 use objc2_open_gl::{
@@ -35,6 +36,7 @@ use objc2_open_gl::{
 use objc2_quartz_core::{CALayer, CAOpenGLLayer};
 use serde_json::Value;
 
+use super::frame_timing::{self, Surface, Trace, now_us};
 use super::{Inner, NAME, find};
 
 pub(super) use super::mac_pip::sync as pip_sync;
@@ -60,6 +62,7 @@ pub(super) fn every_second(id: u64, f: fn(&Inner)) {
     let scheduled = DispatchQueue::main().after(when, move || {
         if let Some(p) = find(id) {
             f(&p);
+            p.video.report_timing(&p);
             every_second(id, f);
         }
     });
@@ -213,7 +216,7 @@ define_class!(
                 && let Some(gl) = p.gl.get()
             {
                 let (width, height) = gl.viewport();
-                p.draw(width, height);
+                p.video.draw(&p, width, height);
                 let size = { let st = p.state.borrow(); (st.width, st.height) };
                 super::mac_pip::drew(p.id, size.0, size.1);
             } else if let Some(gl) = super::gl::Gl::load() {
@@ -273,11 +276,13 @@ define_class!(
 
         #[unsafe(method(viewDidMoveToWindow))]
         fn moved_to_window(&self) {
+            self.reset_timing();
             self.match_scale();
         }
 
         #[unsafe(method(viewDidChangeBackingProperties))]
         fn backing_changed(&self) {
+            self.reset_timing();
             self.match_scale();
         }
     }
@@ -299,6 +304,14 @@ impl VideoView {
         view
     }
 
+    fn reset_timing(&self) {
+        if let Some(player) = find(self.ivars().ivars().player) {
+            player.waker.frame_request.reset();
+            player.video.trace.borrow_mut().restart();
+            player.video.gpu.set(None);
+        }
+    }
+
     /// Draws at the window's pixel density (Retina: 2).
     fn match_scale(&self) {
         if let Some(window) = self.window() {
@@ -317,6 +330,8 @@ impl VideoView {
 pub(super) struct Video {
     view: Retained<VideoView>,
     frame: Retained<super::mac_pip::Frame>,
+    trace: RefCell<Trace>,
+    gpu: Cell<Option<&'static str>>,
 }
 
 impl Video {
@@ -329,7 +344,12 @@ impl Video {
         let view = VideoView::new(mtm, layer);
         let frame = super::mac_pip::Frame::new(mtm);
         frame.hold(&view);
-        Video { view, frame }
+        Video {
+            view,
+            frame,
+            trace: RefCell::default(),
+            gpu: Cell::new(None),
+        }
     }
 
     /// The player's view.
@@ -344,6 +364,84 @@ impl Video {
 
     fn layer(&self) -> &VideoLayer {
         self.view.ivars()
+    }
+
+    fn visible_window(&self) -> Option<Retained<NSWindow>> {
+        self.view.window().filter(|window| {
+            !self.view.isHiddenOrHasHiddenAncestor()
+                && !self.view.visibleRect().is_empty()
+                && !window.isMiniaturized()
+                && window
+                    .occlusionState()
+                    .contains(NSWindowOcclusionState::Visible)
+        })
+    }
+
+    fn draw(&self, player: &Inner, width: i32, height: i32) {
+        let entry = player.timed_entry();
+        let active = {
+            let mut trace = self.trace.borrow_mut();
+            trace.follow(entry);
+            trace.active()
+        };
+        if !active {
+            player.draw(width, height);
+            return;
+        }
+        if self.visible_window().is_none() {
+            self.trace.borrow_mut().restart();
+            player.draw(width, height);
+            return;
+        }
+
+        let start = now_us();
+        let mut requested_at = 0;
+        if player.draw_observed(width, height, Some(&mut requested_at))
+            && player.timed_entry() == entry
+        {
+            self.trace
+                .borrow_mut()
+                .drew(start, now_us(), requested_at, [width, height]);
+            if self.gpu.get().is_none() {
+                self.gpu
+                    .set(Some(frame_timing::current_gpu(super::gl::address(
+                        c"glGetString",
+                    ))));
+            }
+        }
+    }
+
+    fn report_timing(&self, player: &Inner) {
+        let entry = player.timed_entry();
+        self.trace.borrow_mut().follow(entry);
+        if !self.trace.borrow().has_drawn() {
+            return;
+        }
+        let Some(window) = self.visible_window() else {
+            self.trace.borrow_mut().restart();
+            return;
+        };
+        let surface = Surface {
+            popup: self.frame.window().as_deref() != Some(&*window),
+            gpu: self.gpu.get(),
+            scale: Some(self.layer().contentsScale()),
+            refresh_millihz: None,
+        };
+        let display_max_fps = window
+            .screen()
+            .map(|screen| screen.maximumFramesPerSecond())
+            .filter(|rate| *rate > 0);
+        if let Some(mut record) = self.trace.borrow_mut().report(
+            now_us(),
+            player.id,
+            player.waker.frame_request.pending_since(),
+            &surface,
+        ) {
+            // Core Animation supplies a target timestamp, not presentation feedback.
+            record["presentations_reported"] = Value::Null;
+            record["display_max_fps"] = serde_json::json!(display_max_fps);
+            frame_timing::log(&record);
+        }
     }
 
     /// Draws again soon (CA asks the layer at its next commit).
