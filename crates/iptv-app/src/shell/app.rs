@@ -596,7 +596,10 @@ fn ready_app(
     let menu = crate::root::menu::build_menu_store(ui, Rc::clone(&rt), player_store.surface());
     effect(move || {
         shared.settings_version();
-        untracked(|| remote_editor.on_settings_changed());
+        untracked(|| {
+            remote_editor.on_settings_changed();
+            updates.on_settings_changed();
+        });
     });
     let remote_keys = computed(crate::shell::input::keys_now);
     effect(move || {

@@ -16,6 +16,7 @@ pub const WIRED: &[&str] = &[
     "playlists.include_vod",
     "vod.autoplay_next_episode",
     "general.language",
+    "general.app_update_channel",
     "general.double_back_to_exit",
     "general.playback_diagnostics",
     "general.airplay_casting",
@@ -258,7 +259,7 @@ pub fn offer(device: Device, key: &str) -> Offer {
     {
         return Offer::Hidden;
     }
-    if key == "general.check_updates"
+    if matches!(key, "general.check_updates" | "general.app_update_channel")
         && (crate::host::is_tui_mode()
             || matches!(
                 host.platform,

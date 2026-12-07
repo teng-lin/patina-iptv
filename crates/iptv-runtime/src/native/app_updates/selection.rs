@@ -1,4 +1,8 @@
+use std::cmp::Ordering;
+
 use serde_json::Value;
+
+use crate::update_model::Channel;
 
 /// Identity of a packaged build. An unknown format only receives release information.
 #[derive(Debug, Clone)]
@@ -94,17 +98,79 @@ pub enum UpdateResult {
     Unavailable,
 }
 
-pub(super) fn version(text: &str) -> Option<[u32; 3]> {
-    let mut parts = text.split('.');
-    let mut value = [0; 3];
-    for part in &mut value {
-        let text = parts.next()?;
-        *part = text.parse().ok()?;
-        if part.to_string() != text {
-            return None;
-        }
+/// Parsed Patina release version: `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-beta.N` (`N >= 1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReleaseVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    /// `None` for stable, `Some(n)` for `-beta.n` (`n >= 1`).
+    pub beta: Option<u32>,
+}
+
+impl ReleaseVersion {
+    pub fn is_prerelease(self) -> bool {
+        self.beta.is_some()
     }
-    parts.next().is_none().then_some(value)
+}
+
+impl Ord for ReleaseVersion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.major, self.minor, self.patch)
+            .cmp(&(other.major, other.minor, other.patch))
+            .then_with(|| match (self.beta, other.beta) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(a), Some(b)) => a.cmp(&b),
+            })
+    }
+}
+
+impl PartialOrd for ReleaseVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn parse_u32_no_leading_zeros(text: &str) -> Option<u32> {
+    let value: u32 = text.parse().ok()?;
+    (value.to_string() == text).then_some(value)
+}
+
+/// Parses `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-beta.N` (`N >= 1`).
+pub(super) fn version(text: &str) -> Option<ReleaseVersion> {
+    let (core, beta) = match text.split_once('-') {
+        Some((core, pre)) => {
+            let suffix = pre.strip_prefix("beta.")?;
+            let n = parse_u32_no_leading_zeros(suffix)?;
+            if n == 0 {
+                return None;
+            }
+            (core, Some(n))
+        }
+        None => (text, None),
+    };
+    let mut parts = core.split('.');
+    let major = parse_u32_no_leading_zeros(parts.next()?)?;
+    let minor = parse_u32_no_leading_zeros(parts.next()?)?;
+    let patch = parse_u32_no_leading_zeros(parts.next()?)?;
+    parts.next().is_none().then_some(ReleaseVersion {
+        major,
+        minor,
+        patch,
+        beta,
+    })
+}
+
+/// Parses a release version allowed on `channel`.
+/// Stable accepts only `MAJOR.MINOR.PATCH`; beta accepts both stable and `-beta.N`.
+pub(super) fn version_for_channel(text: &str, channel: Channel) -> Option<ReleaseVersion> {
+    let parsed = version(text)?;
+    match channel {
+        Channel::Stable if parsed.is_prerelease() => None,
+        Channel::Stable | Channel::Beta => Some(parsed),
+    }
 }
 
 fn meets(have: &Value, need: &Value) -> Option<bool> {
@@ -136,7 +202,11 @@ fn meets(have: &Value, need: &Value) -> Option<bool> {
 
 /// Choose this installation's package from a verified release manifest
 /// (`manifest::verify`). Anything inconsistent is `None`, never a package.
-pub(super) fn select(release: &Value, installed: InstalledPackage) -> Option<UpdateResult> {
+pub(super) fn select(
+    release: &Value,
+    installed: InstalledPackage,
+    channel: Channel,
+) -> Option<UpdateResult> {
     if release["schema"].as_u64()? != 1 || release["source"] != "github-release" {
         return None;
     }
@@ -162,7 +232,7 @@ pub(super) fn select(release: &Value, installed: InstalledPackage) -> Option<Upd
         return Some(UpdateResult::NoCompatiblePackage);
     }
     let text = release["version"].as_str()?;
-    let offered = version(text)?;
+    let offered = version_for_channel(text, channel)?;
     if offered <= current {
         return Some(UpdateResult::Current);
     }

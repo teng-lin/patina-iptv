@@ -70,11 +70,12 @@ class UpdateManifestTest(unittest.TestCase):
             self.check(manifest)
 
     def test_the_code_is_the_one_update_manifests_give_the_version(self):
-        self.assertEqual(1_000_116, checker.version_code("0.0.116"))
+        self.assertEqual(10_011_699, checker.version_code("0.0.116"))
         spec = importlib.util.spec_from_file_location("update_manifest", HERE / "update_manifest.py")
         manifest = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manifest)
         self.assertEqual(manifest.android_version_code("1.2.3"), checker.version_code("1.2.3"))
+        self.assertEqual(manifest.android_version_code("1.2.3-beta.1"), checker.version_code("1.2.3-beta.1"))
 
     def test_the_play_bundle_carries_no_install_capability(self):
         for extra in (b"android.permission.REQUEST_INSTALL_PACKAGES", b"InstallResultReceiver"):

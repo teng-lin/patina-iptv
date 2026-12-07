@@ -7,10 +7,19 @@ import re
 import tomllib
 
 
+VERSION_RE = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?"
+)
+
+
 def parse_version(value):
-    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value):
-        raise ValueError("Version must be MAJOR.MINOR.PATCH (no leading zeros)")
-    return tuple(map(int, value.split(".")))
+    match = VERSION_RE.fullmatch(value)
+    if not match:
+        raise ValueError("Version must be MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N (no leading zeros)")
+    major, minor, patch = int(match[1]), int(match[2]), int(match[3])
+    beta = int(match[4]) if match[4] is not None else None
+    # Sort key: stable (1, 0) sorts above any beta (0, N) for the same core version.
+    return (major, minor, patch, 1 if beta is None else 0, 0 if beta is None else beta)
 
 
 def bump(root, requested, dry_run=False):
@@ -18,16 +27,28 @@ def bump(root, requested, dry_run=False):
     original = manifest.read_text()
     workspace = tomllib.loads(original)["workspace"]
     current = workspace["package"]["version"]
-    numbers = list(parse_version(current))
-    if requested in ("major", "minor", "patch"):
+    major, minor, patch, is_stable, beta = parse_version(current)
+    if requested == "beta":
+        if is_stable:
+            version = f"{major}.{minor + 1}.0-beta.1"
+        else:
+            version = f"{major}.{minor}.{patch}-beta.{beta + 1}"
+    elif requested in ("major", "minor", "patch"):
+        numbers = [major, minor, patch]
         index = ("major", "minor", "patch").index(requested)
-        numbers[index] += 1
-        numbers[index + 1:] = [0] * (2 - index)
+        if is_stable or index < 2:
+            numbers[index] += 1
+            numbers[index + 1:] = [0] * (2 - index)
         version = ".".join(map(str, numbers))
     else:
         version = requested
     if parse_version(version) <= parse_version(current):
         raise ValueError(f"New version must be greater than {current}")
+    new_major, new_minor, new_patch, new_stable, new_beta = parse_version(version)
+    new_stage = 99 if new_stable else new_beta
+    new_code = 10_000_000 + new_major * 10_000_000 + new_minor * 100_000 + new_patch * 100 + new_stage
+    if new_minor > 99 or new_patch > 999 or (not new_stable and new_beta > 98) or new_code > 2_100_000_000:
+        raise ValueError(f"Version {version} exceeds release version-code allocation")
 
     names = set()
     for member in workspace["members"]:
@@ -93,7 +114,7 @@ def bump(root, requested, dry_run=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="patch, minor, major, or an explicit MAJOR.MINOR.PATCH")
+    parser.add_argument("version", help="patch, minor, major, beta, or an explicit MAJOR.MINOR.PATCH[-beta.N]")
     parser.add_argument("--dry-run", action="store_true", help="validate and preview without writing")
     args = parser.parse_args()
     try:

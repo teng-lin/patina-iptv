@@ -831,7 +831,7 @@ pub mod app_updates {
         };
     }
     pub mod state {
-        pub use crate::update_model::{Frequency, Snapshot, Trigger};
+        pub use crate::update_model::{Channel, Frequency, Snapshot, Trigger};
     }
 }
 

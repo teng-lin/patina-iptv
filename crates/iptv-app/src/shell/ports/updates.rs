@@ -8,7 +8,7 @@ use iptv_runtime::Runtime;
 use nsh_core::prelude::set_clipboard_text;
 
 use crate::host::updates::{
-    self as host, Frequency, Metadata, Prompt, ReleaseCheck, Service, Snapshot, Trigger,
+    self as host, Channel, Frequency, Metadata, Prompt, ReleaseCheck, Service, Snapshot, Trigger,
     UpdatePrompts,
 };
 use crate::stores::ports::BoxFuture;
@@ -141,6 +141,17 @@ impl UpdatesPort for LiveUpdatesPort {
         }
     }
 
+    fn channel(&self) -> Channel {
+        Channel::from_setting(self.runtime.settings().choice(
+            iptv_settings::keys::APP_UPDATE_CHANNEL,
+            &iptv_settings::Target::Global,
+        ))
+    }
+
+    fn invalidate_cache(&self) {
+        self.service().invalidate_cache();
+    }
+
     fn automatic_install_supported(&self, metadata: Metadata) -> bool {
         host::automatic_install_supported(metadata)
     }
@@ -189,7 +200,10 @@ impl UpdatesPort for LiveUpdatesPort {
         frequency: Frequency,
         metadata: Metadata,
     ) -> Option<BoxFuture<()>> {
-        let fut = self.service().begin_check(trigger, frequency, metadata)?;
+        let channel = self.channel();
+        let fut = self
+            .service()
+            .begin_check(trigger, frequency, channel, metadata)?;
         Some(Box::pin(fut))
     }
 
@@ -207,11 +221,14 @@ impl UpdatesPort for LiveUpdatesPort {
         prompts: Rc<dyn UpdatePrompts>,
     ) -> BoxFuture<()> {
         let owner = Rc::clone(&self.runtime);
+        let channel = self.channel();
         Box::pin(async move {
             let prompts = DynPrompts(prompts);
-            let Some(result) =
-                host::until_update_cancelled(&prompts, host::action_for(&owner, metadata, &check))
-                    .await
+            let Some(result) = host::until_update_cancelled(
+                &prompts,
+                host::action_for(&owner, metadata, channel, &check),
+            )
+            .await
             else {
                 return;
             };

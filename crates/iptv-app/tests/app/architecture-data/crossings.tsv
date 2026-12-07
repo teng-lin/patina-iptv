@@ -1215,6 +1215,7 @@ shell	updates	hooks	workflow
 shell	updates	key	method
 shell	updates	notice_key	method
 shell	updates	notice_open	method
+shell	updates	on_settings_changed	method
 shell	updates	overlay_open	method
 shell	vod	back	method
 shell	vod	is_open	method
@@ -1234,6 +1235,7 @@ updates	chrome	touched	argument
 updates	guide	UpdatesHooks::format_timestamp	callback
 updates	navigation	settings_guarded	callback
 updates	playback	player::watch_time::flush	callback
+updates	shared	settings_version	trigger
 updates	shell	Overlay::AppUpdate.accessibility_covered	argument
 updates	shell	UpdatesHooks::no_other_overlay_open	callback
 updates	shell	desktop::close_after_shutdown	callback

@@ -37,8 +37,11 @@ def check_promotion(event, ref, selection, rehearsal, tag, run):
         return
     if (event, ref, selection, rehearsal) != ("workflow_dispatch", "refs/heads/master", "android-desktop", "false"):
         raise ValueError("promotion requires a manual Android and desktop release on master")
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag):
-        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH tag")
+    if not re.fullmatch(
+        r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-beta\.[1-9][0-9]*)?",
+        tag,
+    ):
+        raise ValueError("promotion requires an existing vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N tag")
     if not re.fullmatch(r"[1-9][0-9]*", run):
         raise ValueError("promotion requires a numeric master Validation run ID")
 
@@ -88,6 +91,8 @@ def check_changelog(root, ref):
         raise ValueError("release tag must match the workspace version")
     text = (root / "CHANGELOG.md").read_text()
     section = re.search(r"(?m)^## \[" + re.escape(version) + r"\](?:[^\n]*)\n(.*?)(?=^## |\Z)", text, re.S)
+    if section is None and "-beta." in version:
+        section = re.search(r"(?m)^## \[Unreleased\](?:[^\n]*)\n(.*?)(?=^## |\Z)", text, re.S)
     if section is None or not re.search(r"(?m)^- \S", section[1]):
         raise ValueError(f"CHANGELOG.md needs a nonempty [{version}] release section")
 

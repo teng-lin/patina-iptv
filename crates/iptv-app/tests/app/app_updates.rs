@@ -1871,3 +1871,50 @@ fn prompt_description(app: &mut super::Headless) -> String {
         })
         .expect("update instructions have rendered text")
 }
+
+#[test]
+fn update_channel_defaults_to_stable_and_beta_channel_offers_prereleases() {
+    let Some(home) = isolated!() else { return };
+    let api = Api::start();
+    let stable_entry = serde_json::json!({
+        "tag_name": "v9.8.7",
+        "draft": false,
+        "prerelease": false,
+        "html_url": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.8.7",
+        "body": "Stable notes for 9.8.7",
+        "published_at": "2026-12-01T12:00:00Z",
+        "assets": [],
+    });
+    let beta_entry = serde_json::json!({
+        "tag_name": "v9.9.0-beta.1",
+        "draft": false,
+        "prerelease": true,
+        "html_url": "https://github.com/teng-lin/patina-iptv/releases/tag/v9.9.0-beta.1",
+        "body": "Beta notes for 9.9.0-beta.1",
+        "published_at": "2026-12-05T12:00:00Z",
+        "assets": [],
+    });
+    let body = serde_json::to_string(&serde_json::json!([stable_entry, beta_entry])).unwrap();
+    api.serve(200, body);
+
+    // Default channel is Stable: beta pre-release is ignored.
+    let mut settings = Settings::new();
+    settings
+        .set("general.app_update_frequency", Value::choice("never"))
+        .unwrap();
+    let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
+    let app = &mut fixture.app;
+    about(app);
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    step(app.press("id:app-update-panel >> role:button[Close]"));
+    step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
+
+    // Switch Update channel to Beta in Settings -> General, then check again.
+    step(app.press("text:General"));
+    step(app.wait_for("text:Update channel"));
+    step(app.press("text:Update channel"));
+    step(app.wait_for("text:Beta"));
+    step(app.press("text:Beta"));
+    about(app);
+    step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.9.0-beta.1/"));
+}

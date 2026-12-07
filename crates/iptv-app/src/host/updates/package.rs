@@ -222,6 +222,7 @@ pub(super) fn installed(metadata: Metadata) -> iptv_runtime::app_updates::Instal
 pub(crate) async fn action_for(
     owner: &Rc<Runtime>,
     metadata: Metadata,
+    channel: super::Channel,
     check: &iptv_runtime::app_updates::github::ReleaseCheck,
 ) -> Result<Option<PackageAction>, &'static str> {
     use iptv_runtime::app_updates::{UpdateResult, github::ReleaseStatus};
@@ -242,7 +243,7 @@ pub(crate) async fn action_for(
     if !verified_updates(metadata.android_build) {
         return manual();
     }
-    let verified = owner.check_app_update(installed(metadata)).await;
+    let verified = owner.check_app_update(installed(metadata), channel).await;
     let UpdateResult::Available {
         version,
         asset,

@@ -53,12 +53,12 @@ desktop-file-validate "$stage/usr/share/applications/$id.desktop"
 # not add its dispatch library to native package requirements.
 for format in deb rpm pacman; do
   case "$format" in
-    deb) deps=(--depends 'libc6 (>= 2.39)' --depends 'libgtk-4-1 (>= 4.14)' --depends libdbus-1-3 --depends libfontconfig1 --depends libva-drm2 --depends libssl3t64 --depends libva2 --depends libasound2t64 --depends libpipewire-0.3-0t64 --depends libpulse0 --depends libstdc++6 --depends libgles2 --depends libgstreamer1.0-0 --depends libgstreamer-plugins-base1.0-0); extension=deb;;
-    rpm) deps=(--depends 'glibc >= 2.39' --depends 'gtk4 >= 4.14' --depends dbus-libs --depends 'libfontconfig.so.1()(64bit)' --depends 'libva-drm.so.2()(64bit)' --depends 'libssl.so.3()(64bit)' --depends 'libva.so.2()(64bit)' --depends 'libasound.so.2()(64bit)' --depends 'libpipewire-0.3.so.0()(64bit)' --depends 'libpulse.so.0()(64bit)' --depends 'libstdc++.so.6()(64bit)' --depends libglvnd-gles --depends gstreamer1 --depends gstreamer1-plugins-base); extension=rpm;;
-    pacman) deps=(--depends 'glibc>=2.39' --depends 'gtk4>=4.14' --depends dbus --depends fontconfig --depends libva --depends openssl --depends alsa-lib --depends libpipewire --depends libpulse --depends libstdc++ --depends libglvnd --depends gstreamer --depends gst-plugins-base-libs --pacman-compression zstd); extension=pkg.tar.zst;;
+    deb) deps=(--depends 'libc6 (>= 2.39)' --depends 'libgtk-4-1 (>= 4.14)' --depends libdbus-1-3 --depends libfontconfig1 --depends libva-drm2 --depends libssl3t64 --depends libva2 --depends libasound2t64 --depends libpipewire-0.3-0t64 --depends libpulse0 --depends libstdc++6 --depends libgles2 --depends libgstreamer1.0-0 --depends libgstreamer-plugins-base1.0-0); extension=deb; pkg_version="${VERSION/-beta./~beta.}";;
+    rpm) deps=(--depends 'glibc >= 2.39' --depends 'gtk4 >= 4.14' --depends dbus-libs --depends 'libfontconfig.so.1()(64bit)' --depends 'libva-drm.so.2()(64bit)' --depends 'libssl.so.3()(64bit)' --depends 'libva.so.2()(64bit)' --depends 'libasound.so.2()(64bit)' --depends 'libpipewire-0.3.so.0()(64bit)' --depends 'libpulse.so.0()(64bit)' --depends 'libstdc++.so.6()(64bit)' --depends libglvnd-gles --depends gstreamer1 --depends gstreamer1-plugins-base); extension=rpm; pkg_version="${VERSION/-beta./~beta.}";;
+    pacman) deps=(--depends 'glibc>=2.39' --depends 'gtk4>=4.14' --depends dbus --depends fontconfig --depends libva --depends openssl --depends alsa-lib --depends libpipewire --depends libpulse --depends libstdc++ --depends libglvnd --depends gstreamer --depends gst-plugins-base-libs --pacman-compression zstd); extension=pkg.tar.zst; pkg_version="${VERSION/-beta./beta}";;
   esac
   printf '%s\n' "$format" > "$stage/opt/patina/patina-package"
-  fpm --force -s dir -t "$format" -n patina -v "$VERSION" --license "$license" \
+  fpm --force -s dir -t "$format" -n patina -v "$pkg_version" --license "$license" \
     --url https://github.com/teng-lin/patina-iptv \
     --description 'Patina IPTV player' --maintainer 'Patina maintainers' \
     "${deps[@]}" -C "$stage" -p "$out/Patina-$VERSION-linux-x86_64.$extension" .

@@ -5,16 +5,38 @@ import re
 from pathlib import Path
 import tomllib
 
+VERSION_RE = re.compile(
+    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?"
+)
+
+
+def parse_version(version):
+    match = VERSION_RE.fullmatch(version or "")
+    if not match:
+        raise ValueError("Android distribution requires MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N")
+    major, minor, patch = int(match[1]), int(match[2]), int(match[3])
+    beta = int(match[4]) if match[4] is not None else None
+    return major, minor, patch, beta
+
+
 def android_version_code(version):
-    # Reserve a higher range than the historical workflow-run counters. A
-    # version has identical upgrade metadata in master, tag and manual builds.
-    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
-        raise ValueError("Android distribution requires a numeric workspace version")
-    major, minor, patch = map(int, version.split('.'))
-    code = 1_000_000 + major * 1_000_000 + minor * 1_000 + patch
-    if minor > 999 or patch > 999 or code > 2_100_000_000:
+    # Reserve a higher range than the historical 1_000_000 scheme and allocate
+    # 1..=98 for -beta.N below 99 (stable), so 0.3.0-beta.1 < 0.3.0-beta.2 < 0.3.0.
+    major, minor, patch, beta = parse_version(version)
+    stage = 99 if beta is None else beta
+    code = 10_000_000 + major * 10_000_000 + minor * 100_000 + patch * 100 + stage
+    if minor > 99 or patch > 999 or (beta is not None and beta > 98) or code > 2_100_000_000:
         raise ValueError("workspace version exceeds Android version-code allocation")
     return code
+
+
+def sparkle_version(version):
+    # Sparkle's SUStandardVersionComparator ignores everything after '-', so
+    # encode beta.N (1..=98) below 99 (stable) in a 4th numeric component.
+    android_version_code(version)
+    major, minor, patch, beta = parse_version(version)
+    stage = 99 if beta is None else beta
+    return f"{major}.{minor}.{patch}.{stage}"
 
 
 def main():

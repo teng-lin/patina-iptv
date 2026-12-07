@@ -25,6 +25,7 @@ pub struct BindingsKey(pub(crate) &'static str);
 pub const LANGUAGE: TextKey = TextKey("general.language");
 pub const CLOCK: EnumKey = EnumKey("general.clock");
 pub const APP_UPDATE_FREQUENCY: EnumKey = EnumKey("general.app_update_frequency");
+pub const APP_UPDATE_CHANNEL: EnumKey = EnumKey("general.app_update_channel");
 pub const PLAYBACK_DIAGNOSTICS: BoolKey = BoolKey("general.playback_diagnostics");
 pub const AIRPLAY_CASTING: BoolKey = BoolKey("general.airplay_casting");
 pub const CHROMECAST_HTTP_RELAY: BoolKey = BoolKey("general.chromecast_http_relay");
@@ -101,6 +102,7 @@ pub const ALL: &[(&str, &str)] = &[
     (LANGUAGE.0, "text"),
     (CLOCK.0, "enum"),
     (APP_UPDATE_FREQUENCY.0, "enum"),
+    (APP_UPDATE_CHANNEL.0, "enum"),
     (PLAYBACK_DIAGNOSTICS.0, "bool"),
     (AIRPLAY_CASTING.0, "bool"),
     (CHROMECAST_HTTP_RELAY.0, "bool"),

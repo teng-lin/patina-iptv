@@ -11,8 +11,8 @@ use nsh_core::element::Root;
 use nsh_core::prelude::*;
 
 use crate::host::updates::{
-    CheckError, Frequency, Metadata, Prompt, PromptAction, ReleaseCheck, ReleaseStatus, Snapshot,
-    Trigger, UpdatePrompts,
+    Channel, CheckError, Frequency, Metadata, Prompt, PromptAction, ReleaseCheck, ReleaseStatus,
+    Snapshot, Trigger, UpdatePrompts,
 };
 use crate::stores::{
     ports::{BoxFuture, NoticePort, StoreNotice, TaskPort},
@@ -31,6 +31,8 @@ pub(crate) struct FakeUpdatesState {
     pub(crate) progress: Cell<Option<(u64, u64)>>,
     pub(crate) pending_url: RefCell<Option<String>>,
     pub(crate) frequency: Cell<Frequency>,
+    pub(crate) channel: Cell<Channel>,
+    pub(crate) cache_invalidated: Cell<usize>,
     pub(crate) automatic_install: Cell<bool>,
     pub(crate) verified_instructions: Cell<bool>,
     pub(crate) can_cancel_install: Cell<bool>,
@@ -65,6 +67,8 @@ impl Default for FakeUpdatesState {
             progress: Cell::new(None),
             pending_url: RefCell::new(None),
             frequency: Cell::new(Frequency::Daily),
+            channel: Cell::new(Channel::Stable),
+            cache_invalidated: Cell::new(0),
             automatic_install: Cell::new(true),
             verified_instructions: Cell::new(false),
             can_cancel_install: Cell::new(true),
@@ -133,6 +137,20 @@ impl UpdatesPort for FakeUpdatesPort {
 
     fn frequency(&self) -> Frequency {
         self.state.frequency.get()
+    }
+
+    fn channel(&self) -> Channel {
+        self.state.channel.get()
+    }
+
+    fn invalidate_cache(&self) {
+        self.state
+            .cache_invalidated
+            .set(self.state.cache_invalidated.get() + 1);
+        let mut snap = self.state.snapshot.borrow_mut();
+        snap.cached = None;
+        snap.error = None;
+        snap.notice = None;
     }
 
     fn automatic_install_supported(&self, _metadata: Metadata) -> bool {
@@ -322,6 +340,7 @@ fn UpdatesFixture(props: UpdatesFixtureProps) -> impl IntoElement {
         "panel_fact" => check_panel_fact_tracks_release_states_and_errors(),
         "notice" => check_notice_respects_other_overlays_and_accept_opens_dialog(),
         "install_prompt" => check_install_prompt_and_skip_flow_through_fake_port(),
+        "channel_change" => check_channel_change_and_beta_labels(),
         other => panic!("unknown updates test case {other}"),
     }
     view().child(text("Updates store checks finished"))
@@ -405,6 +424,51 @@ fn check_notice_respects_other_overlays_and_accept_opens_dialog() {
 
     store.close();
     assert!(!store.is_open());
+}
+
+#[test]
+fn updates_store_channel_change_invalidates_cache_and_formats_beta_states() {
+    run_updates_fixture("channel_change");
+}
+
+fn check_channel_change_and_beta_labels() {
+    let port = FakeUpdatesPort::default();
+    let tasks = FakeTasks::default();
+    let notices = RecordingNotices::default();
+    port.state.snapshot.borrow_mut().cached = Some(available_release("0.4.0-beta.1"));
+    let store = UpdatesStore::new(port.clone(), tasks, notices, hooks());
+    store.bind();
+
+    // Beta update gets a distinct status label.
+    assert_eq!(store.panel_fact().status, "Beta update available");
+
+    // Installed beta ahead of stable gets a distinct status label.
+    port.state.snapshot.borrow_mut().cached = Some(ReleaseCheck {
+        installed_version: "0.4.0-beta.1".into(),
+        status: ReleaseStatus::Ahead,
+        release: ReleaseInfo {
+            version: "0.3.0".into(),
+            notes: "Stable notes".into(),
+            published_at: None,
+            url: "https://github.com/teng-lin/patina-iptv/releases/tag/v0.3.0".into(),
+            download: None,
+        },
+    });
+    assert_eq!(
+        store.panel_fact().status,
+        "This beta build is ahead of the latest stable release."
+    );
+
+    // Unrelated settings change does not invalidate the cache.
+    store.on_settings_changed();
+    assert_eq!(port.state.cache_invalidated.get(), 0);
+    assert!(port.state.snapshot.borrow().cached.is_some());
+
+    // Changing the update channel invalidates cached results immediately.
+    port.state.channel.set(Channel::Beta);
+    store.on_settings_changed();
+    assert_eq!(port.state.cache_invalidated.get(), 1);
+    assert!(port.state.snapshot.borrow().cached.is_none());
 }
 
 #[test]

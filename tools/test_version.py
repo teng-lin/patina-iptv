@@ -98,6 +98,20 @@ class VersionTests(unittest.TestCase):
             bump_version.bump(self.root, "patch")
         self.assertEqual(before, self.snapshot())
 
+    def test_beta_bump_and_graduation_to_stable(self):
+        self.assertEqual(bump_version.bump(self.root, "beta"), ("1.2.3", "1.3.0-beta.1"))
+        self.assertEqual(bump_version.bump(self.root, "beta"), ("1.3.0-beta.1", "1.3.0-beta.2"))
+        # Graduating from beta to the matching stable version.
+        self.assertEqual(bump_version.bump(self.root, "patch"), ("1.3.0-beta.2", "1.3.0"))
+        # Explicit beta version and invalid pre-release / allocation rejection.
+        self.assertEqual(bump_version.bump(self.root, "1.3.1-beta.1"), ("1.3.0", "1.3.1-beta.1"))
+        self.assertEqual(bump_version.bump(self.root, "1.3.1-beta.98"), ("1.3.1-beta.1", "1.3.1-beta.98"))
+        before = self.snapshot()
+        for invalid in ("beta", "1.3.1-beta.99", "1.3.1-beta.0", "1.3.1-beta.01", "1.3.1-alpha.1", "1.3.0"):
+            with self.assertRaises(ValueError):
+                bump_version.bump(self.root, invalid)
+        self.assertEqual(before, self.snapshot())
+
     def test_stale_lockfile_never_writes(self):
         path = self.root / "Cargo.lock"
         path.write_text(path.read_text().replace('version = "1.2.3"', 'version = "1.0.0"'))

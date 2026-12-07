@@ -98,6 +98,12 @@ pub static APP_UPDATE_FREQUENCY: Choices = Choices {
     variants: &["never", "on_launch", "daily", "weekly", "monthly"],
 };
 
+/// Which release stream to check for app updates. Defaults to stable.
+pub static APP_UPDATE_CHANNEL: Choices = Choices {
+    family: "app_update_channel",
+    variants: &["stable", "beta"],
+};
+
 pub static SIZE: Choices = Choices {
     family: "size",
     variants: &["small", "medium", "large", "extra_large"],
@@ -245,6 +251,7 @@ pub static ALL: &[&Choices] = &[
     &VOD_SORT,
     &GUIDE_UPDATE,
     &APP_UPDATE_FREQUENCY,
+    &APP_UPDATE_CHANNEL,
     &SIZE,
     &CLOCK_SIZE,
     &LEVEL,

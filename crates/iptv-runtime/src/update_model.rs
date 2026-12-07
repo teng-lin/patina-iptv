@@ -19,6 +19,13 @@ pub struct ReleaseInfo {
     pub download: Option<DownloadLink>,
 }
 
+impl ReleaseInfo {
+    /// Whether this release is a pre-release (e.g. `0.3.0-beta.1`).
+    pub fn is_prerelease(&self) -> bool {
+        self.version.contains('-')
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReleaseStatus {
     Current,
@@ -50,6 +57,22 @@ pub enum CheckError {
     /// A signed release manifest was found, but it did not verify or is
     /// older than one this installation already accepted.
     Unverified,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Channel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+impl Channel {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "beta" => Self::Beta,
+            _ => Self::Stable,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -152,6 +152,13 @@ pub static GENERAL: &[Setting] = &[
         choice(&APP_UPDATE_FREQUENCY, "on_launch"),
         key("How often to check for new app versions. Downloads and installation require confirmation."),
     ),
+    // default: ours
+    general(
+        "updates",
+        "general.app_update_channel",
+        choice(&APP_UPDATE_CHANNEL, "stable"),
+        key("Which app releases to check for. Opting out of beta waits for the next stable release."),
+    ),
     // Legacy backup key; never grants permission to download or install.
     general(
         "updates",

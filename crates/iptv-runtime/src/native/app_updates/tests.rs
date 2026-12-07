@@ -1,4 +1,5 @@
 use super::*;
+use crate::update_model::Channel;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -18,7 +19,7 @@ fn installed() -> InstalledPackage {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(10_008_006),
+        android_code: Some(100_800_699),
         minimum: json!({"androidApi": 30}),
     }
 }
@@ -57,9 +58,9 @@ async fn dropping_the_authorization_caller_cancels_the_held_worker_and_its_priva
 #[test]
 fn respects_version_package_architecture_and_minimums() {
     let fixture = release();
-    let select = |p| selection::select(&fixture, p).unwrap();
+    let select = |p| selection::select(&fixture, p, Channel::Stable).unwrap();
     let mut package = installed();
-    package.android_code = Some(10_008_008);
+    package.android_code = Some(100_800_899);
     assert_eq!(select(package), UpdateResult::NoCompatiblePackage);
     for update in [
         |p: &mut InstalledPackage| p.minimum = json!({"androidApi":25}),
@@ -234,7 +235,9 @@ fn desktop_packages_require_the_matching_artifact_and_report_publisher_status() 
                 "url": url, "length": 9, "sha256": "0".repeat(64), "signing": "preview",
             }]
         });
-        let select = |index: &serde_json::Value| selection::select(index, installed.clone());
+        let select = |index: &serde_json::Value| {
+            selection::select(index, installed.clone(), Channel::Stable)
+        };
         for status in ["preview", "signed"] {
             index["packages"][0]["signing"] = json!(status);
             let Some(UpdateResult::Available { asset, preview, .. }) = select(&index) else {
@@ -263,7 +266,7 @@ fn a_newer_desktop_requirement_needs_manual_confirmation() {
     package.architecture = "arm64";
     package.minimum = json!({"macos":"14.0"});
     assert_eq!(
-        selection::select(&index, package),
+        selection::select(&index, package, Channel::Stable),
         Some(UpdateResult::RequirementsUnconfirmed)
     );
 }
@@ -275,7 +278,7 @@ fn the_selected_package_carries_the_signed_summary_and_refuses_inconsistent_rele
         summary,
         asset,
         ..
-    }) = selection::select(&release(), installed())
+    }) = selection::select(&release(), installed(), Channel::Stable)
     else {
         panic!("expected the synthetic Android package");
     };
@@ -296,13 +299,71 @@ fn the_selected_package_carries_the_signed_summary_and_refuses_inconsistent_rele
     ] {
         let mut release = release();
         release[field] = value;
-        assert_eq!(selection::select(&release, installed()), None, "{field}");
+        assert_eq!(
+            selection::select(&release, installed(), Channel::Stable),
+            None,
+            "{field}"
+        );
     }
     // Two entries for this platform and format are ambiguous, never a choice.
     let mut release = release();
     let first = release["packages"][0].clone();
     release["packages"].as_array_mut().unwrap().push(first);
-    assert_eq!(selection::select(&release, installed()), None);
+    assert_eq!(
+        selection::select(&release, installed(), Channel::Stable),
+        None
+    );
+}
+
+#[test]
+fn beta_versions_precede_stable_and_are_rejected_on_stable_channel() {
+    let b1 = selection::version("0.3.0-beta.1").unwrap();
+    let b2 = selection::version("0.3.0-beta.2").unwrap();
+    let stable = selection::version("0.3.0").unwrap();
+    assert!(b1 < b2);
+    assert!(b2 < stable);
+    assert!(b1.is_prerelease());
+    assert!(!stable.is_prerelease());
+    for invalid in [
+        "0.3.0-beta.0",
+        "0.3.0-beta.01",
+        "0.3.0-alpha.1",
+        "0.3.0-rc.1",
+    ] {
+        assert!(selection::version(invalid).is_none(), "{invalid}");
+    }
+
+    let mut beta_manifest = release();
+    beta_manifest["version"] = json!("9.9.0-beta.1");
+    beta_manifest["tag"] = json!("v9.9.0-beta.1");
+    beta_manifest["notes"] =
+        json!("https://github.com/teng-lin/patina-iptv/releases/tag/v9.9.0-beta.1");
+    beta_manifest["packages"][0]["url"] = json!(
+        "https://github.com/teng-lin/patina-iptv/releases/download/v9.9.0-beta.1/Patina-9.9.0-beta.1-android-tablet-tv.apk"
+    );
+    beta_manifest["packages"][0]["versionCode"] = json!(109_900_001);
+
+    // Stable channel refuses a beta manifest outright.
+    assert_eq!(
+        selection::select(&beta_manifest, installed(), Channel::Stable),
+        None
+    );
+    // Beta channel accepts it.
+    let Some(UpdateResult::Available { version, .. }) =
+        selection::select(&beta_manifest, installed(), Channel::Beta)
+    else {
+        panic!("expected beta package");
+    };
+    assert_eq!(version, "9.9.0-beta.1");
+
+    // An installation on 9.9.0-beta.1 that switches back to Stable (9.8.7) is never downgraded.
+    let mut on_beta = installed();
+    on_beta.version = "9.9.0-beta.1";
+    on_beta.android_code = Some(109_900_001);
+    assert_eq!(
+        selection::select(&release(), on_beta, Channel::Stable),
+        Some(UpdateResult::Current)
+    );
 }
 
 #[test]

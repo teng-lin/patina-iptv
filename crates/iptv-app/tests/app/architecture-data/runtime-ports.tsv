@@ -318,8 +318,10 @@ updates	available
 updates	begin_check
 updates	can_cancel_install
 updates	cancel_download
+updates	channel
 updates	copy_clipboard
 updates	frequency
+updates	invalidate_cache
 updates	manual_check_pending
 updates	metadata
 updates	open_download_url

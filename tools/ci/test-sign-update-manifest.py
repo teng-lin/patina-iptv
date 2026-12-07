@@ -113,6 +113,7 @@ def with_appimage(value, image):
 def fixtures():
     current, successor, unknown = synthetic_key("current"), synthetic_key("successor"), synthetic_key("unknown")
     older, newer = manifest.encode(release("9.8.7")), manifest.encode(release("9.8.8", ("android",)))
+    beta = manifest.encode(release("9.9.0-beta.1", ("android",)))
     image = synthetic_appimage("9.8.7")
     appimage = manifest.encode(with_appimage(release("9.8.7"), image))
     files = {
@@ -127,6 +128,8 @@ def fixtures():
         "9.8.8.json": newer,
         # A planned rotation: the successor key signs the next release.
         "9.8.8.json.minisig": manifest.sign(newer, *successor, manifest.trusted_comment("9.8.8")),
+        "9.9.0-beta.1.json": beta,
+        "9.9.0-beta.1.json.minisig": manifest.sign(beta, *current, manifest.trusted_comment("9.9.0-beta.1")),
         "9.8.7.legacy.minisig": legacy_sign(older, *current, manifest.trusted_comment("9.8.7")),
         "9.8.7.other-version.minisig": manifest.sign(older, *current, manifest.trusted_comment("9.8.8")),
         "9.8.7.other-purpose.minisig": manifest.sign(older, *current, "patina-sparkle-appcast v1 9.8.7"),

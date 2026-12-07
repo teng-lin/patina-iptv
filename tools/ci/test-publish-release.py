@@ -34,7 +34,8 @@ if arguments[:2] == ["release", "list"]:
         sys.exit("HTTP 502: synthetic outage")
     print(json.dumps(state.get("others", [])))
     sys.exit(0)
-if arguments[:2] != ["release", arguments[1]] or arguments[2] != "v9.8.7":
+expected_tag = state.get("tag", "v9.8.7")
+if arguments[:2] != ["release", arguments[1]] or arguments[2] != expected_tag:
     sys.exit("unexpected gh call")
 action = arguments[1]
 if state.get("fail") == action:
@@ -42,7 +43,7 @@ if state.get("fail") == action:
 if action == "view":
     if state["release"] == "absent":
         sys.exit("release not found")
-    print(json.dumps({"isDraft": state["release"] == "draft", "tagName": "v9.8.7",
+    print(json.dumps({"isDraft": state["release"] == "draft", "tagName": expected_tag,
                       "assets": [{"name": name} for name in state.get("assets", [])]}))
 elif action == "create":
     if state["release"] != "absent" or "--draft" not in arguments or "--verify-tag" not in arguments:
@@ -71,6 +72,7 @@ elif action == "edit":
         state["release"] = "public"
         state["published"] = state.get("published", 0) + 1
         state["latest"] = [a for a in arguments if a.startswith("--latest")]
+        state["prerelease"] = [a for a in arguments if a.startswith("--prerelease")]
 state_file.write_text(json.dumps(state))
 '''
 
@@ -148,6 +150,21 @@ class Publishing(unittest.TestCase):
                 result = self.run_script("publish")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.state()["latest"], [latest])
+
+    def test_beta_tag_publishes_as_prerelease_and_never_takes_latest(self):
+        beta_tag = "v9.9.0-beta.1"
+        env = dict(self.environment, GITHUB_REF="refs/tags/" + beta_tag)
+        self.release("absent", tag=beta_tag)
+        checksums = subprocess.run([sys.executable, str(SCRIPT), "checksums", str(self.dist), beta_tag],
+                                   env=env, capture_output=True, text=True)
+        self.assertEqual(checksums.returncode, 0, checksums.stderr)
+        self.release("absent", tag=beta_tag)
+        result = subprocess.run([sys.executable, str(SCRIPT), "publish", str(self.dist), beta_tag],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.actions(), ["view", "create", "upload", "view", "edit"])
+        self.assertEqual(self.state()["latest"], ["--latest=false"])
+        self.assertEqual(self.state()["prerelease"], ["--prerelease=true"])
 
     def test_an_unreadable_release_list_does_not_publish(self):
         self.checksums()

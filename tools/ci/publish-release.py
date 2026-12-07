@@ -169,6 +169,13 @@ def stable_version(tag):
     return tuple(map(int, match.groups())) if match else None
 
 
+def is_beta_tag(tag):
+    return re.fullmatch(
+        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.([1-9][0-9]*)",
+        tag or "",
+    ) is not None
+
+
 def highest_stable(tag):
     """Whether `tag` is above every other published stable vMAJOR.MINOR.PATCH release."""
     version = stable_version(tag)
@@ -208,12 +215,17 @@ def publish(directory, tag, notes=None, rehearsal=False):
     for name in sorted(set(present) - {path.name for path in files}):
         must("release", "delete-asset", tag, name, "--yes")
     if not rehearsal:
-        # The app finds new releases through GitHub's "Latest" label
-        # (releases/latest/download/update.json), and refuses a manifest older
-        # than one it accepted. A maintenance release of an older line must
-        # never take the label from a higher version.
-        latest = "true" if highest_stable(tag) else "false"
-        must("release", "edit", tag, "--draft=false", f"--latest={latest}")
+        if is_beta_tag(tag):
+            # Beta releases are always published as GitHub Pre-releases so
+            # stable clients reading releases/latest/download/update.json never see them.
+            must("release", "edit", tag, "--draft=false", "--prerelease=true", "--latest=false")
+        else:
+            # The app finds new stable releases through GitHub's "Latest" label
+            # (releases/latest/download/update.json), and refuses a manifest older
+            # than one it accepted. A maintenance release of an older line must
+            # never take the label from a higher version.
+            latest = "true" if highest_stable(tag) else "false"
+            must("release", "edit", tag, "--draft=false", f"--latest={latest}")
 
 
 def main(arguments):

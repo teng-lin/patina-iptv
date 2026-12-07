@@ -66,7 +66,7 @@ fn asset() -> ReleaseAsset {
     ))
     .unwrap();
     let Some(UpdateResult::Available { asset, .. }) =
-        super::super::selection::select(&release, installed)
+        super::super::selection::select(&release, installed, crate::update_model::Channel::Stable)
     else {
         panic!("expected synthetic selected package");
     };

@@ -26,7 +26,9 @@ const MAX_PAGES: usize = 10;
 const MAX_BODY: usize = 2 << 20;
 const DEADLINE: Duration = Duration::from_secs(45);
 
-pub use crate::update_model::{CheckError, DownloadLink, ReleaseCheck, ReleaseInfo, ReleaseStatus};
+pub use crate::update_model::{
+    Channel, CheckError, DownloadLink, ReleaseCheck, ReleaseInfo, ReleaseStatus,
+};
 
 impl crate::Runtime {
     /// Runs a bounded public GitHub check on this owner's worker. Provider
@@ -34,13 +36,45 @@ impl crate::Runtime {
     pub async fn check_github_release(
         &self,
         installed: InstalledPackage,
+        channel: Channel,
     ) -> Result<ReleaseCheck, CheckError> {
-        let floor = super::manifest::floor_path(self.data_dir());
+        let floor = super::manifest::floor_path(self.data_dir(), channel);
         self.services()
             .spawn(async move {
                 let keys = super::manifest::Keys::embedded();
-                let manifest = super::manifest::latest(&keys, &floor).await;
-                resolve(manifest, installed, discover).await
+                match channel {
+                    Channel::Stable => {
+                        let manifest = super::manifest::latest(&keys, &floor, channel).await;
+                        resolve(manifest, installed, channel, |installed| {
+                            discover(installed, channel)
+                        })
+                        .await
+                    }
+                    Channel::Beta => {
+                        // Discover the highest eligible release once so a rate
+                        // limit, timeout, or missing manifest never hits the
+                        // GitHub releases API a second time.
+                        let current = parse_version(installed.version)
+                            .ok_or(CheckError::InvalidInstalledVersion)?;
+                        let (version, release) = discover_latest_release(Channel::Beta).await?;
+                        let tag = release["tag_name"]
+                            .as_str()
+                            .ok_or(CheckError::InvalidResponse)?;
+                        let manifest =
+                            super::manifest::latest_for_tag(&keys, &floor, tag, Channel::Beta)
+                                .await;
+                        resolve(
+                            manifest,
+                            installed,
+                            Channel::Beta,
+                            move |installed| async move {
+                                let installed = installed.packaged();
+                                describe(current, version, release, &installed)
+                            },
+                        )
+                        .await
+                    }
+                }
             })
             .await
             .map_err(|_| CheckError::Network)?
@@ -51,10 +85,11 @@ impl crate::Runtime {
 async fn resolve<F: std::future::Future<Output = Result<ReleaseCheck, CheckError>>>(
     manifest: Result<Value, super::manifest::Failure>,
     installed: InstalledPackage,
+    channel: Channel,
     fallback: impl FnOnce(InstalledPackage) -> F,
 ) -> Result<ReleaseCheck, CheckError> {
     match manifest {
-        Ok(release) => from_manifest(&release, installed),
+        Ok(release) => from_manifest(&release, installed, channel),
         // A manifest that does not verify is an error, never a reason to
         // show unauthenticated release information instead.
         Err(super::manifest::Failure::Rejected) => Err(CheckError::Unverified),
@@ -64,10 +99,17 @@ async fn resolve<F: std::future::Future<Output = Result<ReleaseCheck, CheckError
 
 /// Release information from a verified manifest. Its summary is the release
 /// notes: devices without a browser cannot open the release page.
-fn from_manifest(release: &Value, installed: InstalledPackage) -> Result<ReleaseCheck, CheckError> {
+fn from_manifest(
+    release: &Value,
+    installed: InstalledPackage,
+    channel: Channel,
+) -> Result<ReleaseCheck, CheckError> {
     let current = parse_version(installed.version).ok_or(CheckError::InvalidInstalledVersion)?;
     let installed = installed.packaged();
     let text = release["version"].as_str().ok_or(CheckError::Unverified)?;
+    if super::selection::version_for_channel(text, channel).is_none() {
+        return Err(CheckError::Unverified);
+    }
     let latest = parse_version(text).ok_or(CheckError::Unverified)?;
     let tag = format!("v{latest}");
     let url = format!("{RELEASES}/tag/{tag}");
@@ -119,12 +161,40 @@ fn from_manifest(release: &Value, installed: InstalledPackage) -> Result<Release
     })
 }
 
-/// Checks stable releases using semantic version precedence, not publication
-/// order. Re-publishing an older maintenance release cannot offer a downgrade.
-pub async fn discover(installed: InstalledPackage) -> Result<ReleaseCheck, CheckError> {
+/// Checks releases on `channel` using semantic version precedence, not
+/// publication order. Re-publishing an older maintenance release cannot offer
+/// a downgrade.
+pub async fn discover(
+    installed: InstalledPackage,
+    channel: Channel,
+) -> Result<ReleaseCheck, CheckError> {
     let (endpoint, public_only) = endpoint()?;
     let client = NetClient::new(config()).map_err(|_| CheckError::Network)?;
-    check(&client, &endpoint, public_only, installed, DEADLINE).await
+    check(
+        &client,
+        &endpoint,
+        public_only,
+        installed,
+        channel,
+        DEADLINE,
+    )
+    .await
+}
+
+/// Returns the highest release eligible on `channel` from the GitHub API.
+async fn discover_latest_release(channel: Channel) -> Result<(Version, Value), CheckError> {
+    let (endpoint, public_only) = endpoint()?;
+    let client = NetClient::new(config()).map_err(|_| CheckError::Network)?;
+    find_latest_release(&client, &endpoint, public_only, channel, DEADLINE).await
+}
+
+/// Returns the highest release tag eligible on `channel` from the GitHub API.
+pub(super) async fn latest_tag(channel: Channel) -> Result<String, CheckError> {
+    let (_, release) = discover_latest_release(channel).await?;
+    release["tag_name"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(CheckError::InvalidResponse)
 }
 
 fn config() -> NetConfig {
@@ -178,15 +248,13 @@ pub(super) fn fixture_endpoint(value: &str) -> bool {
         && url.fragment().is_none()
 }
 
-async fn check(
+async fn find_latest_release(
     client: &NetClient,
     endpoint: &str,
     public_only: bool,
-    installed: InstalledPackage,
+    channel: Channel,
     deadline: Duration,
-) -> Result<ReleaseCheck, CheckError> {
-    let current = parse_version(installed.version).ok_or(CheckError::InvalidInstalledVersion)?;
-    let installed = installed.packaged();
+) -> Result<(Version, Value), CheckError> {
     tokio::time::timeout(deadline, async {
         let mut latest: Option<(Version, Value)> = None;
         for page in 1..=MAX_PAGES {
@@ -221,14 +289,26 @@ async fn check(
                 let prerelease = release["prerelease"]
                     .as_bool()
                     .ok_or(CheckError::InvalidResponse)?;
-                if draft || prerelease {
+                if draft {
+                    continue;
+                }
+                if channel == Channel::Stable && prerelease {
                     continue;
                 }
                 let tag = release["tag_name"]
                     .as_str()
                     .ok_or(CheckError::InvalidResponse)?;
-                let Some(version) = parse_version(tag).filter(|version| version.pre.is_empty())
-                else {
+                let Some(stripped) = tag.strip_prefix('v') else {
+                    continue;
+                };
+                let Some(parsed) = super::selection::version_for_channel(stripped, channel) else {
+                    continue;
+                };
+                // A GitHub prerelease flag must agree with the version's -beta.N suffix.
+                if prerelease != parsed.is_prerelease() {
+                    continue;
+                }
+                let Some(version) = parse_version(tag) else {
                     continue;
                 };
                 if latest.as_ref().is_none_or(|(previous, _)| {
@@ -238,8 +318,7 @@ async fn check(
                 }
             }
             if releases.len() < PAGE_SIZE {
-                let (version, release) = latest.ok_or(CheckError::NoStableRelease)?;
-                return describe(current, version, release, &installed);
+                return latest.ok_or(CheckError::NoStableRelease);
             }
         }
         // Do not report "up to date" after truncating a repository's history.
@@ -247,6 +326,21 @@ async fn check(
     })
     .await
     .map_err(|_| CheckError::Timeout)?
+}
+
+async fn check(
+    client: &NetClient,
+    endpoint: &str,
+    public_only: bool,
+    installed: InstalledPackage,
+    channel: Channel,
+    deadline: Duration,
+) -> Result<ReleaseCheck, CheckError> {
+    let current = parse_version(installed.version).ok_or(CheckError::InvalidInstalledVersion)?;
+    let installed = installed.packaged();
+    let (version, release) =
+        find_latest_release(client, endpoint, public_only, channel, deadline).await?;
+    describe(current, version, release, &installed)
 }
 
 fn parse_version(value: &str) -> Option<Version> {

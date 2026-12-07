@@ -105,8 +105,16 @@ async fn received(worker: JoinHandle<Vec<String>>) -> Vec<String> {
 }
 
 async fn get(endpoint: &str, installed: InstalledPackage) -> Result<ReleaseCheck, CheckError> {
+    get_on(endpoint, installed, Channel::Stable).await
+}
+
+async fn get_on(
+    endpoint: &str,
+    installed: InstalledPackage,
+    channel: Channel,
+) -> Result<ReleaseCheck, CheckError> {
     let client = NetClient::new(config()).unwrap();
-    check(&client, endpoint, false, installed, DEADLINE).await
+    check(&client, endpoint, false, installed, channel, DEADLINE).await
 }
 
 #[tokio::test]
@@ -378,7 +386,15 @@ async fn reports_network_rate_limit_timeout_and_invalid_responses_as_errors() {
             // may cancel before a connection or complete headers ever arrive.
         });
         let client = NetClient::new(config()).unwrap();
-        let result = check(&client, &endpoint, false, installed("0.1.9"), deadline).await;
+        let result = check(
+            &client,
+            &endpoint,
+            false,
+            installed("0.1.9"),
+            Channel::Stable,
+            deadline,
+        )
+        .await;
         stop.send(()).unwrap();
         tokio::task::spawn_blocking(move || worker.join().unwrap())
             .await
@@ -505,9 +521,14 @@ fn verified_release() -> Value {
 async fn a_verified_manifest_decides_and_only_an_unreadable_one_falls_back() {
     use super::super::manifest::Failure;
     let unused = |_| async { panic!("the API is not asked when a manifest decides") };
-    let check = resolve(Ok(verified_release()), installed("9.8.6"), unused)
-        .await
-        .unwrap();
+    let check = resolve(
+        Ok(verified_release()),
+        installed("9.8.6"),
+        Channel::Stable,
+        unused,
+    )
+    .await
+    .unwrap();
     assert_eq!(check.status, ReleaseStatus::UpdateAvailable);
     assert_eq!(check.release.url, format!("{RELEASES}/tag/v9.8.7"));
     assert!(check.release.notes.starts_with("Synthetic release 9.8.7."));
@@ -523,9 +544,14 @@ async fn a_verified_manifest_decides_and_only_an_unreadable_one_falls_back() {
         ("9.8.7", ReleaseStatus::Current),
         ("9.9.0", ReleaseStatus::Ahead),
     ] {
-        let check = resolve(Ok(verified_release()), installed(version), unused)
-            .await
-            .unwrap();
+        let check = resolve(
+            Ok(verified_release()),
+            installed(version),
+            Channel::Stable,
+            unused,
+        )
+        .await
+        .unwrap();
         assert_eq!(check.status, status);
     }
     let mut other = installed("9.8.6");
@@ -533,19 +559,28 @@ async fn a_verified_manifest_decides_and_only_an_unreadable_one_falls_back() {
     other.architecture = "x86";
     other.format = Some("apk".into());
     assert_eq!(
-        resolve(Ok(verified_release()), other, unused)
+        resolve(Ok(verified_release()), other, Channel::Stable, unused)
             .await
             .unwrap()
             .status,
         ReleaseStatus::NoCompatiblePackage
     );
     assert_eq!(
-        resolve(Err(Failure::Rejected), installed("9.8.6"), unused).await,
+        resolve(
+            Err(Failure::Rejected),
+            installed("9.8.6"),
+            Channel::Stable,
+            unused
+        )
+        .await,
         Err(CheckError::Unverified)
     );
-    let fallback = resolve(Err(Failure::Unreachable), installed("9.8.6"), |_| async {
-        Err(CheckError::RateLimited)
-    })
+    let fallback = resolve(
+        Err(Failure::Unreachable),
+        installed("9.8.6"),
+        Channel::Stable,
+        |_| async { Err(CheckError::RateLimited) },
+    )
     .await;
     assert_eq!(fallback, Err(CheckError::RateLimited));
 }
@@ -571,7 +606,7 @@ async fn runtime_update_journey() {
         architecture: "arm64-v8a",
         format: Some("apk".into()),
         version: "9.8.6",
-        android_code: Some(10_008_006),
+        android_code: Some(100_800_699),
         minimum: json!({"androidApi": 30}),
     };
     let owner = make();
@@ -581,7 +616,10 @@ async fn runtime_update_journey() {
         .begin_app_update_check(1000, Trigger::Manual, Frequency::Never)
         .unwrap();
     // Discovery reads the signed manifest; its summary is the release notes.
-    let discovered = owner.check_github_release(package.clone()).await.unwrap();
+    let discovered = owner
+        .check_github_release(package.clone(), Channel::Stable)
+        .await
+        .unwrap();
     assert_eq!(discovered.status, ReleaseStatus::UpdateAvailable);
     assert_eq!(discovered.release.version, "9.8.7");
     assert!(
@@ -599,7 +637,7 @@ async fn runtime_update_journey() {
 
     // Authorize the exact package from the signed manifest, fetched again.
     // GitHub's release body and download URL never manufacture this asset.
-    let verified = owner.check_app_update(package).await;
+    let verified = owner.check_app_update(package, Channel::Stable).await;
     let UpdateResult::Available { version, asset, .. } = verified else {
         panic!("expected verified synthetic package");
     };
@@ -645,7 +683,11 @@ async fn runtime_update_journey() {
         Some("9.8.7")
     );
     // The accepted manifest version is remembered beside the profile.
-    let floor = std::fs::read(super::super::manifest::floor_path(&directory)).unwrap();
+    let floor = std::fs::read(super::super::manifest::floor_path(
+        &directory,
+        Channel::Stable,
+    ))
+    .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&floor).unwrap()["version"],
         "9.8.7"
@@ -654,5 +696,90 @@ async fn runtime_update_journey() {
         restarted
             .begin_app_update_check(1002, Trigger::Startup, Frequency::Weekly)
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn beta_channel_picks_highest_beta_or_stable_and_ignores_drafts_and_other_prereleases() {
+    let mut draft = release("9.0.0-beta.1");
+    draft["draft"] = json!(true);
+    draft["prerelease"] = json!(true);
+    let mut beta1 = release("0.3.0-beta.1");
+    beta1["prerelease"] = json!(true);
+    let mut beta2 = release("0.3.0-beta.2");
+    beta2["prerelease"] = json!(true);
+    let mut alpha = release("0.4.0-alpha.1");
+    alpha["prerelease"] = json!(true);
+    let mut tool = release("0.5.0-beta.1");
+    tool["tag_name"] = json!("nsh-cli-v0.5.0-beta.1");
+    tool["prerelease"] = json!(true);
+
+    let (endpoint, worker) = fixture(json!([
+        draft,
+        release("0.2.2"),
+        beta1,
+        beta2.clone(),
+        alpha,
+        tool,
+    ]));
+    let result = get_on(&endpoint, installed("0.2.2"), Channel::Beta)
+        .await
+        .unwrap();
+    let _ = received(worker).await;
+    assert_eq!(result.status, ReleaseStatus::UpdateAvailable);
+    assert_eq!(result.release.version, "0.3.0-beta.2");
+    assert!(result.release.is_prerelease());
+
+    // Once 0.3.0 stable ships, beta subscribers graduate cleanly to 0.3.0.
+    let (endpoint, worker) = fixture(json!([beta2.clone(), release("0.3.0")]));
+    let result = get_on(&endpoint, installed("0.3.0-beta.2"), Channel::Beta)
+        .await
+        .unwrap();
+    let _ = received(worker).await;
+    assert_eq!(result.status, ReleaseStatus::UpdateAvailable);
+    assert_eq!(result.release.version, "0.3.0");
+    assert!(!result.release.is_prerelease());
+
+    // Opting back out to Stable while on 0.3.0-beta.2 reports Ahead (never a downgrade).
+    let (endpoint, worker) = fixture(json!([beta2, release("0.2.2")]));
+    let result = get_on(&endpoint, installed("0.3.0-beta.2"), Channel::Stable)
+        .await
+        .unwrap();
+    let _ = received(worker).await;
+    assert_eq!(result.status, ReleaseStatus::Ahead);
+    assert_eq!(result.release.version, "0.2.2");
+
+    // Releases whose GitHub prerelease flag disagrees with their tag suffix are ignored.
+    let mut stable_flagged_as_pre = release("0.4.0");
+    stable_flagged_as_pre["prerelease"] = json!(true);
+    let mut beta_flagged_as_stable = release("0.4.0-beta.1");
+    beta_flagged_as_stable["prerelease"] = json!(false);
+    let (endpoint, worker) = fixture(json!([
+        stable_flagged_as_pre,
+        beta_flagged_as_stable,
+        release("0.2.2"),
+    ]));
+    let result = get_on(&endpoint, installed("0.2.2"), Channel::Beta)
+        .await
+        .unwrap();
+    let _ = received(worker).await;
+    assert_eq!(result.release.version, "0.2.2");
+    assert_eq!(result.status, ReleaseStatus::Current);
+
+    // from_manifest refuses a beta manifest on the Stable channel.
+    let beta_manifest: Value = serde_json::from_slice(include_bytes!(
+        "../../../../tests/fixtures/update-manifest/9.9.0-beta.1.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        from_manifest(&beta_manifest, installed("9.8.6"), Channel::Stable),
+        Err(CheckError::Unverified)
+    );
+    assert_eq!(
+        from_manifest(&beta_manifest, installed("9.8.6"), Channel::Beta)
+            .unwrap()
+            .release
+            .version,
+        "9.9.0-beta.1"
     );
 }

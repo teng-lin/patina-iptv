@@ -27,20 +27,24 @@ impl crate::Runtime {
     /// Authorizes this installation's package from the latest verified
     /// manifest on this owner's worker. Provider settings, headers and
     /// cookies are never used on the update connection.
-    pub async fn check_app_update(&self, installed: InstalledPackage) -> UpdateResult {
+    pub async fn check_app_update(
+        &self,
+        installed: InstalledPackage,
+        channel: crate::update_model::Channel,
+    ) -> UpdateResult {
         // The UI may cancel while the manifest is still being verified.
         // Dropping its waiter must also drop the worker's request.
         let (_cancel_on_drop, cancel) = tokio::sync::oneshot::channel::<()>();
-        let floor = manifest::floor_path(self.data_dir());
+        let floor = manifest::floor_path(self.data_dir(), channel);
         self.services()
             .spawn(async move {
                 let check = async {
                     let keys = manifest::Keys::embedded();
-                    let release = manifest::latest(&keys, &floor).await.ok()?;
+                    let release = manifest::latest(&keys, &floor, channel).await.ok()?;
                     let installed = tokio::task::spawn_blocking(move || installed.packaged())
                         .await
                         .ok()?;
-                    selection::select(&release, installed)
+                    selection::select(&release, installed, channel)
                 };
                 authorize_until_cancelled(check, cancel).await
             })

@@ -18,6 +18,10 @@ use iptv_providers::HttpRequest;
 use minisign_verify::{PublicKey, Signature};
 use serde_json::Value;
 
+use crate::update_model::Channel;
+
+use super::selection::ReleaseVersion;
+
 const PURPOSE: &str = "patina-update-manifest";
 const SCHEMA: u64 = 1;
 const RELEASES: &str = "https://github.com/teng-lin/patina-iptv/releases";
@@ -83,7 +87,12 @@ pub(super) enum Failure {
 }
 
 /// The manifest once its signature and exact trusted comment verify.
-pub(super) fn verify(keys: &Keys, manifest: &[u8], signature: &[u8]) -> Result<Value, Failure> {
+pub(super) fn verify(
+    keys: &Keys,
+    manifest: &[u8],
+    signature: &[u8],
+    channel: Channel,
+) -> Result<Value, Failure> {
     let signature = std::str::from_utf8(signature)
         .ok()
         .and_then(|text| Signature::decode(text).ok())
@@ -100,7 +109,7 @@ pub(super) fn verify(keys: &Keys, manifest: &[u8], signature: &[u8]) -> Result<V
     let version = value["version"].as_str().ok_or(Failure::Rejected)?;
     if value["schema"].as_u64() != Some(SCHEMA)
         || value["purpose"] != PURPOSE
-        || super::selection::version(version).is_none()
+        || super::selection::version_for_channel(version, channel).is_none()
         || value["tag"].as_str() != Some(&format!("v{version}"))
         || signature.trusted_comment() != format!("{PURPOSE} v{SCHEMA} {version}")
     {
@@ -111,17 +120,23 @@ pub(super) fn verify(keys: &Keys, manifest: &[u8], signature: &[u8]) -> Result<V
 
 /// Where this installation records the newest manifest version it accepted.
 /// It sits beside the profile, so restoring a library cannot roll it back.
-pub(super) fn floor_path(data_dir: &Path) -> PathBuf {
-    crate::storage::sibling(data_dir, "app-update").join("accepted.json")
+/// Stable and beta track independent floors so opting out of beta never trips
+/// rollback rejection against an older stable release.
+pub(super) fn floor_path(data_dir: &Path, channel: Channel) -> PathBuf {
+    let file = match channel {
+        Channel::Stable => "accepted.json",
+        Channel::Beta => "accepted-beta.json",
+    };
+    crate::storage::sibling(data_dir, "app-update").join(file)
 }
 
-fn read_floor(path: &Path) -> Option<[u32; 3]> {
+fn read_floor(path: &Path, channel: Channel) -> Option<ReleaseVersion> {
     let bytes = std::fs::read(path).ok()?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     if value["schema"].as_u64() != Some(SCHEMA) {
         return None;
     }
-    super::selection::version(value["version"].as_str()?)
+    super::selection::version_for_channel(value["version"].as_str()?, channel)
 }
 
 /// Refuse a manifest older than the newest one accepted, then remember it.
@@ -130,8 +145,9 @@ fn read_floor(path: &Path) -> Option<[u32; 3]> {
 /// An exclusive lock on `accepted.lock` beside the record serializes every
 /// check, in this process and any other, from reading the floor to replacing
 /// it, so a slower check can never write a lower version over a newer one.
-pub(super) fn accept(path: &Path, version: &str) -> io::Result<bool> {
-    let offered = super::selection::version(version).ok_or(io::ErrorKind::InvalidInput)?;
+pub(super) fn accept(path: &Path, version: &str, channel: Channel) -> io::Result<bool> {
+    let offered = super::selection::version_for_channel(version, channel)
+        .ok_or(io::ErrorKind::InvalidInput)?;
     let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     std::fs::create_dir_all(directory)?;
     let lock = std::fs::File::options()
@@ -141,7 +157,7 @@ pub(super) fn accept(path: &Path, version: &str) -> io::Result<bool> {
         .truncate(false)
         .open(path.with_extension("lock"))?;
     lock.lock()?;
-    let floor = read_floor(path);
+    let floor = read_floor(path, channel);
     if floor.is_some_and(|floor| offered < floor) {
         return Ok(false);
     }
@@ -225,16 +241,38 @@ async fn get(
     }
 }
 
-/// The latest release's verified manifest, accepted against the floor.
-pub(super) async fn latest(keys: &Keys, floor: &Path) -> Result<Value, Failure> {
+/// The latest release's verified manifest for `channel`, accepted against the floor.
+pub(super) async fn latest(keys: &Keys, floor: &Path, channel: Channel) -> Result<Value, Failure> {
     if keys.is_empty() {
         return Err(Failure::Unreachable);
     }
     let (base, public_only) = releases().ok_or(Failure::Rejected)?;
-    fetch_latest(&base, public_only, keys, floor).await
+    match channel {
+        Channel::Stable => fetch_latest(&base, public_only, keys, floor).await,
+        Channel::Beta => {
+            let tag = super::github::latest_tag(Channel::Beta)
+                .await
+                .map_err(|_| Failure::Unreachable)?;
+            fetch_tag(&base, public_only, &tag, keys, floor, Channel::Beta).await
+        }
+    }
 }
 
-/// [`latest`] from the releases at `base`.
+/// Fetches and verifies the signed manifest for an already-discovered `tag` on `channel`.
+pub(super) async fn latest_for_tag(
+    keys: &Keys,
+    floor: &Path,
+    tag: &str,
+    channel: Channel,
+) -> Result<Value, Failure> {
+    if keys.is_empty() {
+        return Err(Failure::Unreachable);
+    }
+    let (base, public_only) = releases().ok_or(Failure::Rejected)?;
+    fetch_tag(&base, public_only, tag, keys, floor, channel).await
+}
+
+/// [`latest`] for the stable channel from the releases at `base`.
 pub(super) async fn fetch_latest(
     base: &str,
     public_only: bool,
@@ -256,12 +294,75 @@ pub(super) async fn fetch_latest(
         .ok()
         .and_then(|value| value["tag"].as_str().map(str::to_owned))
         .filter(|tag| {
-            tag.strip_prefix('v')
-                .is_some_and(|version| super::selection::version(version).is_some())
+            tag.strip_prefix('v').is_some_and(|version| {
+                super::selection::version_for_channel(version, Channel::Stable).is_some()
+            })
         })
         .ok_or(Failure::Rejected)?;
-    let signature = get(
+    verify_and_accept(
         &client,
+        base,
+        public_only,
+        &tag,
+        &manifest,
+        keys,
+        floor,
+        Channel::Stable,
+    )
+    .await
+}
+
+/// Fetches and verifies the signed manifest for an explicit `tag` on `channel`.
+pub(super) async fn fetch_tag(
+    base: &str,
+    public_only: bool,
+    tag: &str,
+    keys: &Keys,
+    floor: &Path,
+    channel: Channel,
+) -> Result<Value, Failure> {
+    if !tag
+        .strip_prefix('v')
+        .is_some_and(|v| super::selection::version_for_channel(v, channel).is_some())
+    {
+        return Err(Failure::Rejected);
+    }
+    let client = client(base, public_only).ok_or(Failure::Unreachable)?;
+    let manifest = get(
+        &client,
+        format!("{base}/download/{tag}/{MANIFEST}"),
+        public_only,
+        MAX_MANIFEST,
+    )
+    .await?
+    // The release predates manifests: nothing to verify yet.
+    .ok_or(Failure::Unreachable)?;
+    verify_and_accept(
+        &client,
+        base,
+        public_only,
+        tag,
+        &manifest,
+        keys,
+        floor,
+        channel,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn verify_and_accept(
+    client: &NetClient,
+    base: &str,
+    public_only: bool,
+    tag: &str,
+    manifest: &[u8],
+    keys: &Keys,
+    floor: &Path,
+    channel: Channel,
+) -> Result<Value, Failure> {
+    let signature = get(
+        client,
         format!("{base}/download/{tag}/{SIGNATURE}"),
         public_only,
         MAX_SIGNATURE,
@@ -269,10 +370,13 @@ pub(super) async fn fetch_latest(
     .await?
     // A manifest without its signature is never trusted.
     .ok_or(Failure::Rejected)?;
-    let value = verify(keys, &manifest, &signature)?;
+    let value = verify(keys, manifest, &signature, channel)?;
+    if value["tag"].as_str() != Some(tag) {
+        return Err(Failure::Rejected);
+    }
     let floor = floor.to_owned();
     let version = value["version"].as_str().unwrap_or_default().to_owned();
-    let accepted = tokio::task::spawn_blocking(move || accept(&floor, &version))
+    let accepted = tokio::task::spawn_blocking(move || accept(&floor, &version, channel))
         .await
         // The manifest was read: failing to record it is an error, never a
         // reason to fall back to unauthenticated release information.

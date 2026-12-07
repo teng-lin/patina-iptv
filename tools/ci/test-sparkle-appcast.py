@@ -3,6 +3,7 @@
 only when both of its Sparkle signatures verify (synthetic keys only)."""
 import base64
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -86,7 +87,7 @@ class Appcast(unittest.TestCase):
         feed = (self.dist / "appcast.xml").read_bytes()
         self.assertEqual(feed, (self.out / "appcast.xml").read_bytes())
         body = feed[:feed.rindex(APPCAST.MARK)]
-        for text in (b"<sparkle:version>9.8.7</sparkle:version>",
+        for text in (b"<sparkle:version>9.8.7.99</sparkle:version>",
                      b"<sparkle:shortVersionString>9.8.7</sparkle:shortVersionString>",
                      b"<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>",
                      b'url="https://github.com/teng-lin/patina-iptv/releases/download/v9.8.7/' + DMG.encode() + b'"',
@@ -202,28 +203,63 @@ class Appcast(unittest.TestCase):
             source.extractall(tools, members=chosen, filter="data")
         return tools
 
+    def test_beta_appcast_encodes_ordered_sparkle_version_and_semver_display(self):
+        beta_version = "9.9.0-beta.1"
+        beta_dmg_name = f"Patina-{beta_version}-macos-arm64.dmg"
+        beta_dmg = b"synthetic beta disk image"
+        (self.dist / beta_dmg_name).write_bytes(beta_dmg)
+        beta_manifest = {
+            "schema": 1, "purpose": "patina-update-manifest", "source": "github-release",
+            "version": beta_version, "tag": f"v{beta_version}", "commit": "b" * 40, "released": "2026-12-05",
+            "notes": f"https://github.com/synthetic/repo/releases/tag/v{beta_version}",
+            "summary": "Beta release summary.",
+            "packages": [{
+                "platform": "macos", "format": "dmg", "architectures": ["arm64"],
+                "minimum": {"macos": "14.0"}, "signing": "signed",
+                "url": f"https://github.com/synthetic/repo/releases/download/v{beta_version}/{beta_dmg_name}",
+                "length": len(beta_dmg), "sha256": hashlib.sha256(beta_dmg).hexdigest(),
+            }],
+        }
+        sig = base64.b64encode(manifest.ed25519_sign(SEED, beta_dmg)).decode()
+        feed = APPCAST.sign_feed(APPCAST.render(beta_manifest, sig), SEED)
+        APPCAST.check(feed, PUBLIC, beta_manifest, self.dist / beta_dmg_name)
+        self.assertIn(b"<sparkle:version>9.9.0.1</sparkle:version>", feed)
+        self.assertIn(b"<sparkle:shortVersionString>9.9.0-beta.1</sparkle:shortVersionString>", feed)
+
     @unittest.skipUnless(sys.platform == "darwin", "the pinned framework is a macOS binary")
     def test_sparkle_orders_release_versions_numerically(self):
-        # CFBundleVersion and sparkle:version are both the release version
-        # (macos-sparkle.py, render()); Sparkle's own comparator must order it.
+        # CFBundleVersion and sparkle:version both use sparkle_version()
+        # (macos-sparkle.py, render()); Sparkle's own comparator must order it,
+        # including legacy 3-part stable builds upgrading to 4-part betas/stables.
         tools = self.pinned_sparkle("Sparkle.framework")
         program = Path(self.directory.name) / "versions"
         subprocess.run(["clang", "-fobjc-arc", "-Werror", str(HERE / "fixtures/sparkle-versions.m"),
                         "-framework", "Foundation", "-o", str(program)], check=True)
-        pairs = [("0.1.9", "0.1.10", -1), ("0.1.13", "0.1.14", -1), ("0.9.9", "0.10.0", -1),
-                 ("0.99.99", "1.0.0", -1), ("1.2.10", "1.10.2", -1), ("0.1.14", "0.1.14", 0),
-                 ("0.1.10", "0.1.9", 1),
-                 # Builds before Sparkle say CFBundleVersion 1: they never see an
-                 # 0.x item as newer, so the first Sparkle release is installed by hand.
-                 ("1", "0.1.15", 1)]
+        sv = APPCAST._sparkle_version
+        pairs = [
+            (sv("0.1.9"), sv("0.1.10"), -1),
+            (sv("0.1.13"), sv("0.1.14"), -1),
+            (sv("0.9.9"), sv("0.10.0"), -1),
+            (sv("0.99.99"), sv("1.0.0"), -1),
+            (sv("1.2.10"), sv("1.10.2"), -1),
+            (sv("0.1.14"), sv("0.1.14"), 0),
+            (sv("0.1.10"), sv("0.1.9"), 1),
+            # Beta ordering: beta.1 < beta.2 < beta.10 < stable < next beta.
+            (sv("0.3.0-beta.1"), sv("0.3.0-beta.2"), -1),
+            (sv("0.3.0-beta.2"), sv("0.3.0-beta.10"), -1),
+            (sv("0.3.0-beta.10"), sv("0.3.0"), -1),
+            (sv("0.3.0"), sv("0.3.1-beta.1"), -1),
+            # Existing 3-part stable builds upgrade cleanly to 4-part beta or stable.
+            ("0.2.2", sv("0.2.3-beta.1"), -1),
+            ("0.2.2", sv("0.2.3"), -1),
+            # Builds before Sparkle say CFBundleVersion 1: they never see an
+            # 0.x item as newer, so the first Sparkle release is installed by hand.
+            ("1", sv("0.1.15"), 1),
+        ]
         output = subprocess.run([str(program), str(tools / "Sparkle.framework"),
                                  *[value for a, b, _ in pairs for value in (a, b)]],
                                 check=True, capture_output=True, text=True).stdout.split()
         self.assertEqual([int(value) for value in output], [order for _, _, order in pairs])
-        # Release versions are plain MAJOR.MINOR.PATCH (update_manifest.VERSION).
-        for older, newer, _ in pairs[:-1]:
-            self.assertIsNotNone(manifest.VERSION.fullmatch(older))
-            self.assertIsNotNone(manifest.VERSION.fullmatch(newer))
 
     @unittest.skipUnless(sys.platform == "darwin", "the pinned sign_update is a macOS tool")
     def test_the_pinned_sign_update_verifies_both_signatures(self):
@@ -239,7 +275,7 @@ class Appcast(unittest.TestCase):
                        check=True)
         tampered = Path(self.directory.name) / "tampered.xml"
         shutil.copyfile(feed, tampered)
-        tampered.write_bytes(tampered.read_bytes().replace(b"9.8.7</sparkle:version>", b"9.8.8</sparkle:version>"))
+        tampered.write_bytes(tampered.read_bytes().replace(b"9.8.7.99</sparkle:version>", b"9.8.8.99</sparkle:version>"))
         self.assertNotEqual(subprocess.run([str(sign_update), "--verify", "--ed-key-file", str(key), str(tampered)],
                                            capture_output=True).returncode, 0)
 

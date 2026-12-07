@@ -8,7 +8,7 @@ use iptv_core::{
 
 pub(crate) use iptv_runtime::app_updates::{
     github::{CheckError, ReleaseCheck, ReleaseStatus},
-    state::{Frequency, Snapshot, Trigger},
+    state::{Channel, Frequency, Snapshot, Trigger},
 };
 
 mod service;

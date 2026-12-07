@@ -12,8 +12,8 @@ use iptv_nav::Action;
 use nsh_core::prelude::*;
 
 use crate::host::updates::{
-    CheckError, Frequency, Metadata, Prompt, PromptAction, ReleaseCheck, ReleaseStatus, Snapshot,
-    Trigger, UpdatePrompts,
+    Channel, CheckError, Frequency, Metadata, Prompt, PromptAction, ReleaseCheck, ReleaseStatus,
+    Snapshot, Trigger, UpdatePrompts,
 };
 use crate::kit::i18n::{tr, trf};
 use crate::kit::ui_kit;
@@ -80,6 +80,8 @@ pub(crate) trait UpdatesPort {
     fn progress(&self) -> Option<(u64, u64)>;
     fn pending_url(&self) -> Option<String>;
     fn frequency(&self) -> Frequency;
+    fn channel(&self) -> Channel;
+    fn invalidate_cache(&self);
     fn automatic_install_supported(&self, metadata: Metadata) -> bool;
     fn verified_instructions_supported(&self) -> bool;
     fn can_cancel_install(&self) -> bool;
@@ -142,6 +144,7 @@ pub(crate) struct UpdatesStore {
     prompt: Signal<Option<Rc<PendingPrompt>>>,
     prompt_focus: Signal<usize>,
     prompt_scroll: ui_kit::FocusScroll,
+    last_channel: Stored<Cell<Channel>>,
     deps: Stored<UpdatesDeps>,
 }
 
@@ -337,9 +340,19 @@ fn status_for(
         |check| match check.status {
             ReleaseStatus::Current => tr("Patina is up to date.").to_owned(),
             ReleaseStatus::Ahead => {
-                tr("This build is newer than the latest public release.").to_owned()
+                if check.installed_version.contains('-') && !check.release.is_prerelease() {
+                    tr("This beta build is ahead of the latest stable release.").to_owned()
+                } else {
+                    tr("This build is newer than the latest public release.").to_owned()
+                }
             }
-            ReleaseStatus::UpdateAvailable => tr("Update available").to_owned(),
+            ReleaseStatus::UpdateAvailable => {
+                if check.release.is_prerelease() {
+                    tr("Beta update available").to_owned()
+                } else {
+                    tr("Update available").to_owned()
+                }
+            }
             ReleaseStatus::NoCompatiblePackage => tr(
                 "A newer version is available, but there is no compatible package for this installation.",
             )
@@ -386,6 +399,7 @@ impl UpdatesStore {
         notices: impl NoticePort + 'static,
         hooks: UpdatesHooks,
     ) -> Self {
+        let initial_channel = port.channel();
         Self {
             owner: Owner::current(),
             dialog_open: signal(false),
@@ -401,12 +415,26 @@ impl UpdatesStore {
             prompt: signal_with(None, nsh_core::element::SignalEquals::Never),
             prompt_focus: signal(0),
             prompt_scroll: ui_kit::FocusScroll::new(),
+            last_channel: stored(Cell::new(initial_channel)),
             deps: stored(UpdatesDeps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
                 notices: Rc::new(notices),
                 hooks,
             }),
+        }
+    }
+
+    pub(crate) fn on_settings_changed(&self) {
+        let port = self.port();
+        let current = port.channel();
+        let changed = self
+            .last_channel
+            .with(|slot| slot.replace(current) != current);
+        if changed {
+            port.invalidate_cache();
+            self.feedback.set(None);
+            self.changed();
         }
     }
 

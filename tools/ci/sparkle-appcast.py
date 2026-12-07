@@ -38,6 +38,14 @@ import xml.etree.ElementTree as ElementTree
 
 import update_manifest as manifest
 
+
+def _sparkle_version(version):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).with_name("version.py"))
+    versioning = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(versioning)
+    return versioning.sparkle_version(version)
+
 KEY_VARIABLE = "SPARKLE_ED_KEY"
 KEY_FILE = Path(__file__).with_name("sparkle-public-key.txt")
 REHEARSAL_KEY = "rehearsal-sparkle-key.txt"
@@ -86,6 +94,7 @@ def render(value, signature):
     package = macos_package(value)
     released = datetime.datetime.fromisoformat(value["released"]).replace(tzinfo=datetime.timezone.utc)
     version = value["version"]
+    build_version = _sparkle_version(version)
     return "".join([
         '<?xml version="1.0" encoding="utf-8"?>\n',
         f'<rss version="2.0" xmlns:sparkle="{SPARKLE}">\n',
@@ -94,7 +103,7 @@ def render(value, signature):
         "    <item>\n",
         f"      <title>Patina {version}</title>\n",
         f"      <pubDate>{email.utils.format_datetime(released)}</pubDate>\n",
-        f"      <sparkle:version>{version}</sparkle:version>\n",
+        f"      <sparkle:version>{build_version}</sparkle:version>\n",
         f"      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>\n",
         f"      <sparkle:minimumSystemVersion>{package['minimum']['macos']}</sparkle:minimumSystemVersion>\n",
         f"      <link>{escape(value['notes'])}</link>\n",

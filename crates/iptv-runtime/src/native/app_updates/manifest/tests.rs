@@ -22,6 +22,7 @@ fn the_release_signer_s_signature_verifies_with_its_trusted_comment() {
         &keys(),
         &fixture("9.8.7.json"),
         &fixture("9.8.7.json.minisig"),
+        Channel::Stable,
     )
     .unwrap();
     assert_eq!(release["version"], "9.8.7");
@@ -30,6 +31,7 @@ fn the_release_signer_s_signature_verifies_with_its_trusted_comment() {
         &keys(),
         &fixture("9.8.8.json"),
         &fixture("9.8.8.json.minisig"),
+        Channel::Stable,
     )
     .unwrap();
     assert_eq!(release["version"], "9.8.8");
@@ -46,7 +48,7 @@ fn every_wrong_signature_is_rejected() {
         "9.8.8.json.minisig",
     ] {
         assert_eq!(
-            verify(&keys(), &manifest, &fixture(signature)),
+            verify(&keys(), &manifest, &fixture(signature), Channel::Stable),
             Err(Failure::Rejected),
             "{signature}"
         );
@@ -68,12 +70,13 @@ fn every_wrong_signature_is_rejected() {
         verify(
             &current,
             &fixture("9.8.8.json"),
-            &fixture("9.8.8.json.minisig")
+            &fixture("9.8.8.json.minisig"),
+            Channel::Stable,
         ),
         Err(Failure::Rejected)
     );
     assert_eq!(
-        verify(&Keys::default(), &manifest, &signature),
+        verify(&Keys::default(), &manifest, &signature, Channel::Stable),
         Err(Failure::Rejected)
     );
     // One changed byte of the manifest, or a changed package digest.
@@ -81,7 +84,7 @@ fn every_wrong_signature_is_rejected() {
     let at = tampered.iter().position(|&b| b == b'9').unwrap();
     tampered[at] = b'8';
     assert_eq!(
-        verify(&keys(), &tampered, &signature),
+        verify(&keys(), &tampered, &signature, Channel::Stable),
         Err(Failure::Rejected)
     );
     let digest = String::from_utf8(manifest.clone()).unwrap().replace(
@@ -89,7 +92,7 @@ fn every_wrong_signature_is_rejected() {
         &"0".repeat(64),
     );
     assert_eq!(
-        verify(&keys(), digest.as_bytes(), &signature),
+        verify(&keys(), digest.as_bytes(), &signature, Channel::Stable),
         Err(Failure::Rejected)
     );
     // An edited trusted comment breaks the global signature.
@@ -97,11 +100,14 @@ fn every_wrong_signature_is_rejected() {
         .unwrap()
         .replace("v1 9.8.7", "v1 9.9.9");
     assert_eq!(
-        verify(&keys(), &manifest, edited.as_bytes()),
+        verify(&keys(), &manifest, edited.as_bytes(), Channel::Stable),
         Err(Failure::Rejected)
     );
     for garbage in [&b""[..], b"untrusted comment: x\n", &[0xff, 0xfe]] {
-        assert_eq!(verify(&keys(), &manifest, garbage), Err(Failure::Rejected));
+        assert_eq!(
+            verify(&keys(), &manifest, garbage, Channel::Stable),
+            Err(Failure::Rejected)
+        );
     }
 }
 
@@ -121,29 +127,55 @@ fn key_lists_hold_at_most_the_current_key_and_its_successor() {
 #[test]
 fn the_floor_refuses_an_older_manifest_and_survives_a_restart() {
     let directory = tempfile::tempdir().unwrap();
-    let floor = floor_path(&directory.path().join("profile"));
-    assert_eq!(read_floor(&floor), None);
-    assert!(accept(&floor, "9.8.7").unwrap());
-    assert_eq!(read_floor(&floor), Some([9, 8, 7]));
+    let profile = directory.path().join("profile");
+    let floor = floor_path(&profile, Channel::Stable);
+    assert_eq!(read_floor(&floor, Channel::Stable), None);
+    assert!(accept(&floor, "9.8.7", Channel::Stable).unwrap());
+    assert_eq!(
+        read_floor(&floor, Channel::Stable),
+        super::super::selection::version("9.8.7")
+    );
     // The same release is offered again on the next check.
-    assert!(accept(&floor, "9.8.7").unwrap());
-    assert!(accept(&floor, "9.10.0").unwrap());
+    assert!(accept(&floor, "9.8.7", Channel::Stable).unwrap());
+    assert!(accept(&floor, "9.10.0", Channel::Stable).unwrap());
     // A replay of an older, still-newer-than-installed release.
-    assert!(!accept(&floor, "9.8.8").unwrap());
-    assert_eq!(read_floor(&floor), Some([9, 10, 0]));
-    assert!(accept(&floor, "not.a.version").is_err());
+    assert!(!accept(&floor, "9.8.8", Channel::Stable).unwrap());
+    assert_eq!(
+        read_floor(&floor, Channel::Stable),
+        super::super::selection::version("9.10.0")
+    );
+    assert!(accept(&floor, "not.a.version", Channel::Stable).is_err());
+    assert!(accept(&floor, "9.10.1-beta.1", Channel::Stable).is_err());
     // A damaged record is no floor rather than a permanent refusal.
     std::fs::write(&floor, b"{").unwrap();
-    assert!(accept(&floor, "9.8.7").unwrap());
-    assert_eq!(read_floor(&floor), Some([9, 8, 7]));
+    assert!(accept(&floor, "9.8.7", Channel::Stable).unwrap());
+    assert_eq!(
+        read_floor(&floor, Channel::Stable),
+        super::super::selection::version("9.8.7")
+    );
     // It lives beside the profile, outside anything a library restore replaces,
     // with the update schedule (`state::path`).
     assert_eq!(
         floor,
-        crate::storage::sibling(&directory.path().join("profile"), "app-update")
-            .join("accepted.json")
+        crate::storage::sibling(&profile, "app-update").join("accepted.json")
     );
-    assert!(!floor.starts_with(directory.path().join("profile")));
+    assert!(!floor.starts_with(&profile));
+
+    // Beta uses an independent floor file so opting out to stable never trips
+    // rollback rejection against an older stable release.
+    let beta_floor = floor_path(&profile, Channel::Beta);
+    assert_eq!(
+        beta_floor,
+        crate::storage::sibling(&profile, "app-update").join("accepted-beta.json")
+    );
+    assert!(accept(&beta_floor, "9.9.0-beta.1", Channel::Beta).unwrap());
+    assert!(accept(&beta_floor, "9.9.0-beta.2", Channel::Beta).unwrap());
+    assert!(!accept(&beta_floor, "9.9.0-beta.1", Channel::Beta).unwrap());
+    // Graduating from beta to stable advances the beta floor cleanly.
+    assert!(accept(&beta_floor, "9.9.0", Channel::Beta).unwrap());
+    assert!(!accept(&beta_floor, "9.9.0-beta.2", Channel::Beta).unwrap());
+    // Stable floor remains unaffected by beta history.
+    assert!(accept(&floor, "9.8.7", Channel::Stable).unwrap());
 }
 
 fn responses(manifest: Vec<u8>, signature: Option<Vec<u8>>) -> Vec<(u16, Vec<u8>, Duration)> {
@@ -228,7 +260,7 @@ async fn a_missing_manifest_is_unreachable_but_a_missing_or_bad_signature_is_rej
     assert_eq!(result, Err(Failure::Rejected));
     assert_eq!(requests.len(), 1);
     // Nothing rejected moved the floor.
-    assert_eq!(read_floor(&floor), None);
+    assert_eq!(read_floor(&floor, Channel::Stable), None);
 }
 
 #[cfg(unix)]
@@ -286,7 +318,7 @@ fn a_concurrent_check_cannot_lower_the_floor() {
     use std::sync::mpsc;
     let directory = tempfile::tempdir().unwrap();
     let floor = directory.path().join("accepted.json");
-    assert!(accept(&floor, "9.8.7").unwrap());
+    assert!(accept(&floor, "9.8.7", Channel::Stable).unwrap());
     // Another process holds the lock while it records a newer version.
     let held = std::fs::File::options()
         .read(true)
@@ -297,7 +329,7 @@ fn a_concurrent_check_cannot_lower_the_floor() {
     let (done, finished) = mpsc::channel();
     let waiting = floor.clone();
     let worker = std::thread::spawn(move || {
-        let result = accept(&waiting, "9.8.8");
+        let result = accept(&waiting, "9.8.8", Channel::Stable);
         done.send(()).unwrap();
         result
     });
@@ -309,5 +341,119 @@ fn a_concurrent_check_cannot_lower_the_floor() {
     held.unlock().unwrap();
     // It read the floor only after the lock: 9.8.8 is now a replay.
     assert!(!worker.join().unwrap().unwrap());
-    assert_eq!(read_floor(&floor), Some([9, 9, 0]));
+    assert_eq!(
+        read_floor(&floor, Channel::Stable),
+        super::super::selection::version("9.9.0")
+    );
+}
+
+#[tokio::test]
+async fn fetch_tag_verifies_beta_manifest_and_enforces_channel_and_tag_matching() {
+    let directory = tempfile::tempdir().unwrap();
+    let beta_floor = directory.path().join("accepted-beta.json");
+    let stable_floor = directory.path().join("accepted.json");
+
+    // Stable channel refuses a signed beta manifest outright.
+    assert_eq!(
+        verify(
+            &keys(),
+            &fixture("9.9.0-beta.1.json"),
+            &fixture("9.9.0-beta.1.json.minisig"),
+            Channel::Stable,
+        ),
+        Err(Failure::Rejected)
+    );
+    // Beta channel verifies the signed beta manifest.
+    let verified = verify(
+        &keys(),
+        &fixture("9.9.0-beta.1.json"),
+        &fixture("9.9.0-beta.1.json.minisig"),
+        Channel::Beta,
+    )
+    .unwrap();
+    assert_eq!(verified["version"], "9.9.0-beta.1");
+
+    // Wrong-channel or malformed tag is rejected before any HTTP request.
+    assert_eq!(
+        fetch_tag(
+            "http://127.0.0.1:9/releases",
+            false,
+            "v9.9.0-beta.1",
+            &keys(),
+            &stable_floor,
+            Channel::Stable,
+        )
+        .await,
+        Err(Failure::Rejected)
+    );
+    assert_eq!(
+        fetch_tag(
+            "http://127.0.0.1:9/releases",
+            false,
+            "../../etc/passwd",
+            &keys(),
+            &beta_floor,
+            Channel::Beta,
+        )
+        .await,
+        Err(Failure::Rejected)
+    );
+
+    // Happy path: fetch_tag fetches manifest and signature for v9.9.0-beta.1.
+    let (endpoint, server) = super::super::github::tests::serve(responses(
+        fixture("9.9.0-beta.1.json"),
+        Some(fixture("9.9.0-beta.1.json.minisig")),
+    ));
+    let result = fetch_tag(
+        &endpoint,
+        false,
+        "v9.9.0-beta.1",
+        &keys(),
+        &beta_floor,
+        Channel::Beta,
+    )
+    .await
+    .unwrap();
+    let requests = tokio::task::spawn_blocking(move || server.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(result["version"], "9.9.0-beta.1");
+    assert!(requests[0].starts_with("GET /releases/download/v9.9.0-beta.1/update.json "));
+    assert!(requests[1].starts_with("GET /releases/download/v9.9.0-beta.1/update.json.minisig "));
+
+    // 404 manifest returns Failure::Unreachable (falls back to API notes).
+    let (endpoint, server) =
+        super::super::github::tests::serve(vec![(404, Vec::new(), Duration::ZERO)]);
+    let result = fetch_tag(
+        &endpoint,
+        false,
+        "v9.9.0-beta.2",
+        &keys(),
+        &beta_floor,
+        Channel::Beta,
+    )
+    .await;
+    let _ = tokio::task::spawn_blocking(move || server.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(result, Err(Failure::Unreachable));
+
+    // Tag substitution (requested v9.9.0-beta.2, server serves signed v9.9.0-beta.1) is rejected.
+    let (endpoint, server) = super::super::github::tests::serve(responses(
+        fixture("9.9.0-beta.1.json"),
+        Some(fixture("9.9.0-beta.1.json.minisig")),
+    ));
+    let result = fetch_tag(
+        &endpoint,
+        false,
+        "v9.9.0-beta.2",
+        &keys(),
+        &beta_floor,
+        Channel::Beta,
+    )
+    .await;
+    let _ = tokio::task::spawn_blocking(move || server.join().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(result, Err(Failure::Rejected));
 }

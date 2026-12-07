@@ -9,6 +9,9 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
+- **Update channel** setting (**Settings → General → Update channel**, defaulting
+  to **Stable**) so users can opt into **Beta** pre-release updates and return
+  to **Stable** without downgrading.
 - Accountless peer-to-peer device sync (**Settings → General → Sync devices**
   and **Sync from another device** in the first-run setup wizard) to share and
   merge playlists, favorites, overlays, custom groups, and watch history

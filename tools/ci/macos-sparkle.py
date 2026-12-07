@@ -121,9 +121,15 @@ def configure(app, environment, key_file=KEY_FILE):
         (notices / "SOURCE.txt").write_text(
             f"Sparkle {VERSION}\nhttps://github.com/sparkle-project/Sparkle/releases/tag/{VERSION}\n"
             f"Archive SHA256: {SHA256}\n", encoding="utf-8")
-    # Sparkle compares the appcast's sparkle:version with CFBundleVersion, so
-    # it carries the release version (the packager writes a constant).
-    info.update(CFBundleVersion=version, PatinaSparkleEnabled=True, SUFeedURL=feed, SUPublicEDKey=key,
+    # Sparkle compares the appcast's sparkle:version with CFBundleVersion using
+    # SUStandardVersionComparator, which ignores everything after '-'. Encode
+    # the ordered 4-part build version while keeping SemVer in CFBundleShortVersionString.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("release_version", Path(__file__).with_name("version.py"))
+    versioning = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(versioning)
+    bundle_version = versioning.sparkle_version(version)
+    info.update(CFBundleVersion=bundle_version, PatinaSparkleEnabled=True, SUFeedURL=feed, SUPublicEDKey=key,
                 SURequireSignedFeed=True, SUVerifyUpdateBeforeExtraction=True,
                 SUEnableAutomaticChecks=False, SUAllowsAutomaticUpdates=False,
                 SUAutomaticallyUpdate=False, SUEnableJavaScript=False)

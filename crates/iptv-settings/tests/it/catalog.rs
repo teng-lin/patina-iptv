@@ -16,6 +16,26 @@ const PL: Scope = Scope::Playlist;
 const GR: Scope = Scope::Group;
 
 #[test]
+fn app_update_channel_defaults_to_stable_and_round_trips() {
+    let settings = Settings::new();
+    assert_eq!(
+        settings.choice(iptv_settings::keys::APP_UPDATE_CHANNEL, &Target::Global),
+        "stable"
+    );
+    for channel in c::APP_UPDATE_CHANNEL.variants {
+        let mut settings = Settings::new();
+        settings
+            .set("general.app_update_channel", Value::choice(channel))
+            .unwrap();
+        let (restored, _) = Settings::from_json(&settings.to_json().to_string()).unwrap();
+        assert_eq!(
+            restored.choice(iptv_settings::keys::APP_UPDATE_CHANNEL, &Target::Global),
+            *channel
+        );
+    }
+}
+
+#[test]
 fn app_update_frequency_defaults_on_launch_and_round_trips_without_changing_legacy_install_consent()
 {
     let mut settings = Settings::new();
@@ -80,6 +100,12 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
         (
             "general.app_update_frequency",
             choice(&c::APP_UPDATE_FREQUENCY, "on_launch"),
+            GL,
+            "",
+        ),
+        (
+            "general.app_update_channel",
+            choice(&c::APP_UPDATE_CHANNEL, "stable"),
             GL,
             "",
         ),

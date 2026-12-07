@@ -117,6 +117,7 @@ native	lifecycle	lifecycle	native/app_updates/state.rs::app_update_manual_check_
 native	lifecycle	lifecycle	native/app_updates/state.rs::app_update_snapshot	1
 native	lifecycle	lifecycle	native/app_updates/state.rs::begin_app_update_check	1
 native	lifecycle	lifecycle	native/app_updates/state.rs::finish_app_update_check	1
+native	lifecycle	lifecycle	native/app_updates/state.rs::invalidate_app_update_cache	1
 native	lifecycle	lifecycle	native/app_updates/state.rs::persist_app_update_state	1
 native	lifecycle	lifecycle	native/app_updates/state.rs::queue_manual_app_update_check	1
 native	lifecycle	lifecycle	native/app_updates/state.rs::restore_app_update_state	1

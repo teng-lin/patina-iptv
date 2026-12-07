@@ -817,7 +817,7 @@ class PublicArtifacts(unittest.TestCase):
             record = verifier.package_record(dist, "synthetic/repo", "v9.8.7", "a" * 40, signing)
             self.assertEqual(len(record["packages"]), 1)
             apk, = record["packages"]
-            self.assertEqual(apk["versionCode"], 10_008_007)
+            self.assertEqual(apk["versionCode"], 100_800_799)
             self.assertEqual(apk["architectures"], ["arm64-v8a", "armeabi-v7a"])
             self.assertEqual(apk["url"], "https://github.com/synthetic/repo/releases/download/v9.8.7/Patina-9.8.7-android-tablet-tv.apk")
             self.assertEqual(apk["length"], len(b"synthetic"))

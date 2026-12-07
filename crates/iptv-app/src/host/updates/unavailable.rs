@@ -14,6 +14,7 @@ impl PackageAction {
 pub(crate) async fn action_for(
     _: &Rc<Runtime>,
     _: Metadata,
+    _: super::Channel,
     _: &ReleaseCheck,
 ) -> Result<Option<PackageAction>, &'static str> {
     Ok(None)

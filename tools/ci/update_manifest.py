@@ -30,7 +30,7 @@ PURPOSE = "patina-update-manifest"
 SCHEMA = 1
 SUMMARY_LIMIT = 600
 MAX_MANIFEST = 64 * 1024
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta\.([1-9][0-9]*))?")
 
 
 def trusted_comment(version):
@@ -302,19 +302,25 @@ def android_version_code(version):
     return module.android_version_code(version)
 
 
-def summary(changelog, version):
-    """The plain text of CHANGELOG.md's section for `version`, at most
-    SUMMARY_LIMIT characters. Markdown links keep their text only."""
+def _changelog_section(changelog, heading):
     lines, inside = [], False
     for line in changelog.splitlines():
         if line.startswith("## "):
             if inside:
                 break
-            inside = line.startswith(f"## [{version}]")
+            inside = line.startswith(f"## [{heading}]")
             continue
         if inside:
             lines.append(line)
-    text = "\n".join(lines).strip()
+    return "\n".join(lines).strip()
+
+
+def summary(changelog, version):
+    """The plain text of CHANGELOG.md's section for `version`, at most
+    SUMMARY_LIMIT characters. Markdown links keep their text only."""
+    text = _changelog_section(changelog, version)
+    if not text and "-beta." in version:
+        text = _changelog_section(changelog, "Unreleased")
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"^#{3,6}\s*", "", text, flags=re.M)
     text = re.sub(r"^(\s*)[-*]\s+", r"\1• ", text, flags=re.M)

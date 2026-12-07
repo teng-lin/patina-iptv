@@ -3,7 +3,7 @@ use std::{io, rc::Rc};
 
 use iptv_runtime::Runtime;
 
-use super::{Frequency, Metadata, Snapshot, Trigger};
+use super::{Channel, Frequency, Metadata, Snapshot, Trigger};
 
 #[cfg(any(
     target_os = "android",
@@ -51,6 +51,7 @@ mod platform {
             &self,
             trigger: Trigger,
             frequency: Frequency,
+            channel: Channel,
             metadata: Metadata,
         ) -> Option<impl Future<Output = ()> + use<>> {
             let token = self
@@ -59,9 +60,13 @@ mod platform {
             let owner = self.owner.clone();
             let installed = super::super::package::installed(metadata);
             Some(async move {
-                let result = owner.check_github_release(installed).await;
+                let result = owner.check_github_release(installed, channel).await;
                 owner.finish_app_update_check(token, now(), result);
             })
+        }
+
+        pub(crate) fn invalidate_cache(&self) {
+            self.owner.invalidate_app_update_cache();
         }
 
         pub(crate) fn skip(&self, version: &str) {
@@ -131,10 +136,13 @@ mod platform {
             &self,
             _: Trigger,
             _: Frequency,
+            _: Channel,
             _: Metadata,
         ) -> Option<std::future::Ready<()>> {
             None
         }
+
+        pub(crate) fn invalidate_cache(&self) {}
 
         pub(crate) fn skip(&self, _: &str) {}
         pub(crate) fn acknowledge(&self) {}

@@ -36,11 +36,17 @@ class Contract(unittest.TestCase):
 
     def test_android_distribution_upgrade_numbers_are_stable_and_bounded(self):
         version = module('version')
-        self.assertEqual(version.android_version_code('0.1.5'), 1_001_005)
-        values = ['0.1.5', '0.1.6', '0.2.0', '0.999.999', '1.0.0']
+        self.assertEqual(version.android_version_code('0.1.5'), 10_100_599)
+        self.assertEqual(version.android_version_code('0.3.0-beta.1'), 10_300_001)
+        self.assertEqual(version.android_version_code('0.3.0-beta.2'), 10_300_002)
+        self.assertEqual(version.android_version_code('0.3.0'), 10_300_099)
+        values = ['0.1.5', '0.1.6-beta.1', '0.1.6', '0.2.0-beta.1', '0.2.0-beta.2', '0.2.0', '0.99.999', '1.0.0-beta.1', '1.0.0']
         codes = [version.android_version_code(value) for value in values]
         self.assertEqual(codes, sorted(set(codes)))
-        for value in ('0.1.5-beta', '01.2.3', '1.1000.0', '0.1.1000', '2100.0.0'):
+        for value in (
+            '0.1.5-beta', '0.1.5-beta.0', '0.1.5-beta.01', '0.1.5-beta.99',
+            '0.1.5-alpha.1', '01.2.3', '1.100.0', '0.1.1000', '209.0.0-beta.1', '210.0.0',
+        ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 version.android_version_code(value)
 
@@ -53,22 +59,31 @@ class Contract(unittest.TestCase):
         self.assertNotIn("GITHUB_RUN_NUMBER", gradle)
         self.assertIn("versionCode = appVersionCode", gradle)
         formula = re.search(r"val code = ([0-9_ +*a-z]+)\n", gradle).group(1)
-        bounds = re.search(r"require\((minor <= 999 && patch <= 999 && code <= [0-9_]+)\)", gradle).group(1)
+        bounds = re.search(
+            r"require\((minor <= 99 && patch <= 999 && \(beta == null \|\| beta <= 98\) && code <= [0-9_]+)\)",
+            gradle,
+        ).group(1)
+
+        version = module("version")
 
         def gradle_code(value):
-            major, minor, patch = map(int, value.split("."))
-            names = {"major": major, "minor": minor, "patch": patch}
+            major, minor, patch, beta = version.parse_version(value)
+            stage = 99 if beta is None else beta
+            names = {"major": major, "minor": minor, "patch": patch, "beta": beta, "stage": stage}
             code = eval(formula.replace("_", ""), {}, names)  # noqa: S307 - the repository's own formula
             names["code"] = code
-            if not eval(bounds.replace("&&", "and").replace("_", ""), {}, names):  # noqa: S307
+            py_bounds = bounds.replace("&&", "and").replace("||", "or").replace("== null", "is None").replace("_", "")
+            if not eval(py_bounds, {}, names):  # noqa: S307
                 raise ValueError(value)
             return code
 
-        version = module("version")
-        for value in ("0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.999.999", "1.0.0", "7.12.345", "1099.999.999"):
+        for value in (
+            "0.0.0", "0.1.5", "0.1.14", "0.2.0", "0.3.0-beta.1", "0.3.0-beta.98",
+            "0.3.0", "0.99.999", "1.0.0", "7.12.345", "208.99.999",
+        ):
             with self.subTest(value=value):
                 self.assertEqual(gradle_code(value), version.android_version_code(value))
-        for value in ("0.1000.0", "0.1.1000", "2100.0.0"):
+        for value in ("0.100.0", "0.1.1000", "0.1.0-beta.99", "210.0.0"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     version.android_version_code(value)
@@ -77,6 +92,14 @@ class Contract(unittest.TestCase):
         prepare = (root / "tools/ci/prepare-android.sh").read_text()
         self.assertIn(': "${IPTV_ANDROID_VERSION_CODE:?}"', prepare)
         self.assertLess(prepare.index("IPTV_ANDROID_VERSION_CODE"), prepare.index("assembleDirectRelease bundleRelease"))
+
+    def test_linux_packaging_maps_beta_versions_below_stable_for_each_package_manager(self):
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools/ci/package-linux.sh").read_text()
+        self.assertIn('pkg_version="${VERSION/-beta./~beta.}"', script)
+        self.assertIn('pkg_version="${VERSION/-beta./beta}"', script)
+        self.assertIn('-v "$pkg_version"', script)
+        self.assertIn('-p "$out/Patina-$VERSION-linux-x86_64.$extension"', script)
 
     def test_changelog_requires_exact_version_and_real_release_notes(self):
         plan = module("release-plan")

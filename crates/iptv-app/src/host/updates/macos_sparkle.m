@@ -266,7 +266,24 @@ static BOOL PatinaVersion(PatinaSparkleDelegate *delegate, id item) {
 }
 @end
 
+static BOOL PatinaSafeVersionToken(NSString *version) {
+    if (!version.length || [version containsString:@".."]) return NO;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefghijklmnopqrstuvwxyz.-"];
+    return [version rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound;
+}
+
 @implementation PatinaSparkleDelegate
+- (NSString *)feedURLStringForUpdater:(id)updater {
+    NSString *configured = NSBundle.mainBundle.infoDictionary[@"SUFeedURL"];
+    if (![configured isKindOfClass:NSString.class]) return nil;
+    NSString *expected = self.expectedVersion;
+    NSString *suffix = @"/releases/latest/download/appcast.xml";
+    if (PatinaSafeVersionToken(expected) && [configured hasSuffix:suffix]) {
+        NSString *prefix = [configured substringToIndex:configured.length - suffix.length];
+        return [NSString stringWithFormat:@"%@/releases/download/v%@/appcast.xml", prefix, expected];
+    }
+    return configured;
+}
 - (BOOL)updater:(id)updater shouldProceedWithUpdate:(id)item updateCheck:(NSInteger)check error:(NSError **)error {
     self.versionAccepted = PatinaVersion(self, item);
     if (self.versionAccepted) return YES;

@@ -1215,6 +1215,7 @@ shell	updates	hooks	stay	root-workflow	proposal		Keep the named cross-owner work
 shell	updates	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	updates	notice_key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	updates	notice_open	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	updates	on_settings_changed	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	updates	overlay_open	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	vod	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	vod	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
@@ -1234,6 +1235,7 @@ updates	chrome	touched	stay	command	source-anchor	root/chrome.rs:178; root/updat
 updates	guide	UpdatesHooks::format_timestamp	stay	own-port-read	source-anchor	root/updates.rs:75	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
 updates	navigation	settings_guarded	stay	root-workflow	source-anchor	root/updates.rs:66	Keep the ordered cross-owner operation and inspect its fan-out separately.
 updates	playback	player::watch_time::flush	stay	command	traced	root/updates.rs:72–74	Update flushes view checkpoints before exit.
+updates	shared	settings_version	stay	reaction	traced	shell/app.rs:555–560	Revision is tracked and on_settings_changed runs untracked to invalidate cached updates on channel change.
 updates	shell	Overlay::AppUpdate.accessibility_covered	stay	read-fact	traced	shell/app.rs:1119	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 updates	shell	UpdatesHooks::no_other_overlay_open	stay	read-fact	source-anchor	root/updates.rs:59	Keep the foreign value, with the current tracked or untracked access.
 updates	shell	desktop::close_after_shutdown	stay	command	traced	root/updates.rs:69–71	Navigation forwards to the shell close command. Keep logout ordering.
