@@ -628,11 +628,11 @@ impl Inner {
                             };
                             if rc >= 0 {
                                 let finish = now_us();
-                                angle.finish_and_flip();
+                                let waited = angle.finish_and_flip();
                                 fresh_frame = fresh;
                                 if let Some(drawn) = drawn.as_deref_mut() {
                                     drawn.size = [width, height];
-                                    drawn.finish_us = Some(now_us() - finish);
+                                    drawn.finish_us = waited.then(|| now_us() - finish);
                                 }
                                 if pending_evidence
                                     && fresh

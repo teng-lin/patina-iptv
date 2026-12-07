@@ -27,6 +27,9 @@ nsh-platform-linux.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows.workspace = true
+# Used through NSH's re-export; named here only for the feature that adds
+# `ID3D11Fence::CreateSharedHandle`.
+windows = { version = "0.62", default-features = false, features = ["Win32_Security"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos.workspace = true

@@ -8,7 +8,8 @@
 //! `EGL_D3D_TEXTURE_2D_SHARE_HANDLE_ANGLE`. Direct2D opens the front shared
 //! handle on NSH's `ID3D11Device` and wraps it as an `ID2D1Bitmap1` via
 //! `CreateBitmapFromDxgiSurface` — zero CPU pixel conversion, zero CPU scaling,
-//! and zero RAM→VRAM frame copies.
+//! and zero RAM→VRAM frame copies. GPU fences order the two devices where the
+//! system has them ([`super::win_fence`]); elsewhere the UI thread waits.
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::path::PathBuf;
@@ -37,6 +38,8 @@ use windows::Win32::{
     },
 };
 use windows::core::{Interface, PCSTR, PCWSTR};
+
+use super::win_fence::Fences;
 
 type EglDisplay = *mut c_void;
 type EglConfig = *mut c_void;
@@ -108,7 +111,7 @@ type FnEglQueryDisplayAttribExt =
     unsafe extern "system" fn(EglDisplay, EglInt, *mut EglAttrib) -> EglBoolean;
 type FnEglQueryDeviceAttribExt =
     unsafe extern "system" fn(*mut c_void, EglInt, *mut EglAttrib) -> EglBoolean;
-type FnGlFinish = unsafe extern "system" fn();
+type FnGlVoid = unsafe extern "system" fn();
 
 struct AngleLib {
     egl_mod: HMODULE,
@@ -127,7 +130,8 @@ struct AngleLib {
     get_error: FnEglGetError,
     query_display_attrib_ext: FnEglQueryDisplayAttribExt,
     query_device_attrib_ext: FnEglQueryDeviceAttribExt,
-    gl_finish: FnGlFinish,
+    gl_finish: FnGlVoid,
+    gl_flush: FnGlVoid,
 }
 
 // SAFETY: loaded DLL handles and resolved function pointers remain valid and
@@ -243,6 +247,7 @@ fn lib() -> Option<&'static AngleLib> {
                     query_display_attrib_ext,
                     query_device_attrib_ext,
                     gl_finish: dll_sym(gles_mod, c"glFinish")?,
+                    gl_flush: dll_sym(gles_mod, c"glFlush")?,
                 })
             }
         })
@@ -473,6 +478,8 @@ pub struct AngleContext {
     /// reuse the known device instead of falsely falling back to software.
     host_d3d_cache: HashMap<usize, ID3D11Device>,
     gpu: Option<&'static str>,
+    /// `None` where the UI thread waits for each frame instead.
+    fences: Option<Fences>,
     logged_d2d_error: bool,
 }
 
@@ -531,6 +538,9 @@ impl AngleContext {
             return None;
         }
 
+        let fences = Fences::new(&shared.d3d11_device)
+            .inspect_err(|err| log::info!("iptv mpv angle: no GPU fences: {err}"))
+            .ok();
         Some(Self {
             lib: a,
             display,
@@ -543,6 +553,7 @@ impl AngleContext {
             d2d_cache: HashMap::new(),
             host_d3d_cache: HashMap::new(),
             gpu: None,
+            fences,
             logged_d2d_error: false,
         })
     }
@@ -725,6 +736,9 @@ impl AngleContext {
                 has_frame: false,
             });
         }
+        if let Some(Err(err)) = self.fences.as_mut().map(Fences::reuse_oldest) {
+            self.stop_fences("reuse", &err);
+        }
         let Some(targets) = self.targets.as_ref() else {
             return false;
         };
@@ -744,14 +758,42 @@ impl AngleContext {
         true
     }
 
-    /// Completes GPU rendering into the back buffer and flips it to front so
-    /// Direct2D on NSH's D3D11 device always reads a fully rendered frame.
-    pub fn finish_and_flip(&mut self) {
-        // SAFETY: ANGLE EGL context with the back pbuffer is current on this thread.
-        unsafe { (self.lib.gl_finish)() };
+    /// Submits the back buffer's frame and flips it to front. Direct2D on NSH's
+    /// D3D11 device always reads a fully rendered frame: its GPU work waits for
+    /// the fence, or this thread waits here. Returns whether this thread waited.
+    pub fn finish_and_flip(&mut self) -> bool {
+        let fenced = self.fences.as_mut().map(|fences| {
+            // SAFETY: ANGLE EGL context with the back pbuffer is current on this thread.
+            unsafe { (self.lib.gl_flush)() };
+            fences.frame_drawn()
+        });
+        let waited = match fenced {
+            Some(Ok(())) => false,
+            Some(Err(err)) => {
+                self.stop_fences("signal", &err);
+                true
+            }
+            None => {
+                // SAFETY: as above.
+                unsafe { (self.lib.gl_finish)() };
+                true
+            }
+        };
         if let Some(targets) = self.targets.as_mut() {
             targets.front = (targets.front + 1) % targets.slots.len();
             targets.has_frame = true;
+        }
+        waited
+    }
+
+    /// Waits for the frames drawn so far, and for each later one as it is drawn.
+    fn stop_fences(&mut self, step: &str, err: &windows::core::Error) {
+        log::warn!("iptv mpv angle: GPU fence {step} failed: {err}");
+        self.fences = None;
+        // Another player's context may be current.
+        if self.make_current() {
+            // SAFETY: this player's context is current on this thread.
+            unsafe { (self.lib.gl_finish)() };
         }
     }
 
@@ -772,13 +814,9 @@ impl AngleContext {
     /// on success, and `Err(())` when opening/wrapping the shared texture fails
     /// (allowing the caller to fall back to software rendering).
     pub fn d2d_bitmap(&mut self, dc: &ID2D1DeviceContext) -> Result<Option<ID2D1Bitmap1>, ()> {
-        let Some(targets) = self.targets.as_ref() else {
-            return Ok(None);
-        };
-        if !targets.has_frame {
+        if self.target_size().is_none() {
             return Ok(None);
         }
-        let front = &targets.slots[targets.front];
 
         let dc_key = dc.as_raw() as usize;
         // Obtain NSH's D3D11 device from the Direct2D context's current DXGI target.
@@ -807,6 +845,13 @@ impl AngleContext {
             return Ok(None);
         };
 
+        if let Some(Err(err)) = self.fences.as_mut().map(|fences| fences.wait_on(&host_d3d)) {
+            self.stop_fences("wait", &err);
+        }
+        let Some(targets) = self.targets.as_ref() else {
+            return Ok(None);
+        };
+        let front = &targets.slots[targets.front];
         let cache_key = (dc_key, host_d3d.as_raw() as usize, front.generation);
         if let Some(bmp) = self.d2d_cache.get(&cache_key) {
             return Ok(Some(bmp.clone()));
@@ -1165,5 +1210,247 @@ mod tests {
         // SAFETY: live D2D1 bitmap.
         let sc = unsafe { on_cmd_list.GetPixelSize() };
         assert_eq!((sc.width, sc.height), (320, 180));
+    }
+
+    /// Draws `count` frames, each a colour of its own, as fast as the devices
+    /// take them, with slow GPU work on either side. Returns how many frames
+    /// the host's picture did not match.
+    fn mismatched_frames(angle: &mut AngleContext, count: usize, slow_host: bool) -> Option<usize> {
+        use windows::Win32::Graphics::{
+            Direct2D::{
+                D2D1_BITMAP_OPTIONS_TARGET, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                D2D1CreateFactory, ID2D1Factory1,
+            },
+            Direct3D::D3D_DRIVER_TYPE_HARDWARE,
+            Direct3D11::{
+                D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
+            },
+            Dxgi::IDXGIDevice,
+        };
+        const SIZE: (i32, i32) = (640, 360);
+        // Primes keep the colours of nearby frames apart.
+        let color = |frame: usize| [frame * 37 % 251, frame * 91 % 241, frame * 53 % 239];
+        let (angle_loops, host_draws) = if slow_host { (10, 40) } else { (600, 1) };
+        // SAFETY: serialized by `test_lock()`. Every object is live and belongs to the
+        // device it is used with, GL runs with `angle` current, and `pixels` stays
+        // mapped while it is read.
+        unsafe {
+            let mut host: Option<ID3D11Device> = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut host),
+                None,
+                None,
+            )
+            .ok()?;
+            let host = host?;
+            let context = host.GetImmediateContext().expect("host context");
+            let texture = |width, height, usage, bind, cpu| {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: usage,
+                    BindFlags: bind,
+                    CPUAccessFlags: cpu,
+                    MiscFlags: 0,
+                };
+                let mut texture: Option<ID3D11Texture2D> = None;
+                host.CreateTexture2D(&desc, None, Some(&mut texture))
+                    .expect("host texture");
+                texture.expect("host texture")
+            };
+            let target = texture(
+                SIZE.0 as u32,
+                SIZE.1 as u32,
+                D3D11_USAGE_DEFAULT,
+                (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                0,
+            );
+            // One pixel of each frame, read once all have been drawn: reading
+            // sooner would make the devices wait for each other.
+            let pixels = texture(
+                1,
+                count as u32,
+                D3D11_USAGE_STAGING,
+                0,
+                D3D11_CPU_ACCESS_READ.0 as u32,
+            );
+            let factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).expect("D2D1 factory");
+            let dc = factory
+                .CreateDevice(&host.cast::<IDXGIDevice>().expect("IDXGIDevice"))
+                .expect("D2D1 device")
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+                .expect("D2D1 dc");
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let surface: IDXGISurface = target.cast().expect("IDXGISurface");
+            let bitmap = dc
+                .CreateBitmapFromDxgiSurface(&surface, Some(&props))
+                .expect("target bitmap");
+            dc.SetTarget(&bitmap);
+
+            assert!(angle.make_current());
+            let set_color = slow_shader(angle, angle_loops);
+            let draw: unsafe extern "system" fn(u32, i32, i32) =
+                dll_sym(angle.lib.gles_mod, c"glDrawArrays").expect("glDrawArrays");
+            let viewport: unsafe extern "system" fn(i32, i32, i32, i32) =
+                dll_sym(angle.lib.gles_mod, c"glViewport").expect("glViewport");
+            for frame in 0..count {
+                assert!(angle.begin_frame(SIZE.0, SIZE.1));
+                viewport(0, 0, SIZE.0, SIZE.1);
+                set_color(color(frame).map(|c| c as f32 / 255.0));
+                draw(GL_TRIANGLES, 0, 3);
+                assert_eq!(angle.finish_and_flip(), angle.fences.is_none());
+                dc.BeginDraw();
+                let front = angle.d2d_bitmap(&dc).expect("d2d_bitmap").expect("frame");
+                for _ in 0..host_draws {
+                    dc.DrawBitmap(
+                        &front,
+                        None,
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                        None,
+                        None,
+                    );
+                }
+                dc.EndDraw(None, None).expect("EndDraw");
+                let middle = D3D11_BOX {
+                    left: 320,
+                    top: 180,
+                    front: 0,
+                    right: 321,
+                    bottom: 181,
+                    back: 1,
+                };
+                let row = frame as u32;
+                context.CopySubresourceRegion(&pixels, 0, 0, row, 0, &target, 0, Some(&middle));
+                context.Flush();
+            }
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            context
+                .Map(&pixels, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .expect("map pixels");
+            let wrong = (0..count)
+                .filter(|&frame| {
+                    let row = mapped
+                        .pData
+                        .cast::<u8>()
+                        .add(frame * mapped.RowPitch as usize);
+                    let [b, g, r, _] = row.cast::<[u8; 4]>().read();
+                    [r, g, b]
+                        .into_iter()
+                        .zip(color(frame))
+                        .any(|(seen, drawn)| usize::from(seen).abs_diff(drawn) > 1)
+                })
+                .count();
+            context.Unmap(&pixels, 0);
+            Some(wrong)
+        }
+    }
+
+    const GL_TRIANGLES: u32 = 4;
+
+    /// Binds a program that fills the target with one colour after `loops`
+    /// steps of work per pixel. Returns the function that sets the colour.
+    ///
+    /// # Safety
+    /// `angle` is current, here and when the returned function runs.
+    unsafe fn slow_shader(angle: &AngleContext, loops: u32) -> impl Fn([f32; 3]) + use<> {
+        /// A triangle that covers the target.
+        static CORNERS: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
+        type Create = unsafe extern "system" fn() -> u32;
+        type CreateShader = unsafe extern "system" fn(u32) -> u32;
+        type Source = unsafe extern "system" fn(u32, c_int, *const *const c_char, *const c_int);
+        type Name = unsafe extern "system" fn(u32);
+        type Names = unsafe extern "system" fn(u32, u32);
+        type Find = unsafe extern "system" fn(u32, *const c_char) -> c_int;
+        type Pointer = unsafe extern "system" fn(u32, c_int, u32, u8, c_int, *const c_void);
+        type Uniform = unsafe extern "system" fn(c_int, f32, f32, f32, f32);
+        let gl = angle.lib.gles_mod;
+        let vertex = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }";
+        let fragment = format!(
+            "precision highp float; uniform vec4 c; void main() {{ float v = gl_FragCoord.x; \
+             for (int i = 0; i < {loops}; i++) {{ v = sin(v * 1.7 + c.x); }} \
+             gl_FragColor = c + vec4(v * 0.000001); }}"
+        );
+        // SAFETY: each type matches the GLES 2 function it names; the sources are passed
+        // with their lengths and `CORNERS` is static.
+        unsafe {
+            let program = dll_sym::<Create>(gl, c"glCreateProgram").unwrap()();
+            for (kind, source) in [(0x8B31, vertex), (0x8B30, fragment.as_str())] {
+                let shader = dll_sym::<CreateShader>(gl, c"glCreateShader").unwrap()(kind);
+                let (text, length) = (source.as_ptr().cast(), source.len() as c_int);
+                dll_sym::<Source>(gl, c"glShaderSource").unwrap()(shader, 1, &text, &length);
+                dll_sym::<Name>(gl, c"glCompileShader").unwrap()(shader);
+                dll_sym::<Names>(gl, c"glAttachShader").unwrap()(program, shader);
+            }
+            dll_sym::<Name>(gl, c"glLinkProgram").unwrap()(program);
+            dll_sym::<Name>(gl, c"glUseProgram").unwrap()(program);
+            let find = dll_sym::<Find>(gl, c"glGetAttribLocation").unwrap();
+            let corner = u32::try_from(find(program, c"p".as_ptr())).expect("linked program");
+            let pointer = dll_sym::<Pointer>(gl, c"glVertexAttribPointer").unwrap();
+            pointer(corner, 2, 0x1406, 0, 0, CORNERS.as_ptr().cast());
+            dll_sym::<Name>(gl, c"glEnableVertexAttribArray").unwrap()(corner);
+            let find = dll_sym::<Find>(gl, c"glGetUniformLocation").unwrap();
+            let location = find(program, c"c".as_ptr());
+            let uniform = dll_sym::<Uniform>(gl, c"glUniform4f").unwrap();
+            move |[r, g, b]| uniform(location, r, g, b, 1.0)
+        }
+    }
+
+    #[test]
+    fn every_frame_reaches_direct2d_finished_and_not_overwritten() {
+        let _guard = test_lock();
+        for fenced in [true, false] {
+            for slow_host in [false, true] {
+                let Some(mut angle) = AngleContext::new() else {
+                    return;
+                };
+                if !fenced {
+                    angle.fences = None;
+                }
+                let Some(wrong) = mismatched_frames(&mut angle, 120, slow_host) else {
+                    return;
+                };
+                assert_eq!(wrong, 0, "fenced {fenced}, slow host {slow_host}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_fence_falls_back_to_waiting() {
+        let _guard = test_lock();
+        let Some(mut angle) = AngleContext::new() else {
+            return;
+        };
+        assert!(angle.begin_frame(320, 180));
+        clear_current(&angle, 1.0, 0.0, 0.0, 1.0);
+        angle.stop_fences("test", &windows::core::Error::empty());
+        assert!(angle.begin_frame(320, 180));
+        clear_current(&angle, 0.0, 0.0, 1.0, 1.0);
+        assert!(angle.finish_and_flip(), "the UI thread waits");
+        assert_eq!(read_front_pixel_bgra(&angle, 10, 10), [255, 0, 0, 255]);
     }
 }

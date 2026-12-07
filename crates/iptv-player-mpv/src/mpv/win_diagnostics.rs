@@ -30,7 +30,8 @@ pub(super) struct Drawn {
     pub fresh: bool,
     pub requested_at: i64,
     pub size: [i32; 2],
-    /// How long the UI thread waited for the GPU (ANGLE only).
+    /// How long the UI thread waited for the GPU (ANGLE without
+    /// fences only).
     pub finish_us: Option<i64>,
 }
 

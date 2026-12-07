@@ -74,6 +74,8 @@ mod win;
 mod win_angle;
 #[cfg(windows)]
 mod win_diagnostics;
+#[cfg(windows)]
+mod win_fence;
 mod worker;
 #[cfg(windows)]
 use win as platform;

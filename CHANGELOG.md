@@ -17,6 +17,8 @@ is below 1.0, a minor release may change behavior.
 - The App updates panel left-aligns its contents and gives the release notes a
   larger heading with more space above it.
 - The Patina icon fills more of its slot on the Windows taskbar.
+- Video on Windows takes less time to draw, which helps integrated graphics and
+  multiview keep up with 50 and 60 fps channels.
 
 ### Fixed
 

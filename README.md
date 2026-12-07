@@ -600,8 +600,9 @@ The summaries are periodic, so playback can stop before a partial interval
 is written.
 Windows adds `renderer` (`angle` on the GPU, or `software`),
 `max_request_to_ui_us` (the part of the wait before the UI thread heard of the
-update) and `max_gpu_finish_us` (the part of the draw spent waiting for the
-GPU). Its presentation fields are null.
+update) and `max_gpu_finish_us` (the part of the draw the UI thread spent
+waiting for the GPU; null when GPU fences make that wait unnecessary). Its
+presentation fields are null.
 When the player buffers with an empty cache, check the same timestamps for
 provider request failures or a live relay wait for new media. Rising frame
 drops while the cache has video are a cue to check decoder load, stream
