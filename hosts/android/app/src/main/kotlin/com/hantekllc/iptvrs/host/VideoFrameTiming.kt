@@ -25,7 +25,7 @@ internal class VideoFrameTiming(
     }
 
     fun codecRendered(renderedNs: Long) {
-        // Callbacks from releases before this trace can arrive after a reset.
+        // A callback for a frame rendered before this trace can arrive after a reset.
         if (renderedNs - startedNs >= 0) codecRendered++
     }
 

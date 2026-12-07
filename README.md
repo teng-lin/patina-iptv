@@ -616,8 +616,8 @@ timestamps, and presentation timing.
 
 On Android, filter `adb -s SERIAL logcat -s nsh:I` for `iptv_app::playback::android_stats`.
 Each JSON sample identifies the player surface and playback attempt (`entry`),
-and includes video dimensions, the declared frame rate, the display refresh
-rate, effective video playback speed, buffered milliseconds and pause and
+and includes video dimensions, the declared frame rate, the active display
+mode's refresh rate, effective video playback speed, buffered milliseconds and pause and
 buffering flags. Compare Media3's cumulative `dropped_buffers` within the same
 `entry` and `decoder_generation`. `dropped_inputs` counts the subset dropped
 before decoding. For positive `window_ms`, divide `releases` by the window's

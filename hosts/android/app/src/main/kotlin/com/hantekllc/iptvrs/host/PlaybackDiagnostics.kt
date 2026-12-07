@@ -83,7 +83,7 @@ internal class PlaybackDiagnostics(
             "declared_fps" to format?.frameRate?.takeIf { it.isFinite() && it > 0 },
             "speed" to format?.let { pacing.playbackSpeed() },
             "buffer_ms" to player.totalBufferedDuration,
-            "display_hz" to display()?.refreshRate?.takeIf { it.isFinite() && it > 0 },
+            "display_hz" to display()?.mode?.refreshRate?.takeIf { it.isFinite() && it > 0 },
             "decoder_generation" to counters?.let { decoderGeneration },
             "dropped_buffers" to counters?.droppedBufferCount,
             "dropped_inputs" to counters?.droppedInputBufferCount,
