@@ -421,6 +421,11 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
             request_restore: std::rc::Rc::new(move || {
                 backup.request_restore();
             }),
+            request_sync: std::rc::Rc::new(move || {
+                if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
+                    store.open();
+                }
+            }),
             on_playlist_added: std::rc::Rc::new(move || {
                 if let Some(playlists) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
                     playlists.close();
@@ -564,7 +569,15 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
         crate::stores::device_sync::LiveDeviceSyncPort::new(Rc::clone(&rt)),
     ));
     rt.on_sync_status(Rc::new(move |status| {
+        let added_sources = matches!(
+            status.phase,
+            crate::stores::device_sync::SyncPhase::Completed { summary, .. }
+                if summary.sources_added > 0
+        );
         device_sync.on_runtime_status(status);
+        if added_sources && wizard.is_open() {
+            let _ = wizard.back();
+        }
     }));
     let stores = Rc::new(crate::stores::window::MainStores {
         backup,

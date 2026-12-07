@@ -1024,6 +1024,7 @@ shell/app.rs	stores::custom_groups::CustomGroupsHooks
 shell/app.rs	stores::custom_groups::CustomGroupsStore
 shell/app.rs	stores::device_sync::DeviceSyncStore
 shell/app.rs	stores::device_sync::LiveDeviceSyncPort
+shell/app.rs	stores::device_sync::SyncPhase
 shell/app.rs	stores::epg_sources::EpgSourcesHooks
 shell/app.rs	stores::epg_sources::EpgSourcesStore
 shell/app.rs	stores::guide_assign::GuideAssignStore
@@ -1048,6 +1049,7 @@ shell/app.rs	stores::vod::VodStore
 shell/app.rs	stores::window::MainStores
 shell/app.rs	stores::window::SecondaryStores
 shell/app.rs	stores::window::WindowSet
+shell/app.rs	stores::window::WindowSet.device_sync
 shell/app.rs	stores::window::WindowSet.guide_repair
 shell/app.rs	stores::window::WindowSet.parental
 shell/app.rs	stores::window::WindowSet.player_windows

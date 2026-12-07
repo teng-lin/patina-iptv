@@ -279,6 +279,7 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     AddPlaylist,
+    SyncDevice,
     RestoreBackup,
     SourceType,
     Kind(PlaylistKind),
@@ -383,6 +384,8 @@ impl std::fmt::Debug for WizardEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WizardEffect {
+    /// Open Device Sync while leaving welcome mounted underneath.
+    SyncDevice,
     /// Open a backup picker while leaving welcome mounted underneath.
     RestoreBackup,
     /// Open text entry for `field`, prefilled with [`Wizard::value`];
@@ -428,6 +431,7 @@ pub struct Wizard {
     kind: PlaylistKind,
     values: FormValues,
     restore_available: bool,
+    sync_available: bool,
     /// Whether this device can pick a playlist file (#561); without a
     /// document picker the type list offers no file.
     files_available: bool,
@@ -448,6 +452,20 @@ impl Wizard {
     /// No playlists yet: start on the empty state.
     pub fn first_run() -> Self {
         Self::new(Origin::FirstRun, Step::Empty)
+    }
+
+    /// Enables the welcome screen's device-sync action for a capable host.
+    pub fn with_sync(mut self, available: bool) -> Self {
+        self.set_sync(available);
+        self
+    }
+
+    /// The host gained or lost the device-sync action; focus leaves an action that is gone.
+    pub fn set_sync(&mut self, available: bool) {
+        self.sync_available = available;
+        if !available && self.welcome_focus == Target::SyncDevice {
+            self.welcome_focus = Target::AddPlaylist;
+        }
     }
 
     /// Enables the welcome screen's restore action for a capable host.
@@ -513,6 +531,7 @@ impl Wizard {
             kind: PlaylistKind::M3uUrl,
             values: FormValues::default(),
             restore_available: false,
+            sync_available: false,
             files_available: true,
             welcome_focus: Target::AddPlaylist,
             optional_expanded: false,
@@ -539,6 +558,10 @@ impl Wizard {
 
     pub fn can_restore(&self) -> bool {
         self.restore_available
+    }
+
+    pub fn can_sync(&self) -> bool {
+        self.sync_available
     }
 
     pub fn optional_expanded(&self) -> bool {
@@ -614,15 +637,36 @@ impl Wizard {
         }
     }
 
+    fn welcome_targets(&self) -> Vec<Target> {
+        let mut targets = vec![Target::AddPlaylist];
+        if self.sync_available {
+            targets.push(Target::SyncDevice);
+        }
+        if self.restore_available {
+            targets.push(Target::RestoreBackup);
+        }
+        targets
+    }
+
     fn on_empty(&mut self, event: WizardEvent) -> Option<WizardEffect> {
         match event {
             WizardEvent::Back => self.close(),
             WizardEvent::Up => {
-                self.welcome_focus = Target::AddPlaylist;
+                let targets = self.welcome_targets();
+                let idx = targets
+                    .iter()
+                    .position(|&t| t == self.welcome_focus)
+                    .unwrap_or(0);
+                self.welcome_focus = targets[idx.saturating_sub(1)];
                 None
             }
-            WizardEvent::Down if self.restore_available => {
-                self.welcome_focus = Target::RestoreBackup;
+            WizardEvent::Down => {
+                let targets = self.welcome_targets();
+                let idx = targets
+                    .iter()
+                    .position(|&t| t == self.welcome_focus)
+                    .unwrap_or(0);
+                self.welcome_focus = targets[(idx + 1).min(targets.len() - 1)];
                 None
             }
             WizardEvent::Ok => self.activate_welcome(self.welcome_focus),
@@ -637,6 +681,10 @@ impl Wizard {
                 self.form_focus = Target::SourceType;
                 self.step = Step::Form;
                 None
+            }
+            Target::SyncDevice if self.sync_available => {
+                self.welcome_focus = target;
+                Some(WizardEffect::SyncDevice)
             }
             Target::RestoreBackup if self.restore_available => {
                 self.welcome_focus = target;
@@ -1109,6 +1157,27 @@ mod tests {
         assert!(!w.can_restore());
         assert_eq!(w.focus(), Some(Target::AddPlaylist));
         assert_eq!(w.handle(E::Tap(Target::RestoreBackup)), None);
+    }
+
+    #[test]
+    fn sync_from_another_device_is_offered_and_reachable_on_first_run() {
+        let mut w = Wizard::first_run().with_sync(true).with_restore(true);
+        assert!(w.can_sync());
+        assert_eq!(w.focus(), Some(Target::AddPlaylist));
+
+        assert_eq!(w.handle(E::Down), None);
+        assert_eq!(w.focus(), Some(Target::SyncDevice));
+        assert_eq!(w.handle(E::Ok), Some(WizardEffect::SyncDevice));
+
+        assert_eq!(w.handle(E::Down), None);
+        assert_eq!(w.focus(), Some(Target::RestoreBackup));
+        assert_eq!(w.handle(E::Up), None);
+        assert_eq!(w.focus(), Some(Target::SyncDevice));
+
+        w.set_sync(false);
+        assert!(!w.can_sync());
+        assert_eq!(w.focus(), Some(Target::AddPlaylist));
+        assert_eq!(w.handle(E::Tap(Target::SyncDevice)), None);
     }
 
     #[test]

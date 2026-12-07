@@ -59,6 +59,7 @@ pub(crate) struct WizardHooks {
     /// Returns `(picks_files, restore_available)` from the backup owner.
     pub(crate) restore_availability: Rc<dyn Fn() -> (bool, bool)>,
     pub(crate) request_restore: Rc<dyn Fn()>,
+    pub(crate) request_sync: Rc<dyn Fn()>,
     pub(crate) on_playlist_added: Rc<dyn Fn()>,
     pub(crate) ask_before_leaving: Rc<dyn Fn() -> bool>,
 }
@@ -201,7 +202,11 @@ impl WizardStore {
             return;
         }
         let (_, restore_available) = (self.hooks().restore_availability)();
-        self.open_with(Wizard::first_run().with_restore(restore_available));
+        self.open_with(
+            Wizard::first_run()
+                .with_restore(restore_available)
+                .with_sync(crate::host::HAS_WORKERS),
+        );
     }
 
     /// Opens the add-playlist form.
@@ -292,6 +297,7 @@ impl WizardStore {
     fn perform(&self, effect: WizardEffect) {
         let store = *self;
         match effect {
+            WizardEffect::SyncDevice => (self.hooks().request_sync)(),
             WizardEffect::RestoreBackup => (self.hooks().request_restore)(),
             WizardEffect::EditField { field } => {
                 self.open.update(|w| {
@@ -471,6 +477,10 @@ impl WizardStore {
 
     pub(crate) fn can_restore(&self) -> bool {
         self.read(Wizard::can_restore).unwrap_or(false)
+    }
+
+    pub(crate) fn can_sync(&self) -> bool {
+        self.read(Wizard::can_sync).unwrap_or(false)
     }
 
     pub(crate) fn kinds(&self) -> Vec<PlaylistKind> {
@@ -694,6 +704,7 @@ mod tests {
                 request_restore: Rc::new(move || {
                     s3.restore_requested.set(s3.restore_requested.get() + 1);
                 }),
+                request_sync: Rc::new(|| {}),
                 on_playlist_added: Rc::new(move || {
                     s4.playlist_added.set(s4.playlist_added.get() + 1);
                 }),

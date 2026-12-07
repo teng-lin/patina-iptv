@@ -768,6 +768,7 @@ playlists	chrome	apply::ChromeCommand::ApplyMode	closure-body
 playlists	chrome	mode_untracked	closure-body
 playlists	chrome	touched	argument
 playlists	custom_groups	open	closure-body
+playlists	device_sync	open	closure-body
 playlists	epg_sources	open	closure-body
 playlists	guide_inspect	open	closure-body
 playlists	guide_repair	add	closure-body
@@ -949,6 +950,7 @@ shell	device_sync	back	method
 shell	device_sync	is_open	method
 shell	device_sync	key	method
 shell	device_sync	on_runtime_status	method
+shell	device_sync	open	method
 shell	epg_sources	back	method
 shell	epg_sources	is_open	method
 shell	epg_sources	key	method
@@ -1305,6 +1307,7 @@ wizard	backup	offered	return-value
 wizard	backup	picks_files	return-value
 wizard	backup	request_restore	closure-body
 wizard	chrome	touched	argument
+wizard	device_sync	open	callback
 wizard	live_tune	enforce	return-value
 wizard	parental	request	return-value
 wizard	playback	external_player::cancel_pending	return-value

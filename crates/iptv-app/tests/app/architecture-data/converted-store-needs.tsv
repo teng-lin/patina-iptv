@@ -424,4 +424,5 @@ wizard	WizardHooks::ask_before_leaving	shell
 wizard	WizardHooks::on_playlist_added	shared
 wizard	WizardHooks::request_restore	backup
 wizard	WizardHooks::request_settings_access	parental
+wizard	WizardHooks::request_sync	device_sync
 wizard	WizardHooks::restore_availability	backup
