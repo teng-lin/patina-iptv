@@ -10,7 +10,7 @@ use nsh_core::keymap::{KeyMatch, Keymap, Keystroke};
 use nsh_core::picker::{Pick, PickedFile};
 use nsh_core::{EventKind, EventPayload, KeyEvent, ROOT_ID, TextEngine};
 use nsh_engine::EngineConfig;
-use nsh_testing::{PumpClock, PumpStatus, Screen};
+use nsh_testing::{DragOptions, Screen};
 use nsh_tv::RemoteKey;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +26,7 @@ pub enum KeyPhase {
 }
 
 /// A wrapper around [`nsh_testing::Headless`] that scales scenario wait timeouts.
-pub struct Headless(nsh_testing::Headless, bool, Option<Arc<Picker>>);
+pub struct Headless(nsh_testing::Headless, bool, Option<Arc<Picker>>, bool);
 
 /// What the user picks for a pick the app asks for ([`Headless::on_pick`]).
 type PickHandler = Box<dyn FnMut(&Pick) -> Vec<PickedFile> + Send>;
@@ -147,6 +147,24 @@ impl Headless {
     pub fn press(&mut self, selector: &str) -> Result<(), String> {
         self.ready_for_input()?;
         self.0.press(selector)
+    }
+
+    pub fn drag(
+        &mut self,
+        selector: &str,
+        by: nsh_core::geometry::Point<nsh_core::prelude::Points>,
+    ) -> Result<(), String> {
+        self.ready_for_input()?;
+        self.0.drag(selector, by, DragOptions::default())
+    }
+
+    pub fn drag_and_hold(
+        &mut self,
+        selector: &str,
+        by: nsh_core::geometry::Point<nsh_core::prelude::Points>,
+    ) -> Result<(), String> {
+        self.ready_for_input()?;
+        self.0.drag_and_hold(selector, by, DragOptions::default())
     }
 
     /// Open groups through the retained navigation, corner Back or keyboard route.
@@ -518,24 +536,66 @@ impl Headless {
         self.0.back()
     }
 
+    fn extra_registry() -> nsh_core::element::Registry {
+        static EXTRA: std::sync::LazyLock<nsh_core::element::Registry> =
+            std::sync::LazyLock::new(nsh_extra::registry);
+        EXTRA.clone()
+    }
+
     /// Starts the headless application runner with `config`.
-    pub fn start(config: EngineConfig) -> std::io::Result<Self> {
-        nsh_testing::Headless::start(config).map(|inner| Self(inner, false, None))
+    pub fn start(mut config: EngineConfig) -> std::io::Result<Self> {
+        config.ui_sets.push(Self::extra_registry());
+        nsh_testing::Headless::start(config).map(|inner| Self(inner, false, None, false))
     }
 
     /// Starts the headless application runner opening `url`.
-    pub fn start_with_link(config: EngineConfig, url: &str) -> std::io::Result<Self> {
-        nsh_testing::Headless::start_with_link(config, url).map(|inner| Self(inner, false, None))
+    pub fn start_with_link(mut config: EngineConfig, url: &str) -> std::io::Result<Self> {
+        config.ui_sets.push(Self::extra_registry());
+        nsh_testing::Headless::start_with_link(config, url)
+            .map(|inner| Self(inner, false, None, false))
     }
 
     /// Starts the headless runner using a custom text engine.
-    pub fn start_with_text_engine<M, F>(config: EngineConfig, factory: F) -> std::io::Result<Self>
+    pub fn start_with_text_engine<M, F>(mut config: EngineConfig, factory: F) -> std::io::Result<Self>
     where
         M: TextEngine + 'static,
         F: FnOnce() -> M + Send + 'static,
     {
+        config.ui_sets.push(Self::extra_registry());
         nsh_testing::Headless::start_with_text_engine(config, factory)
-            .map(|inner| Self(inner, false, None))
+            .map(|inner| Self(inner, false, None, false))
+    }
+
+    /// Pauses a manual clock so waits and settling do not advance app time.
+    pub fn pause_clock(&mut self) -> Result<(), String> {
+        self.0.pause_clock()?;
+        self.3 = true;
+        Ok(())
+    }
+
+    /// Resumes a paused manual clock.
+    pub fn resume_clock(&mut self) -> Result<(), String> {
+        self.0.resume_clock()?;
+        self.3 = false;
+        Ok(())
+    }
+
+    /// Runs `f` with a manual clock paused, restoring its earlier paused state
+    /// on every return path (errors included).
+    fn with_paused_clock<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let should_pause = self.clock().is_manual() && !self.3;
+        if should_pause {
+            self.pause_clock()?;
+        }
+        let result = f(self);
+        if should_pause {
+            let resume = self.resume_clock();
+            return result.and_then(|value| resume.map(|()| value));
+        }
+        result
     }
 
     /// The user picks the files `handler` returns whenever the app asks
@@ -610,23 +670,19 @@ impl Headless {
     }
 
     /// Answers any file pick the app has asked for and nobody answered yet,
-    /// without entering the settling loop (so a manual clock stays fixed) and
-    /// bounded by `deadline`. Returns whether the app exited while draining.
-    fn answer_pending_picks(&mut self, deadline: Instant) -> Result<bool, String> {
+    /// while the manual clock is paused and bounded by `deadline`.
+    fn answer_pending_picks(&mut self, deadline: Instant) -> Result<(), String> {
         let Some(picker) = self.2.clone() else {
-            return Ok(false);
+            return Ok(());
         };
         while Instant::now() < deadline && picker.pending(self.0.screen()) {
             let Some(pick) = self.0.pending_pick() else {
                 return Err("a pending pick disappeared before it could be answered".into());
             };
             let files = picker.answer(&pick);
-            self.0.dispatch_pick(files)?;
-            if self.0.catch_up_until(deadline)? == PumpStatus::Exited {
-                return Ok(true);
-            }
+            self.0.answer_pick(files)?;
         }
-        Ok(false)
+        Ok(())
     }
 
     /// Applies batches until `done` holds for the screen, scaled `timeout` at most.
@@ -658,36 +714,49 @@ impl Headless {
         &mut self,
         what: &str,
         timeout: Duration,
-        mut done: impl FnMut() -> bool,
+        done: impl FnMut() -> bool,
     ) -> Result<(), String> {
         let app_start = self.clock().now();
         let scaled = crate::isolated::scaled_duration(timeout);
         let deadline = Instant::now() + scaled;
-        let result = (|| -> Result<(), String> {
+        let done = std::cell::RefCell::new(done);
+        let result = self.with_paused_clock(|app| {
             loop {
-                let exited = self.0.catch_up_until(deadline)? == PumpStatus::Exited
-                    || self.answer_pending_picks(deadline)?;
-                if done() {
+                app.answer_pending_picks(deadline)?;
+                if (done.borrow_mut())() {
                     return Ok(());
                 }
-                if exited {
-                    return Err(format!("{what} never happened: the app left"));
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{what} never happened in {} ms",
-                        scaled.as_millis()
-                    ));
-                }
-                let slice_deadline = deadline.min(Instant::now() + Duration::from_millis(50));
-                if self.0.pump_until(slice_deadline, PumpClock::Fixed)? == PumpStatus::Exited {
-                    if done() {
-                        return Ok(());
+                let left = deadline.saturating_duration_since(Instant::now());
+                let slice = left.min(Duration::from_millis(50));
+                let picker = app.2.clone();
+                match app.0.wait_until(what, slice, |screen| {
+                    picker.as_ref().is_some_and(|p| p.pending(screen)) || (done.borrow_mut())()
+                }) {
+                    Ok(()) => {
+                        if (done.borrow_mut())() {
+                            return Ok(());
+                        }
                     }
-                    return Err(format!("{what} never happened: the app left"));
+                    Err(err) if err.contains(" never happened in ") => {
+                        if (done.borrow_mut())() {
+                            return Ok(());
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(format!(
+                                "{what} never happened in {} ms",
+                                scaled.as_millis()
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        if err.contains("the app left") && (done.borrow_mut())() {
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
                 }
             }
-        })();
+        });
         result.map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
@@ -767,7 +836,7 @@ impl Headless {
         &mut self,
         what: &str,
         timeout: Duration,
-        mut done: impl FnMut() -> bool,
+        done: impl FnMut() -> bool,
     ) -> Result<(), String> {
         let app_start = self.clock().now();
         let scaled = crate::isolated::scaled_duration(timeout);
@@ -776,43 +845,54 @@ impl Headless {
             .clock()
             .is_manual()
             .then(|| self.clock().now() + scaled);
-        let result = (|| -> Result<(), String> {
+        let done = std::cell::RefCell::new(done);
+        let result = self.with_paused_clock(|app| {
             loop {
-                let exited = self.0.catch_up_until(deadline)? == PumpStatus::Exited
-                    || self.answer_pending_picks(deadline)?;
-                if done() {
+                app.answer_pending_picks(deadline)?;
+                if (done.borrow_mut())() {
                     return Ok(());
                 }
-                if exited {
-                    return Err(format!("{what} never happened: the app left"));
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{what} never happened in {} ms",
-                        scaled.as_millis()
-                    ));
-                }
-                // The clock shows every move asked for so far: NSH withdraws
-                // one that missed its slice's deadline (or finishes it within
-                // the slice, else fails the run), so none is still queued to
-                // land later, under a fixed-clock step.
                 let clock_left = clock_end
-                    .map(|end| end.saturating_duration_since(self.clock().now()))
+                    .map(|end| end.saturating_duration_since(app.clock().now()))
                     .unwrap_or(Duration::ZERO);
-                let mode = if !clock_left.is_zero() {
-                    PumpClock::Advance(clock_left)
-                } else {
-                    PumpClock::Fixed
-                };
-                let slice_deadline = deadline.min(Instant::now() + Duration::from_millis(50));
-                if self.0.pump_until(slice_deadline, mode)? == PumpStatus::Exited {
-                    if done() {
+                if !clock_left.is_zero() {
+                    app.0.run_for(clock_left.min(nsh_core::time::FRAME))?;
+                    app.answer_pending_picks(deadline)?;
+                    if (done.borrow_mut())() {
                         return Ok(());
                     }
-                    return Err(format!("{what} never happened: the app left"));
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                let slice = left.min(Duration::from_millis(50));
+                let picker = app.2.clone();
+                match app.0.wait_until(what, slice, |screen| {
+                    picker.as_ref().is_some_and(|p| p.pending(screen)) || (done.borrow_mut())()
+                }) {
+                    Ok(()) => {
+                        if (done.borrow_mut())() {
+                            return Ok(());
+                        }
+                    }
+                    Err(err) if err.contains(" never happened in ") => {
+                        if (done.borrow_mut())() {
+                            return Ok(());
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(format!(
+                                "{what} never happened in {} ms",
+                                scaled.as_millis()
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        if err.contains("the app left") && (done.borrow_mut())() {
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
                 }
             }
-        })();
+        });
         result.map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
@@ -835,31 +915,43 @@ impl Headless {
         let app_start = self.clock().now();
         let scaled = crate::isolated::scaled_duration(timeout);
         let deadline = Instant::now() + scaled;
-        let result = (|| -> Result<(), String> {
+        let result = self.with_paused_clock(|app| {
             loop {
-                let exited = self.0.catch_up_until(deadline)? == PumpStatus::Exited
-                    || self.answer_pending_picks(deadline)?;
-                if done(self.screen()) {
+                app.answer_pending_picks(deadline)?;
+                if done(app.screen()) {
                     return Ok(());
                 }
-                if exited {
-                    return Err(format!("{what} never happened: the app left"));
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{what} never happened in {} ms",
-                        scaled.as_millis()
-                    ));
-                }
-                let slice_deadline = deadline.min(Instant::now() + Duration::from_millis(50));
-                if self.0.pump_until(slice_deadline, PumpClock::Fixed)? == PumpStatus::Exited {
-                    if done(self.screen()) {
-                        return Ok(());
+                let left = deadline.saturating_duration_since(Instant::now());
+                let slice = left.min(Duration::from_millis(50));
+                let picker = app.2.clone();
+                match app.0.wait_until(what, slice, |screen| {
+                    done(screen) || picker.as_ref().is_some_and(|p| p.pending(screen))
+                }) {
+                    Ok(()) => {
+                        if done(app.screen()) {
+                            return Ok(());
+                        }
                     }
-                    return Err(format!("{what} never happened: the app left"));
+                    Err(err) if err.contains(" never happened in ") => {
+                        if done(app.screen()) {
+                            return Ok(());
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(format!(
+                                "{what} never happened in {} ms",
+                                scaled.as_millis()
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        if err.contains("the app left") && done(app.screen()) {
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
                 }
             }
-        })();
+        });
         result.map_err(|err| self.enrich_wait_error(err, app_start))
     }
 

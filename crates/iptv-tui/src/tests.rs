@@ -236,7 +236,7 @@ fn terminal_presses_deliver_taps_and_repeats_keep_their_modifiers() {
     assert!(matches!(
         events.pop_front(),
         Some(RunEvent::Input(Input::KeyRepeat { key, modifiers }))
-            if key == "Tab" && modifiers == Modifiers { shift: true, alt: true, cmd: true, ctrl: true }
+            if key == "Tab" && modifiers == Modifiers { shift: true, alt: true, cmd: true, ctrl: true, alt_graph: false }
     ));
     assert!(events.is_empty());
 }

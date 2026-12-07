@@ -159,6 +159,7 @@ fn map_key_events(
         ctrl: mods.contains(KeyModifiers::CONTROL),
         alt: mods.contains(KeyModifiers::ALT),
         cmd: mods.contains(KeyModifiers::SUPER),
+        alt_graph: false,
     };
     let name: Option<String> = match code {
         KeyCode::Up => Some("ArrowUp".into()),
@@ -336,14 +337,11 @@ fn run(video_mode: VideoMode, snapshot_duration: Option<Duration>) -> io::Result
     .map_err(io::Error::other)?;
 
     if let Some(duration) = snapshot_duration {
-        let mut terminal = Terminal::new(TestBackend::new(120, 40))
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        terminal
-            .draw(|frame| draw_with_footer(frame, &mut view, video_mode))
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        let Ok(mut terminal) = Terminal::new(TestBackend::new(120, 40));
+        let Ok(_) = terminal.draw(|frame| draw_with_footer(frame, &mut view, video_mode));
         view.load(Root::of::<iptv_app::App>())?;
         let deadline = Instant::now() + duration;
-        run_loop(
+        let Ok(()) = run_loop(
             &mut terminal,
             &mut view,
             video_mode,
@@ -355,8 +353,7 @@ fn run(video_mode: VideoMode, snapshot_duration: Option<Duration>) -> io::Result
                 std::thread::sleep(timeout.min(Duration::from_millis(16)));
                 Ok(RunEvent::Redraw)
             },
-        )
-        .map_err(|e| io::Error::other(e.to_string()))?;
+        );
         let buf = terminal.backend().buffer();
         for y in 0..buf.area.height {
             let mut line = String::with_capacity(usize::from(buf.area.width));

@@ -577,20 +577,30 @@ mod tests {
 
         // Dispatch Arm directly so step settling does not consume the frame.
         let arm_id = app.screen().id("Arm").unwrap();
+        let before = app.clock().now();
+        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             arm_id,
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        let before = app.clock().now();
+        // Upstream `pause_clock` holds requested frames until an explicit clock
+        // move; `fast_forward(Duration::ZERO)` runs the frame without advancing
+        // the manual clock.
+        app.wait_until("Arm started", Duration::from_secs(2), |screen| {
+            screen.shows("started true")
+        })
+        .unwrap();
+        app.fast_forward(Duration::ZERO).unwrap();
         app.wait_outside("requested frame", Duration::from_secs(2), || {
             FRAME_HITS.load(Ordering::SeqCst) >= 1
         })
         .unwrap();
+        app.resume_clock().unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "wait_outside must run requested frames without advancing a manual clock"
+            "paused fast_forward(0) + wait_outside must run requested frames without advancing a manual clock"
         );
 
         // wait_outside_advancing advances at most its scaled app-time budget
@@ -777,26 +787,110 @@ mod tests {
         // 3) If a pick was already consumed outside `on_pick`, wait_outside reports
         //    the failed pick answer promptly instead of swallowing it.
         app.on_pick(|_| Vec::new());
+        let picks_before = app.picks().len();
+        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             pick_id,
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        app.catch_up_until(std::time::Instant::now() + Duration::from_secs(1))
+        // Wait until the pick request reaches the screen without `Headless::wait_until`
+        // auto-answering it, then answer it directly so `Picker` sees a mismatch when
+        // `wait_outside` tries to answer it.
+        std::ops::DerefMut::deref_mut(&mut app)
+            .wait_until("pending pick", Duration::from_secs(1), |screen| {
+                screen.picks().len() > picks_before
+            })
             .unwrap();
-        // Wait until the pick request reaches the screen, then answer it directly
-        // so `Picker` sees a mismatch when `wait_outside` tries to answer it.
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
-        while app.pending_pick().is_none() && std::time::Instant::now() < deadline {
-            app.pump_until(deadline, nsh_testing::PumpClock::Fixed)
-                .unwrap();
-        }
         assert!(app.pending_pick().is_some());
-        app.dispatch_pick(Vec::new()).unwrap();
+        app.answer_pick(Vec::new()).unwrap();
+        app.resume_clock().unwrap();
         let err = app
             .wait_outside("failed pick", Duration::from_secs(1), || false)
             .unwrap_err();
         assert!(err.contains("pending pick"), "{err}");
+    }
+
+    struct StoppingTextEngine(nsh_core::ApproxTextEngine);
+
+    impl StoppingTextEngine {
+        fn check(text: &nsh_core::AttributedText) {
+            if text.text == "StopEngine" {
+                panic!("simulated app stop");
+            }
+        }
+    }
+
+    impl nsh_core::TextEngine for StoppingTextEngine {
+        type Prepared = <nsh_core::ApproxTextEngine as nsh_core::TextEngine>::Prepared;
+
+        fn prepare(&self, text: &nsh_core::AttributedText) -> Self::Prepared {
+            Self::check(text);
+            self.0.prepare(text)
+        }
+        fn prepare_aligned(
+            &self,
+            text: &nsh_core::AttributedText,
+            alignments: &nsh_core::AttachmentAlignments,
+        ) -> Self::Prepared {
+            Self::check(text);
+            self.0.prepare_aligned(text, alignments)
+        }
+        fn prepare_with(
+            &self,
+            text: &nsh_core::AttributedText,
+            alignments: &nsh_core::AttachmentAlignments,
+            options: &nsh_core::TextOptions,
+        ) -> Self::Prepared {
+            Self::check(text);
+            self.0.prepare_with(text, alignments, options)
+        }
+        fn measure(
+            &self,
+            prepared: &Self::Prepared,
+            max_width: Option<nsh_core::Points>,
+        ) -> nsh_core::Size<nsh_core::Points> {
+            self.0.measure(prepared, max_width)
+        }
+        fn first_baseline(
+            &self,
+            prepared: &Self::Prepared,
+            width: nsh_core::Points,
+        ) -> Option<nsh_core::Points> {
+            self.0.first_baseline(prepared, width)
+        }
+        fn uniform_input_line_height(&self) -> bool {
+            self.0.uniform_input_line_height()
+        }
+        fn breaks_lines_greedily(&self) -> bool {
+            self.0.breaks_lines_greedily()
+        }
+        fn draws_colors_from_text(&self) -> bool {
+            self.0.draws_colors_from_text()
+        }
+        fn layout(
+            &self,
+            prepared: &Self::Prepared,
+            size: nsh_core::Size<nsh_core::Points>,
+        ) -> nsh_core::TextLayout {
+            self.0.layout(prepared, size)
+        }
+        fn lines(&self, layout: &nsh_core::TextLayout) -> Vec<nsh_core::TextLine> {
+            self.0.lines(layout)
+        }
+        fn attachments(
+            &self,
+            layout: &nsh_core::TextLayout,
+        ) -> Vec<Option<nsh_core::Point<nsh_core::Points>>> {
+            self.0.attachments(layout)
+        }
+        fn hit_test(
+            &self,
+            layout: &nsh_core::TextLayout,
+            point: nsh_core::Point<nsh_core::Points>,
+        ) -> nsh_core::TextPosition {
+            self.0.hit_test(layout, point)
+        }
     }
 
     #[test]
@@ -805,23 +899,28 @@ mod tests {
 
         #[component]
         fn ExitAppView() -> impl IntoElement {
+            let stop = signal(false);
             view()
+                .child(text(move || if stop.get() { "StopEngine" } else { "Running" }))
                 .child(text("ExitNow").on_press(move || {
-                    nsh_core::element::exit_app();
+                    stop.set(true);
                 }))
                 .child(text("ExitLater").on_press(move || {
                     spawn(async move {
                         timer(Duration::from_millis(50)).await;
-                        nsh_core::element::exit_app();
+                        stop.set(true);
                     });
                 }))
         }
 
-        // Fixed wait_outside returns promptly when app exits mid-wait.
+        // Fixed wait_outside returns promptly when engine stops mid-wait.
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ExitAppView>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+            StoppingTextEngine(nsh_core::ApproxTextEngine)
+        })
+        .unwrap();
         app.first_render().unwrap();
         let exit_id = app.screen().id("ExitNow").unwrap();
         app.engine().control().dispatch_event(
@@ -834,20 +933,23 @@ mod tests {
         let err = app
             .wait_outside("never true", timeout, || false)
             .unwrap_err();
-        assert!(err.contains("the app left"), "{err}");
+        assert!(err.contains("simulated app stop"), "{err}");
         let prompt_limit = scaled_duration(timeout) / 2;
         assert!(
             started.elapsed() < prompt_limit,
-            "wait_outside spun after app exit: {:?} (limit {:?})",
+            "wait_outside spun after app stop: {:?} (limit {:?})",
             started.elapsed(),
             prompt_limit
         );
 
-        // Advancing wait_outside_advancing also returns promptly when app exits mid-wait.
+        // Advancing wait_outside_advancing also returns promptly when engine stops mid-wait.
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ExitAppView>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+            StoppingTextEngine(nsh_core::ApproxTextEngine)
+        })
+        .unwrap();
         app.first_render().unwrap();
         let exit_later_id = app.screen().id("ExitLater").unwrap();
         app.engine().control().dispatch_event(
@@ -859,10 +961,10 @@ mod tests {
         let err = app
             .wait_outside_advancing("never true", timeout, || false)
             .unwrap_err();
-        assert!(err.contains("the app left"), "{err}");
+        assert!(err.contains("simulated app stop"), "{err}");
         assert!(
             started.elapsed() < prompt_limit,
-            "wait_outside_advancing spun after app exit: {:?} (limit {:?})",
+            "wait_outside_advancing spun after app stop: {:?} (limit {:?})",
             started.elapsed(),
             prompt_limit
         );
@@ -878,7 +980,9 @@ mod tests {
             let worker_ready = signal(false);
             let frame_ready = signal(false);
             let picked = signal(String::new());
+            let stop = signal(false);
             view()
+                .child(text(move || if stop.get() { "StopEngine" } else { "Running" }))
                 .child(text("WorkerSignal").on_press(move || {
                     worker_ready.set(true);
                 }))
@@ -915,14 +1019,17 @@ mod tests {
                 }))
                 .child(text(move || format!("Picked:{}", picked.get())))
                 .child(text("ExitNow").on_press(move || {
-                    nsh_core::element::exit_app();
+                    stop.set(true);
                 }))
         }
 
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<FixedScreenApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+            StoppingTextEngine(nsh_core::ApproxTextEngine)
+        })
+        .unwrap();
         app.first_render().unwrap();
 
         // 1) Worker-driven screen update observed while holding the manual clock fixed.
@@ -949,18 +1056,23 @@ mod tests {
             "fixed-clock screen wait must not advance a manual clock for worker updates"
         );
 
-        // 2) Requested frame runs and updates screen while holding the manual clock fixed.
+        // 2) Upstream `pause_clock` holds a requested frame until an explicit
+        //    clock move (`fast_forward(Duration::ZERO)` runs it at the same time).
         let arm_id = app.screen().id("ArmFrame").unwrap();
+        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             arm_id,
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
+        app.wait(Duration::from_millis(20)).unwrap();
+        app.fast_forward(Duration::ZERO).unwrap();
+        app.resume_clock().unwrap();
         app.wait_for_fixed_clock("text:FrameReady").unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "wait_for_fixed_clock must run requested frames without advancing a manual clock"
+            "paused fast_forward(0) + wait_for_fixed_clock must run requested frames without advancing a manual clock"
         );
 
         // 3) Late file pick is answered and its screen update observed with clock fixed.
@@ -984,7 +1096,7 @@ mod tests {
             "answering a pick in wait_for_fixed_clock must not advance a manual clock"
         );
 
-        // 4) App exit mid-wait is reported immediately with diagnostics instead of spinning.
+        // 4) App stop mid-wait is reported immediately with diagnostics instead of spinning.
         let exit_id = app.screen().id("ExitNow").unwrap();
         app.engine().control().dispatch_event(
             exit_id,
@@ -996,13 +1108,13 @@ mod tests {
         let err = app
             .wait_for_within_fixed_clock("text:NeverShown", timeout)
             .unwrap_err();
-        assert!(err.contains("the app left"), "{err}");
+        assert!(err.contains("simulated app stop"), "{err}");
         assert!(err.contains("clock=manual"), "{err}");
         assert!(err.contains("app_time_moved=0 ms"), "{err}");
         let prompt_limit = scaled_duration(timeout) / 2;
         assert!(
             started.elapsed() < prompt_limit,
-            "fixed-clock screen wait spun after app exit: {:?} (limit {:?})",
+            "fixed-clock screen wait spun after app stop: {:?} (limit {:?})",
             started.elapsed(),
             prompt_limit
         );
