@@ -7,10 +7,13 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-06
+
 ### Added
 
 - Desktop users can turn on playback diagnostics in Settings to record frame rates,
   dropped frames and buffering in the local diagnostic log.
+
 ### Changed
 
 - In fullscreen live playback, D-pad Up / Down, CH+ / CH−, Page Up / Page Down,
@@ -1056,7 +1059,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/teng-lin/patina-iptv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/teng-lin/patina-iptv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...v0.2.0
 [0.1.16]: https://github.com/teng-lin/patina-iptv/compare/v0.1.15...v0.1.16
