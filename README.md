@@ -538,6 +538,7 @@ directory stays playable.
 | `crates/iptv-player-mpv` | libmpv playback adapter for desktop and iPad |
 | `crates/iptv-cast` | Native Chromecast and AirPlay discovery, pairing and control |
 | `crates/iptv-runtime` | Headless application runtime, lanes, background tasks and recorder |
+| `crates/iptv-sync` | Accountless peer-to-peer device sync model, merge rules, pairing tickets and Iroh transport |
 | `crates/iptv-net` | HTTP adapter (reqwest + rustls) |
 | `crates/iptv-store-sqlite` | SQLite store: encrypted natively, in-memory chunk files in the browser |
 | `crates/iptv-sqlcipher-init` | Native SQLCipher initialization barrier |

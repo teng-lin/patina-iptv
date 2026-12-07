@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::task::{Context, Poll, Wake};
+use std::task::{Context, Wake};
 use std::time::{Duration, Instant};
 
 use iptv_providers::model::{ContentKind, M3uSourceConfig, Source, SourceConfig};
@@ -122,7 +122,7 @@ fn two_encrypted_runtimes_sync_playlist_favorite_and_history_over_iroh() {
                 src_id,
                 &ContentId::from_stored("ch-lounge-1"),
                 ContentKind::Live,
-                1700_000_000,
+                1_700_000_000,
                 None,
             )
             .unwrap();
