@@ -584,14 +584,12 @@ mod tests {
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        // Upstream `pause_clock` holds requested frames until an explicit clock
-        // move; `fast_forward(Duration::ZERO)` runs the frame without advancing
-        // the manual clock.
+        // Fixed-clock `wait_outside` runs requested frames (`fast_forward(0)`)
+        // without advancing the manual clock.
         app.wait_until("Arm started", Duration::from_secs(2), |screen| {
             screen.shows("started true")
         })
         .unwrap();
-        app.fast_forward(Duration::ZERO).unwrap();
         app.wait_outside("requested frame", Duration::from_secs(2), || {
             FRAME_HITS.load(Ordering::SeqCst) >= 1
         })
@@ -600,10 +598,10 @@ mod tests {
         assert_eq!(
             app.clock().now(),
             before,
-            "paused fast_forward(0) + wait_outside must run requested frames without advancing a manual clock"
+            "wait_outside must run requested frames without advancing a manual clock"
         );
 
-        // wait_outside_advancing advances at most its scaled app-time budget
+        // wait_outside_advancing advances to its scaled app-time budget
         // and then holds the clock fixed for the rest of its real-time budget.
         let budget = Duration::from_millis(120);
         let scaled = scaled_duration(budget);
@@ -613,9 +611,9 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("never happened"), "{err}");
         let moved = app.clock().now().saturating_duration_since(before_adv);
-        assert!(
-            moved <= scaled,
-            "wait_outside_advancing moved app clock by {moved:?}, exceeding {scaled:?}"
+        assert_eq!(
+            moved, scaled,
+            "wait_outside_advancing moved app clock by {moved:?}, expected {scaled:?}"
         );
 
         // Once the app-time budget is used up, wait_outside_advancing keeps
@@ -1060,8 +1058,7 @@ mod tests {
             "fixed-clock screen wait must not advance a manual clock for worker updates"
         );
 
-        // 2) Upstream `pause_clock` holds a requested frame until an explicit
-        //    clock move (`fast_forward(Duration::ZERO)` runs it at the same time).
+        // 2) Fixed-clock screen waits run requested frames without advancing the manual clock.
         let arm_id = app.screen().id("ArmFrame").unwrap();
         app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
@@ -1070,13 +1067,12 @@ mod tests {
             nsh_core::EventPayload::None,
         );
         app.wait(Duration::from_millis(20)).unwrap();
-        app.fast_forward(Duration::ZERO).unwrap();
         app.resume_clock().unwrap();
         app.wait_for_fixed_clock("text:FrameReady").unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "paused fast_forward(0) + wait_for_fixed_clock must run requested frames without advancing a manual clock"
+            "wait_for_fixed_clock must run requested frames without advancing a manual clock"
         );
 
         // 3) Late file pick is answered and its screen update observed with clock fixed.

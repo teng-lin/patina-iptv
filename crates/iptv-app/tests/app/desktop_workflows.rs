@@ -83,17 +83,13 @@ impl Observed {
     }
 }
 
-/// Set to show the main window again, as opening Patina again does.
-static REOPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set to minimize the main window from inside the engine thread.
 static MINIMIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The app, with a way to bring its hidden main window back.
+/// The app, with a way to minimize its main window in headless tests.
 #[component]
 fn WindowHarness() -> impl IntoElement {
     let _timer = set_interval(Duration::from_millis(10), move || {
-        if REOPEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            iptv_app::reopen_main_window_for_test();
-        }
         if MINIMIZE.swap(false, std::sync::atomic::Ordering::SeqCst) {
             iptv_app::minimize_main_window_for_test();
         }
@@ -101,9 +97,9 @@ fn WindowHarness() -> impl IntoElement {
     <iptv_app::App as nsh_core::element::Component>::element(())
 }
 
-/// Shows the hidden main window again and waits until it is visible.
+/// Shows the hidden main window again via `WindowEvent::Reopen` and waits until it is visible.
 fn reopen(app: &mut Headless) {
-    REOPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    step(app.reopen());
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !app
         .window_state("main")

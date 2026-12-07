@@ -210,18 +210,25 @@ fn panel(
             ui_kit::question(size, move || tr("App updates"))
                 .element_ref(&title_ref)
                 .role(AccessibilityRole::Header)
+                .flex_shrink_0()
                 .w_full()
                 .text_left(),
         )
         .child(
             ui_kit::heading(size, move || fact.with(|f| f.status.clone()))
+                .flex_shrink_0()
                 .text_left()
                 .test_id("app-update-status"),
         )
-        .child(ui_kit::body(size, move || fact.with(|f| f.details.clone())).text_left())
+        .child(
+            ui_kit::body(size, move || fact.with(|f| f.details.clone()))
+                .flex_shrink_0()
+                .text_left(),
+        )
         .child(
             ui_kit::heading(size, move || tr("Release notes"))
                 .role(AccessibilityRole::Header)
+                .flex_shrink_0()
                 .mt(move || size.text_px(LIST_SECONDARY))
                 .text_size(move || size.text_px(LIST_ITEM))
                 .text_left(),
@@ -232,6 +239,7 @@ fn panel(
                 .view()
                 .w_full()
                 .flex_1()
+                .min_h(px(0.0))
                 .test_id("app-update-notes")
                 .child(
                     ui_kit::body(size, move || fact.with(|f| f.notes.clone()))

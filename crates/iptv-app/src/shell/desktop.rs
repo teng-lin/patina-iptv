@@ -101,13 +101,13 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
             });
         }
     });
-    // Shown again by the system (macOS's Dock reopens it by itself): no
-    // longer hidden by closing.
+    // Shown again by the system or `on_reopen`: no longer hidden by closing.
     let shown_window = window.clone();
     let was_visible = std::cell::Cell::new(false);
     effect(move || {
         let visible = shown_window.state().is_some_and(|state| state.visible);
-        if visible && !was_visible.replace(visible) {
+        let prev = was_visible.replace(visible);
+        if visible && !prev {
             HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
         }
     });
@@ -139,6 +139,9 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
         close_last(&close_window);
     });
     keep_reachable(window.clone());
+    // Reopening from the macOS Dock or a second launch brings the hidden or
+    // minimized main window back.
+    nsh_core::element::desktop::on_reopen(show_main);
     // Quit (the menu's, the platform's key) asks first during a capture.
     nsh_core::element::desktop::on_quit_request(move || {
         if QUITTING.with(Cell::get) {
@@ -160,10 +163,13 @@ pub(crate) fn main_hidden() -> bool {
     HIDDEN_BY_CLOSE.with(Cell::get)
 }
 
-/// Shows the main window, in front, also when closing it hid it.
+/// Shows the main window, in front, also when closing hid or minimized it.
 pub(crate) fn show_main() {
     HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
     with_window(|window| {
+        if window.state().is_some_and(|state| state.minimized) {
+            window.restore();
+        }
         window.show();
         window.focus();
     });

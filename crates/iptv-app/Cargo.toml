@@ -43,7 +43,6 @@ futures-channel = "0.3"
 tokio = { version = "1", default-features = false, features = ["sync"] }
 nsh-tv = { path = "../../vendor/nsh-tv" }
 nsh-core.workspace = true
-nsh-extra = { workspace = true, features = ["share"] }
 nsh-base.workspace = true
 env_logger.workspace = true
 log.workspace = true
@@ -53,6 +52,7 @@ zeroize = "1.8"
 # The native hosts (host/native): the runtime's native services, iptv-net,
 # threads and Tokio.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+nsh-extra = { workspace = true, features = ["share"] }
 iptv-runtime = { workspace = true, features = ["native"] }
 iptv-net.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }

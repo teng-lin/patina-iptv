@@ -689,6 +689,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         Duration::from_secs(60),
         || !props.lock().unwrap().contains_key(&auxiliary_node),
     ));
+    step(app.wait_outside(
+        "player-window-1 surface freed",
+        Duration::from_secs(60),
+        || !iptv_app::player_has_source(1),
+    ));
     assert!(app.window_state("player-window-1").unwrap().is_none());
     assert!(app.window_state("player-window-2").unwrap().is_some());
     // Unmount can supersede the debug cache's final null-source prop.

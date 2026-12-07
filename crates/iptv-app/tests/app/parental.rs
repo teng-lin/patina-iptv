@@ -696,23 +696,13 @@ mod hidden_window {
     use nsh_core::element::Root;
     use nsh_core::prelude::*;
     use nsh_engine::EngineConfig;
-    use std::sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    };
-    static REOPEN: AtomicBool = AtomicBool::new(false);
-
+    use std::sync::{Arc, Mutex};
     #[component]
     fn WindowHarness() -> impl IntoElement {
-        let _timer = set_interval(Duration::from_millis(10), move || {
-            if REOPEN.swap(false, Ordering::SeqCst) {
-                iptv_app::reopen_main_window_for_test();
-            }
-        });
         <iptv_app::App as nsh_core::element::Component>::element(())
     }
     fn reopen(app: &mut Headless) {
-        REOPEN.store(true, Ordering::SeqCst);
+        step(app.reopen());
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             app.settle();
@@ -729,7 +719,6 @@ mod hidden_window {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!REOPEN.load(Ordering::SeqCst));
     }
     fn code(screen: &nsh_testing::Screen) -> Option<String> {
         screen

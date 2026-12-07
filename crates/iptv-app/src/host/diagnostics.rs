@@ -521,18 +521,7 @@ mod wasm_support {
         set_panic_dir(logger, directory);
     }
 
-    pub(super) async fn deliver_export(file_name: String, content: String) -> ExportOutcome {
-        if nsh_extra::share::available().await {
-            let request = nsh_extra::share::ShareRequest::new()
-                .title(file_name)
-                .text(content.clone());
-            if let Ok(outcome) = nsh_extra::share::show(request).await {
-                return match outcome.action {
-                    nsh_extra::share::ShareAction::Shared => ExportOutcome::Shared,
-                    _ => ExportOutcome::Canceled,
-                };
-            }
-        }
+    pub(super) async fn deliver_export(_file_name: String, content: String) -> ExportOutcome {
         drop(nsh_core::element::set_clipboard_text(content));
         ExportOutcome::CopiedToClipboard
     }

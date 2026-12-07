@@ -188,12 +188,12 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     // Native dialogs default to Cancel: canceling export creates no archive.
     app.answer_dialogs_myself();
     step(app.press(&message("Back up")));
-    step(app.wait_for_dialog(Duration::from_secs(5)));
+    step(app.wait_for_dialog(&word("Back up Patina"), Duration::from_secs(5)));
     let cancel = nsh_testing::default_answer(app.pending_dialog().unwrap()).unwrap();
     step(app.answer_dialog(cancel));
     assert!(!archive.exists());
     step(app.press(&message("Back up")));
-    step(app.wait_for_dialog(Duration::from_secs(5)));
+    step(app.wait_for_dialog(&word("Back up Patina"), Duration::from_secs(5)));
     step(app.answer_dialog(DialogAnswer::Press(word("Choose file…"))));
     step(app.wait_for_within(&message("Backup saved"), Duration::from_secs(20)));
     let bytes = std::fs::read(&archive).unwrap();
@@ -547,7 +547,7 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
         step(app.on_pick_save_path(Some(archive.clone())));
         app.answer_dialogs_myself();
         step(app.press(&message("Back up")));
-        step(app.wait_for_dialog(Duration::from_secs(5)));
+        step(app.wait_for_dialog(&word("Back up Patina"), Duration::from_secs(5)));
         step(app.answer_dialog(DialogAnswer::Press(word("Choose file…"))));
         step(app.wait_for_within(&message("Backup saved"), Duration::from_secs(20)));
         step(app.on_pick_paths(vec![archive.clone()]));

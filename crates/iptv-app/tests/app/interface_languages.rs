@@ -194,6 +194,7 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
         step(app.back());
     }
     step(app.wait_for_within("text:★ Local A", Duration::from_secs(5)));
+    step(app.wait_for("role:grid[All channels]"));
 }
 
 /// The playlists screen in German: counts, the organization screen, a

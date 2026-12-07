@@ -154,13 +154,27 @@ impl Headless {
         self.0.long_press(selector)
     }
 
-    pub fn wait_for_dialog(&mut self, timeout: Duration) -> Result<(), String> {
-        let deadline = std::time::Instant::now() + timeout;
-        while self.0.pending_dialog().is_none() {
-            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
-                return Err(format!("no alert dialog opened within {timeout:?}"));
+    pub fn wait_for_dialog(&mut self, title: &str, timeout: Duration) -> Result<(), String> {
+        let app_start = self.clock().now();
+        let scaled = crate::isolated::scaled_duration(timeout);
+        let deadline = Instant::now() + scaled;
+        while !self
+            .0
+            .pending_dialog()
+            .is_some_and(|dialog| dialog.title.as_deref() == Some(title))
+        {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(self.enrich_wait_error(
+                    format!(
+                        "alert dialog `{title}` never opened in {} ms",
+                        scaled.as_millis()
+                    ),
+                    app_start,
+                ));
             };
-            self.0.next_change(left.min(Duration::from_millis(50)))?;
+            self.0
+                .next_change(left.min(Duration::from_millis(50)))
+                .map_err(|err| self.enrich_wait_error(err, app_start))?;
         }
         Ok(())
     }
@@ -549,6 +563,10 @@ impl Headless {
         self.0.back()
     }
 
+    /// Process-wide `nsh-extra` registry shared across `Headless` instances in
+    /// the same process so overlapping roots (e.g. cold-start restart tests) do
+    /// not deadlock on `FakeShare`'s `FAKES_IN_USE` condvar. Tests that inspect
+    /// share state (`diagnostics.rs`) run in their own `isolated!()` process.
     fn extra_registry() -> nsh_core::element::Registry {
         static EXTRA: std::sync::LazyLock<nsh_core::element::Registry> =
             std::sync::LazyLock::new(nsh_extra::registry);
@@ -738,9 +756,18 @@ impl Headless {
         let done = std::cell::RefCell::new(done);
         let result = self.with_paused_clock(|app| {
             loop {
+                if app.clock().is_manual() {
+                    app.0.fast_forward(Duration::ZERO)?;
+                }
                 app.answer_pending_picks(deadline)?;
                 if (done.borrow_mut())() {
                     return Ok(());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "{what} never happened in {} ms",
+                        scaled.as_millis()
+                    ));
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 let slice = left.min(Duration::from_millis(50));
@@ -868,6 +895,12 @@ impl Headless {
                 if (done.borrow_mut())() {
                     return Ok(());
                 }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "{what} never happened in {} ms",
+                        scaled.as_millis()
+                    ));
+                }
                 let clock_left = clock_end
                     .map(|end| end.saturating_duration_since(app.clock().now()))
                     .unwrap_or(Duration::ZERO);
@@ -877,6 +910,7 @@ impl Headless {
                     if (done.borrow_mut())() {
                         return Ok(());
                     }
+                    continue;
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 let slice = left.min(Duration::from_millis(50));
@@ -933,9 +967,16 @@ impl Headless {
         let deadline = Instant::now() + scaled;
         let result = self.with_paused_clock(|app| {
             loop {
+                app.0.fast_forward(Duration::ZERO)?;
                 app.answer_pending_picks(deadline)?;
                 if done(app.screen()) {
                     return Ok(());
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "{what} never happened in {} ms",
+                        scaled.as_millis()
+                    ));
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 let slice = left.min(Duration::from_millis(50));

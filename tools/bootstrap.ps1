@@ -341,9 +341,9 @@ try {
                         Write-Host "  [update] Checking out pinned NSH commit $nshRev"
                         $catProbe = Invoke-NativeProbe { git -C $nshDir cat-file -e "$nshRev^{commit}" }
                         if ($catProbe.ExitCode -ne 0) {
-                            & git -C $nshDir fetch origin $nshRev
+                            $fetchOrigin = Invoke-NativeProbe { git -C $nshDir fetch origin $nshRev }
                             $catAfterOrigin = Invoke-NativeProbe { git -C $nshDir cat-file -e "$nshRev^{commit}" }
-                            if ($LASTEXITCODE -ne 0 -or $catAfterOrigin.ExitCode -ne 0) {
+                            if ($fetchOrigin.ExitCode -ne 0 -or $catAfterOrigin.ExitCode -ne 0) {
                                 & git -C $nshDir fetch https://github.com/longbridge/nsh.git $nshRev
                                 if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $nshRev in $nshDir" }
                             }

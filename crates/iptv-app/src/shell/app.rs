@@ -63,6 +63,9 @@ use crate::{IOS, Input, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
+    if desktop::DESKTOP {
+        nsh_core::element::desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
+    }
     host::diagnostics::install();
     startup::mark("rust root");
     host::log_library_base();
@@ -218,6 +221,9 @@ fn ready_app(
     let shared = crate::root::shared::build_shared_store();
     let ui = nsh_core::prelude::Owner::current();
     main_ui.set(Some(ui));
+    cleanup(move || {
+        main_ui.try_set(None);
+    });
     let chrome = crate::root::chrome::build_chrome_store(ui, shared.settings_facts());
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store(ui);

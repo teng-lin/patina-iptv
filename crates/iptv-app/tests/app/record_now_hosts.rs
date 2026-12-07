@@ -369,6 +369,12 @@ fn a_desktop_that_cannot_stay_awake_says_so_as_record_now_starts() {
         || jobs(&path) == 1,
     ));
     step(app.wait_for_within("text:/could not keep this computer awake/", WAIT));
+    show_bar(&mut app);
+    step(app.wait_until("Record is ready to stop", WAIT, |screen| {
+        screen
+            .accessibility_state("id:play-bar-record")
+            .is_ok_and(|state| !state.disabled && state.pressed == Some(nsh_core::Checked::True))
+    }));
     step(app.press("id:play-bar-record"));
     drop(app);
     server.join().unwrap();
