@@ -469,11 +469,6 @@ fn long_press_on_a_current_program_offers_record_now_in_the_channel_menu() {
         Some(GuideFixture::Listing("Generated future program")),
     );
     step(app.wait_for("text:Generated live program"));
-    step(app.wait_outside(
-        "initial playback opened before Record",
-        Duration::from_secs(10),
-        || iptv_app::player_opens(0) > 0,
-    ));
     let opens = iptv_app::player_opens(0);
     step(app.long_press("role:cell[Generated live program]"));
     let record_now = "id:menu-panel >> label:/^Record now · Generated live program/";

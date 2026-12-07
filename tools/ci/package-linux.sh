@@ -36,7 +36,7 @@ mapfile -t executables < <(find "$native" -maxdepth 1 -type f -executable -print
 test "${#executables[@]}" -eq 1
 exe=${executables[0]}
 id=com.hantekllc.iptvrs
-icon_dir="$stage/usr/share/icons/hicolor/512x512/apps"
+icon_dir="$stage/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "$stage/opt/patina" "$stage/usr/bin" "$stage/usr/share/applications" "$icon_dir"
 cp -a "$native/." "$stage/opt/patina/"
 mkdir -p "$stage/opt/patina/lib"

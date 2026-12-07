@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Upstream NSH Java sources live outside this repo and guard newer Android APIs via helper methods that AGP Lint's NewApi check does not trace. -->
+    <issue id="all">
+        <ignore regexp=".*/com/longbridge/nsh/.*" />
+    </issue>
+</lint>

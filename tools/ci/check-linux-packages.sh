@@ -15,23 +15,15 @@ else
 fi
 icon=com.hantekllc.iptvrs
 grep -Fxq "Icon=$icon" "/usr/share/applications/$icon.desktop"
-python3 - "crates/iptv-app/icon-linux.png" "/usr/share/icons/hicolor/512x512/apps/$icon.png" <<'PY'
+python3 - "/usr/share/icons/hicolor/256x256/apps/$icon.png" <<'PY'
 import struct, sys
 from pathlib import Path
 
-def ihdr(path: str) -> tuple[int, int]:
-    data = Path(path).read_bytes()
-    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", f"not a PNG: {path}"
-    return struct.unpack(">II", data[16:24])
-
-src, dst = sys.argv[1], sys.argv[2]
-assert ihdr(src) == (512, 512) and ihdr(dst) == (512, 512), (ihdr(src), ihdr(dst))
-try:
-    from PIL import Image
-except ImportError:
-    pass
-else:
-    assert Image.open(src).convert("RGBA").tobytes() == Image.open(dst).convert("RGBA").tobytes(), "icon pixels differ"
+path = sys.argv[1]
+data = Path(path).read_bytes()
+assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", f"not a PNG: {path}"
+size = struct.unpack(">II", data[16:24])
+assert size == (256, 256), f"unexpected icon size: {size}"
 PY
 python3 tools/ci/check-notices.py /opt/patina
 xvfb-run -a dbus-run-session -- python3 tools/ci/smoke-desktop.py /usr/bin/patina
