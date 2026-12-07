@@ -5,8 +5,8 @@ import org.junit.Test
 
 /**
  * Verifies the Android `KeyDispatch` -> JNI (`Native`) key event bridge carries
- * monotonic source timestamps (`downTime`, `eventTime`) on down, up, and
- * cancelled releases, plus `keyReset` on focus loss (#457).
+ * source timestamps (`eventTime`) on down and up, plus `keyCancel` and
+ * `keyReset` on focus loss (#457).
  */
 class KeyDispatchContractTest {
     @Test
@@ -22,7 +22,6 @@ class KeyDispatchContractTest {
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
                 Long::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType,
@@ -44,7 +43,6 @@ class KeyDispatchContractTest {
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Long::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType,
@@ -56,15 +54,6 @@ class KeyDispatchContractTest {
                 "keyCancel",
                 Long::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType,
             )
         assertEquals(Boolean::class.javaPrimitiveType, keyCancel.returnType)
 

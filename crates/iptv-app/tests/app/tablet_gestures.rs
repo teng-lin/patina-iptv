@@ -51,7 +51,7 @@ fn guide(now: i64) -> String {
         let len = LENGTHS[(n - 1) % LENGTHS.len()] * 60;
         // Program 0 began a third of its length ago.
         let first = now - len / 3;
-        let count = (14 * 3600 / len).max(4);
+        let count = (24 * 3600 / len).max(12);
         for k in -count..count {
             let start = first + k * len;
             xml.push_str(&format!(

@@ -109,6 +109,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     let observed = native.clone();
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.os = Os::Linux;
@@ -198,6 +199,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     let Some(_home) = isolated!() else { return };
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
+        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     // A desktop app: it has windows of its own.
@@ -248,12 +250,12 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.hover(COMPACT));
     step(app.wait_for("id:pip-next"));
     step(app.press("id:pip-next"));
-    let tuned = std::time::Instant::now();
-    while iptv_app::player_opens(0) == opens
-        && tuned.elapsed() < crate::isolated::scaled_duration(Duration::from_secs(5))
-    {
-        app.idle(Duration::from_millis(100)).unwrap();
-    }
+    step(app.wait(Duration::from_millis(500)));
+    step(
+        app.wait_outside("pip next channel opened", Duration::from_secs(5), || {
+            iptv_app::player_opens(0) > opens
+        }),
+    );
     assert_eq!(
         iptv_app::player_opens(0),
         opens + 1,
@@ -263,12 +265,12 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.hover(COMPACT));
     step(app.wait_for("id:pip-previous"));
     step(app.press("id:pip-previous"));
-    let tuned = std::time::Instant::now();
-    while iptv_app::player_opens(0) == opens + 1
-        && tuned.elapsed() < crate::isolated::scaled_duration(Duration::from_secs(5))
-    {
-        app.idle(Duration::from_millis(100)).unwrap();
-    }
+    step(app.wait(Duration::from_millis(500)));
+    step(app.wait_outside(
+        "pip previous channel opened",
+        Duration::from_secs(5),
+        || iptv_app::player_opens(0) > opens + 1,
+    ));
     assert_eq!(iptv_app::player_opens(0), opens + 2);
     let opens = opens + 2;
 
