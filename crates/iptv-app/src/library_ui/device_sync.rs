@@ -433,3 +433,32 @@ fn toggle_label(label: &str, enabled: bool) -> String {
         label.to_owned()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_messages_and_toggle_helpers_cover_every_variant() {
+        let failures = [
+            SyncFailure::EmptyScope,
+            SyncFailure::InvalidTicket,
+            SyncFailure::PeerNotFound,
+            SyncFailure::Unauthorized,
+            SyncFailure::NoCommonCategories,
+            SyncFailure::IncompatibleProtocol,
+            SyncFailure::Timeout,
+            SyncFailure::ConnectionFailed,
+            SyncFailure::LibraryReadFailed,
+            SyncFailure::LibrarySaveFailed,
+            SyncFailure::Interrupted,
+        ];
+        for failure in failures {
+            assert!(!failure_text(failure).is_empty(), "{failure:?}");
+        }
+        assert_eq!(checked(true), nsh_core::Checked::True);
+        assert_eq!(checked(false), nsh_core::Checked::False);
+        assert_eq!(toggle_label("Watch history", true), "✓ Watch history");
+        assert_eq!(toggle_label("Watch history", false), "Watch history");
+    }
+}

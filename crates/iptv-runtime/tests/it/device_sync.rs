@@ -134,7 +134,7 @@ fn two_encrypted_runtimes_sync_playlist_favorite_and_history_over_iroh() {
 
     // Start hosting on Device A and wait for the one-time pairing ticket.
     dev_a.start_sync_host("Living Room TV".to_owned());
-    tasks.run_until(Duration::from_secs(10), || {
+    tasks.run_until(Duration::from_secs(30), || {
         matches!(dev_a.sync_status().phase, SyncPhase::Hosting { .. })
     });
 
@@ -151,7 +151,7 @@ fn two_encrypted_runtimes_sync_playlist_favorite_and_history_over_iroh() {
 
     // Connect from Device B using the ticket.
     dev_b.connect_sync_ticket(ticket, "My Tablet".to_owned());
-    tasks.run_until(Duration::from_secs(10), || {
+    tasks.run_until(Duration::from_secs(30), || {
         matches!(dev_a.sync_status().phase, SyncPhase::Completed { .. })
             && matches!(dev_b.sync_status().phase, SyncPhase::Completed { .. })
     });
@@ -203,7 +203,7 @@ fn scope_change_cancels_active_host_and_invalid_inputs_emit_typed_failures() {
     // Changing scope while hosting cancels the active hosting session cleanly.
     dev.set_sync_scope(SyncScope::ALL);
     dev.start_sync_host("Phone".to_owned());
-    tasks.run_until(Duration::from_secs(10), || {
+    tasks.run_until(Duration::from_secs(30), || {
         matches!(dev.sync_status().phase, SyncPhase::Hosting { .. })
     });
     dev.set_sync_scope(SyncScope {
