@@ -229,7 +229,7 @@ fn panel(
             ui_kit::heading(size, move || tr("Release notes"))
                 .role(AccessibilityRole::Header)
                 .flex_shrink_0()
-                .mt(move || size.text_px(LIST_SECONDARY))
+                .mt(move || px(size.text_scaled(LIST_SECONDARY)))
                 .text_size(move || size.text_px(LIST_ITEM))
                 .text_left(),
         )

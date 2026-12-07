@@ -161,6 +161,15 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     step(app.wait_for("text:Delete recording"));
     step(app.press("text:Resume recording"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
+    step(
+        app.wait_outside("recording source published", Duration::from_secs(5), || {
+            props
+                .lock()
+                .unwrap()
+                .get("source")
+                .is_some_and(|value| !value.is_null())
+        }),
+    );
     let source = props.lock().unwrap()["source"].clone();
     assert_eq!(source["live"], false);
     let token = source["token"].as_u64().unwrap();
@@ -576,6 +585,15 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
     step(app.wait_for("text:Resume recording"));
     step(app.press("text:Resume recording"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
+    step(
+        app.wait_outside("recording source published", Duration::from_secs(5), || {
+            props
+                .lock()
+                .unwrap()
+                .get("source")
+                .is_some_and(|value| !value.is_null())
+        }),
+    );
     let source = props.lock().unwrap()["source"].clone();
     let token = source["token"].as_u64().unwrap();
     let player = app

@@ -58,6 +58,14 @@ fn assert_video_fills_window(app: &mut crate::Headless, session: u64) {
     assert_eq!(video, window, "player window {session}");
 }
 
+fn has_published_source(props: &Props, surface: usize) -> bool {
+    let props = props.lock().unwrap();
+    props.values().any(|values| {
+        values.get("popupSurface") == Some(&json!(surface))
+            && values.get("source").is_some_and(|value| !value.is_null())
+    })
+}
+
 fn compact_prop(props: &Props, surface: usize) -> Value {
     let id = pip_host(props, surface);
     props.lock().unwrap()[&id]["compact"].clone()
@@ -214,7 +222,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_outside(
         "the auxiliary source is published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1),
+        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
     ));
     // It opens at the main window's size, less at most a title bar where
     // that fills the display.
@@ -543,7 +551,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     step(app.wait_outside(
         "the third source is published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(2),
+        || iptv_app::player_has_source(2) && has_published_source(&props, 2),
     ));
     assert!(app.window_state("player-window-2").unwrap().is_some());
     assert!(iptv_app::player_has_source(1) && iptv_app::player_has_source(2));
@@ -715,7 +723,8 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         app.wait_outside("player-window-3 mounted", Duration::from_secs(60), || {
             props.lock().unwrap().iter().any(|(id, values)| {
                 *id != auxiliary_node && values.get("popupSurface") == Some(&json!(1))
-            })
+            }) && iptv_app::player_has_source(1)
+                && has_published_source(&props, 1)
         }),
     );
     assert!(app.window_state("player-window-3").unwrap().is_some());
@@ -776,6 +785,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
         step(app.press("text:Open in new window"));
         step(app.wait_for(&format!("id:{root} >> label:Video")));
+        step(app.wait_outside(
+            "the reopened window source is published",
+            Duration::from_secs(5),
+            || iptv_app::player_has_source(1) && has_published_source(&props, 1),
+        ));
         step(app.press(&format!("id:{root} >> label:Video")));
         // Unsupported keyboard DVR must not open an invisible input overlay.
         step(app.press_remote_in(nsh_tv::RemoteKey::Record, Some(&root)));
