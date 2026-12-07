@@ -959,6 +959,7 @@ fn test_policy() -> PlaybackPolicy {
 
 async fn run_soak_scenario(seed: u64, transport: Transport, limit: usize, with_recording: bool) {
     crate::test_log::install();
+    let _clock = super::tests::pace_socket_clock();
     let _inline = use_inline_relay_runtime();
     let schedule = SoakSchedule::generate(seed, transport, limit);
     eprintln!(

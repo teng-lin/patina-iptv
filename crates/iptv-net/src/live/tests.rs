@@ -2,6 +2,35 @@ use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::oneshot;
 
+pub(super) struct SocketTestClock(tokio::task::JoinHandle<()>);
+
+impl Drop for SocketTestClock {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Advance a paused test clock in bounded steps while loopback TCP is active.
+/// Tokio's idle auto-advance can jump to a request deadline while the kernel
+/// is still delivering a socket event. A blocking task inhibits those jumps
+/// and lets the runtime park for I/O between explicit ticks.
+pub(super) fn pace_socket_clock() -> SocketTestClock {
+    let (ticks, mut clock) = tokio::sync::mpsc::channel(1);
+    tokio::task::spawn_blocking(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(1));
+            if ticks.blocking_send(()).is_err() {
+                break;
+            }
+        }
+    });
+    SocketTestClock(tokio::spawn(async move {
+        while clock.recv().await.is_some() {
+            tokio::time::advance(Duration::from_millis(100)).await;
+        }
+    }))
+}
+
 struct Fixture {
     url: String,
     requests: Arc<AtomicUsize>,
@@ -2691,6 +2720,7 @@ async fn out_of_window_rate_abort_allowance_is_consumed_when_no_whole_media_arri
 
 #[tokio::test(start_paused = true)]
 async fn hls_skipped_segment_resumes_in_place_without_ending_input() {
+    let _clock = pace_socket_clock();
     let _inline = crate::playback::use_inline_relay_runtime();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -2779,6 +2809,7 @@ async fn hls_skipped_segment_resumes_in_place_without_ending_input() {
 
 #[tokio::test(start_paused = true)]
 async fn ts_slow_first_bytes_at_twelve_seconds_starts_and_plays() {
+    let _clock = pace_socket_clock();
     let _inline = crate::playback::use_inline_relay_runtime();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
@@ -2822,6 +2853,7 @@ async fn ts_slow_first_bytes_at_twelve_seconds_starts_and_plays() {
 
 #[tokio::test(start_paused = true)]
 async fn ts_prefix_then_trickle_before_first_packet_ends_within_bound() {
+    let _clock = pace_socket_clock();
     let _inline = crate::playback::use_inline_relay_runtime();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
