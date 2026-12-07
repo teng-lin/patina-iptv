@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,7 @@ pub use nsh_platform_windows::ComponentContext;
 use nsh_platform_windows::{Components, NativeComponent, windows};
 use serde_json::Value;
 use windows::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     Graphics::{
         Direct2D::{
             Common::{
@@ -31,9 +32,12 @@ use windows::Win32::{
         },
         Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
     },
-    UI::WindowsAndMessaging::SetTimer,
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, HWND_MESSAGE, PostMessageW, RegisterClassW, SetTimer,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WNDCLASSW,
+    },
 };
-use windows::core::Interface;
+use windows::core::{Interface, w};
 
 // mpv/render.h: the stable software render parameters.
 const SW_SIZE: i32 = 17;
@@ -42,6 +46,9 @@ const SW_STRIDE: i32 = 19;
 const SW_POINTER: i32 = 20;
 type Job = Box<dyn FnOnce() + Send>;
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
+/// The UI thread's message-only window ([`create_wake_window`]), 0 without one.
+static WAKE_WINDOW: AtomicIsize = AtomicIsize::new(0);
+const WM_WAKE: u32 = WM_APP;
 thread_local! {
     static TIMER: Cell<usize> = const { Cell::new(0) };
     /// The live `tv.pip` hosts, one per window showing a player.
@@ -112,6 +119,9 @@ pub fn register(components: &Components) {
             let id = unsafe { SetTimer(None, 0, 16, Some(pump)) };
             assert_ne!(id, 0, "Could not start the player UI timer");
             timer.set(id);
+            if let Err(e) = create_wake_window() {
+                log::warn!("iptv mpv: no wake window ({e}); frames wait for the player timer");
+            }
         }
     });
     components.register(
@@ -141,20 +151,81 @@ pub(super) fn on_main(f: impl FnOnce() + Send + 'static) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(Box::new(f));
+    // The timer alone is too coarse for video: Windows rounds its period up to
+    // the system tick (often two, about 31 ms), and mpv drops each frame the
+    // next one overtakes. It still runs the job should this post fail.
+    let window = WAKE_WINDOW.load(Ordering::Acquire);
+    if window != 0 {
+        // SAFETY: posting to another thread's window is allowed and fails if
+        // the window is gone.
+        let _ =
+            unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_WAKE, WPARAM(0), LPARAM(0)) };
+    }
 }
 
-/// The UI timer: runs the jobs queued for the main thread, then ticks the
-/// players. Windows calls it from its message dispatch, and a panic must
-/// not unwind out of an `extern "system"` function (the process aborts):
-/// a job or a round of ticks that panics is logged and dropped, and the
-/// next ones run.
-unsafe extern "system" fn pump(_: HWND, _: u32, _: usize, _: u32) {
+/// Makes the window [`on_main`] posts to, on the UI thread. A window's
+/// messages, unlike a thread's, are also dispatched by the system's modal
+/// loops (moving or resizing a window, menus).
+fn create_wake_window() -> windows::core::Result<()> {
+    let class = w!("PatinaPlayerWake");
+    // SAFETY: a static class name and a window procedure with the Win32 ABI.
+    // The window lives as long as this thread.
+    let window = unsafe {
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(wake_proc),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )?
+    };
+    WAKE_WINDOW.store(window.0 as isize, Ordering::Release);
+    Ok(())
+}
+
+unsafe extern "system" fn wake_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_WAKE {
+        run_jobs();
+        return LRESULT(0);
+    }
+    // SAFETY: the arguments Windows passed.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// Runs the jobs queued for the main thread. Windows calls this from its
+/// message dispatch, and a panic must not unwind out of an `extern "system"`
+/// function (the process aborts): a job that panics is logged and dropped,
+/// and the next ones run.
+fn run_jobs() {
     let jobs = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()));
     for job in jobs {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-            log::error!("iptv mpv: a main-thread job panicked; the player timer goes on");
+            log::error!("iptv mpv: a main-thread job panicked; the next ones run");
         }
     }
+}
+
+/// The UI timer: ticks the players, after any job whose wake-up did not
+/// arrive. A round of ticks that panics is dropped, as in [`run_jobs`].
+unsafe extern "system" fn pump(_: HWND, _: u32, _: usize, _: u32) {
+    run_jobs();
     let ticked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let players: Vec<_> =
             super::PLAYERS.with(|p| p.borrow().values().filter_map(|p| p.upgrade()).collect());
@@ -858,6 +929,49 @@ mod tests {
             output_size_capped((7680.0, 4320.0), false, false, true),
             Some((3840, 2160))
         );
+    }
+
+    #[test]
+    fn a_job_from_another_thread_wakes_the_ui_thread_without_its_timer() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+            PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+        };
+        create_wake_window().expect("a message-only window");
+        let ran = Rc::new(Cell::new(0));
+        thread_local! {
+            static RAN: RefCell<Option<Rc<Cell<u32>>>> = const { RefCell::new(None) };
+        }
+        RAN.set(Some(ran.clone()));
+        let count = || RAN.with_borrow(|ran| ran.as_ref().map(|ran| ran.set(ran.get() + 1)));
+        // A job that panics takes neither the thread nor the next job with it.
+        std::thread::spawn(move || {
+            on_main(|| panic!("synthetic job failure"));
+            on_main(move || {
+                count().expect("the UI thread runs the job");
+            });
+        })
+        .join()
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ran.get() == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the job never reached this thread"
+            );
+            let mut message = MSG::default();
+            // SAFETY: this thread's own queue and a writable message.
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, 1_000, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+        assert_eq!(ran.get(), 1);
+        let window = WAKE_WINDOW.swap(0, Ordering::AcqRel);
+        // SAFETY: the window this thread made above.
+        unsafe { DestroyWindow(HWND(window as *mut _)) }.unwrap();
     }
 
     #[test]
