@@ -7,17 +7,16 @@
 use std::cell::RefCell;
 #[cfg(feature = "native")]
 use std::collections::BTreeSet;
-use std::fmt;
 use std::rc::Rc;
 #[cfg(feature = "native")]
 use std::time::Duration;
 
 #[cfg(feature = "native")]
 use futures_channel::oneshot;
-pub use iptv_sync::{PairedPeer, SyncMergeSummary, SyncScope, SyncTicket};
-#[cfg(feature = "native")]
-use zeroize::Zeroizing;
 
+pub use crate::model::{
+    PairedPeer, SyncFailure, SyncMergeSummary, SyncPhase, SyncScope, SyncStatus, SyncTicket,
+};
 use crate::{Runtime, RuntimeEvent};
 
 /// Default timeout for a hosting session waiting for another device to connect.
@@ -27,71 +26,6 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(300);
 /// Default timeout for dialing a peer and completing state exchange.
 #[cfg(feature = "native")]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
-
-/// Typed user-facing failure reason mapped to localized messages in the UI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncFailure {
-    EmptyScope,
-    InvalidTicket,
-    PeerNotFound,
-    Unauthorized,
-    NoCommonCategories,
-    IncompatibleProtocol,
-    Timeout,
-    ConnectionFailed,
-    LibraryReadFailed,
-    LibrarySaveFailed,
-    Interrupted,
-}
-
-/// Current lifecycle phase of an on-demand device sync operation.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub enum SyncPhase {
-    #[default]
-    Idle,
-    /// Preparing the local Iroh endpoint before a pairing ticket is ready.
-    StartingHost,
-    /// Waiting for another Patina device to connect using `ticket` (or paired identity).
-    Hosting { ticket: String, device_name: String },
-    /// Connecting outbound to a peer and exchanging playlists/history.
-    Connecting,
-    /// Last sync finished cleanly.
-    Completed {
-        peer_name: String,
-        summary: SyncMergeSummary,
-    },
-    /// Last sync failed or timed out.
-    Failed(SyncFailure),
-}
-
-impl fmt::Debug for SyncPhase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Idle => f.write_str("Idle"),
-            Self::StartingHost => f.write_str("StartingHost"),
-            Self::Hosting { device_name, .. } => f
-                .debug_struct("Hosting")
-                .field("ticket", &"<redacted>")
-                .field("device_name", device_name)
-                .finish(),
-            Self::Connecting => f.write_str("Connecting"),
-            Self::Completed { peer_name, summary } => f
-                .debug_struct("Completed")
-                .field("peer_name", peer_name)
-                .field("summary", summary)
-                .finish(),
-            Self::Failed(reason) => f.debug_tuple("Failed").field(reason).finish(),
-        }
-    }
-}
-
-/// Snapshot of sync UI state emitted on [`RuntimeEvent::SyncUpdated`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SyncStatus {
-    pub phase: SyncPhase,
-    pub peers: Vec<PairedPeer>,
-    pub scope: SyncScope,
-}
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -112,11 +46,11 @@ struct Inner {
 impl Runtime {
     /// Registers a UI listener invoked whenever the device sync status changes.
     pub fn on_sync_status(&self, listener: Rc<dyn Fn(SyncStatus)>) {
-        self.sync.inner.borrow_mut().listener = Some(listener);
+        self.backup.sync.inner.borrow_mut().listener = Some(listener);
     }
 
     fn notify_sync_status(&self, status: SyncStatus) {
-        let listener = self.sync.inner.borrow().listener.clone();
+        let listener = self.backup.sync.inner.borrow().listener.clone();
         if let Some(listener) = listener {
             listener(status.clone());
         }
@@ -132,7 +66,7 @@ impl Runtime {
     /// Returns the current device sync status snapshot.
     #[must_use]
     pub fn sync_status(&self) -> SyncStatus {
-        self.sync.inner.borrow().status.clone()
+        self.backup.sync.inner.borrow().status.clone()
     }
 
     /// Updates which categories (playlists, favorites/groups, history) are synced.
@@ -141,7 +75,7 @@ impl Runtime {
     /// serves categories the user just turned off.
     pub fn set_sync_scope(&self, scope: SyncScope) {
         let status = {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             inner.status.scope = scope;
             if matches!(
                 inner.status.phase,
@@ -162,7 +96,7 @@ impl Runtime {
     /// Forces Iroh sync to use loopback-only mode in hermetic tests.
     #[cfg(all(feature = "native", feature = "test-support"))]
     pub fn set_sync_loopback_for_test(&self, loopback_only: bool) {
-        self.sync.inner.borrow_mut().loopback_only = loopback_only;
+        self.backup.sync.inner.borrow_mut().loopback_only = loopback_only;
     }
 
     /// Loads paired peers from the encrypted store and emits [`RuntimeEvent::SyncUpdated`].
@@ -172,7 +106,7 @@ impl Runtime {
         self.spawn(async move {
             if let Ok(peers) = services.call(|store| store.paired_sync_peers()).await {
                 let status = {
-                    let mut inner = owner.sync.inner.borrow_mut();
+                    let mut inner = owner.backup.sync.inner.borrow_mut();
                     inner.status.peers = peers;
                     inner.status.clone()
                 };
@@ -187,7 +121,7 @@ impl Runtime {
     /// cannot authenticate against the active session.
     pub fn remove_paired_peer(self: &Rc<Self>, endpoint_id: String) {
         {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             if matches!(
                 inner.status.phase,
                 SyncPhase::StartingHost | SyncPhase::Hosting { .. }
@@ -208,7 +142,7 @@ impl Runtime {
                 .await
             {
                 let status = {
-                    let mut inner = owner.sync.inner.borrow_mut();
+                    let mut inner = owner.backup.sync.inner.borrow_mut();
                     inner.status.peers = peers;
                     inner.status.clone()
                 };
@@ -220,7 +154,7 @@ impl Runtime {
     /// Cancels any active hosting or connecting sync session.
     pub fn cancel_sync(&self) {
         let status = {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             #[cfg(feature = "native")]
             if let Some(tx) = inner.cancel.take() {
@@ -237,7 +171,7 @@ impl Runtime {
     #[cfg(feature = "native")]
     pub fn start_sync_host(self: &Rc<Self>, device_name: String) {
         let (generation, scope, mode, cancel_rx) = {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             if let Some(prev) = inner.cancel.take() {
                 let _ = prev.send(());
@@ -260,7 +194,7 @@ impl Runtime {
         self.spawn(async move {
             let prepared = services
                 .call(move |store| {
-                    let identity = load_or_create_identity(store)?;
+                    let identity = crate::backup::load_or_create_sync_identity(store)?;
                     let peers = store.paired_sync_peers()?;
                     let state = store.export_sync_state(scope)?;
                     Ok((identity, peers, state))
@@ -324,7 +258,7 @@ impl Runtime {
             }
 
             {
-                let mut inner = owner.sync.inner.borrow_mut();
+                let mut inner = owner.backup.sync.inner.borrow_mut();
                 inner.status.phase = SyncPhase::Hosting {
                     ticket,
                     device_name: host_name,
@@ -389,6 +323,7 @@ impl Runtime {
     #[cfg(feature = "native")]
     pub fn sync_with_paired_peer(self: &Rc<Self>, endpoint_id: String, device_name: String) {
         let peer = self
+            .backup
             .sync
             .inner
             .borrow()
@@ -421,7 +356,7 @@ impl Runtime {
 
     #[cfg(feature = "native")]
     fn bump_sync_generation(&self) -> u64 {
-        let mut inner = self.sync.inner.borrow_mut();
+        let mut inner = self.backup.sync.inner.borrow_mut();
         inner.generation = inner.generation.wrapping_add(1);
         if let Some(prev) = inner.cancel.take() {
             let _ = prev.send(());
@@ -431,7 +366,7 @@ impl Runtime {
 
     #[cfg(feature = "native")]
     fn is_current_sync(&self, generation: u64) -> bool {
-        self.sync.inner.borrow().generation == generation
+        self.backup.sync.inner.borrow().generation == generation
     }
 
     #[cfg(feature = "native")]
@@ -441,7 +376,7 @@ impl Runtime {
         device_name: String,
     ) {
         let (generation, scope, mode, cancel_rx) = {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             inner.generation = inner.generation.wrapping_add(1);
             if let Some(prev) = inner.cancel.take() {
                 let _ = prev.send(());
@@ -466,7 +401,7 @@ impl Runtime {
         self.spawn(async move {
             let prepared = services
                 .call(move |store| {
-                    let identity = load_or_create_identity(store)?;
+                    let identity = crate::backup::load_or_create_sync_identity(store)?;
                     let state = store.export_sync_state(scope)?;
                     Ok((identity, state))
                 })
@@ -556,7 +491,7 @@ impl Runtime {
                 }
 
                 let status = {
-                    let mut inner = self.sync.inner.borrow_mut();
+                    let mut inner = self.backup.sync.inner.borrow_mut();
                     inner.cancel = None;
                     inner.status.peers = peers;
                     inner.status.phase = SyncPhase::Completed { peer_name, summary };
@@ -584,7 +519,7 @@ impl Runtime {
             return;
         }
         let status = {
-            let mut inner = self.sync.inner.borrow_mut();
+            let mut inner = self.backup.sync.inner.borrow_mut();
             inner.cancel = None;
             inner.status.phase = SyncPhase::Failed(reason);
             inner.status.clone()
@@ -618,20 +553,4 @@ fn transport_mode(inner: &Inner) -> iptv_sync::transport::TransportMode {
     }
     let _ = inner;
     iptv_sync::transport::TransportMode::Network
-}
-
-#[cfg(feature = "native")]
-fn load_or_create_identity(
-    store: &mut iptv_store_sqlite::Store,
-) -> iptv_store_sqlite::Result<iptv_sync::transport::SyncIdentity> {
-    if let Some(bytes) = store.sync_identity_key()? {
-        let bytes = Zeroizing::new(bytes);
-        return Ok(iptv_sync::transport::SyncIdentity::from_bytes(*bytes));
-    }
-    let identity = iptv_sync::transport::SyncIdentity::generate().map_err(|_| {
-        iptv_store_sqlite::StoreError::Unavailable("secure random generator failed")
-    })?;
-    let bytes = Zeroizing::new(identity.to_bytes());
-    store.save_sync_identity_key(&bytes)?;
-    Ok(identity)
 }

@@ -21,14 +21,31 @@ use serde_json::json;
 pub(crate) struct State {
     busy: Cell<bool>,
     progress: Cell<crate::model::BackupProgress>,
+    pub(crate) sync: crate::sync::State,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
             busy: Cell::new(false),
             progress: Cell::new(crate::model::BackupProgress::Idle),
+            sync: crate::sync::State::default(),
         }
     }
+}
+
+#[cfg(feature = "native")]
+pub(crate) fn load_or_create_sync_identity(
+    store: &mut Store,
+) -> iptv_store_sqlite::Result<iptv_sync::transport::SyncIdentity> {
+    if let Some(bytes) = store.sync_identity_key()? {
+        let bytes = zeroize::Zeroizing::new(bytes);
+        return Ok(iptv_sync::transport::SyncIdentity::from_bytes(*bytes));
+    }
+    let identity = iptv_sync::transport::SyncIdentity::generate()
+        .map_err(|_| iptv_store_sqlite::StoreError::Unavailable("sync_identity_rng"))?;
+    let bytes = zeroize::Zeroizing::new(identity.to_bytes());
+    store.save_sync_identity_key(&bytes)?;
+    Ok(identity)
 }
 
 const MAGIC: &[u8; 9] = b"PATINABK\x01";

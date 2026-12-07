@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use iptv_nav::Action;
-pub(crate) use iptv_runtime::sync::{PairedPeer, SyncFailure, SyncPhase, SyncScope, SyncStatus};
+pub(crate) use iptv_runtime::model::{PairedPeer, SyncFailure, SyncPhase, SyncScope, SyncStatus};
 use nsh_core::prelude::*;
 
 use crate::kit::i18n::tr;

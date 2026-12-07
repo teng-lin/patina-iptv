@@ -59,5 +59,5 @@ pub enum RuntimeEvent {
     GuideChanged,
     LibraryChanged,
     SettingsChanged,
-    SyncUpdated(crate::sync::SyncStatus),
+    SyncUpdated(crate::model::SyncStatus),
 }
