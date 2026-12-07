@@ -2426,6 +2426,7 @@ async fn hls_slow_first_byte_at_one_and_a_half_extinf_completes_without_abort() 
 
 #[tokio::test(start_paused = true)]
 async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
+    let _clock = pace_socket_clock();
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
         changed: Notify::new(),
@@ -2496,6 +2497,7 @@ async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
 
 #[tokio::test(start_paused = true)]
 async fn serve_returns_503_for_silent_input_within_bound() {
+    let _clock = pace_socket_clock();
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
         changed: Notify::new(),
@@ -2540,6 +2542,7 @@ async fn serve_returns_503_for_silent_input_within_bound() {
 
 #[tokio::test(start_paused = true)]
 async fn ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_credited_burst() {
+    let _clock = pace_socket_clock();
     let mut monitor = crate::recording::TsRateMonitor::new(tokio::time::Instant::now());
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
