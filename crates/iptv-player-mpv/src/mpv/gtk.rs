@@ -137,13 +137,7 @@ impl Player {
             }
         });
         let weak = Rc::downgrade(&inner);
-        area.connect_render(move |area, _| {
-            if let Some(p) = weak.upgrade() {
-                let scale = area.scale_factor();
-                p.draw(area.width() * scale, area.height() * scale);
-            }
-            glib::Propagation::Stop
-        });
+        super::gtk_diagnostics::connect(area, false, move || weak.upgrade());
         let widget = super::gtk_surface::container();
         widget.append(area);
         Player { inner, widget }

@@ -9,7 +9,7 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -21,6 +21,9 @@ static READY: AtomicUsize = AtomicUsize::new(0);
 static POSITIONS: AtomicUsize = AtomicUsize::new(0);
 static IDLE: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicUsize = AtomicUsize::new(0);
+static DIAGNOSTICS: AtomicBool = AtomicBool::new(false);
+static TIMING_REPORTS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+static PLAYBACK_SAMPLE: Mutex<Option<Value>> = Mutex::new(None);
 
 fn policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
     iptv_net::playback::PlaybackPolicy {
@@ -35,8 +38,10 @@ fn components(components: &nsh_platform_linux::Components) {
 #[component]
 fn PlayerProbe() -> impl IntoElement {
     let step = signal(0usize);
+    let diagnostics = signal(false);
     let _timer = set_interval(Duration::from_millis(10), move || {
-        step.set(STEP.load(Ordering::SeqCst))
+        step.set(STEP.load(Ordering::SeqCst));
+        diagnostics.set(DIAGNOSTICS.load(Ordering::SeqCst));
     });
     native(iptv_player_mpv::PLAYER_VIEW)
         .flex_1()
@@ -48,6 +53,9 @@ fn PlayerProbe() -> impl IntoElement {
                 json!({"url": URL.get().unwrap(), "token":1, "live":false,
                 "headers":{}, "publicOnly":false, "reconnect":false})
             }
+        })
+        .prop(iptv_player_mpv::PLAYBACK_DIAGNOSTICS_PROP, move || {
+            json!(diagnostics.get())
         })
         .prop("muted", || json!(true))
         .prop("pip", move || json!({"window":matches!(step.get(),1|2)}))
@@ -253,13 +261,45 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
     });
     wait("decoded frame and native play event", || {
         READY.load(Ordering::SeqCst) > 0
-            && POSITIONS.load(Ordering::SeqCst) > 0
+            && POSITIONS.load(Ordering::SeqCst) >= 2
             && FRAMES.load(Ordering::SeqCst) > 0
     });
     let primary = areas(&view.widget()).pop().expect("persistent player area");
     assert!(primary.is_realized());
     assert_video_framebuffer(&primary);
     let context = primary.context().expect("native GL context");
+    assert!(TIMING_REPORTS.lock().unwrap().is_empty());
+    DIAGNOSTICS.store(true, Ordering::SeqCst);
+    let has_request_timing = |report: &Value| report["max_request_to_draw_us"].is_u64();
+    wait("main surface timing and correlated mpv sample", || {
+        TIMING_REPORTS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(has_request_timing)
+            && PLAYBACK_SAMPLE.lock().unwrap().is_some()
+    });
+    {
+        let reports = TIMING_REPORTS.lock().unwrap();
+        let report = reports
+            .iter()
+            .find(|report| has_request_timing(report))
+            .unwrap();
+        let playback = PLAYBACK_SAMPLE.lock().unwrap();
+        let sample = playback.as_ref().unwrap();
+        assert!(report["player"].is_u64());
+        assert!(report["entry"].is_i64());
+        assert_eq!(report["player"], sample["player"]);
+        assert_eq!(report["entry"], sample["entry"]);
+        assert_eq!(report["popup"], false);
+        assert!(report["fresh_draws"].as_u64().unwrap() > 0);
+        assert!(report["max_draw_us"].is_u64());
+        assert!(report["framebuffer_px"][0].as_u64().unwrap() > 0);
+        assert_eq!(report["render_gpu"], "software");
+        if report["presentations_reported"] == 0 {
+            assert!(report["max_draw_to_present_us"].is_null());
+        }
+    }
     let original_requests = server.requests.load(Ordering::SeqCst);
     assert!(original_requests > 0);
     let (popup, pip) = window(Root::of::<PipProbe>(), directory.path());
@@ -420,6 +460,28 @@ fn generated_environment(clip: Clip) -> (tempfile::TempDir, Server) {
     let _ = env_logger::Builder::new()
         .filter_level(log::LevelFilter::Info)
         .is_test(true)
+        .format(|buffer, record| {
+            match record.target() {
+                "iptv_player_mpv::frame_timing" => {
+                    TIMING_REPORTS
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_str(&record.args().to_string()).unwrap());
+                }
+                "iptv_player_mpv::playback_stats" => {
+                    *PLAYBACK_SAMPLE.lock().unwrap() =
+                        Some(serde_json::from_str(&record.args().to_string()).unwrap());
+                }
+                _ => {}
+            }
+            writeln!(
+                buffer,
+                "{} {}: {}",
+                record.level(),
+                record.target(),
+                record.args()
+            )
+        })
         .try_init();
     gtk::init().expect("mandatory native GTK initialization");
     nsh_platform_linux::set_components(components);
@@ -591,7 +653,11 @@ fn isolated_native(name: &str) -> bool {
     }
     let directory = tempfile::tempdir().unwrap();
     let marker = directory.path().join("ran");
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    if name == "native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss" {
+        command.env_remove("IPTV_RS_PLAYBACK_STATS");
+    }
+    let status = command
         .args([
             name,
             "--ignored",

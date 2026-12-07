@@ -176,6 +176,7 @@ pub struct Worker {
     /// up for good when a refused address could not be replaced
     /// ([`Bridge::guarded`]); a replacement thread inherits it.
     guarded: Arc<AtomicBool>,
+    player: u64,
     thread: Option<JoinHandle<()>>,
     #[cfg(all(test, target_os = "linux"))]
     drop_entered: Option<Sender<()>>,
@@ -187,22 +188,23 @@ pub struct Worker {
 impl Worker {
     /// Starts the thread; `notify` runs (on it) after notes were sent, and
     /// when it ends.
-    pub fn spawn(mpv: Arc<Mpv>, notify: impl Fn() + Send + 'static) -> Worker {
+    pub fn spawn(mpv: Arc<Mpv>, player: u64, notify: impl Fn() + Send + 'static) -> Worker {
         // SAFETY: a live initialized handle and static NUL-terminated hook name.
         let guarded = unsafe { ffi::mpv_hook_add(mpv.0, 0, c"on_load".as_ptr(), 0) } >= 0;
-        Self::start(mpv, Arc::new(AtomicBool::new(guarded)), notify)
+        Self::start(mpv, Arc::new(AtomicBool::new(guarded)), player, notify)
     }
 
     /// A new thread for this worker's handle, after its own ended. The
     /// handle keeps its hook and properties; commands queued for the old
     /// thread are gone.
     pub fn replacement(&self, notify: impl Fn() + Send + 'static) -> Worker {
-        Self::start(self.mpv.clone(), self.guarded.clone(), notify)
+        Self::start(self.mpv.clone(), self.guarded.clone(), self.player, notify)
     }
 
     fn start(
         mpv: Arc<Mpv>,
         guarded: Arc<AtomicBool>,
+        player: u64,
         notify: impl Fn() + Send + 'static,
     ) -> Worker {
         let (tx, notes) = channel();
@@ -229,6 +231,7 @@ impl Worker {
                     let tx = tx;
                     let mut bridge = Bridge::new();
                     bridge.policy = policy;
+                    bridge.player = player;
                     bridge.guarded = guarded.load(Ordering::Acquire);
                     run(&mpv, &queue, &quit, &tx, &ended.0, &mut bridge, &guarded);
                 })
@@ -240,6 +243,7 @@ impl Worker {
             queue,
             quit,
             guarded,
+            player,
             thread,
             #[cfg(all(test, target_os = "linux"))]
             drop_entered: None,
@@ -283,7 +287,7 @@ fn run(
     bridge: &mut Bridge,
     guarded: &AtomicBool,
 ) {
-    let mut stats = PlaybackStats::new();
+    let mut stats = PlaybackStats::new(bridge.player);
     loop {
         if quit.load(Ordering::Acquire) {
             return;
@@ -643,6 +647,7 @@ struct Bridge {
     policy: super::Policy,
     guarded: bool,
     playback_diagnostics: bool,
+    player: u64,
     enabled: bool,
     headers: Vec<(String, String)>,
     transport: Option<iptv_net::playback::PlaybackRelay>,
@@ -690,6 +695,7 @@ impl Bridge {
             policy: super::default_policy,
             guarded: true,
             playback_diagnostics: false,
+            player: 0,
             enabled: !off,
             headers: Vec::new(),
             transport: None,
@@ -971,7 +977,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let mpv = mpv();
-        let worker = Worker::spawn(mpv.clone(), || {});
+        let worker = Worker::spawn(mpv.clone(), 0, || {});
         // A decoder-selected playlist entry bypasses Cmd::Load, just as this
         // direct command does. The on_load hook must refuse it before open.
         assert!(mpv.command(&[
@@ -1059,7 +1065,7 @@ mod tests {
         // Exercise FFmpeg's nested HLS loads, not mpv's plain-playlist fallback.
         mpv.set("demuxer", "lavf");
         mpv.set("demuxer-lavf-format", "hls");
-        let worker = Worker::spawn(mpv.clone(), || {});
+        let worker = Worker::spawn(mpv.clone(), 0, || {});
         super::super::POLICY.set(previous);
         worker.send(Cmd::Load {
             load: LoadId::new(),
@@ -1179,8 +1185,8 @@ mod tests {
             }
         }
         let previous = super::super::POLICY.replace(policy);
-        let first = Worker::spawn(mpv(), || {});
-        let second = Worker::spawn(mpv(), || {});
+        let first = Worker::spawn(mpv(), 0, || {});
+        let second = Worker::spawn(mpv(), 0, || {});
         super::super::POLICY.set(previous);
         for (worker, name) in [(&first, "alpha"), (&second, "beta")] {
             worker.send(Cmd::Load {
@@ -1248,7 +1254,7 @@ mod tests {
     fn a_load_reports_its_entry_start_and_end() {
         let mpv = mpv();
         let (woke_tx, woke) = channel();
-        let worker = Worker::spawn(mpv.clone(), move || {
+        let worker = Worker::spawn(mpv.clone(), 0, move || {
             let _ = woke_tx.send(());
         });
         worker.send(Cmd::Http {
@@ -1330,7 +1336,7 @@ mod tests {
     #[test]
     fn a_refused_load_and_a_stop() {
         let mpv = mpv();
-        let worker = Worker::spawn(mpv.clone(), || {});
+        let worker = Worker::spawn(mpv.clone(), 0, || {});
         worker.send(load("synthetic\0url".into(), false));
         let notes = notes_until(&worker, |n| matches!(n, Note::Loading { .. }));
         assert!(matches!(
@@ -1355,7 +1361,7 @@ mod tests {
     #[test]
     fn a_short_live_entry_ends_and_drops_its_spare() {
         let mpv = mpv();
-        let worker = Worker::spawn(mpv.clone(), || {});
+        let worker = Worker::spawn(mpv.clone(), 0, || {});
         worker.send(load(tone(0.4), true));
         let notes = notes_until(&worker, ended);
         let Some(entry) = loaded(&notes) else {
@@ -1418,7 +1424,7 @@ mod tests {
     fn response_only_commands_notify_without_another_native_event() {
         let mpv = mpv();
         let (woke_tx, woke) = channel();
-        let worker = Worker::spawn(mpv, move || {
+        let worker = Worker::spawn(mpv, 0, move || {
             let _ = woke_tx.send(());
         });
         worker.send(Cmd::QuietReply);
@@ -1442,7 +1448,7 @@ mod tests {
     #[test]
     fn the_thread_ends_with_mpv() {
         let mpv = mpv();
-        let worker = Worker::spawn(mpv.clone(), || {});
+        let worker = Worker::spawn(mpv.clone(), 0, || {});
         assert!(mpv.command(&["quit"]));
         let thread = worker.thread.as_ref().unwrap();
         wait_until("the thread to end", || thread.is_finished());

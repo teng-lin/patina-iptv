@@ -73,6 +73,8 @@ use win as platform;
 #[cfg(all(target_os = "linux", not(test)))]
 mod gtk;
 #[cfg(all(target_os = "linux", not(test)))]
+mod gtk_diagnostics;
+#[cfg(all(target_os = "linux", not(test)))]
 mod gtk_pip;
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 #[cfg_attr(test, allow(dead_code))]
@@ -205,6 +207,8 @@ struct Waker {
     id: u64,
     events: AtomicBool,
     frame: AtomicBool,
+    #[cfg(all(target_os = "linux", not(test)))]
+    frame_request: gtk_diagnostics::FrameRequest,
 }
 
 /// Runs `f` on the main loop once per burst of `flag` wake-ups (never
@@ -223,6 +227,8 @@ unsafe extern "C" fn on_frame(data: *mut c_void) {
     // SAFETY: `data` is the player's `Waker`, alive until the render context
     // is freed.
     let w = unsafe { &*(data as *const Waker) };
+    #[cfg(all(target_os = "linux", not(test)))]
+    w.frame_request.notify();
     wake(&w.frame, w.id, |p| {
         p.waker.frame.store(false, Ordering::Release);
         p.video.redraw();
@@ -351,10 +357,12 @@ impl Inner {
             id,
             events: AtomicBool::new(false),
             frame: AtomicBool::new(false),
+            #[cfg(all(target_os = "linux", not(test)))]
+            frame_request: gtk_diagnostics::FrameRequest::new(),
         });
         let worker = mpv
             .as_ref()
-            .map(|mpv| Worker::spawn(mpv.clone(), Self::notify(&waker)));
+            .map(|mpv| Worker::spawn(mpv.clone(), id, Self::notify(&waker)));
         let inner = Rc::new(Inner {
             id,
             video,
@@ -455,6 +463,8 @@ impl Inner {
             let enabled = value.and_then(Value::as_bool).unwrap_or(false);
             if self.playback_diagnostics.replace(enabled) != enabled {
                 self.send(Cmd::PlaybackDiagnostics(enabled));
+                #[cfg(all(target_os = "linux", not(test)))]
+                self.waker.frame_request.set_enabled(enabled);
             }
             return;
         }
@@ -479,6 +489,8 @@ impl Inner {
                 }
                 state.seek_id = request.id;
                 drop(state);
+                #[cfg(all(target_os = "linux", not(test)))]
+                self.waker.frame_request.reset();
                 self.send(Cmd::Seek {
                     id: request.id,
                     ms: request.ms,
@@ -487,7 +499,13 @@ impl Inner {
             }
             PlayerProp::Paused => {
                 let paused = value.and_then(Value::as_bool).unwrap_or(false);
-                self.state.borrow_mut().paused = paused;
+                let mut state = self.state.borrow_mut();
+                #[cfg(all(target_os = "linux", not(test)))]
+                if state.paused != paused {
+                    self.waker.frame_request.reset();
+                }
+                state.paused = paused;
+                drop(state);
                 self.send(Cmd::Set("pause", if paused { "yes" } else { "no" }.into()));
                 #[cfg(target_os = "ios")]
                 ios_pip::paused(self, paused);
@@ -560,7 +578,7 @@ impl Inner {
             match (worker.as_ref(), &self.mpv) {
                 (Some(_), _) | (None, None) => return,
                 (None, Some(mpv)) => self.dead.take().map_or_else(
-                    || Worker::spawn(mpv.clone(), Self::notify(&self.waker)),
+                    || Worker::spawn(mpv.clone(), self.id, Self::notify(&self.waker)),
                     |dead| dead.replacement(Self::notify(&self.waker)),
                 ),
             }
@@ -791,9 +809,16 @@ impl Inner {
     /// ([`held`]). The platform's GL context is current.
     #[cfg(not(windows))]
     fn draw(&self, width: i32, height: i32) {
-        let Some(gl) = self.gl.get() else { return };
+        self.draw_observed(width, height, None);
+    }
+
+    #[cfg(not(windows))]
+    fn draw_observed(&self, width: i32, height: i32, request: Option<&mut i64>) -> bool {
+        let Some(gl) = self.gl.get() else {
+            return false;
+        };
         if width <= 0 || height <= 0 {
-            return;
+            return false;
         }
         let render = self.render.get();
         let (shutter, playing, pending_evidence) = {
@@ -802,7 +827,7 @@ impl Inner {
         };
         if render.is_null() || shutter {
             gl.black();
-            return;
+            return false;
         }
         let view = gl.framebuffer();
         let mut held = self.held.borrow_mut();
@@ -810,16 +835,28 @@ impl Inner {
             if !held.show(view, width, height) {
                 gl.black();
             }
-            return;
+            return false;
         }
         // A successful render can merely redraw a retained frame. Require mpv's
         // pending non-redraw/non-repeat video frame as well as current entry identity.
+        #[cfg(all(target_os = "linux", not(test)))]
+        let pending_since = request
+            .as_ref()
+            .map(|_| self.waker.frame_request.pending_since());
         // SAFETY: this render context is live and this thread owns the GL context.
         let update = unsafe { ffi::mpv_render_context_update(render) };
         #[cfg(all(target_os = "linux", feature = "test-support"))]
         let observing = FRESH_FRAMES.with_borrow(Weak::upgrade);
         #[cfg(all(target_os = "linux", feature = "test-support"))]
         let pending_evidence = pending_evidence || observing.is_some();
+        let pending_evidence = pending_evidence || request.is_some();
+        #[cfg(all(target_os = "linux", not(test)))]
+        if let Some((result, pending_since)) = request.zip(pending_since)
+            && update & ffi::MPV_RENDER_UPDATE_FRAME != 0
+        {
+            self.waker.frame_request.consume(pending_since);
+            *result = pending_since;
+        }
         let fresh = if pending_evidence && update & ffi::MPV_RENDER_UPDATE_FRAME != 0 {
             let mut frame = ffi::mpv_render_frame_info {
                 flags: 0,
@@ -872,6 +909,7 @@ impl Inner {
         if let Some(token) = token {
             self.emit(vec![PlayerEvent::FirstRender { token }.wire()]);
         }
+        rendered && fresh
     }
 
     /// mpv draws its current frame into framebuffer `fbo`.
@@ -1023,6 +1061,10 @@ impl Inner {
             Note::Restarted { audio_out } => self.restarted(audio_out, out),
             Note::Buffering(on) => {
                 let mut st = self.state.borrow_mut();
+                #[cfg(all(target_os = "linux", not(test)))]
+                if st.buffering != on {
+                    self.waker.frame_request.reset();
+                }
                 st.buffering = on;
                 if st.playing && self.current(&st) {
                     st.state(

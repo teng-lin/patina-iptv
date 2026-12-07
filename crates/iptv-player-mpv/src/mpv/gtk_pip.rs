@@ -197,13 +197,7 @@ fn area_for(id: u64) -> gtk::GLArea {
         }
         context
     });
-    area.connect_render(move |area, _| {
-        if let Some(p) = find(id) {
-            let scale = area.scale_factor();
-            p.draw(area.width() * scale, area.height() * scale);
-        }
-        glib::Propagation::Stop
-    });
+    super::gtk_diagnostics::connect(&area, true, move || find(id));
     area.connect_realize(|area| area.queue_render());
     area
 }

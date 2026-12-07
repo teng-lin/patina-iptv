@@ -7,6 +7,11 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Added
+
+- Linux playback diagnostics include frame timing and display details to help
+  track down bursts of dropped video frames.
+
 ### Changed
 
 - The App updates panel left-aligns its contents and gives the release notes a

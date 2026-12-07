@@ -14,15 +14,17 @@ const LOG_TARGET: &str = "iptv_player_mpv::playback_stats";
 pub(super) struct PlaybackStats {
     from_env: bool,
     worker: u64,
+    player: u64,
     active: Option<(i64, Instant)>,
 }
 
 impl PlaybackStats {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(player: u64) -> Self {
         static NEXT_WORKER: AtomicU64 = AtomicU64::new(1);
         Self {
             from_env: std::env::var("IPTV_RS_PLAYBACK_STATS").as_deref() == Ok("1"),
             worker: NEXT_WORKER.fetch_add(1, Ordering::Relaxed),
+            player,
             active: None,
         }
     }
@@ -51,7 +53,7 @@ impl PlaybackStats {
 
     pub(super) fn sample(&mut self, mpv: &Mpv) {
         if let Some(entry) = self.due(Instant::now()) {
-            log::info!(target: LOG_TARGET, "{}", snapshot(mpv, self.worker, entry));
+            log::info!(target: LOG_TARGET, "{}", snapshot(mpv, self.worker, self.player, entry));
         }
     }
 
@@ -65,7 +67,7 @@ impl PlaybackStats {
     }
 }
 
-fn snapshot(mpv: &Mpv, worker: u64, entry: i64) -> Value {
+fn snapshot(mpv: &Mpv, worker: u64, player: u64, entry: i64) -> Value {
     // Numeric properties and mpv's decoder identifier are sufficient. Stream
     // paths, titles, metadata and raw mpv log text can carry credentials.
     let hwdec = mpv.get(c"hwdec-current").filter(|value| {
@@ -77,6 +79,7 @@ fn snapshot(mpv: &Mpv, worker: u64, entry: i64) -> Value {
     });
     json!({
         "worker": worker,
+        "player": player,
         "entry": entry,
         "width": mpv.get_i64(c"video-params/w"),
         "height": mpv.get_i64(c"video-params/h"),
@@ -101,6 +104,7 @@ mod tests {
         let mut stats = PlaybackStats {
             from_env: false,
             worker: 1,
+            player: 1,
             active: None,
         };
         let start = Instant::now();
