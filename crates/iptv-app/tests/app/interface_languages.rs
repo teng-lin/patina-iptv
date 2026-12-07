@@ -251,9 +251,17 @@ fn playlists_organization_and_failures_speak_the_interface_language() {
     shown(app, &de.t("Move to first"));
     shown(app, &de.t("Use provider name"));
     press(app, &de.t("Hide group"));
+    step(app.wait_for_gone(
+        &format!("text:{}", de.t("Hide group")),
+        Duration::from_secs(5),
+    ));
     shown(app, &de.t("Hidden"));
     step(app.press("id:organization-row-0"));
     press(app, &de.t("Show group"));
+    step(app.wait_for_gone(
+        &format!("text:{}", de.t("Show group")),
+        Duration::from_secs(5),
+    ));
     step(app.back());
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(3)));
     // A refresh that fails says so, and why, in German. Refresh returns

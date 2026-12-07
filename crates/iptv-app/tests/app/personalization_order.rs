@@ -107,14 +107,13 @@ http://example.test/e
                     .unwrap();
             }
         },
-        |config| config.environment.idiom = Idiom::Desktop,
+        |config| {
+            config.environment.idiom = Idiom::Desktop;
+            config.environment.os = Os::Linux;
+        },
         |_| {},
     );
     let app = &mut fixture.app;
-    step(app.set_environment("desktop", |env| {
-        env.idiom = Idiom::Desktop;
-        env.os = Os::Linux;
-    }));
     let db = crate::isolated::open_database(&fixture.path).unwrap();
     let sport = db
         .groups(fixture.source, Some(ContentKind::Live))
@@ -125,8 +124,11 @@ http://example.test/e
     let sport_scope = OrganizationScope::GroupChannels(sport.id);
 
     let pick = |app: &mut crate::Headless, label, sort| {
-        step(app.press(&format!("id:organization-sort >> text:/^(✓ )?{label}$/")));
+        let option = format!("id:organization-sort >> text:/^(✓ )?{label}$/");
+        step(app.wait_for(&option));
+        step(app.press(&option));
         if sort == Sort::Manual {
+            step(app.wait_for("id:organization-screen >> text:Done"));
             step(app.press("id:organization-screen >> text:Done"));
         }
         step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
@@ -231,6 +233,7 @@ http://example.test/e
     ] {
         step(app.right_click(cell));
         let row = format!("Channel order: {channel_mode}");
+        step(app.wait_for(&format!("id:menu-panel >> text:{row}")));
         let texts = app.panel_texts("menu-panel");
         assert!(
             texts.ends_with(&["Reorder channel".to_owned(), row.clone()]),
