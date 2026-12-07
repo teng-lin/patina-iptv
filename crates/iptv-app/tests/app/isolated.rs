@@ -611,9 +611,9 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("never happened"), "{err}");
         let moved = app.clock().now().saturating_duration_since(before_adv);
-        assert_eq!(
-            moved, scaled,
-            "wait_outside_advancing moved app clock by {moved:?}, expected {scaled:?}"
+        assert!(
+            moved <= scaled,
+            "wait_outside_advancing moved app clock by {moved:?}, exceeding {scaled:?}"
         );
 
         // Once the app-time budget is used up, wait_outside_advancing keeps

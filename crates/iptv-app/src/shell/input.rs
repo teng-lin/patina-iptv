@@ -200,12 +200,6 @@ impl Nav {
         was
     }
 
-    fn clear_consumed(&self) {
-        if self.consumed.with_untracked(|c| !c.is_empty()) {
-            self.consumed.update(Vec::clear);
-        }
-    }
-
     fn source_time(
         &mut self,
         key: RemoteKey,
@@ -304,7 +298,6 @@ impl InputScope {
             nav.raw.clear();
             nav.down_times.clear();
             nav.back_in = None;
-            nav.clear_consumed();
             nav.presses.cancel();
             drop(nav);
             if had_pending {

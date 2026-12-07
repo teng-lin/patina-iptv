@@ -163,6 +163,12 @@ impl Headless {
             .pending_dialog()
             .is_some_and(|dialog| dialog.title.as_deref() == Some(title))
         {
+            if self.0.screen().sent(&nsh_core::Command::ExitApp) {
+                return Err(self.enrich_wait_error(
+                    format!("app exited before alert dialog `{title}` opened"),
+                    app_start,
+                ));
+            }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return Err(self.enrich_wait_error(
                     format!(
@@ -909,6 +915,9 @@ impl Headless {
                     app.answer_pending_picks(deadline)?;
                     if (done.borrow_mut())() {
                         return Ok(());
+                    }
+                    if app.0.screen().sent(&nsh_core::Command::ExitApp) {
+                        return Err(format!("{what} never happened: app exited"));
                     }
                     continue;
                 }
