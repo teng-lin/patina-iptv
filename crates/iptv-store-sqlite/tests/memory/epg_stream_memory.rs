@@ -6,8 +6,8 @@
 //!
 //! Each case runs in a fresh process: the counters are process-wide.
 
-use crate::common;
 use crate::stream_support;
+use crate::{assert_under_budget, common};
 
 use crate::allocations::{LIVE, PEAK};
 use std::sync::atomic::Ordering;
@@ -93,15 +93,16 @@ fn import_memory_does_not_grow_with_the_guide() {
             assert_eq!(short_n, CHANNELS as u64 * 24);
             // Batches, parser buffers and the channel lists: a few MiB at most,
             // whatever the guide's length.
-            assert!(long_heap < 12 << 20, "{long_heap}");
-            assert!(
-                long_heap < short_heap + (1 << 20),
-                "{short_heap} -> {long_heap}"
+            assert_under_budget("Streaming EPG Rust peak", long_heap, 12 << 20);
+            assert_under_budget(
+                "Long guide Rust peak vs. short guide",
+                long_heap,
+                short_heap + (1 << 20),
             );
             // Page caches bound SQLite: 4 MiB for the stage while downloading,
             // 32 MiB for the store while copying.
-            assert!(long_staging < 8 << 20, "{long_staging}");
-            assert!(long_sqlite < 48 << 20, "{long_sqlite}");
+            assert_under_budget("Streaming EPG SQLite staging peak", long_staging, 8 << 20);
+            assert_under_budget("Streaming EPG SQLite total peak", long_sqlite, 48 << 20);
         },
     );
 }

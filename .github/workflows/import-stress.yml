@@ -14,9 +14,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        id: setup
         timeout-minutes: 25
         with:
           prerequisites: store
           cargo-cache: 'false'
       - name: Full catalog and million-program EPG memory budgets
         run: bash tools/ci/import-stress.sh
+      - name: Report import stress setup failure
+        if: failure() && steps.setup.outcome == 'failure'
+        run: |
+          echo "::error::Import stress setup failed before compilation. For a transient runner or package error, rerun failed jobs on this commit."

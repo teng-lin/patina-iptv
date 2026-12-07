@@ -53,11 +53,20 @@ runs:
         persist-credentials: false
     - shell: bash
       run: mv nsh-source ../nsh-patina
+    - name: Preflight import stress build tools
+      id: store
+      if: runner.os == 'Linux' && inputs.prerequisites == 'store' && inputs.apt-packages == '' && inputs.apt-cache-seed != 'true'
+      shell: bash
+      run: |
+        if bash tools/ci/import-stress.sh --preflight; then
+          echo "Import stress build prerequisites are ready; skipping APT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        fi
     # Archives cover the delta from the seed image. On a new image, apt first
     # tries the shared archives, then fetches any missing packages from a mirror.
     - name: Identify the Linux packages
       id: apt
-      if: runner.os == 'Linux' && inputs.prerequisites != 'metadata' && inputs.prerequisites != 'macos-package'
+      if: runner.os == 'Linux' && inputs.prerequisites != 'metadata' && inputs.prerequisites != 'macos-package' && steps.store.outputs.ready != 'true'
       shell: bash
       env:
         PREREQUISITES: ${{ inputs.prerequisites }}
@@ -80,16 +89,17 @@ runs:
               packages+=" libpipewire-0.3-0t64 libva-drm2 libasound2t64 libpulse0 libva2"
             fi
             ;;
-          android-check|store) packages='pkg-config clang cmake ninja-build' ;;
+          android-check) packages='pkg-config clang cmake ninja-build' ;;
+          store) packages='build-essential perl pkg-config clang cmake ninja-build' ;;
           *) echo "Unknown build prerequisites: $PREREQUISITES" >&2; exit 1 ;;
         esac
         packages=$(normalize "$packages $EXTRA_PACKAGES")
-        snapshot=$(normalize "$host libasound2t64 libpulse0 libva2 libmpv2
+        snapshot=$(normalize "$host build-essential perl libasound2t64 libpulse0 libva2 libmpv2
           ruby-dev rpm zstd libarchive-tools patchelf file desktop-file-utils
           libgirepository1.0-dev librsvg2-dev xvfb x11-utils xauth dbus-x11
           libgl1-mesa-dri gnome-keyring libglib2.0-bin")
         identity=$(printf '%s\n' "$snapshot" | sha256sum | cut -c1-16)
-        distribution=$(. /etc/os-release && echo "$ID$VERSION_ID")
+        distribution=$(. "${PATINA_OS_RELEASE:-/etc/os-release}" && echo "$ID$VERSION_ID")
         # Bump the format only when the saved snapshot layout changes.
         prefix="apt-v4-$distribution-$(dpkg --print-architecture)-$identity-"
         {
@@ -111,7 +121,7 @@ runs:
         restore-keys: ${{ steps.apt.outputs.restore-prefix }}
     - name: Install system packages
       id: packages
-      if: inputs.prerequisites != 'metadata'
+      if: inputs.prerequisites != 'metadata' && steps.store.outputs.ready != 'true'
       shell: bash
       env:
         PREREQUISITES: ${{ inputs.prerequisites }}
@@ -134,6 +144,9 @@ runs:
           Linux:*)
             read -ra packages <<< "$APT_PACKAGES"
             bash tools/ci/apt-install.sh "$APT_STATE" "$APT_RESTORED" "${packages[@]}"
+            if [[ "$PREREQUISITES" == store ]]; then
+              bash tools/ci/import-stress.sh --preflight
+            fi
             ;;
           *) echo "Unsupported prerequisites: $RUNNER_OS:$PREREQUISITES" >&2; exit 1 ;;
         esac

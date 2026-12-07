@@ -291,13 +291,36 @@ FAKES = {
     "debconf-set-selections": 'cat >> "$FAKE_LOG.debconf"\n',
     # `timeout [--kill-after=30] SECONDS COMMAND...` records the bound it was given.
     "timeout": 'case "$1" in --*) shift ;; esac; echo "bound $1" >> "$FAKE_LOG"; shift; exec "$@"\n',
-    "dpkg": 'if [ "$1" = --print-architecture ]; then echo amd64; else echo "dpkg $*" >> "$FAKE_LOG"; fi\n',
+    "dpkg": 'if [ "$1" = --print-architecture ]; then echo "${FAKE_ARCH:-amd64}"; else echo "dpkg $*" >> "$FAKE_LOG"; fi\n',
+    "apt-cache": textwrap.dedent("""\
+        echo "apt-cache $*" >> "$FAKE_LOG"
+        independent=false
+        while [ "$1" = -o ]; do
+          case "$2" in */patina-ubuntu.sources) independent=true ;; esac
+          shift 2
+        done
+        shift # policy
+        for package in "$@"; do
+          if [ "$independent" = false ] || [ "${FAKE_FALLBACK_EMPTY:-}" = true ]; then
+            [ "${FAKE_EMPTY:-}" != true ] || continue
+            if [ "$package" = "${FAKE_MISSING:-}" ]; then
+              printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$package"
+              continue
+            fi
+          fi
+          printf '%s:\n  Installed: (none)\n  Candidate: 1.0\n' "$package"
+        done
+        """),
     "apt-get": textwrap.dedent("""\
         echo "apt-get $*" >> "$FAKE_LOG"
         count=$(grep -c '^apt-get' "$FAKE_LOG")
         for failing in ${FAKE_FAIL:-}; do
           if [ "$failing" = "$count" ]; then exit 100; fi
         done
+        case "$*" in
+          *patina-ubuntu.sources*) ;;
+          *--download-only*) if [ "${FAKE_EMPTY:-}" = true ]; then exit 100; fi ;;
+        esac
         """),
 }
 
@@ -334,7 +357,12 @@ class AptInstall(unittest.TestCase):
         self.legacy.write_text("deb http://us-east-2.ec2.archive.ubuntu.com/ubuntu/ noble main\n")
         self.other = sources / "sources.list.d/other.list"
         self.other.write_text("deb https://packages.example.test/ubuntu noble main\n")
+        ca_bundle = self.root / "ca-certificates.crt"
+        ca_bundle.write_text("generated certificate bundle\n")
+        os_release = self.root / "os-release"
+        os_release.write_text("ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\n")
         self.environment = {
+            "PATINA_OS_RELEASE": str(os_release), "PATINA_CA_CERTIFICATES": str(ca_bundle),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(self.log),
             "GITHUB_OUTPUT": str(self.root / "install-output"),
             "PATINA_APT_CONF": str(self.root / "apt.conf"), "PATINA_INITRAMFS_CONF": str(self.initramfs),
@@ -342,23 +370,23 @@ class AptInstall(unittest.TestCase):
             "PATINA_APT_REFRESH_SECONDS": "5", "PATINA_APT_DOWNLOAD_SECONDS": "11", "PATINA_APT_SOURCES": str(sources),
         }
 
-    def install(self, restored, fail="", github_actions="false", snapshot="", options=""):
+    def install(self, restored, fail="", github_actions="false", snapshot="", options="", **fixture):
         environment = os.environ | self.environment | {"FAKE_FAIL": fail, "GITHUB_ACTIONS": github_actions,
                                                       "PATINA_APT_SNAPSHOT_PACKAGES": snapshot,
-                                                      "PATINA_APT_INSTALL_OPTIONS": options}
+                                                      "PATINA_APT_INSTALL_OPTIONS": options} | fixture
         result = subprocess.run(["bash", str(APT), str(self.root / "state"), restored, "generated-a", "generated-b"],
                                 env=environment, capture_output=True, text=True)
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         # Most assertions name only the apt action; the source selection has its own.
         distro = f" -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=-"
-        return result, [call.replace(distro, "") for call in calls if not call.startswith("bound")], calls
+        return result, [call.replace(distro, "") for call in calls if not call.startswith(("bound", "apt-cache"))], calls
 
     def test_cache_miss_refreshes_lists_once_and_bounds_every_apt_call(self):
         result, calls, raw = self.install("false")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, ["apt-get update -q -o APT::Update::Error-Mode=any", "apt-get install -q --download-only generated-a generated-b",
                                  "apt-get install -q --no-download generated-a generated-b"])
-        self.assertEqual([call for call in raw if call.startswith("bound")], ["bound 5", "bound 11", "bound 7"])
+        self.assertEqual([call for call in raw if call.startswith("bound")], ["bound 5", "bound 5", "bound 11", "bound 7"])
         self.assertEqual((self.root / "install-output").read_text(), "refreshed=true\nsnapshot=false\n")
 
     def test_install_options_reach_the_download_and_every_install(self):
@@ -405,7 +433,7 @@ class AptInstall(unittest.TestCase):
     def test_fetch_and_retry_use_only_the_signed_distro_source(self):
         original = self.ubuntu.read_text(), self.legacy.read_text(), self.other.read_text()
         result, _, raw = self.install("false", fail="1", github_actions="true")
-        calls = [call for call in raw if not call.startswith("bound")]
+        calls = [call for call in raw if not call.startswith(("bound", "apt-cache"))]
         self.assertEqual(result.returncode, 0, result.stderr)
         apt = f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=-"
         self.assertEqual(calls, [
@@ -421,7 +449,7 @@ class AptInstall(unittest.TestCase):
 
     def test_distro_source_cache_hit_still_installs_offline(self):
         result, _, raw = self.install("true", github_actions="true")
-        calls = [call for call in raw if not call.startswith("bound")]
+        calls = [call for call in raw if not call.startswith(("bound", "apt-cache"))]
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, [
             f"apt-get -o Dir::Etc::sourcelist={self.ubuntu} -o Dir::Etc::sourceparts=-"
@@ -549,6 +577,47 @@ class AptInstall(unittest.TestCase):
         self.assertIn("http://us-east-2.ec2.archive.ubuntu.com/ubuntu/", self.legacy.read_text())
         self.assertEqual(self.other.read_text(), "deb https://packages.example.test/ubuntu noble main\n")
 
+    def test_empty_refresh_retries_with_an_independent_signed_source(self):
+        original = self.ubuntu.read_text().replace("mirror+file:/etc/apt/apt-mirrors.txt",
+                                                   "mirror+file:/etc/apt/new-mirrors.txt")
+        self.ubuntu.write_text(original)
+        result, _, raw = self.install("true", fail="1", github_actions="true", FAKE_EMPTY="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("APT has no candidate for generated-a after refresh", result.stdout)
+        self.assertIn("APT has no candidate for generated-b after refresh", result.stdout)
+        source = self.ubuntu.parents[1] / "patina-ubuntu.sources"
+        self.assertIn(f"Using independent Ubuntu source {source}", result.stdout)
+        self.assertEqual(source.read_text(), f"Types: deb\nURIs: {self.archive}\n"
+                         "Suites: noble noble-updates noble-security\n"
+                         "Components: main restricted universe multiverse\nArchitectures: amd64\n"
+                         "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+        self.assertEqual(self.ubuntu.read_text(), original)
+        self.assertEqual(sum(" update " in call for call in raw), 2)
+        self.assertEqual(sum("--download-only" in call for call in raw), 1)
+        self.assertIn(f"apt-cache -o Dir::Etc::sourcelist={source} -o Dir::Etc::sourceparts=-"
+                      " policy generated-a generated-b", raw)
+        self.assertIn(f"apt-get -o Dir::Etc::sourcelist={source} -o Dir::Etc::sourceparts=-"
+                      " install -q --no-download generated-a generated-b", raw)
+        self.assertTrue((self.root / "state/ubuntu-fallback").exists())
+        self.log.unlink()
+        source.unlink()
+        restored, _, raw = self.install("true")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(raw, ["bound 7", f"apt-get -o Dir::Etc::sourcelist={source} -o Dir::Etc::sourceparts=-"
+                               " install -q --no-download generated-a generated-b"])
+
+    def test_one_missing_candidate_prevents_download_even_after_fallback(self):
+        result, _, raw = self.install("false", github_actions="true", FAKE_MISSING="generated-b",
+                                      FAKE_FALLBACK_EMPTY="true", FAKE_ARCH="arm64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("APT has no candidate for generated-b after refresh", result.stdout)
+        self.assertNotIn("APT has no candidate for generated-a", result.stdout)
+        self.assertEqual(sum(" update " in call for call in raw), 3)
+        self.assertFalse(any("--download-only" in call for call in raw))
+        source = self.ubuntu.parents[1] / "patina-ubuntu.sources"
+        self.assertIn("URIs: https://ports.ubuntu.com/ubuntu-ports/\n", source.read_text())
+        self.assertIn("Architectures: arm64\n", source.read_text())
+
     def test_offline_install_failure_repairs_dpkg_without_another_download(self):
         result, calls, _ = self.install("false", fail="3")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -566,10 +635,10 @@ class AptInstall(unittest.TestCase):
         self.assertTrue(partial.is_dir())
         self.assertEqual(list(partial.iterdir()), [])
 
-    def test_a_second_failure_fails_the_step(self):
-        result, calls, _ = self.install("false", fail="2 4")
+    def test_failure_on_all_sources_fails_the_step(self):
+        result, calls, _ = self.install("false", fail="2 4 6")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len([call for call in calls if call.startswith("apt-get install")]), 2)
+        self.assertEqual(len([call for call in calls if call.startswith("apt-get") and "--download-only" in call]), 3)
 
     def test_apt_retries_times_out_and_skips_slow_triggers(self):
         result, _, _ = self.install("false")

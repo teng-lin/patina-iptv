@@ -50,9 +50,19 @@ fn isolated(test: &str, measure: impl FnOnce()) {
     .expect("memory child could not complete");
     assert!(
         output.status.success(),
-        "memory case {test} failed:\n{}\n{}",
+        "memory case {test} failed ({}):\n{}\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn assert_under_budget(label: &str, measured: usize, budget: usize) {
+    eprintln!("{label}: measured {measured} bytes, limit < {budget} bytes");
+    assert!(
+        measured < budget,
+        "allocation budget exceeded: {label} measured {measured} bytes, limit < {budget} bytes"
+    );
 }

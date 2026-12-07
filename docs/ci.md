@@ -151,9 +151,10 @@ output directory.
 The Android smoke builder links NSH's Linux describe program against Ubuntu's
 libmpv runtime and uses FFmpeg to generate media fixtures. Dispatch **Android
 smoke** with `cold: true` to bypass apt, Rust, NSH and Gradle caches for a
-comparison run. The ARM source check and import stress lanes install compiler
-prerequisites. The iOS compile and Rust SBOM lanes use metadata setup, with
-MPVKit installed by the iOS check itself.
+comparison run. The ARM source check installs compiler prerequisites. The import
+stress lane verifies its native compiler, build tools and Perl modules before
+using the bounded APT setup. The iOS compile and Rust SBOM lanes use metadata
+setup, with MPVKit installed by the iOS check itself.
 
 When the plan selects both production credential persistence and host tests,
 the Linux host job runs the credential script with its disposable D-Bus session
@@ -629,8 +630,11 @@ Where the image keeps Ubuntu's entries in `ubuntu.sources`, the script and the
 source index refresh (`tools/ci/enable-deb-src.sh`) read that file alone: the
 jobs need only Ubuntu packages, and an outage of one of the image's vendor
 feeds would fail the refresh. A job needing a vendor package must change this.
-A failed fetch retries once with the configured mirror. The script keeps the
-image's own entries in `/etc/apt/patina-configured/` while the archive is in
+APT checks candidate versions for the requested packages after each refresh.
+If the archive rewrite fails, the script retries with the runner's configured
+mirror. If those sources also fail or the rewrite does not apply, it can select
+an independent Ubuntu source for the runner's suite and architecture, signed with
+the system Ubuntu archive keyring. The script keeps the image's own entries in `/etc/apt/patina-configured/` while the archive is in
 use, so a later call in the same job (package-linux.sh after setup) also falls
 back to them instead of to the archive again. Those entries use the runner's
 mirror list (`mirror+file:/etc/apt/apt-mirrors.txt`: GitHub's Azure mirror,
@@ -702,7 +706,11 @@ first, with Maven Central serving what the mirror lacks. Strict dependency
 verification applies to both. Gradle does not fall back to the next repository
 when one answers with an error, so a mirror outage fails the build.
 
-When a hosted runner or mirror still stalls, re-run only the failed jobs:
+The **Import stress** job reports setup, build, test, observed runner OOM kills,
+and allocation-budget failures in its log. Investigate a budget failure using
+the measured Rust and SQLite allocations and the limits printed by the tests.
+For transient setup failures or runner outages, rerun only failed jobs on the
+same workflow run. GitHub assigns a fresh runner for each retried job:
 
 ```bash
 gh run rerun <run-id> --failed

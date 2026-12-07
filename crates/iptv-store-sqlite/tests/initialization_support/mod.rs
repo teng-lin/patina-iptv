@@ -42,7 +42,8 @@ pub fn child(test: &str, marker: &str, timeout: Duration) -> io::Result<Output> 
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
-                        "child selector {test:?} must execute exactly one test:\n{}\n{}",
+                        "child selector {test:?} must execute exactly one test ({}):\n{}\n{}",
+                        output.status,
                         String::from_utf8_lossy(&output.stdout),
                         String::from_utf8_lossy(&output.stderr)
                     ),

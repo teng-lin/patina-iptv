@@ -633,6 +633,77 @@ class Workflows(unittest.TestCase):
         self.assertIn("--include-ignored", script)
         self.assertNotIn("catalog_stream_memory::", script)
 
+    @unittest.skipUnless(shutil.which("bash"), "the import stress script uses Bash")
+    def test_import_stress_classifies_failures(self):
+        script = ROOT / "tools/ci/import-stress.sh"
+        cases = (
+            ("build", "compiler error", 0, "build failed"),
+            ("build", "error in source line: allocation budget exceeded:", 0, "build failed"),
+            ("build", "cc: fatal error: Killed signal terminated program cc1", 1, "Runner OOM recorded"),
+            ("test", "allocation budget exceeded: Rust measured 11 bytes, limit < 10 bytes", 0,
+             "exceeded an allocation budget"),
+            ("test", "signal: 9 (SIGKILL)", 1, "Runner OOM recorded"),
+            ("test", "signal: 9 (SIGKILL)", 0, "Runner OOM could not be confirmed"),
+            ("test", "unexpected row count", 0, "test failed"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            vmstat = Path(tmp) / "vmstat"
+            cargo = Path(tmp) / "cargo"
+            cargo.write_text(textwrap.dedent("""\
+                #!/usr/bin/env bash
+                case "$*" in *--no-run) phase=build ;; *) phase=test ;; esac
+                if [ "$phase" = "$FAIL_PHASE" ]; then
+                  printf 'oom_kill %s\n' "$OOM_COUNT" > "$PATINA_MEMORY_VMSTAT"
+                  echo "$DIAGNOSTIC" >&2
+                  exit 101
+                fi
+                """))
+            cargo.chmod(0o755)
+            for phase, diagnostic, kills, annotation in cases:
+                with self.subTest(phase=phase, diagnostic=diagnostic, kills=kills):
+                    vmstat.write_text("oom_kill 0\n")
+                    result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False,
+                                            env=os.environ | {"PATH": tmp + os.pathsep + os.environ["PATH"],
+                                                              "PATINA_MEMORY_VMSTAT": str(vmstat),
+                                                              "FAIL_PHASE": phase, "DIAGNOSTIC": diagnostic,
+                                                              "OOM_COUNT": str(kills)})
+                    self.assertEqual(result.returncode, 101, result.stdout + result.stderr)
+                    self.assertIn(diagnostic, result.stdout)
+                    errors = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+                    self.assertEqual(len(errors), 1, result.stdout)
+                    self.assertIn(annotation, errors[0])
+
+    @unittest.skipUnless(shutil.which("bash"), "the import stress script uses Bash")
+    def test_import_stress_preflight_skips_apt_only_when_the_probes_pass(self):
+        setup = (ROOT / ".github/actions/setup/action.yml").read_text()
+        step = setup.split("    - name: Preflight import stress build tools\n", 1)[1].split("    # Archives", 1)[0]
+        preflight = textwrap.dedent(step.split("      run: |\n", 1)[1])
+        apt = setup.split("    - name: Identify the Linux packages\n", 1)[1].split("    # Saved here", 1)[0]
+        self.assertEqual(apt.count("steps.store.outputs.ready != 'true'"), 2)
+        self.assertIn('bash tools/ci/apt-install.sh', apt)
+        self.assertLess(apt.index('bash tools/ci/apt-install.sh'), apt.index('import-stress.sh --preflight'))
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            output = directory / "output"
+            for tool in ("cc", "ar", "ranlib", "make", "clang", "cmake", "ninja", "pkg-config", "perl"):
+                path = directory / tool
+                path.write_text('#!/usr/bin/env bash\n'
+                                'if [ "${0##*/}" = cc ] && [ "$1" = -x ]; then\n'
+                                '  cat >/dev/null\n'
+                                '  printf "#!/usr/bin/env bash\\nexit 0\\n" > "$5"\n'
+                                '  chmod +x "$5"\n'
+                                'fi\n'
+                                '[ "${0##*/}" != "$MISSING" ]\n')
+                path.chmod(0o755)
+            for missing in ("", "ninja", "cc", "perl", "ranlib"):
+                with self.subTest(missing=missing):
+                    output.write_text("")
+                    result = subprocess.run(["bash", "-e", "-c", preflight], cwd=ROOT,
+                                            capture_output=True, text=True, check=True,
+                                            env=os.environ | {"PATH": tmp + os.pathsep + os.environ["PATH"],
+                                                              "MISSING": missing, "GITHUB_OUTPUT": str(output)})
+                    self.assertEqual(output.read_text(), "" if missing else "ready=true\n", result.stdout + result.stderr)
+
     def test_linux_tools_are_built_once_for_consumers_and_never_in_release_validation(self):
         expressions = module('test-release-workflow')
         files = ROOT / '.github/workflows'

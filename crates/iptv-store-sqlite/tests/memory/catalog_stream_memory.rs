@@ -1,7 +1,7 @@
 //! Whole import + private SQLite stage + publish allocation regression.
 //! Generated transport chunks never retain the full input JSON document.
 use crate::allocations::{LIVE, PEAK};
-use crate::common;
+use crate::{assert_under_budget, common};
 use std::sync::atomic::Ordering;
 
 use iptv_import::{
@@ -136,8 +136,8 @@ fn run(n: usize) -> (usize, usize) {
         started.elapsed().as_secs() < 120,
         "catalog import time ceiling exceeded"
     );
-    assert!(heap < 12 << 20, "Rust heap {heap}");
-    assert!(sqlite < 64 << 20, "SQLite heap {sqlite}");
+    assert_under_budget("Catalog Rust peak", heap, 12 << 20);
+    assert_under_budget("Catalog SQLite peak", sqlite, 64 << 20);
     assert_eq!(
         std::fs::read_dir(dir.path())
             .unwrap()
@@ -155,9 +155,10 @@ fn hundred_thousand_channels_and_vod_stay_bounded() {
         || {
             let (small, _) = run(100);
             let (large, _) = run(100_000);
-            assert!(
-                large < small + (2 << 20),
-                "heap grew with catalog: {small} -> {large}"
+            assert_under_budget(
+                "Large catalog Rust peak vs. small catalog",
+                large,
+                small + (2 << 20),
             );
         },
     );

@@ -11,6 +11,7 @@
 //! writes it); the second the script's default (5000 channels, 9 days,
 //! 1.2M programs).
 
+use crate::assert_under_budget;
 use crate::epg_synth;
 use crate::staged;
 
@@ -177,17 +178,19 @@ fn thousand_channel_guide() {
         assert_eq!(all.programs, r.programs);
         // Budgets (measured: ~2-3 MiB live): the stored guide without
         // descriptions stays far below the in-memory import.
-        assert!(window.live < 5 << 20, "{}", window.live);
-        assert!(all.live < r.live / 2, "{} vs {}", all.live, r.live);
+        assert_under_budget("Stored EPG window live Rust heap", window.live, 5 << 20);
+        assert_under_budget(
+            "Stored EPG full live Rust heap vs. in-memory",
+            all.live,
+            r.live / 2,
+        );
         // Settled rows go straight into their slots: reading back holds no
         // raw copy of the guide on the way (it used to peak ~2.5x).
-        for w in [&window, &all] {
-            assert!(
-                w.peak < w.live + w.live / 4 + (64 << 10),
-                "{} vs {}",
-                w.peak,
-                w.live
-            );
+        for (label, w) in [
+            ("Stored EPG window Rust peak", &window),
+            ("Stored EPG full Rust peak", &all),
+        ] {
+            assert_under_budget(label, w.peak, w.live + w.live / 4 + (64 << 10));
         }
     });
 }
@@ -199,6 +202,10 @@ fn default_fixture_guide() {
         let r = in_memory_import(Shape::DEFAULT_FIXTURE);
         assert!(r.programs > 1_000_000, "{}", r.programs);
         let (window, _) = stored_load(Shape::DEFAULT_FIXTURE);
-        assert!(window.live < 40 << 20, "{}", window.live);
+        assert_under_budget(
+            "Million-program EPG window live Rust heap",
+            window.live,
+            40 << 20,
+        );
     });
 }
