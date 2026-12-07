@@ -115,7 +115,7 @@ pub(crate) fn layer(store: ChannelsListStore, kit: Kit, touch: TouchHook) -> imp
         .bg(panel)
         .child(heading(Box::new(|| tr("Groups").to_owned())).px(move || size.px(INSET + 8.0)))
         .child(
-            virtual_list(
+            list(
                 move || store.visible_entries().len(),
                 move |at| entry_row(store, kit, touch, at, entry_focus, size),
             )
@@ -148,7 +148,7 @@ pub(crate) fn layer(store: ChannelsListStore, kit: Kit, touch: TouchHook) -> imp
             move || heading(Box::new(move || store.empty_text())),
         ))
         .child(
-            virtual_list(
+            list(
                 move || store.list_len(),
                 move |at| channel_row(store, kit, touch, at, row_focus, size),
             )

@@ -11,7 +11,7 @@ use iptv_runtime::cast::{
     Destination, ExternalPlaybackAuthorization, PairingPrompt, Prepared, Source, SourceFormat,
 };
 use iptv_runtime::model::{ResolveFailure, StreamPurpose};
-use nsh_core::prelude::set_clipboard;
+use nsh_core::prelude::set_clipboard_text;
 
 use crate::stores::cast::{CastChannelPlan, CastPort, FirewallKind};
 use crate::stores::ports::BoxFuture;
@@ -138,7 +138,7 @@ impl CastPort for LiveCastPort {
     }
 
     fn copy_clipboard(&self, text: String) {
-        set_clipboard(text);
+        let _ = set_clipboard_text(text);
     }
 
     fn plan_channel(&self, channel: usize) -> Option<CastChannelPlan> {

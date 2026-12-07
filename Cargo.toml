@@ -49,6 +49,7 @@ iptv-guide = { path = "crates/iptv-guide" }
 iptv-search = { path = "crates/iptv-search" }
 # The Patina NSH fork checkout at the commit in nsh.rev.
 nsh-core = { path = "../nsh-patina/crates/nsh-core" }
+nsh-extra = { path = "../nsh-patina/crates/nsh-extra", default-features = false }
 # No editor, highlighting, charts or terminal: an IPTV app shows none
 # (nsh.json "features" keeps them out of the runners too).
 nsh-base = { path = "../nsh-patina/crates/nsh-base", default-features = false }

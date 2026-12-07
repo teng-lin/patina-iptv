@@ -123,7 +123,7 @@ fn list(store: PlaylistsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             .flatten()
     });
     // A cell is reused for other positions; its handlers and test ID must follow.
-    virtual_list(count, move |at| {
+    nsh_core::element::list(count, move |at| {
         dynamic(move || {
             let index = at.index();
             let is_all = all_index.get() == Some(index);
@@ -454,7 +454,7 @@ fn actions_card(
                     rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
                 }
             });
-            let list = virtual_list(
+            let list = nsh_core::element::list(
                 move || acts.with(Vec::len),
                 move |at| {
                     dynamic(move || {

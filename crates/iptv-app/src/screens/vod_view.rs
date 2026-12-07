@@ -140,7 +140,7 @@ pub(super) trait StartingAt {
     fn starting_at(self, at: Option<usize>) -> Self;
 }
 
-impl StartingAt for VirtualList {
+impl StartingAt for List {
     fn starting_at(self, at: Option<usize>) -> Self {
         match at {
             Some(at) => self.initial_scroll_index(at),
@@ -170,7 +170,7 @@ fn shelf_catalog(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> im
             })
         },
     );
-    let titles = virtual_list(
+    let titles = list(
         move || store.catalog().cards_len,
         move |at| card_row(store, kit, touch, size, at),
     )
@@ -283,7 +283,7 @@ fn episodes(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl In
             )
         },
     );
-    let list = virtual_list(
+    let list = list(
         move || store.details().season_episodes_len,
         move |at| episode_row(store, kit, touch, size, at),
     )

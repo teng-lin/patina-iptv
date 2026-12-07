@@ -122,7 +122,7 @@ fn screen(
                         .gap(move || size.px(8.0))
                         .child(ui_kit::heading(size, move || tr("Groups")))
                         .child(
-                            virtual_list(
+                            list(
                                 move || visible_entries(store).len(),
                                 move |at| group_row(store, touch, at, size, entry),
                             )
@@ -175,7 +175,7 @@ fn screen(
                             },
                         ))
                         .child(
-                            virtual_list(
+                            list(
                                 move || state(store, |p| p.channels().len()).unwrap_or(0),
                                 move |at| channel_row(store, touch, at, size, row),
                             )

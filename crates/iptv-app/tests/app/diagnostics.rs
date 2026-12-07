@@ -221,21 +221,19 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
     assert!(!clip.contains("share.example.test"), "{clip}");
 
     // Dismissing the system share sheet removes the staged temp file and notifies Canceled.
-    step(app.on_share(nsh_core::share::ShareOutcome::dismissed()));
+    step(answer_share(app, "dismissed", None));
     step(app.press("text:Send a diagnostic log"));
     step(app.wait_for("text:Send a diagnostic log?"));
     step(app.press_key("enter"));
     step(app.wait_for_within("text:Diagnostic log canceled", Duration::from_secs(10)));
-    let dismissed_file = PathBuf::from(&app.screen().shares()[0].files[0]);
+    let dismissed_file = PathBuf::from(&shared_files(app)[0][0]);
     assert!(
         !dismissed_file.exists(),
         "dismissed share must clean up its staged file"
     );
 
     // Accepting two shares retains both unique staged attachments for asynchronous readers.
-    step(app.on_share(nsh_core::share::ShareOutcome::shared(Some(
-        "synthetic.mail".into(),
-    ))));
+    step(answer_share(app, "shared", Some("synthetic.mail")));
     for shared in [2, 3] {
         step(app.press("text:Send a diagnostic log"));
         step(app.wait_for("text:Send a diagnostic log?"));
@@ -243,19 +241,25 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
         // The export runs in a task after the key settles, and the first
         // share's "shared" notice is still on screen for the second: wait
         // for this share itself.
-        step(app.wait_until(
-            "this diagnostic log shared",
-            Duration::from_secs(10),
-            |screen| {
-                screen.shares().len() == shared
-                    && screen.matches("text:Diagnostic log shared").unwrap()
-            },
-        ));
+        let deadline = std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(10));
+        loop {
+            if shared_files(app).len() == shared
+                && app.screen().matches("text:Diagnostic log shared").unwrap()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "this diagnostic log shared never happened (shares={})",
+                shared_files(app).len()
+            );
+            step(app.wait(Duration::from_millis(50)));
+        }
     }
-    let shares = app.screen().shares();
+    let shares = shared_files(app);
     assert_eq!(shares.len(), 3);
-    let first_shared = PathBuf::from(&shares[1].files[0]);
-    let second_shared = PathBuf::from(&shares[2].files[0]);
+    let first_shared = PathBuf::from(&shares[1][0]);
+    let second_shared = PathBuf::from(&shares[2][0]);
     assert_ne!(first_shared, second_shared);
     assert!(
         first_shared.exists() && second_shared.exists(),
@@ -267,4 +271,37 @@ fn send_logs_without_create_picker_falls_back_to_share_or_clipboard() {
         "{shared_text}"
     );
     assert!(!shared_text.contains("syn_secret"), "{shared_text}");
+}
+
+fn answer_share(app: &mut Headless, action: &str, target: Option<&str>) -> Result<(), String> {
+    let mut fields = vec![("action", nsh_core::JsonValue::from(action))];
+    if let Some(target) = target {
+        fields.push(("target", nsh_core::JsonValue::from(target)));
+    }
+    app.call_fake(
+        "nsh-extra/share",
+        "answer",
+        &[nsh_core::JsonValue::from_iter(fields)],
+    )
+    .map(|_| ())
+}
+
+fn shared_files(app: &mut Headless) -> Vec<Vec<String>> {
+    let value = app
+        .call_fake("nsh-extra/share", "shares", &[])
+        .expect("query fake shares");
+    value
+        .as_array()
+        .expect("shares array")
+        .iter()
+        .map(|entry| {
+            entry
+                .get("files")
+                .and_then(nsh_core::JsonValue::as_array)
+                .expect("share files array")
+                .iter()
+                .map(|file| file.as_str().expect("file path string").to_owned())
+                .collect()
+        })
+        .collect()
 }

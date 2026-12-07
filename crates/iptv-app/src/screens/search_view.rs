@@ -298,7 +298,7 @@ fn history(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             }
         }))
         .child(
-            virtual_list(count, row)
+            nsh_core::element::list(count, row)
                 .estimated_item_size(list_rows::pitch(size, ROW))
                 .flex_1(),
         )
@@ -428,7 +428,7 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             },
         ))
         .child(
-            virtual_list(count, move |at| {
+            nsh_core::element::list(count, move |at| {
                 result_row(store, kit, touch, at, focused_index, size)
             })
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))

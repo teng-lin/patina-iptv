@@ -189,6 +189,6 @@ pub(crate) struct LiveClipboardPort;
 
 impl ClipboardPort for LiveClipboardPort {
     fn read_text(&self) -> BoxFuture<String> {
-        Box::pin(nsh_core::prelude::clipboard_string())
+        Box::pin(nsh_core::prelude::clipboard_text())
     }
 }

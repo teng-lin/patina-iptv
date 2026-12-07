@@ -148,7 +148,7 @@ pub(crate) fn guide(
         .child(
             drag.with_grips(
                 view().flex_1().overflow_hidden().child(
-                    virtual_list(
+                    list(
                         move || count.get(),
                         move |at| {
                             let channel = computed(move || {

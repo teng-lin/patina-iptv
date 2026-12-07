@@ -156,7 +156,7 @@ fn list(store: GuideAssignStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
             rows.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
         }
     });
-    virtual_list(count, move |at| {
+    nsh_core::element::list(count, move |at| {
         row(store, kit, touch, size, at.index(), focused)
     })
     .estimated_item_size(list_rows::pitch(size, ROW_TWO))

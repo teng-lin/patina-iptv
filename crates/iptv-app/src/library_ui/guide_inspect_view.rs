@@ -255,7 +255,7 @@ pub(crate) fn layer(
                             .unwrap_or(false)
                     },
                     move || {
-                        virtual_list(
+                        list(
                             move || store.read_screen(|s| s.samples.len()).unwrap_or(0),
                             move |at| {
                                 ui_kit::body(size, move || {
@@ -280,7 +280,7 @@ pub(crate) fn layer(
                     },
                 ))
                 .child(
-                    virtual_list(
+                    list(
                         move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
                         move |at| {
                             let row = move || {

@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use iptv_runtime::Runtime;
-use nsh_core::prelude::set_clipboard;
+use nsh_core::prelude::set_clipboard_text;
 
 use crate::host::updates::{
     self as host, Frequency, Metadata, Prompt, ReleaseCheck, Service, Snapshot, Trigger,
@@ -170,7 +170,7 @@ impl UpdatesPort for LiveUpdatesPort {
     }
 
     fn copy_clipboard(&self, text: String) {
-        set_clipboard(text);
+        let _ = set_clipboard_text(text);
     }
 
     fn restore(&self) -> BoxFuture<Result<(), String>> {

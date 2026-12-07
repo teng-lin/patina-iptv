@@ -455,7 +455,7 @@ fn strip(
     kit: Kit,
     touch: TouchHook,
     open: impl Fn() -> bool + Copy + 'static,
-) -> VirtualList {
+) -> List {
     let list = element_ref();
     let focus = computed(move || {
         let p = store.panels_snapshot();
@@ -468,7 +468,7 @@ fn strip(
         }
     });
     let count = computed(move || store.panels_snapshot().controls().count());
-    virtual_list(count, move |at| {
+    nsh_core::element::list(count, move |at| {
         let hooks = store.hooks();
         let keys_shown = hooks.keys_shown.clone();
         let control_enabled = hooks.control_enabled.clone();

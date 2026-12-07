@@ -376,7 +376,7 @@ fn actions_list(
             rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
         }
     });
-    virtual_list(
+    list(
         move || store.read_screen(|s| s.editor.actions().len()).unwrap_or(0),
         move |at| action_row(store, kit, touch, size, at),
     )
@@ -821,7 +821,7 @@ fn editor_rows(
             .overflow_hidden()
             .accessibility_elements_hidden(move || contents_hidden(store))
             .child(
-                virtual_list(
+                list(
                     move || store.read_screen(|s| s.editor.rows().len()).unwrap_or(0),
                     move |at| item_row(store, kit, touch, size, at, focus),
                 )

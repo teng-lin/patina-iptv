@@ -167,7 +167,7 @@ fn choice(store: SettingsStore, kit: Kit, touch: TouchHook) -> impl IntoElement 
                     .py(move || size.px(8.0)),
                 )
                 .child(
-                    virtual_list(
+                    nsh_core::element::list(
                         move || state.with(|c| c.as_ref().map_or(0, |c| c.options.len())),
                         entry,
                     )

@@ -522,18 +522,18 @@ mod wasm_support {
     }
 
     pub(super) async fn deliver_export(file_name: String, content: String) -> ExportOutcome {
-        if nsh_core::element::share_available().await {
-            let request = nsh_core::share::ShareRequest::new()
+        if nsh_extra::share::available().await {
+            let request = nsh_extra::share::ShareRequest::new()
                 .title(file_name)
                 .text(content.clone());
-            if let Ok(outcome) = nsh_core::element::share(request).await {
+            if let Ok(outcome) = nsh_extra::share::show(request).await {
                 return match outcome.action {
-                    nsh_core::share::ShareAction::Shared => ExportOutcome::Shared,
+                    nsh_extra::share::ShareAction::Shared => ExportOutcome::Shared,
                     _ => ExportOutcome::Canceled,
                 };
             }
         }
-        nsh_core::element::set_clipboard(content);
+        let _ = nsh_core::element::set_clipboard_text(content);
         ExportOutcome::CopiedToClipboard
     }
 }

@@ -160,7 +160,7 @@ fn pages(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
                     }),
             )
     };
-    virtual_list(move || state.with(|(pages, _, _)| pages.len()), entry)
+    nsh_core::element::list(move || state.with(|(pages, _, _)| pages.len()), entry)
         .keys(move || state.with(|(pages, _, _)| pages.iter().map(|p| p.key).collect::<Vec<_>>()))
         .estimated_item_size(list_rows::pitch(size, ROW))
         .element_ref(&list)
@@ -193,7 +193,7 @@ fn rows_list(
         page.get();
         list.scroll_to_index(0, percentage(0.0), px(0.0), false);
     });
-    virtual_list(
+    nsh_core::element::list(
         move || rows.with(Vec::len),
         move |at| row_view(store, kit, touch, rows, at, focused_index, size),
     )

@@ -250,7 +250,7 @@ pub(crate) fn layer(
                     .accessibility_elements_hidden(contents_hidden),
                 )
                 .child(
-                    virtual_list(
+                    list(
                         move || store.view().map(|v| v.controls_len).unwrap_or(0),
                         move |at| control_row(store, kit, touch, size, at),
                     )
@@ -268,7 +268,7 @@ pub(crate) fn layer(
                 .child(when(
                     move || store.view().is_some_and(|v| v.on_members_page),
                     move || {
-                        virtual_list(
+                        list(
                             move || store.view().map(|v| v.members_len).unwrap_or(0),
                             move |at| member_row(store, kit, touch, size, at),
                         )

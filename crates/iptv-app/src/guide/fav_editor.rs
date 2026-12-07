@@ -154,7 +154,7 @@ pub(crate) fn layer(
             .accessibility_elements_hidden(move || store.clear_confirmation().is_some()),
         )
         .child(
-            virtual_list(count, row)
+            nsh_core::element::list(count, row)
                 .accessibility_elements_hidden(move || store.clear_confirmation().is_some())
                 .pointer_events(move || {
                     if store.is_open() && store.clear_confirmation().is_none() {

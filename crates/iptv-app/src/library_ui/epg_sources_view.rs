@@ -128,7 +128,7 @@ fn list(store: EpgSourcesStore, kit: Kit, touch: TouchHook, size: Scale) -> impl
             rows.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
         }
     });
-    virtual_list(count, move |at| {
+    nsh_core::element::list(count, move |at| {
         dynamic(move || {
             let index = at.index();
             untracked(move || row(store, kit, touch, size, index, focused_index))

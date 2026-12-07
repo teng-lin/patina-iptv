@@ -189,7 +189,7 @@ fn feeds(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                 .unwrap_or(false)
         },
         move || {
-            virtual_list(
+            nsh_core::element::list(
                 move || {
                     store
                         .read_screen(|s| s.preview.as_ref().map(|p| p.feeds.len()))
@@ -260,7 +260,7 @@ fn indirect(store: GuideRepairStore, size: Scale) -> impl IntoElement {
                 .unwrap_or(false)
         },
         move || {
-            virtual_list(
+            nsh_core::element::list(
                 move || {
                     store
                         .read_screen(|s| s.preview.as_ref().map(|p| p.indirect.len()))
@@ -315,7 +315,7 @@ fn rows(store: GuideRepairStore, kit: Kit, touch: TouchHook, size: Scale) -> imp
             list.scroll_to_index(index as u32, percentage(0.5), px(0.0), false);
         }
     });
-    virtual_list(
+    nsh_core::element::list(
         move || store.read_screen(|s| s.rows().len()).unwrap_or(0),
         move |at| {
             let row = move || {

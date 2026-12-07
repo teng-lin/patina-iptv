@@ -1057,20 +1057,20 @@ pub(crate) async fn deliver_export(
     let allow_share = crate::host::backup_documents::share_supported();
     #[cfg(not(target_os = "android"))]
     let allow_share = true;
-    if allow_share && nsh_core::element::share_available().await {
+    if allow_share && nsh_extra::share::available().await {
         let temp_file = prepare_share_file(&file_name, &content).await;
         let request = match &temp_file {
-            Some(path) => nsh_core::share::ShareRequest::new()
+            Some(path) => nsh_extra::share::ShareRequest::new()
                 .title(file_name.clone())
                 .file(path.clone()),
-            None => nsh_core::share::ShareRequest::new()
+            None => nsh_extra::share::ShareRequest::new()
                 .title(file_name.clone())
                 .text(content.clone()),
         };
-        let outcome = nsh_core::element::share(request).await;
+        let outcome = nsh_extra::share::show(request).await;
         match outcome {
             Ok(outcome) => match outcome.action {
-                nsh_core::share::ShareAction::Shared => {
+                nsh_extra::share::ShareAction::Shared => {
                     // Retain `temp_file` through `SHARE_RETENTION` so the chosen
                     // Android/iOS target app can read the `FilesProvider` URI
                     // asynchronously even if the user exports a second time.
@@ -1090,7 +1090,7 @@ pub(crate) async fn deliver_export(
             }
         }
     }
-    nsh_core::element::set_clipboard(content);
+    let _ = nsh_core::element::set_clipboard_text(content);
     ExportOutcome::CopiedToClipboard
 }
 

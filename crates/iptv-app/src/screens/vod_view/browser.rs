@@ -195,7 +195,7 @@ fn categories(store: VodStore, touch: TouchHook, size: Scale) -> impl IntoElemen
                     },
                 ))
                 .child(
-                    virtual_list(
+                    list(
                         move || store.catalog().category_count,
                         move |at| {
                             let category = move || store.category_at(at.index());
@@ -516,7 +516,7 @@ fn grid(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoEl
             store.set_columns(columns);
         })
         .child(
-            virtual_list(
+            list(
                 move || store.catalog().cards_len.div_ceil(store.catalog().columns),
                 move |row| {
                     view()

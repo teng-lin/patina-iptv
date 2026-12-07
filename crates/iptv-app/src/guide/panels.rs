@@ -161,7 +161,7 @@ pub(crate) fn group_column(
     groups: ElementRef,
 ) -> impl IntoElement {
     let size = Scale::new();
-    virtual_list(
+    list(
         move || (store.hooks().visible_entries)().len(),
         move |at| {
             let entry = move || (store.hooks().visible_entries)().entry(at.index());

@@ -323,7 +323,7 @@ fn recording_list(
             rows.scroll_to_index(at as u32, percentage(0.5), px(0.0), false);
         }
     });
-    virtual_list(
+    list(
         move || store.read_screen(|s| s.visible().count()),
         move |at| rows::job_row(store, kit, touch, size, at),
     )

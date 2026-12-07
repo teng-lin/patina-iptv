@@ -198,7 +198,7 @@ fn panel(
         )
         .child(if leave { view() } else { airplay_slot() })
         .child(
-            virtual_list(count, move |at| row(store, kit, touch, size, at))
+            nsh_core::element::list(count, move |at| row(store, kit, touch, size, at))
                 // Preserve a press across updates to the action list.
                 .keys(move || store.row_keys(leave))
                 .estimated_item_size(list_rows::pitch(size, ROW))

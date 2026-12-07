@@ -156,7 +156,7 @@ fn menu_layer(
                     },
                 ))
                 .child(
-                    virtual_list(count, move |at| {
+                    nsh_core::element::list(count, move |at| {
                         menu_row(store, kit, touch, size, panel, focus, at)
                     })
                     .keys(move || panel.with(|p| p.rows.iter().map(|r| r.key).collect::<Vec<_>>()))

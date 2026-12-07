@@ -52,7 +52,7 @@ fn manager(store: ParentalStore, kit: Kit, touch: TouchHook, size: Scale) -> Vie
         }
     });
     view().child(
-        virtual_list(count, move |at: Position| {
+        nsh_core::element::list(count, move |at: Position| {
             let label = move || format_manage_row(store.manage_row(at.index()));
             ui_kit::button_kit(
                 kit,
