@@ -243,7 +243,11 @@ mod tests {
             minimum: serde_json::json!({"windows": "10.0"}),
         };
         let Some(super::super::UpdateResult::Available { asset, .. }) =
-            super::super::selection::select(&index, installed)
+            super::super::selection::select(
+                &index,
+                installed,
+                crate::update_model::Channel::Stable,
+            )
         else {
             panic!("expected generated installer record")
         };
