@@ -472,6 +472,7 @@ pub struct AngleContext {
     /// (such as `ID2D1CommandList` during NSH modal transitions or filter layers)
     /// reuse the known device instead of falsely falling back to software.
     host_d3d_cache: HashMap<usize, ID3D11Device>,
+    gpu: Option<&'static str>,
     logged_d2d_error: bool,
 }
 
@@ -541,6 +542,7 @@ impl AngleContext {
             next_gen: 1,
             d2d_cache: HashMap::new(),
             host_d3d_cache: HashMap::new(),
+            gpu: None,
             logged_d2d_error: false,
         })
     }
@@ -751,6 +753,16 @@ impl AngleContext {
             targets.front = (targets.front + 1) % targets.slots.len();
             targets.has_frame = true;
         }
+    }
+
+    /// The fixed label of the GPU ANGLE renders on ([`super::frame_timing`]).
+    /// This context is current.
+    pub fn gpu(&mut self) -> &'static str {
+        self.gpu.get_or_insert_with(|| {
+            // SAFETY: a NUL-terminated GL function name.
+            let get = unsafe { get_proc_address(std::ptr::null_mut(), c"glGetString".as_ptr()) };
+            super::frame_timing::current_gpu(get)
+        })
     }
 
     /// Returns a Direct2D bitmap wrapping the current **front** shared

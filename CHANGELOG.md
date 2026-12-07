@@ -9,8 +9,8 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
-- Linux playback diagnostics include frame timing and display details to help
-  track down bursts of dropped video frames.
+- Playback diagnostics on Linux and Windows include frame timing and display
+  details to help track down bursts of dropped video frames.
 
 ### Changed
 

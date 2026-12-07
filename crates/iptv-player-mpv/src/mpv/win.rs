@@ -12,6 +12,8 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::frame_timing::now_us;
+use super::win_diagnostics::{Drawn, Timing};
 use super::{Inner, NAME, ffi, find, on_frame, param, pip, win_angle};
 use crate::PlayerEvent;
 pub use nsh_platform_windows::ComponentContext;
@@ -160,6 +162,7 @@ unsafe extern "system" fn pump(_: HWND, _: u32, _: usize, _: u32) {
             if player.video.tick.get().elapsed() >= Duration::from_secs(1) {
                 player.video.tick.set(Instant::now());
                 player.tick();
+                player.video.timing.borrow_mut().report(&player);
             }
         }
     }));
@@ -198,6 +201,7 @@ pub(super) struct Video {
     pending_first_render: Cell<Option<(i64, u64)>>,
     angle: RefCell<Option<win_angle::AngleContext>>,
     frame: RefCell<Frame>,
+    timing: RefCell<Timing>,
 }
 #[derive(Default)]
 struct Frame {
@@ -220,6 +224,7 @@ impl Video {
             pending_first_render: Cell::new(None),
             angle: RefCell::new(None),
             frame: RefCell::default(),
+            timing: RefCell::default(),
         }
     }
     pub(super) fn redraw(&self) {
@@ -353,33 +358,6 @@ impl Inner {
         }
     }
 
-    fn next_frame_is_fresh(
-        &self,
-        render: *mut ffi::mpv_render_context,
-        pending_evidence: bool,
-    ) -> bool {
-        // SAFETY: `render` is a live render context owned by this UI thread.
-        let update = unsafe { ffi::mpv_render_context_update(render) };
-        if !pending_evidence || update & ffi::MPV_RENDER_UPDATE_FRAME == 0 {
-            return false;
-        }
-        let mut frame = ffi::mpv_render_frame_info {
-            flags: 0,
-            target_time: 0,
-        };
-        // SAFETY: `frame` is a valid writable `mpv_render_frame_info`.
-        let info = unsafe {
-            ffi::mpv_render_context_get_info(
-                render,
-                param(ffi::MPV_RENDER_PARAM_NEXT_FRAME_INFO, &mut frame),
-            )
-        };
-        info >= 0
-            && frame.flags & ffi::MPV_RENDER_FRAME_INFO_PRESENT != 0
-            && frame.flags & (ffi::MPV_RENDER_FRAME_INFO_REDRAW | ffi::MPV_RENDER_FRAME_INFO_REPEAT)
-                == 0
-    }
-
     fn mark_first_render_if_fresh(&self, rendered: bool, fresh: bool) {
         if !rendered || !fresh {
             return;
@@ -449,7 +427,30 @@ impl Inner {
         self.create_software_render()
     }
 
+    /// Draws the player, timing a fresh frame while diagnostics are on.
     fn draw_windows(&self, dc: &ID2D1DeviceContext, size: (f32, f32), pip_view: bool) {
+        if !self.video.timing.borrow_mut().follow(self) {
+            self.draw_observed(dc, size, pip_view, None);
+            return;
+        }
+        let start = now_us();
+        let mut drawn = Drawn::default();
+        self.draw_observed(dc, size, pip_view, Some(&mut drawn));
+        if drawn.fresh {
+            let angle = &self.video.angle;
+            let gpu = angle.borrow_mut().as_mut().map(|angle| angle.gpu());
+            let mut timing = self.video.timing.borrow_mut();
+            timing.drew(dc, start, pip_view, gpu, &drawn);
+        }
+    }
+
+    fn draw_observed(
+        &self,
+        dc: &ID2D1DeviceContext,
+        size: (f32, f32),
+        pip_view: bool,
+        mut drawn: Option<&mut Drawn>,
+    ) {
         let is_gpu = self.video.angle.borrow().is_some();
         let (mut dpi_x, mut dpi_y) = (96.0f32, 96.0f32);
         // SAFETY: live Direct2D device context on the UI thread.
@@ -527,7 +528,11 @@ impl Inner {
                     if playing && (size_changed || self.video.dirty.get()) {
                         if angle.begin_frame(width, height) {
                             self.video.dirty.set(false);
-                            let fresh = self.next_frame_is_fresh(render, pending_evidence);
+                            let fresh = self.next_frame_is_fresh(
+                                render,
+                                pending_evidence,
+                                drawn.as_deref_mut().map(|drawn| &mut drawn.requested_at),
+                            );
                             let mut fbo = ffi::mpv_opengl_fbo {
                                 fbo: 0,
                                 w: width,
@@ -550,8 +555,17 @@ impl Inner {
                                 ffi::mpv_render_context_render(render, params.as_mut_ptr())
                             };
                             if rc >= 0 {
+                                let finish = now_us();
                                 angle.finish_and_flip();
-                                if fresh && let Some(gen_id) = angle.front_generation() {
+                                if let Some(drawn) = drawn.as_deref_mut() {
+                                    drawn.fresh = fresh;
+                                    drawn.size = [width, height];
+                                    drawn.finish_us = Some(now_us() - finish);
+                                }
+                                if pending_evidence
+                                    && fresh
+                                    && let Some(gen_id) = angle.front_generation()
+                                {
                                     self.video
                                         .pending_first_render
                                         .set(Some((current_token, gen_id)));
@@ -611,7 +625,11 @@ impl Inner {
             if changed {
                 frame.bitmaps.clear();
             }
-            let fresh = self.next_frame_is_fresh(render, pending_evidence);
+            let fresh = self.next_frame_is_fresh(
+                render,
+                pending_evidence,
+                drawn.as_deref_mut().map(|drawn| &mut drawn.requested_at),
+            );
             frame.width = width;
             frame.height = height;
             // 64-byte aligned stride is accepted by the software renderer.
@@ -636,7 +654,11 @@ impl Inner {
             let rc = unsafe { ffi::mpv_render_context_render(render, params.as_mut_ptr()) };
             if rc >= 0 {
                 frame.generation = frame.generation.wrapping_add(1);
-                if fresh {
+                if let Some(drawn) = drawn {
+                    drawn.fresh = fresh;
+                    drawn.size = [width, height];
+                }
+                if pending_evidence && fresh {
                     self.video
                         .pending_first_render
                         .set(Some((current_token, frame.generation)));

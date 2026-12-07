@@ -581,23 +581,27 @@ playback within the same `worker` and `entry`. Start a new comparison after a
 seek or video reconfiguration, or if a counter decreases. Input rate is
 measured at mpv's demuxer and can drop between batches or while the cache is
 full. The counters cover mpv's decoder and video output. The compositor has
-its own presentation timing. On Linux, look for
+its own presentation timing. On Linux and Windows, look for
 `iptv_player_mpv::frame_timing`. Match it to the mpv sample by `player`
 and `entry`, then compare the log timestamps. The record summarizes fresh
-draws, the longest wait from a pending mpv update to GTK's draw, the longest
-CPU-side draw time and the largest gap between fresh draws. It also includes
-the framebuffer size, scale, refresh rate and GL renderer vendor. When GTK
-provides presentation timestamps, the record includes the count and the
-maximum draw-to-presentation time and inter-presentation gap. Feedback may arrive after the
-corresponding draw sample. During a stall, the report shows how long it has
-been since the last fresh draw and the age of any pending mpv update. A null
-latency means no timing was available. Use steady playback on the same
-display as a baseline. A long request-to-draw interval alone does not
-establish that a deadline was missed. When two surfaces share a player,
-the fresh draw belongs to the surface that consumes the mpv update. A
+draws, the longest wait from a pending mpv update to the surface's draw, the
+longest draw time on the UI thread and the largest gap between fresh draws. It
+also includes the framebuffer size, scale, refresh rate and GPU vendor. When
+the system provides presentation timestamps, the record includes the count and
+the maximum draw-to-presentation time and inter-presentation gap. Feedback may
+arrive after the corresponding draw sample. During a stall, the report shows
+how long it has been since the last fresh draw and the age of any pending mpv
+update. A null latency means no timing was available. Use steady playback on
+the same display as a baseline. A long request-to-draw interval alone does not
+establish that a deadline was missed. On Linux, when two surfaces share a
+player, the fresh draw belongs to the surface that consumes the mpv update. A
 zero-draw report for the other surface can occur during normal playback.
 The summaries are periodic, so playback can stop before a partial interval
 is written.
+Windows adds `renderer` (`angle` on the GPU, or `software`),
+`max_request_to_ui_us` (the part of the wait before the UI thread heard of the
+update) and `max_gpu_finish_us` (the part of the draw spent waiting for the
+GPU). Its presentation fields are null.
 When the player buffers with an empty cache, check the same timestamps for
 provider request failures or a live relay wait for new media. Rising frame
 drops while the cache has video are a cue to check decoder load, stream
