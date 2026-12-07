@@ -22,6 +22,7 @@ LAYERS = {
     "iptv-player-mpv": "adapters",
     "iptv-sqlcipher-init": "adapters",
     "iptv-store-sqlite": "adapters",
+    "iptv-sync": "adapters",
     "iptv-web": "adapters",
     "iptv-runtime": "application",
     "iptv-nav": "presentation",
