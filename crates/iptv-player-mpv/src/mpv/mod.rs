@@ -54,9 +54,9 @@
 //! player.
 
 mod ffi;
-// macOS and iOS time no surface yet, nor do Linux's unit tests.
+// iOS times no surface yet, nor do Linux's unit tests.
 #[cfg_attr(
-    not(any(windows, all(target_os = "linux", not(test)))),
+    not(any(windows, target_os = "macos", all(target_os = "linux", not(test)))),
     allow(dead_code)
 )]
 mod frame_timing;

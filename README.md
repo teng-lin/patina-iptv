@@ -581,7 +581,7 @@ playback within the same `worker` and `entry`. Start a new comparison after a
 seek or video reconfiguration, or if a counter decreases. Input rate is
 measured at mpv's demuxer and can drop between batches or while the cache is
 full. The counters cover mpv's decoder and video output. The compositor has
-its own presentation timing. On Linux and Windows, look for
+its own presentation timing. On Linux, macOS and Windows, look for
 `iptv_player_mpv::frame_timing`. Match it to the mpv sample by `player`
 and `entry`, then compare the log timestamps. The record summarizes fresh
 draws, the longest wait from a pending mpv update to the surface's draw, the
@@ -603,6 +603,9 @@ Windows adds `renderer` (`angle` on the GPU, or `software`),
 update) and `max_gpu_finish_us` (the part of the draw the UI thread spent
 waiting for the GPU; null when GPU fences make that wait unnecessary). Its
 presentation fields are null.
+macOS reports the draw duration before Core Animation flushes the OpenGL
+context. Its presentation and refresh-rate fields are null.
+`display_max_fps` is the maximum rate the current screen supports.
 When the player buffers with an empty cache, check the same timestamps for
 provider request failures or a live relay wait for new media. Rising frame
 drops while the cache has video are a cue to check decoder load, stream

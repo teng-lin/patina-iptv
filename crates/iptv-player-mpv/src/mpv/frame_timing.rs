@@ -234,7 +234,7 @@ impl Trace {
     }
 
     /// The frame drawn at `start` was shown at `presented`.
-    #[cfg_attr(windows, allow(dead_code))] // no presentation feedback there
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     pub(super) fn presented(&mut self, start: i64, presented: i64) {
         if presented <= 0 || presented < start {
             return;
