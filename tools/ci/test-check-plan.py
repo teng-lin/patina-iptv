@@ -419,7 +419,8 @@ class Plan(unittest.TestCase):
                 self.assertEqual(packages(app), list(checks.workspace_crates()))
                 self.assertEqual([app[i + 1] for i, argument in enumerate(app) if argument == "--test"],
                                  list(checks.APP_HARNESSES))
-                self.assertEqual(app[app.index("--") + 1:], ["--format=pretty", *expected_skips])
+                self.assertEqual(app[app.index("--") + 1:],
+                                 ["--format=pretty", *expected_skips, "--test-threads", "6"])
             self.assertEqual(set(native), expected)
             # The same lint as the full tier, warnings denied (#537).
             full_steps = {step["name"]: step["argv"] for step in checks.plan(tier="full", host=host)}
@@ -444,7 +445,8 @@ class Plan(unittest.TestCase):
         windows = {step["name"]: step["argv"] for step in checks.plan(tier="native", host="windows")}
         # One test executable per harness, already compiled by every full tier: no new link.
         # Only the thread count differs: as many tests at once as the harness runs scenarios.
-        self.assertEqual(selected[2]["argv"], [*windows["windows-app-tests"], "--test-threads", "12"])
+        self.assertEqual(windows["windows-app-tests"][-2:], ["--test-threads", "6"])
+        self.assertEqual(selected[2]["argv"], [*windows["windows-app-tests"][:-1], "12"])
         self.assertEqual(checks.MACOS_APP_TEST_THREADS, 12)
         self.assertEqual(checks.plan(tier="native", host="macos", app_tests=True, skip_app_build=True), selected[:-1])
         for options in ({"tier": "native", "host": "windows"}, {"tier": "native", "host": "linux"},

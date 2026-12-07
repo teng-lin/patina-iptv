@@ -40,6 +40,10 @@ APP_HARNESSES = ("app", "native_player")
 # at 3 threads and 369 s at 6, using about 300 CPU-seconds either way.
 # Keep the hosted macOS scenario cap in ci.yml in sync with this thread count.
 MACOS_APP_TEST_THREADS = 12
+# The 4-core Windows runner likewise kept only 4 scenarios running (#564). This
+# matches the harness's default scenario cap, which windows.yml does not override.
+WINDOWS_APP_TEST_THREADS = 6
+APP_TEST_THREADS = {"macos": MACOS_APP_TEST_THREADS, "windows": WINDOWS_APP_TEST_THREADS}
 # Measured on master and PRs (2026-11-24): core 10.0-14.1 min, app 9.6-10.3 min.
 # The four lints below average about 40 s on the core part.
 APP_STACK_LINTS = ("runtime-wasm", "app-wasm", "web-adapters-wasm", "tizen-nsh-wasm")
@@ -183,7 +187,7 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
                     *package_args(workspace_crates(root)),
                     *[argument for name in APP_HARNESSES for argument in ("--test", name)],
                     "--timings", "--", "--format=pretty", *source_skips,
-                    *(("--test-threads", str(MACOS_APP_TEST_THREADS)) if host == "macos" else ()))]
+                    *(("--test-threads", str(APP_TEST_THREADS[host])) if host in APP_TEST_THREADS else ()))]
               if host == "windows" or app_tests else []),
             *app_build_steps,
         ]
