@@ -368,19 +368,18 @@ impl Headless {
     /// them only after `iptv_app::use_remote_key_phases` (before start).
     /// Neither advances the clock: `run_for` between phases holds the key.
     pub fn remote_phase(&mut self, key: RemoteKey, phase: KeyPhase) -> Result<(), String> {
-        self.remote_phase_with(key, phase, None, false, true)
+        self.remote_phase_with(key, phase, None, true)
     }
 
-    /// Like [`Self::remote_phase`], with monotonic source timestamps
-    /// `(down_time_ms, event_time_ms)` as Android's `KeyEvent` supplies them.
+    /// Like [`Self::remote_phase`], with a monotonic source timestamp
+    /// (`KeyEvent.timestamp`, milliseconds) as Android supplies it.
     pub fn remote_phase_timed(
         &mut self,
         key: RemoteKey,
         phase: KeyPhase,
-        down_ms: u64,
         event_ms: u64,
     ) -> Result<(), String> {
-        self.remote_phase_with(key, phase, Some((down_ms, event_ms)), false, true)
+        self.remote_phase_with(key, phase, Some(event_ms), true)
     }
 
     /// Queues a timed remote key phase onto the engine without settling first,
@@ -390,21 +389,9 @@ impl Headless {
         &mut self,
         key: RemoteKey,
         phase: KeyPhase,
-        down_ms: u64,
         event_ms: u64,
     ) -> Result<(), String> {
-        self.remote_phase_with(key, phase, Some((down_ms, event_ms)), false, false)
-    }
-
-    /// A cancelled key release (`FLAG_CANCELED` or `keyReset`), carrying its
-    /// source timestamps when supplied.
-    pub fn remote_cancel(
-        &mut self,
-        key: RemoteKey,
-        down_ms: u64,
-        event_ms: u64,
-    ) -> Result<(), String> {
-        self.remote_phase_with(key, KeyPhase::Up, Some((down_ms, event_ms)), true, true)
+        self.remote_phase_with(key, phase, Some(event_ms), false)
     }
 
     /// Blurs the mounted app root (simulating focus loss while a hold is pending).
@@ -430,8 +417,7 @@ impl Headless {
         &mut self,
         key: RemoteKey,
         phase: KeyPhase,
-        source: Option<(u64, u64)>,
-        cancelled: bool,
+        event_ms: Option<u64>,
         settle: bool,
     ) -> Result<(), String> {
         self.ready_for_input()?;
@@ -468,11 +454,9 @@ impl Headless {
             _ => name.into(),
         };
         event.repeat = phase == KeyPhase::Repeat;
-        if let Some((down_ms, event_ms)) = source {
-            event.down_time_ms = Some(down_ms);
-            event.event_time_ms = Some(event_ms);
+        if let Some(event_ms) = event_ms {
+            event.timestamp = event_ms as f64;
         }
-        event.cancelled = cancelled;
         let root = self
             .0
             .screen()

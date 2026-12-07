@@ -22,6 +22,11 @@ impl RawKeys {
         self.held.iter().map(|(_, key)| *key)
     }
 
+    /// Drops all tracked held keys (when focus or app activity is lost).
+    pub(super) fn clear(&mut self) {
+        self.held.clear();
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyEvent,

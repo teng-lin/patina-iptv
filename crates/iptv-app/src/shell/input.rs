@@ -2,6 +2,7 @@
 //! context keymap → actions applied to the app state.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -60,6 +61,9 @@ struct Nav {
     keymap: Keymap,
     presses: HeldPresses<Surface>,
     raw: RawKeys,
+    /// Source timestamp recorded on `Phase::Down` (or the first observed
+    /// `Phase::Repeat` when focus arrived mid-hold) for each held key.
+    down_times: HashMap<RemoteKey, u64>,
     /// Keys whose press a PIN prompt or the remote editor took or cut
     /// short: their repeats and release do nothing until that key goes
     /// down afresh. A signal: a keyboard binding of such a key holds its
@@ -152,6 +156,7 @@ impl Nav {
             keymap: crate::shell::keymap::keymap(),
             presses: HeldPresses::default(),
             raw: RawKeys::default(),
+            down_times: HashMap::new(),
             consumed: signal(Vec::new()),
             capture: None,
             sessions: 0,
@@ -195,6 +200,41 @@ impl Nav {
         was
     }
 
+    fn clear_consumed(&self) {
+        if self.consumed.with_untracked(|c| !c.is_empty()) {
+            self.consumed.update(Vec::clear);
+        }
+    }
+
+    fn source_time(&mut self, key: RemoteKey, phase: Phase, event: &KeyEvent) -> Option<SourceTime> {
+        let event_ms = event_time_ms(event);
+        match phase {
+            Phase::Down => {
+                if let Some(event_ms) = event_ms {
+                    self.down_times.insert(key, event_ms);
+                    Some(SourceTime {
+                        down_ms: event_ms,
+                        event_ms,
+                    })
+                } else {
+                    self.down_times.remove(&key);
+                    None
+                }
+            }
+            Phase::Repeat => {
+                let event_ms = event_ms?;
+                let down_ms = *self.down_times.entry(key).or_insert(event_ms);
+                Some(SourceTime { down_ms, event_ms })
+            }
+            Phase::Up => {
+                let recorded = self.down_times.remove(&key);
+                let event_ms = event_ms?;
+                let down_ms = recorded.unwrap_or(event_ms);
+                Some(SourceTime { down_ms, event_ms })
+            }
+        }
+    }
+
     /// A prompt or the editor took the keys: every key down now (the
     /// press waiting and any other held) is cut short and stays so until
     /// its release or a fresh press (its repeats, release or timer must
@@ -217,46 +257,28 @@ pub(crate) struct InputScope {
 
 impl InputScope {
     fn raw_event(&self, event: &KeyEvent, phase: Phase) {
-        if phase == Phase::Up && event.cancelled {
-            self.cancel_event(event);
-            return;
-        }
-        let key = self.nav.borrow_mut().raw.key(event, phase, long_press());
+        let (key, source) = {
+            let mut nav = self.nav.borrow_mut();
+            let key = nav.raw.key(event, phase, long_press());
+            let source = key.and_then(|key| nav.source_time(key, phase, event));
+            (key, source)
+        };
         if let Some(key) = key {
-            let source = source_time(event);
             self.owner
                 .run(|| key_event(self.ui, &self.nav, key, phase, source));
         }
     }
 
-    fn cancel_event(&self, event: &KeyEvent) {
-        let key = self
-            .nav
-            .borrow_mut()
-            .raw
-            .key(event, Phase::Up, long_press());
-        let Some(key) = key else {
-            return;
-        };
-        self.owner.run(|| {
-            let mut nav = self.nav.borrow_mut();
-            nav.unconsume(key);
-            if key == RemoteKey::Back {
-                nav.back_in = None;
-            }
-            let cancelled = nav.presses.cancel_key(key, event.down_time_ms);
-            let waiting = nav.presses.long_deadline_ms().is_some();
-            drop(nav);
-            if cancelled && !waiting {
-                release_controls(self.ui);
-            }
-        });
-    }
-
-    fn focus_lost(&self) {
+    /// Treats all held keys as released when focus or app activity is lost:
+    /// upstream NSH delivers no cancelled `KeyUp` event (#4271, #4296).
+    fn release_held_keys(&self) {
         self.owner.run(|| {
             let mut nav = self.nav.borrow_mut();
             let had_pending = nav.presses.held_key().is_some();
+            nav.raw.clear();
+            nav.down_times.clear();
+            nav.back_in = None;
+            nav.clear_consumed();
             nav.presses.cancel();
             drop(nav);
             if had_pending {
@@ -266,10 +288,15 @@ impl InputScope {
     }
 }
 
-fn source_time(event: &KeyEvent) -> Option<SourceTime> {
-    let event_ms = event.event_time_ms?;
-    let down_ms = event.down_time_ms.unwrap_or(event_ms);
-    Some(SourceTime { down_ms, event_ms })
+fn event_time_ms(event: &KeyEvent) -> Option<u64> {
+    if !crate::kit::input::source_timestamps() {
+        return None;
+    }
+    if event.timestamp.is_finite() && event.timestamp > 0.0 {
+        Some(event.timestamp.trunc() as u64)
+    } else {
+        None
+    }
 }
 
 /// Listen on the window's root so a remote works before native focus exists.
@@ -312,7 +339,7 @@ pub(crate) fn window<V: Interactive>(view: V, input: Stored<Option<InputScope>>)
         })
         .on_blur(move || {
             if let Some(input) = input.get() {
-                input.focus_lost();
+                input.release_held_keys();
             }
         })
 }
@@ -429,6 +456,15 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
             nav.cut_short();
             drop(nav);
             release_controls(ui);
+        }
+    });
+    // Treat held keys as released when the app leaves Active (window focus
+    // loss, system overlays, backgrounding): upstream NSH reports this via
+    // `lifecycle()` rather than a cancelled KeyUp event (#4271, #4296).
+    let lifecycle_input = input.clone();
+    effect(move || {
+        if lifecycle() != nsh_core::platform::Lifecycle::Active {
+            lifecycle_input.release_held_keys();
         }
     });
     if crate::shell::desktop::DESKTOP {

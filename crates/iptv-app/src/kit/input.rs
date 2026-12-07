@@ -80,6 +80,19 @@ pub(crate) fn long_press() -> bool {
     REMOTE_KEYS
 }
 
+/// Whether raw key events supply monotonic Android source timestamps.
+///
+/// Upstream NSH populates `KeyEvent.timestamp` on every platform, but only
+/// Android needs `NO_REPEAT_HOLD_FALLBACK_MS` to absorb input-dispatcher
+/// release stalls (#457).
+pub(crate) fn source_timestamps() -> bool {
+    #[cfg(feature = "test-support")]
+    if REMOTE_PHASES.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    cfg!(target_os = "android")
+}
+
 /// Whether `key` tells a tap from a hold: where keys report their
 /// phases ([`long_press`]), but not a keyboard shortcut with a modifier
 /// (`shift+left`), which reports its press only.
