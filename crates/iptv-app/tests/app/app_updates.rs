@@ -202,7 +202,7 @@ pub(super) fn release(version: &str, assets: bool) -> String {
 
 fn release_for_suffix(version: &str, assets: bool, suffix: &str) -> String {
     let name = format!("Patina-{version}-{suffix}");
-    serde_json::json!([{"tag_name":format!("v{version}"),"draft":false,"prerelease":false,
+    serde_json::json!([{"tag_name":format!("v{version}"),"draft":false,"prerelease":version.contains('-'),
         "html_url":format!("https://github.com/teng-lin/patina-iptv/releases/tag/v{version}"),
         "body":"Generated release notes\n\nA generated playback correction.\nThe complete ending of the notes.",
         "published_at":"2026-11-27T12:00:00Z",
@@ -483,6 +483,11 @@ fn actual_about_check_shows_notes_retains_result_and_recovers_from_failed_check(
     settings
         .set("general.app_update_frequency", Value::choice("never"))
         .unwrap();
+    if env!("CARGO_PKG_VERSION").contains('-') {
+        settings
+            .set("general.app_update_channel", Value::choice("beta"))
+            .unwrap();
+    }
     let mut fixture = personalization::launch(home, settings, false, |_| {}, |_| {});
     let app = &mut fixture.app;
     about(app);
@@ -1909,12 +1914,14 @@ fn update_channel_defaults_to_stable_and_beta_channel_offers_prereleases() {
     step(app.press("id:app-update-panel >> role:button[Close]"));
     step(app.wait_for_gone("id:app-update-panel", Duration::from_secs(5)));
 
-    // Switch Update channel to Beta in Settings -> General, then check again.
+    // Switch Update channel to Beta in Settings -> General, then check again from About.
     step(app.press("text:General"));
     step(app.wait_for("text:Update channel"));
     step(app.press("text:Update channel"));
     step(app.wait_for("text:Beta"));
     step(app.press("text:Beta"));
-    about(app);
+    step(app.press("text:About"));
+    step(app.wait_for("id:settings-content >> text:Check for updates"));
+    step(app.press("id:settings-content >> text:Check for updates"));
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.9.0-beta.1/"));
 }
