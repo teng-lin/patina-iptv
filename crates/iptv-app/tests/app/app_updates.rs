@@ -784,7 +784,7 @@ fn closing_a_joined_manual_check_keeps_the_unseen_result_and_notice_remote_focus
 
 #[test]
 fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable() {
-    use nsh_core::{ApproxTextEngine, Size, TextEngine, platform::Idiom, prelude::px};
+    use nsh_core::{ApproxTextEngine, Size, TextAlign, TextEngine, platform::Idiom, prelude::px};
     let Some(home) = isolated!() else { return };
     let api = Api::start();
     let mut published: serde_json::Value = serde_json::from_str(&release("9.8.7", true)).unwrap();
@@ -827,16 +827,34 @@ fn compact_large_text_update_panel_keeps_actions_reachable_and_notes_scrollable(
                 nodes.iter().find(|node| node.id == id).unwrap().bounds
             };
             let notes = bounds("id:app-update-notes");
-            let text = nodes
+            let text_layout = |prefix: &str| {
+                nodes
+                    .iter()
+                    .filter_map(|node| node.text.as_ref())
+                    .find(|text| text.text.text.starts_with(prefix))
+                    .unwrap()
+            };
+            let details = text_layout("Installed version:");
+            let heading = text_layout("Release notes");
+            let text = text_layout("Beginning of generated release notes");
+            let status = nodes
                 .iter()
-                .find_map(|node| {
-                    node.text.as_ref().filter(|text| {
-                        text.text
-                            .text
-                            .starts_with("Beginning of generated release notes")
-                    })
-                })
+                .find(|node| node.test_id.as_deref() == Some("app-update-status"))
+                .and_then(|node| node.text.as_ref())
                 .unwrap();
+            assert!(
+                heading.text.spans[0].style.font_size.0 > status.text.spans[0].style.font_size.0
+            );
+            for block in [details, heading, text] {
+                assert_eq!(block.text.align, TextAlign::Left);
+            }
+            let body_size = details.text.spans[0].style.font_size.0;
+            let space_above = heading.content.origin.y.0
+                - (details.content.origin.y.0 + details.content.size.height.0);
+            assert!(
+                space_above >= body_size,
+                "{width}x{height} large text: release notes need a blank line above the heading"
+            );
             let mut one_line = (*text.text).clone();
             one_line.text = "Generated change".into();
             one_line.spans.truncate(1);

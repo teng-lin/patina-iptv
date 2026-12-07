@@ -7,6 +7,12 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Changed
+
+- The App updates panel left-aligns its contents and gives the release notes a
+  larger heading with more space above it.
+- The Patina icon fills more of its slot on the Windows taskbar.
+
 ## [0.2.2] - 2026-12-06
 
 ### Added

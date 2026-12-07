@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 
 use crate::host::updates::PromptAction;
 use crate::kit::facts::{Kit, TouchHook};
+use crate::kit::fonts::{LIST_ITEM, LIST_SECONDARY};
 use crate::kit::i18n::tr;
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit;
@@ -203,22 +204,28 @@ fn panel(
         .py(move || size.px(if compact() { 12.0 } else { 24.0 }))
         .gap(move || size.px(if compact() { 6.0 } else { 8.0 }))
         .test_id("app-update-panel")
-        .items_center()
+        .items_stretch()
         .accessibility_elements_hidden(move || store.prompt_open() || covered())
         .child(
             ui_kit::question(size, move || tr("App updates"))
                 .element_ref(&title_ref)
                 .role(AccessibilityRole::Header)
                 .w_full()
-                .text_center(),
+                .text_left(),
         )
         .child(
             ui_kit::heading(size, move || fact.with(|f| f.status.clone()))
-                .text_center()
+                .text_left()
                 .test_id("app-update-status"),
         )
-        .child(ui_kit::body(size, move || fact.with(|f| f.details.clone())).text_center())
-        .child(ui_kit::heading(size, move || tr("Release notes")).text_center())
+        .child(ui_kit::body(size, move || fact.with(|f| f.details.clone())).text_left())
+        .child(
+            ui_kit::heading(size, move || tr("Release notes"))
+                .role(AccessibilityRole::Header)
+                .mt(move || size.text_px(LIST_SECONDARY))
+                .text_size(move || size.text_px(LIST_ITEM))
+                .text_left(),
+        )
         .child(
             store
                 .notes_scroll()
@@ -229,14 +236,14 @@ fn panel(
                 .child(
                     ui_kit::body(size, move || fact.with(|f| f.notes.clone()))
                         .w_full()
-                        .text_center(),
+                        .text_left(),
                 ),
         )
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
-                .justify_center()
+                .justify_start()
                 .w_full()
                 .gap(move || size.px(12.0))
                 .child(

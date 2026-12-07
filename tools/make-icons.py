@@ -111,11 +111,15 @@ def macos():
     render(desktop_svg(100), 1024).save(APP / "icon.png", optimize=True)
 
 
-def linux_windows():
-    # Fill more of the canvas for launchers and taskbars at 16–32 px.
-    svg = desktop_svg(32)
-    render(svg, 512).save(APP / "icon-linux.png", optimize=True)
-    # Each Windows size drawn at its own pixels, not scaled down from 1024.
+def linux():
+    # Fill more of the canvas for launcher icons at small sizes.
+    render(desktop_svg(32), 512).save(APP / "icon-linux.png", optimize=True)
+
+
+def windows():
+    # The pinned taskbar icon has a little less inset than the Linux tile.
+    svg = desktop_svg(8)
+    # Draw each Windows size at its own pixels.
     sizes = [16, 24, 32, 48, 64, 128, 256]
     frames = [render(svg, n) for n in sizes]
     frames[-1].save(APP / "icon.ico", sizes=[(n, n) for n in sizes], append_images=frames[:-1])
@@ -234,13 +238,18 @@ def banner():
 if __name__ == "__main__":
     generators = {
         "macos": macos,
-        "linux-windows": linux_windows,
+        "linux": linux,
+        "windows": windows,
         "ios": ios,
         "android": android,
         "banner": banner,
         "play": play,
     }
-    groups = {"all": tuple(generators), "desktop": ("macos", "linux-windows")}
+    groups = {
+        "all": tuple(generators),
+        "desktop": ("macos", "linux", "windows"),
+        "linux-windows": ("linux", "windows"),
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=[*groups, *generators], default="all")
     selected = parser.parse_args().only
