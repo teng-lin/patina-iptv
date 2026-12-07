@@ -127,6 +127,20 @@ fn areas(widget: &gtk::Widget) -> Vec<gtk::GLArea> {
     }
     found
 }
+fn all_areas(root: &gtk::Widget) -> Vec<gtk::GLArea> {
+    let mut found = areas(root);
+    for toplevel in gtk::Window::list_toplevels() {
+        let Ok(widget) = toplevel.downcast::<gtk::Widget>() else {
+            continue;
+        };
+        for area in areas(&widget) {
+            if !found.contains(&area) {
+                found.push(area);
+            }
+        }
+    }
+    found
+}
 fn assert_video_framebuffer(area: &gtk::GLArea) {
     let window = area.root().and_downcast::<gtk::Window>().unwrap();
     let surface = window.surface().expect("mapped player window");
@@ -614,10 +628,16 @@ fn run_selection(clip: Clip) {
     cleanup.0.push((main.clone(), view.clone()));
     main.set_default_size(1280, 720);
     wait("persistent native surface realized before Enter", || {
-        areas(&view.widget())
+        all_areas(&view.widget())
             .iter()
             .any(|area| area.is_realized() && area.context().is_some())
     });
+    if let Some(player_window) = all_areas(&view.widget())
+        .into_iter()
+        .find_map(|area| area.root().and_downcast::<gtk::Window>())
+    {
+        player_window.set_default_size(1280, 720);
+    }
     std::fs::write(&ready, "ready").unwrap();
     wait(
         "actual App Enter selection reaches its current-source render",
@@ -636,8 +656,15 @@ fn run_selection(clip: Clip) {
         "one actual App player open"
     );
     if matches!(clip, Clip::Cadence) {
-        let area = areas(&view.widget()).pop().expect("active player area");
-        measure_presentations(&main, &area);
+        let area = all_areas(&view.widget())
+            .into_iter()
+            .find(|area| area.is_realized() && area.context().is_some())
+            .expect("active player area");
+        let player_window = area
+            .root()
+            .and_downcast::<gtk::Window>()
+            .unwrap_or_else(|| main.clone());
+        measure_presentations(&player_window, &area);
     }
     drop(cleanup);
 }
