@@ -19,7 +19,7 @@ pub use props::{
 mod tracks;
 pub use tracks::parse_tracks;
 
-/// Native desktop player preference for periodic local playback measurements.
+/// Native player preference for periodic local playback measurements.
 pub const PLAYBACK_DIAGNOSTICS_PROP: &str = "playbackDiagnostics";
 
 /// The player component, registered by each host.

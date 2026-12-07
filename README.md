@@ -569,9 +569,12 @@ Useful environment variables: `IPTV_RS_AUDIO=null` (mute),
 `IPTV_RS_HWDEC` (mpv `hwdec`), `RUST_LOG=info` (player state, never stream
 addresses).
 
-On desktop, turn on **Settings → General → Data and privacy → Playback diagnostics**
+On Android and desktop, turn on **Settings → General → Data and privacy → Playback diagnostics**
 to sample active playback every second. The switch takes effect while a stream
-is playing and is saved for the next launch. For scripted runs,
+is playing and is saved for the next launch. **Send a diagnostic log** includes samples
+on devices that offer it.
+
+On desktop, for scripted runs,
 `IPTV_RS_PLAYBACK_STATS=1` enables sampling regardless of the switch. Filter the local diagnostic log for
 `iptv_player_mpv::playback_stats` to see one JSON record per sample. Each
 record includes decoded dimensions, frame rates, decoder, mpv drop counters,
@@ -610,6 +613,20 @@ When the player buffers with an empty cache, check the same timestamps for
 provider request failures or a live relay wait for new media. Rising frame
 drops while the cache has video are a cue to check decoder load, stream
 timestamps, and presentation timing.
+
+On Android, filter `adb -s SERIAL logcat -s nsh:I` for `iptv_app::playback::android_stats`.
+Each JSON sample identifies the player surface and playback attempt (`entry`),
+and includes video dimensions, the declared frame rate, the display refresh
+rate, effective video playback speed, buffered milliseconds and pause and
+buffering flags. Compare Media3's cumulative `dropped_buffers` within the same
+`entry` and `decoder_generation`. `dropped_inputs` counts the subset dropped
+before decoding. For positive `window_ms`, divide `releases` by the window's
+duration in seconds for the rate of video frames submitted to the surface. The record
+includes the largest completed interval between releases and the age of the
+last release, in microseconds. `codec_rendered` counts Android 14+ codec
+callbacks, which can arrive after the release window. Missing values are
+`null`. Use the [Android cadence probe](docs/testing.md#frame-cadence-on-android)
+for SurfaceFlinger presentation timing.
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): setup, checks and commit style;
   [AGENTS.md](AGENTS.md) has the project rules for contributors and coding

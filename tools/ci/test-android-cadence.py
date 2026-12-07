@@ -5,7 +5,9 @@ coverage, the presented-gap histogram, the active display mode, queued
 frames, the codec's drop warnings and the PatinaVideo counters."""
 
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -140,6 +142,37 @@ class Latency(unittest.TestCase):
 
 
 class Collected(unittest.TestCase):
+    def test_probe_selects_the_oldest_video_layer_with_or_without_a_display_suffix(self):
+        package = "com.hantekllc.iptvrs.validation"
+        old = f"SurfaceView[{package}/.TvActivity](BLAST)#9"
+        new = f"a0 SurfaceView[{package}/.TvActivity]@0(BLAST)#9"
+        script = Path(__file__).resolve().parents[1] / "perf-android-cadence.sh"
+        for layer in [old, f"RequestedLayerState{{{new} parentId=8}}"]:
+            with self.subTest(layer=layer), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                adb = root / "platform-tools" / "adb"
+                adb.parent.mkdir()
+                adb.write_text(
+                    "#!/bin/sh\n"
+                    'case "$*" in\n'
+                    "  *'shell pidof '*) echo 4242 ;;\n"
+                    "  *'SurfaceFlinger --list'*) cat \"$ANDROID_HOME/layers.txt\" ;;\n"
+                    "  *'shell date '*) echo 1000000000 ;;\n"
+                    "esac\n"
+                )
+                adb.chmod(0o755)
+                (root / "layers.txt").write_text(
+                    f"SurfaceView[{package}/.TvActivity](BLAST)#10\n{layer}\n"
+                    f"SurfaceView[{package}.other/.TvActivity]@0(BLAST)#1\n"
+                )
+                subprocess.run(
+                    ["bash", str(script), "fixture", "--seconds", "1", "--out", str(root / "out")],
+                    env={**os.environ, "ANDROID_HOME": str(root)}, capture_output=True, check=True, timeout=10,
+                )
+                run = (root / "out" / "run.txt").read_text()
+                self.assertIn(f"layer={old if layer == old else new}\n", run)
+                self.assertIn("layers=2\n", run)
+
     def test_a_run_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)

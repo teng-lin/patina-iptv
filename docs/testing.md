@@ -728,6 +728,10 @@ Physical TV measurement is opt-in and separate from emulator validation:
 how the video that is playing reaches the screen. It needs an explicit device
 serial, like `tools/perf-android.sh`, and defaults to the validation app
 (`com.hantekllc.iptvrs.validation`). It sends no keys and changes nothing.
+To correlate the probe with app-side samples, turn on **Playback diagnostics**
+under **Settings → General → Data and privacy** and collect the
+`iptv_app::playback::android_stats` lines from `adb -s "$serial" logcat -v epoch -s nsh:I`
+during the same run.
 Start a cadence fixture first. Serve it from this machine on a port the device
 can reach, for a TV on the LAN:
 

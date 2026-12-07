@@ -9,6 +9,8 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
+- Android phones, tablets and TVs can record frame release timing, decoder drops
+  and buffering in the local diagnostic log with the Playback diagnostics switch.
 - Playback diagnostics on Linux, macOS and Windows include frame timing and
   display details to help track down bursts of dropped video frames.
 

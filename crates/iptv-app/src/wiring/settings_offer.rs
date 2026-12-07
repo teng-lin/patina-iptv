@@ -279,7 +279,8 @@ pub fn offer(device: Device, key: &str) -> Offer {
         && (crate::host::is_tui_mode()
             || !matches!(
                 host.platform,
-                iptv_core::capabilities::Platform::Linux
+                iptv_core::capabilities::Platform::Android
+                    | iptv_core::capabilities::Platform::Linux
                     | iptv_core::capabilities::Platform::Macos
                     | iptv_core::capabilities::Platform::Windows
             ))

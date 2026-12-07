@@ -209,7 +209,7 @@ class PacingReportTest {
         withCallbacks.open(7L, playing)
         counted.onPositionReset()
         now += 5_000L
-        repeat(150) { counted.onPresented() }
+        repeat(150) { counted.onPresented(it.toLong()) }
         assertEquals(30.0, withCallbacks.tick(playing)!!.presented!!, 0.001)
     }
 }

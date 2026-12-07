@@ -86,6 +86,21 @@ internal class FramePacing(
     private var resets = 0L
     private var lastAdmittedPtsUs = Long.MIN_VALUE
     private val admittedSpacing = sortedMapOf<Long, Long>()
+    private var frameTiming: VideoFrameTiming? = null
+
+    @Synchronized fun setTiming(enabled: Boolean) {
+        if (enabled != (frameTiming != null)) {
+            frameTiming = if (enabled) VideoFrameTiming(System.nanoTime()) else null
+        }
+    }
+
+    @Synchronized fun resetTiming() {
+        if (frameTiming != null) frameTiming = VideoFrameTiming(System.nanoTime())
+    }
+
+    @Synchronized fun timingSample(): VideoFrameTiming.Sample? = frameTiming?.sample(System.nanoTime())
+
+    @Synchronized fun playbackSpeed(): Float = speed
 
     /** Media3 forces the next release ([PacedVideoRenderer.shouldForceRenderOutputBuffer]). */
     @Synchronized fun markForced() {
@@ -110,6 +125,7 @@ internal class FramePacing(
         rendered++
         if (pendingForce) forced++
         noteSpacing(ptsUs)
+        frameTiming?.released(System.nanoTime())
     }
 
     private fun noteSpacing(ptsUs: Long) {
@@ -138,8 +154,9 @@ internal class FramePacing(
     }
 
     /** The codec reported a frame rendered on the surface (API 34+). */
-    @Synchronized fun onPresented() {
+    @Synchronized fun onPresented(renderedNs: Long) {
         presented++
+        frameTiming?.codecRendered(renderedNs)
     }
 
     /** The renderer's playback speed (Media3's live speed control included). */
@@ -162,11 +179,13 @@ internal class FramePacing(
         gate.reset()
         meter.reset()
         lastAdmittedPtsUs = Long.MIN_VALUE
+        resetTiming()
     }
 
     /** The renderer got a new surface. */
     @Synchronized fun onOutputChanged() {
         gate.reset()
+        resetTiming()
     }
 
     /** The player opened another source: nothing measured before is its. */

@@ -109,7 +109,7 @@ internal class PacedVideoRenderer(
         // Media3 owns the listener when tunneling (it drives tunneled output).
         if (pacing.countPresented && Build.VERSION.SDK_INT >= 34 && !getConfiguration().tunneling) {
             val looper = Looper.myLooper() ?: return
-            getCodec()?.setOnFrameRenderedListener({ _, _, _ -> pacing.onPresented() }, Handler(looper))
+            getCodec()?.setOnFrameRenderedListener({ _, _, renderedNs -> pacing.onPresented(renderedNs) }, Handler(looper))
         }
     }
 }
