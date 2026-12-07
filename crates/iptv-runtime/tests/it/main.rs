@@ -10,6 +10,7 @@ mod command_journeys;
 mod command_values;
 mod corrupt_recovery;
 mod data_startup;
+mod device_sync;
 mod file_playlists;
 mod foundation_contract;
 mod foundation_inspection;

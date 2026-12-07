@@ -1255,4 +1255,155 @@ mod tests {
         let restored = Store::open(&snap_path).unwrap();
         assert!(restored.sync_identity_key().unwrap().is_none());
     }
+
+    #[test]
+    fn validates_xtream_stalker_guide_high_water_overlays_watch_time_and_vod_progress() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut incoming = SyncState::empty();
+
+        // Valid Xtream source.
+        incoming.sources.push(SyncedSource {
+            uid: "xtream-1".to_owned(),
+            kind: "xtream".to_owned(),
+            name: "Xtream Synthetic".to_owned(),
+            config: r#"{"server_url":"https://xtream.synthetic.invalid","user_agent":null}"#
+                .to_owned(),
+            position: 0,
+            created_at: 100,
+            updated_at: 200,
+            epg_url: Some("https://epg.synthetic.invalid/guide.xml".to_owned()),
+            epg_url_updated_at: Some(250),
+            credentials: BTreeMap::from([
+                ("username".to_owned(), "demo".to_owned()),
+                ("password".to_owned(), "secret".to_owned()),
+            ]),
+        });
+        // Invalid Xtream missing password -> skipped.
+        incoming.sources.push(SyncedSource {
+            uid: "xtream-bad".to_owned(),
+            kind: "xtream".to_owned(),
+            name: "Broken Xtream".to_owned(),
+            config: r#"{"server_url":"https://xtream.synthetic.invalid"}"#.to_owned(),
+            position: 1,
+            created_at: 100,
+            updated_at: 200,
+            epg_url: None,
+            epg_url_updated_at: None,
+            credentials: BTreeMap::from([("username".to_owned(), "demo".to_owned())]),
+        });
+        // Invalid Stalker with file:// portal -> skipped.
+        incoming.sources.push(SyncedSource {
+            uid: "stalker-bad".to_owned(),
+            kind: "stalker".to_owned(),
+            name: "Local Stalker".to_owned(),
+            config: r#"{"portal_url":"file:///etc/passwd"}"#.to_owned(),
+            position: 2,
+            created_at: 100,
+            updated_at: 200,
+            epg_url: None,
+            epg_url_updated_at: None,
+            credentials: BTreeMap::from([("mac".to_owned(), "00:1A:79:00:00:01".to_owned())]),
+        });
+        incoming.guide_sources.push(SyncedGuideSource {
+            source_uid: "xtream-1".to_owned(),
+            url: "https://epg.synthetic.invalid/extra.xml".to_owned(),
+            position: 0,
+            enabled: true,
+            added_at: 300,
+            updated_at: 300,
+        });
+        incoming.guide_sources.push(SyncedGuideSource {
+            source_uid: "xtream-1".to_owned(),
+            url: "file:///local.xml".to_owned(),
+            position: 1,
+            enabled: true,
+            added_at: 300,
+            updated_at: 300,
+        });
+        incoming.channel_overlays.push(SyncedChannelOverlay {
+            source_uid: "xtream-1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            custom_name: Some("Sports HD".to_owned()),
+            custom_number: Some(10),
+            hidden: false,
+            blocked: false,
+            epg_mode: Some("none".to_owned()),
+            epg_source: None,
+            epg_channel: None,
+            updated_at: 400,
+        });
+        incoming.channel_watch_time.push(SyncedWatchTime {
+            source_uid: "xtream-1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            watched_ms: 12_000,
+        });
+        incoming.channel_watch_time.push(SyncedWatchTime {
+            source_uid: "xtream-1".to_owned(),
+            channel_id: "ch-neg".to_owned(),
+            watched_ms: -50,
+        });
+        incoming.vod_progress.push(SyncedVodProgress {
+            source_uid: "xtream-1".to_owned(),
+            kind: "movie".to_owned(),
+            content_id: "mov-1".to_owned(),
+            parent_id: None,
+            position_ms: 45_000,
+            duration_ms: Some(90_000),
+            completed: false,
+            last_episode_id: None,
+            updated_at: 500,
+        });
+        incoming.vod_progress.push(SyncedVodProgress {
+            source_uid: "xtream-1".to_owned(),
+            kind: "invalid-kind".to_owned(),
+            content_id: "mov-bad".to_owned(),
+            parent_id: None,
+            position_ms: 1000,
+            duration_ms: None,
+            completed: false,
+            last_episode_id: None,
+            updated_at: 500,
+        });
+
+        let applied = store.apply_sync_state(&incoming, SyncScope::ALL).unwrap();
+        assert_eq!(applied.added_source_ids.len(), 1);
+        assert!(applied.user_data_changed);
+
+        // Store::sources() must decode cleanly with only the valid Xtream source.
+        let sources = store.sources().unwrap();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].name, "Xtream Synthetic");
+
+        // Export back and check every sanitized/valid field persisted.
+        let exported = store.export_sync_state(SyncScope::ALL).unwrap();
+        assert_eq!(exported.sources.len(), 1);
+        assert_eq!(
+            exported.sources[0].epg_url.as_deref(),
+            Some("https://epg.synthetic.invalid/guide.xml")
+        );
+        assert_eq!(exported.guide_sources.len(), 1);
+        assert_eq!(exported.channel_overlays.len(), 1);
+        assert_eq!(exported.channel_watch_time.len(), 1);
+        assert_eq!(exported.channel_watch_time[0].watched_ms, 12_000);
+        assert_eq!(exported.vod_progress.len(), 1);
+        assert_eq!(exported.vod_progress[0].position_ms, 45_000);
+
+        // Tie-break update on vod_progress with equal updated_at sets completed=true & higher pos.
+        let mut tie_update = SyncState::empty();
+        tie_update.vod_progress.push(SyncedVodProgress {
+            source_uid: "xtream-1".to_owned(),
+            kind: "movie".to_owned(),
+            content_id: "mov-1".to_owned(),
+            parent_id: None,
+            position_ms: 88_000,
+            duration_ms: Some(90_000),
+            completed: true,
+            last_episode_id: None,
+            updated_at: 500,
+        });
+        store.apply_sync_state(&tie_update, SyncScope::ALL).unwrap();
+        let after = store.export_sync_state(SyncScope::ALL).unwrap();
+        assert_eq!(after.vod_progress[0].position_ms, 88_000);
+        assert!(after.vod_progress[0].completed);
+    }
 }

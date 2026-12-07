@@ -799,4 +799,149 @@ mod tests {
         let res = host_task.await.unwrap();
         assert!(matches!(res, Err(SyncError::Canceled)));
     }
+
+    #[tokio::test]
+    async fn disjoint_scopes_are_rejected_and_partial_scope_filters_both_sides() {
+        let host_id = SyncIdentity::generate().unwrap();
+        let client_id = SyncIdentity::generate().unwrap();
+
+        let playlists_only = SyncScope {
+            playlists: true,
+            favorites_and_organization: false,
+            watch_history: false,
+        };
+        let history_only = SyncScope {
+            playlists: false,
+            favorites_and_organization: false,
+            watch_history: true,
+        };
+
+        // 1. Disjoint scopes: rejected with no common categories.
+        let host = HostSession::start(
+            &host_id,
+            TransportMode::LoopbackOnly,
+            SyncState::empty(),
+            playlists_only,
+            "Host".to_owned(),
+            BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+        let ticket = host.ticket().clone();
+        let host_task =
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+        let client_res = connect_and_sync(
+            &client_id,
+            TransportMode::LoopbackOnly,
+            SyncTarget::Ticket(ticket),
+            SyncState::empty(),
+            history_only,
+            "Client".to_owned(),
+            Duration::from_secs(10),
+            std::future::pending(),
+        )
+        .await;
+        assert!(matches!(client_res, Err(SyncError::Rejected(_))));
+        assert!(matches!(
+            host_task.await.unwrap(),
+            Err(SyncError::Rejected(_))
+        ));
+
+        // 2. Partial scope intersection: host has ALL, client wants history_only.
+        let mut host_state = SyncState::empty();
+        host_state
+            .sources
+            .push(source("src-secret", "Private M3U", 100));
+        host_state.watch_history.push(SyncedWatchHistory {
+            source_uid: "src-secret".to_owned(),
+            item_id: "ch-1".to_owned(),
+            kind: "live".to_owned(),
+            watched_at: 500,
+            position_secs: None,
+        });
+
+        let host = HostSession::start(
+            &host_id,
+            TransportMode::LoopbackOnly,
+            host_state,
+            SyncScope::ALL,
+            "Host".to_owned(),
+            BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+        let ticket = host.ticket().clone();
+        let host_task =
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+        let client_out = connect_and_sync(
+            &client_id,
+            TransportMode::LoopbackOnly,
+            SyncTarget::Ticket(ticket),
+            SyncState::empty(),
+            history_only,
+            "Client".to_owned(),
+            Duration::from_secs(10),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        let host_out = host_task.await.unwrap().unwrap();
+        assert_eq!(client_out.effective_scope, history_only);
+        assert_eq!(host_out.effective_scope, history_only);
+        // Client must NOT receive host's playlists when playlists=false.
+        assert!(client_out.merged.sources.is_empty());
+        assert_eq!(client_out.merged.watch_history.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn pre_auth_oversized_hello_does_not_abort_hosting_session() {
+        let host_id = SyncIdentity::generate().unwrap();
+        let attacker_id = SyncIdentity::generate().unwrap();
+        let good_client_id = SyncIdentity::generate().unwrap();
+
+        let host = HostSession::start(
+            &host_id,
+            TransportMode::LoopbackOnly,
+            SyncState::empty(),
+            SyncScope::ALL,
+            "Host".to_owned(),
+            BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+        let good_ticket = host.ticket().clone();
+        let (host_addr, _, _, _) =
+            build_dial_target(&SyncTarget::Ticket(good_ticket.clone())).unwrap();
+
+        let host_task =
+            tokio::spawn(host.wait_for_sync(Duration::from_secs(10), std::future::pending()));
+
+        // Attacker connects and claims a 10 MiB Hello frame (above MAX_CONTROL_FRAME_BYTES).
+        let attacker_ep = bind_endpoint(&attacker_id, TransportMode::LoopbackOnly, false)
+            .await
+            .unwrap();
+        let conn = attacker_ep.connect(host_addr, SYNC_ALPN).await.unwrap();
+        let (mut send, _recv) = conn.open_bi().await.unwrap();
+        let huge_len: u32 = 10 * 1024 * 1024;
+        let _ = send.write_all(&huge_len.to_be_bytes()).await;
+        let _ = send.finish();
+        attacker_ep.close().await;
+
+        // Host must still be alive and accept the real client right after.
+        let good_out = connect_and_sync(
+            &good_client_id,
+            TransportMode::LoopbackOnly,
+            SyncTarget::Ticket(good_ticket),
+            SyncState::empty(),
+            SyncScope::ALL,
+            "Good Client".to_owned(),
+            Duration::from_secs(10),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        let host_out = host_task.await.unwrap().unwrap();
+        assert_eq!(good_out.peer.endpoint_id, host_id.endpoint_id());
+        assert_eq!(host_out.peer.endpoint_id, good_client_id.endpoint_id());
+    }
 }

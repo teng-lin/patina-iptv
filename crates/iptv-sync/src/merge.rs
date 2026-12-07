@@ -567,4 +567,128 @@ mod tests {
         assert_eq!(merged_ab.sources[0].epg_url_updated_at, Some(500));
         assert_eq!(merged_ab, merged_ba);
     }
+
+    #[test]
+    fn merges_vod_progress_watch_time_overlays_favorites_and_custom_groups_deterministically() {
+        let mut a = SyncState::empty();
+        a.favorites.push(SyncedFavorite {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            position: 0,
+            added_at: 200,
+        });
+        a.channel_overlays.push(SyncedChannelOverlay {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            custom_name: Some("Old Name".to_owned()),
+            custom_number: Some(1),
+            hidden: false,
+            blocked: false,
+            epg_mode: None,
+            epg_source: None,
+            epg_channel: None,
+            updated_at: 100,
+        });
+        a.custom_groups.push(SyncedCustomGroup {
+            source_uid: "u1".to_owned(),
+            name: "Sports".to_owned(),
+            position: 0,
+            created_at: 300,
+            members: vec!["ch-1".to_owned(), "ch-2".to_owned()],
+        });
+        a.channel_watch_time.push(SyncedWatchTime {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            watched_ms: 5_000,
+        });
+        a.vod_progress.push(SyncedVodProgress {
+            source_uid: "u1".to_owned(),
+            kind: "movie".to_owned(),
+            content_id: "m1".to_owned(),
+            parent_id: None,
+            position_ms: 120_000,
+            duration_ms: Some(300_000),
+            completed: false,
+            last_episode_id: None,
+            updated_at: 500,
+        });
+
+        let mut b = SyncState::empty();
+        b.favorites.push(SyncedFavorite {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            position: 5,
+            added_at: 100,
+        });
+        b.favorites.push(SyncedFavorite {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-2".to_owned(),
+            position: 1,
+            added_at: 150,
+        });
+        b.channel_overlays.push(SyncedChannelOverlay {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            custom_name: Some("New Name".to_owned()),
+            custom_number: Some(7),
+            hidden: true,
+            blocked: false,
+            epg_mode: Some("none".to_owned()),
+            epg_source: None,
+            epg_channel: None,
+            updated_at: 200,
+        });
+        b.custom_groups.push(SyncedCustomGroup {
+            source_uid: "u1".to_owned(),
+            name: "Sports".to_owned(),
+            position: 0,
+            created_at: 150,
+            members: vec!["ch-2".to_owned(), "ch-3".to_owned()],
+        });
+        b.channel_watch_time.push(SyncedWatchTime {
+            source_uid: "u1".to_owned(),
+            channel_id: "ch-1".to_owned(),
+            watched_ms: 9_000,
+        });
+        // Equal updated_at tie-break: keep higher position_ms and completed = a || b.
+        b.vod_progress.push(SyncedVodProgress {
+            source_uid: "u1".to_owned(),
+            kind: "movie".to_owned(),
+            content_id: "m1".to_owned(),
+            parent_id: None,
+            position_ms: 90_000,
+            duration_ms: Some(300_000),
+            completed: true,
+            last_episode_id: None,
+            updated_at: 500,
+        });
+
+        let (merged, summary) = merge_states(&a, &b, SyncScope::ALL);
+        assert_eq!(summary.favorites_added, 1);
+        assert_eq!(summary.overlays_merged, 1);
+        assert_eq!(summary.custom_groups_merged, 1);
+        assert_eq!(summary.vod_progress_merged, 1);
+
+        assert_eq!(merged.favorites.len(), 2);
+        assert_eq!(merged.favorites[0].channel_id, "ch-1");
+        assert_eq!(merged.favorites[0].added_at, 100);
+        assert_eq!(merged.favorites[1].channel_id, "ch-2");
+        assert_eq!(
+            merged.channel_overlays[0].custom_name.as_deref(),
+            Some("New Name")
+        );
+        assert_eq!(
+            merged.custom_groups[0].members,
+            vec!["ch-1", "ch-2", "ch-3"]
+        );
+        assert_eq!(merged.custom_groups[0].created_at, 150);
+        assert_eq!(merged.channel_watch_time[0].watched_ms, 9_000);
+        assert_eq!(merged.vod_progress[0].position_ms, 120_000);
+        assert!(merged.vod_progress[0].completed);
+
+        // Repeated merge is strictly idempotent.
+        let (again, summary_again) = merge_states(&merged, &b, SyncScope::ALL);
+        assert_eq!(again, merged);
+        assert_eq!(summary_again.total_changes(), 0);
+    }
 }

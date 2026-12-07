@@ -503,4 +503,63 @@ mod tests {
         });
         owner.dispose();
     }
+
+    #[test]
+    fn peer_removal_clamps_focus_and_connecting_guards_duplicate_syncs() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (owner, store) = create_root(|| {
+            let port = Rc::new(FakeSyncPort::default());
+            let store = DeviceSyncStore::new(Rc::clone(&port) as Rc<dyn DeviceSyncPort>);
+            store.open();
+            store.on_runtime_status(SyncStatus {
+                phase: SyncPhase::Idle,
+                peers: vec![PairedPeer {
+                    endpoint_id: "peer-a".to_owned(),
+                    device_name: "TV".to_owned(),
+                    relay_url: None,
+                    last_synced_at: None,
+                }],
+                scope: SyncScope::ALL,
+            });
+            // Move focus onto PeerSync("peer-a").
+            store.key(Action::MoveDown); // TicketInput
+            store.key(Action::MoveDown); // ConnectAction
+            store.key(Action::MoveDown); // PeerSync("peer-a")
+            assert_eq!(store.focus(), SyncFocus::PeerSync("peer-a".to_owned()));
+
+            // Removing that peer clamps focus safely to Close.
+            store.on_runtime_status(SyncStatus {
+                phase: SyncPhase::Connecting,
+                peers: Vec::new(),
+                scope: SyncScope::ALL,
+            });
+            assert_eq!(store.focus(), SyncFocus::Close);
+
+            // While Connecting, sync_peer is ignored and connect_or_cancel cancels.
+            store.sync_peer("peer-a");
+            store.connect_or_cancel();
+            assert_eq!(port.events.borrow().as_slice(), &["load_peers", "cancel"]);
+
+            // While Hosting, toggle_host cancels instead of starting another host.
+            store.on_runtime_status(SyncStatus {
+                phase: SyncPhase::Hosting {
+                    ticket: "patina-sync:v1:synthetic".to_owned(),
+                    device_name: "TV".to_owned(),
+                },
+                peers: Vec::new(),
+                scope: SyncScope::ALL,
+            });
+            store.toggle_host();
+            assert_eq!(
+                port.events.borrow().as_slice(),
+                &["load_peers", "cancel", "cancel"]
+            );
+            store
+        });
+        owner.dispose();
+        // Calling store methods after root disposal must be a safe no-op.
+        store.on_runtime_status(SyncStatus::default());
+        assert!(!store.is_open());
+    }
 }

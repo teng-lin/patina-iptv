@@ -185,4 +185,25 @@ mod tests {
         assert_eq!(decoded.direct_addrs.len(), MAX_DIRECT_ADDRS);
         assert_eq!(decoded.device_name, "TV[31mName");
     }
+
+    #[test]
+    fn rejects_oversized_empty_id_and_bad_base64_tickets() {
+        let oversized = format!("{TICKET_PREFIX}{}", "A".repeat(MAX_TICKET_LEN + 1));
+        assert!(SyncTicket::decode(&oversized).is_err());
+        assert!(SyncTicket::decode(&format!("{TICKET_PREFIX}!!!not-base64!!!")).is_err());
+
+        let blank_id = SyncTicket {
+            endpoint_id: "   ".to_owned(),
+            relay_url: None,
+            direct_addrs: Vec::new(),
+            pairing_token: [0x22; 32],
+            device_name: "   \n\t  ".to_owned(),
+        };
+        assert!(SyncTicket::decode(&blank_id.encode().unwrap()).is_err());
+
+        let long_name = "📺".repeat(80);
+        let sanitized = sanitize_device_name(&long_name);
+        assert_eq!(sanitized.chars().count(), MAX_DEVICE_NAME_CHARS);
+        assert_eq!(sanitize_device_name(" \r\n\t "), "Patina device");
+    }
 }
