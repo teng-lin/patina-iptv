@@ -2424,9 +2424,57 @@ async fn hls_slow_first_byte_at_one_and_a_half_extinf_completes_without_abort() 
     input.shutdown().await;
 }
 
+/// Connect a player and wait for its reader to be registered at the current
+/// virtual instant. The blocking watchdog holds Tokio's clock while the OS
+/// delivers the loopback connection and request.
+async fn connect_waiting_relay(
+    shared: &Arc<Shared>,
+) -> (
+    tokio::net::TcpStream,
+    tokio::task::JoinHandle<io::Result<tokio::time::Instant>>,
+) {
+    let (connected, wait_for_connection) = std::sync::mpsc::channel::<()>();
+    let watchdog = tokio::task::spawn_blocking(move || {
+        let _ = wait_for_connection.recv_timeout(Duration::from_secs(2));
+    });
+    let reader_id = shared.lock().reader_id;
+    let connect = async {
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let weak = Arc::downgrade(shared);
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await?;
+            serve(socket, "/live.ts", weak, addr.port()).await?;
+            Ok(tokio::time::Instant::now())
+        });
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        loop {
+            let changed = shared.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if shared.lock().reader_id > reader_id {
+                return (client, server);
+            }
+            changed.await;
+        }
+    };
+    tokio::select! {
+        relay = connect => {
+            drop(connected);
+            relay
+        }
+        _ = watchdog => panic!("live relay did not register the player reader"),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
-    let _clock = pace_socket_clock();
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
         changed: Notify::new(),
@@ -2444,33 +2492,20 @@ async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
     let mut keep_alive_reader = LiveReader::new(shared.clone());
     sink.set_allowed_gap(Duration::from_secs(24));
     sink.write(&packet(1).repeat(16)).await.unwrap();
+    let first_burst = shared.lock().last_media_at.unwrap();
     let _ = keep_alive_reader.next().await.unwrap();
 
     // Advance 5 s into the gap (past the 2 s pre-roll TTL, so a new GET must
     // wait for burst 2 instead of receiving pre-roll).
     tokio::time::advance(Duration::from_secs(5)).await;
 
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    let weak = Arc::downgrade(&shared);
-    let server = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        let _ = serve(socket, "/live.ts", weak, addr.port()).await;
-    });
-    tokio::task::yield_now().await;
-
-    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
-    client
-        .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .await
-        .unwrap();
+    let (mut client, server) = connect_waiting_relay(&shared).await;
+    let _clock = pace_socket_clock();
 
     // Deliver burst 2 after 11 more seconds (11 s wait > 10 s base
     // FIRST_CHUNK_TIMEOUT, still inside 24 s allowed gap).
     let producer = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(11)).await;
+        tokio::time::sleep_until(first_burst + Duration::from_secs(16)).await;
         sink.write(&packet(2).repeat(16)).await.unwrap();
         sink
     });
@@ -2497,7 +2532,6 @@ async fn serve_waits_through_twelve_second_burst_gap_without_retiring_input() {
 
 #[tokio::test(start_paused = true)]
 async fn serve_returns_503_for_silent_input_within_bound() {
-    let _clock = pace_socket_clock();
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
         changed: Notify::new(),
@@ -2508,26 +2542,17 @@ async fn serve_returns_503_for_silent_input_within_bound() {
         b.last_media_at = Some(tokio::time::Instant::now());
         b.allowed_gap = Duration::from_secs(8);
     }
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    let weak = Arc::downgrade(&shared);
-    let server = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        let _ = serve(socket, "/live.ts", weak, addr.port()).await;
-    });
-    tokio::task::yield_now().await;
-
+    let (mut client, server) = connect_waiting_relay(&shared).await;
     let started = tokio::time::Instant::now();
-    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
-    client
-        .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    let _clock = pace_socket_clock();
+    let finished = tokio::time::timeout(FIRST_CHUNK_TIMEOUT + Duration::from_secs(1), server)
         .await
+        .expect("the relay must answer within the first-chunk deadline")
+        .unwrap()
         .unwrap();
+    let elapsed = finished - started;
     let mut response = Vec::new();
     client.read_to_end(&mut response).await.unwrap();
-    let elapsed = started.elapsed();
     let text = String::from_utf8_lossy(&response);
     assert!(
         text.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
@@ -2537,12 +2562,10 @@ async fn serve_returns_503_for_silent_input_within_bound() {
         elapsed >= FIRST_CHUNK_TIMEOUT && elapsed <= FIRST_CHUNK_TIMEOUT + Duration::from_secs(1),
         "expected 503 at ~10 s, got {elapsed:?}"
     );
-    server.abort();
 }
 
 #[tokio::test(start_paused = true)]
 async fn ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_credited_burst() {
-    let _clock = pace_socket_clock();
     let mut monitor = crate::recording::TsRateMonitor::new(tokio::time::Instant::now());
     let shared = Arc::new(Shared {
         buffer: Mutex::default(),
@@ -2609,25 +2632,11 @@ async fn ts_monitor_allowed_gap_stays_anchored_across_idle_ticks_and_covers_cred
 
     // A second GET arrives at t=5 s (past 2 s pre-roll TTL). Burst 2 arrives at
     // t=24 s (19 s wait > 10 s FIRST_CHUNK_TIMEOUT, still inside 25 s credit).
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    let weak = Arc::downgrade(&shared);
-    let server = tokio::spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
-        let _ = serve(socket, "/live.ts", weak, addr.port()).await;
-    });
-    tokio::task::yield_now().await;
-
-    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
-    client
-        .write_all(b"GET /live.ts HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .await
-        .unwrap();
+    let (mut client, server) = connect_waiting_relay(&shared).await;
+    let _clock = pace_socket_clock();
 
     let producer = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(19)).await;
+        tokio::time::sleep_until(t0 + Duration::from_secs(24)).await;
         sink.write(&packet(2).repeat(16)).await.unwrap();
         sink
     });
