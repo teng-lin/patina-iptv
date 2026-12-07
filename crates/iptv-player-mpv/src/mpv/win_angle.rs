@@ -1457,11 +1457,15 @@ mod tests {
             };
             if !fenced {
                 angle.fences = None;
+            } else if angle.fences.is_none() {
+                eprintln!("no GPU fences on this system: only the fallback is tested");
+                continue;
             }
             let Some(wrong) = mismatched_frames(&mut angle, slow_host) else {
                 return;
             };
             assert_eq!(wrong, 0, "fenced {fenced}, slow host {slow_host}");
+            assert_eq!(angle.fences.is_some(), fenced, "the fences stay in use");
         }
     }
 
