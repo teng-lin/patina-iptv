@@ -1338,6 +1338,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     restored(&mut app);
     let command = "id:playlist-menu-panel >> text:Reorder playlist";
     step(app.right_click("id:guide-groups >> role:tab[Beta]"));
+    step(app.wait_for("id:playlist-menu-panel >> text:Refresh Now"));
     assert_eq!(
         app.panel_texts("playlist-actions-list"),
         [
@@ -1359,7 +1360,9 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.press("id:organization-screen >> text:Cancel"));
     step(app.open_guide_groups());
     step(app.right_click("id:guide-groups >> role:tab[Beta]"));
+    step(app.wait_for("id:playlist-menu-panel >> text:Group order: Custom order"));
     step(app.press("id:playlist-menu-panel >> text:Group order: Custom order"));
+    step(app.wait_for("id:organization-sort >> text:Name (A–Z)"));
     step(app.press("id:organization-sort >> text:Name (A–Z)"));
     step(app.wait_for_gone("id:organization-sort", Duration::from_secs(5)));
     step(app.open_guide_groups());
@@ -1473,9 +1476,26 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
 
     let alpha_heading = "id:guide-groups >> role:tab[Alpha]";
     step(app.right_click(alpha_heading));
+    step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: Custom order"));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: Custom order"));
+    step(app.wait_for("id:menu-panel >> text:By date added"));
     step(app.press("id:menu-panel >> text:By date added"));
+    step(app.wait_for_gone(
+        "id:menu-panel >> text:By date added",
+        Duration::from_secs(5),
+    ));
+    step(app.wait_until(
+        "Alpha reordered above Beta",
+        Duration::from_secs(5),
+        |screen| {
+            let texts = screen.texts();
+            let alpha = texts.iter().position(|t| *t == "Alpha");
+            let beta = texts.iter().position(|t| *t == "Beta");
+            matches!((alpha, beta), (Some(a), Some(b)) if a < b)
+        },
+    ));
     step(app.right_click(alpha_heading));
+    step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.back());
     step(app.right_click("id:guide-groups >> role:tab[All playlists]"));
@@ -1483,8 +1503,11 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     assert_eq!(persisted(), [beta, alpha, gamma]);
     step(app.back());
     step(app.right_click(alpha_heading));
+    step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: By date added"));
+    step(app.wait_for("id:menu-panel >> text:Custom order"));
     step(app.press("id:menu-panel >> text:Custom order"));
+    step(app.wait_for_gone("id:menu-panel >> text:Custom order", Duration::from_secs(5)));
     restored(&mut app);
 
     // A TV remote can pick any heading even when it has no pointer.

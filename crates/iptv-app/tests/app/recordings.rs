@@ -748,6 +748,11 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
     step(app.press("text:A"));
     step(app.press("text:A"));
     step(app.wait_for_within("text:▶", Duration::from_secs(15)));
+    step(app.wait_outside(
+        "initial playback opened before Record",
+        Duration::from_secs(10),
+        || iptv_app::player_opens(0) > 0,
+    ));
     step(app.wait_for("label:Video"));
     step(app.press("label:Video"));
     step(app.wait_for("label:Record"));
@@ -758,11 +763,6 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
         .find(|n| n.test_id.as_deref() == Some("video-player"))
         .unwrap()
         .id;
-    step(app.wait_outside(
-        "initial playback opened before Record",
-        Duration::from_secs(10),
-        || iptv_app::player_opens(0) > 0,
-    ));
     let opens = iptv_app::player_opens(0);
     observation.observe("before start press", app.screen());
     step(app.press("label:Record"));
