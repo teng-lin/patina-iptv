@@ -151,6 +151,19 @@ fn saved_fixture_with_protection(
     (app, database, id, props)
 }
 
+fn wait_for_source(app: &mut Headless, props: &Arc<Mutex<HashMap<String, Value>>>) -> Value {
+    step(
+        app.wait_outside("recording source published", Duration::from_secs(5), || {
+            props
+                .lock()
+                .unwrap()
+                .get("source")
+                .is_some_and(|value| !value.is_null())
+        }),
+    );
+    props.lock().unwrap()["source"].clone()
+}
+
 #[test]
 fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfaces() {
     let Some(home) = isolated!() else { return };
@@ -161,16 +174,7 @@ fn saved_recording_resumes_seeks_paused_and_starts_again_without_changing_surfac
     step(app.wait_for("text:Delete recording"));
     step(app.press("text:Resume recording"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
-    step(
-        app.wait_outside("recording source published", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        }),
-    );
-    let source = props.lock().unwrap()["source"].clone();
+    let source = wait_for_source(&mut app, &props);
     assert_eq!(source["live"], false);
     let token = source["token"].as_u64().unwrap();
     let player = app
@@ -307,7 +311,7 @@ fn tv_saved_playback_returns_through_guide_preview_without_reopening_the_player(
     let (mut app, _, _, props) = saved_fixture(&home);
     step(app.press("id:recording-job"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
-    let source = props.lock().unwrap()["source"].clone();
+    let source = wait_for_source(&mut app, &props);
     let opens = iptv_app::player_opens(0);
     let player = app
         .screen()
@@ -415,7 +419,7 @@ fn back_returns_to_the_library_and_delete_handles_the_playing_file_after_consent
     }));
     step(app.press("id:recording-job"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
-    let source = props.lock().unwrap()["source"].clone();
+    let source = wait_for_source(&mut app, &props);
     let opens = iptv_app::player_opens(0);
     let player = app
         .screen()
@@ -522,7 +526,7 @@ fn a_saved_recording_grant_revoked_during_preparation_never_reaches_the_native_p
     let before = iptv_app::player_opens(0);
     let preparation = iptv_app::hold_source_preparation();
     step(app.press("id:recording-job"));
-    step(app.wait_for("id:parental-layer"));
+    step(app.wait_for("id:parental-layer >> text:Continue"));
     for digit in ["2", "4", "6", "8"] {
         step(app.press_key(digit));
     }
@@ -585,16 +589,7 @@ fn foreground_before_ready_reauthorizes_retained_recording_without_transport_err
     step(app.wait_for("text:Resume recording"));
     step(app.press("text:Resume recording"));
     step(app.wait_for_gone("id:recordings-screen", Duration::from_secs(10)));
-    step(
-        app.wait_outside("recording source published", Duration::from_secs(5), || {
-            props
-                .lock()
-                .unwrap()
-                .get("source")
-                .is_some_and(|value| !value.is_null())
-        }),
-    );
-    let source = props.lock().unwrap()["source"].clone();
+    let source = wait_for_source(&mut app, &props);
     let token = source["token"].as_u64().unwrap();
     let player = app
         .screen()

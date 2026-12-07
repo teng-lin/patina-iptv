@@ -90,10 +90,20 @@ fn finished_movie(home: crate::isolated::Home, pause_after_end: bool) {
     let surface = player(&app);
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
     step(app.wait_for("id:vod-screen"));
+    step(app.wait_for("label:/^Generated Aurora ·/"));
     step(app.press("label:/^Generated Aurora ·/"));
     step(app.wait_for("text:Play from beginning"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+    step(
+        app.wait_outside("VOD source published", Duration::from_secs(5), || {
+            props
+                .lock()
+                .unwrap()
+                .get("source")
+                .is_some_and(|value| !value.is_null())
+        }),
+    );
     let token = props.lock().unwrap()["source"]["token"].clone();
     let send = |app: &mut Headless, name: &str, data: serde_json::Value| {
         app.engine().control().dispatch_event(
