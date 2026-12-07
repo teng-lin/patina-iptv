@@ -511,7 +511,7 @@ impl Inner {
             let angle = &self.video.angle;
             let gpu = angle.borrow_mut().as_mut().map(|angle| angle.gpu());
             let mut timing = self.video.timing.borrow_mut();
-            timing.drew(dc, start, pip_view, gpu, &drawn);
+            timing.drew(self, dc, start, pip_view, gpu, &drawn);
         }
     }
 
@@ -592,6 +592,7 @@ impl Inner {
         if is_gpu {
             let mut gpu_failed: Option<&'static str> = None;
             let mut drew_generation: Option<u64> = None;
+            let mut fresh_frame = false;
             {
                 let mut angle_guard = self.video.angle.borrow_mut();
                 if let Some(angle) = angle_guard.as_mut() {
@@ -628,8 +629,8 @@ impl Inner {
                             if rc >= 0 {
                                 let finish = now_us();
                                 angle.finish_and_flip();
+                                fresh_frame = fresh;
                                 if let Some(drawn) = drawn.as_deref_mut() {
-                                    drawn.fresh = fresh;
                                     drawn.size = [width, height];
                                     drawn.finish_us = Some(now_us() - finish);
                                 }
@@ -667,6 +668,9 @@ impl Inner {
                                     );
                                 }
                                 drew_generation = angle.front_generation();
+                                if let Some(drawn) = drawn.as_deref_mut() {
+                                    drawn.fresh = fresh_frame;
+                                }
                             }
                             Ok(None) => {}
                             Err(()) => {
@@ -692,6 +696,7 @@ impl Inner {
         // Software fallback: render into CPU buffer and reuse a persistent D2D bitmap.
         let mut frame = self.video.frame.borrow_mut();
         let changed = (frame.width, frame.height) != (width, height);
+        let mut fresh_frame = false;
         if playing && (self.video.dirty.replace(false) || changed) {
             if changed {
                 frame.bitmaps.clear();
@@ -725,10 +730,7 @@ impl Inner {
             let rc = unsafe { ffi::mpv_render_context_render(render, params.as_mut_ptr()) };
             if rc >= 0 {
                 frame.generation = frame.generation.wrapping_add(1);
-                if let Some(drawn) = drawn {
-                    drawn.fresh = fresh;
-                    drawn.size = [width, height];
-                }
+                fresh_frame = fresh;
                 if pending_evidence && fresh {
                     self.video
                         .pending_first_render
@@ -802,6 +804,11 @@ impl Inner {
                     None,
                     None,
                 );
+            }
+            if let Some(drawn) = drawn {
+                // A failed upload draws the bitmap's older picture.
+                drawn.fresh = fresh_frame && bmp_gen == fgen;
+                drawn.size = [fw, fh];
             }
             if self.video.pending_first_render.get() == Some((current_token, bmp_gen)) {
                 self.video.pending_first_render.set(None);

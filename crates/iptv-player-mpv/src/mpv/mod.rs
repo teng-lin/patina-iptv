@@ -824,11 +824,15 @@ impl Inner {
         // SAFETY: the render context is live and owned by this thread, with
         // the platform's GL context, if any, current.
         let update = unsafe { ffi::mpv_render_context_update(render) };
+        if request.is_some() {
+            // Read before the update, so this call covers it. Without a frame,
+            // an earlier draw took the frame before its request was noted.
+            self.waker.frame_request.consume(pending_since);
+        }
         if !wanted || update & ffi::MPV_RENDER_UPDATE_FRAME == 0 {
             return false;
         }
         if let Some(request) = request {
-            self.waker.frame_request.consume(pending_since);
             *request = pending_since;
         }
         let mut frame = ffi::mpv_render_frame_info {

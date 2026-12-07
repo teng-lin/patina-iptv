@@ -117,7 +117,8 @@ impl Trace {
                     .intersects(gdk::ToplevelState::MINIMIZED | gdk::ToplevelState::SUSPENDED)
             });
         if !area.is_mapped() || area.width() <= 0 || area.height() <= 0 || suspended {
-            *self = Self::default();
+            self.timing.restart();
+            self.pending.clear();
             return false;
         }
         if !self.timing.has_drawn() {

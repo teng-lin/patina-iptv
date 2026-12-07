@@ -26,7 +26,7 @@ use super::frame_timing::{self, Surface, now_us};
 /// What one draw did, filled in where mpv renders.
 #[derive(Default)]
 pub(super) struct Drawn {
-    /// A new picture of the stream was rendered.
+    /// A new picture of the stream reached Direct2D.
     pub fresh: bool,
     pub requested_at: i64,
     pub size: [i32; 2],
@@ -57,6 +57,7 @@ impl Timing {
     /// `dc` drew a fresh frame from `start` to now.
     pub(super) fn drew(
         &mut self,
+        player: &Inner,
         dc: &ID2D1DeviceContext,
         start: i64,
         popup: bool,
@@ -82,6 +83,10 @@ impl Timing {
         self.scale = f64::from(dpi) / 96.0;
         self.angle = gpu.is_some();
         self.gpu = gpu.or(Some("software"));
+        if !self.trace.has_drawn() {
+            // The baseline: waits while tuning or hidden are not this window's.
+            player.waker.frame_request.take_main_wait();
+        }
         self.trace.drew(start, end, drawn.requested_at, drawn.size);
         self.max_finish_us = self.max_finish_us.max(drawn.finish_us);
     }
