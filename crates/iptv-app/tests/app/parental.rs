@@ -704,10 +704,9 @@ mod hidden_window {
 
     #[component]
     fn WindowHarness() -> impl IntoElement {
-        let window = nsh_core::element::desktop::main_window();
         let _timer = set_interval(Duration::from_millis(10), move || {
             if REOPEN.swap(false, Ordering::SeqCst) {
-                window.focus();
+                iptv_app::reopen_main_window_for_test();
             }
         });
         <iptv_app::App as nsh_core::element::Component>::element(())

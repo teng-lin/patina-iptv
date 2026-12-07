@@ -2080,8 +2080,9 @@ fn desktop_menu_bar_matches_recorded_items() {
     // 2. Enabled state of every decoded action (both New window disabled and enabled),
     // verified on Linux as well as macOS via Headless popup_menu decoding.
     for new_window_enabled in [false, true] {
-        let root =
-            Root::new::<DesktopPopupFixture>(move || DesktopPopupProps { new_window_enabled });
+        let root = nsh_testing::windowed_root_with::<DesktopPopupFixture>(move || {
+            DesktopPopupProps { new_window_enabled }
+        });
         let mut config = nsh_engine::EngineConfig::new(root);
         config.environment.idiom = nsh_core::platform::Idiom::Desktop;
         config.environment.os = nsh_core::platform::Os::MacOs;

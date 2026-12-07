@@ -15,7 +15,6 @@ use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
 use iptv_providers::secret::SecretUrl;
 use iptv_runtime::data::{Job, Purpose, Update};
 use iptv_runtime::model::DatabaseKey;
-use nsh_core::element::Root;
 use nsh_core::prelude::*;
 
 use super::{FixtureStores, HOST_WAIT};
@@ -263,7 +262,7 @@ fn run_watch_time_scenario(scenario: Scenario) -> Vec<String> {
     *lock(&RESULT) = None;
     *lock(&PANIC) = None;
 
-    let root = Root::new::<WatchTimeHost>(|| ());
+    let root = nsh_testing::windowed_root::<WatchTimeHost>();
     let mut config = nsh_engine::EngineConfig::new(root);
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;

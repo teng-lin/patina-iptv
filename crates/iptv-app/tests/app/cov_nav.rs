@@ -290,8 +290,8 @@ fn guide_keys(app: &mut Headless) {
     step(app.press_key("up"));
     step(app.press_key("enter"));
     step(app.wait_for(FIELD));
-    assert!(app.screen().matches("role:grid[News]").unwrap());
     close_search(app);
+    assert!(app.screen().matches("role:grid[News]").unwrap());
     // From Search down past TV: with only an M3U playlist, which never
     // carries movies or shows, Movies and Shows are not offered;
     // Recordings and Settings follow (the playlists are in the settings).

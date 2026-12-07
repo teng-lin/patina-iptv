@@ -561,16 +561,12 @@ fn start_portal_with_options(
 fn stopping_cast_while_a_stalker_link_is_pending_cancels_the_portal_request() {
     let Some(home) = isolated!() else { return };
     iptv_app::install_test_cast_port(Arc::new(PendingCastPort));
-    let (mut app, state) = start_portal(&home);
-    app.set_environment("a desktop", |e| {
-        e.idiom = nsh_core::platform::Idiom::Desktop;
-        e.os = if cfg!(target_os = "macos") {
-            nsh_core::platform::Os::MacOs
-        } else {
-            nsh_core::platform::Os::Linux
-        };
-    })
-    .unwrap();
+    let os = if cfg!(target_os = "macos") {
+        nsh_core::platform::Os::MacOs
+    } else {
+        nsh_core::platform::Os::Linux
+    };
+    let (mut app, state) = start_portal_on(&home, Some(os));
     crate::isolated::wait_outside(&mut app, "local slow link", WAIT, || {
         state.0.lock().unwrap().asked_count == 1
     })

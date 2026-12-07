@@ -141,6 +141,11 @@ fn manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty() {
     let row = "id:settings-content >> role:checkbox[/^Synthetic personalization/]";
     step(app.wait_for(manage));
     step(app.press(row));
+    // Hiding the sole enabled playlist opens the playlists screen over
+    // Settings; close it so Settings is uncovered again.
+    step(app.wait_for("id:playlists-screen"));
+    step(app.back());
+    step(app.wait_for_gone("id:playlists-screen", Duration::from_secs(5)));
     step(app.wait_until(
         "the sole playlist is hidden",
         Duration::from_secs(5),

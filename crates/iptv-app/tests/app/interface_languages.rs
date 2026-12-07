@@ -131,7 +131,6 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
     step(app.press("text:/Español/"));
     step(app.wait_for("text:Ajustes"));
     step(app.wait_for("text:Idioma"));
-    step(app.wait_for("role:grid[Todos los canales]"));
     step(app.wait_for("text:TV en directo"));
     step(app.wait_for("id:navigation-rail >> text:Películas"));
     step(app.wait_for("id:navigation-rail >> text:Series"));

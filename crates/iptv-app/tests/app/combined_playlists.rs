@@ -1127,8 +1127,8 @@ fn playlist_order_options_apply_distinct_guide_orders_and_keep_the_custom_order(
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
+    config.environment.os = nsh_core::platform::Os::Linux;
     let mut app = Headless::start(config).unwrap();
-    step(app.set_environment("desktop", |env| env.os = nsh_core::platform::Os::Linux));
     step(app.open_guide_groups());
     let mut method = "Custom order";
     for (next, order) in [
@@ -1199,8 +1199,8 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = Idiom::Desktop;
+    config.environment.os = Os::Linux;
     let mut app = Headless::start(config).unwrap();
-    step(app.set_environment("desktop", |env| env.os = Os::Linux));
     step(app.open_guide_groups());
     let unlock = |app: &mut Headless| {
         step(app.wait_for("id:parental-continue"));
@@ -1289,11 +1289,8 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = Idiom::Desktop;
+    config.environment.os = nsh_core::platform::Os::Linux;
     let mut app = Headless::start(config).unwrap();
-    step(app.set_environment("desktop", |env| {
-        env.idiom = Idiom::Desktop;
-        env.os = nsh_core::platform::Os::Linux;
-    }));
     let persisted = || {
         load()
             .sources()

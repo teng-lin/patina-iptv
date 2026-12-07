@@ -63,12 +63,6 @@ use crate::{IOS, Input, ViewMode};
 
 #[component]
 pub fn App() -> impl IntoElement {
-    nsh_core::element::desktop::window()
-        .id("main")
-        .content(app_content)
-}
-
-fn app_content() -> impl IntoElement {
     host::diagnostics::install();
     startup::mark("rust root");
     host::log_library_base();
@@ -77,14 +71,18 @@ fn app_content() -> impl IntoElement {
         Ok(directory) => directory,
         Err(error) => {
             log::error!("iptv storage initialization failed: {error}");
-            return view()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(text(i18n::tr("Private app storage is unavailable")))
-                .child(text(i18n::tr(
-                    "Check your home directory and file permissions, then reopen Patina.",
-                )))
+            return nsh_core::element::desktop::window()
+                .id("main")
+                .content(move || {
+                    view()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .child(text(i18n::tr("Private app storage is unavailable")))
+                        .child(text(i18n::tr(
+                            "Check your home directory and file permissions, then reopen Patina.",
+                        )))
+                })
                 .into_element();
         }
     };
@@ -93,11 +91,15 @@ fn app_content() -> impl IntoElement {
     runtime_owner::install_root(owner);
     if let Err(error) = runtime().lock_storage() {
         let message = error.message();
-        return view()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .child(text(i18n::tr(message)))
+        return nsh_core::element::desktop::window()
+            .id("main")
+            .content(move || {
+                view()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(text(i18n::tr(message)))
+            })
             .into_element();
     }
     // The host stop callback can flush this root as soon as it owns storage.
@@ -150,40 +152,64 @@ fn app_content() -> impl IntoElement {
         Some(Ok(())) => !minimum_elapsed.get(),
         Some(Err(_)) => false,
     };
-    let input = stored(None);
-    input::window(view().flex_1().test_id("remote-input-root"), input)
-        .child(
-            view()
-                .flex_1()
-                .accessibility_elements_hidden(splash)
-                .child(dynamic(move || {
-                    let result = outcome.get();
-                    // Only the one-shot outcome controls this branch. Reads while building
-                    // ReadyApp must not subscribe the branch and recreate its video surface.
-                    untracked(move || match result {
-                        None => view()
-                            .flex_1()
-                            .items_center()
-                            .justify_center()
-                            .into_element(),
-                        Some(Err(message)) => view()
-                            .flex_1()
-                            .items_center()
-                            .justify_center()
-                            .child(text(i18n::tr("Saved data could not be recovered")))
-                            .child(text(i18n::tr(message)))
-                            .child(text(i18n::tr("Close Patina and try opening it again.")))
-                            .into_element(),
-                        Some(Ok(())) => ready_app(input).into_element(),
-                    })
-                })),
-        )
-        .child(when(splash, startup_view::splash))
-        .into_element()
+    let main_ui = signal(None::<nsh_core::prelude::Owner>);
+    let main_window = nsh_core::element::desktop::window()
+        .id("main")
+        .content(move || {
+            let input = stored(None);
+            input::window(view().flex_1().test_id("remote-input-root"), input)
+                .child(
+                    view()
+                        .flex_1()
+                        .accessibility_elements_hidden(splash)
+                        .child(dynamic(move || {
+                            let result = outcome.get();
+                            // Only the one-shot outcome controls this branch. Reads while building
+                            // ReadyApp must not subscribe the branch and recreate its video surface.
+                            untracked(move || match result {
+                                None => view()
+                                    .flex_1()
+                                    .items_center()
+                                    .justify_center()
+                                    .into_element(),
+                                Some(Err(message)) => view()
+                                    .flex_1()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(text(i18n::tr("Saved data could not be recovered")))
+                                    .child(text(i18n::tr(message)))
+                                    .child(text(i18n::tr("Close Patina and try opening it again.")))
+                                    .into_element(),
+                                Some(Ok(())) => ready_app(input, main_ui).into_element(),
+                            })
+                        })),
+                )
+                .child(when(splash, startup_view::splash))
+        });
+    if desktop::DESKTOP {
+        // Desktop secondary player windows are sibling top-level scenes under
+        // the hidden app host so hiding the main window never hides them (#2307).
+        view()
+            .flex_1()
+            .child(main_window)
+            .child(when(
+                move || main_ui.get().is_some(),
+                move || {
+                    let ui = main_ui.get_untracked().expect("main UI owner");
+                    player_windows::windows(ui, go_back, install_secondary_window_stores)
+                },
+            ))
+            .into_element()
+    } else {
+        main_window.into_element()
+    }
 }
 
 /// Constructed once after recovery; all player surfaces belong to this owner.
-fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
+fn ready_app(
+    input: Stored<Option<input::InputScope>>,
+    main_ui: Signal<Option<nsh_core::prelude::Owner>>,
+) -> impl IntoElement {
     let diagnostics = host::diagnostics::activate_storage(&data::data_dir());
     settings::load();
     startup::mark("settings loaded");
@@ -191,6 +217,7 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
     let device_bridge = device_wiring::bridge();
     let shared = crate::root::shared::build_shared_store();
     let ui = nsh_core::prelude::Owner::current();
+    main_ui.set(Some(ui));
     let chrome = crate::root::chrome::build_chrome_store(ui, shared.settings_facts());
     let (player_store, main_player) = crate::root::player::build_player_store();
     let guide_store = crate::root::guide::build_guide_store(ui);
@@ -732,11 +759,6 @@ fn ready_app(input: Stored<Option<input::InputScope>>) -> impl IntoElement {
                     .inset_0()
                     .child(pip_window::chrome(pip, touch))
             },
-        ))
-        .child(player_windows::windows(
-            ui,
-            go_back,
-            install_secondary_window_stores,
         ))
 }
 
@@ -1322,7 +1344,7 @@ mod window_test {
     struct SecondaryConstructionProbe(Rc<dyn Fn(Owner)>);
 
     pub(crate) fn install_main_for_window_test() {
-        let _ = ready_app(stored(None));
+        let _ = ready_app(stored(None), signal(None));
     }
 
     pub(crate) fn install_secondary_for_window_test(

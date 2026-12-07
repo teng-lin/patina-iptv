@@ -149,6 +149,22 @@ impl Headless {
         self.0.press(selector)
     }
 
+    pub fn long_press(&mut self, selector: &str) -> Result<(), String> {
+        self.ready_for_input()?;
+        self.0.long_press(selector)
+    }
+
+    pub fn wait_for_dialog(&mut self, timeout: Duration) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + timeout;
+        while self.0.pending_dialog().is_none() {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                return Err(format!("no alert dialog opened within {timeout:?}"));
+            };
+            self.0.next_change(left.min(Duration::from_millis(50)))?;
+        }
+        Ok(())
+    }
+
     pub fn drag(
         &mut self,
         selector: &str,

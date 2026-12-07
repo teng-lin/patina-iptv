@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use iptv_presentation::lists::{ALL, ChannelList};
-use nsh_core::element::{Root, create_root};
+use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 
 use super::{NoTasks, cast, chooser, menu, search};
@@ -375,7 +375,7 @@ pub(crate) fn run_headless_async(
     *lock(&ASYNC_SETUP) = Some(Box::new(setup));
     *lock(&ASYNC_PANIC) = None;
 
-    let root = Root::new::<AsyncHost>(|| ());
+    let root = nsh_testing::windowed_root::<AsyncHost>();
     let mut config = nsh_engine::EngineConfig::new(root);
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;
@@ -408,7 +408,7 @@ pub(crate) fn run_headless_timer(
     *lock(&TIMER_AFTER) = None;
     *lock(&TIMER_PANIC) = None;
 
-    let root = Root::new::<TimerHost>(|| ());
+    let root = nsh_testing::windowed_root::<TimerHost>();
     let mut config = nsh_engine::EngineConfig::new(root);
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;

@@ -15,7 +15,6 @@ use iptv_providers::model::{M3uSourceConfig, Source, SourceConfig};
 use iptv_providers::secret::SecretUrl;
 use iptv_runtime::data::{Job, Purpose, Update};
 use iptv_runtime::model::DatabaseKey;
-use nsh_core::element::Root;
 use nsh_core::prelude::*;
 
 use super::HOST_WAIT;
@@ -249,7 +248,7 @@ pub(super) fn run_seeded_async(
     *lock(&OPTS) = opts;
     *lock(&PANIC) = None;
 
-    let root = Root::new::<SeededAsyncHost>(|| ());
+    let root = nsh_testing::windowed_root::<SeededAsyncHost>();
     let mut config = nsh_engine::EngineConfig::new(root);
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;
@@ -343,7 +342,7 @@ pub(super) fn run_seeded_clock(
     *lock(&OPTS) = opts;
     *lock(&PANIC) = None;
 
-    let root = Root::new::<SeededClockHost>(|| ());
+    let root = nsh_testing::windowed_root::<SeededClockHost>();
     let mut config = nsh_engine::EngineConfig::new(root);
     config.environment.idiom = nsh_core::platform::Idiom::Desktop;
     config.environment.os = nsh_core::platform::Os::Linux;

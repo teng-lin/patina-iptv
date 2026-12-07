@@ -90,13 +90,12 @@ static MINIMIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// The app, with a way to bring its hidden main window back.
 #[component]
 fn WindowHarness() -> impl IntoElement {
-    let window = nsh_core::element::desktop::main_window();
     let _timer = set_interval(Duration::from_millis(10), move || {
         if REOPEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            window.focus();
+            iptv_app::reopen_main_window_for_test();
         }
         if MINIMIZE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            window.minimize();
+            iptv_app::minimize_main_window_for_test();
         }
     });
     <iptv_app::App as nsh_core::element::Component>::element(())
@@ -487,11 +486,25 @@ fn the_wheel_scrolls_posters_and_a_right_click_on_one_plays_nothing() {
 
 /// The channel list's rows on screen ("12  Desk 12").
 fn list_rows(app: &Headless) -> Vec<String> {
-    let mut rows: Vec<String> = app
-        .screen()
-        .layout_nodes()
+    let nodes = app.screen().layout_nodes();
+    let viewport = nodes
+        .iter()
+        .find(|n| n.test_id.as_deref() == Some("channel-list"))
+        .map(|n| {
+            (
+                n.bounds.origin.y.0,
+                n.bounds.origin.y.0 + n.bounds.size.height.0,
+            )
+        });
+    let mut rows: Vec<String> = nodes
         .into_iter()
         .filter(|n| !n.hidden)
+        .filter(|n| {
+            viewport.is_none_or(|(top, bottom)| {
+                let y = n.bounds.origin.y.0;
+                y + n.bounds.size.height.0 > top && y < bottom
+            })
+        })
         .filter_map(|n| {
             let text = n.text.as_ref()?.text.text.to_string();
             text.contains("  Desk ").then_some(text)
