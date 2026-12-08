@@ -24,6 +24,7 @@ INSPECTION = "foundation_inspection::a_hundred_thousand_channel_analysis_keeps_d
 LATENCY = "store_latency::guide_input_stays_under_budget_while_the_database_writer_is_locked"
 BUSY_READER = "store_latency::a_store_read_does_not_wait_for_a_busy_writer"
 GTK_LIFECYCLE = "native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss"
+GTK_BACK_INPUT = "native_back_keys_and_button_go_back_in_the_main_window"
 WAYLAND_CADENCE = "native_wayland_video_keeps_up_with_60hz_presentation"
 COVERAGE_FEATURES = "iptv-runtime/test-support,iptv-app/test-support"
 WASM_CLIPPY = ("cargo", "clippy", "--locked", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings")
@@ -47,7 +48,8 @@ APP_TEST_THREADS = {"macos": MACOS_APP_TEST_THREADS, "windows": WINDOWS_APP_TEST
 # Measured on master and PRs (2026-11-24): core 10.0-14.1 min, app 9.6-10.3 min.
 # The four lints below average about 40 s on the core part.
 APP_STACK_LINTS = ("runtime-wasm", "app-wasm", "web-adapters-wasm", "tizen-nsh-wasm")
-APP_PART_STEPS = ("app-tests", *APP_STACK_LINTS, "busy-guide-navigation", "busy-store-reader", "native-gtk-lifecycle")
+APP_PART_STEPS = ("app-tests", *APP_STACK_LINTS, "busy-guide-navigation", "busy-store-reader", "native-gtk-lifecycle",
+                  "native-gtk-back-input")
 HARNESS_STEPS = ("workspace-tests", "app-tests")
 # Source-scanning tests inspect repository files and have no host-specific code;
 # run them on Linux only (and skip them in coverage).
@@ -269,6 +271,10 @@ def plan(root=ROOT, release=False, tier="full", host="linux", test_threads=None,
         steps.append(step("workspace-doctests", "cargo", "test", *test_args, "--doc", "--", "--format=pretty"))
         steps.append(step("native-gtk-lifecycle", sys.executable, "tools/ci/run-xvfb.py",
                           "cargo", "test", *test_args, "--test", "native_player", GTK_LIFECYCLE,
+                          "--", "--ignored", "--exact", "--format=pretty"))
+        # Real X11 key and button events: the headless scenarios call Back directly.
+        steps.append(step("native-gtk-back-input", sys.executable, "tools/ci/run-xvfb.py",
+                          "cargo", "test", *test_args, "--test", "native_player", GTK_BACK_INPUT,
                           "--", "--ignored", "--exact", "--format=pretty"))
     # Test-support builds must never replace the final production configuration.
     steps.extend(app_build_steps)
