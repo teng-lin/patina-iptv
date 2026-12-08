@@ -247,6 +247,30 @@ pub(crate) fn set_in(
     })
 }
 
+/// Turns on the parental `switches`, all or none, and waits until they are
+/// saved. Allowed without the PIN: it only ever protects more.
+#[cfg(feature = "native")]
+pub(crate) async fn protect(
+    owner: &std::rc::Rc<super::Runtime>,
+    switches: Vec<(&'static str, Value)>,
+) -> Result<(), SaveError> {
+    let Some((first, _)) = switches.first() else {
+        return Ok(());
+    };
+    let (reply, done) = oneshot::channel();
+    let turn_on = |next: &mut Settings| {
+        let mut changes = Vec::new();
+        for (key, value) in &switches {
+            changes.extend(next.set(key, value.clone())?);
+        }
+        Ok(changes)
+    };
+    apply_with_reply(owner, first, turn_on, Some(reply))?;
+    done.await
+        .unwrap_or(Err(WriteError::Storage(std::io::ErrorKind::Interrupted)))
+        .map_err(SaveError::from)
+}
+
 /// Drops the own settings of deleted playlist `source`: a later playlist
 /// given the same id starts from the global ones.
 pub(crate) fn forget_playlist(

@@ -70,12 +70,6 @@ pub static COMMANDS: &[Command] = &[
     Command::new(
         S::General,
         "privacy",
-        "general.sync_devices",
-        key("Share playlists, favorites and watch history directly with another Patina device."),
-    ),
-    Command::new(
-        S::General,
-        "privacy",
         "general.backup",
         key(
             "Write playlists with their logins, settings and history to an unencrypted backup file.",
@@ -142,6 +136,18 @@ pub static COMMANDS: &[Command] = &[
         "",
         "playlists.add",
         key("Open the add-playlist wizard."),
+    ),
+    Command::new(
+        S::Playlists,
+        "",
+        "playlists.share_library",
+        key("Copy playlists, favorites and watch history from this device to another one running Patina."),
+    ),
+    Command::new(
+        S::Playlists,
+        "",
+        "playlists.import_library",
+        key("Copy playlists, favorites and watch history from another device running Patina."),
     ),
     Command::new(
         S::Playlists,

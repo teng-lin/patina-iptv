@@ -96,9 +96,12 @@ struct Displays {
     request: Signal<DisplayModeProps>,
 }
 
+type Reported = (Signal<Report>, Displays, Signal<Option<String>>);
+
 thread_local! {
-    /// The observer's reports: the device report, and the display's.
-    static REPORTED: Cell<Option<(Signal<Report>, Displays)>> = const { Cell::new(None) };
+    /// The observer's reports: the device report, the display's, and the name
+    /// the device's user gave it.
+    static REPORTED: Cell<Option<Reported>> = const { Cell::new(None) };
     static ACCESSIBILITY: Cell<Option<Signal<Accessibility>>> = const { Cell::new(None) };
 }
 
@@ -127,6 +130,11 @@ pub(crate) fn request_display_mode(props: DisplayModeProps) {
     }
 }
 
+/// The name the device's user gave it, where the host reports one (reactive).
+pub(crate) fn name() -> Option<String> {
+    REPORTED.with(Cell::get)?.2.get()
+}
+
 fn accessibility() -> Accessibility {
     ACCESSIBILITY
         .with(Cell::get)
@@ -153,7 +161,7 @@ pub fn assistive() -> bool {
 /// root mounts, it is the build's ([`crate::host::BUILT`]).
 pub fn host() -> Host {
     let mut host = built();
-    let Some((reported, _)) = REPORTED.with(Cell::get) else {
+    let Some((reported, ..)) = REPORTED.with(Cell::get) else {
         return host;
     };
     if crate::host::IPAD {
@@ -329,12 +337,13 @@ pub(crate) fn bridge(on_host_event: impl Fn(&NativeEvent) + Copy + 'static) -> V
     let reported = signal(Report::default());
     let accessibility = signal(Accessibility::default());
     ACCESSIBILITY.with(|cell| cell.set(Some(accessibility)));
+    let name = signal(None);
     let displays = Displays {
         facts: signal(None),
         report: signal(None),
         request: signal(DisplayModeProps::default()),
     };
-    REPORTED.with(|cell| cell.set(Some((reported, displays))));
+    REPORTED.with(|cell| cell.set(Some((reported, displays, name))));
     let observed = observed();
     view()
         .absolute()
@@ -370,6 +379,11 @@ pub(crate) fn bridge(on_host_event: impl Fn(&NativeEvent) + Copy + 'static) -> V
                                 }
                             }
                             Ok(DeviceEvent::Device(data)) => {
+                                if let Some(reported) = data["name"].as_str()
+                                    && name.with_untracked(|n| n.as_deref() != Some(reported))
+                                {
+                                    name.set(Some(reported.to_owned()));
+                                }
                                 let next = parse(&data, reported.get_untracked());
                                 if next != reported.get_untracked() {
                                     log::info!(

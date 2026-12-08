@@ -63,7 +63,6 @@ pub const COMMANDS: &[&str] = &[
     "parental.change_pin",
     "general.check_updates",
     "about.privacy_policy",
-    "general.sync_devices",
     "general.backup",
     "general.restore",
     "general.send_logs",
@@ -75,6 +74,8 @@ pub const COMMANDS: &[&str] = &[
     "playlists.manage",
     "playlists.show_all",
     "playlists.add",
+    "playlists.share_library",
+    "playlists.import_library",
     "playlists.update_all",
     "playlists.reorder",
 ];
@@ -274,7 +275,9 @@ pub fn offer(device: Device, key: &str) -> Offer {
     if !crate::host::HAS_WORKERS && key.starts_with("recordings.") {
         return Offer::Hidden;
     }
-    if key == "general.sync_devices" && !crate::host::HAS_WORKERS {
+    if matches!(key, "playlists.share_library" | "playlists.import_library")
+        && !crate::host::HAS_WORKERS
+    {
         return Offer::Hidden;
     }
     if matches!(key, "general.backup" | "general.restore") && !crate::root::backup::offered(key) {
@@ -318,7 +321,7 @@ pub fn offer(device: Device, key: &str) -> Offer {
             return Offer::Hidden;
         }
     }
-    if key == "playlists.manage"
+    if matches!(key, "playlists.manage" | "playlists.share_library")
         && !crate::wiring::runtime_owner::runtime()
             .playlists()
             .is_ok_and(|rows| !rows.is_empty())

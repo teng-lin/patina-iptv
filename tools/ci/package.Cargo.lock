@@ -3432,14 +3432,17 @@ dependencies = [
 name = "iptv-sync"
 version = "0.2.3-beta.2"
 dependencies = [
- "base64 0.22.1",
+ "blake3",
+ "data-encoding",
  "getrandom 0.4.4",
  "iroh",
  "log",
+ "mdns-sd",
  "qrcodegen",
  "rqrr",
  "serde",
  "serde_json",
+ "spake2",
  "subtle",
  "tokio",
  "zeroize",
@@ -7627,6 +7630,19 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 7.0.8",
+]
+
+[[package]]
+name = "spake2"
+version = "0.5.0-pre.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d5601a88f45d069ad786f75c4fb13e7f127b0aadda913fb2cd65948d3c9a561"
+dependencies = [
+ "curve25519-dalek",
+ "getrandom 0.4.4",
+ "hkdf 0.13.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
-//! QR code encoding (SVG) and decoding for Patina device sync pairing tickets.
+//! Drawing a [`SyncTicket`]'s code as a QR symbol (SVG) and reading it back
+//! from a camera.
 //!
-//! Encoding and grayscale decoding are portable (`wasm32-unknown-unknown`-safe).
-//! JPEG decoding for mobile camera captures is enabled with the `native` feature.
+//! Drawing and reading gray images build for `wasm32-unknown-unknown`; reading
+//! a JPEG photo needs the `native` feature.
 
 use std::fmt::Write as _;
 
@@ -18,23 +19,19 @@ const MAX_DECODE_DIMENSION: usize = 8192;
 
 /// Encodes `ticket` into a self-contained SVG QR code with a white quiet zone.
 ///
-/// Uses Medium error correction when the payload fits, falling back to Low for
-/// unusually long tickets (for example, hosts with many LAN address hints).
-///
 /// # Errors
 /// Returns [`SyncError::InvalidTicket`] if `ticket` is empty, exceeds
 /// [`MAX_TICKET_LEN`], or cannot fit in a QR symbol.
 pub fn encode_qr_svg(ticket: &str) -> Result<String, SyncError> {
     let trimmed = ticket.trim();
     if trimmed.is_empty() {
-        return Err(SyncError::InvalidTicket("pairing code is empty"));
+        return Err(SyncError::InvalidTicket("the code is empty"));
     }
     if trimmed.len() > MAX_TICKET_LEN {
-        return Err(SyncError::InvalidTicket("pairing code is too long"));
+        return Err(SyncError::InvalidTicket("the code is too long"));
     }
     let qr = QrCode::encode_text(trimmed, QrCodeEcc::Medium)
-        .or_else(|_| QrCode::encode_text(trimmed, QrCodeEcc::Low))
-        .map_err(|_| SyncError::InvalidTicket("pairing code is too large for a QR code"))?;
+        .map_err(|_| SyncError::InvalidTicket("the code is too long"))?;
     Ok(qr_to_svg(&qr))
 }
 
@@ -68,13 +65,15 @@ fn qr_to_svg(qr: &QrCode) -> String {
     svg
 }
 
-/// Detects and decodes a Patina device sync pairing code from an 8-bit
-/// grayscale (`width * height`) image buffer.
+/// Images up to this many pixels a side are also read at twice their size,
+/// for a code that is small or out of focus.
+const MAX_DOUBLED_SIDE: usize = 1080;
+
+/// Reads a Patina library code off an 8-bit gray `width * height` image.
 ///
 /// # Errors
-/// Returns [`SyncError::InvalidTicket`] if the dimensions are invalid, no QR
-/// code is detected, or none of the detected QR codes is a valid Patina sync
-/// pairing ticket.
+/// Returns [`SyncError::InvalidTicket`] if the dimensions are invalid or the
+/// image shows no Patina code.
 pub fn decode_ticket_from_luma(
     width: usize,
     height: usize,
@@ -83,8 +82,120 @@ pub fn decode_ticket_from_luma(
     if width == 0 || height == 0 || width.checked_mul(height) != Some(luma.len()) {
         return Err(SyncError::InvalidTicket("invalid QR image dimensions"));
     }
+    let image = Gray {
+        width,
+        pixels: luma.into(),
+    };
+    // The reader alone misses about a third of sharp, well-lit codes: which
+    // ones changes with every few pixels of size, and with the preparation.
+    read(&image.black_and_white())
+        .or_else(|_| read(&image))
+        .or_else(|err| {
+            if width.max(height) > MAX_DOUBLED_SIDE {
+                return Err(err);
+            }
+            read(&image.doubled().black_and_white()).map_err(|_| err)
+        })
+}
+
+/// [`decode_ticket_from_luma`] for the middle square of a camera's frame, which
+/// is what a square viewfinder shows. Its rows start `stride` bytes apart, and
+/// nothing needs to follow the last row's pixels.
+///
+/// # Errors
+/// As [`decode_ticket_from_luma`].
+pub fn decode_ticket_from_frame(
+    width: usize,
+    height: usize,
+    stride: usize,
+    luma: &[u8],
+) -> Result<String, SyncError> {
+    let needed = (height.checked_sub(1))
+        .and_then(|rows| rows.checked_mul(stride))
+        .and_then(|before_last| before_last.checked_add(width));
+    if width == 0 || stride < width || needed.is_none_or(|needed| luma.len() < needed) {
+        return Err(SyncError::InvalidTicket("invalid QR image dimensions"));
+    }
+    let side = width.min(height);
+    let (left, top) = ((width - side) / 2, (height - side) / 2);
+    let square: Vec<u8> = luma
+        .chunks(stride)
+        .skip(top)
+        .take(side)
+        .flat_map(|row| &row[left..left + side])
+        .copied()
+        .collect();
+    decode_ticket_from_luma(side, side, &square)
+}
+
+/// A gray image without padding.
+struct Gray<'a> {
+    width: usize,
+    pixels: std::borrow::Cow<'a, [u8]>,
+}
+
+impl Gray<'_> {
+    fn height(&self) -> usize {
+        self.pixels.len() / self.width
+    }
+
+    /// Split at the one brightness that separates dark from light best (Otsu).
+    fn black_and_white(&self) -> Gray<'static> {
+        let mut histogram = [0u32; 256];
+        for &pixel in self.pixels.iter() {
+            histogram[usize::from(pixel)] += 1;
+        }
+        let all = self.pixels.len() as f64;
+        let levels = (0..=u8::MAX).zip(histogram.map(f64::from));
+        let sum: f64 = levels.clone().map(|(level, n)| f64::from(level) * n).sum();
+        let (mut dark, mut dark_sum) = (0.0, 0.0);
+        let (mut best, mut threshold) = (0.0, 0);
+        for (level, n) in levels {
+            dark += n;
+            dark_sum += f64::from(level) * n;
+            let light = all - dark;
+            if dark > 0.0 && light > 0.0 {
+                let apart = dark_sum / dark - (sum - dark_sum) / light;
+                let score = dark * light * apart * apart;
+                if score > best {
+                    (best, threshold) = (score, level);
+                }
+            }
+        }
+        let split = |&pixel: &u8| if pixel > threshold { 255 } else { 0 };
+        Gray {
+            width: self.width,
+            pixels: self.pixels.iter().map(split).collect(),
+        }
+    }
+
+    /// Twice the size, with the pixels in between interpolated.
+    fn doubled(&self) -> Gray<'static> {
+        let (width, height) = (self.width, self.height());
+        let at = |x: usize, y: usize| {
+            u16::from(self.pixels[y.min(height - 1) * width + x.min(width - 1)])
+        };
+        let mut pixels = Vec::with_capacity(4 * self.pixels.len());
+        for y in 0..2 * height {
+            for x in 0..2 * width {
+                let (x0, y0) = (x / 2, y / 2);
+                let (x1, y1) = (x0 + x % 2, y0 + y % 2);
+                let sum = at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1);
+                pixels.push((sum / 4) as u8);
+            }
+        }
+        Gray {
+            width: 2 * width,
+            pixels: pixels.into(),
+        }
+    }
+}
+
+fn read(image: &Gray<'_>) -> Result<String, SyncError> {
     let mut prepared =
-        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
+        rqrr::PreparedImage::prepare_from_greyscale(image.width, image.height(), |x, y| {
+            image.pixels[y * image.width + x]
+        });
     let grids = prepared.detect_grids();
     if grids.is_empty() {
         return Err(SyncError::InvalidTicket("no QR code found in image"));
@@ -94,7 +205,11 @@ pub fn decode_ticket_from_luma(
         if let Ok((_meta, content)) = grid.decode() {
             saw_qr_text = true;
             let trimmed = content.trim();
-            if SyncTicket::decode(trimmed).is_ok() {
+            // Another version's code, too: importing it says what to update.
+            if matches!(
+                SyncTicket::decode(trimmed),
+                Ok(_) | Err(SyncError::Incompatible)
+            ) {
                 return Ok(trimmed.to_owned());
             }
         }
@@ -144,14 +259,28 @@ mod tests {
 
     fn synthetic_ticket() -> String {
         SyncTicket {
-            endpoint_id: "synthetic-endpoint-id-for-qr-roundtrip".to_owned(),
-            relay_url: Some("https://relay.synthetic.invalid/".to_owned()),
-            direct_addrs: vec!["127.0.0.1:41234".to_owned()],
-            pairing_token: [0x5A; 32],
+            purpose: crate::TicketPurpose::Share,
+            endpoint_id: std::array::from_fn(|i| (i as u8).wrapping_mul(73)),
+            relay_url: Some("https://use1-1.relay.synthetic.invalid./".to_owned()),
+            direct_addrs: [
+                "192.0.2.10:41234",
+                "198.51.100.7:41234",
+                "203.0.113.9:41234",
+            ]
+            .map(|addr| addr.parse().unwrap())
+            .to_vec(),
+            token: std::array::from_fn(|i| (i as u8).wrapping_mul(151) ^ 0x5A),
             device_name: "Living Room TV".to_owned(),
         }
         .encode()
-        .unwrap()
+    }
+
+    /// A phone at arm's length needs coarse modules: the symbol of an ordinary
+    /// code must stay small.
+    #[test]
+    fn an_ordinary_code_stays_coarse_enough_to_scan_off_a_screen() {
+        let qr = QrCode::encode_text(&synthetic_ticket(), QrCodeEcc::Medium).unwrap();
+        assert!(qr.size() <= 53, "{} modules a side", qr.size());
     }
 
     fn rasterize_qr_luma(payload: &str, scale: usize) -> (usize, usize, Vec<u8>) {
@@ -197,6 +326,83 @@ mod tests {
         let decoded = decode_ticket_from_luma(w, h, &luma).unwrap();
         assert_eq!(decoded, ticket);
         assert!(SyncTicket::decode(&decoded).is_ok());
+    }
+
+    /// A 960 * 720 frame, its rows padded, of `payload`'s code in the middle of
+    /// a dark screen: `side` pixels wide, turned by `degrees`, slightly blurred
+    /// and grainy.
+    fn frame_of(payload: &str, side: f32, degrees: f32) -> (usize, usize, usize, Vec<u8>) {
+        const SAMPLES: i16 = 2;
+        let (width, height, stride) = (960, 720, 984);
+        let (dots, _, code) = rasterize_qr_luma(payload, 1);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let light_at = |x: f32, y: f32| {
+            let (x, y) = (x - 480.0, y - 360.0);
+            let dot = |along: f32| (along / side + 0.5) * dots as f32;
+            let (column, row) = (dot(x * cos + y * sin), dot(y * cos - x * sin));
+            let inside = 0.0..dots as f32;
+            if !inside.contains(&column) || !inside.contains(&row) {
+                return 45;
+            }
+            match code[row as usize * dots + column as usize] {
+                0 => 20,
+                _ => 225,
+            }
+        };
+        let mut grain = 1u32;
+        let mut luma = vec![0x7F; stride * (height - 1) + width];
+        for y in 0..height {
+            for x in 0..width {
+                let mut light = 0;
+                for dy in 0..SAMPLES {
+                    for dx in 0..SAMPLES {
+                        // Over two pixels, as a lens a little out of focus.
+                        let off = |d: i16| 2.0 * (f32::from(d) + 0.5) / f32::from(SAMPLES) - 0.5;
+                        light += light_at(x as f32 + off(dx), y as f32 + off(dy));
+                    }
+                }
+                grain = grain.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noisy = light / (SAMPLES * SAMPLES) + (grain >> 28) as i16 - 8;
+                luma[y * stride + x] = noisy as u8;
+            }
+        }
+        (width, height, stride, luma)
+    }
+
+    /// Nobody presses a shutter, so a code in plain view must not depend on the
+    /// distance or the angle the device happens to be held at.
+    #[test]
+    fn reads_a_code_in_plain_view_at_any_distance_and_angle() {
+        let ticket = synthetic_ticket();
+        let mut missed = Vec::new();
+        for side in [260.0, 345.0, 460.0] {
+            for degrees in [2.0, 7.0, 15.0] {
+                let (width, height, stride, luma) = frame_of(&ticket, side, degrees);
+                if decode_ticket_from_frame(width, height, stride, &luma).as_ref() != Ok(&ticket) {
+                    missed.push((side, degrees));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "missed (size, angle): {missed:?}");
+    }
+
+    #[test]
+    fn refuses_a_frame_shorter_than_its_dimensions() {
+        let (width, height, stride, mut luma) = frame_of(&synthetic_ticket(), 400.0, 0.0);
+        luma.pop();
+        assert!(decode_ticket_from_frame(width, height, stride, &luma).is_err());
+        assert!(decode_ticket_from_frame(width, height, width - 1, &luma).is_err());
+        assert!(decode_ticket_from_frame(0, 0, 0, &[]).is_err());
+    }
+
+    /// The importing device then says which one to update.
+    #[test]
+    fn another_versions_code_is_read_too() {
+        let (w, h, luma) = rasterize_qr_luma("PATINA-SYNC:9:ABC", 4);
+        assert_eq!(
+            decode_ticket_from_luma(w, h, &luma).unwrap(),
+            "PATINA-SYNC:9:ABC"
+        );
     }
 
     #[test]

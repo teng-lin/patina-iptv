@@ -97,6 +97,10 @@ custom_groups	playback	external_player::cancel_pending	stay	root-workflow	disput
 custom_groups	shared	library_version	stay	reaction	source-traced	shell/app.rs:509–512	The library subscription wakes the CustomGroupsStore reload.
 custom_groups	shell	Overlay::CustomGroups.accessibility_covered	stay	read-fact	traced	shell/app.rs:1082	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 device_sync	chrome	touched	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
+device_sync	shared	data_version	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+device_sync	shared	library_activity	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+device_sync	shared	library_all	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+device_sync	shared	library_shown	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 device_sync	shell	Overlay::DeviceSync.accessibility_covered	stay	read-fact	traced	shell/app.rs	Page visibility reads the independently supplied shell stacking predicate.
 epg_sources	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
 epg_sources	guide_inspect	open	stay	command	traced	shell/app.rs:399–401	The EPG source screen opens Guide Inspect directly.
@@ -768,7 +772,7 @@ playlists	chrome	apply::ChromeCommand::ApplyMode	stay	command	traced	shell/app.r
 playlists	chrome	mode_untracked	stay	read-fact	traced	shell/app.rs:476–485	Read mode untracked before returning to browse.
 playlists	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
 playlists	custom_groups	open	stay	command	traced	shell/app.rs:445	Delegated Custom Groups screen command.
-playlists	device_sync	open	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
+playlists	device_sync	open_import	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
 playlists	epg_sources	open	stay	command	traced	shell/app.rs:446	Delegated EPG Sources screen command.
 playlists	guide_inspect	open	stay	root-workflow	disputed	shell/app.rs:305–486; stores/epg_sources.rs:126–138; stores/custom_groups.rs:605–618	The Playlists hooks directly invoke named operations on captured Backup, Wizard, CustomGroups, EPG Sources and Organization handles. This downstream operation belongs to another feature and is absent from Playlists wiring. Correct attribution without budget credit. Trace Playlists opening EPG Sources and then selecting Inspect to see which feature actually invokes GuideInspectStore.open.
 playlists	guide_repair	add	stay	root-workflow	disputed	shell/app.rs:305–486; stores/epg_sources.rs:126–138; stores/custom_groups.rs:605–618	The Playlists hooks directly invoke named operations on captured Backup, Wizard, CustomGroups, EPG Sources and Organization handles. This downstream operation belongs to another feature and is absent from Playlists wiring. Correct attribution without budget credit. Trace the path from Playlists through EPG Sources and Inspect to the explicit add-repair action and record the last direct caller.
@@ -856,7 +860,8 @@ settings	backup	request_restore	stay	command	source-anchor	root/settings_screen.
 settings	cast	airplay_ports	stay	read-fact	source-anchor	root/settings_screen.rs:52	Keep the foreign value, with the current tracked or untracked access.
 settings	cast	pairing_action	stay	read-fact	source-anchor	root/cast.rs:134; root/settings_screen.rs:21–107	Keep the foreign value, with the current tracked or untracked access.
 settings	chrome	touched	stay	command	source-anchor	root/chrome.rs:178; root/settings_screen.rs:21–107	Keep the named request so its owning feature performs the action.
-settings	device_sync	open	stay	command	source-anchor	root/settings_screen.rs	Keep the named request so its owning feature performs the action.
+settings	device_sync	open_import	stay	command	source-anchor	root/settings_screen.rs	Keep the named request so its owning feature performs the action.
+settings	device_sync	open_share	stay	command	source-anchor	root/settings_screen.rs	Keep the named request so its owning feature performs the action.
 settings	guide	SettingsHooks::format_timestamp	stay	own-port-read	source-anchor	root/settings_screen.rs:84	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
 settings	navigation	add_playlist	stay	command	source-anchor	root/settings_screen.rs:57	Keep the named request so its owning feature performs the action.
 settings	navigation	guide_sources	stay	command	source-anchor	root/settings_screen.rs:70	Keep the named request so its owning feature performs the action.
@@ -947,10 +952,12 @@ shell	custom_groups	key	stay	command	proposal		Retain this named dependency on t
 shell	custom_groups	open	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	custom_groups	reload	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	device_sync	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	device_sync	close	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	device_sync	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	device_sync	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	device_sync	on_runtime_status	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
-shell	device_sync	open	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	device_sync	open_import	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	device_sync	wait_for_channels	stay	root-workflow	traced	shell/app.rs	The root ends a first import here, on the store that owns the screen.
 shell	epg_sources	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	epg_sources	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	epg_sources	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
@@ -1158,6 +1165,7 @@ shell	playlists	back	stay	command	proposal		Retain this named dependency on the 
 shell	playlists	close	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	playlists	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	playlists	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	playlists	open	stay	root-workflow	traced	shell/app.rs	The root ends a first import here, on the store that owns the screen.
 shell	playlists	open_on_demand	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	playlists	reload	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	playlists	set_files	stay	command	proposal		Keep the named action on the owner that carries it out.
@@ -1227,6 +1235,7 @@ shell	wizard	back	stay	command	proposal		Retain this named dependency on the cur
 shell	wizard	back_leaves	stay	reaction	proposal		Keep the owner subscription and the action it wakes.
 shell	wizard	close_after_external_import	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	wizard	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
+shell	wizard	is_open_untracked	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 shell	wizard	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	wizard	open_add	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	wizard	set_pickers	stay	command	proposal		Keep the named action on the owner that carries it out.
@@ -1310,11 +1319,16 @@ wizard	backup	offered	stay	read-fact	traced	shell/app.rs:414–416,665–668; st
 wizard	backup	picks_files	stay	read-fact	traced	shell/app.rs:414–416,665–668; stores/backup.rs:218–246,255–268; stores/wizard.rs:230–237	Traced for one of two independent availability values. The Android picker report pushes the same facts, so the push and pull count once under ruling 5.
 wizard	backup	request_restore	stay	command	traced	shell/app.rs:417–419	Restore is a named command, distinct from the two availability values.
 wizard	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
-wizard	device_sync	open	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
+wizard	device_sync	is_open	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+wizard	device_sync	open_import	stay	command	source-anchor	shell/app.rs	Keep the named request so its owning feature performs the action.
 wizard	live_tune	enforce	stay	command	disputed	shell/app.rs:411–416	The restore_availability tuple reads only backup.picks_files and backup.offered. This is contamination from the captured backup handle, or from the separate parental authorization path. Preserve the real parental request as its own command. Trace the Wizard restore offer and later restore workflow separately to see whether either invokes live tune enforcement or only captures Backup.
 wizard	parental	request	stay	command	disputed	shell/app.rs:411–416	The restore_availability tuple reads only backup.picks_files and backup.offered. This is contamination from the captured backup handle, or from the separate parental authorization path. Preserve the real parental request as its own command. Trace the restore availability tuple separately from the Wizard's settings-access request and record which action actually invokes Parental.request.
 wizard	playback	external_player::cancel_pending	stay	command	disputed	shell/app.rs:411–416	The restore_availability tuple reads only backup.picks_files and backup.offered. This is contamination from the captured backup handle, or from the separate parental authorization path. Preserve the real parental request as its own command. Trace the restore availability read and a cancelled restore authorization separately to locate any pending external-player cancellation.
 wizard	playlists	close	stay	reaction	traced	shell/app.rs:420–424	The named on_playlist_added reaction closes both playlists and settings. The plan keeps this callback. It is not the runtime catalog publication itself.
 wizard	settings	close	stay	reaction	traced	shell/app.rs:420–425	Second explicit close of the existing on_playlist_added reaction. Preserve order.
+wizard	shared	data_version	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+wizard	shared	library_activity	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+wizard	shared	library_all	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
+wizard	shared	library_shown	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 wizard	shell	Overlay::Wizard.accessibility_covered	stay	read-fact	traced	shell/app.rs:1110	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 wizard	shell	back::ask_before_leaving	stay	root-workflow	traced	shell/app.rs:426–428	Uses the same shell policy as other exit routes.

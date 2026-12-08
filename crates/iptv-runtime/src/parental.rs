@@ -563,6 +563,8 @@ impl Runtime {
         if let Some(target) = keep {
             state.access.unlock(target.clone(), now);
         }
+        drop(state);
+        self.end_locked_sync();
     }
     pub(crate) fn parental_snapshot(&self) -> Snapshot {
         let mut state = self.parental.borrow_mut();
@@ -591,13 +593,17 @@ impl Runtime {
     }
     pub fn parental_lock(&self) {
         self.parental.borrow_mut().lock();
+        self.end_locked_sync();
     }
     /// Revokes only administrative settings grants, leaving other windows'
     /// content grants and playback authorizations intact.
     pub fn parental_lock_settings(&self) {
-        let mut state = self.parental.borrow_mut();
-        state.settings_epoch.fetch_add(1, Ordering::SeqCst);
-        state.access.lock_settings();
+        {
+            let mut state = self.parental.borrow_mut();
+            state.settings_epoch.fetch_add(1, Ordering::SeqCst);
+            state.access.lock_settings();
+        }
+        self.end_locked_sync();
     }
     pub fn parental_unblocked_channel_played(&self) {
         if matches!(

@@ -1,62 +1,126 @@
-//! Length-prefixed wire protocol exchanged over Iroh QUIC streams.
+//! Length-prefixed wire protocol exchanged over one Iroh QUIC stream.
+//!
+//! The library only travels one way, from the device that shares to the one
+//! that imports:
+//!
+//! ```text
+//! importer → Hello { auth }
+//!            with a code's token: admitted at once
+//!            from the nearby list: sharer → Challenge, importer → Reveal,
+//!            both show the same number, the sharer's user approves
+//! sharer   → Library, or Refused
+//! importer → Received { saved }
+//! ```
+//!
+//! When the importer shows the code instead, the sharer dials:
+//!
+//! ```text
+//! sharer   → Hello { auth: the code's token }
+//! importer → Ready, or Refused
+//! sharer   → Library
+//! importer → Received { saved }
+//! ```
+//!
+//! When the sharer picked it from the nearby list instead, the number on the
+//! importer's screen takes the token's place. SPAKE2 proves that both know it
+//! without giving either side, or anyone between them, more than one guess:
+//!
+//! ```text
+//! sharer   → Hello { auth: Number }
+//! importer → Paired { its own message and proof }, or Refused
+//! sharer   → Proof
+//! importer → Ready, or Refused
+//! ```
 
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::SyncError;
-use crate::model::{SyncMergeSummary, SyncScope, SyncState};
+use crate::model::{SyncScope, SyncState};
+use crate::ticket::TOKEN_LEN;
 
-/// Iroh ALPN protocol identifier for Patina device sync v1.
-pub const SYNC_ALPN: &[u8] = b"patina/sync/1";
+/// Iroh ALPN protocol identifier.
+pub const SYNC_ALPN: &[u8] = b"patina/sync/2";
 
 /// Wire protocol version.
-pub const WIRE_VERSION: u32 = 1;
+pub const WIRE_VERSION: u32 = 2;
 
-/// Upper bound for control/handshake frames (`Hello`, `HelloAck`, `Done`) — 16 KiB.
-/// Keeps unauthenticated peers from forcing large allocations before auth.
+/// Upper bound for every frame but the library (16 KiB), so a device that is
+/// not admitted yet cannot force a large allocation.
 pub const MAX_CONTROL_FRAME_BYTES: usize = 16 * 1024;
 
-/// Hard upper bound for an authenticated state payload frame (16 MiB).
+/// Hard upper bound for the library frame (16 MiB).
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
-/// How the connecting device proves it is allowed to sync.
+/// How the device that connects asks to be let in.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthProof {
-    /// One-time 32-byte token from the host's [`crate::SyncTicket`].
-    PairingToken([u8; 32]),
-    /// Previously paired peer (verified by Iroh mutual TLS `EndpointId`).
-    PairedPeer,
+    /// The secret of the [`crate::SyncTicket`] it scanned or pasted.
+    Token([u8; TOKEN_LEN]),
+    /// It picked the sharing device from the nearby list: the sharer's user
+    /// decides. `commitment` is the hash of the nonce it reveals later, so
+    /// neither side can steer the number both screens show.
+    Ask { commitment: [u8; 32] },
+    /// The sharer's user typed the number the importing device shows: the
+    /// SPAKE2 message made from it.
+    Number { message: Vec<u8> },
 }
 
 impl Drop for AuthProof {
     fn drop(&mut self) {
-        if let Self::PairingToken(token) = self {
+        if let Self::Token(token) = self {
             token.zeroize();
         }
     }
 }
 
-/// Messages exchanged on a single bidirectional QUIC sync stream.
+/// Why a device turned the other one away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    /// The code is wrong, used up or expired.
+    Unauthorized,
+    /// The sharer's user said no, or did not answer in time.
+    Declined,
+    /// It is already serving another device.
+    Busy,
+    /// It speaks another protocol version.
+    Incompatible,
+}
+
+/// Messages exchanged on a single bidirectional QUIC stream.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum WireMessage {
     Hello {
         version: u32,
         device_name: String,
-        scope: SyncScope,
         auth: AuthProof,
     },
-    HelloAck {
-        accepted: bool,
-        device_name: String,
-        effective_scope: SyncScope,
-        #[serde(default)]
-        error: Option<String>,
+    Challenge {
+        nonce: [u8; 32],
     },
-    StatePayload {
+    Reveal {
+        nonce: [u8; 32],
+    },
+    /// The importer's SPAKE2 message and its proof that it knows the number.
+    Paired {
+        message: Vec<u8>,
+        proof: [u8; 32],
+    },
+    /// The sharer's proof that it knows the number.
+    Proof([u8; 32]),
+    Library {
+        device_name: String,
+        scope: SyncScope,
         state: SyncState,
     },
-    Done {
-        summary: SyncMergeSummary,
+    /// The importing device knows the sharer by its code and takes the library.
+    Ready {
+        device_name: String,
+    },
+    Refused(Refusal),
+    /// Whether the importing device stored the library.
+    Received {
+        saved: bool,
     },
 }
 

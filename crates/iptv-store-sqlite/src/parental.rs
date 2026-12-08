@@ -28,7 +28,7 @@ pub fn kind_slug(kind: ContentKind) -> &'static str {
         ContentKind::Settings => "settings",
     }
 }
-fn kind(value: &str) -> Option<ContentKind> {
+pub(crate) fn kind(value: &str) -> Option<ContentKind> {
     Some(match value {
         "live" => ContentKind::Live,
         "movie" => ContentKind::Movie,

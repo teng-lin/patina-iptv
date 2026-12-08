@@ -3,7 +3,7 @@
 use nsh_core::prelude::*;
 
 use crate::kit::facts::Kit;
-use crate::kit::fonts::{LIBRARY_TITLE, MEDIUM, SANS};
+use crate::kit::fonts::{LIBRARY_TITLE, LIST_SECONDARY, MEDIUM, SANS};
 use crate::kit::scale::Scale;
 use crate::kit::ui_kit::{self, FocusScroll};
 use crate::theme::{BRIGHT_TEXT, RADIUS_LARGE};
@@ -12,6 +12,7 @@ pub(crate) use crate::kit::ui_kit::primary_button_kit as primary_kit;
 
 const PANEL_WIDTH: f32 = 1120.0;
 const MIN_SPLIT_WIDTH: f32 = 740.0;
+const LINE_HEIGHT: f32 = 1.3;
 
 fn split(size: Scale) -> bool {
     crate::kit::viewport::size().width.0 >= size.text_scaled(MIN_SPLIT_WIDTH)
@@ -85,13 +86,23 @@ pub(crate) fn intro(
 ) -> View {
     view()
         .gap(move || size.px(12.0))
-        .child(
-            text(title)
-                .role(AccessibilityRole::Header)
-                .font_family(SANS)
-                .font_weight(MEDIUM)
-                .text_size(move || size.text_px(LIBRARY_TITLE))
-                .text_color(rgb(BRIGHT_TEXT)),
-        )
-        .child(ui_kit::body(size, detail))
+        .child(heading(size, title))
+        .child(paragraph(size, detail))
+}
+
+/// [`intro`]'s title alone.
+pub(crate) fn heading(size: Scale, title: impl IntoReactive<SharedString>) -> Text {
+    text(title)
+        .role(AccessibilityRole::Header)
+        .font_family(SANS)
+        .font_weight(MEDIUM)
+        .text_size(move || size.text_px(LIBRARY_TITLE))
+        .text_color(rgb(BRIGHT_TEXT))
+}
+
+/// Body text that may wrap. Its lines are whole pixels high: a fractional
+/// height can lose a pixel when its box is rounded, and with it the last line.
+pub(crate) fn paragraph(size: Scale, content: impl IntoReactive<SharedString>) -> Text {
+    ui_kit::body(size, content)
+        .line_height(move || px((size.text_px(LIST_SECONDARY).0 * LINE_HEIGHT).ceil()))
 }

@@ -9,7 +9,8 @@ use nsh_core::prelude::*;
 use crate::guide::{fav_editor, favorites, grid, guide_clock, header, lists, panels, rail};
 use crate::host;
 use crate::kit::facts::TouchHook;
-use crate::kit::i18n::{self, tr};
+use crate::kit::i18n::{self, tr, trf};
+use crate::kit::playlists_words::PlaylistActivity;
 use crate::kit::{fonts, keyboard, overlay::Overlay, startup, toast};
 use crate::library_ui::{
     backup, custom_groups, epg_sources_view, guide_assign_view, guide_inspect_view,
@@ -45,6 +46,7 @@ use crate::shell::{
 };
 use crate::stores::backup::{BackupHooks, BackupStore};
 use crate::stores::custom_groups::{CustomGroupsHooks, CustomGroupsStore};
+use crate::stores::device_sync::{DeviceSyncStore, LiveDeviceSyncPort, SyncPhase};
 use crate::stores::epg_sources::{EpgSourcesHooks, EpgSourcesStore};
 use crate::stores::guide_assign::GuideAssignStore;
 use crate::stores::guide_inspect::{GuideInspectHooks, GuideInspectStore};
@@ -465,7 +467,7 @@ fn ready_app(
             }),
             request_sync: std::rc::Rc::new(move || {
                 if let Some(store) = ui.run(WindowSet::lookup).main(|main| main.device_sync) {
-                    store.open();
+                    store.open_import();
                 }
             }),
             on_playlist_added: std::rc::Rc::new(move || {
@@ -611,21 +613,70 @@ fn ready_app(
         });
     });
     #[cfg(feature = "test-support")]
-    rt.set_sync_loopback_for_test(true);
-    let device_sync = crate::stores::device_sync::DeviceSyncStore::new(Rc::new(
-        crate::stores::device_sync::LiveDeviceSyncPort::new(Rc::clone(&rt)),
-    ));
+    rt.set_sync_network_for_test(
+        std::env::var("IPTV_TEST_SYNC_NETWORK")
+            .ok()
+            .map(|tag| iptv_sync::nearby::NearbyNetwork::loopback(&tag)),
+    );
+    let device_sync = DeviceSyncStore::new(Rc::new(LiveDeviceSyncPort::new(Rc::clone(&rt))));
+    // The device whose library a first run just stored.
+    let first_library = signal(None::<String>);
     rt.on_sync_status(Rc::new(move |status| {
-        let added_sources = matches!(
-            status.phase,
-            crate::stores::device_sync::SyncPhase::Completed { summary, .. }
-                if summary.sources_added > 0
-        );
-        device_sync.on_runtime_status(status);
-        if added_sources && wizard.is_open() {
-            wizard.close_after_external_import();
+        if let SyncPhase::Imported {
+            device_name,
+            counts,
+        } = &status.phase
+            && counts.playlists > 0
+            && wizard.is_open_untracked()
+        {
+            first_library.set(Some(device_name.clone()));
+            device_sync.wait_for_channels();
         }
+        device_sync.on_runtime_status(status);
     }));
+    // A first run is over with its first channels: go and watch. Without any,
+    // the playlists say what went wrong.
+    let catalog = Rc::clone(&rt);
+    effect(move || {
+        let Some(device) = first_library.get() else {
+            return;
+        };
+        shared.data_version();
+        let shown = shared.library_shown().is_some() || shared.library_all();
+        let channels = shown && catalog.schedule().channel_count() > 0;
+        let activity: Vec<_> = shared
+            .library_activity()
+            .values()
+            .map(map_activity)
+            .collect();
+        let finished = !activity.is_empty()
+            && !activity.iter().any(|activity| {
+                matches!(
+                    activity,
+                    PlaylistActivity::Running(_) | PlaylistActivity::Checking(_)
+                )
+            });
+        if !channels && !finished && device_sync.is_open() {
+            return;
+        }
+        // The one to show may have failed while another succeeded.
+        let failed = finished
+            && activity
+                .iter()
+                .any(|activity| *activity != PlaylistActivity::Succeeded);
+        untracked(|| {
+            first_library.set(None);
+            device_sync.close();
+            wizard.close_after_external_import();
+            if failed && !channels {
+                playlists.open();
+            }
+            toast::notify(&trf(
+                "Library imported from {device}",
+                &[("device", (&device).into())],
+            ));
+        });
+    });
     let stores = Rc::new(crate::stores::window::MainStores {
         backup,
         cast,

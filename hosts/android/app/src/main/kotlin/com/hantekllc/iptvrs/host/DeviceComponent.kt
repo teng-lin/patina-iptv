@@ -36,9 +36,9 @@ import com.longbridge.nsh.NshComponentContext
 import java.util.concurrent.Executor
 
 /**
- * Reports the device's form factor, connected input and video decoder
+ * Reports the device's form factor, name, connected input and video decoder
  * capacity to the Rust app (`device.rs`) as a `device` event, `{"form",
- * "keyboard", "dpad", "decoders"?}`: on attach and when the display,
+ * "name", "keyboard", "dpad", "decoders"?}`: on attach and when the display,
  * configuration or input devices change. A display listener also catches
  * fold and display changes that do not reach the view's configuration.
  *
@@ -230,6 +230,7 @@ internal class DeviceComponent(
         val next =
             buildMap {
                 put("form", form)
+                put("name", deviceName(host))
                 put("directApk", BuildConfig.BUILD_TYPE == "directRelease")
                 put("versionCode", BuildConfig.VERSION_CODE)
                 put("androidApi", Build.VERSION.SDK_INT)
@@ -239,7 +240,8 @@ internal class DeviceComponent(
             }
         val dimensions = display to config.smallestScreenWidthDp
         if (next != reported || dimensions != lastDimensions) {
-            Log.i("nsh", "iptv device: $next (display ${display}dp, window ${config.smallestScreenWidthDp}dp)")
+            // The name may hold the user's own: it stays out of the log.
+            Log.i("nsh", "iptv device: ${next - "name"} (display ${display}dp, window ${config.smallestScreenWidthDp}dp)")
             lastDimensions = dimensions
         }
         if (next != reported) {
@@ -249,6 +251,11 @@ internal class DeviceComponent(
             if (formChanged) updatePhoneOrientation(form == "phone")
         }
     }
+
+    /** What its user called the device, else its model. */
+    private fun deviceName(host: Context): String =
+        Settings.Global.getString(host.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
+            ?: Build.MODEL
 
     /**
      * A settings change reaches this observer before `AccessibilityManager`

@@ -123,9 +123,22 @@ impl DiagnosticLog {
         }
     }
 
-    /// Whether `level` is stored in diagnostics (`Info`, `Warn` and `Error`).
-    pub(crate) fn accepts(level: log::Level) -> bool {
-        level <= log::Level::Info
+    /// Whether a record is stored in diagnostics (`Info`, `Warn` and `Error`).
+    ///
+    /// Of the network stack behind library sharing only problems count: it
+    /// reports every packet and its addresses at `Info`, which would push the
+    /// app's own records out within seconds.
+    pub(crate) fn accepts(level: log::Level, target: &str) -> bool {
+        const CHATTY: [&str; 6] = [
+            "iroh",
+            "iroh_relay",
+            "mdns_sd",
+            "netwatch",
+            "noq_proto",
+            "tracing",
+        ];
+        let source = target.split("::").next().unwrap_or(target);
+        level <= log::Level::Warn || (level == log::Level::Info && !CHATTY.contains(&source))
     }
 
     /// Redacts and stores one record, evicting the oldest entries first when
@@ -139,7 +152,7 @@ impl DiagnosticLog {
         raw_message: &str,
         roots: &[String],
     ) -> Option<String> {
-        if !Self::accepts(level) || self.max_records == 0 || self.max_bytes == 0 {
+        if !Self::accepts(level, target) || self.max_records == 0 || self.max_bytes == 0 {
             return None;
         }
         let clean_target = single_line(&redact_text(target, roots), 256);

@@ -28,7 +28,7 @@ callback	root/recordings.rs	hooks	11
 callback	root/recordings.rs	is_busy_or_starting	1
 callback	root/recordings.rs	subscribe	1
 callback	root/search.rs	hooks	10
-callback	root/settings_screen.rs	build_settings_store	19
+callback	root/settings_screen.rs	build_settings_store	20
 callback	root/updates.rs	hooks	7
 callback	shell/app.rs	install_secondary_window_stores	3
 callback	shell/app.rs	ready_app	48
@@ -42,7 +42,7 @@ effect	root/rate_match.rs	bind	6
 effect	root/settings_screen.rs	build_settings_store	2
 effect	shell/app.rs	guide_layer	2
 effect	shell/app.rs	install_secondary_window_stores	3
-effect	shell/app.rs	ready_app	11
+effect	shell/app.rs	ready_app	12
 registration	root/live_tune.rs	LiveTuneEpoch::provide	1
 registration	root/player.rs	build_player_store	1
 registration	root/player.rs	build_secondary_player_store	1

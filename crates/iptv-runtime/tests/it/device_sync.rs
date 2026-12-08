@@ -1,5 +1,5 @@
-//! End-to-end runtime device sync integration tests over loopback Iroh QUIC
-//! against encrypted SQLCipher stores.
+//! One runtime sharing its library with another, over loopback Iroh QUIC and
+//! mDNS, with encrypted SQLCipher stores.
 
 #![cfg(feature = "test-support")]
 
@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 
 use iptv_providers::model::{ContentKind, M3uSourceConfig, Source, SourceConfig};
 use iptv_providers::{ContentId, SecretUrl};
-use iptv_runtime::sync::{SyncFailure, SyncPhase, SyncScope};
+use iptv_runtime::sync::{SyncCounts, SyncFailure, SyncPhase, SyncScope, TicketPurpose};
 use iptv_runtime::{LocalTask, Ports, Runtime};
 use iptv_store_sqlite::{DatabaseKey, Store};
+use iptv_sync::nearby::NearbyNetwork;
 
-const KEY_A: [u8; 32] = [0xA1; 32];
-const KEY_B: [u8; 32] = [0xB2; 32];
+const WAIT: Duration = Duration::from_secs(30);
 
 struct Unpark(std::thread::Thread);
 impl Wake for Unpark {
@@ -77,12 +77,40 @@ impl LocalTasks {
     }
 }
 
-fn make_runtime(root: &Path, key: [u8; 32], tasks: &Rc<LocalTasks>) -> Rc<Runtime> {
-    let owner = Rc::new(Runtime::new(Ports::new(root.into(), move |_| {
-        Ok(DatabaseKey::from_bytes(key))
+const KEY: [u8; 32] = [0xA1; 32];
+
+/// A device on `nearby`, if given, whose library holds `playlist`, with one
+/// favorite and one watched channel.
+fn device(
+    root: &Path,
+    playlist: Option<&str>,
+    nearby: Option<&str>,
+    tasks: &Rc<LocalTasks>,
+) -> Rc<Runtime> {
+    if let Some(name) = playlist {
+        let mut store = open(root);
+        let id = store
+            .add_source(&Source {
+                name: name.to_owned(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new(format!("https://synthetic.invalid/{name}.m3u")),
+                    origin: None,
+                    user_agent: None,
+                    referrer: None,
+                }),
+            })
+            .unwrap();
+        let channel = ContentId::from_stored("ch-1");
+        store.set_favorite(id, &channel, true).unwrap();
+        store
+            .record_watch(id, &channel, ContentKind::Live, 1_700_000_000, None)
+            .unwrap();
+    }
+    let owner = Rc::new(Runtime::new(Ports::new(root.into(), |_| {
+        Ok(DatabaseKey::from_bytes(KEY))
     })));
     owner.start_services();
-    owner.set_sync_loopback_for_test(true);
+    owner.set_sync_network_for_test(nearby.map(NearbyNetwork::loopback));
     let q = Rc::clone(tasks);
     owner.bind_tasks(
         move |task| q.push(task),
@@ -91,125 +119,343 @@ fn make_runtime(root: &Path, key: [u8; 32], tasks: &Rc<LocalTasks>) -> Rc<Runtim
     owner
 }
 
+fn open(root: &Path) -> Store {
+    Store::open_encrypted(root.join("iptv.sqlite"), &DatabaseKey::from_bytes(KEY)).unwrap()
+}
+
+fn playlists(root: &Path) -> Vec<String> {
+    let state = open(root).export_sync_state(SyncScope::ALL).unwrap();
+    state.sources.iter().map(|s| s.name.clone()).collect()
+}
+
+fn phase(device: &Runtime) -> SyncPhase {
+    device.sync_status().phase
+}
+
+const ONE_OF_EACH: SyncCounts = SyncCounts {
+    playlists: 1,
+    favorites: 1,
+    history: 1,
+};
+
 #[test]
-fn two_encrypted_runtimes_sync_playlist_favorite_and_history_over_iroh() {
-    let dir_a = tempfile::tempdir().unwrap();
-    let dir_b = tempfile::tempdir().unwrap();
-
-    // Seed Device A's encrypted SQLCipher store with a remote M3U, favorite, and watch history.
-    {
-        let mut store_a = Store::open_encrypted(
-            dir_a.path().join("iptv.sqlite"),
-            &DatabaseKey::from_bytes(KEY_A),
-        )
-        .unwrap();
-        let src_id = store_a
-            .add_source(&Source {
-                name: "Synthetic Lounge M3U".to_owned(),
-                config: SourceConfig::M3u(M3uSourceConfig {
-                    location: SecretUrl::new("https://synthetic.invalid/lounge.m3u"),
-                    origin: None,
-                    user_agent: None,
-                    referrer: None,
-                }),
-            })
-            .unwrap();
-        store_a
-            .set_favorite(src_id, &ContentId::from_stored("ch-lounge-1"), true)
-            .unwrap();
-        store_a
-            .record_watch(
-                src_id,
-                &ContentId::from_stored("ch-lounge-1"),
-                ContentKind::Live,
-                1_700_000_000,
-                None,
-            )
-            .unwrap();
-    }
-
+fn a_scanned_code_copies_the_library_one_way() {
+    let (study, phone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let tasks = Rc::new(LocalTasks::default());
-    let dev_a = make_runtime(dir_a.path(), KEY_A, &tasks);
-    let dev_b = make_runtime(dir_b.path(), KEY_B, &tasks);
+    let sharer = device(study.path(), Some("study"), None, &tasks);
+    let importer = device(phone.path(), Some("phone"), None, &tasks);
 
-    // Start hosting on Device A and wait for the one-time pairing ticket.
-    dev_a.start_sync_host("Living Room TV".to_owned());
-    tasks.run_until(Duration::from_secs(30), || {
-        matches!(dev_a.sync_status().phase, SyncPhase::Hosting { .. })
-    });
-
-    let ticket = match dev_a.sync_status().phase {
-        SyncPhase::Hosting { ref ticket, .. } => {
-            // Debug output of SyncPhase must redact the pairing ticket.
-            let dbg = format!("{:?}", dev_a.sync_status().phase);
-            assert!(!dbg.contains(ticket));
-            assert!(dbg.contains("<redacted>"));
-            ticket.clone()
-        }
-        other => panic!("expected Hosting, got {other:?}"),
+    sharer.share_library("Study PC".to_owned());
+    tasks.run_until(WAIT, || matches!(phase(&sharer), SyncPhase::Sharing { .. }));
+    let SyncPhase::Sharing { ticket, .. } = phase(&sharer) else {
+        unreachable!()
     };
+    let debug = format!("{:?}", phase(&sharer));
+    assert!(!debug.contains(&ticket), "{debug}");
 
-    // Connect from Device B using the ticket.
-    dev_b.connect_sync_ticket(ticket, "My Tablet".to_owned());
-    tasks.run_until(Duration::from_secs(30), || {
-        matches!(dev_a.sync_status().phase, SyncPhase::Completed { .. })
-            && matches!(dev_b.sync_status().phase, SyncPhase::Completed { .. })
+    importer.import_with_code(&ticket, "Phone".to_owned());
+    assert_eq!(
+        phase(&importer),
+        SyncPhase::Importing {
+            device_name: "Study PC".to_owned(),
+            code: None,
+        }
+    );
+    tasks.run_until(WAIT, || {
+        matches!(phase(&sharer), SyncPhase::Shared { .. })
+            && matches!(phase(&importer), SyncPhase::Imported { .. })
     });
-
-    // Both devices recorded each other as paired peers.
-    assert_eq!(dev_a.sync_status().peers.len(), 1);
-    assert_eq!(dev_a.sync_status().peers[0].device_name, "My Tablet");
-    assert_eq!(dev_b.sync_status().peers.len(), 1);
-    assert_eq!(dev_b.sync_status().peers[0].device_name, "Living Room TV");
-
-    // Device B's encrypted store now contains Device A's playlist, favorite, and watch history.
-    let store_b = Store::open_encrypted(
-        dir_b.path().join("iptv.sqlite"),
-        &DatabaseKey::from_bytes(KEY_B),
-    )
-    .unwrap();
-    let exported_b = store_b.export_sync_state(SyncScope::ALL).unwrap();
-    assert_eq!(exported_b.sources.len(), 1);
-    assert_eq!(exported_b.sources[0].name, "Synthetic Lounge M3U");
-    assert_eq!(exported_b.favorites.len(), 1);
-    assert_eq!(exported_b.watch_history.len(), 1);
+    assert_eq!(
+        phase(&sharer),
+        SyncPhase::Shared {
+            device_name: "Phone".to_owned(),
+            counts: ONE_OF_EACH,
+        }
+    );
+    assert_eq!(
+        phase(&importer),
+        SyncPhase::Imported {
+            device_name: "Study PC".to_owned(),
+            counts: ONE_OF_EACH,
+        }
+    );
+    assert_eq!(playlists(phone.path()), ["phone", "study"]);
+    assert_eq!(playlists(study.path()), ["study"], "nothing flows back");
 }
 
 #[test]
-fn scope_change_cancels_active_host_and_invalid_inputs_emit_typed_failures() {
-    let dir = tempfile::tempdir().unwrap();
+fn a_device_that_scans_the_new_ones_code_sends_its_library_there() {
+    let (phone, tv) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let tasks = Rc::new(LocalTasks::default());
-    let dev = make_runtime(dir.path(), KEY_A, &tasks);
+    let sender = device(phone.path(), Some("phone"), None, &tasks);
+    let receiver = device(tv.path(), None, None, &tasks);
 
-    // Invalid ticket emits typed InvalidTicket failure.
-    dev.connect_sync_ticket("not-a-valid-ticket".to_owned(), "Phone".to_owned());
+    receiver.receive_library("Bedroom TV".to_owned());
+    tasks.run_until(WAIT, || {
+        matches!(phase(&receiver), SyncPhase::Receiving { .. })
+    });
+    let SyncPhase::Receiving { ticket, number, .. } = phase(&receiver) else {
+        unreachable!()
+    };
+    assert_eq!(number, None, "nobody could find it nearby");
+    let debug = format!("{:?}", phase(&receiver));
+    assert!(!debug.contains(&ticket), "{debug}");
+
+    // Scanned on the Import screen, it must not send anything.
+    sender.import_with_code(&ticket, "Phone".to_owned());
     assert_eq!(
-        dev.sync_status().phase,
-        SyncPhase::Failed(SyncFailure::InvalidTicket)
+        phase(&sender),
+        SyncPhase::Failed(SyncFailure::WrongDirection)
     );
 
-    // Empty scope emits typed EmptyScope failure.
-    dev.set_sync_scope(SyncScope {
+    sender.send_with_code(&ticket, "Phone".to_owned());
+    tasks.run_until(WAIT, || {
+        matches!(phase(&sender), SyncPhase::Shared { .. })
+            && matches!(phase(&receiver), SyncPhase::Imported { .. })
+    });
+    assert_eq!(
+        phase(&sender),
+        SyncPhase::Shared {
+            device_name: "Bedroom TV".to_owned(),
+            counts: ONE_OF_EACH,
+        }
+    );
+    assert_eq!(playlists(tv.path()), ["phone"]);
+}
+
+#[test]
+fn a_locked_channel_is_locked_on_the_device_that_imports_it() {
+    use iptv_core::parental::Target;
+    let (study, phone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tasks = Rc::new(LocalTasks::default());
+    let sharer = device(study.path(), Some("study"), None, &tasks);
+    let importer = device(phone.path(), None, None, &tasks);
+    let mut store = open(study.path());
+    let source = store.sources().unwrap()[0].id;
+    let locked = Target::live(source.0, "ch-1");
+    store.set_parental_blocked(&locked, true).unwrap();
+    drop(store);
+
+    let ready = Rc::new(std::cell::Cell::new(0));
+    for device in [&sharer, &importer] {
+        let (device, ready) = (Rc::clone(device), Rc::clone(&ready));
+        tasks.push(Box::pin(async move {
+            device.parental_refresh().await.unwrap();
+            ready.set(ready.get() + 1);
+        }));
+    }
+    tasks.run_until(WAIT, || ready.get() == 2);
+    sharer
+        .set_setting("parental.live_enabled", iptv_settings::Value::Bool(true))
+        .unwrap();
+
+    sharer.share_library("Study PC".to_owned());
+    tasks.run_until(WAIT, || matches!(phase(&sharer), SyncPhase::Sharing { .. }));
+    let SyncPhase::Sharing { ticket, .. } = phase(&sharer) else {
+        unreachable!()
+    };
+    importer.import_with_code(&ticket, "Phone".to_owned());
+    tasks.run_until(WAIT, || {
+        matches!(phase(&importer), SyncPhase::Imported { .. })
+    });
+    let source = open(phone.path()).sources().unwrap()[0].id;
+    assert!(!importer.parental_allowed(&Target::live(source.0, "ch-1")));
+    assert!(importer.parental_allowed(&Target::live(source.0, "ch-2")));
+    assert!(
+        !importer.parental_has_pin(),
+        "the PIN stays where it was set"
+    );
+}
+
+#[test]
+fn a_pin_keeps_the_library_from_being_shared_or_changed() {
+    let home = tempfile::tempdir().unwrap();
+    let tasks = Rc::new(LocalTasks::default());
+    let device = device(home.path(), Some("study"), None, &tasks);
+    let ready = Rc::new(std::cell::Cell::new(false));
+    tasks.push(Box::pin({
+        let (device, ready) = (Rc::clone(&device), Rc::clone(&ready));
+        async move {
+            device.parental_refresh().await.unwrap();
+            let pin = iptv_core::parental::Pin::parse("2468").unwrap();
+            device.parental_change_pin(None, pin).await.unwrap();
+            ready.set(true);
+        }
+    }));
+    tasks.run_until(WAIT, || ready.get());
+    device.parental_lock_settings();
+
+    let ticket = |purpose| {
+        iptv_sync::SyncTicket {
+            purpose,
+            endpoint_id: [7; 32],
+            relay_url: None,
+            direct_addrs: Vec::new(),
+            token: [7; 16],
+            device_name: "Other".to_owned(),
+        }
+        .encode()
+    };
+    let name = || "Study PC".to_owned();
+    let tries: [&dyn Fn(); 4] = [
+        &|| device.share_library(name()),
+        &|| device.receive_library(name()),
+        &|| device.import_with_code(&ticket(TicketPurpose::Share), name()),
+        &|| device.send_with_code(&ticket(TicketPurpose::Receive), name()),
+    ];
+    for attempt in tries {
+        device.cancel_sync();
+        attempt();
+        assert_eq!(phase(&device), SyncPhase::Failed(SyncFailure::Locked));
+    }
+
+    // Locking again ends a share that was allowed, and so does leaving the app.
+    let locks: [&dyn Fn(); 2] = [&|| device.parental_lock_settings(), &|| {
+        device.set_foreground(false);
+    }];
+    for lock in locks {
+        let unlocked = Rc::new(std::cell::Cell::new(false));
+        tasks.push(Box::pin({
+            let (device, unlocked) = (Rc::clone(&device), Rc::clone(&unlocked));
+            async move {
+                let pin = iptv_core::parental::Pin::parse("2468").unwrap();
+                let settings = iptv_core::parental::Target::settings();
+                let grant = device.parental_verify_pin(settings, pin).await.unwrap();
+                assert!(device.parental_grant(grant).is_ok());
+                unlocked.set(true);
+            }
+        }));
+        tasks.run_until(WAIT, || unlocked.get());
+        device.share_library(name());
+        tasks.run_until(WAIT, || matches!(phase(&device), SyncPhase::Sharing { .. }));
+        lock();
+        assert_eq!(phase(&device), SyncPhase::Failed(SyncFailure::Locked));
+    }
+}
+
+#[test]
+fn a_waiting_device_gets_the_library_once_its_number_is_typed() {
+    let (study, tv) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tasks = Rc::new(LocalTasks::default());
+    let sender = device(study.path(), Some("study"), Some("rt-num"), &tasks);
+    let receiver = device(tv.path(), None, Some("rt-num"), &tasks);
+
+    sender.share_library("Study PC".to_owned());
+    sender.find_sync_devices(TicketPurpose::Receive);
+    receiver.receive_library("Bedroom TV".to_owned());
+    tasks.run_until(WAIT, || !sender.sync_status().nearby.is_empty());
+    let found = sender.sync_status().nearby;
+    assert_eq!(found.len(), 1, "a sharing device is not listed: {found:?}");
+    assert_eq!(found[0].device_name, "Bedroom TV");
+    let SyncPhase::Receiving {
+        number: Some(number),
+        ..
+    } = phase(&receiver)
+    else {
+        panic!("no number on the waiting device")
+    };
+    assert!(!format!("{:?}", phase(&receiver)).contains(&number));
+
+    let wrong = format!("{:06}", (number.parse::<u32>().unwrap() + 1) % 1_000_000);
+    sender.send_to_device(&found[0].id, wrong, "Study PC".to_owned());
+    tasks.run_until(WAIT, || {
+        phase(&sender) == SyncPhase::Failed(SyncFailure::WrongNumber)
+    });
+    assert!(playlists(tv.path()).is_empty());
+
+    sender.send_to_device(&found[0].id, number, "Study PC".to_owned());
+    tasks.run_until(WAIT, || {
+        matches!(phase(&sender), SyncPhase::Shared { .. })
+            && matches!(phase(&receiver), SyncPhase::Imported { .. })
+    });
+    assert_eq!(playlists(tv.path()), ["study"]);
+}
+
+#[test]
+fn a_nearby_device_is_found_approved_against_one_number_and_imported() {
+    let (study, office) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tasks = Rc::new(LocalTasks::default());
+    let sharer = device(study.path(), Some("study"), Some("rt-pair"), &tasks);
+    let importer = device(office.path(), None, Some("rt-pair"), &tasks);
+
+    importer.find_sync_devices(TicketPurpose::Share);
+    sharer.share_library("Study PC".to_owned());
+    tasks.run_until(WAIT, || !importer.sync_status().nearby.is_empty());
+    let found = importer.sync_status().nearby.remove(0);
+    assert_eq!(found.device_name, "Study PC");
+
+    let ask = || {
+        importer.import_from_device(&found.id, "Office PC".to_owned());
+        tasks.run_until(WAIT, || {
+            matches!(phase(&importer), SyncPhase::Importing { code: Some(_), .. })
+                && matches!(
+                    phase(&sharer),
+                    SyncPhase::Sharing {
+                        request: Some(_),
+                        ..
+                    }
+                )
+        });
+        let SyncPhase::Importing { code, .. } = phase(&importer) else {
+            unreachable!()
+        };
+        let SyncPhase::Sharing { request, .. } = phase(&sharer) else {
+            unreachable!()
+        };
+        let request = request.unwrap();
+        assert_eq!(request.device_name, "Office PC");
+        assert_eq!(code, Some(request.code));
+    };
+
+    ask();
+    sharer.answer_sync_request(false);
+    tasks.run_until(WAIT, || {
+        phase(&importer) == SyncPhase::Failed(SyncFailure::Declined)
+    });
+    assert!(playlists(office.path()).is_empty());
+
+    ask();
+    sharer.answer_sync_request(true);
+    tasks.run_until(WAIT, || {
+        matches!(phase(&sharer), SyncPhase::Shared { .. })
+            && matches!(phase(&importer), SyncPhase::Imported { .. })
+    });
+    assert_eq!(playlists(office.path()), ["study"]);
+
+    // Sharing is over, so the device leaves the list by itself.
+    tasks.run_until(WAIT, || importer.sync_status().nearby.is_empty());
+    importer.leave_sync();
+    assert_eq!(phase(&importer), SyncPhase::Idle);
+}
+
+#[test]
+fn unusable_input_fails_with_its_reason_and_a_scope_change_ends_sharing() {
+    let (empty, study) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tasks = Rc::new(LocalTasks::default());
+    let blank = device(empty.path(), None, None, &tasks);
+
+    blank.import_with_code("not a code", "Phone".to_owned());
+    assert_eq!(phase(&blank), SyncPhase::Failed(SyncFailure::InvalidCode));
+    blank.import_with_code("patina-sync:v1:eyJ4Ijox", "Phone".to_owned());
+    assert_eq!(phase(&blank), SyncPhase::Failed(SyncFailure::Incompatible));
+    blank.share_library("Phone".to_owned());
+    tasks.run_until(WAIT, || {
+        phase(&blank) == SyncPhase::Failed(SyncFailure::NothingToShare)
+    });
+
+    let sharer = device(study.path(), Some("study"), None, &tasks);
+    let nothing = SyncScope {
         playlists: false,
         favorites_and_organization: false,
         watch_history: false,
-    });
-    dev.start_sync_host("Phone".to_owned());
-    assert_eq!(
-        dev.sync_status().phase,
-        SyncPhase::Failed(SyncFailure::EmptyScope)
-    );
+    };
+    sharer.set_sync_scope(nothing);
+    sharer.share_library("Study PC".to_owned());
+    assert_eq!(phase(&sharer), SyncPhase::Failed(SyncFailure::EmptyScope));
 
-    // Changing scope while hosting cancels the active hosting session cleanly.
-    dev.set_sync_scope(SyncScope::ALL);
-    dev.start_sync_host("Phone".to_owned());
-    tasks.run_until(Duration::from_secs(30), || {
-        matches!(dev.sync_status().phase, SyncPhase::Hosting { .. })
-    });
-    dev.set_sync_scope(SyncScope {
-        playlists: false,
-        favorites_and_organization: true,
-        watch_history: true,
-    });
-    assert_eq!(dev.sync_status().phase, SyncPhase::Idle);
+    sharer.set_sync_scope(SyncScope::ALL);
+    sharer.share_library("Study PC".to_owned());
+    tasks.run_until(WAIT, || matches!(phase(&sharer), SyncPhase::Sharing { .. }));
+    sharer.set_sync_scope(nothing);
+    assert_eq!(phase(&sharer), SyncPhase::Idle);
 }

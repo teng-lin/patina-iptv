@@ -141,6 +141,9 @@ pub(crate) fn activate_after_sync(
         if let Some(id) = first
             && let Some(stored) = crate::library::load(owner, id)
         {
+            // The placeholder guide must not pass for the library while its
+            // channels download, or after they failed to.
+            show_nothing(owner);
             run_import(owner, stored, Purpose::Switch, false);
         }
     }

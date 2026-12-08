@@ -12,11 +12,16 @@ is below 1.0, a minor release may change behavior.
 - **Update channel** setting (**Settings → General → Update channel**, defaulting
   to **Stable**) so users can opt into **Beta** pre-release updates and return
   to **Stable** without downgrading.
-- Accountless peer-to-peer device sync (**Settings → General → Sync devices**
-  and **Sync from another device** in the first-run setup wizard) to share and
-  merge playlists, favorites, overlays, custom groups, and watch history
-  directly between Patina devices using a selectable/copyable pairing code,
-  optional QR code display, and mobile camera QR code scanning.
+- Copy your playlists, favorites, groups and watch history to another device,
+  without an account. **Settings → Playlists → Share with another device** shows
+  a code right away. On the other device choose **Import from another device**,
+  there or on the first-run screen: a phone or tablet imports as soon as its
+  camera sees the code. A computer or TV shows a code and a number instead: on
+  the device that has your library choose **Scan code**, or choose the waiting
+  device and enter its number. It can also pick a device that is sharing nearby,
+  which then asks you to approve. Parental locks go along, the PIN does not: the
+  other device asks for a new one. Playlists opened from a file stay on their
+  device.
 - Android phones, tablets and TVs can record frame release timing, decoder drops
   and buffering in the local diagnostic log with the Playback diagnostics switch.
 - Playback diagnostics on Linux, macOS and Windows include frame timing and

@@ -14,7 +14,7 @@ use zeroize::Zeroize;
 /// Current sync payload schema version.
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
 
-/// Which categories of user data to include in a manual sync.
+/// Which categories of user data the sharing device includes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncScope {
     /// Playlist sources, credentials, and per-source EPG settings/sources.
@@ -26,7 +26,7 @@ pub struct SyncScope {
 }
 
 impl SyncScope {
-    /// Sync all supported user data categories.
+    /// Every category.
     pub const ALL: Self = Self {
         playlists: true,
         favorites_and_organization: true,
@@ -37,17 +37,6 @@ impl SyncScope {
     #[must_use]
     pub const fn any(self) -> bool {
         self.playlists || self.favorites_and_organization || self.watch_history
-    }
-
-    /// Intersection of two scopes (used when both peers choose what to share).
-    #[must_use]
-    pub const fn intersect(self, other: Self) -> Self {
-        Self {
-            playlists: self.playlists && other.playlists,
-            favorites_and_organization: self.favorites_and_organization
-                && other.favorites_and_organization,
-            watch_history: self.watch_history && other.watch_history,
-        }
     }
 }
 
@@ -77,6 +66,9 @@ pub struct SyncState {
     pub channel_watch_time: Vec<SyncedWatchTime>,
     #[serde(default)]
     pub vod_progress: Vec<SyncedVodProgress>,
+    /// Goes along whatever the scope: leaving something out never unlocks.
+    #[serde(default)]
+    pub parental: SyncedParental,
 }
 
 impl SyncState {
@@ -144,8 +136,29 @@ impl SyncState {
             } else {
                 Vec::new()
             },
+            parental: self.parental.clone(),
         }
     }
+}
+
+/// Parental controls without the PIN, which stays on its device.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedParental {
+    /// Whether locked channels, locked movies and series, and settings ask for
+    /// the PIN.
+    pub live: bool,
+    pub vod: bool,
+    pub settings: bool,
+    pub locks: Vec<SyncedLock>,
+}
+
+/// One locked channel, group, movie, series or category.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SyncedLock {
+    pub source_uid: String,
+    pub kind: String,
+    /// The provider's ID; `custom:` and the name for the user's own group.
+    pub content_id: String,
 }
 
 /// A synced playlist source and its credentials/settings.
@@ -336,31 +349,44 @@ pub struct SyncMergeSummary {
     pub vod_progress_merged: usize,
 }
 
-impl SyncMergeSummary {
-    /// Total number of user-facing items added or updated.
+/// How much of each [`SyncScope`] category a transfer carried, for people.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncCounts {
+    pub playlists: usize,
+    pub favorites: usize,
+    pub history: usize,
+}
+
+impl SyncCounts {
+    /// Whether the transfer carried nothing.
     #[must_use]
-    pub const fn total_changes(self) -> usize {
-        self.sources_added
-            + self.sources_updated
-            + self.favorites_added
-            + self.overlays_merged
-            + self.custom_groups_merged
-            + self.history_merged
-            + self.vod_progress_merged
+    pub const fn is_empty(self) -> bool {
+        self.playlists == 0 && self.favorites == 0 && self.history == 0
     }
 }
 
-/// A trusted device previously paired via QR / pairing code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairedPeer {
-    /// Peer's Iroh Ed25519 `EndpointId` (string encoding).
-    pub endpoint_id: String,
-    /// Human-readable device label (e.g. "Living Room TV").
-    pub device_name: String,
-    /// Last known relay URL hint for faster reconnection.
-    #[serde(default)]
-    pub relay_url: Option<String>,
-    /// Unix timestamp (seconds) of the last successful sync.
-    #[serde(default)]
-    pub last_synced_at: Option<i64>,
+/// What an import added or updated.
+impl From<SyncMergeSummary> for SyncCounts {
+    fn from(summary: SyncMergeSummary) -> Self {
+        Self {
+            playlists: summary.sources_added + summary.sources_updated,
+            favorites: summary.favorites_added
+                + summary.overlays_merged
+                + summary.custom_groups_merged,
+            history: summary.history_merged + summary.vod_progress_merged,
+        }
+    }
+}
+
+/// What a shared library holds.
+impl From<&SyncState> for SyncCounts {
+    fn from(state: &SyncState) -> Self {
+        Self {
+            playlists: state.sources.len(),
+            favorites: state.favorites.len()
+                + state.channel_overlays.len()
+                + state.custom_groups.len(),
+            history: state.watch_history.len() + state.vod_progress.len(),
+        }
+    }
 }

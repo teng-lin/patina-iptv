@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use log::Log as _;
 
-use crate::host::diagnostics::{DiagnosticLogger, ExportOutcome, FileSink};
+use crate::host::diagnostics::{DiagnosticLog, DiagnosticLogger, ExportOutcome, FileSink};
 
 /// Rotate `patina.log` at 1 MiB, keeping `.1` and `.2` (at most ~3 MiB total).
 pub(crate) const ROTATE_BYTES: u64 = 1024 * 1024;
@@ -82,7 +82,10 @@ fn env_sink() -> Option<&'static env_logger::Logger> {
                 all(windows, debug_assertions),
             ));
             enabled.then(|| {
-                let env = env_logger::Env::default().default_filter_or("info");
+                // As `DiagnosticLog::accepts`; RUST_LOG shows the rest.
+                let env = env_logger::Env::default().default_filter_or(
+                    "info,iroh=warn,mdns_sd=warn,netwatch=warn,noq_proto=warn,tracing=warn",
+                );
                 env_logger::Builder::from_env(env).build()
             })
         })
@@ -93,7 +96,7 @@ pub(crate) fn platform_enabled(metadata: &log::Metadata<'_>) -> bool {
     if let Some(logger) = env_sink() {
         return logger.enabled(metadata);
     }
-    metadata.level() <= log::Level::Info
+    DiagnosticLog::accepts(metadata.level(), metadata.target())
 }
 
 pub(crate) fn platform_log(record: &log::Record<'_>) {

@@ -504,7 +504,6 @@ const CONDITIONS: &[(&str, &str)] = &[
 /// `(key, flags, resets)` in catalog order; flags: `c` asks for
 /// confirmation, `r` requires a restart.
 const COMMANDS: &[(&str, &str, &[&str])] = &[
-    ("general.sync_devices", "", &[]),
     ("general.backup", "", &[]),
     ("general.restore", "cr", &[]),
     ("general.reset_watch_time", "c", &[]),
@@ -516,6 +515,8 @@ const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("playlists.manage", "", &[]),
     ("playlists.show_all", "", &[]),
     ("playlists.add", "", &[]),
+    ("playlists.share_library", "", &[]),
+    ("playlists.import_library", "", &[]),
     ("playlists.reorder", "", &[]),
     ("playlists.update_all", "", &[]),
     ("channels.manage_groups", "", &[]),
