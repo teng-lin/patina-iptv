@@ -485,12 +485,16 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
         !app.screen().matches(&listen).unwrap(),
         "the heard window offers no Listen to this"
     );
-    // That window to the operating system's full screen and back (a
-    // double click on its video): the sound stays.
+    // That window to the operating system's full screen and back: the sound stays.
     use nsh_core::desktop::WindowMode;
     let mode = |app: &mut Headless| app.window_state("player-window-1").unwrap().unwrap().mode;
-    step(app.press(&format!("{} >> label:Video", aux(1))));
-    step(app.press(&format!("{} >> label:Video", aux(1))));
+    let fullscreen = format!("{} >> id:play-bar-fullscreen", aux(1));
+    step(app.hover(&format!("{} >> label:Video", aux(1))));
+    if !app.screen().matches(&fullscreen).unwrap() {
+        step(app.press(&format!("{} >> label:Video", aux(1))));
+    }
+    step(app.wait_for(&fullscreen));
+    step(app.press(&fullscreen));
     app.settle();
     assert_eq!(mode(app), WindowMode::FullScreen);
     only_heard(app, &seen, 3, 1, "a window's full screen");

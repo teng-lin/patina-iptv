@@ -66,6 +66,20 @@ fn has_published_source(props: &Props, surface: usize) -> bool {
     })
 }
 
+fn open_in_new_window(app: &mut crate::Headless) {
+    let open_item = "id:menu-panel >> role:menuitem[Open in new window]";
+    step(app.wait_until(
+        "Open in new window enabled",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(open_item)
+                .is_ok_and(|state| !state.disabled)
+        },
+    ));
+    step(app.press(open_item));
+}
+
 fn compact_prop(props: &Props, surface: usize) -> Value {
     let id = pip_host(props, surface);
     props.lock().unwrap()[&id]["compact"].clone()
@@ -716,8 +730,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
 
     // Reopen B: reuse its free surface with a fresh session/window identity.
     step(app.right_click("id:guide-row >> text:Local B"));
-    step(app.wait_for("text:Open in new window"));
-    step(app.press("text:Open in new window"));
+    open_in_new_window(&mut app);
     step(app.wait_for_within("id:auxiliary-player-3", Duration::from_secs(60)));
     step(
         app.wait_outside("player-window-3 mounted", Duration::from_secs(60), || {
@@ -785,19 +798,6 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // Stop with nothing playing, G with its channel in the preview. Keyboard
     // actions change its presentation during their own key dispatch.
     // Session 5 is the window that fills the account while 4 is stopped.
-    let open_in_new_window = |app: &mut crate::Headless| {
-        let open_item = "id:menu-panel >> role:menuitem[Open in new window]";
-        step(app.wait_until(
-            "Open in new window enabled",
-            Duration::from_secs(5),
-            |screen| {
-                screen
-                    .accessibility_state(open_item)
-                    .is_ok_and(|state| !state.disabled)
-            },
-        ));
-        step(app.press(open_item));
-    };
     for session in [4, 6] {
         let root = format!("auxiliary-player-{session}");
         step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
@@ -1347,7 +1347,7 @@ fn a_closed_windows_digit_timeout_does_not_tune_its_replacement() {
     let open_local_b = |app: &mut crate::Headless| {
         step(app.wait_for("id:guide-row >> text:Local B"));
         step(app.right_click("id:guide-row >> text:Local B"));
-        step(app.press("text:Open in new window"));
+        open_in_new_window(app);
     };
     open_local_b(&mut app);
     step(
@@ -1384,7 +1384,7 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
     let open_local_b = |app: &mut crate::Headless| {
         step(app.wait_for("id:guide-row >> text:Local B"));
         step(app.right_click("id:guide-row >> text:Local B"));
-        step(app.press("text:Open in new window"));
+        open_in_new_window(app);
         step(
             app.wait_outside("auxiliary source", Duration::from_secs(5), || {
                 iptv_app::player_has_source(1)
