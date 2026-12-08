@@ -320,7 +320,10 @@ fn a_menu_archive_waits_for_parental_pin_and_cancel_opens_nothing() {
     pin(app);
     step(app.wait_for("id:parental-layer >> text:Confirm new PIN"));
     pin(app);
-    step(app.wait_for("text:Save your recovery code"));
+    step(app.wait_for_within(
+        "id:parental-layer >> text:Save your recovery code",
+        Duration::from_secs(20),
+    ));
     step(app.press("text:I saved the code"));
     personalization::menu(app, "Manage PIN-protected content…");
     step(app.wait_for("text:Blocked content"));
