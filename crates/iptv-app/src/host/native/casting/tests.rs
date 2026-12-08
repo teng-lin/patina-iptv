@@ -220,7 +220,12 @@ async fn canceled_retirement_and_stop_waiters_share_one_relay_shutdown() {
     .await
     .unwrap()
     .unwrap();
-    let playing = Arc::new(Playing::new(session, Some(relay)));
+    let playing = Arc::new(Playing::new(
+        session,
+        Some(relay),
+        #[cfg(target_os = "android")]
+        Arc::default(),
+    ));
 
     let mut joined_retirement = playing.retire();
     poll_fn(|cx| {

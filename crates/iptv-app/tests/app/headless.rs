@@ -726,6 +726,10 @@ impl Headless {
     }
 
     /// Applies batches until `done` holds for the screen, scaled `timeout` at most.
+    ///
+    /// Moves a manual clock while it waits, as [`Headless::wait_for`] does,
+    /// unless [`Headless::pause_clock`] holds it. To wait for a worker while a
+    /// key is held or an app timer runs, use [`Headless::wait_until_fixed_clock`].
     pub fn wait_until(
         &mut self,
         what: &str,

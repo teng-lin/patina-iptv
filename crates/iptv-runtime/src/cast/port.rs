@@ -115,6 +115,11 @@ pub trait Remote: Send + Sync {
     }
     /// Reports the owned media session, or a transport error if its state is unknown.
     fn state(&self) -> Task<'_, RemoteState>;
+
+    /// Whether a host playback control explicitly requested Stop.
+    fn viewer_stopped(&self) -> bool {
+        false
+    }
     /// Joins upstream retirement before the account claim can be released.
     fn retire(&self) -> Retirement<'_>;
     /// Reports uncertainty when the receiver owns the provider connection.

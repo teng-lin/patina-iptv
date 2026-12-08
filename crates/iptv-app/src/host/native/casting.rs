@@ -945,6 +945,8 @@ struct Playing {
     stop_result: OnceLock<watch::Receiver<Option<Result<(), Error>>>>,
     #[cfg(target_os = "android")]
     service: Mutex<Option<android::PlaybackLease>>,
+    #[cfg(target_os = "android")]
+    viewer_stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Playing {
@@ -956,7 +958,11 @@ impl Playing {
         }
     }
 
-    fn new(session: Session, relay: Option<PlaybackRelay>) -> Self {
+    fn new(
+        session: Session,
+        relay: Option<PlaybackRelay>,
+        #[cfg(target_os = "android")] viewer_stopped: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
         Self {
             session: Arc::new(tokio::sync::Mutex::new(Some(session))),
             relay: relay.map(|relay| {
@@ -968,6 +974,8 @@ impl Playing {
             stop_result: OnceLock::new(),
             #[cfg(target_os = "android")]
             service: Mutex::default(),
+            #[cfg(target_os = "android")]
+            viewer_stopped,
         }
     }
 
@@ -979,7 +987,12 @@ impl Playing {
     ) -> Admitted {
         #[cfg(target_os = "android")]
         let updates = session.subscribe();
-        let remote = Arc::new(Self::new(session, relay));
+        let remote = Arc::new(Self::new(
+            session,
+            relay,
+            #[cfg(target_os = "android")]
+            Arc::clone(&service.viewer_stopped),
+        ));
         #[cfg(target_os = "android")]
         remote
             .service
@@ -1000,19 +1013,27 @@ impl Playing {
                 let session = self.session.clone();
                 #[cfg(target_os = "android")]
                 let service = self.service.lock().expect("cast service poisoned").take();
+                #[cfg(target_os = "android")]
+                let viewer_stopped = Arc::clone(&self.viewer_stopped);
                 // The OS controls and the app may both stop this media. Keep one
                 // joined retirement and one receiver result even if a waiter drops.
                 tokio::spawn(async move {
-                    #[cfg(target_os = "android")]
-                    let _service = service;
                     if let Some(relay) = relay {
                         retire_relay(&relay).await;
                     }
                     let session = session.lock().await.take();
+                    #[cfg(target_os = "android")]
+                    let retire = if viewer_stopped.load(std::sync::atomic::Ordering::Acquire) {
+                        Retire::End
+                    } else {
+                        retire
+                    };
                     let result = match session {
                         Some(session) => stop_remote(session, retire).await.map_err(|_| stop_error),
                         None => Ok(()),
                     };
+                    #[cfg(target_os = "android")]
+                    drop(service);
                     publish.send_replace(Some(result));
                 });
                 outcome
@@ -1046,6 +1067,12 @@ async fn retire_relay(slot: &tokio::sync::Mutex<RelayRetirement>) {
 }
 
 impl Remote for Playing {
+    #[cfg(target_os = "android")]
+    fn viewer_stopped(&self) -> bool {
+        self.viewer_stopped
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn fetches_from_provider(&self) -> bool {
         self.relay.is_none()
     }

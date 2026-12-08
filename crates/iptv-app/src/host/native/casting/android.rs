@@ -22,7 +22,7 @@ use std::{
     net::IpAddr,
     sync::{
         Arc, LazyLock, Mutex, OnceLock,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -203,6 +203,7 @@ pub(super) struct PlaybackLease {
     id: jlong,
     state: watch::Receiver<ServiceState>,
     commands: Option<mpsc::Receiver<Command>>,
+    pub(super) viewer_stopped: Arc<AtomicBool>,
 }
 
 impl PlaybackLease {
@@ -210,14 +211,20 @@ impl PlaybackLease {
         let id = NEXT_LEASE.fetch_add(1, Ordering::Relaxed);
         let (state, events) = watch::channel(ServiceState::Pending);
         let (commands, input) = mpsc::channel(4);
-        LEASES
-            .lock()
-            .map_err(|_| Error::Unavailable)?
-            .insert(id, HostEvents { state, commands });
+        let viewer_stopped = Arc::new(AtomicBool::new(false));
+        LEASES.lock().map_err(|_| Error::Unavailable)?.insert(
+            id,
+            HostEvents {
+                state,
+                commands,
+                viewer_stopped: Arc::clone(&viewer_stopped),
+            },
+        );
         let lease = Self {
             id,
             state: events,
             commands: Some(input),
+            viewer_stopped,
         };
         let started = call(|env, class| {
             let address = env.new_string(address.to_string())?;

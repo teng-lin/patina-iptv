@@ -35,9 +35,7 @@ fn hooks(owner: Owner) -> GuideHooks {
         backdrop_clear: Rc::new(move || crate::root::player::backdrop_clear(owner)),
         player_rect: Rc::new(move || crate::root::player::layout_rect(owner, 0)),
         video_under_page: crate::host::video_under_page(),
-        has_active_playback: Rc::new(move || {
-            crate::root::player::facts(owner).is_some_and(|f| f.has_active_playback())
-        }),
+        has_active_playback: Rc::new(move || crate::root::player::can_return(owner)),
         mode: Rc::new(move || crate::root::chrome::mode(owner)),
         enter_fullscreen: Rc::new(move || {
             crate::root::chrome::apply(

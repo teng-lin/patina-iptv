@@ -8,10 +8,10 @@ use iptv_core::cast::{Command, Controls, Error, NetworkProtocol, Receiver, Remot
 use iptv_core::playback::PlaySource;
 use iptv_guide::playback::{PlaybackContext, Resolution, ResolutionAuthority};
 use iptv_nav::Action;
-use iptv_presentation::cast::{Effect, FirewallHelp, Prompt, State};
+use iptv_presentation::cast::{Discovery, Effect, FirewallHelp, Prompt, State};
 use iptv_runtime::cast::{
-    Destination, ExternalPlaybackAuthorization, PairingPrompt, PairingRequest, Prepared, Source,
-    pairing_prompt,
+    CastObservation, Destination, ExternalPlaybackAuthorization, PairingPrompt, PairingRequest,
+    Prepared, Source, pairing_prompt,
 };
 use iptv_runtime::model::{ResolveFailure, StreamPurpose};
 use nsh_core::prelude::*;
@@ -40,12 +40,16 @@ pub(crate) struct CastChannelPlan {
 
 /// Chooser mutations requested by [`CastStore`].
 pub(crate) enum CastChooserAction {
-    ShowReceivers(Vec<Receiver>),
+    ShowReceivers(Vec<Receiver>, Discovery),
     OpenAirPlay,
-    OpenCastEnded,
     CloseIfCastOrAirPlay,
-    CloseIfCastOrEnded,
     Close,
+}
+
+/// Local actions offered by the destination chooser.
+pub(crate) enum LocalAction {
+    PlayHere,
+    Cancel,
 }
 
 /// Native AirPlay host events delivered from `screens/airplay.rs`.
@@ -132,8 +136,8 @@ pub(crate) trait CastPort {
         source: PlaySource,
     ) -> BoxFuture<Result<Box<dyn Prepared>, Error>>;
     fn replace_native_cast(&self) -> BoxFuture<Result<(), Error>>;
-    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>>;
-    fn cast_command(&self, command: Command) -> BoxFuture<Result<(), Error>>;
+    fn replace_network_cast(&self) -> BoxFuture<CastObservation<()>>;
+    fn cast_command(&self, command: Command) -> BoxFuture<CastObservation<()>>;
     fn reserve_cast_viewing(&self, source: iptv_library::SourceId) -> Option<Box<dyn Send>>;
     fn load_cast(
         &self,
@@ -151,7 +155,7 @@ pub(crate) trait CastPort {
         grant: ExternalPlaybackAuthorization,
     ) -> BoxFuture<Result<bool, Error>>;
     fn flush_native_cast(&self) -> BoxFuture<()>;
-    fn poll_cast(&self, ticket: u64) -> BoxFuture<Result<RemoteState, Error>>;
+    fn poll_cast(&self, ticket: u64) -> BoxFuture<iptv_runtime::cast::CastObservation>;
     fn forget_cast_pairing(&self, receiver: Receiver) -> BoxFuture<Result<(), Error>>;
     fn cast_last_peer_ip(&self) -> Option<String>;
     fn parental_end_transfer(&self, target: &iptv_core::parental::Target);
@@ -161,7 +165,7 @@ pub(crate) trait CastPort {
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub(crate) struct CastHooks {
-    pub(crate) can_cast_playback: Rc<dyn Fn() -> bool>,
+    pub(crate) can_cast_playback: Rc<dyn Fn(bool) -> bool>,
     pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
     pub(crate) main_channel_key: Rc<dyn Fn() -> Option<String>>,
     pub(crate) is_paused: Rc<dyn Fn() -> bool>,
@@ -185,6 +189,13 @@ struct CastDeps {
     hooks: CastHooks,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Interrupted {
+    key: String,
+    receiver: Target,
+    content: iptv_core::parental::Target,
+}
+
 /// Per-window store for Cast, AirPlay, and receiver pairing prompts.
 #[derive(Clone, Copy)]
 pub(crate) struct CastStore {
@@ -196,6 +207,11 @@ pub(crate) struct CastStore {
     picker_open: Memo<bool>,
     discovering: Memo<bool>,
     remote: Memo<bool>,
+    admitted_ticket: Stored<Option<u64>>,
+    interrupted: Signal<Option<Interrupted>>,
+    stopping: Stored<bool>,
+    pending_control: Stored<Option<(u64, Command)>>,
+    shown_receivers: Stored<(Discovery, Vec<Receiver>)>,
     prompt: Memo<Option<Prompt>>,
     pairing: Stored<Option<PairingRequest>>,
     airplay_routes: Signal<bool>,
@@ -249,6 +265,13 @@ fn merge_found(mut found: Vec<Receiver>, previous: &[Receiver]) -> Vec<Receiver>
     found
 }
 
+// Trace the state-changing handoff lookups, rather than every render-time recovery check.
+fn handoff_channel(port: &dyn CastPort, key: &str) -> Option<usize> {
+    #[cfg(feature = "test-support")]
+    record_handoff_write(CastHandoffWrite::LookupChannel);
+    port.find_channel(key)
+}
+
 impl CastStore {
     pub(crate) fn new(
         is_main_window: bool,
@@ -276,6 +299,11 @@ impl CastStore {
             picker_open: computed(move || state.with(|state| state.picker_open)),
             discovering: computed(move || state.with(|state| state.discovering)),
             remote: computed(move || state.with(|state| state.remote)),
+            admitted_ticket: stored(None),
+            interrupted: signal(None),
+            stopping: stored(false),
+            pending_control: stored(None),
+            shown_receivers: stored((Discovery::Idle, Vec::new())),
             prompt: computed(move || state.with(State::prompt)),
             pairing: stored(None),
             airplay_routes: signal(false),
@@ -334,20 +362,14 @@ impl CastStore {
         self.picker_open.get()
     }
 
-    pub(crate) fn pairing_open(&self) -> bool {
-        self.prompt.with(Option::is_some)
-    }
-
     pub(crate) fn prompt(&self) -> Option<Prompt> {
         self.prompt.get()
     }
 
-    pub(crate) fn firewall_help(&self) -> Option<FirewallHelp> {
-        self.state.with(|state| state.firewall_help().cloned())
-    }
-
-    pub(crate) fn firewall_kind(&self) -> FirewallKind {
-        self.port().detect_linux_firewall()
+    pub(crate) fn firewall_help(&self) -> Option<(FirewallHelp, FirewallKind)> {
+        self.state
+            .with(|state| state.firewall_help().cloned())
+            .map(|help| (help, self.port().detect_linux_firewall()))
     }
 
     pub(crate) fn airplay_menu_serial(&self) -> u64 {
@@ -376,7 +398,31 @@ impl CastStore {
         port.cast_available()
             && !port.is_tv()
             && self.is_main_window()
-            && (self.remote.get() || (self.hooks().can_cast_playback)())
+            && (self.remote.get() || (self.hooks().can_cast_playback)(self.interrupted()))
+    }
+
+    fn interrupted_channel(&self) -> Option<usize> {
+        let interrupted = self.interrupted.get()?;
+        let hooks = self.hooks();
+        if (hooks.main_channel_key)().as_deref() != Some(interrupted.key.as_str()) {
+            return None;
+        }
+        let channel = self.port().find_channel(&interrupted.key)?;
+        ((hooks.live_target)(channel).as_ref() == Some(&interrupted.content)).then_some(channel)
+    }
+
+    fn castable_channel(&self) -> Option<usize> {
+        (self.hooks().playing_channel)().or_else(|| self.interrupted_channel())
+    }
+
+    pub(crate) fn interrupted(&self) -> bool {
+        self.interrupted_channel().is_some()
+    }
+
+    pub(crate) fn clear_interruption(&self) {
+        if self.interrupted.get_untracked().is_some() {
+            self.interrupted.set(None);
+        }
     }
 
     pub(crate) fn airplay_offered(&self) -> bool {
@@ -408,13 +454,13 @@ impl CastStore {
             return value == connecting;
         }
         match self.port().cast_target() {
-            None => value == "local",
+            None => value == "local" && !self.interrupted(),
             Some((Target::Network(receiver), _)) => value == receiver.id,
             Some((Target::AirPlay, _)) => false,
         }
     }
 
-    pub(crate) fn hold_paused(&self, paused: bool) -> bool {
+    fn hold_paused(&self, paused: bool) -> bool {
         if !self.busy.get_untracked() {
             return false;
         }
@@ -431,18 +477,25 @@ impl CastStore {
         let port = self.port();
         let hooks = self.hooks();
         let airplay = port.airplay_casting_enabled();
-        let cached = self.cached_receivers.with(|(scanned_with, cached)| {
-            if port.is_linux_or_windows() && *scanned_with != airplay {
-                Vec::new()
-            } else {
-                cached.clone()
-            }
-        });
+        let discoverable = port.network_cast_available();
         let discovering = self.discovering.get_untracked();
         if !discovering || !(hooks.is_cast_chooser_open)() {
-            (hooks.chooser)(CastChooserAction::ShowReceivers(cached.clone()));
+            let receivers = if discovering {
+                self.shown_receivers
+                    .with(|(_, receivers)| receivers.clone())
+            } else {
+                self.cached_receivers_for(airplay)
+            };
+            self.publish_receivers(
+                receivers,
+                if discoverable {
+                    Discovery::Looking
+                } else {
+                    Discovery::Idle
+                },
+            );
         }
-        if !port.network_cast_available() || discovering {
+        if !discoverable || discovering {
             return;
         }
         self.evicted_receivers.replace(HashSet::new());
@@ -454,14 +507,12 @@ impl CastStore {
                 && untracked(|| store.available())
         };
         let showing_progress = showing.clone();
-        let cached_progress = cached;
-        let chooser_progress = Rc::clone(&hooks.chooser);
         let scan = port.cast_receivers_progressively(Box::new(move |found| {
             if showing_progress() {
-                (chooser_progress)(CastChooserAction::ShowReceivers(merge_found(
-                    found,
-                    &cached_progress,
-                )));
+                store.publish_receivers(
+                    merge_found(found, &store.cached_receivers_for(airplay)),
+                    Discovery::Looking,
+                );
             }
         }));
         self.tasks().spawn(Box::pin(async move {
@@ -470,21 +521,91 @@ impl CastStore {
                 return;
             }
             store.state.update(|state| state.discovering = false);
-            if let Ok(mut receivers) = result {
-                store.evicted_receivers.with(|evicted| {
-                    if !evicted.is_empty() {
+            match result {
+                Ok(mut receivers) => {
+                    store.evicted_receivers.with(|evicted| {
                         receivers.retain(|receiver| !evicted.contains(&receiver.id));
+                    });
+                    store.cached_receivers.replace((airplay, receivers.clone()));
+                    if showing() {
+                        store.publish_receivers(receivers, Discovery::Complete);
                     }
-                });
-                store.cached_receivers.replace((airplay, receivers.clone()));
-                if showing() {
-                    (hooks.chooser)(CastChooserAction::ShowReceivers(receivers));
                 }
+                Err(error) if showing() => {
+                    let receivers = store
+                        .shown_receivers
+                        .with(|(_, receivers)| receivers.clone());
+                    let discovery = if error == Error::Cancelled {
+                        Discovery::Idle
+                    } else {
+                        Discovery::Failed
+                    };
+                    store.publish_receivers(receivers, discovery);
+                }
+                Err(_) => {}
             }
         }));
     }
 
-    pub(crate) fn play_here(&self) {
+    fn cached_receivers_for(&self, airplay: bool) -> Vec<Receiver> {
+        self.cached_receivers.with(|(scanned_with, cached)| {
+            if self.port().is_linux_or_windows() && *scanned_with != airplay {
+                Vec::new()
+            } else {
+                cached.clone()
+            }
+        })
+    }
+
+    fn evict_receiver(&self, receiver: &Receiver) {
+        let updated = self.cached_receivers.with(|(scanned_with, cached)| {
+            let receivers = cached
+                .iter()
+                .filter(|entry| entry.id != receiver.id)
+                .cloned()
+                .collect();
+            (*scanned_with, receivers)
+        });
+        self.cached_receivers.replace(updated);
+        let evicted = self.evicted_receivers.with(|evicted| {
+            let mut evicted = evicted.clone();
+            evicted.insert(receiver.id.clone());
+            evicted
+        });
+        self.evicted_receivers.replace(evicted);
+    }
+
+    fn publish_receivers(&self, mut receivers: Vec<Receiver>, discovery: Discovery) {
+        self.evicted_receivers.with(|evicted| {
+            receivers.retain(|receiver| !evicted.contains(&receiver.id));
+        });
+        if let Some(Interrupted {
+            receiver: Target::Network(lost),
+            ..
+        }) = self.interrupted.get_untracked()
+            && let Some(index) = receivers
+                .iter()
+                .position(|r| r.id == lost.id && r.protocol == lost.protocol)
+        {
+            let receiver = receivers.remove(index);
+            receivers.insert(0, receiver);
+        }
+        self.shown_receivers.replace((discovery, receivers.clone()));
+        (self.hooks().chooser)(CastChooserAction::ShowReceivers(receivers, discovery));
+    }
+
+    pub(crate) fn local_action(&self, action: LocalAction) {
+        if matches!(action, LocalAction::Cancel) && untracked(|| self.interrupted()) {
+            let port = self.port();
+            port.next_cast_intent();
+            port.cancel_stream_resolution(StreamPurpose::Cast);
+            port.cancel_pending_native_cast();
+        } else {
+            self.play_here();
+        }
+    }
+
+    fn play_here(&self) {
         if self.busy.get_untracked() {
             let port = self.port();
             port.cancel_stream_resolution(StreamPurpose::Cast);
@@ -501,6 +622,8 @@ impl CastStore {
             });
         } else if self.remote.get_untracked() {
             self.control(Command::Stop, true);
+        } else if let Some(channel) = untracked(|| self.interrupted_channel()) {
+            (self.hooks().handoff_return)(channel, None);
         }
     }
 
@@ -509,19 +632,18 @@ impl CastStore {
         if port.cast_target().is_some_and(
             |(target, _)| matches!(target, Target::Network(current) if current.id == receiver.id),
         ) {
-            self.play_here();
             return;
         }
         if receiver.protocol == NetworkProtocol::AirPlay
             && port.airplay_firewall_notice()
             && !self.busy.get_untracked()
             && !port.airplay_firewall_acknowledged()
-            && untracked(|| (self.hooks().playing_channel)()).is_some()
+            && untracked(|| self.castable_channel()).is_some()
         {
             self.show_airplay_setup(Some(receiver));
             return;
         }
-        if let Some(channel) = untracked(|| (self.hooks().playing_channel)()) {
+        if let Some(channel) = untracked(|| self.castable_channel()) {
             self.start(channel, Target::Network(receiver));
         }
     }
@@ -533,7 +655,7 @@ impl CastStore {
             && !port
                 .cast_target()
                 .is_some_and(|(target, _)| target == Target::AirPlay)
-            && let Some(channel) = untracked(|| (self.hooks().playing_channel)())
+            && let Some(channel) = untracked(|| self.castable_channel())
         {
             self.start(channel, Target::AirPlay);
         }
@@ -548,7 +670,19 @@ impl CastStore {
         }
     }
 
-    pub(crate) fn set_paused(&self, paused: bool) {
+    pub(crate) fn set_paused(&self, paused: bool) -> bool {
+        if untracked(|| self.interrupted()) {
+            if !paused && !self.busy.get_untracked() {
+                self.play_here();
+            }
+            return true;
+        }
+        if self.hold_paused(paused) {
+            return true;
+        }
+        if !self.remote.get_untracked() {
+            return false;
+        }
         let command = if paused {
             Command::Pause
         } else {
@@ -559,9 +693,11 @@ impl CastStore {
         {
             self.control(command, false);
         }
+        true
     }
 
     pub(crate) fn stop(&self) {
+        self.clear_interruption();
         self.port().cancel_stream_resolution(StreamPurpose::Cast);
         self.control(Command::Stop, false);
     }
@@ -575,7 +711,7 @@ impl CastStore {
             let port = self.port();
             let notices = self.notices();
             self.tasks().spawn(Box::pin(async move {
-                if let Err(error) = port.cast_command(command).await
+                if let Err(error) = port.cast_command(command).await.result
                     && store.owner.is_live()
                 {
                     notices.notify(StoreNotice::CastError(error));
@@ -638,7 +774,15 @@ impl CastStore {
                 Some(started)
             }
             AirPlayEvent::LocalSelected => {
-                self.play_here();
+                let opened = self.pending_airplay_choice.replace(None);
+                if !untracked(|| self.interrupted())
+                    || opened.is_some_and(|(ticket, key)| {
+                        port.cast_intent_current(ticket)
+                            && key == untracked(|| (hooks.main_channel_key)())
+                    })
+                {
+                    self.play_here();
+                }
                 None
             }
             AirPlayEvent::OverlayDisposed => None,
@@ -864,6 +1008,20 @@ impl CastStore {
             .is_some_and(|ticket| port.cast_intent_current(ticket))
     }
 
+    fn cancel_replacement(&self) {
+        let port = self.port();
+        let stop_requested = self.pending_stop_current();
+        let ticket = port.next_cast_intent();
+        port.cancel_stream_resolution(StreamPurpose::Cast);
+        port.cancel_pending_native_cast();
+        self.state.update(|state| {
+            state.stop_pending = stop_requested.then_some(ticket);
+            state.local_pending = None;
+            state.paused_intent = None;
+        });
+        self.clear_interruption();
+    }
+
     fn start(&self, channel: usize, receiver: Target) {
         if self.busy.get_untracked() {
             return;
@@ -883,6 +1041,7 @@ impl CastStore {
             .map(|(_, key)| key)
             .or_else(|| untracked(|| (hooks.main_channel_key)()));
         let old_paused = untracked(|| (hooks.is_paused)());
+        let recovering = untracked(|| self.interrupted_channel()) == Some(channel);
         let ticket = port.next_cast_intent();
         let port_check = Rc::clone(&port);
         let current = move || port_check.cast_intent_current(ticket);
@@ -910,13 +1069,11 @@ impl CastStore {
                     if !store.owner.is_live() {
                         return Err(Error::Cancelled);
                     }
-                    let grant = port
-                        .authorize_cast_playback(plan.authority.clone())
-                        .await
-                        .ok_or(Error::Denied)?;
-                    if !store.owner.is_live() {
+                    let grant = port.authorize_cast_playback(plan.authority.clone()).await;
+                    if !store.owner.is_live() || (!current() && !store.pending_stop_current()) {
                         return Err(Error::Cancelled);
                     }
+                    let grant = grant.ok_or(Error::Denied)?;
                     if !current() || !grant.is_current() {
                         return Err(Error::Denied);
                     }
@@ -966,31 +1123,46 @@ impl CastStore {
                     None
                 };
                 if let Some((current_target, _)) = port.cast_target() {
-                    if airplay && current_target == Target::AirPlay {
-                        port.replace_native_cast().await?;
-                    } else {
-                        let same = matches!(
-                            (&current_target, &receiver),
-                            (Target::Network(old), Target::Network(new)) if old.id == new.id
-                        );
-                        let result = if same {
-                            port.replace_network_cast().await
-                        } else {
-                            port.cast_command(Command::Stop).await
-                        };
-                        match result {
-                            Err(Error::StopUnconfirmed) => {
-                                notices.notify(StoreNotice::CastError(Error::StopUnconfirmed));
-                            }
-                            Err(Error::ProviderStopUnconfirmed) => {
-                                if store.owner.is_live() {
-                                    store.state.update(|state| state.remote = false);
-                                    (hooks.handoff_clear_playing)();
-                                }
-                                return Err(Error::ProviderStopUnconfirmed);
-                            }
-                            result => result?,
+                    store.stopping.replace(true);
+                    let observed = if airplay && current_target == Target::AirPlay {
+                        CastObservation {
+                            result: port.replace_native_cast().await,
+                            viewer_stopped: false,
                         }
+                    } else if matches!(
+                        (&current_target, &receiver),
+                        (Target::Network(old), Target::Network(new)) if old.id == new.id
+                    ) {
+                        port.replace_network_cast().await
+                    } else {
+                        port.cast_command(Command::Stop).await
+                    };
+                    if store.owner.is_live() {
+                        store.stopping.replace(false);
+                        if observed.viewer_stopped {
+                            store.cancel_replacement();
+                        }
+                        if observed.result == Err(Error::ProviderStopUnconfirmed)
+                            || (observed.viewer_stopped
+                                && port.cast_target().is_none()
+                                && store.remote.get_untracked())
+                        {
+                            store.state.update(|state| state.remote = false);
+                            (hooks.handoff_clear_playing)();
+                        }
+                    }
+                    match observed.result {
+                        Err(Error::StopUnconfirmed) => {
+                            notices.notify(StoreNotice::CastError(Error::StopUnconfirmed));
+                        }
+                        Err(Error::ProviderStopUnconfirmed) => {
+                            return Err(Error::ProviderStopUnconfirmed);
+                        }
+                        result if !observed.viewer_stopped => result?,
+                        _ => {}
+                    }
+                    if observed.viewer_stopped {
+                        return Err(Error::Cancelled);
                     }
                     retired = true;
                     if store.owner.is_live() {
@@ -1038,25 +1210,36 @@ impl CastStore {
                         evict_unavailable = *error == Error::Unavailable;
                     })?;
                 if !current() {
-                    if port.cast_command(Command::Stop).await.is_err() && store.owner.is_live() {
-                        store.monitor(ticket);
+                    if port.cast_command(Command::Stop).await.result.is_err()
+                        && store.owner.is_live()
+                    {
+                        store.monitor(ticket, None);
                     }
                     transferred = false;
                     return Err(Error::Denied);
                 }
                 if store.owner.is_live() {
                     (hooks.handoff_remote_key)(plan.key.clone());
-                    (hooks.handoff_remote_channel)(port.find_channel(&plan.key));
+                    (hooks.handoff_remote_channel)(handoff_channel(port.as_ref(), &plan.key));
                     store.state.update(|state| {
                         state.controls = port.cast_controls().unwrap_or(Controls::NONE);
                     });
                     #[cfg(feature = "test-support")]
                     record_handoff_write(CastHandoffWrite::RemoteControls);
+                    store.admitted_ticket.replace(Some(ticket));
+                    store.clear_interruption();
                     store.state.update(|state| state.remote = true);
                     #[cfg(feature = "test-support")]
                     record_handoff_write(CastHandoffWrite::RemoteActive);
                     (hooks.handoff_set_paused)(paused, false);
-                    store.monitor(ticket);
+                    store.monitor(
+                        ticket,
+                        Some(Interrupted {
+                            key: plan.key.clone(),
+                            receiver: receiver.clone(),
+                            content: target.clone(),
+                        }),
+                    );
                 }
                 Ok(())
             }
@@ -1076,18 +1259,7 @@ impl CastStore {
             });
             if let Err(e) = result {
                 if evict_unavailable && let Target::Network(ref unavailable) = receiver {
-                    let updated = store.cached_receivers.with(|(scanned_with, cached)| {
-                        let mut cached = cached.clone();
-                        cached.retain(|entry| entry.id != unavailable.id);
-                        (*scanned_with, cached)
-                    });
-                    store.cached_receivers.replace(updated);
-                    let evicted = store.evicted_receivers.with(|evicted| {
-                        let mut evicted = evicted.clone();
-                        evicted.insert(unavailable.id.clone());
-                        evicted
-                    });
-                    store.evicted_receivers.replace(evicted);
+                    store.evict_receiver(unavailable);
                 }
                 let returning_local = store.pending_local_current();
                 if matches!(e, Error::PairingIdentityChanged | Error::PairingInvalid)
@@ -1121,7 +1293,11 @@ impl CastStore {
                     #[cfg(feature = "test-support")]
                     record_handoff_write(CastHandoffWrite::RestorePauseAfterFailure(old_paused));
                     if retired
-                        && let Some(ch) = previous.as_deref().and_then(|key| port.find_channel(key))
+                        && !recovering
+                        && !untracked(|| store.interrupted())
+                        && let Some(ch) = previous
+                            .as_deref()
+                            .and_then(|key| handoff_channel(port.as_ref(), key))
                     {
                         (hooks.handoff_clear_playing)();
                         (hooks.handoff_return)(ch, Some(old_paused));
@@ -1136,6 +1312,7 @@ impl CastStore {
                     }
                 }
                 if e == Error::ProviderStopUnconfirmed {
+                    store.clear_interruption();
                     store
                         .state
                         .update(|state| state.provider_stop_unconfirmed = true);
@@ -1149,7 +1326,7 @@ impl CastStore {
         }));
     }
 
-    fn monitor(&self, ticket: u64) {
+    fn monitor(&self, ticket: u64, interrupted: Option<Interrupted>) {
         let store = *self;
         let port = self.port();
         let tasks = self.tasks();
@@ -1160,24 +1337,52 @@ impl CastStore {
                 return;
             }
             tasks.spawn(Box::pin(async move {
-                match port.poll_cast(ticket).await {
+                let observed = port.poll_cast(ticket).await;
+                match observed.result {
                     ended @ (Ok(RemoteState::Ended)
                     | Err(Error::StopUnconfirmed | Error::ProviderStopUnconfirmed))
                         if store.owner.is_live()
                             && port.cast_target().is_none()
+                            && store.admitted_ticket.with(|active| *active == Some(ticket))
                             && store.remote.get_untracked() =>
                     {
                         let unconfirmed = ended == Err(Error::ProviderStopUnconfirmed);
-                        store.state.update(|state| {
-                            state.remote = false;
-                            state.provider_stop_unconfirmed = unconfirmed;
+                        let release_command = !store.pending_stop_current()
+                            && (!store.pending_local_current() || observed.viewer_stopped)
+                            && store.pending_control.with(|pending| {
+                                pending.is_some_and(|(owner, cmd)| {
+                                    owner == ticket && cmd != Command::Stop
+                                })
+                            });
+                        batch(|| {
+                            if release_command {
+                                store.pending_control.replace(None);
+                            }
+                            if observed.viewer_stopped || unconfirmed {
+                                store.cancel_replacement();
+                            }
+                            if !unconfirmed
+                                && !observed.viewer_stopped
+                                && !store.stopping.with(|stopping| *stopping)
+                                && !store.pending_stop_current()
+                            {
+                                store.record_interruption(interrupted);
+                            }
+                            store.state.update(|state| {
+                                state.remote = false;
+                                state.provider_stop_unconfirmed = unconfirmed;
+                                if release_command {
+                                    state.busy = false;
+                                    state.paused_intent = None;
+                                }
+                            });
+                            (hooks.handoff_clear_playing)();
+                            if observed.viewer_stopped {
+                                (hooks.chooser)(CastChooserAction::CloseIfCastOrAirPlay);
+                            }
                         });
-                        (hooks.handoff_clear_playing)();
                         if let Err(error) = ended {
                             notices.notify(StoreNotice::CastError(error));
-                        }
-                        if !unconfirmed && !store.busy.get_untracked() {
-                            (hooks.chooser)(CastChooserAction::OpenCastEnded);
                         }
                     }
                     Ok(state) => {
@@ -1188,18 +1393,34 @@ impl CastStore {
                             if matches!(state, RemoteState::Playing | RemoteState::Paused) {
                                 (hooks.handoff_set_paused)(state == RemoteState::Paused, false);
                             }
-                            store.monitor(ticket);
+                            store.monitor(ticket, interrupted);
                         }
                     }
                     Err(_)
                         if store.owner.is_live() && port.active_cast_ticket() == Some(ticket) =>
                     {
-                        store.monitor(ticket);
+                        store.monitor(ticket, interrupted);
                     }
                     Err(_) => {}
                 }
             }));
         });
+    }
+
+    fn record_interruption(&self, interrupted: Option<Interrupted>) {
+        self.pending_airplay_choice.replace(None);
+        if let Some(Interrupted {
+            receiver: Target::Network(lost),
+            ..
+        }) = &interrupted
+        {
+            self.evict_receiver(lost);
+        }
+        self.interrupted.set(interrupted);
+        if (self.hooks().is_cast_chooser_open)() {
+            let (discovery, receivers) = self.shown_receivers.get();
+            self.publish_receivers(receivers, discovery);
+        }
     }
 
     fn control(&self, command: Command, resume_local: bool) {
@@ -1220,6 +1441,11 @@ impl CastStore {
         let Some((_, key)) = port.cast_target() else {
             return;
         };
+        let Some(ticket) = port.active_cast_ticket() else {
+            return;
+        };
+        self.pending_control.replace(Some((ticket, command)));
+        self.stopping.replace(command == Command::Stop);
         self.state.update(|state| {
             state.busy = true;
             if paused.is_some() {
@@ -1230,12 +1456,26 @@ impl CastStore {
         let notices = self.notices();
         let hooks = self.hooks();
         self.tasks().spawn(Box::pin(async move {
-            let result = port.cast_command(command).await;
+            let observed = port.cast_command(command).await;
+            let result = observed.result;
             if !store.owner.is_live() {
                 return;
             }
+            if !store
+                .pending_control
+                .with(|pending| *pending == Some((ticket, command)))
+            {
+                #[cfg(feature = "test-support")]
+                record_handoff_write(CastHandoffWrite::DiscardedControlReply);
+                return;
+            }
+            store.pending_control.replace(None);
+            store.stopping.replace(false);
             store.state.update(|state| {
                 state.busy = false;
+                if observed.viewer_stopped {
+                    state.local_pending = None;
+                }
                 if paused.is_some() && state.paused_intent == paused {
                     state.paused_intent = None;
                 }
@@ -1254,27 +1494,20 @@ impl CastStore {
                         state.provider_stop_unconfirmed |=
                             result == Err(Error::ProviderStopUnconfirmed);
                     });
+                    store.clear_interruption();
                     (hooks.handoff_clear_playing)();
                     if resume_local
+                        && !observed.viewer_stopped
                         && result != Err(Error::ProviderStopUnconfirmed)
                         && !store.pending_stop_current()
-                        && let Some(ch) = port.find_channel(&key)
+                        && let Some(ch) = handoff_channel(port.as_ref(), &key)
                     {
                         (hooks.handoff_return)(ch, None);
                         #[cfg(feature = "test-support")]
                         record_handoff_write(CastHandoffWrite::ReturnAfterControl(ch));
                     }
                 }
-                _ if command != Command::Stop && !store.remote.get_untracked() => {
-                    if untracked(|| (hooks.playing_channel)()).is_none()
-                        && !store.pending_stop_current()
-                        && !store
-                            .state
-                            .with_untracked(|state| state.provider_stop_unconfirmed)
-                    {
-                        (hooks.chooser)(CastChooserAction::OpenCastEnded);
-                    }
-                }
+                _ if command != Command::Stop && !store.remote.get_untracked() => {}
                 Ok(()) => (hooks.handoff_set_paused)(command == Command::Pause, false),
                 Err(e) => notices.notify(StoreNotice::CastError(e)),
             }
@@ -1303,9 +1536,9 @@ impl CastStore {
             && !stop_requested
             && untracked(|| (hooks.playing_channel)()).is_none()
             && let Some(key) = untracked(|| (hooks.main_channel_key)())
-            && let Some(channel) = port.find_channel(&key)
+            && let Some(channel) = handoff_channel(port.as_ref(), &key)
         {
-            (hooks.chooser)(CastChooserAction::CloseIfCastOrEnded);
+            (hooks.chooser)(CastChooserAction::CloseIfCastOrAirPlay);
             (hooks.handoff_return)(channel, None);
             #[cfg(feature = "test-support")]
             record_handoff_write(CastHandoffWrite::QueuedReturn(channel));

@@ -88,7 +88,7 @@ class CastPlaybackService : Service() {
 
                         override fun onPause() = command(CastHost.PAUSE)
 
-                        override fun onStop() = command(CastHost.STOP)
+                        override fun onStop() = command(CastHost.VIEWER_STOP)
 
                         override fun onCustomAction(
                             action: String,
@@ -320,7 +320,7 @@ class CastPlaybackService : Service() {
     ) {
         PLAY(CastHost.PLAY, android.R.drawable.ic_media_play, R.string.cast_play),
         PAUSE(CastHost.PAUSE, android.R.drawable.ic_media_pause, R.string.cast_pause),
-        STOP(CastHost.STOP, android.R.drawable.ic_menu_close_clear_cancel, R.string.cast_stop),
+        STOP(CastHost.VIEWER_STOP, android.R.drawable.ic_menu_close_clear_cancel, R.string.cast_stop),
     }
 
     companion object {

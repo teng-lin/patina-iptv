@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use iptv_core::capabilities::FormFactor;
-use iptv_core::cast::{Command, Controls, Error, Receiver, RemoteState, Target};
+use iptv_core::cast::{Command, Controls, Error, Receiver, Target};
 use iptv_core::playback::PlaySource;
 use iptv_guide::playback::{PlaybackContext, Resolution, ResolutionAuthority};
 use iptv_runtime::Runtime;
@@ -158,12 +158,7 @@ impl CastPort for LiveCastPort {
     }
 
     fn find_channel(&self, key: &str) -> Option<usize> {
-        let channel = self.runtime.schedule().find_channel(key);
-        #[cfg(feature = "test-support")]
-        crate::cast_handoff_trace::record_handoff_write(
-            crate::cast_handoff_trace::CastHandoffWrite::LookupChannel,
-        );
-        channel
+        self.runtime.schedule().find_channel(key)
     }
 
     fn cast_receivers_progressively(
@@ -233,12 +228,12 @@ impl CastPort for LiveCastPort {
         Box::pin(async move { rt.replace_native_cast().await })
     }
 
-    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>> {
+    fn replace_network_cast(&self) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move { rt.replace_network_cast().await })
     }
 
-    fn cast_command(&self, command: Command) -> BoxFuture<Result<(), Error>> {
+    fn cast_command(&self, command: Command) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move { rt.cast_command(command).await })
     }
@@ -282,7 +277,7 @@ impl CastPort for LiveCastPort {
         Box::pin(async move { rt.flush_native_cast().await })
     }
 
-    fn poll_cast(&self, ticket: u64) -> BoxFuture<Result<RemoteState, Error>> {
+    fn poll_cast(&self, ticket: u64) -> BoxFuture<iptv_runtime::cast::CastObservation> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move { rt.poll_cast(ticket).await })
     }

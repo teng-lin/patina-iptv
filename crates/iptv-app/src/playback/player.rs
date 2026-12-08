@@ -68,6 +68,28 @@ pub(crate) fn play(owner: Owner, channel: usize, playback: Playback, group: Tune
     crate::root::live_tune::tune(owner, channel, playback, group);
 }
 
+#[cfg(debug_assertions)]
+fn synthetic_url(schedule: &dyn Schedule, channel: usize, playback: Playback) -> Option<String> {
+    use crate::host::MOCK_SERVER;
+    Some(match playback {
+        Playback::Live => format!("{MOCK_SERVER}/ch{}/index.m3u8", channel % 3),
+        Playback::CatchUp { start, offset } => {
+            let p = schedule.program_at(channel, start);
+            let utc = iptv_core::guide::unix_of(schedule, p.start) + i64::from(offset);
+            let duration = (p.end - p.start) * 60 - offset;
+            format!(
+                "{MOCK_SERVER}/archive/ch{}/index.m3u8?utc={utc}&duration={duration}",
+                channel % 3
+            )
+        }
+    })
+}
+
+#[cfg(not(debug_assertions))]
+fn synthetic_url(_schedule: &dyn Schedule, _channel: usize, _playback: Playback) -> Option<String> {
+    None
+}
+
 /// Starts an already-admitted channel on a secondary player window's surface.
 pub(crate) fn start_secondary_admitted(owner: Owner, channel: usize) {
     let Some(surface) = crate::root::player::surface(owner) else {
@@ -496,12 +518,10 @@ pub(crate) fn set_paused(ui: nsh_core::prelude::Owner, paused: bool) {
         return;
     };
     crate::playback::interruption::viewer_acted(ui);
-    if crate::root::cast::hold_paused(ui, paused) {
+    if crate::root::cast::set_paused(ui, paused) {
         return;
     }
-    if untracked(|| crate::root::cast::is_remote(ui)) {
-        crate::root::cast::set_paused(ui, paused);
-    } else if !paused
+    if !paused
         && crate::playback::on_demand::active(ui)
         && player.main().finished.get_untracked()
         && player.main().accepts_native(None)
@@ -676,6 +696,9 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     if let Some(target) = handoff {
         crate::wiring::runtime_owner::runtime().parental_content_transferred(target);
     } else {
+        if let Some(cast) = crate::root::cast::store(ui) {
+            cast.clear_interruption();
+        }
         crate::wiring::runtime_owner::runtime().parental_content_closed();
     }
     native_player.vod.set(None);
@@ -1090,7 +1113,7 @@ fn open_allowed(ui: Owner, player: Player, surface: usize, session: u64) {
         .and_then(|s| s.downcast_ref::<iptv_guide::combined::CombinedSchedule>());
     if real_schedule(&schedule).is_none() && combined.is_none() {
         // The synthetic guide plays the local test streams (debug builds).
-        match crate::root::player::synthetic_url(channel, playback) {
+        match synthetic_url(&*schedule, channel, playback) {
             Some(url) => load(ui, surface, session, PlaySource::new(url)),
             None => fail(
                 ui,

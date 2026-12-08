@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::task::{Context, Waker};
 
-use iptv_core::cast::{Command, Controls, Error, NetworkProtocol, Receiver, RemoteState, Target};
+use iptv_core::cast::{Command, Controls, Error, NetworkProtocol, Receiver, Target};
 use iptv_core::playback::PlaySource;
 use iptv_guide::playback::{PlaybackContext, Resolution, ResolutionAuthority};
 use iptv_runtime::cast::{
@@ -258,21 +258,27 @@ impl CastPort for FakeCastPort {
         })
     }
 
-    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>> {
+    fn replace_network_cast(&self) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let state = Rc::clone(&self.state);
         Box::pin(async move {
             state
                 .replaced_network_casts
                 .set(state.replaced_network_casts.get() + 1);
-            Ok(())
+            iptv_runtime::cast::CastObservation {
+                result: Ok(()),
+                viewer_stopped: false,
+            }
         })
     }
 
-    fn cast_command(&self, command: Command) -> BoxFuture<Result<(), Error>> {
+    fn cast_command(&self, command: Command) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let state = Rc::clone(&self.state);
         Box::pin(async move {
             state.commands.borrow_mut().push(command);
-            Ok(())
+            iptv_runtime::cast::CastObservation {
+                result: Ok(()),
+                viewer_stopped: false,
+            }
         })
     }
 
@@ -308,8 +314,13 @@ impl CastPort for FakeCastPort {
         Box::pin(async {})
     }
 
-    fn poll_cast(&self, _ticket: u64) -> BoxFuture<Result<RemoteState, Error>> {
-        Box::pin(async { Err(Error::Unavailable) })
+    fn poll_cast(&self, _ticket: u64) -> BoxFuture<iptv_runtime::cast::CastObservation> {
+        Box::pin(async {
+            iptv_runtime::cast::CastObservation {
+                result: Err(Error::Unavailable),
+                viewer_stopped: false,
+            }
+        })
     }
 
     fn forget_cast_pairing(&self, _receiver: Receiver) -> BoxFuture<Result<(), Error>> {
@@ -326,7 +337,7 @@ impl CastPort for FakeCastPort {
 /// Default hooks for [`CastStore`] unit tests.
 pub(crate) fn hooks() -> CastHooks {
     CastHooks {
-        can_cast_playback: Rc::new(|| true),
+        can_cast_playback: Rc::new(|_| true),
         playing_channel: Rc::new(|| Some(0)),
         main_channel_key: Rc::new(|| Some("ch-1".to_owned())),
         is_paused: Rc::new(|| false),
@@ -396,7 +407,7 @@ fn cast_store_open_discovers_receivers_and_pushes_to_chooser() {
         h.is_cast_chooser_open = Rc::new(|| true);
         let recorded = Rc::clone(&chooser_events);
         h.chooser = Rc::new(move |action| {
-            if let CastChooserAction::ShowReceivers(receivers) = action {
+            if let CastChooserAction::ShowReceivers(receivers, _) = action {
                 recorded
                     .borrow_mut()
                     .push(receivers.into_iter().map(|r| r.name).collect());
@@ -464,9 +475,9 @@ fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
         let ui = RecordingUi::default();
         let store = CastStore::new(true, port.clone(), ReadyTasks, ui.clone(), ui, hooks());
 
-        assert!(!store.pairing_open());
+        assert!(store.prompt().is_none());
         store.pairing_action(PairingAction::ShowAirPlaySetup);
-        assert!(store.pairing_open());
+        assert!(store.prompt().is_some());
         assert!(store.firewall_help().is_some());
 
         store.pairing_action(PairingAction::CopyFirewall);
@@ -477,7 +488,7 @@ fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
 
         store.pairing_action(PairingAction::FinishFirewall);
         assert!(port.state.airplay_firewall_acknowledged.get());
-        assert!(!store.pairing_open());
+        assert!(store.prompt().is_none());
     });
 }
 
@@ -516,7 +527,7 @@ fn cast_store_reopen_while_discovering_shows_chooser_and_publishes_after_channel
         let open_on_show = chooser_open.clone();
         let shown_log = shown.clone();
         test_hooks.chooser = Rc::new(move |action| {
-            if let CastChooserAction::ShowReceivers(receivers) = action {
+            if let CastChooserAction::ShowReceivers(receivers, _) = action {
                 open_on_show.set(true);
                 shown_log.borrow_mut().push(receivers);
             }

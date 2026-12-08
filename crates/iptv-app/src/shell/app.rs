@@ -740,7 +740,11 @@ fn ready_app(
     });
     // A cast firewall prompt still waiting to continue has nothing to send once playback ends.
     effect(move || {
-        if crate::root::player::playing(ui).is_none() {
+        let facts = crate::root::player::facts(ui);
+        if facts.is_some_and(|facts| facts.has_active_playback()) {
+            cast.clear_interruption();
+        }
+        if facts.and_then(|facts| facts.playing_channel()).is_none() {
             cast.pairing_action(crate::stores::cast::PairingAction::PlayingEnded);
         }
     });
@@ -1072,7 +1076,13 @@ fn ui_layers(
             .otherwise(move || video_catcher(ui, panels, false, gesture)),
         )
         .child(touch_zap::layer(panels, kit))
-        .child(player_panels::status(panels, kit, touch))
+        .child(player_panels::status(
+            panels,
+            kit,
+            touch,
+            move || cast.interrupted() && !cast.is_busy(),
+            move || bar_bottom(8.0),
+        ))
         .child(player_panels::layer(panels, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
         .child(channels_view::layer(channels_list, kit, touch))

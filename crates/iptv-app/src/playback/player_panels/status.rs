@@ -90,9 +90,17 @@ fn status_of(store: PanelsStore) -> Status {
 }
 
 /// The status over the video, in the player's rectangle.
-pub fn status(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub fn status(
+    store: PanelsStore,
+    kit: Kit,
+    touch: TouchHook,
+    cast_ended: impl Fn() -> bool + 'static,
+    cast_inset: impl Fn() -> f32 + Copy + 'static,
+) -> impl IntoElement {
     let hooks = store.hooks();
     let status = computed(move || status_of(store));
+    let cast_mode = hooks.mode.clone();
+    let cast_visible = move || cast_mode() != ViewMode::Overlay && cast_ended();
     let mode = hooks.mode.clone();
     let compact = move || mode() == ViewMode::Guide;
     let panel = move || kit.with_theme(|t| tint(t.background.panel, PANEL_ALPHA));
@@ -121,6 +129,8 @@ pub fn status(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElemen
     let toggle_pause = hooks.toggle_pause.clone();
     let retry_playback = hooks.retry_playback.clone();
     let size_waiting = size.clone();
+    let size_cast = size.clone();
+    let cast_compact = compact.clone();
     let size_card = size;
     view()
         .accessibility_elements_hidden(move || any_overlay_hidden())
@@ -132,6 +142,24 @@ pub fn status(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElemen
         .items_center()
         .justify_center()
         .pointer_events(PointerEvents::BoxNone)
+        .child(when(cast_visible, move || {
+            let size_text = size_cast.clone();
+            let compact = cast_compact.clone();
+            announce_for_accessibility(tr("Casting ended."));
+            text(|| tr("Casting ended."))
+                .test_id("cast-ended-status")
+                .absolute()
+                .left(px(12.0))
+                .bottom(move || px(if compact() { 8.0 } else { cast_inset() }))
+                .max_w(percentage(90.0))
+                .px(size_cast(14.0))
+                .py(size_cast(8.0))
+                .rounded(px(RADIUS_LARGE))
+                .bg(panel)
+                .text_size(move || size_text(OSD_TEXT))
+                .text_color(rgb(WHITE))
+                .pointer_events(PointerEvents::None)
+        }))
         .child(when(waiting, move || {
             let size_px = size_waiting.clone();
             let size_py = size_waiting.clone();

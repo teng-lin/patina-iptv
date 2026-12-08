@@ -20,13 +20,6 @@ impl ChooserPort for FakeChooserPort {
         None
     }
 
-    fn find_channel(&self, key: &str) -> Option<usize> {
-        self.history
-            .iter()
-            .find(|item| item.key == key)
-            .map(|item| item.channel)
-    }
-
     fn history_entries(
         &self,
         playing: Option<usize>,
@@ -57,9 +50,7 @@ impl ChooserPort for FakeChooserPort {
 /// Defaults for window callbacks. Tests can replace the callbacks they exercise.
 pub(crate) fn hooks() -> ChooserHooks {
     ChooserHooks {
-        main_stream_key: Rc::new(|| None),
         playing_channel: Rc::new(|| None),
-        resume_after_cast: Rc::new(|_| {}),
         play_recent: Rc::new(|_| {}),
         guide_now: Rc::new(|| 0),
         channel_number: Rc::new(|_| 0),

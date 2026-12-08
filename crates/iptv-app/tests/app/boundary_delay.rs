@@ -54,7 +54,7 @@ fn run_child_scenario(
 fn records_separate_source_preparation_hit_for_cast_return() {
     let dir = tempfile::tempdir().unwrap();
     let log_file = dir.path().join("cast_return.jsonl");
-    let scenario = "casting::picking_the_selected_named_receiver_returns_playback_to_this_device";
+    let scenario = "casting::this_mac_after_a_chromecast_restores_the_play_bar";
     let records = run_child_scenario(
         scenario,
         &log_file,

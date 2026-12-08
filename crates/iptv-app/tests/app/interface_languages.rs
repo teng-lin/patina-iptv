@@ -424,33 +424,25 @@ fn backup_remote_keys_and_the_clock_speak_the_interface_language() {
     step(app.press(&format!("text:{} >> nth=0", ja.t("Settings"))));
     shown(app, &ja.t("Back up"));
     // Backing up asks first, in Japanese; the answer here is "Cancel".
-    let asked = Arc::new(Mutex::new(Vec::new()));
-    let seen = asked.clone();
-    let cancel = ja.t("Cancel");
-    app.on_dialog(move |dialog| {
-        seen.lock().unwrap().push((
-            dialog.title.clone().unwrap_or_default(),
-            dialog.message.clone().unwrap_or_default(),
-            dialog
-                .buttons
-                .iter()
-                .map(|button| button.text.clone())
-                .collect::<Vec<_>>(),
-        ));
-        DialogAnswer::Press(cancel.clone())
-    });
+    app.answer_dialogs_myself();
     press(app, &ja.t("Back up"));
-    let (title, message, buttons) = asked.lock().unwrap().pop().expect("no dialog was shown");
-    assert_eq!(title, ja.t("Back up Patina"));
+    step(app.wait_for_dialog(&ja.t("Back up Patina"), Duration::from_secs(5)));
+    let dialog = app.pending_dialog().unwrap();
     assert_eq!(
-        message,
+        dialog.message.as_deref().unwrap(),
         ja.t(
             "The unencrypted backup includes playlist logins and passwords, settings, \
              channel arrangements, history and guide setup. Downloaded guide listings are excluded. \
              Keep the file private."
         )
     );
+    let buttons = dialog
+        .buttons
+        .iter()
+        .map(|button| button.text.as_str())
+        .collect::<Vec<_>>();
     assert_eq!(buttons, [ja.t("Cancel"), ja.t("Choose file…")]);
+    step(app.answer_dialog(DialogAnswer::Press(ja.t("Cancel"))));
     // Restoring explains itself before any file is chosen.
     press(app, &ja.t("Restore a backup"));
     shown(

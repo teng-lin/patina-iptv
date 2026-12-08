@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use iptv_core::cast::{Command, Receiver};
+use iptv_core::cast::Command;
 use iptv_nav::Action;
 use nsh_core::prelude::*;
 
@@ -10,7 +10,7 @@ use crate::stores::cast::{CastChooserAction, CastHooks, CastStore, PairingAction
 use crate::stores::window::WindowSet;
 use crate::wiring::navigation::ChooserKind;
 
-fn store(owner: Owner) -> Option<CastStore> {
+pub(crate) fn store(owner: Owner) -> Option<CastStore> {
     owner.run(WindowSet::lookup).main(|main| main.cast)
 }
 
@@ -35,7 +35,7 @@ pub(crate) fn picker_open(owner: Owner) -> bool {
 }
 
 pub(crate) fn pairing_open(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.pairing_open())
+    store(owner).is_some_and(|s| s.prompt().is_some())
 }
 
 pub(crate) fn available(owner: Owner) -> bool {
@@ -67,33 +67,17 @@ pub(crate) fn local_blocked(owner: Owner) -> bool {
 }
 
 pub(crate) fn paused(owner: Owner) -> bool {
-    paused_intent(owner).unwrap_or_else(|| crate::root::player::paused(owner))
+    store(owner).is_some_and(|cast| cast.interrupted())
+        || paused_intent(owner).unwrap_or_else(|| crate::root::player::paused(owner))
 }
 
 pub(crate) fn paused_now(owner: Owner) -> bool {
-    untracked(|| paused_intent(owner))
-        .unwrap_or_else(|| crate::root::player::paused_untracked(owner))
-}
-
-pub(crate) fn hold_paused(owner: Owner, paused: bool) -> bool {
-    store(owner).is_some_and(|s| s.hold_paused(paused))
+    untracked(|| paused(owner))
 }
 
 pub(crate) fn open(owner: Owner) {
     if let Some(s) = store(owner) {
         s.open();
-    }
-}
-
-pub(crate) fn play_here(owner: Owner) {
-    if let Some(s) = store(owner) {
-        s.play_here();
-    }
-}
-
-pub(crate) fn select(owner: Owner, receiver: Receiver) {
-    if let Some(s) = store(owner) {
-        s.select(receiver);
     }
 }
 
@@ -113,10 +97,8 @@ pub(crate) fn change(owner: Owner, channel: usize) -> bool {
     store(owner).is_some_and(|s| s.change(channel))
 }
 
-pub(crate) fn set_paused(owner: Owner, paused: bool) {
-    if let Some(s) = store(owner) {
-        s.set_paused(paused);
-    }
+pub(crate) fn set_paused(owner: Owner, paused: bool) -> bool {
+    store(owner).is_some_and(|s| s.set_paused(paused))
 }
 
 pub(crate) fn stop(owner: Owner) {
@@ -176,11 +158,10 @@ pub(crate) fn hooks(
     playback: crate::root::player::PlaybackFacts,
 ) -> CastHooks {
     CastHooks {
-        can_cast_playback: Rc::new(move || {
-            playback.can_cast_live(
-                || crate::root::multiview::is_open(ui),
-                || crate::root::pip::in_window(ui),
-            )
+        can_cast_playback: Rc::new(move |interrupted| {
+            !crate::root::multiview::is_open(ui)
+                && !crate::root::pip::in_window(ui)
+                && (interrupted || playback.can_cast_live(|| false, || false))
         }),
         playing_channel: Rc::new(move || {
             crate::root::player::facts(ui).and_then(|f| f.playing_channel())
@@ -218,20 +199,14 @@ pub(crate) fn hooks(
             crate::root::chooser::open_kind_untracked(ui) == Some(ChooserKind::Cast)
         }),
         chooser: Rc::new(move |action| match action {
-            CastChooserAction::ShowReceivers(receivers) => {
-                crate::root::chooser::show_receivers(ui, receivers);
+            CastChooserAction::ShowReceivers(receivers, discovery) => {
+                crate::root::chooser::show_receivers(ui, receivers, discovery);
             }
             CastChooserAction::OpenAirPlay => {
                 crate::root::chooser::open(ui, ChooserKind::AirPlay);
             }
-            CastChooserAction::OpenCastEnded => {
-                crate::root::chooser::open(ui, ChooserKind::CastEnded);
-            }
             CastChooserAction::CloseIfCastOrAirPlay => {
                 crate::root::chooser::close_if_cast_or_airplay(ui);
-            }
-            CastChooserAction::CloseIfCastOrEnded => {
-                crate::root::chooser::close_if_cast_or_ended(ui);
             }
             CastChooserAction::Close => crate::root::chooser::close(ui),
         }),
@@ -278,7 +253,7 @@ mod tests {
             let can_cast = hooks(ui, player.facts()).can_cast_playback;
             let eligible = computed(move || {
                 observed_checks.set(observed_checks.get() + 1);
-                can_cast()
+                can_cast(false)
             });
 
             assert!(!eligible.get(), "the open grid blocks casting");

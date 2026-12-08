@@ -8,7 +8,7 @@
 //! Synthetic data only: a local playlist and XMLTV guide from three days
 //! back to a day ahead, including a channel without a guide binding.
 
-use crate::browse_fixture;
+use crate::{browse_fixture, cov_nav::wait_focused};
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -106,66 +106,79 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     );
 
     step(app.press_key("down"));
-    assert!(focused(&app, "Other 0"));
+    wait_focused(&mut app, "Other 0");
 
-    // Dragging the programs right shows earlier ones: three drags and
-    // the final fling go several hours back, within retained listings.
+    // Dragging right pans back through retained listings. Lift at rest so
+    // each gesture starts at a settled position.
+    let drag_start = "text:Test Channel One";
+    let right = Point::new(px(500.0), px(12.0));
     for _ in 0..3 {
-        step(app.drag("text:Test Channel One", Point::new(px(500.0), px(12.0))));
+        step(app.drag_and_hold(drag_start, right));
+        step(app.drop_held());
     }
-    step(app.wait(Duration::from_secs(3)));
-    step(app.wait_for("text:Now"));
-    let back = shown(&app);
-    assert!(
-        back.iter().all(|&n| (FIRST..0).contains(&n)) && back.iter().any(|&n| n <= -5),
-        "hours back: {back:?}"
-    );
-    // A vertical drag is the channel list's: the timeline stays.
-    step(app.drag("text:Test Channel One", Point::new(px(3.0), px(80.0))));
-    step(app.wait(Duration::from_millis(500)));
-    assert_eq!(shown(&app), back);
+    step(app.wait_until(
+        "the drag settled on retained listings",
+        Duration::from_secs(5),
+        |screen| {
+            let back = shown(screen);
+            screen
+                .matches("id:guide-header-details >> text:/^Other -[1-9][0-9]*$/")
+                .unwrap()
+                && back.iter().all(|&n| (FIRST..0).contains(&n))
+                && back.iter().any(|&n| n <= -5)
+        },
+    ));
+    let back = shown(app.screen());
+    // A vertical drag belongs to the channel list. The settled window
+    // still shows the same programs.
+    step(app.drag(drag_start, Point::new(px(3.0), px(80.0))));
+    assert_eq!(shown(app.screen()), back);
 
     // The Now button takes the view back and goes.
     step(app.press("text:Now"));
     step(app.wait_for("text:Show 0"));
     step(gone(&mut app, "text:Now"));
 
-    // A wheel or touchpad scrolling sideways (Shift + wheel too) pans:
-    // 1200 dp back is about four hours here.
+    // Sideways scrolling pans the timeline in either direction.
     step(app.scroll("id:guide-timeline", px(-1200.0)));
-    step(app.wait_for("text:Now"));
-    step(app.wait(Duration::from_millis(500)));
-    let wheeled = shown(&app);
-    assert!(wheeled.iter().all(|&n| n < -2), "wheeled back: {wheeled:?}");
+    step(app.wait_until(
+        "wheel reached earlier listings",
+        Duration::from_secs(5),
+        |screen| shown(screen).first().is_some_and(|&n| n <= -3),
+    ));
+    let earlier = shown(app.screen())[0];
     step(app.scroll("id:guide-timeline", px(1200.0)));
+    step(app.wait_until(
+        "wheel moved toward later listings",
+        Duration::from_secs(5),
+        |screen| shown(screen).first().is_some_and(|&n| n > earlier),
+    ));
+    step(app.press_key("home"));
     step(app.wait_for("text:Show 0"));
     step(gone(&mut app, "text:Now"));
 
     // An available replay remains marked by its action. The listing just
     // before the archive is reachable but offers only its details.
-    step(app.press_key("home"));
     step(app.press_key("up"));
-    assert!(focused(&app, "Show 0"), "{:?}", app.screen().texts());
+    wait_focused(&mut app, "Show 0");
     for _ in 0..31 {
         step(app.press_key("left"));
     }
-    step(app.wait_for("text:Show -31"));
-    assert!(focused(&app, "Show -31"));
+    wait_focused(&mut app, "Show -31");
     crate::personalization::open_program_menu_with_keys(&mut app);
-    step(app.wait_for("text:Play from the beginning"));
+    let replay = "id:menu-panel >> text:Play from the beginning";
+    let details = "id:menu-panel >> text:Details";
+    step(app.wait_for(replay));
     step(app.press_key("m"));
+    step(gone(&mut app, replay));
 
     step(app.press_key("left"));
-    step(app.wait_for("text:Show -32"));
-    assert!(focused(&app, "Show -32"));
+    wait_focused(&mut app, "Show -32");
     crate::personalization::open_program_menu_with_keys(&mut app);
-    step(app.wait_for("text:Details"));
-    assert!(
-        !app.screen()
-            .matches("id:menu-panel >> text:Play from the beginning")
-            .unwrap()
-    );
+    step(app.wait_for(details));
+    assert!(!app.screen().matches(replay).unwrap());
     step(app.press_key("m"));
+    step(gone(&mut app, details));
     step(app.press_key("enter"));
     step(app.wait_for("id:description-layer >> text:Generated details for Show -32"));
     assert_eq!(iptv_app::player_opens(0), 0);
@@ -177,8 +190,7 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     for _ in 0..3 {
         step(app.press_key("mod+left"));
     }
-    step(app.wait_for("text:Show -95"));
-    assert!(focused(&app, "Show -95"), "{:?}", app.screen().texts());
+    wait_focused(&mut app, "Show -95");
     step(app.press_key("left"));
     step(app.press_key("left"));
     step(app.press_key("enter"));
@@ -189,17 +201,15 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     // A row without catch-up can inspect retained past listings too.
     step(app.press_key("home"));
     step(app.press_key("down"));
-    step(app.wait_for("text:Other 0"));
+    wait_focused(&mut app, "Other 0");
     step(app.press_key("left"));
-    step(app.wait_for("text:Other -1"));
-    assert!(focused(&app, "Other -1"));
+    wait_focused(&mut app, "Other -1");
     step(app.press_key("enter"));
     step(app.wait_for("id:description-layer >> text:Generated details for Other -1"));
     assert_eq!(iptv_app::player_opens(0), 0);
     step(app.back());
     step(app.press_key("shift+left"));
-    step(app.wait_for("text:Other -3"));
-    assert!(focused(&app, "Other -3"));
+    wait_focused(&mut app, "Other -3");
 
     let old_unmapped_cell = "id:guide-ui >> role:cell[No information] >> nth=0";
     step(app.press(old_unmapped_cell));
@@ -241,11 +251,11 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     step(app.press_key("up"));
     step(app.press_key("shift+right"));
     step(app.press_key("shift+right"));
-    step(app.wait_for("text:Now"));
-    let later = shown(&app);
-    assert!(
-        later.iter().all(|&n| n >= 0) && later.iter().any(|&n| n >= 3),
-        "two hours on: {later:?}"
+    step(
+        app.wait_until("two hours on", Duration::from_secs(5), |screen| {
+            let later = shown(screen);
+            later.iter().all(|&n| n >= 0) && later.iter().any(|&n| n >= 3)
+        }),
     );
     step(app.press_key("home"));
     step(app.press_key("tab"));
@@ -253,8 +263,7 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     for _ in 0..8 {
         step(app.press_key("left"));
     }
-    step(app.wait_for("text:Show -8"));
-    assert!(focused(&app, "Show -8"));
+    wait_focused(&mut app, "Show -8");
 
     // Start playback after the zero-open checks so a simulated stream retry
     // cannot change their count.
@@ -278,7 +287,7 @@ fn correcting_the_guide_clock_cancels_an_archive_open_in_progress() {
     let player = crate::vod_library::player(&app);
     step(app.press_key("home"));
     step(app.press_key("left"));
-    assert!(focused(&app, "Show -1"));
+    wait_focused(&mut app, "Show -1");
     let before = iptv_app::player_opens(0);
     let preparing = iptv_app::hold_source_preparation();
     step(app.press_key("enter"));
@@ -320,17 +329,9 @@ fn correcting_the_guide_clock_cancels_an_archive_open_in_progress() {
     assert_eq!(crate::vod_library::player(&app), player);
 }
 
-/// Whether the program titled `title` has the focus: its title shows in
-/// the header as well as in its cell.
-fn focused(app: &Headless, title: &str) -> bool {
-    let texts = app.screen().texts();
-    texts.iter().filter(|t| **t == title).count() >= 2
-}
-
 /// The numbers of channel one's programs on screen ("Show <n>").
-fn shown(app: &Headless) -> Vec<i32> {
-    let mut found: Vec<i32> = app
-        .screen()
+fn shown(screen: &nsh_testing::Screen) -> Vec<i32> {
+    let mut found: Vec<i32> = screen
         .texts()
         .into_iter()
         .filter_map(|t| t.strip_prefix("Show ")?.parse().ok())

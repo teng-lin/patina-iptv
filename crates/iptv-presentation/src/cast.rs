@@ -3,6 +3,16 @@
 use iptv_core::cast::{Controls, Error, Receiver};
 use zeroize::{Zeroize, Zeroizing};
 
+/// Progress of a receiver discovery request in the cast picker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Discovery {
+    #[default]
+    Idle,
+    Looking,
+    Complete,
+    Failed,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct State {
     pub busy: bool,

@@ -18,9 +18,11 @@ sweeps.
 2. **Wait on non-UI state with `Headless::wait_outside`, never `wait_until(..., |_| ...)`.**
    - `wait_until` only re-evaluates when the UI emits a batch; polling fakes, stores, or native hosts with an unused `Screen` hangs on an idle screen.
 3. **Never advance a manual app clock while waiting on an async worker.**
-   - `Headless::wait_outside` and `Headless::wait_until` hold a manual clock fixed (`with_paused_clock`).
-   - `Headless::wait_for`, `wait_for_within`, `wait_for_gone`, and `wait_outside_advancing` **advance** a manual clock while waiting. On a manual clock with an active UI timer (500 ms long-press, 3–5 s play bar, 4.8 s rate-match dwell), waiting on async work with `wait_for` or `wait_outside_advancing` can expire the timer mid-scenario.
-   - Advance known app timers explicitly (`app.run_for(known_delay)` once), then wait at fixed app time with `wait_outside` or `wait_until`.
+   - **These hold a manual clock still:** `wait_outside`, `wait_for_fixed_clock`, `wait_for_within_fixed_clock`, `wait_for_gone_fixed_clock`, `wait_until_fixed_clock`, and `try_wait_until_fixed_clock`. The `*_fixed_clock` waits need a manual clock and panic without one.
+   - **These move it:** `wait_for`, `wait_for_within`, `wait_for_gone`, and `wait_until` (up to 100 ms per look), and `wait_outside_advancing` (one frame per look). They can spend their whole timeout of app time in well under a second of real time, so an active UI timer (400 ms long-press, 3–5 s play bar, 4.8 s rate-match dwell) can expire mid-scenario.
+   - After `app.pause_clock()`, only explicit steps such as `run_for` and `fast_forward` move the clock, so `wait_for` and `wait_until` are safe too. Prefer this when a key is held or a timer must not fire across several steps.
+   - When the awaited work itself sleeps on app time (an import's progress loop), use `wait_until_paced` or `wait_outside_paced`.
+   - Advance known app timers explicitly (`app.run_for(known_delay)` once), then wait with the clock still.
 4. **Never wait on controls or text already mounted before the action.**
    - Wait for the previous overlay/spinner/toast to disappear (`wait_for_gone`), or for a unique post-transition identity, text, or count.
    - Beware permanent wrapper IDs (e.g. `id:parental-layer` stays mounted while its visibility toggles; wait for `id:parental-layer >> text:Enter parental PIN` or `id:parental-card` to leave instead).
@@ -74,21 +76,20 @@ sweeps.
 - **Historical examples:** `guide_player_windows.rs`, `desktop_workflows.rs`, `pip_control.rs`, `parental.rs`, `multiview_heard.rs`, `cov_mpv_pip_window.rs`.
 
 ### 3. Manual clock advancing while waiting on async workers (`iptv-app`)
-- **Symptom:** On a manual clock, `wait_for`, `wait_outside_advancing`, or `for _ in 0..N { run_for(100ms) }` spins simulated app time faster than real workers complete, exhausting the wait budget or expiring unrelated app timers (500 ms long-press, 5 s play bar auto-hide, 4.8 s rate-match dwell).
+- **Symptom:** On a manual clock, `wait_for`, `wait_until`, `wait_outside_advancing`, or `for _ in 0..N { run_for(100ms) }` spins simulated app time faster than real workers complete, exhausting the wait budget or expiring unrelated app timers (400 ms long-press, 5 s play bar auto-hide, 4.8 s rate-match dwell).
 - **Anti-pattern:**
   ```rust
   step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
   step(app.press("id:guide-ui >> label:Local C"));
   step(app.run_for(Duration::from_millis(300)));
-  step(app.wait_for(PIN)); // advances manual clock past 500 ms long-press!
+  step(app.wait_for(PIN)); // advances manual clock past 400 ms long-press!
   step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
   ```
 - **Preferred:**
   ```rust
-  step(app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-      screen.matches(PIN).unwrap_or(false)
-  }));
+  step(app.wait_for_fixed_clock(PIN));
   ```
+  `wait_until` is not a substitute: it moves the clock just as `wait_for` does.
   For debounce/switch-delay waits, advance once (`app.run_for(Duration::from_millis(300))`), then wait at fixed app time with `app.wait_outside(...)`.
 - **Historical examples:** `tv_remote_journey.rs`, `rate_match.rs`.
 

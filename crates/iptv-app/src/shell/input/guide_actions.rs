@@ -60,7 +60,7 @@ pub(super) fn apply(ui: Owner, key: RemoteKey, action: Action) {
                 crate::guide::grid::keys::apply(store, a);
             }
         }
-        Action::ReturnToPlayer if crate::root::player::playing(ui).is_some() => {
+        Action::ReturnToPlayer if crate::root::player::can_return(ui) => {
             crate::root::chrome::apply(
                 ui,
                 crate::root::chrome::ChromeCommand::ApplyMode(

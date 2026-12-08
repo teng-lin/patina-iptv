@@ -404,6 +404,8 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
     step(app.wait_for("text:Delete “Beta”?"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(10)));
+    step(app.wait_for(&row("Alpha")));
     step(app.wait_for_gone(&row("Beta"), Duration::from_secs(10)));
     // The playlist that stays keeps its one row; the commands follow it.
     assert_eq!(
@@ -412,7 +414,6 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
             .unwrap(),
         1
     );
-    step(app.wait_for(&row("Alpha")));
     step(app.wait_for("id:settings-content >> text:Add a playlist"));
 }
 
@@ -1091,19 +1092,28 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     assert!(load().source(gamma).unwrap().is_some());
     step(app.press(settings_delete));
     step(app.press(&format!("{confirmation} >> text:Delete")));
+    step(app.wait_for_gone(confirmation, Duration::from_secs(8)));
+    step(app.wait_for(&row("Alpha")));
     step(app.wait_for_gone(settings_delete, Duration::from_secs(8)));
     step(app.wait_for_gone(&row("Gamma"), Duration::from_secs(8)));
     assert!(!app.screen().matches(&row("Beta")).unwrap());
-    step(app.wait_for(&row("Alpha")));
     assert!(load().source(gamma).unwrap().is_none());
     assert_eq!(load().sources().unwrap()[0].id, alpha);
-    assert!(!load().all_playlists().unwrap());
+    step(app.wait_outside(
+        "single-playlist mode was persisted",
+        Duration::from_secs(5),
+        || load().all_playlists().is_ok_and(|combined| !combined),
+    ));
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[All channels]"));
     step(app.wait_for("id:guide-groups >> role:tab[News]"));
-    assert!(!app.shows("id:guide-groups >> role:tab[All playlists]"));
-    assert!(!app.shows(alpha_heading));
+    assert!(
+        !app.screen()
+            .matches("id:guide-groups >> role:tab[All playlists]")
+            .unwrap()
+    );
+    assert!(!app.screen().matches(alpha_heading).unwrap());
 }
 
 #[test]
@@ -1262,6 +1272,7 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
 
 #[test]
 fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() {
+    use crate::personalization_order::wait_visible_order;
     use nsh_core::geometry::point;
     use nsh_core::platform::Idiom;
 
@@ -1322,17 +1333,17 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
         step(app.wait_for("id:organization-screen >> text:Reorder playlists"));
         assert!(!app.screen().matches("id:settings-screen").unwrap());
         assert!(!app.screen().matches("id:guide-groups").unwrap());
+        for index in 0..3 {
+            step(app.wait_for(&format!(
+                "id:organization-row-{index} >> id:reorder-handle-{index}"
+            )));
+        }
         assert_eq!(
             app.screen()
                 .count("id:organization-screen >> role:row")
                 .unwrap(),
             3
         );
-        for index in 0..3 {
-            step(app.wait_for(&format!(
-                "id:organization-row-{index} >> id:reorder-handle-{index}"
-            )));
-        }
         assert_eq!(load().collapsed_playlists().unwrap(), [beta.0]);
     };
     step(app.wait_for("text:Only Beta"));
@@ -1462,17 +1473,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     crate::personalization::saved_settings(&mut app, &settings_path, sort_is("manual"));
     restored(&mut app);
     assert_eq!(persisted(), [beta, alpha, gamma]);
-    // The headings trade places after the save: a click before that meets Beta.
-    step(app.wait_until(
-        "Beta reordered above Alpha",
-        Duration::from_secs(5),
-        |screen| {
-            let texts = screen.texts();
-            let alpha = texts.iter().position(|t| *t == "Alpha");
-            let beta = texts.iter().position(|t| *t == "Beta");
-            matches!((alpha, beta), (Some(a), Some(b)) if b < a)
-        },
-    ));
+    wait_visible_order(&mut app, &["Beta", "Alpha"]);
     step(app.right_click("id:guide-groups >> role:tab[Alpha]"));
     step(app.wait_for("id:playlist-menu-panel >> role:header[Alpha]"));
     step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: Custom order"));
@@ -1497,16 +1498,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
         "id:menu-panel >> text:By date added",
         Duration::from_secs(5),
     ));
-    step(app.wait_until(
-        "Alpha reordered above Beta",
-        Duration::from_secs(5),
-        |screen| {
-            let texts = screen.texts();
-            let alpha = texts.iter().position(|t| *t == "Alpha");
-            let beta = texts.iter().position(|t| *t == "Beta");
-            matches!((alpha, beta), (Some(a), Some(b)) if a < b)
-        },
-    ));
+    wait_visible_order(&mut app, &["Alpha", "Beta"]);
     step(app.right_click(alpha_heading));
     step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: By date added"));
     step(app.press("id:playlist-menu-panel >> text:Playlist order: By date added"));
@@ -1522,6 +1514,7 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.press("id:menu-panel >> text:Custom order"));
     step(app.wait_for_gone("id:menu-panel >> text:Custom order", Duration::from_secs(5)));
     restored(&mut app);
+    wait_visible_order(&mut app, &["Beta", "Alpha"]);
 
     // A TV remote can pick any heading even when it has no pointer.
     step(app.set_environment("tv", |env| env.idiom = Idiom::Tv));
@@ -1535,8 +1528,13 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     step(app.back());
     step(app.wait_for("text:Save the new order?"));
     step(app.press_key("enter"));
+    step(app.wait_outside(
+        "TV playlist order was persisted",
+        Duration::from_secs(5),
+        || persisted() == [alpha, beta, gamma],
+    ));
     restored(&mut app);
-    assert_eq!(persisted(), [alpha, beta, gamma]);
+    wait_visible_order(&mut app, &["Alpha", "Beta"]);
 }
 
 #[test]
@@ -2791,6 +2789,9 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
     step(app.wait_for(&format!("text:Delete “{deleted_name}”?")));
     step(app.press_key("down"));
     step(app.press_key("enter"));
+    // The task hides the Settings rows while the deletion is still pending.
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(10)));
+    step(app.wait_for(&row(kept_name)));
     step(app.wait_for_gone(&row(deleted_name), Duration::from_secs(10)));
     step(app.press("id:settings-content >> role:button[Close]"));
 
@@ -2800,7 +2801,10 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
             Duration::from_secs(20),
         ));
         step(app.wait_for(&format!("id:guide-row >> text:{}", kept_groups[1].1)));
-        assert!(!app.shows(&format!("id:guide-row >> text:{deleted_channel}")));
+        step(app.wait_for_gone(
+            &format!("id:guide-row >> text:{deleted_channel}"),
+            Duration::from_secs(10),
+        ));
         step(app.wait_for("id:guide-header-source"));
         step(app.wait_for(&format!(
             "id:guide-header-details >> text:{kept_name} · {}",
@@ -2817,9 +2821,13 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
             "id:guide-groups >> role:tab[{}]",
             kept_groups[1].0
         )));
-        assert!(!app.shows("id:guide-groups >> role:tab[All playlists]"));
-        assert!(!app.shows(&format!("id:guide-groups >> role:tab[{kept_name}]")));
-        assert!(!app.shows(&format!("id:guide-groups >> text:    {}", kept_groups[0].0)));
+        for absent in [
+            "id:guide-groups >> role:tab[All playlists]".to_owned(),
+            format!("id:guide-groups >> role:tab[{kept_name}]"),
+            format!("id:guide-groups >> text:/^    {}$/", kept_groups[0].0),
+        ] {
+            assert!(!app.screen().matches(&absent).unwrap(), "{absent}");
+        }
 
         // Selecting the second surviving group updates both the rows and source label.
         step(app.press(&format!(
@@ -2835,13 +2843,15 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
         )));
     };
 
-    assert!(
-        !crate::isolated::open_database(&path)
-            .unwrap()
-            .all_playlists()
-            .unwrap(),
-        "deleting down to one playlist must persist all_playlists = false"
-    );
+    step(app.wait_outside(
+        "single-playlist mode was persisted",
+        Duration::from_secs(5),
+        || {
+            crate::isolated::open_database(&path)
+                .and_then(|store| store.all_playlists())
+                .is_ok_and(|combined| !combined)
+        },
+    ));
     verify_flat(&mut app);
 
     // Restarting must open directly in flat single-playlist mode.

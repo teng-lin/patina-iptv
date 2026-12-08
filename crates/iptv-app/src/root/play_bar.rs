@@ -393,6 +393,8 @@ pub(crate) fn bind(owner: Owner) {
         crate::root::chooser::is_any_open(owner)
             || crate::root::menu::is_description_open(owner)
             || crate::root::cast::picker_open(owner)
+            || (crate::root::chrome::mode(owner) == ViewMode::Fullscreen
+                && crate::root::cast::store(owner).is_some_and(|cast| cast.interrupted()))
     });
     effect(move || {
         let open = popup.get();

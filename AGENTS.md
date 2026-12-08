@@ -47,8 +47,9 @@ See [docs/README.md](docs/README.md) for the full documentation map.
   modifying, or debugging tests.** Key non-negotiables:
   - Wait on non-UI state (fakes, store, native host) with `Headless::wait_outside`,
     not `wait_until(..., |_| ...)`.
-  - Never advance a manual clock while waiting on async workers (advance known
-    timers explicitly, then wait with fixed-clock `wait_outside` / `wait_until`).
+  - Never advance a manual clock while waiting on async workers: advance known
+    timers explicitly, then use `wait_outside` or a `*_fixed_clock` wait, or call
+    `pause_clock()` first. `wait_for` and `wait_until` move the clock.
   - Wait on the exact post-transition control/state (never an already-mounted
     control, container, or fixed `.idle(300ms)`).
   - Verify `IPTV_TEST_BOUNDARY_DELAY_MS`-reproducible flake fixes fail-before

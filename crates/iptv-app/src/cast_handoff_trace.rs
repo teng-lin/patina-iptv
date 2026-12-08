@@ -23,6 +23,7 @@ pub enum CastHandoffWrite {
     StopLocal,
     RemoteKey,
     LookupChannel,
+    DiscardedControlReply,
     RemoteChannel(Option<usize>),
     RemoteControls,
     RemoteActive,

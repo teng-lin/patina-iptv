@@ -7,7 +7,6 @@ pub enum Kind {
     Presented(&'static str),
     Cast,
     AirPlay,
-    CastEnded,
     /// The recently watched channels.
     History,
     /// No or Yes before leaving the app.

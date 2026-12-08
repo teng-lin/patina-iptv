@@ -27,13 +27,7 @@ impl Picker {
 /// Creates a window's [`ChooserStore`] with its live port and hooks.
 pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>) -> ChooserStore {
     let hooks = ChooserHooks {
-        main_stream_key: Rc::new(move || {
-            crate::root::player::facts(ui).and_then(|f| f.main_stream_key_untracked())
-        }),
         playing_channel: Rc::new(move || crate::root::player::playing_untracked(ui)),
-        resume_after_cast: Rc::new(move |channel| {
-            crate::root::live_tune::cast_return(ui, channel, None);
-        }),
         play_recent: Rc::new(move |channel| crate::root::live_tune::play_recent(ui, channel)),
         guide_now: Rc::new(move || crate::root::guide::focus_now_untracked(ui)),
         channel_number: Rc::new(move |ch| {
@@ -46,9 +40,17 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
                 crate::root::cast::destination_selected(ui, &value)
             }
         }),
-        cast_action: Rc::new(move |action| match action {
-            CastAction::PlayHere => crate::root::cast::play_here(ui),
-            CastAction::Select(receiver) => crate::root::cast::select(ui, receiver),
+        cast_action: Rc::new(move |action| {
+            let Some(cast) = crate::root::cast::store(ui) else {
+                return;
+            };
+            use crate::stores::cast::LocalAction;
+            match action {
+                CastAction::Cancel => cast.local_action(LocalAction::Cancel),
+                CastAction::PlayHere => cast.local_action(LocalAction::PlayHere),
+                CastAction::Select(receiver) => cast.select(receiver),
+                CastAction::Retry => cast.open(),
+            }
         }),
         touch_zap: Rc::new(move || crate::root::panels::touch_zap_touched(ui)),
     };
@@ -92,9 +94,13 @@ pub(crate) fn open_remove_missing(
     }
 }
 
-pub(crate) fn show_receivers(owner: Owner, receivers: Vec<Receiver>) {
+pub(crate) fn show_receivers(
+    owner: Owner,
+    receivers: Vec<Receiver>,
+    discovery: iptv_presentation::cast::Discovery,
+) {
     if let Some(s) = store(owner) {
-        s.show_receivers(receivers);
+        s.show_receivers(receivers, discovery);
     }
 }
 
@@ -113,11 +119,5 @@ pub(crate) fn close_silent(owner: Owner) {
 pub(crate) fn close_if_cast_or_airplay(owner: Owner) {
     if let Some(s) = store(owner) {
         s.close_if_cast_or_airplay();
-    }
-}
-
-pub(crate) fn close_if_cast_or_ended(owner: Owner) {
-    if let Some(s) = store(owner) {
-        s.close_if_cast_or_ended();
     }
 }

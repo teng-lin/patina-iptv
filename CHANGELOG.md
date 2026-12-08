@@ -39,6 +39,9 @@ is below 1.0, a minor release may change behavior.
 
 - Escape, Alt+Left (also Cmd+[ on macOS) and the mouse's back button go back
   again in the main window on Linux, macOS and Windows.
+- When casting ends unexpectedly, the player shows a status you can recover from
+  with **Play** or **Cast to TV**. The Cast picker shows when it is searching and
+  lets you retry an empty search.
 - Video on Windows no longer drops frames while waiting for the app to draw
   them. 50 and 60 fps channels were affected the most.
 

@@ -458,9 +458,8 @@ fn assert_missing_window_entry_points(owner: Owner) {
     assert!(WindowSet::picker(owner).is_none());
     root::play_bar::open_more_for_test(owner, Vec::new());
     root::chooser::open_remove_missing(owner, String::new(), Vec::new(), Vec::new());
-    root::chooser::show_receivers(owner, Vec::new());
+    root::chooser::show_receivers(owner, Vec::new(), iptv_presentation::cast::Discovery::Idle);
     root::chooser::close_if_cast_or_airplay(owner);
-    root::chooser::close_if_cast_or_ended(owner);
     root::chooser::close_silent(owner);
     root::chooser::close(owner);
     assert!(!root::chooser::is_open(owner, false));
@@ -614,10 +613,10 @@ fn assert_missing_main_only_features(window: Owner) {
     };
 
     root::cast::open(window);
-    root::cast::play_here(window);
+    assert!(root::cast::store(window).is_none());
     root::cast::select_airplay(window);
     root::cast::bump_airplay_menu(window);
-    root::cast::set_paused(window, true);
+
     root::cast::stop(window);
     root::cast::pairing_key(window, Action::Select);
     root::cast::close_pairing(window);
@@ -635,7 +634,7 @@ fn assert_missing_main_only_features(window: Owner) {
         window,
         "synthetic destination"
     ));
-    assert!(!root::cast::hold_paused(window, true));
+    assert!(!root::cast::set_paused(window, true));
     assert!(!root::cast::change(window, 0));
     assert!(!root::cast::volume(window, Command::Volume(45)));
     assert!(root::cast::supports(window, Command::Pause));

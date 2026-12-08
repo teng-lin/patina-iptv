@@ -141,6 +141,13 @@ impl Drop for CancelOnDrop {
     }
 }
 
+/// A receiver operation and any explicit stop initiated by the sending host.
+#[derive(Clone, Copy, Debug)]
+pub struct CastObservation<T = RemoteState> {
+    pub result: Result<T, Error>,
+    pub viewer_stopped: bool,
+}
+
 impl Runtime {
     /// Invalidates outstanding handoffs when a new playback intent replaces them.
     pub fn next_cast_intent(&self) -> u64 {
@@ -526,15 +533,19 @@ impl Runtime {
         });
         complete
     }
-    pub async fn cast_command(&self, command: Command) -> Result<(), Error> {
+    pub async fn cast_command(&self, command: Command) -> CastObservation<()> {
         let remote = self
             .cast
             .active
             .borrow()
             .as_ref()
-            .ok_or(Error::Unavailable)?
-            .remote
-            .clone();
+            .map(|active| active.remote.clone());
+        let Some(remote) = remote else {
+            return CastObservation {
+                result: Err(Error::Unavailable),
+                viewer_stopped: false,
+            };
+        };
         let worker = remote.clone();
         let result = self
             .spawn_network(async move {
@@ -544,31 +555,49 @@ impl Runtime {
                     worker.command(command).await
                 }
             })
-            .await
-            .map_err(|_| Error::Unknown)?;
-        if command == Command::Stop {
-            self.clear_cast(&remote);
+            .await;
+        let result = match result {
+            Ok(result) => {
+                if command == Command::Stop {
+                    self.clear_cast(&remote);
+                }
+                result
+            }
+            Err(_) => Err(Error::Unknown),
+        };
+        CastObservation {
+            result,
+            viewer_stopped: remote.viewer_stopped(),
         }
-        result
     }
     /// Stop the current network media before a new load on the same receiver.
     /// The receiver application stays open for the replacement.
-    pub async fn replace_network_cast(&self) -> Result<(), Error> {
+    pub async fn replace_network_cast(&self) -> CastObservation<()> {
         let remote = self
             .cast
             .active
             .borrow()
             .as_ref()
             .filter(|active| matches!(active.receiver, Target::Network(_)))
-            .map(|active| active.remote.clone())
-            .ok_or(Error::Unavailable)?;
+            .map(|active| active.remote.clone());
+        let Some(remote) = remote else {
+            return CastObservation {
+                result: Err(Error::Unavailable),
+                viewer_stopped: false,
+            };
+        };
         let worker = remote.clone();
         let result = self
             .spawn_network(async move { worker.stop_for_replacement().await })
-            .await
-            .map_err(|_| Error::Unknown)?;
-        self.clear_cast(&remote);
-        result
+            .await;
+        let result = result.map_err(|_| Error::Unknown).and_then(|result| {
+            self.clear_cast(&remote);
+            result
+        });
+        CastObservation {
+            result,
+            viewer_stopped: remote.viewer_stopped(),
+        }
     }
     /// Retire the old media before a channel replacement while keeping the
     /// native player's selected route. Explicit Stop always disconnects it.
@@ -617,15 +646,33 @@ impl Runtime {
             .map(|active| active.ticket)
     }
 
-    pub async fn poll_cast(&self, ticket: u64) -> Result<RemoteState, Error> {
-        let (authority, remote) = self
+    pub async fn poll_cast(&self, ticket: u64) -> CastObservation {
+        let active = self
             .cast
             .active
             .borrow()
             .as_ref()
             .filter(|active| active.ticket == ticket)
-            .map(|active| (active.authority.clone(), active.remote.clone()))
-            .ok_or(Error::Unavailable)?;
+            .map(|active| (active.authority.clone(), active.remote.clone()));
+        let Some((authority, remote)) = active else {
+            return CastObservation {
+                result: Err(Error::Unavailable),
+                viewer_stopped: false,
+            };
+        };
+        let result = self.poll_cast_state(ticket, authority, &remote).await;
+        CastObservation {
+            result,
+            viewer_stopped: remote.viewer_stopped(),
+        }
+    }
+
+    async fn poll_cast_state(
+        &self,
+        ticket: u64,
+        authority: iptv_guide::playback::ResolutionAuthority,
+        remote: &Arc<dyn Remote>,
+    ) -> Result<RemoteState, Error> {
         let allowed = self
             .authorize_cast_playback(authority)
             .await
@@ -687,7 +734,7 @@ impl Runtime {
                 })
                 .await
                 .map_err(|_| Error::Unknown)?;
-            self.clear_cast(&remote);
+            self.clear_cast(remote);
             retired?;
         }
         outcome
