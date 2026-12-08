@@ -101,8 +101,10 @@ class Isolation(unittest.TestCase):
         session = {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home", "LANG": "C"}
         self.assertEqual(shot.session_exports(session, current), {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home"})
 
+    @unittest.skipUnless(sys.platform == "linux", "reads /proc")
     def test_a_sessions_processes_are_found_by_its_marker_and_ended(self):
-        work = "/tmp/ui-shot-test-marker"
+        # Its own marker: another run of this test must not match these.
+        work = f"/tmp/ui-shot-test-{os.getpid()}-{time.monotonic_ns()}"
         child = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work})
         other = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work + "-other"})
         # A reader of a session file is not part of the session.
@@ -169,17 +171,49 @@ class Isolation(unittest.TestCase):
         run.assert_not_called()
         popen.assert_not_called()
 
-    def test_a_system_library_directory_is_not_the_pinned_player(self):
+    def test_only_the_runtime_of_the_committed_pin_is_the_pinned_player(self):
         with tempfile.TemporaryDirectory() as directory:
-            lib = Path(directory, "lib")
+            lib, pin = Path(directory, "lib"), Path(directory, "pin.json")
             lib.mkdir()
-            (lib / "libmpv.so.2").write_bytes(b"")
+            (lib / "libmpv.so.2").write_bytes(b"player")
+            manifest = {"tag": "current", "library_sha256": shot.hashlib.sha256(b"player").hexdigest()}
+            pin.write_text(shot.json.dumps(manifest))
             with mock.patch.dict(os.environ, {"IPTV_RS_MPV_LIB_DIR": str(lib)}):
+                # A system library directory has no manifest beside it.
                 with self.assertRaises(SystemExit):
-                    shot.player_runtime()
-                # A fetched runtime has its manifest beside lib/.
-                Path(directory, "runtime.json").write_text("{}")
-                self.assertEqual(shot.player_runtime(), lib.resolve())
+                    shot.player_runtime(pin)
+                # The runtime of an older pin, left in target/ by a checkout.
+                Path(directory, "runtime.json").write_text(shot.json.dumps({**manifest, "tag": "older"}))
+                with self.assertRaises(SystemExit):
+                    shot.player_runtime(pin)
+                Path(directory, "runtime.json").write_text(shot.json.dumps(manifest))
+                self.assertEqual(shot.player_runtime(pin), lib.resolve())
+                # Another library under the current manifest.
+                (lib / "libmpv.so.2").write_bytes(b"another")
+                with self.assertRaises(SystemExit):
+                    shot.player_runtime(pin)
+
+
+class Publishing(unittest.TestCase):
+    def test_a_checked_picture_moves_in_and_a_failed_one_removes_the_old(self):
+        with tempfile.TemporaryDirectory() as directory:
+            staged, final = Path(directory, "staged.png"), Path(directory, "final.png")
+            final.write_bytes(png(1, 1))
+            staged.write_bytes(png(1280, 720))
+            self.assertEqual(shot.publish(staged, final, (1280, 720)), (1280, 720))
+            self.assertEqual(shot.png_size(final), (1280, 720))
+            self.assertFalse(staged.exists())
+            # Nothing written this time: the older picture must not look current.
+            self.assertIsNone(shot.publish(staged, final, (1280, 720)))
+            self.assertFalse(final.exists())
+            # The wrong size is not published either.
+            staged.write_bytes(png(640, 360))
+            self.assertEqual(shot.publish(staged, final, (1280, 720)), (640, 360))
+            self.assertFalse(final.exists())
+
+    def test_a_label_used_twice_is_refused(self):
+        with self.assertRaises(SystemExit):
+            shot.app_pictures("out", "demo", (1280, 720), [("shot", "step"), ("key", "Down"), ("shot", "step")])
 
 
 class Driving(unittest.TestCase):

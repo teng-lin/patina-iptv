@@ -30,6 +30,7 @@ is the desktop layout at that size, not the device's own layout.
 """
 import argparse
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -135,14 +136,27 @@ def read_status(text):
     return done
 
 
-def player_runtime():
-    """The pinned libmpv's directory: the preview binary links it (AGENTS.md)."""
+# The committed pin of the Linux player runtime; a fetch copies it beside lib/.
+PLAYER_PIN = ROOT / "tools/mpv-runtime-unix/runtime-linux.json"
+
+
+def player_runtime(pin=PLAYER_PIN):
+    """The pinned libmpv's directory: the preview binary links it (AGENTS.md).
+
+    It is the pinned one when its manifest is the committed pin and its
+    library has the pin's hash: not a system library directory, and not the
+    runtime of an older pin left in target/.
+    """
     runtime = Path(os.environ.get("IPTV_RS_MPV_LIB_DIR", ROOT / "target/mpv-runtime-linux/lib")).resolve()
-    # A fetched runtime carries its manifest beside lib/; a system library
-    # directory does not, and must never be the one the preview loads.
-    if not (runtime / "libmpv.so.2").exists() or not (runtime.parent / "runtime.json").exists():
+    library, installed = runtime / "libmpv.so.2", runtime.parent / "runtime.json"
+    try:
+        wanted = json.loads(Path(pin).read_text())
+        current = json.loads(installed.read_text()) == wanted and hashlib.sha256(library.read_bytes()).hexdigest() == wanted["library_sha256"]
+    except (OSError, ValueError, KeyError):
+        current = False
+    if not current:
         raise SystemExit(
-            "Fetch the pinned player runtime first:\n"
+            f"{runtime} is not the pinned player runtime. Fetch it:\n"
             "  python3 tools/mpv-runtime-unix/runtime.py fetch --platform linux "
             "--destination target/mpv-runtime-linux\n"
             "or set IPTV_RS_MPV_LIB_DIR to its lib directory."
@@ -395,43 +409,60 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
     return done, output_logs
 
 
+def publish(staged, path, size):
+    """Moves a picture of the right size into place. Otherwise removes what was there: an older picture must not look current."""
+    staged, path = Path(staged), Path(path)
+    actual = png_size(staged) if staged.exists() else None
+    if actual == size:
+        os.replace(staged, path)
+    else:
+        path.unlink(missing_ok=True)
+    return actual
+
+
+def shown(path):
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
 def render(binary, states, sizes, out, runtime):
     """Renders every state at every size. Returns the number that failed."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     wanted = [(state, size, picture(out, state, size)) for state in states for size in sizes]
-    for _, _, path in wanted:
-        # A failed run must not leave an older picture that looks current.
-        path.unlink(missing_ok=True)
     output = (max(size[0] for size in sizes), max(size[1] for size in sizes))
-    with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home:
-        jobs = [[str(binary), state, "--size", f"{size[0]}x{size[1]}", "--shot", str(path)] for state, size, path in wanted]
-        done, logs = hidden_run(jobs, output, app_environment(Path(home), runtime))
     failed = 0
-    for index, (state, size, path) in enumerate(wanted):
-        code, millis = done.get(index, (None, None))
-        actual = png_size(path) if path.exists() else None
-        if code == 0 and actual == size:
-            print(f"saved {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}  ({millis / 1000:.1f} s)")
-            # Such as a page that was still drawing when its time ran out.
-            for line in logs[index].splitlines():
-                if line.startswith("ui shot:"):
-                    print(f"  warning: {line}", file=sys.stderr)
-            continue
-        failed += 1
-        if code is None:
-            reason = "did not finish"
-        elif code == 124:
-            reason = f"still running after {JOB_SECONDS} s"
-        elif code != 0:
-            reason = f"exit {code}"
-        elif actual is None:
-            reason = "wrote no picture"
-        else:
-            reason = f"picture is {actual[0]}x{actual[1]}"
-        print(f"FAILED {state} at {size[0]}x{size[1]}: {reason}", file=sys.stderr)
-        for line in logs[index].splitlines()[-12:]:
-            print(f"    {line}", file=sys.stderr)
+    # Each run writes beside the pictures and moves in what it checked, so two
+    # runs into one folder never read or remove each other's files.
+    with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
+        staged = [Path(stage) / path.name for _, _, path in wanted]
+        jobs = [[str(binary), state, "--size", f"{size[0]}x{size[1]}", "--shot", str(file)] for (state, size, _), file in zip(wanted, staged)]
+        done, logs = hidden_run(jobs, output, app_environment(Path(home), runtime))
+        for index, (state, size, path) in enumerate(wanted):
+            code, millis = done.get(index, (None, None))
+            if code != 0:
+                staged[index].unlink(missing_ok=True)
+            actual = publish(staged[index], path, size)
+            if code == 0 and actual == size:
+                print(f"saved {shown(path)}  ({millis / 1000:.1f} s)")
+                # Such as a page that was still drawing when its time ran out.
+                for line in logs[index].splitlines():
+                    if line.startswith("ui shot:"):
+                        print(f"  warning: {line}", file=sys.stderr)
+                continue
+            failed += 1
+            if code is None:
+                reason = "did not finish"
+            elif code == 124:
+                reason = f"still running after {JOB_SECONDS} s"
+            elif code != 0:
+                reason = f"exit {code}"
+            elif actual is None:
+                reason = "wrote no picture"
+            else:
+                reason = f"picture is {actual[0]}x{actual[1]}"
+            print(f"FAILED {state} at {size[0]}x{size[1]}: {reason}", file=sys.stderr)
+            for line in logs[index].splitlines()[-12:]:
+                print(f"    {line}", file=sys.stderr)
     return failed
 
 
@@ -466,6 +497,9 @@ def app_pictures(out, name, size, steps):
     paths = {"": picture(out, f"app-{name}", size)}
     for kind, value in steps:
         if kind == "shot":
+            if value in paths:
+                # The second would replace the first under one file name.
+                raise SystemExit(f"shot:{value} is used twice; give each picture its own label")
             paths[value] = picture(out, f"app-{name}-{value}", size)
     return paths
 
@@ -553,10 +587,9 @@ def run_app(binary, args, runtime):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     pictures = app_pictures(out, args.name, args.size, args.steps)
-    for path in pictures.values():
-        path.unlink(missing_ok=True)
     streams = Path(args.streams)
-    with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home:
+    missing = 0
+    with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
         env = app_environment(Path(home), runtime)
         if not all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
             print(f"no synthetic streams in {streams}: channels will not play (bash tools/make-hls-fixtures.sh, or --streams DIR)", file=sys.stderr)
@@ -570,19 +603,21 @@ def run_app(binary, args, runtime):
         env["PATINA_PREVIEW_PORT"] = str(server.server_address[1])
         # No search of the viewer's network for cast devices.
         env["PATINA_PREVIEW_NO_CAST"] = "1"
-        plan = json.dumps({"binary": str(binary), "steps": args.steps, "pictures": {label: str(path) for label, path in pictures.items()}})
+        # Written beside the pictures and moved in once checked (see render).
+        staged = {label: Path(stage) / path.name for label, path in pictures.items()}
+        plan = json.dumps({"binary": str(binary), "steps": args.steps, "pictures": {label: str(path) for label, path in staged.items()}})
         try:
             done, logs = hidden_run([[sys.executable, str(Path(__file__).resolve()), "drive", plan]], args.size, env, script_seconds(args.steps))
         finally:
             server.shutdown()
             server.server_close()
-    missing = 0
-    for path in pictures.values():
-        if path.exists() and png_size(path) == args.size:
-            print(f"saved {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}")
-        else:
-            missing += 1
-            print(f"FAILED {path.name}: {'wrote no picture' if not path.exists() else 'wrong size'}", file=sys.stderr)
+        for label, path in pictures.items():
+            actual = publish(staged[label], path, args.size)
+            if actual == args.size:
+                print(f"saved {shown(path)}")
+            else:
+                missing += 1
+                print(f"FAILED {path.name}: {'wrote no picture' if actual is None else 'wrong size'}", file=sys.stderr)
     if missing or done.get(0, (None,))[0] != 0:
         for line in logs[0].splitlines()[-12:]:
             print(f"    {line}", file=sys.stderr)
