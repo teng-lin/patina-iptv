@@ -86,8 +86,73 @@ fn protect_tree(path: &Path) -> io::Result<()> {
     }
     if metadata.is_dir() {
         for entry in fs::read_dir(path)? {
-            protect_tree(&entry?.path())?;
+            protect_child(&entry?.path())?;
         }
     }
     Ok(())
+}
+
+fn protect_child(path: &Path) -> io::Result<()> {
+    match protect_tree(path) {
+        // An atomic writer may publish or remove this entry after read_dir listed it.
+        Err(error) if child_disappeared(&error) => Ok(()),
+        result => result,
+    }
+}
+
+fn child_disappeared(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        // ERROR_DELETE_PENDING identifies deletion specifically. CreateFile can
+        // also report ERROR_ACCESS_DENIED, which cannot distinguish permissions.
+        const ERROR_DELETE_PENDING: i32 = 303;
+        if error.raw_os_error() == Some(ERROR_DELETE_PENDING) {
+            return true;
+        }
+    }
+    error.kind() == io::ErrorKind::NotFound
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renamed_child_does_not_fail_permission_protection() {
+        let directory = tempfile::tempdir().unwrap();
+        let temp = directory.path().join("settings.json.tmp");
+        let published = directory.path().join("settings.json");
+        fs::write(&temp, b"{}").unwrap();
+        let listed_path = fs::read_dir(directory.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(listed_path, temp);
+
+        fs::rename(temp, &published).unwrap();
+
+        protect_child(&listed_path).unwrap();
+        assert_eq!(fs::read(published).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn permission_errors_do_not_mean_a_child_disappeared() {
+        assert!(!child_disappeared(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+        #[cfg(windows)]
+        assert!(child_disappeared(&io::Error::from_raw_os_error(303)));
+    }
+
+    #[test]
+    fn a_missing_root_still_fails_permission_protection() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("missing");
+        assert_eq!(
+            protect_tree(&root).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
 }
