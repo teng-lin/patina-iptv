@@ -775,6 +775,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     assert_eq!(iptv_app::player_opens(1), tuned);
     step(app.press_window_close("player-window-3"));
     step(app.wait_for_gone("id:auxiliary-player-3", Duration::from_secs(60)));
+    step(app.wait_outside(
+        "player-window-3 surface freed",
+        Duration::from_secs(60),
+        || !iptv_app::player_has_source(1),
+    ));
     assert!(app.window_state("player-window-3").unwrap().is_none());
     // Stop and G act on this window only, and leave it open on its guide:
     // Stop with nothing playing, G with its channel in the preview. Keyboard
@@ -844,6 +849,11 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         }
         step(app.press_window_close(&window));
         step(app.wait_for_gone(&format!("id:{root}"), Duration::from_secs(60)));
+        step(app.wait_outside(
+            "auxiliary window surface freed",
+            Duration::from_secs(60),
+            || !iptv_app::player_has_source(1),
+        ));
         assert!(app.window_state(&window).unwrap().is_none());
     }
     // Stop while compact: the window comes back as it was, on its guide.
@@ -1291,6 +1301,11 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
         || policy.is_entered(),
     ));
     step(app.press_window_close("player-window-1"));
+    step(app.wait_outside(
+        "player-window-1 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1),
+    ));
     open_local_b(&mut app);
     step(app.wait_outside(
         "replacement auxiliary source",
@@ -1323,6 +1338,11 @@ fn a_closed_windows_digit_timeout_does_not_tune_its_replacement() {
     step(app.press_key("3"));
     step(app.wait_for("id:auxiliary-player-1 >> id:window-notice >> text:3"));
     step(app.press_window_close("player-window-1"));
+    step(app.wait_outside(
+        "player-window-1 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1),
+    ));
     open_local_b(&mut app);
     step(app.wait_outside(
         "replacement auxiliary source",
@@ -1368,6 +1388,11 @@ fn a_closed_windows_browse_timer_does_not_tune_its_replacement() {
 
     step(app.press_key("up"));
     step(app.press_window_close("player-window-1"));
+    step(app.wait_outside(
+        "player-window-1 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1),
+    ));
     open_local_b(&mut app);
     let replacement = prop(&props, 1, "source");
     let opens = iptv_app::player_opens(1);
