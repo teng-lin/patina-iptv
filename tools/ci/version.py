@@ -39,6 +39,19 @@ def sparkle_version(version):
     return f"{major}.{minor}.{patch}.{stage}"
 
 
+def tizen_widget_version(version):
+    # Tizen config.xml requires a numeric x.y.z version (0..=255.0..=255.0..=65535).
+    # Encoding patch * 100 + stage keeps beta.1..=98 strictly below stable (99)
+    # and above legacy 0.2.2 (2 < 301).
+    android_version_code(version)
+    major, minor, patch, beta = parse_version(version)
+    stage = 99 if beta is None else beta
+    z = patch * 100 + stage
+    if major > 255 or minor > 255 or z > 65535:
+        raise ValueError("workspace version exceeds Tizen widget version allocation")
+    return f"{major}.{minor}.{z}"
+
+
 def main():
     version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
     ref = os.environ["GITHUB_REF"]

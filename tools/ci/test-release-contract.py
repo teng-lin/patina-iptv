@@ -101,6 +101,28 @@ class Contract(unittest.TestCase):
         self.assertIn('-v "$pkg_version"', script)
         self.assertIn('-p "$out/Patina-$VERSION-linux-x86_64.$extension"', script)
 
+    def test_windows_packaging_accepts_beta_versions(self):
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools/package-windows.ps1").read_text()
+        match = re.search(r"-notmatch '([^']+)'", script)
+        self.assertIsNotNone(match)
+        pattern = re.compile(match.group(1))
+        for valid in ("0.2.2", "0.2.3-beta.1", "1.0.0-beta.98"):
+            self.assertIsNotNone(pattern.fullmatch(valid), valid)
+        for invalid in ("0.2.3-beta.0", "0.2.3-alpha.1", "01.2.3"):
+            self.assertIsNone(pattern.fullmatch(invalid), invalid)
+
+    def test_tizen_widget_version_is_numeric_and_orders_beta_below_stable(self):
+        version = module("version")
+        self.assertEqual(version.tizen_widget_version("0.2.3-beta.1"), "0.2.301")
+        self.assertEqual(version.tizen_widget_version("0.2.3-beta.2"), "0.2.302")
+        self.assertEqual(version.tizen_widget_version("0.2.3"), "0.2.399")
+        self.assertEqual(version.tizen_widget_version("0.3.0-beta.1"), "0.3.1")
+        self.assertEqual(version.tizen_widget_version("0.3.0"), "0.3.99")
+        root = Path(__file__).resolve().parents[2]
+        for rel in ("hosts/tizen-nsh/build.sh", "hosts/tizen/build.sh"):
+            self.assertIn("tizen_widget_version", (root / rel).read_text())
+
     def test_changelog_requires_exact_version_and_real_release_notes(self):
         plan = module("release-plan")
         with tempfile.TemporaryDirectory() as temporary:

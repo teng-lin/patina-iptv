@@ -21,8 +21,8 @@ use super::InstalledPackage;
 
 const API: &str = "https://api.github.com/repos/teng-lin/patina-iptv/releases";
 const RELEASES: &str = "https://github.com/teng-lin/patina-iptv/releases";
-const PAGE_SIZE: usize = 100;
-const MAX_PAGES: usize = 10;
+const PAGE_SIZE: usize = 20;
+const MAX_PAGES: usize = 50;
 const MAX_BODY: usize = 2 << 20;
 const DEADLINE: Duration = Duration::from_secs(45);
 

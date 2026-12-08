@@ -148,6 +148,9 @@ if [[ "${NSH_WASM_OPT:-1}" != 0 ]]; then
     fi
 fi
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+# Tizen config.xml requires a numeric x.y.z widget version; map -beta.N below
+# stable while preserving upgrade ordering.
+version="$(PYTHONPATH="$root/tools/ci" python3 -c 'import sys, version; print(version.tizen_widget_version(sys.argv[1]))' "$version")"
 # The TV refuses a package over the same version; a development build can
 # name a higher one to keep the installed app's data.
 version="${NSH_PACKAGE_VERSION:-$version}"

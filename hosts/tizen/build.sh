@@ -45,6 +45,7 @@ RUSTFLAGS="$features" cargo "+$nightly" build \
     --config 'profile.release.strip=true'
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+version="$(PYTHONPATH="$root/tools/ci" python3 -c 'import sys, version; print(version.tizen_widget_version(sys.argv[1]))' "$version")"
 stage="$out/stage"
 rm -rf "$stage"
 mkdir -p "$stage"

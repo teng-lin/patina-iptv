@@ -74,13 +74,15 @@ tagging that same commit. A successful exact-SHA candidate is verified and promo
 without repeating tests or compilation. If none is retained, the tag runs the full
 validation and unsigned build path. Never promote PR or source-tree-equivalent
 artifacts: the compiled application embeds its commit SHA. Distribution Android
-version codes are stable across these workflows: `1,000,000 + major*1,000,000 +
-minor*1,000 + patch` (minor/patch at most 999; Android maximum 2,100,000,000).
-This starts above historical workflow-run codes. Gradle derives the same code
-from the version for every build, including manual and local ones, so a
-rerun never produces a lower code. A build whose `IPTV_ANDROID_VERSION_CODE`
-differs from it fails; `tools/ci/test-release-contract.py` keeps the two
-formulas in agreement. A development version that is not `x.y.z` gets code 1.
+version codes are stable across these workflows: `10,000,000 + major*10,000,000 +
+minor*100,000 + patch*100 + stage`, where `stage` is `N` (`1..=98`) for `-beta.N`
+and `99` for stable (minor at most 99, patch at most 999, Android maximum
+2,100,000,000). This starts above the historical `1,000,000` scheme so beta and
+stable upgrades remain strictly monotonic. Gradle derives the same code from
+the version for every build, including manual and local ones, so a rerun never
+produces a lower code. A build whose `IPTV_ANDROID_VERSION_CODE` differs from
+it fails; `tools/ci/test-release-contract.py` keeps the two formulas in
+agreement. A development version that is not `x.y.z[-beta.N]` gets code 1.
 Publication waits for package verification and candidate-bound build provenance.
 Tags and manual runs default to platforms=android-desktop: Android ARM64 and ARMv7,
 Linux x86_64, macOS Apple silicon and Windows x64. Android produces one distribution-signed
@@ -900,8 +902,12 @@ certificate: verify it with `WinVerifyTrust` on the same held handle.
 ## App updates
 
 Settings → About → Check for updates compares the installed version with the
-highest stable semantic version published on GitHub. Drafts and prereleases do
-not count. A newer local build is never offered a downgrade. The panel shows
+highest eligible semantic version published on GitHub for the selected
+**Settings → General → Update channel** (`stable` by default, or opt-in `beta`).
+Drafts never count; `stable` ignores prereleases while `beta` considers both
+`-beta.N` prereleases and stable releases, with independent rollback floors
+(`accepted.json` and `accepted-beta.json`). A newer local or beta build is
+never offered a downgrade when switching back to `stable`. The panel shows
 installed/latest versions, the release date, the last successful check and
 scrollable release notes. Failed checks remain failures, with the previous
 successful result available; a missing package is reported separately.
@@ -1055,8 +1061,10 @@ ad hoc signed builds; Developer ID is not needed (#511 Phase 5).
 **What the app carries.** Once a public key is in
 `tools/ci/sparkle-public-key.txt`, packaging:
 - embeds the pinned framework and its license;
-- sets `CFBundleVersion` to the release version, which Sparkle compares with
-  the appcast's `sparkle:version`;
+- sets `CFBundleVersion` to the ordered 4-part Sparkle build version
+  (`major.minor.patch.stage`, with `stage` `1..=98` for `-beta.N` and `99` for
+  stable), which Sparkle compares with the appcast's `sparkle:version`, while
+  keeping SemVer in `CFBundleShortVersionString` and `sparkle:shortVersionString`;
 - seals into `Info.plist`:
   - the feed, `https://github.com/teng-lin/patina-iptv/releases/latest/download/appcast.xml`;
   - the public key;

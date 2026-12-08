@@ -358,6 +358,15 @@ fn invalidate_cache_drops_inflight_check_clears_state_and_requeues_startup() {
     assert!(snap.cached.is_none());
     assert!(snap.notice.is_none());
     assert!(snap.last_success.is_none());
+
+    // Switching channels during an in-flight manual check requeues manual intent.
+    let manual = state
+        .begin_check(104, Trigger::Manual, Frequency::Never)
+        .unwrap();
+    assert!(!state.manual_check_pending());
+    state.invalidate_cache();
+    assert!(!state.finish_check(manual, 105, Ok(release("2.0.0"))));
+    assert!(state.manual_check_pending());
 }
 
 #[test]

@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       promote_tag:
-        description: Existing vMAJOR.MINOR.PATCH tag to sign and publish from a master Validation run
+        description: Existing vMAJOR.MINOR.PATCH[-beta.N] tag to sign and publish from a master Validation run
         type: string
       validation_run:
         description: Successful master Validation run ID for that exact tag

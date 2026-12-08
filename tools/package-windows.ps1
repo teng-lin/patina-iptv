@@ -6,7 +6,7 @@ Push-Location $root
 try {
     $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
     $version = (& python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])").Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Installer needs a numeric workspace version.' }
+    if ($LASTEXITCODE -ne 0 -or $version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.[1-9]\d*)?$') { throw 'Installer needs a MAJOR.MINOR.PATCH[-beta.N] workspace version.' }
     if ($env:VERSION -and $env:VERSION -ne $version) { throw 'Release VERSION differs from Cargo.toml.' }
     if (!$SkipBuild) {
         & "$PSScriptRoot/build-windows.ps1" -Release

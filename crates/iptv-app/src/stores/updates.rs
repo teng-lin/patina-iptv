@@ -145,6 +145,7 @@ pub(crate) struct UpdatesStore {
     prompt_focus: Signal<usize>,
     prompt_scroll: ui_kit::FocusScroll,
     last_channel: Stored<Cell<Channel>>,
+    channel_dirty: Stored<Cell<bool>>,
     deps: Stored<UpdatesDeps>,
 }
 
@@ -416,6 +417,7 @@ impl UpdatesStore {
             prompt_focus: signal(0),
             prompt_scroll: ui_kit::FocusScroll::new(),
             last_channel: stored(Cell::new(initial_channel)),
+            channel_dirty: stored(Cell::new(false)),
             deps: stored(UpdatesDeps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -432,9 +434,20 @@ impl UpdatesStore {
             .last_channel
             .with(|slot| slot.replace(current) != current);
         if changed {
+            let ready = self.ready.get_untracked();
+            if !ready {
+                self.channel_dirty.with(|dirty| dirty.set(true));
+            }
             port.invalidate_cache();
             self.feedback.set(None);
-            self.changed();
+            if ready {
+                self.persist();
+                if port.manual_check_pending() {
+                    self.check(Trigger::Manual);
+                }
+            } else {
+                self.changed();
+            }
         }
     }
 
@@ -761,6 +774,10 @@ impl UpdatesStore {
                 log::warn!("iptv update schedule restore failed: {error}");
             }
             if store.owner.is_live() {
+                if store.channel_dirty.with(|dirty| dirty.replace(false)) {
+                    restore_port.invalidate_cache();
+                    store.persist();
+                }
                 store.ready.set(true);
                 store.timer();
             }

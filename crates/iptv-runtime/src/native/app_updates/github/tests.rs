@@ -145,7 +145,7 @@ async fn fetches_highest_semantic_stable_release_and_inline_notes_without_provid
     );
     let requests = received(worker).await;
     let request = requests[0].to_ascii_lowercase();
-    assert!(request.starts_with("get /releases?per_page=100&page=1 "));
+    assert!(request.starts_with(&format!("get /releases?per_page={PAGE_SIZE}&page=1 ")));
     assert!(request.contains("accept: application/vnd.github+json"));
     assert!(request.contains("x-github-api-version: 2022-11-28"));
     assert!(request.contains("user-agent: patina"));
@@ -340,7 +340,7 @@ async fn paginates_instead_of_treating_first_page_as_highest_version() {
         "0.2.0"
     );
     let requests = received(worker).await;
-    assert!(requests[1].starts_with("GET /releases?per_page=100&page=2 "));
+    assert!(requests[1].starts_with(&format!("GET /releases?per_page={PAGE_SIZE}&page=2 ")));
 }
 
 #[tokio::test]

@@ -40,6 +40,7 @@ pub struct Controller {
     notice: Option<ReleaseCheck>,
     active: Option<CheckToken>,
     active_startup: bool,
+    active_manual: bool,
     next_token: u64,
     startup_attempted: bool,
     startup_pending: bool,
@@ -139,7 +140,10 @@ impl Controller {
         self.startup_attempted |= startup;
         self.startup_pending = false;
         if trigger == Trigger::Manual {
+            self.active_manual = true;
             self.manual_requested = false;
+        } else {
+            self.active_manual = false;
         }
         self.error = None;
         self.durable.last_attempt = Some(now);
@@ -161,6 +165,7 @@ impl Controller {
             return false;
         }
         self.active = None;
+        self.active_manual = false;
         let was_startup = std::mem::replace(&mut self.active_startup, false);
         match result {
             Ok(check) => {
@@ -223,10 +228,14 @@ impl Controller {
     /// Clears cached discovery state when the user changes update channel.
     pub fn invalidate_cache(&mut self) {
         self.active = None;
-        if std::mem::take(&mut self.active_startup) {
-            self.startup_attempted = false;
-            self.startup_pending = true;
+        self.active_startup = false;
+        if std::mem::take(&mut self.active_manual) {
+            self.manual_requested = true;
         }
+        // Requeue an OnLaunch check on the new channel; Frequency::Never still
+        // refuses automatic checks in begin_check.
+        self.startup_attempted = false;
+        self.startup_pending = true;
         self.cached = None;
         self.error = None;
         self.notice = None;
