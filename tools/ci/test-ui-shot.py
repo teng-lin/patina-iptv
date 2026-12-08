@@ -12,6 +12,7 @@ import signal
 import struct
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -23,10 +24,10 @@ spec.loader.exec_module(shot)
 
 
 def png(width, height):
-    """The smallest PNG file with that header."""
+    """The smallest file with a PNG's header for that size and its closing chunk."""
     header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     chunk = b"IHDR" + header
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(header)) + chunk + struct.pack(">I", zlib.crc32(chunk))
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(header)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + b"\0\0\0\0IEND\xaeB`\x82"
 
 
 class Sizes(unittest.TestCase):
@@ -235,21 +236,71 @@ class Isolation(unittest.TestCase):
 
 
 class Publishing(unittest.TestCase):
-    def test_a_checked_picture_moves_in_and_a_failed_one_removes_the_old(self):
+    def test_a_failed_run_removes_the_older_picture_but_not_another_runs(self):
         with tempfile.TemporaryDirectory() as directory:
-            staged, final = Path(directory, "staged.png"), Path(directory, "final.png")
+            final, other = Path(directory, "final.png"), Path(directory, "other.png")
             final.write_bytes(png(1, 1))
-            staged.write_bytes(png(1280, 720))
-            self.assertEqual(shot.publish(staged, final, (1280, 720)), (1280, 720))
-            self.assertEqual(shot.png_size(final), (1280, 720))
-            self.assertFalse(staged.exists())
-            # Nothing written this time: the older picture must not look current.
-            self.assertIsNone(shot.publish(staged, final, (1280, 720)))
+            before = shot.identity(final)
+            other.write_bytes(png(2, 2))
+            os.replace(other, final)
+            shot.discard(final, before)
+            self.assertEqual(shot.png_size(final), (2, 2))
+            shot.discard(final, shot.identity(final))
             self.assertFalse(final.exists())
-            # The wrong size is not published either.
-            staged.write_bytes(png(640, 360))
-            self.assertEqual(shot.publish(staged, final, (1280, 720)), (640, 360))
-            self.assertFalse(final.exists())
+            # Nothing there when the run began: what is there now is another's.
+            final.write_bytes(png(3, 3))
+            shot.discard(final, None)
+            self.assertTrue(final.exists())
+
+    def test_a_picture_cut_short_is_not_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "cut.png")
+            path.write_bytes(png(1280, 720)[:-5])
+            self.assertIsNone(shot.png_size(path))
+
+    @unittest.skipUnless(sys.platform == "linux", "the tool runs on Linux")
+    def test_an_interrupted_build_takes_its_children_with_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            note = Path(directory, "child")
+            # The child ignores the polite request, and outlives its parent.
+            script = f"(trap '' TERM; echo $BASHPID > {note}.new; mv {note}.new {note}; while :; do sleep 0.1; done) & wait"
+            before = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+            def interrupt():
+                deadline = time.monotonic() + 10
+                while not note.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                os.kill(os.getpid(), signal.SIGALRM)
+
+            waiter = threading.Thread(target=interrupt)
+            waiter.start()
+            try:
+                with self.assertRaises(KeyboardInterrupt):
+                    shot.run_group(["bash", "-c", script])
+            finally:
+                waiter.join()
+                signal.signal(signal.SIGALRM, before)
+            child = Path("/proc", note.read_text().strip(), "stat")
+
+            def ended():
+                try:
+                    return child.read_text().rsplit(") ", 1)[1][0] == "Z"
+                except OSError:
+                    # Gone, perhaps between opening the file and reading it.
+                    return True
+
+            deadline = time.monotonic() + 5
+            while not ended() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ended())
+
+    def test_a_group_already_waited_for_is_not_signalled(self):
+        process = mock.Mock(returncode=0, pid=12345)
+        process.communicate.side_effect = KeyboardInterrupt
+        with mock.patch.object(shot.subprocess, "Popen", return_value=process), mock.patch.object(shot.os, "killpg") as killpg:
+            with self.assertRaises(KeyboardInterrupt):
+                shot.run_group(["cargo"])
+        killpg.assert_not_called()
 
     def test_a_label_used_twice_is_refused(self):
         with self.assertRaises(SystemExit):
@@ -433,7 +484,7 @@ class Results(unittest.TestCase):
     def test_a_script_that_ended_well_without_a_picture_fails(self):
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(self.app(out, self.STEPS, 0, written=("bar",)), 1)
-            self.assertEqual(os.listdir(out), ["app-demo-bar@1280x720.png"])
+            self.assertEqual(os.listdir(out), [])
 
 
 class CommandLine(unittest.TestCase):

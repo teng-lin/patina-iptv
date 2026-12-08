@@ -80,8 +80,10 @@ pub fn when_settled(path: PathBuf, ready: impl Fn() -> bool + 'static) {
             return finish(false);
         }
         if ready_since.get().is_none() {
-            eprintln!("ui shot: not ready after {LIMIT:?}; saved what was shown");
-        } else if !quiet {
+            eprintln!("ui shot: the page's fonts had not arrived after {LIMIT:?}");
+            return finish(false);
+        }
+        if !quiet {
             eprintln!("ui shot: still drawing after {LIMIT:?}; saved what was shown");
         }
         let saved = shot(&window).and_then(|png| {

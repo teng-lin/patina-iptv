@@ -239,9 +239,9 @@ What a picture is and is not:
   its pictures always differ there.
 - A picture is taken once the bundled fonts are in and the window has
   stopped drawing. A page still drawing after 15 s (a spinner) is saved as
-  it is, with a warning. A window that never paints fails, and so does an
-  `app` script in which the app ends or a step runs out of time: none of
-  that run's pictures is kept. A page that mounts nothing is not a failure:
+  it is, with a warning. A window that never paints, or whose fonts never
+  arrive, fails. So does an `app` script in which the app ends, a step runs
+  out of time or a picture is missing: none of that run's pictures is kept. A page that mounts nothing is not a failure:
   it is saved as its plain background, so look at the picture.
 - A Linux window always reports a desktop. `--size 1920x1080` or
   `--size 360x792` shows the desktop layout at that size, not the TV's or

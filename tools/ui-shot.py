@@ -117,10 +117,13 @@ def parse_size(text):
 
 
 def png_size(path):
-    """A PNG file's (width, height), or None when it is not a PNG."""
-    with open(path, "rb") as file:
-        head = file.read(24)
+    """A PNG file's (width, height), or None when it is not a whole PNG."""
+    data = Path(path).read_bytes()
+    head = data[:24]
     if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    # The closing chunk: a writer stopped halfway never got to it.
+    if not data.endswith(b"\0\0\0\0IEND\xaeB`\x82"):
         return None
     return struct.unpack(">II", head[16:24])
 
@@ -195,6 +198,9 @@ def player_runtime(pin=PLAYER_PIN):
         current = json.loads(installed.read_text()) == wanted and hashlib.sha256(library.read_bytes()).hexdigest() == wanted["library_sha256"]
     except (OSError, ValueError, KeyError):
         current = False
+    if os.pathsep in str(runtime):
+        # LD_LIBRARY_PATH would read it as two folders, and find neither.
+        raise SystemExit(f"{runtime}: the player runtime's path cannot contain {os.pathsep!r}")
     if not current:
         raise SystemExit(
             f"{runtime} is not the pinned player runtime. Fetch it:\n"
@@ -254,13 +260,18 @@ def run_group(command, **options):
         output, _ = process.communicate()
     except BaseException:
         with undisturbed():
-            # While the leader is not yet waited for, the group's number is its own.
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            # Until the leader is waited for, the group's number is its own;
+            # after that it may be another's, and is left alone.
+            if process.returncode is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                deadline = time.monotonic() + 5
+                # WNOWAIT looks without waiting for it.
+                while os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                # Also a compiler that outlived cargo.
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
+            process.stdout.close()
         raise
     return process.returncode, output
 
@@ -480,15 +491,26 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
     return done, output_logs
 
 
-def publish(staged, path, size):
-    """Moves a picture of the right size into place. Otherwise removes what was there: an older picture must not look current."""
-    staged, path = Path(staged), Path(path)
-    actual = png_size(staged) if staged.exists() else None
-    if actual == size:
-        os.replace(staged, path)
-    else:
-        path.unlink(missing_ok=True)
-    return actual
+def identity(path):
+    """Which file is at `path` now, or None."""
+    try:
+        stat = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns
+
+
+def staged_size(staged):
+    return png_size(staged) if Path(staged).exists() else None
+
+
+def discard(path, before):
+    """Removes the picture that was at `path` when the run began: after a failure it must not look current.
+
+    One that another run has put there since is that run's result, and stays.
+    """
+    if before is not None and identity(path) == before:
+        Path(path).unlink(missing_ok=True)
 
 
 def shown(path):
@@ -503,6 +525,7 @@ def render(binary, states, sizes, out, runtime):
     states, sizes = list(dict.fromkeys(states)), list(dict.fromkeys(sizes))
     wanted = [(state, size, picture(out, state, size)) for state in states for size in sizes]
     output = (max(size[0] for size in sizes), max(size[1] for size in sizes))
+    before = [identity(path) for _, _, path in wanted]
     failed = 0
     # Each run writes beside the pictures and moves in what it checked, so two
     # runs into one folder never read or remove each other's files.
@@ -512,10 +535,9 @@ def render(binary, states, sizes, out, runtime):
         done, logs = hidden_run(jobs, output, app_environment(Path(home), runtime))
         for index, (state, size, path) in enumerate(wanted):
             code, millis = done.get(index, (None, None))
-            if code != 0:
-                staged[index].unlink(missing_ok=True)
-            actual = publish(staged[index], path, size)
+            actual = staged_size(staged[index])
             if code == 0 and actual == size:
+                os.replace(staged[index], path)
                 print(f"saved {shown(path)}  ({millis / 1000:.1f} s)")
                 # Such as a page that was still drawing when its time ran out.
                 for line in logs[index].splitlines():
@@ -523,6 +545,7 @@ def render(binary, states, sizes, out, runtime):
                         print(f"  warning: {line}", file=sys.stderr)
                 continue
             failed += 1
+            discard(path, before[index])
             if code != 0:
                 reason = failure(code, JOB_SECONDS)
             elif actual is None:
@@ -662,6 +685,7 @@ def run_app(binary, args, runtime):
     pictures = app_pictures(out, args.name, args.size, args.steps)
     streams = Path(args.streams)
     seconds = script_seconds(args.steps)
+    before = {label: identity(path) for label, path in pictures.items()}
     with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
         env = app_environment(Path(home), runtime)
         if not all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
@@ -672,7 +696,10 @@ def run_app(binary, args, runtime):
             streams.mkdir()
         # A free port: several runs can go at once.
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(streams)))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        # The thread keeps the mask it starts with: a request to end must come
+        # to the main thread, which holds it back during cleanup.
+        with undisturbed():
+            threading.Thread(target=server.serve_forever, daemon=True).start()
         env["PATINA_PREVIEW_PORT"] = str(server.server_address[1])
         # No search of the viewer's network for cast devices.
         env["PATINA_PREVIEW_NO_CAST"] = "1"
@@ -685,20 +712,21 @@ def run_app(binary, args, runtime):
             server.shutdown()
             server.server_close()
         code = done.get(0, (None,))[0]
-        failed = code != 0
-        if failed:
-            # A script that did not reach its end keeps none of its pictures:
-            # one may show the app as it went, or be half written.
-            for file in staged.values():
-                file.unlink(missing_ok=True)
+        # All of a script's pictures or none: one of a run that went wrong may
+        # show the app as it went.
+        wrong = {label: actual for label, file in staged.items() if (actual := staged_size(file)) != args.size}
+        failed = code != 0 or bool(wrong)
+        if code != 0:
             print(f"FAILED {args.name}: {failure(code, seconds)}", file=sys.stderr)
+        else:
+            for label, actual in wrong.items():
+                print(f"FAILED {pictures[label].name}: {'wrote no whole picture' if actual is None else 'wrong size'}", file=sys.stderr)
         for label, path in pictures.items():
-            actual = publish(staged[label], path, args.size)
-            if actual == args.size:
+            if failed:
+                discard(path, before[label])
+            else:
+                os.replace(staged[label], path)
                 print(f"saved {shown(path)}")
-            elif not failed:
-                failed = True
-                print(f"FAILED {path.name}: {'wrote no picture' if actual is None else 'wrong size'}", file=sys.stderr)
     if failed:
         for line in logs[0].splitlines()[-12:]:
             print(f"    {line}", file=sys.stderr)
