@@ -151,6 +151,7 @@ fn open_three(t: &mut T) {
     t.key("m");
     t.press("text:Choose guide data…");
     t.wait(TITLE, 2);
+    t.wait("text:5 shown · OK to switch", 5);
 }
 
 /// Waits for the chooser to close and puts the guide's focus back on
@@ -167,7 +168,6 @@ fn lists_and_narrows(t: &mut T) {
         "Now: no guide channel matches it",
         "Tap the field to search, a row to choose it",
         "Showing every guide channel",
-        "5 shown · OK to switch",
         "Automatic",
         "Matched by its guide id and name",
         "No guide data",
