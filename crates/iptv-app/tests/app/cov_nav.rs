@@ -128,7 +128,7 @@ fn close_search(app: &mut Headless) {
 }
 
 /// Waits until `title` has the focus.
-fn wait_focused(app: &mut Headless, title: &str) {
+pub(super) fn wait_focused(app: &mut Headless, title: &str) {
     let t = title.to_owned();
     step(
         app.wait_until(&format!("{title} focused"), Duration::from_secs(3), |s| {
