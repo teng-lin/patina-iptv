@@ -11,8 +11,8 @@ in-memory data (crates/iptv-app/src/test_support/pages.rs). `render` without a
 state renders them all. Pictures are written to
 target/ui-shots/<state>@<width>x<height>.png.
 
-`watch` renders once, then again after every change under crates/ or vendor/
-that still builds; `--window` also keeps a live window of the state open on this display
+`watch` renders once, then again after every source or asset change under
+crates/, vendor/ or art/ that still builds; `--window` also keeps a live window of the state open on this display
 and replaces it after each successful build.
 
 `app` starts the whole app on a generated library (the guide_window_preview
@@ -29,6 +29,7 @@ at once. A Linux window always reports a desktop: a TV or phone size here
 is the desktop layout at that size, not the device's own layout.
 """
 import argparse
+import contextlib
 import functools
 import hashlib
 import http.server
@@ -60,11 +61,51 @@ LOAD_SECONDS = 3.0
 KEY_SECONDS = 0.5
 # One picture: the window opens, draws, stays still, and is saved.
 JOB_SECONDS = 40
-WATCHED = (".rs", ".toml", ".lock", ".tsv", ".ttf", ".otf", ".svg")
-# What `watch` looks at: our crates and the vendored one. A new NSH pin or a
-# dependency change needs a restart of `watch`.
-WATCH_ROOTS = ("crates", "vendor")
+# Sources and what they embed: queries, tables, fonts, pictures.
+WATCHED = (".rs", ".toml", ".lock", ".tsv", ".sql", ".json", ".ts", ".md", ".rev", ".svg", ".png", ".woff2")
+# What `watch` looks at: our crates, the vendored one and the embedded art.
+# A new NSH pin or a dependency change needs a restart of `watch`.
+WATCH_ROOTS = ("crates", "vendor", "art")
 SKIPPED = {"target", ".nsh", ".git", "node_modules"}
+
+
+# What the tool runs beside cargo, and what for.
+NEEDS = {
+    "sway": "its hidden display (WLR_BACKENDS=headless)",
+    "dbus-run-session": "a D-Bus session of its own",
+    "grim": "the whole app's pictures",
+    "wtype": "the whole app's key presses",
+}
+# A request to end: the terminal's, another process's, a closed terminal's.
+ENDING = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+# What would put another library in front of the pinned player.
+LOADER = ("LD_PRELOAD", "LD_AUDIT")
+
+
+def require(*tools):
+    for tool in tools:
+        if shutil.which(tool) is None:
+            raise SystemExit(f"ui-shot needs {tool} for {NEEDS[tool]}; install it.")
+
+
+@contextlib.contextmanager
+def undisturbed():
+    """Holds back a request to end until the block is done: cleanup cut short leaves what it was removing."""
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, ENDING)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+def failure(code, seconds):
+    """Why a job that ended with `code` has no result."""
+    if code is None:
+        return "did not finish"
+    # `timeout` reports 124, or 137 when the job had to be killed.
+    if code in (124, 137):
+        return f"still running after {seconds:g} s"
+    return f"exit {code}"
 
 
 def parse_size(text):
@@ -180,13 +221,17 @@ def app_environment(home, runtime):
     settings = Path(home) / ".config/gtk-4.0/settings.ini"
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(GTK_SETTINGS)
-    env = dict(os.environ)
+    temporary = Path(home) / "tmp"
+    temporary.mkdir(exist_ok=True)
+    env = {name: value for name, value in os.environ.items() if name not in LOADER}
     path = env.get("LD_LIBRARY_PATH")
     env.update(
         HOME=str(home),
         XDG_DATA_HOME=str(home / ".local/share"),
         XDG_CONFIG_HOME=str(home / ".config"),
         XDG_CACHE_HOME=str(home / ".cache"),
+        XDG_STATE_HOME=str(home / ".local/state"),
+        TMPDIR=str(temporary),
         LD_LIBRARY_PATH=f"{runtime}{os.pathsep}{path}" if path else str(runtime),
         IPTV_RS_AUDIO="null",
         # No screen reader listens on the hidden display.
@@ -198,18 +243,38 @@ def app_environment(home, runtime):
     return env
 
 
+def run_group(command, **options):
+    """Runs a command that has children of its own (cargo's compilers). Returns (exit code, output).
+
+    They are a group, ended together when this is interrupted: on its own
+    cargo would go and leave them compiling.
+    """
+    process = subprocess.Popen(command, start_new_session=True, stdout=subprocess.PIPE, text=True, **options)
+    try:
+        output, _ = process.communicate()
+    except BaseException:
+        with undisturbed():
+            # While the leader is not yet waited for, the group's number is its own.
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        raise
+    return process.returncode, output
+
+
 def build(no_build, runtime, example=EXAMPLE):
     """Builds a preview and returns its path; with `no_build`, the path of the last build."""
     # The linker finds libmpv in the pinned runtime, as tools/preview-guide-windows.py has it.
     env = dict(os.environ, IPTV_RS_MPV_LIB_DIR=str(runtime), LIBRARY_PATH=str(runtime))
     cargo = ["cargo", "build", "--locked", "-p", "iptv-app", "--features", "test-support", "--example", example]
     if not no_build:
-        process = subprocess.run(
-            [*cargo, "--message-format=json-render-diagnostics"], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True
-        )
-        if process.returncode != 0:
+        code, output = run_group([*cargo, "--message-format=json-render-diagnostics"], cwd=ROOT, env=env)
+        if code != 0:
             return None
-        for line in process.stdout.splitlines():
+        for line in output.splitlines():
             if not line.startswith("{"):
                 continue
             message = json.loads(line)
@@ -287,8 +352,9 @@ def in_session(pid, work):
 
     Its processes carry the session's UI_SHOT_SESSION. A sway installed with
     file capabilities hides its environment even from its owner, so sway is
-    known by the session's config on its command line. Nothing else is: a
-    `tail` of a job's log names a session file too.
+    known by its whole command line, as hidden_run starts it. Nothing else
+    is: a `tail` of a job's log, or a `sway --validate` of the session's
+    config, names a session file too.
     """
     try:
         with open(f"/proc/{pid}/environ", "rb") as file:
@@ -298,10 +364,10 @@ def in_session(pid, work):
         pass
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as file:
-            arguments = file.read().split(b"\0")
+            arguments = file.read().rstrip(b"\0").split(b"\0")
     except OSError:
         return False
-    return os.path.basename(arguments[0]) == b"sway" and f"{work}/sway.conf".encode() in arguments[1:]
+    return os.path.basename(arguments[0]) == b"sway" and arguments[1:] == [b"-c", f"{work}/sway.conf".encode()]
 
 
 def session_processes(work):
@@ -336,7 +402,11 @@ def end_session(work):
     command) does not end a preview that hangs.
     """
     if not signal_session(work, signal.SIGTERM):
-        return
+        # A process that is just starting its program shows no environment
+        # for a moment: look once more before taking the session for empty.
+        time.sleep(0.05)
+        if not signal_session(work, signal.SIGTERM):
+            return
     asked = time.monotonic()
     while session_processes(work) and time.monotonic() - asked < 3:
         time.sleep(0.05)
@@ -365,9 +435,7 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
     Each job gets `seconds`. Returns {job index: (exit code, milliseconds)}
     and each job's output.
     """
-    for tool, purpose in (("sway", "its hidden display (WLR_BACKENDS=headless)"), ("dbus-run-session", "a D-Bus session of its own")):
-        if shutil.which(tool) is None:
-            raise SystemExit(f"ui-shot needs {tool} for {purpose}; install it.")
+    require("sway", "dbus-run-session")
     work = session_directory()
     try:
         runtime = work / "runtime"
@@ -396,8 +464,10 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
         except subprocess.TimeoutExpired:
             pass
         finally:
-            # Also on Ctrl-C and SIGTERM, before the session's files go.
-            end_session(work)
+            # Also on Ctrl-C, SIGTERM and a closed terminal, before the
+            # session's files go; a second request waits until it is done.
+            with undisturbed():
+                end_session(work)
         done = read_status(status.read_text() if status.exists() else "")
         output_logs = [log.read_text(errors="replace") if log.exists() else "" for log in logs]
         if len(done) < len(jobs):
@@ -405,7 +475,8 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
             for line in errors.read_text(errors="replace").splitlines()[-8:]:
                 print(f"  sway: {line}", file=sys.stderr)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        with undisturbed():
+            shutil.rmtree(work, ignore_errors=True)
     return done, output_logs
 
 
@@ -428,6 +499,8 @@ def render(binary, states, sizes, out, runtime):
     """Renders every state at every size. Returns the number that failed."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    # Each picture once: a state or size given twice names one file.
+    states, sizes = list(dict.fromkeys(states)), list(dict.fromkeys(sizes))
     wanted = [(state, size, picture(out, state, size)) for state in states for size in sizes]
     output = (max(size[0] for size in sizes), max(size[1] for size in sizes))
     failed = 0
@@ -450,12 +523,8 @@ def render(binary, states, sizes, out, runtime):
                         print(f"  warning: {line}", file=sys.stderr)
                 continue
             failed += 1
-            if code is None:
-                reason = "did not finish"
-            elif code == 124:
-                reason = f"still running after {JOB_SECONDS} s"
-            elif code != 0:
-                reason = f"exit {code}"
+            if code != 0:
+                reason = failure(code, JOB_SECONDS)
             elif actual is None:
                 reason = "wrote no picture"
             else:
@@ -515,7 +584,13 @@ def drive(binary, steps, pictures):
         # Here it would seed the caller's own profile and open on their desktop.
         print("`drive` runs inside the hidden session that `ui-shot.py app` starts; use `app`.", file=sys.stderr)
         return 2
-    subprocess.run([binary, "seed"], check=True)
+    seeded = subprocess.run([binary, "seed"], check=True, stdout=subprocess.PIPE, text=True)
+    origin = f"http://127.0.0.1:{os.environ.get('PATINA_PREVIEW_PORT')}"
+    if f"seeded {origin}" not in seeded.stdout.splitlines():
+        # Built before the preview could be told its port and to leave the
+        # network alone: it would play from whatever listens on its old port.
+        print("this preview is older than ui-shot; run without --no-build", file=sys.stderr)
+        return 1
     app = subprocess.Popen([binary])
 
     def gone():
@@ -580,15 +655,13 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def run_app(binary, args, runtime):
-    """Runs the whole app through `args.steps` on a hidden display. Returns the number of pictures missing."""
-    for tool in ("grim", "wtype"):
-        if shutil.which(tool) is None:
-            raise SystemExit(f"`ui-shot.py app` needs {tool} for its {'pictures' if tool == 'grim' else 'key presses'}; install {tool}.")
+    """Runs the whole app through `args.steps` on a hidden display. Returns 0 when every picture was saved."""
+    require(*NEEDS)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     pictures = app_pictures(out, args.name, args.size, args.steps)
     streams = Path(args.streams)
-    missing = 0
+    seconds = script_seconds(args.steps)
     with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home, tempfile.TemporaryDirectory(prefix=".ui-shot-", dir=out) as stage:
         env = app_environment(Path(home), runtime)
         if not all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
@@ -607,26 +680,34 @@ def run_app(binary, args, runtime):
         staged = {label: Path(stage) / path.name for label, path in pictures.items()}
         plan = json.dumps({"binary": str(binary), "steps": args.steps, "pictures": {label: str(path) for label, path in staged.items()}})
         try:
-            done, logs = hidden_run([[sys.executable, str(Path(__file__).resolve()), "drive", plan]], args.size, env, script_seconds(args.steps))
+            done, logs = hidden_run([[sys.executable, str(Path(__file__).resolve()), "drive", plan]], args.size, env, seconds)
         finally:
             server.shutdown()
             server.server_close()
+        code = done.get(0, (None,))[0]
+        failed = code != 0
+        if failed:
+            # A script that did not reach its end keeps none of its pictures:
+            # one may show the app as it went, or be half written.
+            for file in staged.values():
+                file.unlink(missing_ok=True)
+            print(f"FAILED {args.name}: {failure(code, seconds)}", file=sys.stderr)
         for label, path in pictures.items():
             actual = publish(staged[label], path, args.size)
             if actual == args.size:
                 print(f"saved {shown(path)}")
-            else:
-                missing += 1
+            elif not failed:
+                failed = True
                 print(f"FAILED {path.name}: {'wrote no picture' if actual is None else 'wrong size'}", file=sys.stderr)
-    if missing or done.get(0, (None,))[0] != 0:
+    if failed:
         for line in logs[0].splitlines()[-12:]:
             print(f"    {line}", file=sys.stderr)
-        return missing or 1
-    return 0
+    return 1 if failed else 0
 
 
 def state_names(binary, runtime):
-    env = dict(os.environ, LD_LIBRARY_PATH=str(runtime))
+    env = {name: value for name, value in os.environ.items() if name not in LOADER}
+    env["LD_LIBRARY_PATH"] = str(runtime)
     listed = subprocess.run([str(binary), "--list"], env=env, check=True, capture_output=True, text=True)
     return listed.stdout.split()
 
@@ -676,24 +757,22 @@ def watch(args, runtime):
             if args.window:
                 if window is not None:
                     stop(window)
-                # A SIGTERM waits until the window is ours to close.
-                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-                try:
+                # A request to end waits until the window is ours to close.
+                with undisturbed():
                     window = subprocess.Popen(
                         [str(binary), args.state, "--size", f"{size[0]}x{size[1]}"],
                         env=app_environment(Path(home.name), runtime),
-                        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
+                        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDING),
                     )
-                finally:
-                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             if render(binary, [args.state], [size], args.out, runtime) == 0:
                 print(f"  build {built:.1f} s; watching {' and '.join(name + '/' for name in WATCH_ROOTS)} (Ctrl-C ends)", flush=True)
     except KeyboardInterrupt:
         return 0
     finally:
-        if window is not None:
-            stop(window)
-        home.cleanup()
+        with undisturbed():
+            if window is not None:
+                stop(window)
+            home.cleanup()
 
 
 def main(argv=None):
@@ -721,17 +800,31 @@ def main(argv=None):
     # Runs inside the hidden session; `app` starts it.
     inside = commands.add_parser("drive")
     inside.add_argument("plan", type=json.loads)
-    args = parser.parse_args(argv)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] in ("list", "render", "watch", "app"):
+        # Options may stand between states or steps, not only after them.
+        args = commands.choices[argv[0]].parse_intermixed_args(argv[1:])
+        args.command = argv[0]
+    else:
+        args = parser.parse_args(argv)
     if sys.platform != "linux":
         raise SystemExit("ui-shot takes its pictures on Linux only.")
-    # Ended from outside, still close windows and sessions on the way out.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    # Ended from outside or by a closed terminal, still close windows and
+    # sessions on the way out.
+    for wanted in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(wanted, lambda number, _frame: sys.exit(128 + number))
     if args.command == "drive":
         return drive(args.plan["binary"], [tuple(step) for step in args.plan["steps"]], args.plan["pictures"])
+    # What a run cannot do without, said before the build and not after it.
+    if args.command == "app":
+        if not args.name or not all(c.isalnum() or c in "-_" for c in args.name):
+            raise SystemExit("NAME is letters, digits, - and _")
+        app_pictures(args.out, args.name, args.size, args.steps)
+        require(*NEEDS)
+    elif args.command != "list":
+        require("sway", "dbus-run-session")
     runtime = player_runtime()
     if args.command == "app":
-        if not all(c.isalnum() or c in "-_" for c in args.name):
-            raise SystemExit("NAME is letters, digits, - and _")
         binary = build(args.no_build, runtime, APP_EXAMPLE)
         if binary is None:
             raise SystemExit(f"the {APP_EXAMPLE} preview did not build" if not args.no_build else f"no {APP_EXAMPLE} preview is built yet; run without --no-build")

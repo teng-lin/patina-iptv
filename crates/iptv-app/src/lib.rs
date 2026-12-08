@@ -53,6 +53,8 @@ pub use kit::{layout, startup};
 #[allow(unused_imports)]
 #[doc(inline)]
 pub use host::exports::*;
+#[cfg(feature = "test-support")]
+pub use kit::fonts::registered as fonts_registered;
 #[doc(hidden)]
 pub use playback::video::has_source as player_has_source;
 #[doc(hidden)]

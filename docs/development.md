@@ -193,7 +193,7 @@ tools/ui-shot.py list                                   # the states
 tools/ui-shot.py render sync-code                       # target/ui-shots/sync-code@1280x720.png
 tools/ui-shot.py render sync-code --size 1920x1080 --size 360x792
 tools/ui-shot.py render                                 # every state
-tools/ui-shot.py watch sync-code                        # again after every change in crates/ or vendor/ that builds
+tools/ui-shot.py watch sync-code                        # again after every source or asset change in crates/ or vendor/ that builds
 tools/ui-shot.py watch sync-code --window               # and a live window, replaced after each build
 ```
 
@@ -212,7 +212,9 @@ A step is a key (`Return`, `Down`, `Escape`, `m`: a keysym name),
 `wait:SECONDS`, or `shot:LABEL` for one more picture on the way; the last
 picture is taken when the steps end. Channels play the synthetic streams of
 `fixtures/hls` (`bash tools/make-hls-fixtures.sh`); in a worktree without
-them, pass `--streams` the main checkout's `fixtures/hls`. The steps are
+them, pass `--streams` the main checkout's `fixtures/hls`. Those streams
+are 30 s long and then end, so a script that waits longer pictures an ended
+stream. The steps are
 timed, not checked: a step that needs loading or playback wants a `wait`
 after it, and a picture that shows the wrong screen usually needs a longer
 one. A debug build shows the key-timing line in the guide's header.
@@ -222,9 +224,10 @@ Both need `sway`, `dbus-run-session` and the pinned player runtime
 headless sway session with a home, a runtime directory and a D-Bus session
 of its own, so nothing shows on the desktop, the viewer's profile, keyring
 and portal are never reached, and several runs can go at once. The one
-exception is `watch --window`, which opens its window on your display, still
-on a private home. To compare a change, render to two folders with `--out`
-before and after it.
+exception is `watch --window`: an ordinary window on your display and your
+session bus (it follows the desktop's colour scheme), still on a private
+home, as `tools/preview-guide-windows.py` runs. To compare a change, render
+to two folders with `--out` before and after it.
 
 What a picture is and is not:
 
@@ -234,9 +237,12 @@ What a picture is and is not:
   Another machine's GTK and font libraries can draw text a little
   differently. The whole app shows the clock and a moving video, so two of
   its pictures always differ there.
-- A page that is still drawing after 15 s (a spinner) is saved as it is,
-  with a warning. A step that ends the app, or a page that draws nothing,
-  fails; no picture is written.
+- A picture is taken once the bundled fonts are in and the window has
+  stopped drawing. A page still drawing after 15 s (a spinner) is saved as
+  it is, with a warning. A window that never paints fails, and so does an
+  `app` script in which the app ends or a step runs out of time: none of
+  that run's pictures is kept. A page that mounts nothing is not a failure:
+  it is saved as its plain background, so look at the picture.
 - A Linux window always reports a desktop. `--size 1920x1080` or
   `--size 360x792` shows the desktop layout at that size, not the TV's or
   the phone's own layout, and Android lays text out differently. Check those
@@ -246,9 +252,12 @@ What a picture is and is not:
   lost.
 
 Add a state in the pull request that adds or reshapes a page: a variant of
-`State`, its name in `STATES`, and a `mount_*` function that builds the store
-on a fake port and returns the page's `layer`. Give it a page test in
-`tests/app/page_states.rs`, which keeps the fixture working.
+`State`, its name in `STATES` (and the table's length), its arm in
+`PageFixture`, and a `mount_*` function that builds the store on a fake port
+and returns the page's `layer`. Give it a page test in
+`tests/app/page_states.rs`, which keeps the fixture working, and the test's
+row in `tests/app/architecture-data/test-tiers.tsv`; the compiler and the
+architecture checks say which of these is missing.
 
 ## Place new behavior
 

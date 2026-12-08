@@ -4,9 +4,11 @@ hidden session's files, and reading back what a run reports."""
 
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import struct
 import sys
 import tempfile
@@ -83,6 +85,39 @@ class Session(unittest.TestCase):
             settings = Path(home, ".config/gtk-4.0/settings.ini").read_text()
             self.assertIn("gtk-xft-hintstyle=hintslight", settings)
 
+    def test_nothing_of_the_developers_is_left_for_the_preview_to_write_to_or_load(self):
+        mine = {"LD_PRELOAD": "/usr/lib/libmpv.so.2", "LD_AUDIT": "/x.so", "XDG_STATE_HOME": "/home/me/.local/state", "TMPDIR": "/home/me/tmp"}
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, mine):
+            env = shot.app_environment(Path(home), Path("/runtime/lib"))
+            self.assertNotIn("LD_PRELOAD", env)
+            self.assertNotIn("LD_AUDIT", env)
+            for name in ("XDG_STATE_HOME", "TMPDIR", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+                self.assertTrue(env[name].startswith(home + "/"), name)
+            self.assertTrue(Path(env["TMPDIR"]).is_dir())
+
+    def test_a_job_killed_for_running_on_is_said_to_be_still_running(self):
+        self.assertEqual(shot.failure(None, 40), "did not finish")
+        self.assertEqual(shot.failure(124, 40), "still running after 40 s")
+        self.assertEqual(shot.failure(137, 40), "still running after 40 s")
+        self.assertEqual(shot.failure(3, 40), "exit 3")
+
+    def test_a_missing_tool_is_named(self):
+        with mock.patch.object(shot.shutil, "which", side_effect=lambda tool: None if tool == "grim" else "/usr/bin/" + tool):
+            shot.require("sway", "dbus-run-session")
+            with self.assertRaisesRegex(SystemExit, "grim"):
+                shot.require(*shot.NEEDS)
+
+    def test_a_request_to_end_waits_for_cleanup(self):
+        seen = []
+        before = signal.signal(signal.SIGTERM, lambda *_: seen.append("asked"))
+        try:
+            with shot.undisturbed():
+                os.kill(os.getpid(), signal.SIGTERM)
+                seen.append("cleaned")
+            self.assertEqual(seen, ["cleaned", "asked"])
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
 
 class Isolation(unittest.TestCase):
     def test_the_session_is_cut_off_from_this_desktop(self):
@@ -145,6 +180,11 @@ class Isolation(unittest.TestCase):
         with process([b"tail", b"-f", b"/tmp/ui-shot-test-sway/job-0.log"]):
             self.assertFalse(shot.in_session(1, work))
         with process([b"vim", b"/tmp/ui-shot-test-sway/sway.conf"]):
+            self.assertFalse(shot.in_session(1, work))
+        # Someone else's check of the session's config is not the session.
+        with process([b"sway", b"--validate", b"-c", b"/tmp/ui-shot-test-sway/sway.conf"]):
+            self.assertFalse(shot.in_session(1, work))
+        with process([b"sway", b"-c", b"/tmp/ui-shot-test-sway/sway.conf", b"--validate"]):
             self.assertFalse(shot.in_session(1, work))
 
     def test_the_session_bus_starts_no_installed_service(self):
@@ -216,36 +256,64 @@ class Publishing(unittest.TestCase):
             shot.app_pictures("out", "demo", (1280, 720), [("shot", "step"), ("key", "Down"), ("shot", "step")])
 
 
+SESSION = {
+    **shot.session_environment({}, Path("/tmp/work")),
+    "SWAYSOCK": "/tmp/work/runtime/sway.sock",
+    "WAYLAND_DISPLAY": "wayland-1",
+    "PATINA_PREVIEW_PORT": "4321",
+}
+
+
 class Driving(unittest.TestCase):
-    def drive(self, steps, alive, window):
+    def drive(self, steps, alive, window, seeded="seeded http://127.0.0.1:4321\n", on_run=None):
         """Runs `drive` on a fake app: `alive` and `window` answer each liveness check in turn."""
         app = mock.Mock()
         app.poll.side_effect = lambda: None if next(alive) else 3
         app.returncode = 3
         commands = []
-        session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock", "WAYLAND_DISPLAY": "wayland-1"}
+
+        def run(command, **_):
+            commands.append(command)
+            if on_run:
+                on_run(command)
+            return mock.Mock(stdout=seeded)
+
         with (
-            mock.patch.dict(os.environ, session, clear=True),
-            mock.patch.object(shot.subprocess, "run", side_effect=lambda command, **_: commands.append(command[0])),
-            mock.patch.object(shot.subprocess, "Popen", return_value=app),
+            mock.patch.dict(os.environ, SESSION, clear=True),
+            mock.patch.object(shot.subprocess, "run", side_effect=run),
+            mock.patch.object(shot.subprocess, "Popen", return_value=app) as started,
             mock.patch.object(shot, "window_open", side_effect=lambda _: next(window)),
             mock.patch.object(shot.time, "sleep"),
         ):
             code = shot.drive("/bin/preview", steps, {"": "/out/last.png", "a": "/out/a.png"})
-        return code, commands
+        return code, commands, started
 
     def test_keys_and_pictures_follow_the_script(self):
         forever = iter(lambda: True, None)
-        code, commands = self.drive([("key", "Return"), ("shot", "a"), ("wait", 2.0), ("key", "Down")], forever, forever)
+        code, commands, started = self.drive([("key", "Return"), ("shot", "a"), ("wait", 2.0), ("key", "Down")], forever, forever)
         self.assertEqual(code, 0)
-        self.assertEqual(commands, ["/bin/preview", "wtype", "grim", "wtype", "grim"])
+
+        def key(name):
+            return ["wtype", "-s", "250", "-k", name, "-s", "100"]
+
+        # Each key by name and each picture to its own file, in the script's order.
+        self.assertEqual(commands, [["/bin/preview", "seed"], key("Return"), ["grim", "/out/a.png"], key("Down"), ["grim", "/out/last.png"]])
+        started.assert_called_once_with(["/bin/preview"])
+
+    def test_a_preview_built_before_it_could_be_told_its_port_is_not_started(self):
+        forever = iter(lambda: True, None)
+        for seeded in ("", "seeded http://127.0.0.1:18091\n"):
+            code, commands, started = self.drive([("key", "Return")], forever, forever, seeded=seeded)
+            self.assertEqual(code, 1)
+            self.assertEqual(commands, [["/bin/preview", "seed"]])
+            started.assert_not_called()
 
     def test_an_app_that_ended_is_not_pictured(self):
         # Alive while its window opens and for the first key, then gone.
         alive = iter([True, False, False, False])
-        code, commands = self.drive([("key", "Return"), ("shot", "a")], alive, iter(lambda: True, None))
+        code, commands, _ = self.drive([("key", "Return"), ("shot", "a")], alive, iter(lambda: True, None))
         self.assertEqual(code, 1)
-        self.assertNotIn("grim", commands)
+        self.assertNotIn("grim", [command[0] for command in commands])
 
     def test_a_picture_taken_as_the_app_ended_is_not_kept(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -254,10 +322,15 @@ class Driving(unittest.TestCase):
             # Alive at the look before the picture, gone at the look after it.
             app.poll.side_effect = [None, 3, 3, 3]
             app.returncode = 3
-            session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock", "WAYLAND_DISPLAY": "wayland-1"}
+
+            def run(command, **_):
+                if command[0] == "grim":
+                    last.write_bytes(b"png")
+                return mock.Mock(stdout="seeded http://127.0.0.1:4321\n")
+
             with (
-                mock.patch.dict(os.environ, session, clear=True),
-                mock.patch.object(shot.subprocess, "run", side_effect=lambda command, **_: last.write_bytes(b"png") if command[0] == "grim" else None),
+                mock.patch.dict(os.environ, SESSION, clear=True),
+                mock.patch.object(shot.subprocess, "run", side_effect=run),
                 mock.patch.object(shot.subprocess, "Popen", return_value=app),
                 mock.patch.object(shot, "window_open", return_value=True),
                 mock.patch.object(shot.time, "sleep"),
@@ -267,9 +340,167 @@ class Driving(unittest.TestCase):
 
     def test_a_closed_window_is_not_pictured(self):
         window = iter([True, False])
-        code, commands = self.drive([], iter(lambda: True, None), window)
+        code, commands, _ = self.drive([], iter(lambda: True, None), window)
         self.assertEqual(code, 1)
-        self.assertNotIn("grim", commands)
+        self.assertNotIn("grim", [command[0] for command in commands])
+
+
+class Results(unittest.TestCase):
+    """What `render` and `app` make of a session's result, with the session stood in for."""
+
+    SIZE = (1280, 720)
+
+    def render(self, out, states, sizes, codes, write=SIZE):
+        """Renders with a session whose job `index` ends with `codes[index]` after writing a picture of size `write`."""
+        ran = []
+
+        def session(jobs, output, env, seconds=shot.JOB_SECONDS):
+            ran.extend(jobs)
+            for job in jobs:
+                if write:
+                    Path(job[-1]).write_bytes(png(*write))
+            return {index: (code, 500) for index, code in enumerate(codes) if code is not None}, ["ui shot: note"] * len(jobs)
+
+        with mock.patch.object(shot, "hidden_run", side_effect=session), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            failed = shot.render("/bin/preview", states, sizes, out, Path("/runtime/lib"))
+        return failed, ran
+
+    def test_a_rendered_picture_is_moved_in_and_nothing_else_is_left(self):
+        with tempfile.TemporaryDirectory() as out:
+            failed, ran = self.render(out, ["a", "b"], [self.SIZE], [0, 0])
+            self.assertEqual(failed, 0)
+            self.assertEqual(len(ran), 2)
+            self.assertEqual(sorted(os.listdir(out)), ["a@1280x720.png", "b@1280x720.png"])
+
+    def test_a_state_or_size_given_twice_is_rendered_once(self):
+        with tempfile.TemporaryDirectory() as out:
+            failed, ran = self.render(out, ["a", "a"], [self.SIZE, self.SIZE], [0])
+            self.assertEqual(failed, 0)
+            self.assertEqual(len(ran), 1)
+            self.assertEqual(os.listdir(out), ["a@1280x720.png"])
+
+    def test_a_job_that_failed_leaves_no_picture_old_or_new(self):
+        for code in (1, 124, 137, None):
+            with tempfile.TemporaryDirectory() as out:
+                Path(out, "a@1280x720.png").write_bytes(png(*self.SIZE))
+                # It wrote a picture and then failed: the picture is not a result.
+                failed, _ = self.render(out, ["a", "b"], [self.SIZE], [code, 0])
+                self.assertEqual(failed, 1, code)
+                self.assertEqual(os.listdir(out), ["b@1280x720.png"], code)
+
+    def test_a_picture_of_another_size_or_none_at_all_fails(self):
+        for write in ((640, 360), None):
+            with tempfile.TemporaryDirectory() as out:
+                Path(out, "a@1280x720.png").write_bytes(png(*self.SIZE))
+                failed, _ = self.render(out, ["a"], [self.SIZE], [0], write=write)
+                self.assertEqual(failed, 1)
+                self.assertEqual(os.listdir(out), [])
+
+    def app(self, out, steps, code, written=("", "bar")):
+        def session(jobs, output, env, seconds):
+            # A server of this run's own, and no search of the network.
+            self.assertTrue(env["PATINA_PREVIEW_PORT"].isdigit())
+            self.assertEqual(env["PATINA_PREVIEW_NO_CAST"], "1")
+            plan = json.loads(jobs[0][-1])
+            for label in written:
+                Path(plan["pictures"][label]).write_bytes(png(*self.SIZE))
+            return ({0: (code, 900)} if code is not None else {}), ["the app ended"]
+
+        args = argparse.Namespace(name="demo", steps=steps, size=self.SIZE, out=out, streams=Path(out, "no-streams"))
+        with (
+            mock.patch.object(shot, "hidden_run", side_effect=session),
+            mock.patch.object(shot, "require"),
+            mock.patch("sys.stdout"),
+            mock.patch("sys.stderr"),
+        ):
+            return shot.run_app("/bin/preview", args, Path("/runtime/lib"))
+
+    STEPS = [("key", "Return"), ("shot", "bar"), ("key", "Down")]
+
+    def test_a_script_that_ran_to_its_end_saves_every_picture(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(self.app(out, self.STEPS, 0), 0)
+            self.assertEqual(sorted(os.listdir(out)), ["app-demo-bar@1280x720.png", "app-demo@1280x720.png"])
+
+    def test_a_script_that_did_not_reach_its_end_keeps_no_picture(self):
+        for code in (1, 124, 137, None):
+            with tempfile.TemporaryDirectory() as out:
+                Path(out, "app-demo@1280x720.png").write_bytes(png(*self.SIZE))
+                # Both pictures were written before it failed or ran out of time.
+                self.assertEqual(self.app(out, self.STEPS, code), 1, code)
+                self.assertEqual(os.listdir(out), [], code)
+
+    def test_a_script_that_ended_well_without_a_picture_fails(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertEqual(self.app(out, self.STEPS, 0, written=("bar",)), 1)
+            self.assertEqual(os.listdir(out), ["app-demo-bar@1280x720.png"])
+
+
+class CommandLine(unittest.TestCase):
+    def main(self, argv, **stand_ins):
+        """Runs `main` with the build, the session and the tools stood in for."""
+        handlers = {wanted: signal.getsignal(wanted) for wanted in (signal.SIGTERM, signal.SIGHUP)}
+        patches = {
+            "player_runtime": mock.Mock(return_value=Path("/runtime/lib")),
+            "build": mock.Mock(return_value=Path("/bin/preview")),
+            "state_names": mock.Mock(return_value=["a", "b"]),
+            "render": mock.Mock(return_value=0),
+            "run_app": mock.Mock(return_value=0),
+            "require": mock.Mock(),
+            **stand_ins,
+        }
+        try:
+            with mock.patch.multiple(shot, **patches), mock.patch.object(shot.sys, "platform", "linux"), mock.patch("sys.stderr"), mock.patch("sys.stdout"):
+                return shot.main(argv), patches
+        finally:
+            for wanted, handler in handlers.items():
+                signal.signal(wanted, handler)
+
+    def test_options_may_stand_between_states(self):
+        code, used = self.main(["render", "a", "--size", "1920x1080", "b", "--no-build"])
+        self.assertEqual(code, 0)
+        used["build"].assert_called_once_with(True, Path("/runtime/lib"))
+        self.assertEqual(used["render"].call_args.args[1:3], (["a", "b"], [(1920, 1080)]))
+
+    def test_options_may_stand_between_steps(self):
+        code, used = self.main(["app", "demo", "Return", "--size", "1920x1080", "shot:bar", "Down"])
+        self.assertEqual(code, 0)
+        args = used["run_app"].call_args.args[1]
+        self.assertEqual(args.steps, [("key", "Return"), ("shot", "bar"), ("key", "Down")])
+        self.assertEqual(args.size, (1920, 1080))
+
+    def test_a_failed_render_or_script_exits_with_one(self):
+        self.assertEqual(self.main(["render", "a"], render=mock.Mock(return_value=2))[0], 1)
+        self.assertEqual(self.main(["app", "demo"], run_app=mock.Mock(return_value=1))[0], 1)
+
+    def test_what_cannot_work_is_refused_before_the_build(self):
+        missing = mock.Mock(side_effect=SystemExit("ui-shot needs sway"))
+        for argv in (["app", ""], ["app", "a/b"], ["app", "demo", "shot:x", "Down", "shot:x"], ["render", "nowhere"]):
+            build = mock.Mock(return_value=Path("/bin/preview"))
+            with self.assertRaises(SystemExit, msg=argv):
+                self.main(argv, build=build)
+            if argv[0] == "app":
+                build.assert_not_called()
+        for argv in (["render"], ["watch", "a"], ["app", "demo"]):
+            build = mock.Mock()
+            with self.assertRaises(SystemExit, msg=argv):
+                self.main(argv, build=build, require=missing)
+            build.assert_not_called()
+        # The names alone need no display.
+        self.assertEqual(self.main(["list"], require=missing)[0], 0)
+
+    def test_a_closed_terminal_ends_the_run_as_a_request_to_end_does(self):
+        handlers = {wanted: signal.getsignal(wanted) for wanted in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            with mock.patch.multiple(shot, player_runtime=mock.Mock(), build=mock.Mock(return_value=Path("/bin/preview")), state_names=mock.Mock(return_value=[])), mock.patch.object(shot.sys, "platform", "linux"), mock.patch("sys.stdout"):
+                shot.main(["list"])
+            for wanted in (signal.SIGTERM, signal.SIGHUP):
+                with self.assertRaises(SystemExit) as ended:
+                    signal.getsignal(wanted)(wanted, None)
+                self.assertEqual(ended.exception.code, 128 + wanted)
+        finally:
+            for wanted, handler in handlers.items():
+                signal.signal(wanted, handler)
 
 
 class Watching(unittest.TestCase):
@@ -284,6 +515,22 @@ class Watching(unittest.TestCase):
             self.assertEqual(before, shot.fingerprint([directory]))
             os.utime(old, ns=(2_000_000_000, 2_000_000_000))
             self.assertNotEqual(before, shot.fingerprint([directory]))
+
+    def test_what_the_build_embeds_is_watched_and_an_editors_leftovers_are_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            before = shot.fingerprint([directory])
+            Path(directory, "view.rs.swp").write_text("x")
+            Path(directory, "view.rs~").write_text("x")
+            self.assertEqual(before, shot.fingerprint([directory]))
+            for name in ("Roboto.woff2", "001_init.sql", "messages.json", "splash.svg", "tiers.tsv"):
+                Path(directory, name).write_text("x")
+                after = shot.fingerprint([directory])
+                self.assertNotEqual(before, after, name)
+                before = after
+
+    def test_every_watched_folder_is_in_the_checkout(self):
+        for name in shot.WATCH_ROOTS:
+            self.assertTrue((shot.ROOT / name).is_dir(), name)
 
 
 class AppScript(unittest.TestCase):
@@ -300,8 +547,13 @@ class AppScript(unittest.TestCase):
 
     def test_the_session_gets_time_for_every_wait_and_key(self):
         short = shot.script_seconds([])
-        steps = [("key", "Return"), ("wait", 30.0), ("shot", "a")]
-        self.assertGreaterEqual(shot.script_seconds(steps), short + 30 + shot.KEY_SECONDS)
+        # At least what `drive` spends before the first step.
+        self.assertGreaterEqual(short, shot.WINDOW_SECONDS + shot.LOAD_SECONDS)
+        # A key costs its two pauses in wtype and the one after it.
+        self.assertGreaterEqual(shot.script_seconds([("key", "Return")]) - short, 0.35 + shot.KEY_SECONDS)
+        self.assertEqual(shot.script_seconds([("wait", 30.0)]) - short, 30)
+        # A picture takes time too.
+        self.assertGreater(shot.script_seconds([("shot", "a")]), short)
 
     def test_each_named_picture_and_the_last_one_get_a_file(self):
         steps = [("key", "Return"), ("shot", "open"), ("key", "Down")]

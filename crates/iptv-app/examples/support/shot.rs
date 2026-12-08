@@ -15,8 +15,8 @@ use std::{
 
 use nsh_platform_linux::gtk4::{self as gtk, gio, glib, graphene, prelude::*};
 
-/// Set when the picture could not be saved; read by [`failed`].
-static FAILED: AtomicBool = AtomicBool::new(false);
+/// Set once the picture is written; read by [`failed`].
+static SAVED: AtomicBool = AtomicBool::new(false);
 
 /// How often the main loop looks at the window.
 const POLL: Duration = Duration::from_millis(50);
@@ -25,16 +25,19 @@ const QUIET: Duration = Duration::from_millis(400);
 /// A window that keeps drawing (a spinner, a caret) is saved as it is after this long.
 const LIMIT: Duration = Duration::from_secs(15);
 
-/// Saves the first shown window as a PNG at `path` once it settles, waiting
-/// at least `after` first, then quits the app. Call it before the platform's
-/// `run_app`, which it runs on and which returns once the picture is taken;
-/// [`failed`] then says whether the file was written.
-pub fn when_settled(path: PathBuf, after: Duration) {
+/// Saves the first shown window as a PNG at `path` once it settles, then
+/// quits the app. The window has settled when `ready` holds (the page's
+/// fonts have arrived, say: text is laid out again with them) and it has
+/// since stayed still. Call it before the platform's `run_app`, which it
+/// runs on and which returns once the picture is taken; [`failed`] then says
+/// whether the file was written.
+pub fn when_settled(path: PathBuf, ready: impl Fn() -> bool + 'static) {
     let started = Instant::now();
     let painted = Rc::new(Cell::new(None::<Instant>));
     let hooked = Cell::new(false);
+    let ready_since = Cell::new(None::<Instant>);
     glib::timeout_add_local(POLL, move || {
-        let late = started.elapsed() > LIMIT + after;
+        let late = started.elapsed() > LIMIT;
         let Some(window) = shown_window() else {
             if late {
                 eprintln!("ui shot: no window opened within {LIMIT:?}");
@@ -62,8 +65,13 @@ pub fn when_settled(path: PathBuf, after: Duration) {
                 return glib::ControlFlow::Continue;
             }
         }
-        let quiet =
-            started.elapsed() >= after && painted.get().is_some_and(|at| at.elapsed() >= QUIET);
+        if ready_since.get().is_none() && ready() {
+            ready_since.set(Some(Instant::now()));
+        }
+        // Still since it became ready too: what `ready` waited for is drawn
+        // a frame or two after it holds.
+        let still = |since: Option<Instant>| since.is_some_and(|at| at.elapsed() >= QUIET);
+        let quiet = still(ready_since.get()) && still(painted.get());
         if !quiet && !late {
             return glib::ControlFlow::Continue;
         }
@@ -71,7 +79,9 @@ pub fn when_settled(path: PathBuf, after: Duration) {
             eprintln!("ui shot: the window never painted within {LIMIT:?}");
             return finish(false);
         }
-        if !quiet {
+        if ready_since.get().is_none() {
+            eprintln!("ui shot: not ready after {LIMIT:?}; saved what was shown");
+        } else if !quiet {
             eprintln!("ui shot: still drawing after {LIMIT:?}; saved what was shown");
         }
         let saved = shot(&window).and_then(|png| {
@@ -84,15 +94,16 @@ pub fn when_settled(path: PathBuf, after: Duration) {
     });
 }
 
-/// Whether [`when_settled`] ended without writing its file.
+/// Whether no picture was written: [`when_settled`] could not, or the app
+/// ended before it did.
 pub fn failed() -> bool {
-    FAILED.load(Ordering::Relaxed)
+    !SAVED.load(Ordering::Relaxed)
 }
 
 /// Records the result and ends the main loop the ordinary way: leaving the
 /// process from inside it aborts in GTK's teardown.
 fn finish(saved: bool) -> glib::ControlFlow {
-    FAILED.store(!saved, Ordering::Relaxed);
+    SAVED.store(saved, Ordering::Relaxed);
     match gio::Application::default() {
         Some(app) => app.quit(),
         None => std::process::exit(i32::from(!saved)),

@@ -139,6 +139,9 @@ fn main() {
             parsed.channels.items[0].id.as_str(),
         )
         .unwrap();
+        // tools/ui-shot.py reads this: a preview built before it could be
+        // told its port would play from whatever listens on the old one.
+        println!("seeded {origin}");
         return;
     }
     env_logger::init();

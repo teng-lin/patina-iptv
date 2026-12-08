@@ -197,6 +197,13 @@ thread_local! {
 /// with the system's and are not kept).
 static FONTS_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the bundled fonts are registered: text laid out before that is
+/// in the system's font, and a picture of it is not the page.
+#[cfg(feature = "test-support")]
+pub fn registered() -> bool {
+    FONTS_IN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// [`two_dots`] with the platform's text engine, in `size` sp Roboto.
 pub fn fit(name: &str, width: f32, size: f32) -> String {
     let key = (name.to_owned(), width.to_bits(), size.to_bits());

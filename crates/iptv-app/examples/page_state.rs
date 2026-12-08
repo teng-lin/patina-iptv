@@ -76,9 +76,12 @@ fn main() -> impl std::process::Termination {
             std::process::exit(2);
         }
     };
+    #[cfg(target_os = "linux")]
+    let shooting = request.shot.is_some();
     if let Some(path) = request.shot {
+        // Text is laid out again when the bundled fonts arrive.
         #[cfg(target_os = "linux")]
-        shot::when_settled(path, std::time::Duration::ZERO);
+        shot::when_settled(path, iptv_app::fonts_registered);
         #[cfg(not(target_os = "linux"))]
         {
             eprintln!("--shot {} is implemented on Linux only", path.display());
@@ -94,8 +97,9 @@ fn main() -> impl std::process::Termination {
             ..Default::default()
         },
     );
+    // Also when the window closed before the picture was taken.
     #[cfg(target_os = "linux")]
-    if shot::failed() {
+    if shooting && shot::failed() {
         std::process::exit(1);
     }
     code
