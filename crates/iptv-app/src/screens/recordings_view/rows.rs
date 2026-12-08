@@ -24,7 +24,7 @@ fn control(
                 .unwrap_or_default()
         })
         .accessibility_state(move || AccessibilityState {
-            disabled: store.read_screen(|s| s.busy),
+            disabled: job().is_some_and(|j| store.read_screen(|s| s.row_busy(j.id))),
             ..Default::default()
         })
         .items_center()
@@ -125,12 +125,17 @@ pub(super) fn job_row(
                         .justify_center()
                         .role(AccessibilityRole::Button)
                         .test_id("recording-job")
+                        .accessibility_state(move || AccessibilityState {
+                            disabled: job()
+                                .is_some_and(|j| store.read_screen(|s| s.row_busy(j.id))),
+                            ..Default::default()
+                        })
                         .label(move || {
                             job()
                                 .map(|j| {
                                     format!(
                                         "{} · {} · {} · {}",
-                                        status(&j),
+                                        status(store, &j),
                                         j.request.title,
                                         j.request.channel_name,
                                         format_date(store, j.request.start)
@@ -168,7 +173,7 @@ pub(super) fn job_row(
                                     .map(|j| {
                                         format!(
                                             "{} · {} – {} · {}",
-                                            status(&j),
+                                            status(store, &j),
                                             format_time_only(store, j.request.start),
                                             format_time_only(store, j.request.end),
                                             j.request.channel_name
@@ -241,7 +246,12 @@ pub(super) fn job_row(
                                         }
                                     },
                                 )
-                                .test_id("recording-more"),
+                                .test_id("recording-more")
+                                .accessibility_state(move || AccessibilityState {
+                                    disabled: job()
+                                        .is_some_and(|j| store.read_screen(|s| s.row_busy(j.id))),
+                                    ..Default::default()
+                                }),
                             )
                     },
                 )),

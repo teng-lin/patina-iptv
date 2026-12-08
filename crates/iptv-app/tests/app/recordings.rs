@@ -284,11 +284,21 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         Duration::from_secs(10),
         |screen| screen.count("text:/Canceled ·/").is_ok_and(|n| n == 2),
     ));
+    const DELETE_JOB: &str = "label:/^Delete recording · Generated scheduled recording/";
     if idiom == Idiom::Tv {
         step(app.press_key("m"));
         step(app.press_key("enter"));
     } else {
-        step(app.press("label:/^Delete recording · Generated scheduled recording/"));
+        step(app.wait_until(
+            "the canceled recording can be deleted",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(DELETE_JOB)
+                    .is_ok_and(|state| !state.disabled)
+            },
+        ));
+        step(app.press(DELETE_JOB));
     }
     step(app.wait_for("id:recording-delete-confirmation"));
     // Back cancels and a later attempt needs its own confirmation.
@@ -302,7 +312,7 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         step(app.press_key("right"));
         step(app.press_key("enter"));
     } else {
-        step(app.press("label:/^Delete recording · Generated scheduled recording/"));
+        step(app.press(DELETE_JOB));
         step(app.press("id:recording-delete-confirmation >> text:Delete recording"));
     }
     wait_for_jobs(&mut app, &path, "the one-off job is deleted", |jobs| {

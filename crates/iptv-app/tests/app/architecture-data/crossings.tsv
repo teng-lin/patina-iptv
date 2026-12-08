@@ -414,7 +414,7 @@ panels	player	playback	callback
 panels	player	playing	callback
 panels	player	seek_target	callback
 panels	player	surface	effect
-panels	recordings	recording_active	callback
+panels	recordings	recording_control	callback
 panels	runtime	schedule	callback
 panels	shared	PanelsHooks::channel_name	callback
 panels	shared	epoch	argument
@@ -426,7 +426,7 @@ panels	shell	PanelsHooks::display_hz	callback
 panels	shell	overlays::any_overlay_open	callback
 parental	chrome	touched	argument
 parental	live_tune	enforce	callback
-parental	live_tune	request_tune	argument
+parental	live_tune	tune_with_grant	argument
 parental	playback	external_player::cancel_pending	callback
 parental	playback	player::start_surface_with_grant	argument
 parental	player	surface	argument
@@ -489,7 +489,7 @@ play_bar	playback	seek::to	callback
 play_bar	player	paused	callback
 play_bar	player	playback	callback
 play_bar	player	playing	callback
-play_bar	recordings	recording_active	callback
+play_bar	recordings	recording_control	callback
 play_bar	runtime	schedule	callback
 play_bar	shared	PlayBarHooks::channel_name	callback
 play_bar	shared	epoch	argument
@@ -581,12 +581,12 @@ playback	guide	panels::backdrop	method
 playback	live_tune	admit_and_reserve_for_play	workflow
 playback	live_tune	admitted	workflow
 playback	live_tune	live_target	workflow
-playback	live_tune	request_tune	workflow
+playback	live_tune	tune_with_grant	workflow
 playback	menu	close	method
 playback	menu	close_silent	method
 playback	menu	offer_external_player_reset	method
-playback	multiview	advance_pick	method
 playback	multiview	audible_surface	method
+playback	multiview	begin_pick	method
 playback	multiview	command::MultiviewCommand::CancelPick	enum-variant
 playback	multiview	command::MultiviewCommand::Clear	enum-variant
 playback	multiview	command::MultiviewCommand::DismissHint	enum-variant
@@ -595,7 +595,6 @@ playback	multiview	command::MultiviewCommand::Resume	enum-variant
 playback	multiview	command::MultiviewCommand::RollbackSurface	enum-variant
 playback	multiview	command::MultiviewCommand::SetTilePaused	enum-variant
 playback	multiview	detour	method
-playback	multiview	is_current_pick	method
 playback	multiview	is_open	method
 playback	multiview	layout_for	method
 playback	multiview	open_picker	workflow
@@ -603,7 +602,6 @@ playback	multiview	pick_from	method
 playback	multiview	picker_command	method
 playback	multiview	picker_is_open	method
 playback	multiview	picking	method
-playback	multiview	replacing_surface	method
 playback	multiview	retain_surfaces	method
 playback	multiview	session	method
 playback	multiview	state	method

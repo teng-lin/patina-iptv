@@ -56,7 +56,7 @@ pub(crate) fn toggle_current(owner: Owner) {
 }
 
 pub(crate) fn recording_active(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.recording_active())
+    store(owner).is_some_and(|s| s.recording_control().0)
 }
 
 pub(crate) fn details_can_record(owner: Owner, origin: Origin, now_minute: i32) -> bool {
@@ -90,7 +90,7 @@ pub(crate) fn perform_channel_action(owner: Owner, origin: Origin, item: MenuIte
 }
 
 pub(crate) fn is_busy_or_starting(owner: Owner) -> bool {
-    store(owner).is_some_and(|s| s.read_screen(|r| r.busy || r.starting.is_some()))
+    store(owner).is_some_and(|s| s.recording_control().1)
 }
 
 pub(crate) fn invalidate_context(owner: Owner, shifted: impl Fn(usize) -> bool) {
@@ -107,8 +107,8 @@ pub(crate) fn subscribe(owner: Owner) {
 
 pub(crate) fn hooks(ui: Owner, player: crate::playback::player::Player) -> RecordingsHooks {
     RecordingsHooks {
-        request_parental: Rc::new(move |target, done| {
-            crate::wiring::navigation::request(ui, target, done);
+        request_parental: Rc::new(move |target, current, done| {
+            crate::wiring::navigation::request_if(ui, target, current, done);
         }),
         playing_recorded: Rc::new(move || {
             player.recorded.with(|r| {

@@ -1,18 +1,19 @@
 //! Feature store for the recordings library, active recording indicators,
 //! and Record now / Stop / Delete workflows.
 
-use std::rc::Rc;
 use std::time::Duration;
+use std::{future::poll_fn, pin::pin, rc::Rc, task::Poll};
 
 use iptv_core::guide::Program;
 use iptv_core::on_demand::Progress;
 use iptv_core::playback::PlaySource;
 use iptv_core::recording::{Job, JobId, Request, RetiredSchedule, Status};
+use iptv_import::CancelToken;
 use iptv_library::SourceId;
 use iptv_nav::Action;
 use iptv_presentation::capabilities::{RecordNow, RecordingsLibrary};
 use iptv_presentation::menu::{MenuItem, Origin};
-use iptv_presentation::recording::{ActionOutcome, Screen, request_refusal_message};
+use iptv_presentation::recording::{PendingChange, Screen, request_refusal_message};
 use nsh_core::prelude::*;
 
 use crate::stores::ports::{BoxFuture, NoticePort, StoreNotice, TaskPort};
@@ -109,7 +110,8 @@ pub(crate) trait RecordingsPort {
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub(crate) struct RecordingsHooks {
-    pub(crate) request_parental: Rc<dyn Fn(iptv_core::parental::Target, Box<dyn FnOnce()>)>,
+    pub(crate) request_parental:
+        Rc<dyn Fn(iptv_core::parental::Target, Box<dyn Fn() -> bool>, Box<dyn FnOnce()>)>,
     pub(crate) playing_recorded: Rc<dyn Fn() -> Option<(JobId, String)>>,
     pub(crate) playing_live_channel: Rc<dyn Fn() -> Option<usize>>,
     pub(crate) flush_on_demand: Rc<dyn Fn()>,
@@ -136,6 +138,7 @@ pub(crate) struct RecordingsStore {
     screen: Signal<Screen>,
     open: Memo<bool>,
     deps: Stored<RecordingsDeps>,
+    play_cancel: Stored<Option<CancelToken>>,
 }
 
 impl RecordingsStore {
@@ -151,6 +154,7 @@ impl RecordingsStore {
             owner: Owner::current(),
             screen,
             open,
+            play_cancel: stored(None),
             deps: stored(RecordingsDeps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -197,12 +201,21 @@ impl RecordingsStore {
     }
 
     pub(crate) fn close(&self) {
+        self.cancel_play();
         self.screen.update(Screen::close);
     }
 
     pub(crate) fn back(&self) -> bool {
+        self.cancel_play();
         self.screen.update(Screen::back);
         true
+    }
+
+    fn cancel_play(&self) {
+        if let Some(cancel) = self.play_cancel.with(Option::take) {
+            cancel.cancel();
+            self.screen.update(|s| s.pending_play = None);
+        }
     }
 
     fn reload(&self) {
@@ -229,6 +242,19 @@ impl RecordingsStore {
                 );
             });
         }));
+    }
+
+    async fn read_action_jobs(&self) -> Option<(u64, Vec<Job>)> {
+        if !self.owner.is_live() {
+            return None;
+        }
+        let mut generation = 0;
+        self.screen.update(|s| generation = s.begin_reload());
+        self.port()
+            .recording_jobs()
+            .await
+            .ok()
+            .map(|jobs| (generation, jobs))
     }
 
     fn announce_retired_once(&self) {
@@ -333,16 +359,19 @@ impl RecordingsStore {
             .map(|(source, key)| (source.0, key))
     }
 
-    pub(crate) fn recording_active(&self) -> bool {
+    /// Whether the current channel is recording and its Record control is busy.
+    pub(crate) fn recording_control(&self) -> (bool, bool) {
         let Some((source, channel)) = self.playing_channel() else {
-            return false;
+            return (false, self.screen.with(|s| s.starting.is_some()));
         };
         let now = self.port().wall_unix();
         self.screen.with(|s| {
-            s.starting
-                .as_ref()
-                .is_some_and(|r| r.source == source && r.channel == channel)
-                || s.active_on(source, &channel, now).is_some()
+            let starting = s.starting.as_ref();
+            let job = s.active_on(source, &channel, now);
+            let active = job.is_some()
+                || starting.is_some_and(|r| r.source == source && r.channel == channel);
+            let busy = starting.is_some() || job.is_some_and(|job| s.row_busy(job.id));
+            (active, busy)
         })
     }
 
@@ -369,10 +398,7 @@ impl RecordingsStore {
     }
 
     pub(crate) fn toggle_current(&self) {
-        if self
-            .screen
-            .with_untracked(|s| s.busy || s.starting.is_some())
-        {
+        if untracked(|| self.recording_control().1) {
             return;
         }
         let Some((source, channel)) = self.playing_channel() else {
@@ -408,7 +434,7 @@ impl RecordingsStore {
 
     fn start_origin(&self, origin: Origin, remembered: bool) {
         let port = self.port();
-        if self.screen.with_untracked(|s| s.busy)
+        if self.screen.with_untracked(|s| s.starting.is_some())
             || !untracked(|| port.record_now_capability()).offered()
         {
             return;
@@ -445,6 +471,7 @@ impl RecordingsStore {
         let store = *self;
         (self.hooks().request_parental)(
             target,
+            Box::new(move || store.owner.is_live()),
             Box::new(move || {
                 if store.owner.is_live() {
                     store.start(request);
@@ -503,6 +530,9 @@ impl RecordingsStore {
     }
 
     fn start(&self, mut request: Request) {
+        if self.screen.with_untracked(|s| s.starting.is_some()) {
+            return;
+        }
         let port = self.port();
         let now = port.wall_unix();
         request.start = request.start.max(now);
@@ -529,7 +559,7 @@ impl RecordingsStore {
                 }
             }
             let jobs = if result.is_ok() {
-                port.recording_jobs().await.ok()
+                store.read_action_jobs().await
             } else {
                 None
             };
@@ -547,22 +577,19 @@ impl RecordingsStore {
     }
 
     pub(crate) fn select_job(&self, id: JobId) {
-        if self.screen.with_untracked(|s| s.busy) {
+        if self.screen.with_untracked(|s| s.row_busy(id)) {
             return;
         }
         self.screen.update(|s| s.select_job(id));
     }
 
     pub(crate) fn return_to_player(&self) {
-        if self.screen.with_untracked(|s| s.busy) {
-            return;
-        }
         self.close();
         (self.hooks().return_to_player)();
     }
 
     pub(crate) fn activate_job(&self, id: JobId) {
-        if self.screen.with_untracked(|s| s.busy) {
+        if self.screen.with_untracked(|s| s.row_busy(id)) {
             return;
         }
         let job = self
@@ -580,7 +607,7 @@ impl RecordingsStore {
     }
 
     pub(crate) fn row_action(&self, id: JobId, action: RecordingAction) {
-        if self.screen.with_untracked(|s| s.busy) {
+        if self.screen.with_untracked(|s| s.row_busy(id)) {
             return;
         }
         let job = self
@@ -593,7 +620,7 @@ impl RecordingsStore {
     }
 
     pub(crate) fn request_delete(&self, id: JobId) {
-        if self.screen.with_untracked(|s| s.busy) {
+        if self.screen.with_untracked(|s| s.row_busy(id)) {
             return;
         }
         self.screen.update(|s| s.request_delete(id));
@@ -601,7 +628,7 @@ impl RecordingsStore {
 
     pub(crate) fn confirm_delete(&self) {
         let job = self.screen.with_untracked(|s| {
-            if s.busy || !s.confirm_delete {
+            if !s.confirm_delete {
                 None
             } else {
                 s.focused().cloned()
@@ -649,116 +676,163 @@ impl RecordingsStore {
         let Some(action) = self.actions_for(&job).get(index).copied() else {
             return;
         };
-        if matches!(
-            action,
-            RecordingAction::Play | RecordingAction::Resume | RecordingAction::PlayFromBeginning
-        ) {
-            let target =
-                iptv_core::parental::Target::live(job.request.source, job.request.channel.clone());
-            let store = *self;
-            (self.hooks().request_parental)(
-                target,
-                Box::new(move || {
-                    if store.owner.is_live() {
-                        store.execute(job, confirm, action);
-                    }
-                }),
-            );
-        } else {
-            self.execute(job, confirm, action);
-        }
+        self.execute(job, confirm, action);
     }
 
     fn execute(&self, job: Job, confirm: bool, action: RecordingAction) {
-        let hooks = self.hooks();
-        if action == RecordingAction::StopPlayback {
-            (hooks.stop_playback)();
+        if self.screen.with_untracked(|s| s.row_busy(job.id)) {
             return;
         }
-        if action == RecordingAction::Delete && !confirm {
-            self.request_delete(job.id);
-            return;
-        }
-        if self.screen.with_untracked(|s| s.busy) {
-            return;
-        }
-        self.screen.update(Screen::begin_action);
-        let plays = matches!(
-            action,
-            RecordingAction::Play | RecordingAction::Resume | RecordingAction::PlayFromBeginning
-        );
-        if plays {
-            (hooks.flush_on_demand)();
-        }
+        let change = match action {
+            RecordingAction::Play
+            | RecordingAction::Resume
+            | RecordingAction::PlayFromBeginning => {
+                self.request_play(job, action);
+                return;
+            }
+            RecordingAction::StopPlayback => {
+                (self.hooks().stop_playback)();
+                return;
+            }
+            RecordingAction::Delete if !confirm => {
+                self.request_delete(job.id);
+                return;
+            }
+            RecordingAction::Delete => PendingChange::Delete,
+            RecordingAction::Stop => PendingChange::Stop,
+            RecordingAction::Cancel => PendingChange::Cancel,
+        };
+        let id = job.id;
+        self.screen.update(|s| {
+            s.begin_change(id, change);
+        });
         let store = *self;
         let port = self.port();
-        let notices = self.notices();
+        let hooks = self.hooks();
         self.tasks().spawn(Box::pin(async move {
-            let result = if plays {
-                let progress = port.recording_progress(job.id).await;
-                match port.open_recording(job.id).await {
-                    Ok(source) => {
-                        if !store.owner.is_live() {
-                            return;
-                        }
-                        let resume_ms = if action == RecordingAction::PlayFromBeginning {
-                            0
-                        } else {
-                            progress.resume_ms()
-                        };
-                        (hooks.play_recording)(job.clone(), source, resume_ms);
-                        Ok(())
-                    }
-                    Err(()) => Err(()),
-                }
-            } else if action == RecordingAction::Delete {
+            let result = if change == PendingChange::Delete {
                 if !store.owner.is_live() {
                     return;
                 }
                 if untracked(|| (hooks.playing_recorded)())
-                    .is_some_and(|(playing_id, _)| playing_id == job.id)
+                    .is_some_and(|(playing_id, _)| playing_id == id)
                 {
                     (hooks.stop_playback)();
                 }
-                port.delete_recording(job.id).await
+                port.delete_recording(id).await
             } else {
-                port.stop_recording(job.id).await
-            };
-            let jobs = if result.is_ok() {
-                port.recording_jobs().await.ok()
-            } else {
-                None
-            };
-            let outcome = match result {
-                Ok(()) if plays => ActionOutcome::Playing,
-                Ok(()) => ActionOutcome::Changed,
-                Err(()) if action == RecordingAction::Delete => {
-                    ActionOutcome::Failed("Recording could not be deleted")
-                }
-                Err(()) => ActionOutcome::Failed(
-                    "Recording action failed; check whether its file is available",
-                ),
+                port.stop_recording(id).await
             };
             if !store.owner.is_live() {
                 return;
             }
-            let mut failure_notice = false;
+            let jobs = if result.is_ok() {
+                store.read_action_jobs().await
+            } else {
+                None
+            };
+            let error = result.err().map(|()| {
+                if change == PendingChange::Delete {
+                    "Recording could not be deleted"
+                } else {
+                    "Recording action failed; check whether its file is available"
+                }
+            });
+            if !store.owner.is_live() {
+                return;
+            }
+            let mut notify = false;
             store
                 .screen
-                .update(|s| failure_notice = s.finish_action(jobs, outcome));
-            if failure_notice {
-                notices.notify(StoreNotice::RecordingActionFailed);
+                .update(|s| notify = s.finish_change(id, jobs, error));
+            if notify {
+                store.notices().notify(StoreNotice::RecordingActionFailed);
             }
             store.reload();
+        }));
+    }
+
+    fn request_play(&self, job: Job, action: RecordingAction) {
+        self.cancel_play();
+        let cancel = CancelToken::new();
+        self.play_cancel
+            .with(|pending| *pending = Some(cancel.clone()));
+        let target =
+            iptv_core::parental::Target::live(job.request.source, job.request.channel.clone());
+        let store = *self;
+        let current = cancel.clone();
+        (self.hooks().request_parental)(
+            target,
+            Box::new(move || store.owner.is_live() && !current.is_canceled()),
+            Box::new(move || {
+                if store.owner.is_live() && !cancel.is_canceled() {
+                    store.open_playback(job, action, cancel);
+                }
+            }),
+        );
+    }
+
+    fn open_playback(&self, job: Job, action: RecordingAction, cancel: CancelToken) {
+        if self.screen.with_untracked(|s| s.row_busy(job.id)) {
+            self.cancel_play();
+            return;
+        }
+        self.screen.update(|s| {
+            s.dismiss_row_controls(job.id);
+            s.pending_play = Some(job.id);
+            s.error = None;
+        });
+        let hooks = self.hooks();
+        (hooks.flush_on_demand)();
+        let store = *self;
+        let port = self.port();
+        self.tasks().spawn(Box::pin(async move {
+            let id = job.id;
+            let mut opening = pin!(async move {
+                let progress = port.recording_progress(id).await;
+                let source = port.open_recording(id).await?;
+                let resume = if action == RecordingAction::PlayFromBeginning {
+                    0
+                } else {
+                    progress.resume_ms()
+                };
+                Ok((source, resume))
+            });
+            let mut canceled = pin!(cancel.canceled());
+            let result = poll_fn(|cx| {
+                if canceled.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(None);
+                }
+                opening.as_mut().poll(cx).map(Some)
+            })
+            .await;
+            let Some(result) = result.filter(|_| store.owner.is_live()) else {
+                return;
+            };
+            store.cancel_play();
+            match result {
+                Ok((source, resume)) => {
+                    store.screen.update(Screen::close);
+                    (hooks.play_recording)(job, source, resume);
+                }
+                Err(()) => {
+                    let mut notify = false;
+                    store.screen.update(|s| {
+                        notify = s.action_failed(
+                            "Recording action failed; check whether its file is available",
+                        );
+                    });
+                    if notify {
+                        store.notices().notify(StoreNotice::RecordingActionFailed);
+                    }
+                }
+            }
         }));
     }
 
     pub(crate) fn key(&self, action: Action) {
         if action == Action::Back {
             self.back();
-            return;
-        }
-        if self.screen.with_untracked(|s| s.busy) {
             return;
         }
         if self.screen.with_untracked(|s| s.confirm_delete) {
@@ -834,7 +908,10 @@ impl RecordingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_channel::oneshot;
+    use nsh_core::element::create_root;
     use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
     use std::task::{Context, Poll, Waker};
 
     #[test]
@@ -926,6 +1003,11 @@ mod tests {
         notices: RefCell<Vec<StoreNotice>>,
         tasks: RefCell<Vec<BoxFuture<()>>>,
         stopped_playback: Cell<usize>,
+        played: Cell<usize>,
+        parental_prompts: Cell<usize>,
+        parental_reply: RefCell<Option<oneshot::Receiver<()>>>,
+        delete_replies: RefCell<HashMap<JobId, oneshot::Receiver<()>>>,
+        open_reply: RefCell<Option<oneshot::Receiver<()>>>,
     }
 
     impl FakeState {
@@ -993,12 +1075,23 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
         fn open_recording(&self, _id: JobId) -> BoxFuture<Result<PlaySource, ()>> {
-            Box::pin(async { Err(()) })
+            let reply = self.0.open_reply.borrow_mut().take();
+            Box::pin(async move {
+                reply.ok_or(())?.await.map_err(|_| ())?;
+                Ok(PlaySource::new("http://127.0.0.1:1/generated.ts"))
+            })
         }
         fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>> {
             self.0.deleted.borrow_mut().push(id);
-            self.0.jobs.borrow_mut().retain(|j| j.id != id);
-            Box::pin(async { Ok(()) })
+            let state = Rc::clone(&self.0);
+            let reply = state.delete_replies.borrow_mut().remove(&id);
+            Box::pin(async move {
+                if let Some(reply) = reply {
+                    reply.await.map_err(|_| ())?;
+                }
+                state.jobs.borrow_mut().retain(|j| j.id != id);
+                Ok(())
+            })
         }
         fn stop_recording(&self, _id: JobId) -> BoxFuture<Result<(), ()>> {
             Box::pin(async { Ok(()) })
@@ -1040,51 +1133,74 @@ mod tests {
         }
     }
 
+    fn sample_recording(id: i64) -> Job {
+        Job {
+            id: JobId(id),
+            source_current: true,
+            series_start: None,
+            request: Request {
+                source: 1,
+                channel: "generated-channel".into(),
+                channel_name: "Generated channel".into(),
+                title: format!("Generated recording {id}"),
+                start: 1_800_000_000,
+                end: 1_800_003_600,
+            },
+            status: Status::Completed,
+            bytes: 2048,
+            message: String::new(),
+        }
+    }
+
+    fn fake_store(state: &Rc<FakeState>) -> RecordingsStore {
+        let playing = Rc::clone(state);
+        let stopping = Rc::clone(state);
+        let parental = Rc::clone(state);
+        RecordingsStore::new(
+            FakePort(Rc::clone(state)),
+            FakePort(Rc::clone(state)),
+            FakePort(Rc::clone(state)),
+            RecordingsHooks {
+                request_parental: Rc::new(move |_, current, done| {
+                    if let Some(reply) = parental.parental_reply.borrow_mut().take() {
+                        let state = Rc::clone(&parental);
+                        parental.tasks.borrow_mut().push(Box::pin(async move {
+                            if reply.await.is_ok() && current() {
+                                state.parental_prompts.set(state.parental_prompts.get() + 1);
+                            }
+                        }));
+                    } else if current() {
+                        done();
+                    }
+                }),
+                playing_recorded: Rc::new(|| None),
+                playing_live_channel: Rc::new(|| None),
+                flush_on_demand: Rc::new(|| {}),
+                play_recording: Rc::new(move |_, _, _| {
+                    playing.played.set(playing.played.get() + 1)
+                }),
+                stop_playback: Rc::new(move || {
+                    stopping
+                        .stopped_playback
+                        .set(stopping.stopped_playback.get() + 1);
+                }),
+                return_to_player: Rc::new(|| {}),
+                focused_guide_origin: Rc::new(|| None),
+                now_minute: Rc::new(|| 0),
+                is_fullscreen: Rc::new(|| false),
+                close_description: Rc::new(|| {}),
+            },
+        )
+    }
+
     #[test]
     fn open_reload_and_confirm_delete_updates_store_state() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
         let (_root, ()) = nsh_core::element::create_root(|| {
             let state = Rc::new(FakeState::default());
-            state.jobs.borrow_mut().push(Job {
-                id: JobId(1),
-                source_current: true,
-                series_start: None,
-                request: Request {
-                    source: 1,
-                    channel: "ch-1".into(),
-                    channel_name: "Channel 1".into(),
-                    title: "Show".into(),
-                    start: 1_800_000_000,
-                    end: 1_800_003_600,
-                },
-                status: Status::Completed,
-                bytes: 2048,
-                message: String::new(),
-            });
-            let s_stop = Rc::clone(&state);
-            let store = RecordingsStore::new(
-                FakePort(Rc::clone(&state)),
-                FakePort(Rc::clone(&state)),
-                FakePort(Rc::clone(&state)),
-                RecordingsHooks {
-                    request_parental: Rc::new(|_, done| done()),
-                    playing_recorded: Rc::new(|| None),
-                    playing_live_channel: Rc::new(|| None),
-                    flush_on_demand: Rc::new(|| {}),
-                    play_recording: Rc::new(|_, _, _| {}),
-                    stop_playback: Rc::new(move || {
-                        s_stop
-                            .stopped_playback
-                            .set(s_stop.stopped_playback.get() + 1);
-                    }),
-                    return_to_player: Rc::new(|| {}),
-                    focused_guide_origin: Rc::new(|| None),
-                    now_minute: Rc::new(|| 0),
-                    is_fullscreen: Rc::new(|| false),
-                    close_description: Rc::new(|| {}),
-                },
-            );
+            state.jobs.borrow_mut().push(sample_recording(1));
+            let store = fake_store(&state);
             store.open();
             assert!(store.is_open());
             state.drain();
@@ -1097,5 +1213,111 @@ mod tests {
             assert_eq!(*state.deleted.borrow(), vec![JobId(1)]);
             assert!(store.read_screen(|s| s.jobs.is_empty()));
         });
+    }
+
+    #[test]
+    fn overlapping_deletes_unlock_only_the_matching_row_and_allow_back() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        for order in [[1, 2], [2, 1]] {
+            let (root, ()) = create_root(|| {
+                let state = Rc::new(FakeState::default());
+                state
+                    .jobs
+                    .borrow_mut()
+                    .extend([sample_recording(1), sample_recording(2)]);
+                let store = fake_store(&state);
+                store.open();
+                state.drain();
+                let mut deletes = HashMap::new();
+                let mut cx = Context::from_waker(Waker::noop());
+
+                for id in [JobId(1), JobId(2)] {
+                    let (release, reply) = oneshot::channel();
+                    state.delete_replies.borrow_mut().insert(id, reply);
+                    store.request_delete(id);
+                    store.confirm_delete();
+                    let mut task = state.tasks.borrow_mut().pop().unwrap();
+                    assert!(task.as_mut().poll(&mut cx).is_pending());
+                    deletes.insert(id, (release, task));
+                }
+
+                assert!(store.read_screen(|s| s.row_busy(JobId(1)) && s.row_busy(JobId(2))));
+                assert!(store.back());
+                assert!(!store.is_open());
+                store.open();
+                state.drain();
+                store.request_delete(JobId(1));
+                assert!(!store.read_screen(|s| s.confirm_delete));
+                assert_eq!(state.deleted.borrow().len(), 2);
+
+                for (index, id) in order.into_iter().map(JobId).enumerate() {
+                    let (release, mut task) = deletes.remove(&id).unwrap();
+                    release.send(()).unwrap();
+                    assert!(task.as_mut().poll(&mut cx).is_ready());
+                    assert!(!store.read_screen(|s| s.row_busy(id)));
+                    if index == 0 {
+                        assert!(store.read_screen(|s| s.row_busy(JobId(order[1]))));
+                    }
+                    state.drain();
+                }
+                assert!(store.read_screen(|s| s.jobs.is_empty()));
+            });
+            root.dispose();
+        }
+    }
+
+    #[test]
+    fn back_retires_the_recording_choice_before_a_late_parental_check() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = create_root(|| {
+            let state = Rc::new(FakeState::default());
+            state.jobs.borrow_mut().push(sample_recording(1));
+            let store = fake_store(&state);
+            store.open();
+            state.drain();
+
+            let (release, reply) = oneshot::channel();
+            *state.parental_reply.borrow_mut() = Some(reply);
+            store.activate_job(JobId(1));
+            let mut task = state.tasks.borrow_mut().pop().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(task.as_mut().poll(&mut cx).is_pending());
+            assert!(store.back());
+            assert!(!store.is_open());
+            release.send(()).unwrap();
+            assert!(task.as_mut().poll(&mut cx).is_ready());
+            assert_eq!(state.parental_prompts.get(), 0);
+            assert_eq!(state.played.get(), 0);
+        });
+        root.dispose();
+    }
+
+    #[test]
+    fn back_retires_playback_while_the_recording_source_is_opening() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (root, ()) = create_root(|| {
+            let state = Rc::new(FakeState::default());
+            state.jobs.borrow_mut().push(sample_recording(1));
+            let store = fake_store(&state);
+            store.open();
+            state.drain();
+
+            let (release, reply) = oneshot::channel();
+            *state.open_reply.borrow_mut() = Some(reply);
+            store.activate_job(JobId(1));
+            let mut task = state.tasks.borrow_mut().pop().unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(task.as_mut().poll(&mut cx).is_pending());
+            assert!(store.back());
+            assert!(!store.is_open());
+            release.send(()).unwrap();
+            assert!(task.as_mut().poll(&mut cx).is_ready());
+            assert_eq!(state.played.get(), 0);
+            assert!(!store.read_screen(|s| s.row_busy(JobId(1))));
+        });
+        root.dispose();
     }
 }

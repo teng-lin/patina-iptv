@@ -4,7 +4,7 @@
 //! `Ui`, no `WindowSet`, and no direct runtime/settings access.
 
 use iptv_core::recording::{Job, Status};
-use iptv_presentation::recording::status_label;
+use iptv_presentation::recording::{PendingChange, status_label};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
@@ -53,7 +53,19 @@ fn format_time_only(store: RecordingsStore, unix: i64) -> String {
     )
 }
 
-fn status(job: &Job) -> &'static str {
+fn status(store: RecordingsStore, job: &Job) -> &'static str {
+    let (change, opening) =
+        store.read_screen(|s| (s.pending_change(job.id), s.pending_play == Some(job.id)));
+    if let Some(change) = change {
+        return match change {
+            PendingChange::Stop => tr("Stopping…"),
+            PendingChange::Cancel => tr("Canceling…"),
+            PendingChange::Delete => tr("Deleting…"),
+        };
+    }
+    if opening {
+        return tr("Opening recording…");
+    }
     if job.status == Status::Recording && job.bytes == 0 {
         tr("Starting recording")
     } else {

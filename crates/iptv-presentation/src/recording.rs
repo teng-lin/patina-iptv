@@ -1,5 +1,7 @@
 //! The recordings screen.
 
+use std::collections::HashMap;
+
 use iptv_core::{
     on_demand::Progress,
     recording::{Job, JobId, Request, RequestRefusal, RetiredSchedule, SpaceRefusal, Status},
@@ -57,19 +59,21 @@ pub struct Screen {
     /// Schedules the retirement of scheduled recording canceled, listed
     /// read-only until the viewer has seen them.
     pub retired: Vec<RetiredSchedule>,
-    pub busy: bool,
+    pending: HashMap<JobId, PendingChange>,
+    /// The recording awaiting a request to open its source.
+    pub pending_play: Option<JobId>,
     read_generation: u64,
     /// The content selected when an action menu opened; catalog row indices
     /// may change while that menu remains visible.
     pub context: Option<(Origin, Request)>,
 }
 
-/// How a recording action completed, independently of host playback and notices.
+/// A write in progress for one recording.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ActionOutcome {
-    Playing,
-    Changed,
-    Failed(&'static str),
+pub enum PendingChange {
+    Stop,
+    Cancel,
+    Delete,
 }
 
 impl Screen {
@@ -81,19 +85,15 @@ impl Screen {
         self.confirm_delete = false;
     }
 
-    /// Close the library if it is safe to leave the current action.
+    /// Close the library and its controls.
     pub fn close(&mut self) {
-        if !self.busy {
-            self.open = false;
-            self.confirm_delete = false;
-        }
+        self.open = false;
+        self.actions = false;
+        self.confirm_delete = false;
     }
 
     /// Dismiss the active confirmation, action menu, or library in order.
     pub fn back(&mut self) {
-        if self.busy {
-            return;
-        }
         self.error = None;
         if self.confirm_delete {
             self.confirm_delete = false;
@@ -157,25 +157,45 @@ impl Screen {
         self.error = Some(message.into());
     }
 
-    /// Start a recording action and clear the error from a previous action.
-    pub fn begin_action(&mut self) {
-        self.busy = true;
+    /// A pending write keeps only its own row disabled.
+    pub fn pending_change(&self, id: JobId) -> Option<PendingChange> {
+        self.pending.get(&id).copied()
+    }
+
+    /// Whether this recording already has an action in flight.
+    pub fn row_busy(&self, id: JobId) -> bool {
+        self.pending.contains_key(&id) || self.pending_play == Some(id)
+    }
+
+    /// Begin a write and dismiss the controls that submitted it.
+    pub fn begin_change(&mut self, id: JobId, change: PendingChange) -> bool {
+        if self.row_busy(id) {
+            return false;
+        }
+        self.pending.insert(id, change);
+        self.dismiss_row_controls(id);
         self.error = None;
+        true
+    }
+
+    /// Dismiss controls belonging to this recording.
+    pub fn dismiss_row_controls(&mut self, id: JobId) {
+        if self.focus == Some(id) {
+            self.confirm_delete = false;
+            self.actions = false;
+        }
     }
 
     /// Mark an immediate capture as awaiting admission.
     pub fn begin_start(&mut self, request: Request) {
-        self.begin_action();
+        self.error = None;
         self.starting = Some(request);
     }
 
     /// Complete an immediate capture without dismissing the library's controls.
-    pub fn finish_start(&mut self, jobs: Option<Vec<Job>>, error: Option<&str>) {
-        self.busy = false;
+    pub fn finish_start(&mut self, jobs: Option<(u64, Vec<Job>)>, error: Option<&str>) {
         self.starting = None;
-        if let Some(jobs) = jobs {
-            self.reload(jobs);
-        }
+        self.apply_action_snapshot(jobs);
         if let Some(error) = error {
             self.show_error(error);
         }
@@ -204,26 +224,40 @@ impl Screen {
         self.error = None;
     }
 
-    /// Finish a library action; return whether its failure needs a host notice.
-    pub fn finish_action(&mut self, jobs: Option<Vec<Job>>, outcome: ActionOutcome) -> bool {
-        self.busy = false;
-        if let Some(jobs) = jobs {
+    /// Finish this recording's write and apply its snapshot if still current.
+    pub fn finish_change(
+        &mut self,
+        id: JobId,
+        jobs: Option<(u64, Vec<Job>)>,
+        error: Option<&str>,
+    ) -> bool {
+        let deleted = self.pending.remove(&id) == Some(PendingChange::Delete) && error.is_none();
+        self.apply_action_snapshot(jobs);
+        if deleted && self.jobs.iter().any(|job| job.id == id) {
+            let mut jobs = std::mem::take(&mut self.jobs);
+            jobs.retain(|job| job.id != id);
             self.reload(jobs);
         }
-        self.confirm_delete = false;
-        match outcome {
-            ActionOutcome::Playing => {
-                self.actions = false;
-                self.open = false;
-            }
-            ActionOutcome::Changed => self.actions = false,
-            ActionOutcome::Failed(message) => {
-                if !self.open {
-                    return true;
-                }
-                self.show_error(message);
-            }
+        if deleted {
+            self.progress.retain(|(job, _)| *job != id);
         }
+        error.is_some_and(|message| self.action_failed(message))
+    }
+
+    fn apply_action_snapshot(&mut self, jobs: Option<(u64, Vec<Job>)>) {
+        if let Some((generation, jobs)) = jobs
+            && self.read_generation == generation
+        {
+            self.reload(jobs);
+        }
+    }
+
+    /// Report a failed action, returning whether it needs a host notice.
+    pub fn action_failed(&mut self, message: &str) -> bool {
+        if !self.open {
+            return true;
+        }
+        self.show_error(message);
         false
     }
 
@@ -336,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn library_navigation_keeps_the_confirmation_until_the_action_finishes() {
+    fn library_navigation_works_while_a_change_is_pending() {
         let mut screen = Screen::default();
         screen.open();
         screen.reload(vec![job(1), job(2)]);
@@ -348,18 +382,39 @@ mod tests {
         assert_eq!(screen.action, 0);
         screen.request_delete(JobId(2));
         screen.toggle_delete_choice();
-        screen.begin_action();
-        screen.close();
-        screen.back();
-        assert!(screen.open && screen.confirm_delete && screen.delete_selected);
-        let notice = screen.finish_action(None, ActionOutcome::Failed("Failed"));
-        assert!(!notice);
+        assert!(screen.begin_change(JobId(2), PendingChange::Delete));
         assert!(!screen.confirm_delete);
-        assert_eq!(screen.focus, Some(JobId(2)));
-        assert_eq!(screen.error.as_deref(), Some("Failed"));
         screen.back();
         assert!(!screen.open);
-        assert!(screen.finish_action(None, ActionOutcome::Failed("Failed")));
+        screen.open();
+        assert!(screen.row_busy(JobId(2)));
+        assert!(!screen.begin_change(JobId(2), PendingChange::Delete));
+
+        let older = screen.begin_reload();
+        let latest = screen.begin_reload();
+        screen.finish_reload(latest, Ok(vec![job(1), job(2)]), vec![], vec![]);
+        screen.request_delete(JobId(1));
+        assert!(!screen.finish_change(JobId(2), Some((older, vec![])), Some("Failed")));
+        assert!(screen.confirm_delete);
+        assert_eq!(screen.focus, Some(JobId(1)));
+        assert_eq!(screen.jobs, vec![job(1), job(2)]);
+        assert_eq!(screen.error.as_deref(), Some("Failed"));
+    }
+
+    #[test]
+    fn successful_delete_removes_the_row_even_if_its_snapshot_was_superseded() {
+        let mut screen = Screen::default();
+        screen.open();
+        screen.reload(vec![job(1), job(2)]);
+        assert!(screen.begin_change(JobId(1), PendingChange::Delete));
+        let action_read = screen.begin_reload();
+        screen.begin_reload();
+        screen.request_delete(JobId(2));
+
+        assert!(!screen.finish_change(JobId(1), Some((action_read, vec![job(2)])), None));
+        assert_eq!(screen.jobs, vec![job(2)]);
+        assert_eq!(screen.focus, Some(JobId(2)));
+        assert!(screen.confirm_delete);
     }
 
     #[test]
@@ -380,9 +435,9 @@ mod tests {
         screen.begin_start(request);
         screen.reload(vec![job(1)]);
         screen.select_job(JobId(1));
-        screen.finish_start(Some(vec![job(1), job(2)]), None);
+        screen.finish_start(None, None);
         assert!(screen.open && screen.actions);
-        assert!(!screen.busy && screen.starting.is_none());
+        assert!(screen.starting.is_none());
         assert_eq!(screen.focus, Some(JobId(1)));
         screen.invalidate_context(|channel| channel == 3);
         assert!(screen.context.is_none());

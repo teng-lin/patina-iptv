@@ -228,7 +228,11 @@ fn recordings_open_play_delete_and_close() {
             ReadyTasks,
             LogNotices(Rc::clone(&state)),
             RecordingsHooks {
-                request_parental: Rc::new(|_, f| f()),
+                request_parental: Rc::new(|_, current, done| {
+                    if current() {
+                        done();
+                    }
+                }),
                 playing_recorded: Rc::new(|| None),
                 playing_live_channel: Rc::new(|| None),
                 flush_on_demand: Rc::new(|| {}),
@@ -297,7 +301,11 @@ fn recordings_open_and_delete_failures_notify_and_preserve_job() {
             ReadyTasks,
             LogNotices(Rc::clone(&state)),
             RecordingsHooks {
-                request_parental: Rc::new(|_, f| f()),
+                request_parental: Rc::new(|_, current, done| {
+                    if current() {
+                        done();
+                    }
+                }),
                 playing_recorded: Rc::new(|| None),
                 playing_live_channel: Rc::new(|| None),
                 flush_on_demand: Rc::new(|| {}),

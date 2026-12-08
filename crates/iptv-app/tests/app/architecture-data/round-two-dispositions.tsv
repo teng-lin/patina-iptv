@@ -414,7 +414,7 @@ panels	player	playback	stay	read-fact	source-anchor	root/panels.rs:40	Keep the f
 panels	player	playing	stay	read-fact	source-anchor	root/panels.rs:47	Keep the foreign value, with the current tracked or untracked access.
 panels	player	seek_target	stay	read-fact	source-anchor	root/panels.rs:103	Keep the foreign value, with the current tracked or untracked access.
 panels	player	surface	stay	read-fact	source-anchor	root/panels.rs:148	Keep the foreign value, with the current tracked or untracked access.
-panels	recordings	recording_active	stay	read-fact	source-anchor	root/panels.rs:80	Keep the foreign value, with the current tracked or untracked access.
+panels	recordings	recording_control	stay	read-fact	source-anchor	root/panels.rs:80	Keep the foreign value, with the current tracked or untracked access.
 panels	runtime	schedule	B2	own-port-read	source-traced	root/panels.rs	Resolve the directly supplied runtime schedule callback. Preserve its read route until port wiring is reviewed.
 panels	shared	PanelsHooks::channel_name	stay	own-port-read	disputed	root/panels.rs:135; lib.rs:61–62; ui.rs:65–67	caller holds only its window Trace the panel banner's channel-name hook to the catalog and identify whether its redraw is subscribed to a separate Shared version input.
 panels	shared	epoch	stay	own-port-read	source-anchor	root/panels.rs:28	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
@@ -426,7 +426,7 @@ panels	shell	PanelsHooks::display_hz	stay	read-fact	disputed	root/panels.rs:101	
 panels	shell	overlays::any_overlay_open	stay	read-fact	source-anchor	root/panels.rs:35	Keep the foreign value, with the current tracked or untracked access.
 parental	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
 parental	live_tune	enforce	stay	root-workflow	source-anchor	shell/app.rs:206	Keep the ordered cross-owner operation and inspect its fan-out separately.
-parental	live_tune	request_tune	stay	root-workflow	source-anchor	root/live_tune.rs:127; shell/app.rs:196–212	Keep the ordered cross-owner operation and inspect its fan-out separately.
+parental	live_tune	tune_with_grant	stay	root-workflow	source-anchor	root/live_tune.rs:127; shell/app.rs:196–212	Keep the ordered cross-owner operation and inspect its fan-out separately.
 parental	playback	external_player::cancel_pending	stay	reaction	source-anchor	shell/app.rs:203	Keep the existing reaction and its tracked/untracked boundary.
 parental	playback	player::start_surface_with_grant	stay	read-fact	source-anchor	shell/app.rs:20	Keep the foreign value, with the current tracked or untracked access.
 parental	player	surface	stay	read-fact	source-anchor	shell/app.rs:135	Keep the foreign value, with the current tracked or untracked access.
@@ -489,7 +489,7 @@ play_bar	playback	seek::to	stay	command	traced	root/play_bar.rs:146; playback/se
 play_bar	player	paused	stay	read-fact	source-anchor	root/play_bar.rs:94	Keep the foreign value, with the current tracked or untracked access.
 play_bar	player	playback	stay	read-fact	source-anchor	root/play_bar.rs:56	Keep the foreign value, with the current tracked or untracked access.
 play_bar	player	playing	stay	read-fact	source-anchor	root/play_bar.rs:121	Keep the foreign value, with the current tracked or untracked access.
-play_bar	recordings	recording_active	stay	read-fact	source-anchor	root/play_bar.rs:109	Keep the foreign value, with the current tracked or untracked access.
+play_bar	recordings	recording_control	stay	read-fact	source-anchor	root/play_bar.rs:109	Keep the foreign value, with the current tracked or untracked access.
 play_bar	runtime	schedule	B2	own-port-read	source-traced	root/play_bar.rs	Resolve the directly supplied runtime schedule callback. Preserve its read route until port wiring is reviewed.
 play_bar	shared	PlayBarHooks::channel_name	stay	own-port-read	disputed	root/play_bar.rs:152; lib.rs:61–62; ui.rs:65–67	caller holds only its window Trace the Play Bar's title lookup through channel_name and identify the catalog read and any distinct signal that refreshes it.
 play_bar	shared	epoch	stay	own-port-read	source-anchor	root/play_bar.rs:37	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
@@ -581,12 +581,12 @@ playback	guide	panels::backdrop	stay	command	proposal		caller holds only its win
 playback	live_tune	admit_and_reserve_for_play	stay	root-workflow	proposal		caller holds only its window
 playback	live_tune	admitted	stay	root-workflow	proposal		caller holds only its window
 playback	live_tune	live_target	stay	root-workflow	proposal		caller holds only its window
-playback	live_tune	request_tune	stay	root-workflow	proposal		caller holds only its window
+playback	live_tune	tune_with_grant	stay	root-workflow	proposal		caller holds only its window
 playback	menu	close	stay	command	proposal		caller holds only its window
 playback	menu	close_silent	stay	command	proposal		caller holds only its window
 playback	menu	offer_external_player_reset	stay	command	proposal		caller holds only its window
-playback	multiview	advance_pick	stay	command	proposal		The multiview store owns pick cancellation.
 playback	multiview	audible_surface	stay	command	proposal		caller holds only its window
+playback	multiview	begin_pick	stay	command	proposal		The multiview store owns and cancels deferred picks.
 playback	multiview	command::MultiviewCommand::CancelPick	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::Clear	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::DismissHint	stay	command	proposal		caller holds only its window
@@ -595,7 +595,6 @@ playback	multiview	command::MultiviewCommand::Resume	stay	command	proposal		call
 playback	multiview	command::MultiviewCommand::RollbackSurface	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::SetTilePaused	stay	command	proposal		caller holds only its window
 playback	multiview	detour	stay	command	proposal		caller holds only its window
-playback	multiview	is_current_pick	stay	read-fact	proposal		The multiview store validates deferred picks.
 playback	multiview	is_open	stay	read-fact	proposal		caller holds only its window
 playback	multiview	layout_for	stay	command	proposal		caller holds only its window
 playback	multiview	open_picker	stay	root-workflow	proposal		caller holds only its window
@@ -603,7 +602,6 @@ playback	multiview	pick_from	stay	command	proposal		caller holds only its window
 playback	multiview	picker_command	stay	command	proposal		caller holds only its window
 playback	multiview	picker_is_open	stay	command	proposal		caller holds only its window
 playback	multiview	picking	stay	command	proposal		caller holds only its window
-playback	multiview	replacing_surface	stay	command	proposal		caller holds only its window
 playback	multiview	retain_surfaces	stay	command	proposal		caller holds only its window
 playback	multiview	session	stay	command	proposal		caller holds only its window
 playback	multiview	state	stay	command	proposal		caller holds only its window
