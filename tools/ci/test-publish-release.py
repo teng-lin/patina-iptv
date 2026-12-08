@@ -284,6 +284,28 @@ class Publishing(unittest.TestCase):
                 self.assertIn("does not describe", result.stderr)
                 self.assertEqual(self.actions(), ["view"])
 
+    def test_the_permanent_apk_must_be_a_copy_of_the_released_one(self):
+        versioned = self.dist / "Patina-9.8.7-android-tablet-tv.apk"
+        permanent = self.dist / "Patina-android.apk"
+        other = self.dist / "Patina-9.8.6-android-tablet-tv.apk"
+        for files, accepted in (
+                ({versioned: b"apk", permanent: b"apk"}, True),
+                ({versioned: b"apk"}, False),
+                ({permanent: b"apk"}, False),
+                ({versioned: b"apk", permanent: b"older apk"}, False),
+                ({versioned: b"apk", other: b"apk", permanent: b"apk"}, False)):
+            with self.subTest(files=[path.name for path in files], accepted=accepted):
+                for path in (versioned, permanent, other, self.dist / "SHA256SUMS"):
+                    path.unlink(missing_ok=True)
+                for path, data in files.items():
+                    path.write_bytes(data)
+                self.release("absent")
+                result = self.run_script("checksums")
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual((self.dist / "SHA256SUMS").exists(), accepted)
+                if accepted:
+                    self.assertIn("  Patina-android.apk\n", result.stdout)
+
     def test_checksum_file_is_what_sha256sum_checks(self):
         self.checksums()
         text = (self.dist / "SHA256SUMS").read_text()

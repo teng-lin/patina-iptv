@@ -33,3 +33,7 @@ test "$apk_cert" = "$expected"
 test "$aab_cert" = "$expected"
 
 python3 tools/ci/check-android-artifacts.py "$apk" "$aab"
+
+# The same APK under a name without a version, so that one permanent link always
+# downloads the newest stable release (docs/release.md, "The permanent Android link").
+cp "$apk" dist/Patina-android.apk

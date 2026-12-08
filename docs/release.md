@@ -733,6 +733,17 @@ stable `vMAJOR.MINOR.PATCH` release: a maintenance v0.1.20 published after
 v0.2.0 never takes the label from v0.2.0. Do not move the label by hand to an
 older release.
 
+**The permanent Android link.** Each release also carries its APK as
+`Patina-android.apk`, a byte-for-byte copy without a version in its name. Through
+the same label, this link always downloads the newest stable APK:
+`https://github.com/teng-lin/patina-iptv/releases/latest/download/Patina-android.apk`.
+It is meant for services that map a short code to a link and cannot change the
+link later, such as the one for the Downloader app on TVs. Never rename the file,
+and never publish a stable release without it: every such code would stop
+working. `publish-release.py` refuses a release whose copy is missing or
+different, and `verify-published` checks the public files again. Installed apps
+do not use it; they update from the versioned APK in `update.json`.
+
 While `tools/ci/update-manifest-keys.txt` lists no key, the workflow publishes
 no manifest and the app keeps its GitHub release check, exactly as before. Once
 a key is listed, a release without a valid signature is not published.

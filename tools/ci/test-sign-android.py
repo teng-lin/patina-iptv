@@ -334,7 +334,10 @@ class RealPackaging(Signing):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sorted(path.name for path in (self.checkout / "dist").iterdir()),
                          ["Patina-9.8.7-android-classpath-sbom.cdx.json", "Patina-9.8.7-android-tablet-tv.aab",
-                          "Patina-9.8.7-android-tablet-tv.apk"])
+                          "Patina-9.8.7-android-tablet-tv.apk", "Patina-android.apk"])
+        dist = self.checkout / "dist"
+        self.assertEqual((dist / "Patina-android.apk").read_bytes(),
+                         (dist / "Patina-9.8.7-android-tablet-tv.apk").read_bytes())
         announced = [line for line in result.stdout.splitlines() if line.startswith("::notice::")][0]
         fingerprint = announced.split("certificate SHA-256 ")[1].split(")")[0]
         apk, aab = self.certificates()
