@@ -477,7 +477,7 @@ Windows and Command on macOS.
 |---|---|
 | Arrows | Move. Up and Down wrap through the TV Guide's channel rows and groups. |
 | Enter | [Choose](#choosing-and-inspecting) |
-| Escape or Backspace | One step back ([Getting back](#getting-back)) |
+| Escape, Backspace or Alt+← (also Cmd+[ on macOS), or the mouse's back button | One step back ([Getting back](#getting-back)) |
 | / or Mod+F | Search |
 | M, Shift+F10 | Menu for the focused program, channel or group |
 | Space | Play or pause |

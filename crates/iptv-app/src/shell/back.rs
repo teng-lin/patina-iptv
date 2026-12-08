@@ -49,6 +49,25 @@ pub(crate) fn leave() {
 /// precedence over both. The default exit is delegated to the platform,
 /// so Android handhelds can preview the gesture back to their launcher.
 pub(crate) fn bind_back(ui: nsh_core::prelude::Owner) {
+    // The desktop platforms send `on_back_press` only from NSH's own root
+    // window, never from a declared one, as the main window is: the app
+    // binds their Back keys itself (a player window binds its own Escape,
+    // `player_windows.rs`; the mouse's back button is `ready_app`'s). In a
+    // text field they stay the platform's: Escape there only leaves it.
+    if desktop::DESKTOP {
+        let macos = crate::host::MACOS.then_some("cmd+[");
+        for key in ["escape", "alt+left"].into_iter().chain(macos) {
+            let options = KeyOptions {
+                when: nsh_core::keymap::When::NotEditing,
+                ..Default::default()
+            };
+            on_key_with(key, options, move |_| {
+                if !input::swallow_back(ui) {
+                    go_back(ui);
+                }
+            });
+        }
+    }
     let back_target = computed(move || {
         let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
             || crate::root::play_bar::shows(ui);

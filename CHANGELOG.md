@@ -32,6 +32,8 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Escape, Alt+Left (also Cmd+[ on macOS) and the mouse's back button go back
+  again in the main window on Linux, macOS and Windows.
 - Video on Windows no longer drops frames while waiting for the app to draw
   them. 50 and 60 fps channels were affected the most.
 

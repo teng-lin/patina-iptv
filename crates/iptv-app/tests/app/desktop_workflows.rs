@@ -398,11 +398,36 @@ fn the_wheel_right_click_and_hover_never_tune_and_context_menus_target_their_row
     assert_eq!(iptv_app::player_opens(0), opens, "the wheel tunes nothing");
     assert!(!iptv_app::player_has_source(0));
 
-    // Right-click on a channel opens its menu without tuning; Back
-    // (Escape, as the real-window run checks) closes it.
+    // Right-click on a channel opens its menu without tuning; Escape closes
+    // it. The key itself, not `app.back()`: the desktop platforms send no
+    // Back press from a declared window, so the app binds Escape.
     step(app.right_click(&format!("id:guide-ui >> text:{}", channel(3))));
     step(app.wait_for("id:menu-panel >> text:Add to favorites"));
-    step(app.back());
+    step(app.press_key("escape"));
+    menu_closed(app);
+    assert_eq!(iptv_app::player_opens(0), opens, "a menu tunes nothing");
+    // So does the platforms' other Back key.
+    step(app.right_click(&format!("id:guide-ui >> text:{}", channel(4))));
+    step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+    step(app.press_key("alt+left"));
+    menu_closed(app);
+    assert_eq!(iptv_app::player_opens(0), opens, "a menu tunes nothing");
+    // And the mouse's back button, which the platforms report released to
+    // the views under it that listen.
+    step(app.right_click(&format!("id:guide-ui >> text:{}", channel(5))));
+    step(app.wait_for("id:menu-panel >> text:Add to favorites"));
+    let main = app.screen().id("id:main-ui").unwrap();
+    let at = Point::new(px(300.0), px(300.0));
+    app.engine().control().dispatch_event(
+        main,
+        nsh_core::EventKind::MouseUp,
+        nsh_core::EventPayload::Mouse(nsh_core::MouseEvent::released(
+            at,
+            at,
+            Default::default(),
+            nsh_core::MouseButton::Back,
+        )),
+    );
     menu_closed(app);
     assert_eq!(iptv_app::player_opens(0), opens, "a menu tunes nothing");
 
@@ -740,6 +765,15 @@ fn typing_shortcut_characters_in_a_field_edits_it_and_controls_no_player() {
         !video_full_screen(app),
         "f typed into the field is no full screen key"
     );
+    // Escape first only leaves the field; the next one goes back.
+    step(app.press_key("escape"));
+    app.settle();
+    assert!(
+        app.screen().matches("id:search-screen").unwrap(),
+        "Escape in a field closes nothing"
+    );
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:search-screen", Duration::from_secs(3)));
 }
 
 #[test]

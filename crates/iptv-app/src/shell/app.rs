@@ -715,6 +715,7 @@ fn ready_app(
 
     view()
         .flex_1()
+        .test_id("main-ui")
         .bg(move || {
             if crate::root::player::backdrop_clear(ui) {
                 rgba(0)
@@ -724,6 +725,15 @@ fn ready_app(
         })
         // A moving mouse over full-screen video shows the player panels.
         .on_mouse_move(move |e: &MouseEvent| pointer_moved(ui, e))
+        // The mouse's back button goes back as Escape does (`bind_back`).
+        .on_mouse_up(move |e: &MouseEvent| {
+            if desktop::DESKTOP
+                && e.button == Some(nsh_core::MouseButton::Back)
+                && !input::swallow_back(ui)
+            {
+                go_back(ui);
+            }
+        })
         .on_mouse_enter(move |e: &MouseEvent| {
             if let Some(surface) = crate::root::player::surface(ui) {
                 desktop::pointer_entered(surface, e.page_position.x.0, e.page_position.y.0);
