@@ -20,7 +20,7 @@ ARTIFACT = re.compile(
     r"patina-(cargo-about|nsh-cli|nsh-android-(?:arm64-v8a|armeabi-v7a|x86_64))-release-"
     r"(Linux-X64|macOS-ARM64|Windows-X64)-([a-f0-9]{64})")
 CARGO_ABOUT_LICENSE = "https://raw.githubusercontent.com/EmbarkStudios/cargo-about/8dd595a270e21c52badb21adcf0f95dce3f0c808/LICENSE-APACHE"
-ASSET_LIMIT = 128 * 1024 * 1024
+ASSET_LIMIT = 256 * 1024 * 1024
 MANIFEST = "nsh-cli.json"
 LICENSE = "LICENSE-APACHE"
 ASSETS = {"nsh": ASSET_LIMIT, MANIFEST: 4096, LICENSE: 64 * 1024}
@@ -285,8 +285,13 @@ def prepare(root):
         if source not in licenses:
             licenses[source] = read_license(CARGO_ABOUT_LICENSE) if source == "cargo-about" else upstream_license(commit)
         binary = directory / payload(tag)
-        if not binary.is_file() or not 0 < binary.stat().st_size <= ASSET_LIMIT:
-            raise ValueError("Invalid staged CI tool executable")
+        if not binary.is_file():
+            raise ValueError(f"Invalid staged CI tool executable for {tag}: missing {binary.name}")
+        size = binary.stat().st_size
+        if not 0 < size <= ASSET_LIMIT:
+            raise ValueError(
+                f"Invalid staged CI tool executable for {tag}: {binary.name} size {size} bytes (limit {ASSET_LIMIT})"
+            )
         (directory / LICENSE).write_bytes(licenses[source])
         (directory / MANIFEST).write_text(json.dumps({"tag": tag, "digest": digest_file(binary)}, sort_keys=True) + "\n")
     return True

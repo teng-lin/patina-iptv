@@ -16,7 +16,7 @@ WORKFLOWS = {
     ".github/workflows/validation.yml",
 }
 EVENTS = {"push", "schedule", "workflow_dispatch"}
-MAX_BYTES = 128 * 1024 * 1024
+MAX_BYTES = 256 * 1024 * 1024
 
 
 def api(repository, endpoint, *fields):

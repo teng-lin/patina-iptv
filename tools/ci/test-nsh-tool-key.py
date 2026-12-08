@@ -555,6 +555,45 @@ class ReleaseTests(unittest.TestCase):
                 releases.prepare(staging)
         self.assertEqual(list(releases.staged(self.root / "missing")), [])
 
+    def test_prepare_reports_tag_filename_and_size_for_invalid_executables(self):
+        staging = self.root / "staging"
+        artifact = staging / f"patina-nsh-cli-release-{self.platform}-{self.key}"
+        artifact.mkdir(parents=True)
+        with (patch.object(releases, "trusted_commit", return_value="b" * 40),
+              patch.object(releases, "lookup", return_value=None),
+              patch.object(releases, "upstream_license", return_value=b"license")):
+            with self.assertRaisesRegex(ValueError, rf"{re.escape(self.tag)}: missing nsh"):
+                releases.prepare(staging)
+            executable = artifact / "nsh"
+            executable.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, rf"{re.escape(self.tag)}: nsh size 0 bytes \(limit {releases.ASSET_LIMIT}\)"):
+                releases.prepare(staging)
+            executable.write_bytes(b"0123456789a")
+            with patch.object(releases, "ASSET_LIMIT", 10):
+                with self.assertRaisesRegex(ValueError, rf"{re.escape(self.tag)}: nsh size 11 bytes \(limit 10\)"):
+                    releases.prepare(staging)
+
+    def test_asset_limit_accommodates_nsh_cli_binaries_over_128_mib(self):
+        self.assertGreaterEqual(releases.ASSET_LIMIT, 256 * 1024 * 1024)
+        large_release = {
+            **self.release,
+            "assets": [
+                {**self.release["assets"][0], "size": 142_314_696},
+                *self.release["assets"][1:],
+            ],
+        }
+        self.assertEqual(releases.asset_digests(large_release, self.tag),
+                         {asset["name"]: asset["digest"] for asset in self.release["assets"]})
+        oversized_release = {
+            **self.release,
+            "assets": [
+                {**self.release["assets"][0], "size": releases.ASSET_LIMIT + 1},
+                *self.release["assets"][1:],
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "CI tool asset metadata is invalid"):
+            releases.asset_digests(oversized_release, self.tag)
+
     def test_one_failed_release_does_not_block_other_staged_tools(self):
         artifacts = [("failed", self.root / "failed"), ("next", self.root / "next")]
         for _, directory in artifacts:
