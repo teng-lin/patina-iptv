@@ -70,7 +70,6 @@ channels_list	visible_entries
 channels_list	window_is_compact
 chooser	active_cast_receiver
 chooser	favorite_channel_of
-chooser	find_channel
 chooser	history_entries
 chooser	language
 chooser	leave_app

@@ -42,7 +42,7 @@ guide/lists.rs	root::guide::preview_wait_matches
 guide/lists.rs	root::guide::step_focus
 guide/lists.rs	root::live_tune::watch_focused
 guide/lists.rs	root::panels::show_playing
-guide/lists.rs	root::player::facts
+guide/lists.rs	root::player::can_return
 guide/lists.rs	root::player::surface
 guide/lists.rs	root::recordings::open
 guide/lists.rs	root::search::open
@@ -294,11 +294,11 @@ playback/play_bar.rs	stores::play_bar::PlayBarStore
 playback/play_bar/info.rs	stores::play_bar::PlayBarStore
 playback/play_bar/progress.rs	stores::play_bar::PlayBarCommand
 playback/play_bar/progress.rs	stores::play_bar::PlayBarStore
-playback/player.rs	root::cast::hold_paused
 playback/player.rs	root::cast::is_remote
 playback/player.rs	root::cast::local_blocked
 playback/player.rs	root::cast::paused_now
 playback/player.rs	root::cast::set_paused
+playback/player.rs	root::cast::store
 playback/player.rs	root::chrome::ChromeCommand
 playback/player.rs	root::chrome::apply
 playback/player.rs	root::chrome::mode_untracked
@@ -321,7 +321,6 @@ playback/player.rs	root::player::playback_untracked
 playback/player.rs	root::player::player
 playback/player.rs	root::player::playing_untracked
 playback/player.rs	root::player::surface
-playback/player.rs	root::player::synthetic_url
 playback/player.rs	root::player::try_player
 playback/player.rs	root::player_windows::WindowCommand
 playback/player.rs	root::player_windows::command
@@ -458,7 +457,6 @@ root/backup.rs	stores::window::WindowLookup
 root/backup.rs	stores::window::WindowSet
 root/cast.rs	root::chooser::close
 root/cast.rs	root::chooser::close_if_cast_or_airplay
-root/cast.rs	root::chooser::close_if_cast_or_ended
 root/cast.rs	root::chooser::open
 root/cast.rs	root::chooser::open_kind_untracked
 root/cast.rs	root::chooser::show_receivers
@@ -474,7 +472,6 @@ root/cast.rs	root::player::PlayerCommand
 root/cast.rs	root::player::command
 root/cast.rs	root::player::facts
 root/cast.rs	root::player::paused
-root/cast.rs	root::player::paused_untracked
 root/cast.rs	root::player::surface
 root/cast.rs	stores::cast::CastChooserAction
 root/cast.rs	stores::cast::CastHooks
@@ -508,15 +505,13 @@ root/channels_list.rs	stores::window::WindowSet
 root/channels_list.rs	stores::window::WindowSet.channels_list
 root/chooser.rs	root::cast::destination_selected
 root/chooser.rs	root::cast::is_busy
-root/chooser.rs	root::cast::play_here
-root/chooser.rs	root::cast::select
+root/chooser.rs	root::cast::store
 root/chooser.rs	root::guide::facts
 root/chooser.rs	root::guide::focus_now_untracked
-root/chooser.rs	root::live_tune::cast_return
 root/chooser.rs	root::live_tune::play_recent
 root/chooser.rs	root::panels::touch_zap_touched
-root/chooser.rs	root::player::facts
 root/chooser.rs	root::player::playing_untracked
+root/chooser.rs	stores::cast::LocalAction
 root/chooser.rs	stores::chooser::CastAction
 root/chooser.rs	stores::chooser::CastQuery
 root/chooser.rs	stores::chooser::ChooserHooks
@@ -563,7 +558,7 @@ root/guide.rs	root::organization::inline_order_open
 root/guide.rs	root::organization::invalidate_changed_guide_order
 root/guide.rs	root::panels::show_playing
 root/guide.rs	root::player::backdrop_clear
-root/guide.rs	root::player::facts
+root/guide.rs	root::player::can_return
 root/guide.rs	root::player::layout_rect
 root/guide.rs	root::player::playing
 root/guide.rs	root::recordings::badge
@@ -765,6 +760,7 @@ root/play_bar.rs	root::cast::paused
 root/play_bar.rs	root::cast::paused_intent
 root/play_bar.rs	root::cast::picker_open
 root/play_bar.rs	root::cast::select_airplay
+root/play_bar.rs	root::cast::store
 root/play_bar.rs	root::cast::supports
 root/play_bar.rs	root::channels_list::open
 root/play_bar.rs	root::chooser::is_any_open
@@ -808,6 +804,7 @@ root/play_bar.rs	stores::play_bar::PlayBarStore
 root/play_bar.rs	stores::window::WindowSet
 root/play_bar.rs	stores::window::WindowSet.chooser
 root/play_bar.rs	stores::window::WindowSet.play_bar
+root/player.rs	root::cast::store
 root/player.rs	root::channels_list::preview_rect
 root/player.rs	root::chrome::mode
 root/player.rs	root::guide::preview_rect
@@ -1001,7 +998,7 @@ shell/app.rs	root::play_bar::tapped
 shell/app.rs	root::player::backdrop_clear
 shell/app.rs	root::player::build_player_store
 shell/app.rs	root::player::build_secondary_player_store
-shell/app.rs	root::player::playing
+shell/app.rs	root::player::facts
 shell/app.rs	root::player::surface
 shell/app.rs	root::player_windows::build_player_windows_store
 shell/app.rs	root::rate_match::bind
@@ -1089,10 +1086,10 @@ shell/back.rs	root::panels::take_channel_number
 shell/back.rs	root::play_bar::hide
 shell/back.rs	root::play_bar::shows
 shell/back.rs	root::player::PlayerCommand
+shell/back.rs	root::player::can_return
 shell/back.rs	root::player::command
 shell/back.rs	root::player::player
 shell/back.rs	root::player::playing
-shell/back.rs	root::player::playing_untracked
 shell/back.rs	root::player::surface
 shell/back.rs	root::rate_match::back
 shell/back.rs	root::rate_match::back_from_prompt
@@ -1190,6 +1187,7 @@ shell/input/guide_actions.rs	root::menu::open
 shell/input/guide_actions.rs	root::menu::open_empty_group_settings
 shell/input/guide_actions.rs	root::menu::open_group_options
 shell/input/guide_actions.rs	root::menu::open_timeline_context
+shell/input/guide_actions.rs	root::player::can_return
 shell/input/guide_actions.rs	root::player::playing
 shell/input/guide_actions.rs	root::recordings::current
 shell/input/guide_actions.rs	root::search::open
@@ -1235,15 +1233,15 @@ shell/input/number.rs	root::panels::push_digit
 shell/input/number.rs	root::panels::show_playing
 shell/input/number.rs	root::panels::take_channel_number
 shell/input/number.rs	root::player::surface
-shell/input/player_actions.rs	root::cast::is_busy
-shell/input/player_actions.rs	root::cast::is_remote
+shell/input/player_actions.rs	root::cast::store
+shell/input/player_actions.rs	root::chooser::close_if_cast_or_airplay
 shell/input/player_actions.rs	root::chrome::ChromeCommand
 shell/input/player_actions.rs	root::chrome::apply
 shell/input/player_actions.rs	root::chrome::mode
 shell/input/player_actions.rs	root::guide::focus_pane
 shell/input/player_actions.rs	root::play_bar::key
 shell/input/player_actions.rs	root::play_bar::remote
-shell/input/player_actions.rs	root::player::playing
+shell/input/player_actions.rs	root::player::can_return
 shell/input/player_actions.rs	root::player::surface
 shell/menu_view.rs	stores::menu::MenuPanelView
 shell/menu_view.rs	stores::menu::MenuStore

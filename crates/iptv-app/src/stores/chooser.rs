@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use iptv_core::cast::{NetworkProtocol, Receiver};
 use iptv_core::guide::Listing;
+use iptv_presentation::cast::Discovery;
 use iptv_presentation::chooser::{Kind, Open as BaseOpen};
 use iptv_presentation::i18n::Language;
 use iptv_presentation::player_options::Chooser;
@@ -15,6 +16,8 @@ use crate::kit::i18n::{tr, trf};
 use crate::stores::ports::{BoxFuture, TaskPort};
 
 type Open = BaseOpen<Presented>;
+
+const CAST_RETRY: &str = "\0retry";
 
 /// The chooser's view of an action supplied by another feature.
 pub(crate) type PresentedToken = Rc<dyn Fn()>;
@@ -103,6 +106,7 @@ impl PartialEq for Presented {
 pub(crate) enum RowKey {
     Presented(String),
     Cast(String),
+    CastRetry,
     Position(usize),
 }
 
@@ -111,6 +115,7 @@ pub(crate) enum RowKey {
 pub(crate) struct ChooserRow {
     pub(crate) label: String,
     pub(crate) checked: bool,
+    pub(crate) disabled: bool,
     pub(crate) focused: bool,
     pub(crate) is_action: bool,
 }
@@ -134,6 +139,8 @@ pub(crate) enum CastQuery {
 /// Action sent to `CastStore` from [`ChooserStore`].
 #[derive(Clone, Debug)]
 pub(crate) enum CastAction {
+    Cancel,
+    Retry,
     PlayHere,
     Select(Receiver),
 }
@@ -141,7 +148,6 @@ pub(crate) enum CastAction {
 /// Narrow runtime and host port for [`ChooserStore`].
 pub(crate) trait ChooserPort {
     fn active_cast_receiver(&self) -> Option<Receiver>;
-    fn find_channel(&self, key: &str) -> Option<usize>;
     fn history_entries(
         &self,
         playing: Option<usize>,
@@ -158,9 +164,7 @@ type PendingMissingRemoval = (String, Vec<(SourceId, String)>);
 /// Root-wired hooks for cross-owner state used by [`ChooserStore`].
 #[derive(Clone)]
 pub(crate) struct ChooserHooks {
-    pub(crate) main_stream_key: Rc<dyn Fn() -> Option<String>>,
     pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
-    pub(crate) resume_after_cast: Rc<dyn Fn(usize)>,
     pub(crate) play_recent: Rc<dyn Fn(usize)>,
     pub(crate) guide_now: Rc<dyn Fn() -> i32>,
     pub(crate) channel_number: Rc<dyn Fn(usize) -> u32>,
@@ -175,7 +179,6 @@ pub(crate) fn title(kind: Kind) -> &'static str {
         Kind::History => tr("Recently watched"),
         Kind::Cast => tr("Cast to TV"),
         Kind::AirPlay => tr("Cast to TV"),
-        Kind::CastEnded => tr("Casting ended."),
         Kind::Leave => tr("Close Patina?"),
         Kind::RemoveMissing => tr("Remove missing favorites?"),
     }
@@ -183,9 +186,17 @@ pub(crate) fn title(kind: Kind) -> &'static str {
 
 fn row_keys_for(open: Option<&Open>, len: usize) -> Vec<RowKey> {
     match open.filter(|_| len != 0) {
-        Some(open) if open.kind == Kind::Cast => {
-            open.values.iter().cloned().map(RowKey::Cast).collect()
-        }
+        Some(open) if open.kind == Kind::Cast => open
+            .values
+            .iter()
+            .map(|value| {
+                if value == CAST_RETRY {
+                    RowKey::CastRetry
+                } else {
+                    RowKey::Cast(value.clone())
+                }
+            })
+            .collect(),
         Some(Open {
             presented: Some(presented),
             ..
@@ -203,6 +214,7 @@ fn row_keys_for(open: Option<&Open>, len: usize) -> Vec<RowKey> {
 pub(crate) struct ChooserStore {
     owner: Owner,
     open: Signal<Option<Open>>,
+    discovery: Signal<Discovery>,
     remove_missing: Signal<Option<PendingMissingRemoval>>,
     port: Stored<Rc<dyn ChooserPort>>,
     tasks: Stored<Rc<dyn TaskPort>>,
@@ -218,6 +230,7 @@ impl ChooserStore {
         Self {
             owner: Owner::current(),
             open: signal(None),
+            discovery: signal(Discovery::Idle),
             remove_missing: signal(None),
             port: stored(Rc::new(port) as Rc<dyn ChooserPort>),
             tasks: stored(Rc::new(tasks) as Rc<dyn TaskPort>),
@@ -271,11 +284,6 @@ impl ChooserStore {
             Kind::Leave => (
                 vec![tr("No").to_owned(), tr("Yes").to_owned()],
                 Vec::new(),
-                0,
-            ),
-            Kind::CastEnded => (
-                vec![tr("Play here").to_owned(), tr("Close").to_owned()],
-                (hooks.main_stream_key)().into_iter().collect(),
                 0,
             ),
             Kind::AirPlay if untracked(|| (hooks.cast_state)(CastQuery::IsBusy)) => {
@@ -368,6 +376,7 @@ impl ChooserStore {
                         .as_ref()
                         .map_or(presented.checked == Some(index), |checked| checked()),
                     focused: c.list.focus == index,
+                    disabled: false,
                     is_action: row.is_action,
                 });
             }
@@ -376,30 +385,26 @@ impl ChooserStore {
                 _ => self.entries(c.kind).0.get(index)?.clone(),
             };
             let checked = match c.kind {
-                Kind::Cast => c
-                    .values
-                    .get(index)
-                    .is_some_and(|v| (hooks.cast_state)(CastQuery::DestinationSelected(v.clone()))),
+                Kind::Cast => c.values.get(index).is_some_and(|v| {
+                    v != CAST_RETRY && (hooks.cast_state)(CastQuery::DestinationSelected(v.clone()))
+                }),
                 Kind::History
                 | Kind::AirPlay
-                | Kind::CastEnded
                 | Kind::Presented(_)
                 | Kind::Leave
                 | Kind::RemoveMissing => false,
             };
             let is_action = matches!(
                 c.kind,
-                Kind::Cast
-                    | Kind::AirPlay
-                    | Kind::CastEnded
-                    | Kind::Presented(_)
-                    | Kind::Leave
-                    | Kind::RemoveMissing
+                Kind::Cast | Kind::AirPlay | Kind::Presented(_) | Kind::Leave | Kind::RemoveMissing
             );
             Some(ChooserRow {
                 label,
                 checked,
                 focused: c.list.focus == index,
+                disabled: c.kind == Kind::Cast
+                    && c.values.get(index).is_some_and(|v| v == CAST_RETRY)
+                    && self.discovery.get() == Discovery::Looking,
                 is_action,
             })
         })
@@ -463,7 +468,21 @@ impl ChooserStore {
         }));
     }
 
-    pub(crate) fn show_receivers(&self, mut receivers: Vec<Receiver>) {
+    pub(crate) fn discovery_message(&self) -> Option<&'static str> {
+        self.open.with(|open| {
+            let open = open.as_ref().filter(|open| open.kind == Kind::Cast)?;
+            match self.discovery.get() {
+                Discovery::Looking if open.receivers.is_empty() => Some(tr("Looking for TVs…")),
+                Discovery::Complete if open.receivers.is_empty() => Some(tr(
+                    "No TVs found. Check that your TV is on and connected to the same network.",
+                )),
+                Discovery::Failed => Some(tr("Could not look for TVs.")),
+                _ => None,
+            }
+        })
+    }
+
+    pub(crate) fn show_receivers(&self, mut receivers: Vec<Receiver>, discovery: Discovery) {
         if let Some(current) = self.port().active_cast_receiver()
             && !receivers.iter().any(|r| r.id == current.id)
         {
@@ -485,7 +504,20 @@ impl ChooserStore {
         }));
         values.extend(receivers.iter().map(|r| r.id.clone()));
         let list = self.open.with_untracked(|open| {
-            if let Some(open) = open.as_ref().filter(|open| open.kind == Kind::Cast) {
+            let previous = open.as_ref().filter(|open| open.kind == Kind::Cast);
+            let retry = match discovery {
+                Discovery::Complete => receivers.is_empty(),
+                Discovery::Failed => true,
+                Discovery::Looking => {
+                    previous.is_some_and(|open| open.values.iter().any(|v| v == CAST_RETRY))
+                }
+                Discovery::Idle => false,
+            };
+            if retry {
+                labels.push(tr("Try again").to_owned());
+                values.push(CAST_RETRY.to_owned());
+            }
+            if let Some(open) = previous {
                 let mut list = open.list.clone();
                 list.replace_actions(&open.values, &values);
                 list
@@ -493,14 +525,17 @@ impl ChooserStore {
                 Chooser::new(labels.len(), 0)
             }
         });
-        self.open.set(Some(Open {
-            kind: Kind::Cast,
-            list,
-            labels,
-            values,
-            receivers,
-            presented: None,
-        }));
+        batch(|| {
+            self.discovery.set(discovery);
+            self.open.set(Some(Open {
+                kind: Kind::Cast,
+                list,
+                labels,
+                values,
+                receivers,
+                presented: None,
+            }));
+        });
     }
 
     pub(crate) fn close(&self) {
@@ -510,7 +545,7 @@ impl ChooserStore {
                 .open
                 .with_untracked(|open| open.as_ref().is_some_and(|open| open.kind == Kind::AirPlay))
         {
-            (hooks.cast_action)(CastAction::PlayHere);
+            (hooks.cast_action)(CastAction::Cancel);
         }
         self.open.set(None);
         self.remove_missing.set(None);
@@ -525,16 +560,6 @@ impl ChooserStore {
         if self.open.with_untracked(|open| {
             open.as_ref()
                 .is_some_and(|open| matches!(open.kind, Kind::AirPlay | Kind::Cast))
-        }) {
-            self.close();
-        }
-    }
-
-    pub(crate) fn close_if_cast_or_ended(&self) {
-        if self.open.with_untracked(|open| {
-            open.as_ref().is_some_and(|open| {
-                matches!(open.kind, Kind::Cast | Kind::AirPlay | Kind::CastEnded)
-            })
         }) {
             self.close();
         }
@@ -635,6 +660,12 @@ impl ChooserStore {
         let hooks = self.hooks();
         let port = self.port();
         let value = open.values.get(index).cloned().unwrap_or_default();
+        if open.kind == Kind::Cast && value == CAST_RETRY {
+            if self.discovery.get_untracked() != Discovery::Looking {
+                (hooks.cast_action)(CastAction::Retry);
+            }
+            return;
+        }
         if open.kind == Kind::Cast
             && value == "local"
             && untracked(|| (hooks.cast_state)(CastQuery::IsBusy))
@@ -661,14 +692,6 @@ impl ChooserStore {
             Kind::AirPlay => {
                 if !untracked(|| (hooks.cast_state)(CastQuery::IsBusy)) {
                     (hooks.cast_action)(CastAction::PlayHere);
-                }
-            }
-            Kind::CastEnded => {
-                if index == 0
-                    && (hooks.playing_channel)().is_none()
-                    && let Some(channel) = port.find_channel(&value)
-                {
-                    (hooks.resume_after_cast)(channel);
                 }
             }
             Kind::History => {

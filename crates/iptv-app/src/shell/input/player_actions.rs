@@ -4,30 +4,32 @@ use nsh_core::prelude::Owner;
 use super::{Action, Move, Pane, Press, RemoteKey, ViewMode};
 
 pub(super) fn transport(ui: Owner, key: RemoteKey, press: Press, action: Action) -> bool {
-    // Transport keys control the owned receiver even while its destination
-    // picker or another overlay has focus.
-    if crate::root::player::surface(ui) == Some(0)
-        && nsh_core::prelude::untracked(|| crate::root::cast::is_remote(ui))
-        && action == Action::PlayPause
+    if crate::root::player::surface(ui) != Some(0) {
+        return false;
+    }
+    // Transport keys control the owned playback even while an overlay has focus.
+    let cast = crate::root::cast::store(ui);
+    if action == Action::PlayPause
+        && nsh_core::prelude::untracked(|| cast.is_some_and(|cast| cast.is_remote()))
     {
         crate::playback::player_keys::play_pause(ui, key, press);
         return true;
     }
-    if action == Action::Stop
-        && crate::root::player::surface(ui) == Some(0)
-        && nsh_core::prelude::untracked(|| {
-            crate::root::cast::is_remote(ui) || crate::root::cast::is_busy(ui)
-        })
-    {
-        crate::playback::player_keys::stop_playback(ui);
-        return true;
-    }
-    if action == Action::Stop
-        && crate::root::player::surface(ui) == Some(0)
-        && crate::playback::external_player::is_playing(ui)
-    {
-        crate::playback::player_keys::stop_playback(ui);
-        return true;
+    if action == Action::Stop {
+        let interrupted =
+            nsh_core::prelude::untracked(|| cast.is_some_and(|cast| cast.interrupted()));
+        if interrupted {
+            crate::root::chooser::close_if_cast_or_airplay(ui);
+        }
+        if interrupted
+            || nsh_core::prelude::untracked(|| {
+                cast.is_some_and(|cast| cast.is_remote() || cast.is_busy())
+            })
+            || crate::playback::external_player::is_playing(ui)
+        {
+            crate::playback::player_keys::stop_playback(ui);
+            return true;
+        }
     }
     false
 }
@@ -58,10 +60,7 @@ pub(super) fn preview(
             Action::MoveLeft => mv(Move::Left),
             Action::MoveRight => mv(Move::Right),
             Action::Select | Action::ReturnToPlayer => crate::guide::lists::ok(ui),
-            Action::ShowMenu | Action::ShowControls
-                if crate::root::player::playing(ui).is_some()
-                    || crate::playback::on_demand::active(ui) =>
-            {
+            Action::ShowMenu | Action::ShowControls if crate::root::player::can_return(ui) => {
                 crate::root::chrome::apply(
                     ui,
                     crate::root::chrome::ChromeCommand::ApplyMode(

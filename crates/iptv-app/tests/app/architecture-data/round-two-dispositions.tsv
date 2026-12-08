@@ -6,9 +6,7 @@ backup	shared	BackupHooks::on_settings_changed	B2	reaction	traced	shell/app.rs:3
 backup	shell	Overlay::RestoreReview.accessibility_covered	stay	read-fact	traced	shell/app.rs:1113	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 cast	chooser	close	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 cast	chooser	close_if_cast_or_airplay	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
-cast	chooser	close_if_cast_or_ended	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
-cast	chooser	open::CastChooserAction::OpenAirPlay	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
-cast	chooser	open::CastChooserAction::OpenCastEnded	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
+cast	chooser	open	stay	command	source-traced		Open the AirPlay chooser through the existing chooser owner.
 cast	chooser	open_kind_untracked	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 cast	chooser	show_receivers	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 cast	chrome	touched	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
@@ -20,6 +18,7 @@ cast	multiview	is_open	stay	read-fact	prior-independent-audit		Keep the independ
 cast	pip	in_window	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 cast	play_bar	shows	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 cast	player	PlaybackFacts::can_cast_live	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
+cast	player	PlaybackFacts::has_active_playback	stay	read-fact	source-traced		Use active playback to clear recovery after a successful handoff to the local player.
 cast	player	PlaybackFacts::is_paused	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 cast	player	PlaybackFacts::main_stream_key	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 cast	player	PlaybackFacts::playing_channel	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
@@ -50,16 +49,18 @@ channels_list	shell	Overlay::ChannelList.accessibility_hidden	stay	read-fact	tra
 chooser	cast	airplay_picker	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	cast	destination_selected	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 chooser	cast	is_busy	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
-chooser	cast	play_here	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
+chooser	cast	local_action::CastAction::Cancel	stay	command	source-traced		Cancel a cast retry through its owner so it cannot start local playback.
+chooser	cast	local_action::CastAction::PlayHere	stay	command	source-traced		Use the cast owner to hand playback back to the sender.
+chooser	cast	open	stay	command	source-traced		Restart receiver discovery through the existing cast owner.
 chooser	cast	select	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 chooser	cast	show_receivers::receivers	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
+chooser	cast	store	stay	root-workflow	source-traced		Resolve the window's cast owner once before dispatching a chooser action.
 chooser	chrome	touched	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	guide	GuideFacts::channel_number	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 chooser	guide	focus_now_untracked	stay	command	prior-independent-audit		Keep the named action on the owner that carries it out.
 chooser	guide	open_remove_missing::heading	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	guide	open_remove_missing::keys	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	guide	open_remove_missing::labels	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
-chooser	live_tune	cast_return	stay	command	source-traced	root/chooser.rs:59; root/live_tune.rs:186–199	Preserve the entry point and order restored by #641.
 chooser	live_tune	play_recent	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 chooser	panels	touch_zap_touched	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 chooser	play_bar	estimated_height	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
@@ -68,7 +69,6 @@ chooser	playback	PresentedHooks::entries	stay	reaction	traced	playback/picker.rs
 chooser	playback	PresentedHooks::initial_focus	stay	read-fact	traced	playback/picker.rs:246; stores/chooser.rs:430-434; playback/picker.rs:240	Playback supplies focus once when opening the session.
 chooser	playback	PresentedHooks::pick	stay	command	traced	playback/picker.rs:248; stores/chooser.rs:562-570,574-616; playback/picker.rs:240	Playback interprets and dispatches the chosen token after the session closes.
 chooser	playback	PresentedHooks::title	stay	read-fact	traced	playback/picker.rs:247; stores/chooser.rs:334-347; playback/picker.rs:240	Playback supplies the live localized picker title.
-chooser	player	PlaybackFacts::main_stream_key_untracked	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	player	playing_untracked	stay	read-fact	prior-independent-audit		Keep the independent supplied input and its current tracking.
 chooser	runtime	schedule	stay	command	prior-independent-audit		Retain this named dependency on the current owner pending consumer review.
 chooser	shared	data_version	stay	reaction	prior-independent-audit		Keep the owner subscription and the action it wakes.
@@ -182,9 +182,8 @@ guide	organization	read_screen	stay	read-fact	source-anchor	root/organization.rs
 guide	panels	show_playing	stay	command	source-anchor	root/guide.rs:50	Keep the named request so its owning feature performs the action.
 guide	playback	browse_playback::activity	stay	command	traced	root/guide.rs:101; playback/browse_playback.rs:175	The caller reaches playback::browse_playback::activity on the originating window through the listed callback route. Keep the operation when replacing its Owner argument.
 guide	playback	browse_playback::dragged	stay	command	traced	root/guide.rs:100; playback/browse_playback.rs:171	The caller reaches playback::browse_playback::dragged on the originating window through the listed callback route. Keep the operation when replacing its Owner argument.
-guide	player	PlaybackFacts::has_active_playback	stay	read-fact	source-anchor	root/guide.rs:38	Keep the foreign value, with the current tracked or untracked access.
-guide	player	PlaybackFacts::has_active_playback_untracked	stay	read-fact	source-anchor	stores/player.rs:81; root/guide.rs:16–134	Keep the foreign value, with the current tracked or untracked access.
 guide	player	backdrop_clear	stay	read-fact	source-anchor	root/guide.rs:35	Keep the foreign value, with the current tracked or untracked access.
+guide	player	can_return	stay	read-fact	source-traced		Keep the preview reachable when the player retains an interrupted cast.
 guide	player	layout_rect	stay	read-fact	source-anchor	root/player.rs:217; root/guide.rs:16–134	Keep the foreign value, with the current tracked or untracked access.
 guide	player	playback	stay	reaction	source-anchor	root/guide.rs:100	Keep the existing reaction and its tracked/untracked boundary.
 guide	player	playing	stay	read-fact	source-anchor	root/guide.rs:79	Keep the foreign value, with the current tracked or untracked access.
@@ -499,12 +498,13 @@ play_bar	shared	guide_data	stay	read-fact	source-anchor	root/play_bar.rs:148	Kee
 play_bar	shell	overlays::overlay_open	stay	read-fact	source-anchor	root/play_bar.rs:47	Keep the foreign value, with the current tracked or untracked access.
 play_bar	vod	returns_to	stay	read-fact	source-anchor	root/play_bar.rs:62	Keep the foreign value, with the current tracked or untracked access.
 playback	cast	airplay_picker	stay	root-workflow	proposal		caller holds only its window
-playback	cast	hold_paused	stay	command	proposal		caller holds only its window
+playback	cast	clear_interruption	stay	command	source-traced		Clear cast recovery when explicitly stopping the player.
 playback	cast	is_remote	stay	read-fact	traced	playback/player_keys.rs:195; stores/cast.rs:321	caller holds only its window
 playback	cast	local_blocked	stay	command	proposal		caller holds only its window
-playback	cast	paused_now	stay	root-workflow	proposal		caller holds only its window
+playback	cast	paused	stay	read-fact	source-traced		Use the cast-aware pause state to render the current transport action.
 playback	cast	set_paused	stay	command	proposal		caller holds only its window
 playback	cast	stop	stay	command	traced	playback/player_keys.rs:196; stores/cast.rs:566	caller holds only its window
+playback	cast	store	stay	root-workflow	source-traced		Find the window's cast owner to clear the interrupted session.
 playback	channels_list	close	stay	command	traced	playback/browse_playback.rs:278; stores/channels_list.rs:222	caller holds only its window
 playback	channels_list	follow	stay	command	traced	playback/browse_playback.rs:232; stores/channels_list.rs:227	caller holds only its window
 playback	channels_list	is_open	stay	read-fact	traced	playback/browse_playback.rs:277; stores/channels_list.rs:103	caller holds only its window
@@ -676,7 +676,6 @@ playback	player	report_interruption	stay	command	proposal		caller holds only its
 playback	player	seek_target	stay	read-fact	traced	playback/seek.rs:89; stores/player.rs:237	caller holds only its window
 playback	player	seek_target_untracked	stay	read-fact	traced	playback/seek.rs:232; playback/seek.rs:150; playback/seek.rs:111; stores/player.rs:241	caller holds only its window
 playback	player	surface	stay	read-fact	traced	playback/player_keys.rs:184; stores/player.rs:184	caller holds only its window
-playback	player	synthetic_url	stay	command	proposal		caller holds only its window
 playback	player	touch_zapped_untracked	stay	read-fact	traced	playback/browse_playback.rs:216; stores/player.rs:233	caller holds only its window
 playback	player_windows	admit_auxiliary	stay	command	proposal		caller holds only its window
 playback	player_windows	any_open	stay	command	proposal		caller holds only its window
@@ -895,11 +894,14 @@ shell	backup	picks_files	stay	command	proposal		Keep the named action on the own
 shell	backup	report_pickers	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	backup	request_restore	W	command	proposal	root/backup.rs	Use the typed window's store while preserving this operation and its closed-window result.
 shell	cast	airplay_picker	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
+shell	cast	clear_interruption	stay	command	source-traced		Clear recovery when the local player accepts a new session.
 shell	cast	hooks	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
+shell	cast	interrupted	stay	read-fact	source-traced		Route media Stop to the player while an interrupted cast is recoverable.
 shell	cast	is_busy	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	cast	is_remote	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	cast	pairing_action	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
-shell	cast	pairing_open	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	cast	prompt	stay	read-fact	source-traced		Use the pairing prompt state for the existing modal routing.
+shell	cast	store	stay	root-workflow	source-traced		Resolve the window's cast owner once for transport dispatch.
 shell	channels_list	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	channels_list	build_channels_list_store	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	channels_list	close	stay	command	proposal		Keep the named action on the owner that carries it out.
@@ -908,6 +910,7 @@ shell	channels_list	key	stay	command	proposal		Retain this named dependency on t
 shell	channels_list	state	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	chooser	build_chooser_store	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	chooser	close	stay	command	proposal		Keep the named action on the owner that carries it out.
+shell	chooser	close_if_cast_or_airplay	stay	command	source-traced		Dismiss the destination picker when media Stop clears recovery.
 shell	chooser	focus_leave	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	chooser	is_any_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	chooser	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
@@ -1126,7 +1129,6 @@ shell	playback	multiview::is_open	stay	read-fact	proposal		Keep the independent 
 shell	playback	multiview::key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	multiview::mounted	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	multiview::resume	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
-shell	playback	on_demand::active	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	on_demand::flush	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	picker::Picker::new	C	root-workflow	traced	shell/app.rs:534–542,808–816; playback/picker.rs:86–105	Implemented in #652 (dbaec428). Main and Secondary installers supply their own chooser and the corresponding shared handle.
 shell	playback	pip::beside_app	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
@@ -1153,13 +1155,15 @@ shell	playback	player_windows::open_window	stay	command	proposal		Keep the named
 shell	playback	player_windows::open_window_from_focused	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	playback	player_windows::windows	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	touch_zap::Gesture::new	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	player	PlaybackFacts::has_active_playback	stay	read-fact	source-traced		Keep the recovery flag only while playback is still interrupted.
+shell	player	PlaybackFacts::playing_channel	stay	read-fact	source-traced		Close a pending firewall prompt when its live playback ends.
 shell	player	backdrop_clear	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	player	build_player_store	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	player	build_secondary_player_store	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
+shell	player	can_return	stay	read-fact	source-traced		Keep existing back and return routes available after cast loss.
 shell	player	command::PlayerCommand::CancelPendingZap	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	player	layer	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	player	playing	stay	reaction	proposal		Keep the owner subscription and the action it wakes.
-shell	player	playing_untracked	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	player	surface	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playlists	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playlists	close	stay	command	proposal		Keep the named action on the owner that carries it out.

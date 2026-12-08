@@ -517,7 +517,7 @@ pub(crate) fn bind_categories(ui: nsh_core::prelude::Owner) {
 pub fn bind(ui: nsh_core::prelude::Owner) {
     bind_categories(ui);
     effect(move || {
-        let available = crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback())
+        let available = crate::root::player::can_return(ui)
             && matches!(
                 crate::root::chrome::mode(ui),
                 crate::ViewMode::Guide | crate::ViewMode::Fullscreen
@@ -540,7 +540,7 @@ pub fn navigate(ui: nsh_core::prelude::Owner, m: Move) {
     {
         let moved = crate::root::guide::focus_preview(
             ui,
-            crate::root::player::facts(ui).is_some_and(|f| f.has_active_playback_untracked()),
+            nsh_core::prelude::untracked(|| crate::root::player::can_return(ui)),
         );
         if moved {
             return;
@@ -671,8 +671,7 @@ fn follow(ui: nsh_core::prelude::Owner, outcome: Outcome) {
         Outcome::Committed if crate::root::guide::focus_untracked(ui).hint => arm_hint(ui),
         Outcome::Watch => crate::root::live_tune::watch_focused(ui),
         Outcome::ReturnToPlayer
-            if crate::root::player::facts(ui)
-                .is_some_and(|f| f.has_active_playback_untracked()) =>
+            if nsh_core::prelude::untracked(|| crate::root::player::can_return(ui)) =>
         {
             crate::root::chrome::apply(
                 ui,

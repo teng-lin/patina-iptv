@@ -1,4 +1,9 @@
 //! Bounded callbacks for one Android foreground-service lease.
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use iptv_core::cast::Command;
 use tokio::sync::{mpsc, watch};
 
@@ -13,6 +18,7 @@ pub(super) enum ServiceState {
 pub(super) struct HostEvents {
     pub(super) state: watch::Sender<ServiceState>,
     pub(super) commands: mpsc::Sender<Command>,
+    pub(super) viewer_stopped: Arc<AtomicBool>,
 }
 
 impl HostEvents {
@@ -27,7 +33,10 @@ impl HostEvents {
                     true
                 });
             }
-            1 => {
+            1 | 5 => {
+                if event == 5 {
+                    self.viewer_stopped.store(true, Ordering::Release);
+                }
                 // Terminal events cannot be displaced by queued key repeats.
                 self.state.send_replace(ServiceState::Stopped);
             }
@@ -60,20 +69,31 @@ mod tests {
     fn lease_startup_failure_is_distinct_from_stop() {
         let (state, status) = watch::channel(ServiceState::Pending);
         let (commands, _) = mpsc::channel(1);
-        let events = HostEvents { state, commands };
+        let viewer_stopped = Arc::new(AtomicBool::new(false));
+        let events = HostEvents {
+            state,
+            commands,
+            viewer_stopped: Arc::clone(&viewer_stopped),
+        };
         events.notify(4);
         events.notify(0);
         assert_eq!(*status.borrow(), ServiceState::StartFailed);
         events.notify(1);
         events.notify(4);
         assert_eq!(*status.borrow(), ServiceState::Stopped);
+        assert!(!viewer_stopped.load(Ordering::Acquire));
     }
 
     #[test]
     fn host_stop_survives_a_full_command_queue_and_a_late_ready() {
         let (state, status) = watch::channel(ServiceState::Pending);
         let (commands, mut received) = mpsc::channel(1);
-        let events = HostEvents { state, commands };
+        let viewer_stopped = Arc::new(AtomicBool::new(false));
+        let events = HostEvents {
+            state,
+            commands,
+            viewer_stopped: Arc::clone(&viewer_stopped),
+        };
 
         events.notify(2);
         assert!(received.try_recv().is_err());
@@ -81,9 +101,11 @@ mod tests {
         assert_eq!(*status.borrow(), ServiceState::Ready);
         events.notify(2);
         events.notify(3);
+        events.notify(5);
         events.notify(1);
         events.notify(0);
         assert_eq!(*status.borrow(), ServiceState::Stopped);
+        assert!(viewer_stopped.load(Ordering::Acquire));
         assert_eq!(received.try_recv().unwrap(), Command::Play);
         events.notify(3);
         assert!(received.try_recv().is_err());

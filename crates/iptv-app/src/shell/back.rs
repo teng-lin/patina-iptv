@@ -320,7 +320,9 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 true
             }
             // Hint, past program → now, guide → groups → rail → leave.
-            (ViewMode::Overlay, _, _) if crate::root::player::playing_untracked(ui).is_some() => {
+            (ViewMode::Overlay, _, _)
+                if nsh_core::prelude::untracked(|| crate::root::player::can_return(ui)) =>
+            {
                 crate::root::chrome::apply(
                     ui,
                     crate::root::chrome::ChromeCommand::ApplyMode(mode::Action::Back),

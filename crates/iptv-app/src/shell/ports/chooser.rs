@@ -29,10 +29,6 @@ impl ChooserPort for LiveChooserPort {
         }
     }
 
-    fn find_channel(&self, key: &str) -> Option<usize> {
-        self.runtime.schedule().find_channel(key)
-    }
-
     fn history_entries(
         &self,
         playing: Option<usize>,

@@ -128,6 +128,7 @@ fn row(store: ChooserStore, kit: Kit, touch: TouchHook, size: Scale, at: Positio
             let is_action = row.as_ref().is_some_and(|r| r.is_action);
             AccessibilityState {
                 selected,
+                disabled: row.as_ref().is_some_and(|r| r.disabled),
                 checked: (!is_action).then_some(if selected {
                     Checked::True
                 } else {
@@ -197,6 +198,20 @@ fn panel(
             .py(move || size.px(8.0)),
         )
         .child(if leave { view() } else { airplay_slot() })
+        .child(when(
+            move || !leave && store.discovery_message().is_some(),
+            move || {
+                let message = computed(move || store.discovery_message());
+                effect(move || {
+                    if let Some(message) = message.get() {
+                        announce_for_accessibility(message);
+                    }
+                });
+                ui_kit::caption(size, move || message.get().unwrap_or_default().to_owned())
+                    .px(move || size.px(list_rows::INSET))
+                    .py(move || size.px(4.0))
+            },
+        ))
         .child(
             nsh_core::element::list(count, move |at| row(store, kit, touch, size, at))
                 // Preserve a press across updates to the action list.

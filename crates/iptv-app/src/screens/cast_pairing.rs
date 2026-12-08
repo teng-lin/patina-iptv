@@ -52,7 +52,7 @@ pub(crate) fn layer(
     hidden: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     when(
-        move || store.pairing_open(),
+        move || store.prompt().is_some(),
         move || {
             let scale = Scale::new();
             let (outer, card) = frame_kit(kit, scale);
@@ -84,7 +84,8 @@ fn firewall_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> 
             })
         )
     };
-    let help = move || store.firewall_help();
+    let firewall = computed(move || store.firewall_help());
+    let help = move || firewall.get().map(|(help, _)| help);
     let continues = move || help().is_some_and(|h| h.then.is_some());
     let finish = move || store.pairing_action(PairingAction::FinishFirewall);
     view()
@@ -114,13 +115,13 @@ fn firewall_card(store: CastStore, kit: Kit, touch: TouchHook, scale: Scale) -> 
                 .rounded(px(crate::theme::RADIUS))
                 .bg(crate::tint(0x000000, 0x60))
                 .child(ui_kit::caption(scale, move || {
-                    help().map_or_else(String::new, |h| {
-                        firewall_commands_for(&h, store.firewall_kind())
+                    firewall.get().map_or_else(String::new, |(help, kind)| {
+                        firewall_commands_for(&help, kind)
                     })
                 })),
         )
         .child(ui_kit::caption(scale, move || {
-            help().map_or_else(String::new, |h| firewall_notes(&h, store.firewall_kind()))
+            firewall.get().map_or_else(String::new, |(help, kind)| firewall_notes(&help, kind))
         }))
         .child(
             view()

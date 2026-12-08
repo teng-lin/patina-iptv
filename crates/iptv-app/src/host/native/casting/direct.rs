@@ -272,6 +272,8 @@ impl Handoff {
             flow: tokio::sync::Mutex::new(flow),
             #[cfg(target_os = "android")]
             service: Mutex::new(None),
+            #[cfg(target_os = "android")]
+            viewer_stopped: Arc::clone(&service.viewer_stopped),
         });
         #[cfg(target_os = "android")]
         if let Ok(mut slot) = remote.service.lock() {
@@ -379,9 +381,17 @@ pub(super) struct Playing {
     flow: tokio::sync::Mutex<Flow>,
     #[cfg(target_os = "android")]
     service: std::sync::Mutex<Option<super::android::PlaybackLease>>,
+    #[cfg(target_os = "android")]
+    viewer_stopped: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Remote for Playing {
+    #[cfg(target_os = "android")]
+    fn viewer_stopped(&self) -> bool {
+        self.viewer_stopped
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn controls(&self) -> Option<Controls> {
         Some(Controls::NONE)
     }

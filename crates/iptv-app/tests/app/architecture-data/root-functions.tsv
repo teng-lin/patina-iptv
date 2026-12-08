@@ -14,24 +14,22 @@ root/cast.rs	bump_airplay_menu	entry-point	Both windows build and bind the play 
 root/cast.rs	change	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
 root/cast.rs	close_pairing	entry-point	-
 root/cast.rs	destination_selected	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
-root/cast.rs	hold_paused	feature-operation	-
 root/cast.rs	hooks	builder-or-workflow	-
-root/cast.rs	is_busy	entry-point	-
-root/cast.rs	is_remote	entry-point	-
+root/cast.rs	is_busy	forwarder	-
+root/cast.rs	is_remote	feature-operation	-
 root/cast.rs	local_blocked	feature-operation	-
 root/cast.rs	open	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/cast.rs	pairing_key	entry-point	-
 root/cast.rs	pairing_open	entry-point	-
 root/cast.rs	paused	builder-or-workflow	-
 root/cast.rs	paused_intent	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
-root/cast.rs	paused_now	builder-or-workflow	-
+root/cast.rs	paused_now	feature-operation	-
 root/cast.rs	picker_open	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
-root/cast.rs	play_here	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
-root/cast.rs	select	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
 root/cast.rs	select_airplay	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/cast.rs	set_paused	feature-operation	-
 root/cast.rs	show_airplay_setup	entry-point	Settings::apply_effect retains save_and_notify across the PIN gate; save_and_notify calls this hook.
 root/cast.rs	stop	feature-operation	-
+root/cast.rs	store	feature-operation	-
 root/cast.rs	supports	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/cast.rs	volume	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
 root/channels_list.rs	back	entry-point	-
@@ -51,7 +49,6 @@ root/chooser.rs	Picker::of	builder-or-workflow	-
 root/chooser.rs	build_chooser_store	builder-or-workflow	-
 root/chooser.rs	close	entry-point	-
 root/chooser.rs	close_if_cast_or_airplay	entry-point	The cast callback chain can run during a handoff/retirement. Keep the production entry and its old answer.
-root/chooser.rs	close_if_cast_or_ended	entry-point	The cast callback chain can run during a handoff/retirement. Keep the production entry and its old answer.
 root/chooser.rs	close_silent	feature-operation	-
 root/chooser.rs	is_any_open	entry-point	-
 root/chooser.rs	is_any_open_untracked	entry-point	Both windows build panels; an absent or closed window needs its original answer.
@@ -301,6 +298,7 @@ root/play_bar.rs	used	feature-operation	-
 root/player.rs	backdrop_clear	builder-or-workflow	-
 root/player.rs	build_player_store	builder-or-workflow	-
 root/player.rs	build_secondary_player_store	builder-or-workflow	-
+root/player.rs	can_return	builder-or-workflow	-
 root/player.rs	command	entry-point	-
 root/player.rs	facts	builder-or-workflow	-
 root/player.rs	layout_rect	builder-or-workflow	-
@@ -318,7 +316,6 @@ root/player.rs	seek_target	feature-operation	-
 root/player.rs	seek_target_untracked	feature-operation	-
 root/player.rs	set_surface_channel	feature-operation	-
 root/player.rs	surface	feature-operation	-
-root/player.rs	synthetic_url	feature-operation	-
 root/player.rs	touch_zapped_untracked	feature-operation	-
 root/player.rs	try_player	builder-or-workflow	-
 root/player_windows.rs	admit_auxiliary	feature-operation	-

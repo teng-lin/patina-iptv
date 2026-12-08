@@ -851,6 +851,8 @@ fn player_content(
                         local_panels,
                         crate::root::chrome::kit(local),
                         local_touch,
+                        || false,
+                        || 0.0,
                     ))
                     .child(crate::playback::player_panels::layer(
                         local_panels,

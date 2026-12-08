@@ -61,6 +61,7 @@ impl PlaybackFacts {
         self.main_key.get()
     }
 
+    #[cfg(test)]
     pub(crate) fn main_stream_key_untracked(self) -> Option<String> {
         self.main_key.get_untracked()
     }
@@ -81,16 +82,8 @@ impl PlaybackFacts {
         self.recorded.with(Option::is_some) || self.vod.with(Option::is_some)
     }
 
-    pub(crate) fn is_on_demand_untracked(self) -> bool {
-        self.recorded.with_untracked(Option::is_some) || self.vod.with_untracked(Option::is_some)
-    }
-
     pub(crate) fn has_active_playback(self) -> bool {
         self.playing.get().is_some() || self.is_on_demand()
-    }
-
-    pub(crate) fn has_active_playback_untracked(self) -> bool {
-        self.playing.get_untracked().is_some() || self.is_on_demand_untracked()
     }
 }
 

@@ -123,6 +123,11 @@ pub(crate) fn set_surface_channel(owner: Owner, surface: usize, channel: Option<
     }
 }
 
+pub(crate) fn can_return(owner: Owner) -> bool {
+    facts(owner).is_some_and(|facts| facts.has_active_playback())
+        || crate::root::cast::store(owner).is_some_and(|cast| cast.interrupted())
+}
+
 pub(crate) fn facts(owner: Owner) -> Option<PlaybackFacts> {
     store(owner).map(|s| s.facts())
 }
@@ -184,29 +189,6 @@ pub(crate) fn command(owner: Owner, cmd: PlayerCommand) {
     if let Some(store) = store(owner) {
         store.command(cmd);
     }
-}
-
-#[cfg(debug_assertions)]
-pub(crate) fn synthetic_url(channel: usize, playback: Playback) -> Option<String> {
-    use crate::host::MOCK_SERVER;
-    Some(match playback {
-        Playback::Live => format!("{MOCK_SERVER}/ch{}/index.m3u8", channel % 3),
-        Playback::CatchUp { start, offset } => {
-            let s = crate::wiring::runtime_owner::schedule();
-            let p = s.program_at(channel, start);
-            let utc = iptv_core::guide::unix_of(&*s, p.start) + i64::from(offset);
-            let duration = (p.end - p.start) * 60 - offset;
-            format!(
-                "{MOCK_SERVER}/archive/ch{}/index.m3u8?utc={utc}&duration={duration}",
-                channel % 3
-            )
-        }
-    })
-}
-
-#[cfg(not(debug_assertions))]
-pub(crate) fn synthetic_url(_channel: usize, _playback: Playback) -> Option<String> {
-    None
 }
 
 pub(crate) fn layout_rect(owner: Owner, surface: usize) -> (f32, f32, f32, f32) {
