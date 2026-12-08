@@ -362,25 +362,29 @@ x WHERE x.value=?4))) AND instr(lower(v.name),lower(?5))>0 AND (?6=0 OR (",
     /// title by primary key. Recently added sorts the enabled catalogs by
     /// the provider's added/last-modified time; it never uses release year.
     pub fn vod_discovery(&self, query: DiscoveryQuery) -> Result<DiscoveryPage> {
-        let limit = query.bounded_limit();
-        let (cards, more) = match query.shelf {
+        self.vod_discovery_rows(query.shelf, query.offset, query.bounded_limit())
+    }
+
+    fn vod_discovery_rows(&self, shelf: Shelf, offset: u32, limit: u32) -> Result<DiscoveryPage> {
+        let fetch = i64::from(limit) + 1;
+        let (cards, more) = match shelf {
             Shelf::ContinueWatching => {
                 // The threshold is shared with `Progress::unfinished`.
                 let min = i64::try_from(iptv_core::vod::CONTINUE_MIN_MS).unwrap_or(i64::MAX);
                 let mut s = self.conn.prepare_cached(CONTINUE_WATCHING_SQL)?;
-                let rows = s.query_map(params![limit + 1, query.offset, min], raw_card)?;
+                let rows = s.query_map(params![fetch, offset, min], raw_card)?;
                 cards_page(rows, limit)?
             }
             Shelf::RecentlyAdded => {
                 let mut s = self.conn.prepare_cached(RECENTLY_ADDED_SQL)?;
-                let rows = s.query_map(params![limit + 1, query.offset], raw_card)?;
+                let rows = s.query_map(params![fetch, offset], raw_card)?;
                 cards_page(rows, limit)?
             }
         };
         Ok(DiscoveryPage {
             cards,
             more,
-            start: query.offset,
+            start: offset,
         })
     }
     /// The bounded page of `shelf` holding `key` at its current place
@@ -413,6 +417,46 @@ x WHERE x.value=?4))) AND instr(lower(v.name),lower(?5))>0 AND (?6=0 OR (",
     ) -> Result<DiscoveryPage> {
         self.vod_cancelable(cancel, |store| store.vod_discovery_around(shelf, key))
     }
+    /// Refresh the loaded shelf span in one snapshot, extending it if a
+    /// nearby reorder would move the focused title past the last loaded row.
+    pub fn vod_discovery_window_cancelable(
+        &mut self,
+        shelf: Shelf,
+        anchor: Option<&Key>,
+        start: u32,
+        loaded: u32,
+        cancel: &iptv_import::CancelToken,
+    ) -> Result<DiscoveryPage> {
+        use iptv_core::vod::DISCOVERY_PAGE;
+
+        self.vod_cancelable(cancel, |store| {
+            store.vod_read_snapshot(|store| {
+                let limit = loaded.max(DISCOVERY_PAGE);
+                let rank = anchor
+                    .map(|key| store.vod_discovery_rank(shelf, key))
+                    .transpose()?
+                    .flatten();
+                let Some(rank) = rank else {
+                    let page = store.vod_discovery_rows(shelf, start, limit)?;
+                    return if start > 0 && page.cards.is_empty() {
+                        store.vod_discovery_rows(shelf, 0, limit)
+                    } else {
+                        Ok(page)
+                    };
+                };
+                let offset = if rank < start
+                    || rank.saturating_sub(start.saturating_add(limit)) >= DISCOVERY_PAGE
+                {
+                    DiscoveryQuery::around(shelf, Some(rank)).offset
+                } else {
+                    start
+                };
+                let limit = limit.max(rank.saturating_sub(offset).saturating_add(1));
+                store.vod_discovery_rows(shelf, offset, limit)
+            })
+        })
+    }
+
     /// How many titles precede `key` on `shelf` in its current order (see
     /// [`Store::vod_discovery`]); `None` when the shelf does not list it (a
     /// finished, deleted or disabled title).
@@ -1516,6 +1560,35 @@ mod tests {
                 .unwrap()
         );
     }
+    #[test]
+    fn refreshing_a_loaded_shelf_keeps_its_full_span_and_focused_title() {
+        let (mut store, [a, b]) = large_library(120);
+        let progress = Progress::observed(30_000, Some(120_000), false);
+        for i in 0..120 {
+            let k = key(a, Kind::Movie, &format!("generated-movie-{i:06}"));
+            store.save_vod_progress(&k, None, progress).unwrap();
+            touched(&store, &k, i);
+        }
+        let oldest = key(a, Kind::Movie, "generated-movie-000000");
+        let recent = key(b, Kind::Movie, "generated-movie-000000");
+        store.save_vod_progress(&recent, None, progress).unwrap();
+        touched(&store, &recent, 120);
+        let page = store
+            .vod_discovery_window_cancelable(
+                Shelf::ContinueWatching,
+                Some(&oldest),
+                0,
+                120,
+                &iptv_import::CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(page.start, 0);
+        assert_eq!(page.cards.len(), 121);
+        assert_eq!(page.cards.first().unwrap().key, recent);
+        assert_eq!(page.cards.last().unwrap().key, oldest);
+        assert!(!page.more);
+    }
+
     #[test]
     fn departed_titles_and_recreated_sources_leave_no_stale_progress() {
         let (mut store, [a, b], movies, series) = generated_sources();

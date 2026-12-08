@@ -2,6 +2,7 @@
 pub use crate::Error as StoreError;
 use crate::file_writer::WriteError;
 use iptv_core::add_playlist::{ImportCounts, ImportFailure, ImportProgress};
+use iptv_core::vod::{Category, DiscoveryPage, DiscoveryQuery, Key, Query, Shelf, Source};
 use iptv_epg::{FeedId, UnixTime};
 use iptv_import::CancelToken;
 pub use iptv_library::{
@@ -185,6 +186,46 @@ pub enum ResolveFailure {
     Portal(ImportErrorKind),
     /// The channel has no playable stream.
     Unavailable,
+}
+
+/// A page of the on-demand catalog or a discovery shelf.
+#[derive(Clone)]
+pub enum VodListQuery {
+    Catalog {
+        query: Query,
+        offset: u32,
+        at_least: u32,
+    },
+    Discovery(DiscoveryQuery),
+    Around {
+        shelf: Shelf,
+        key: Key,
+    },
+    DiscoveryWindow {
+        shelf: Shelf,
+        anchor: Option<Key>,
+        start: u32,
+        loaded: u32,
+    },
+}
+
+impl VodListQuery {
+    /// Whether the list reflects the viewer's unfinished playback progress.
+    pub fn continues_watching(&self) -> bool {
+        match self {
+            Self::Catalog { query, .. } => query.continue_watching,
+            Self::Discovery(query) => query.shelf == Shelf::ContinueWatching,
+            Self::Around { shelf, .. } | Self::DiscoveryWindow { shelf, .. } => {
+                *shelf == Shelf::ContinueWatching
+            }
+        }
+    }
+}
+
+/// A list page and the available filters when browsing the catalog.
+pub struct VodListPage {
+    pub page: DiscoveryPage,
+    pub filters: Option<(Vec<Source>, Vec<Category>)>,
 }
 
 /// The maximum number of past program days a stored guide can contain.

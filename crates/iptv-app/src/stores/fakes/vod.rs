@@ -5,14 +5,12 @@ use std::{cell::RefCell, rc::Rc};
 use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::vod::{
-    Card, Details, DiscoveryPage, DiscoveryQuery, Key, Kind, Playing, Progress, Query, Shelf, Sort,
+    Card, DISCOVERY_PAGE, Details, DiscoveryPage, Key, Kind, Playing, Progress, Sort,
 };
 use iptv_library::SourceId;
+use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 
-use crate::stores::{
-    ports::BoxFuture,
-    vod::{CatalogResult, VodPort},
-};
+use crate::stores::{ports::BoxFuture, vod::VodPort};
 
 #[derive(Default)]
 pub(crate) struct FakeVodState {
@@ -21,6 +19,9 @@ pub(crate) struct FakeVodState {
     pub(crate) closed_parental: usize,
     pub(crate) fail_catalog: bool,
     pub(crate) fail_next_catalog: bool,
+    pub(crate) progress_reply: Option<futures_channel::oneshot::Receiver<()>>,
+    pub(crate) list_reply: Option<futures_channel::oneshot::Receiver<()>>,
+    pub(crate) details_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) cards: Vec<Card>,
 }
 
@@ -54,44 +55,69 @@ impl VodPort for FakeVodPort {
     fn reserve_viewing(&self, _surface: usize, _source: SourceId) -> bool {
         true
     }
-    fn vod_discovery_around(
-        &self,
-        _shelf: Shelf,
-        _key: Key,
-    ) -> BoxFuture<Result<DiscoveryPage, ()>> {
-        Box::pin(async { Err(()) })
+    fn queued_progress(&self, query: &ListQuery) -> Option<BoxFuture<()>> {
+        if !query.continues_watching() {
+            return None;
+        }
+        let pending = self.0.borrow_mut().progress_reply.take()?;
+        Some(Box::pin(async move {
+            let _ = pending.await;
+        }))
     }
-    fn vod_discovery(&self, _query: DiscoveryQuery) -> BoxFuture<Result<DiscoveryPage, ()>> {
-        Box::pin(async { Err(()) })
-    }
-    fn vod_catalog_through(
-        &self,
-        query: Query,
-        _through: u32,
-    ) -> BoxFuture<Result<CatalogResult, ()>> {
-        self.vod_catalog(query, 0)
-    }
-    fn vod_catalog(&self, _query: Query, _offset: u32) -> BoxFuture<Result<CatalogResult, ()>> {
+    fn list(&self, query: ListQuery, _await_progress: bool) -> BoxFuture<Result<ListPage, ()>> {
         let mut state = self.0.borrow_mut();
         let fail = state.fail_catalog || std::mem::take(&mut state.fail_next_catalog);
-        let cards = state.cards.clone();
+        let (offset, limit, filters) = match query {
+            ListQuery::Catalog { offset, .. } => {
+                (offset, usize::MAX, Some((Vec::new(), Vec::new())))
+            }
+            ListQuery::Discovery(query) => (query.offset, query.bounded_limit() as usize, None),
+            ListQuery::Around { key, .. } => {
+                let rank = state
+                    .cards
+                    .iter()
+                    .position(|card| card.key == key)
+                    .unwrap_or(0) as u32;
+                (rank - rank % DISCOVERY_PAGE, DISCOVERY_PAGE as usize, None)
+            }
+            ListQuery::DiscoveryWindow { start, loaded, .. } => {
+                (start, loaded.max(DISCOVERY_PAGE) as usize, None)
+            }
+        };
+        let skip = if filters.is_some() {
+            0
+        } else {
+            offset as usize
+        };
+        let cards = state.cards.iter().skip(skip).take(limit).cloned().collect();
+        let more = state.cards.len().saturating_sub(skip) > limit;
+        let pending = state.list_reply.take();
         Box::pin(async move {
+            if let Some(pending) = pending {
+                let _ = pending.await;
+            }
             if fail {
                 Err(())
             } else {
-                Ok((cards, false, Vec::new(), Vec::new()))
+                Ok(ListPage {
+                    page: DiscoveryPage {
+                        cards,
+                        more,
+                        start: offset,
+                    },
+                    filters,
+                })
             }
         })
     }
     fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>> {
-        let item = self
-            .0
-            .borrow()
-            .cards
-            .iter()
-            .find(|card| card.key == key)
-            .cloned();
+        let mut state = self.0.borrow_mut();
+        let item = state.cards.iter().find(|card| card.key == key).cloned();
+        let pending = state.details_reply.take();
         Box::pin(async move {
+            if let Some(pending) = pending {
+                let _ = pending.await;
+            }
             item.map(|item| Details {
                 incarnation: "synthetic".into(),
                 item,

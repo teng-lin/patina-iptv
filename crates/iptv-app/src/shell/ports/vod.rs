@@ -7,12 +7,13 @@ use std::rc::Rc;
 
 use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
-use iptv_core::vod::{Details, DiscoveryPage, DiscoveryQuery, Key, Playing, Query, Shelf, Sort};
+use iptv_core::vod::{Details, Key, Playing, Sort};
 use iptv_runtime::Runtime;
 use iptv_runtime::model::SourceId;
+use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 
 use crate::stores::ports::BoxFuture;
-use crate::stores::vod::{CatalogResult, VodPort};
+use crate::stores::vod::VodPort;
 
 pub(crate) struct LiveVodPort {
     runtime: Rc<Runtime>,
@@ -98,38 +99,19 @@ impl VodPort for LiveVodPort {
         self.runtime.reserve_viewing(surface, source)
     }
 
-    fn vod_discovery_around(&self, shelf: Shelf, key: Key) -> BoxFuture<Result<DiscoveryPage, ()>> {
+    fn queued_progress(&self, query: &ListQuery) -> Option<BoxFuture<()>> {
+        let saved = self.runtime.vod_queued_progress(query)?;
+        Some(Box::pin(saved))
+    }
+
+    fn list(&self, query: ListQuery, await_progress: bool) -> BoxFuture<Result<ListPage, ()>> {
         let runtime = Rc::clone(&self.runtime);
         Box::pin(async move {
             runtime
-                .vod_discovery_around(shelf, key)
+                .vod_list(query, await_progress)
                 .await
                 .map_err(|_| ())
         })
-    }
-
-    fn vod_discovery(&self, query: DiscoveryQuery) -> BoxFuture<Result<DiscoveryPage, ()>> {
-        let runtime = Rc::clone(&self.runtime);
-        Box::pin(async move { runtime.vod_discovery(query).await.map_err(|_| ()) })
-    }
-
-    fn vod_catalog_through(
-        &self,
-        query: Query,
-        through: u32,
-    ) -> BoxFuture<Result<CatalogResult, ()>> {
-        let runtime = Rc::clone(&self.runtime);
-        Box::pin(async move {
-            runtime
-                .vod_catalog_through(query, through)
-                .await
-                .map_err(|_| ())
-        })
-    }
-
-    fn vod_catalog(&self, query: Query, offset: u32) -> BoxFuture<Result<CatalogResult, ()>> {
-        let runtime = Rc::clone(&self.runtime);
-        Box::pin(async move { runtime.vod_catalog(query, offset).await.map_err(|_| ()) })
     }
 
     fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>> {

@@ -461,6 +461,65 @@ fn embedded_stalker_episodes_keep_coordinates_and_reject_forged_or_stale_details
 }
 
 #[test]
+fn episode_details_and_resume_see_queued_watched_marks_and_positions() {
+    use std::{
+        sync::mpsc,
+        task::{Context, Waker},
+    };
+
+    let mut provider = Provider::new(vec![
+        r#"{"js":{"cmd":"ffmpeg https://example.test/generated-episode.ts"}}"#,
+    ]);
+    let (_directory, owner, series) = fixture(&provider.url, vec![2, 4]);
+    let services = owner.services();
+    let details = services
+        .block_on(owner.vod_details(series.clone()))
+        .unwrap();
+    let first = details.episodes[0].key.clone();
+    let second = details.episodes[1].key.clone();
+    let watched = Progress::observed(60_000, Some(60_000), true);
+    let resume = Progress::observed(15_000, Some(60_000), false);
+
+    let (entered, busy) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let _hold = services.call(move |_| {
+        let _ = entered.send(());
+        let _ = held.recv();
+        Ok(())
+    });
+    busy.recv_timeout(Duration::from_secs(5)).unwrap();
+    for (episode, progress) in [(first.clone(), watched), (second.clone(), resume)] {
+        owner.queue_vod_progress(
+            episode,
+            Some(series.clone()),
+            progress,
+            details.incarnation.clone(),
+        );
+    }
+
+    let (updated, playback) = services.block_on(async {
+        let mut updated = std::pin::pin!(owner.vod_details(series));
+        let mut playback = std::pin::pin!(owner.vod_play(details, second.clone(), false));
+        // Drive the reads through parental ancestry checks. A read without
+        // the progress fence has time to take the prior committed snapshot.
+        for _ in 0..4 {
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(updated.as_mut().poll(&mut cx).is_pending());
+            assert!(playback.as_mut().poll(&mut cx).is_pending());
+            services.read(|_| Ok(())).await.unwrap();
+        }
+        release.send(()).unwrap();
+        tokio::join!(updated, playback)
+    });
+    let updated = updated.unwrap();
+    assert_eq!(updated.episodes[0].progress, watched);
+    assert_eq!(updated.episodes[1].progress, resume);
+    assert_eq!(updated.resume_episode, Some(second));
+    assert_eq!(playback.unwrap().0.progress, resume);
+    assert_eq!(provider.finish().len(), 1);
+}
+
+#[test]
 fn native_stalker_season_pages_end_on_empty_and_preserve_opaque_commands() {
     let mut provider = Provider::new(vec![
         r#"{"js":[{"id":"season-three","video_id":"generated-video","is_season":true,"season_number":3}]}"#,

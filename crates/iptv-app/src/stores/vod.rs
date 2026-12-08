@@ -10,8 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::vod::{
-    Card, Category, Details, DiscoveryPage, DiscoveryQuery, Episode, Key, Kind, Playing, Query,
-    Shelf, Sort, Source,
+    Card, Category, Details, DiscoveryQuery, Episode, Key, Kind, Playing, Shelf, Sort,
 };
 use iptv_nav::Action;
 use iptv_presentation::vod::{
@@ -19,12 +18,10 @@ use iptv_presentation::vod::{
     VodState,
 };
 use iptv_runtime::model::SourceId;
+use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 use nsh_core::prelude::*;
 
 use crate::stores::ports::{BoxFuture, TaskPort};
-
-/// Result of a catalog query (cards, has_more, sources, categories).
-pub(crate) type CatalogResult = (Vec<Card>, bool, Vec<Source>, Vec<Category>);
 
 /// Where the viewer is when a playing episode of a series ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,14 +150,8 @@ pub(crate) trait VodPort {
     fn parental_explicitly_blocked(&self, key: &Key) -> bool;
     fn parental_check(&self, key: Key) -> BoxFuture<bool>;
     fn reserve_viewing(&self, surface: usize, source: SourceId) -> bool;
-    fn vod_discovery_around(&self, shelf: Shelf, key: Key) -> BoxFuture<Result<DiscoveryPage, ()>>;
-    fn vod_discovery(&self, query: DiscoveryQuery) -> BoxFuture<Result<DiscoveryPage, ()>>;
-    fn vod_catalog_through(
-        &self,
-        query: Query,
-        through: u32,
-    ) -> BoxFuture<Result<CatalogResult, ()>>;
-    fn vod_catalog(&self, query: Query, offset: u32) -> BoxFuture<Result<CatalogResult, ()>>;
+    fn queued_progress(&self, query: &ListQuery) -> Option<BoxFuture<()>>;
+    fn list(&self, query: ListQuery, await_progress: bool) -> BoxFuture<Result<ListPage, ()>>;
     fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>>;
     fn vod_preview(
         &self,
@@ -228,6 +219,28 @@ impl Default for VodHooks {
     }
 }
 
+#[derive(Default)]
+struct ProgressRefresh {
+    // Paging keeps the screen generation (and pending focus movement). Its
+    // read still takes precedence over a background refresh.
+    foreground_read: u64,
+    // Details and PIN requests change the screen generation while the list
+    // remains the same. A query change or another shelf starts a new list.
+    list: u64,
+    deferred: Option<u64>,
+}
+
+fn publish_list(screen: &mut Screen, generation: u64, list: ListPage, append: bool) {
+    let ListPage { page, filters } = list;
+    if let Some((sources, categories)) = filters {
+        screen.publish_catalog(generation, page, sources, categories, append);
+    } else if append {
+        screen.publish(generation, page.cards, page.more, true);
+    } else {
+        screen.publish_window(generation, page);
+    }
+}
+
 struct Deps {
     port: Rc<dyn VodPort>,
     tasks: Rc<dyn TaskPort>,
@@ -239,6 +252,7 @@ pub(crate) struct VodStore {
     owner: Owner,
     screen: Signal<Screen>,
     deps: Stored<Rc<Deps>>,
+    progress_refresh: Stored<ProgressRefresh>,
 }
 
 impl VodStore {
@@ -250,6 +264,7 @@ impl VodStore {
         Self {
             owner: Owner::current(),
             screen: signal(Screen::default()),
+            progress_refresh: stored(ProgressRefresh::default()),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -737,7 +752,17 @@ impl VodStore {
         match outcome {
             BackOutcome::Closed => deps.port.discovery_cancel(),
             BackOutcome::Reload { through } => self.load(false, Some(through)),
-            BackOutcome::Stay => {}
+            BackOutcome::Stay => {
+                let list = self.progress_refresh.with(|state| state.deferred);
+                if let Some(list) = list {
+                    let tasks = Rc::clone(&deps.tasks);
+                    tasks.spawn(Box::pin(async move {
+                        if self.is_live() {
+                            self.refresh_if_deferred(list, &*deps.port).await;
+                        }
+                    }));
+                }
+            }
         }
         true
     }
@@ -835,10 +860,99 @@ impl VodStore {
         }
     }
 
+    fn begin_list_read(self, replace: bool) -> u64 {
+        self.progress_refresh.with(|progress| {
+            if replace {
+                progress.list = progress.list.wrapping_add(1);
+                progress.deferred = None;
+            }
+            progress.foreground_read = progress.foreground_read.wrapping_add(1);
+            progress.list
+        })
+    }
+
+    async fn refresh_progress(self, list: u64, port: &dyn VodPort) {
+        while self.is_live() {
+            let (current, revision) = self
+                .progress_refresh
+                .with(|state| (state.list, state.foreground_read));
+            if current != list {
+                return;
+            }
+            let read = self.screen.with_untracked(|s| {
+                if !s.open {
+                    return None;
+                }
+                if s.busy || s.details.is_some() {
+                    self.progress_refresh
+                        .with(|state| state.deferred = Some(list));
+                    return None;
+                }
+                let request = if let Some(shelf) = s.shelf {
+                    ListQuery::DiscoveryWindow {
+                        shelf,
+                        anchor: s.focused.clone(),
+                        start: s.start,
+                        loaded: s.end.saturating_sub(s.start),
+                    }
+                } else {
+                    ListQuery::Catalog {
+                        query: s.query.clone(),
+                        offset: 0,
+                        at_least: s.end,
+                    }
+                };
+                Some((request, s.generation, s.focused.clone()))
+            });
+            let Some((request, generation, focus)) = read else {
+                return;
+            };
+            let result = port.list(request, true).await;
+            if !self.is_live() {
+                return;
+            }
+            if self.progress_refresh.with(|state| state.foreground_read) != revision
+                || self.screen.with_untracked(|s| s.generation != generation)
+            {
+                continue;
+            }
+            if let Ok(page) = result {
+                if self.screen.with_untracked(|s| {
+                    s.focused != focus
+                        && s.focused
+                            .as_ref()
+                            .is_some_and(|key| !page.page.cards.iter().any(|card| &card.key == key))
+                }) {
+                    continue;
+                }
+                self.screen.update(|s| {
+                    if s.accepts_reply(generation) && !s.busy {
+                        publish_list(s, generation, page, false);
+                    }
+                });
+            }
+            return;
+        }
+    }
+
+    async fn refresh_if_deferred(self, list: u64, port: &dyn VodPort) {
+        if self.progress_refresh.with(|state| {
+            if state.deferred == Some(list) {
+                state.deferred = None;
+                true
+            } else {
+                false
+            }
+        }) {
+            self.refresh_progress(list, port).await;
+        }
+    }
+
     fn load(self, append: bool, keep: Option<u32>) {
         let Some(deps) = self.deps() else {
             return;
         };
+        let list = self.begin_list_read(!append);
         let (query, shelf, generation, offset, anchor, through) = self.edit(|s| {
             let through = match keep {
                 Some(end) if !append && !s.is_shelf() => end,
@@ -869,44 +983,30 @@ impl VodStore {
             if !self.is_live() || !self.screen.with_untracked(|s| s.accepts_reply(generation)) {
                 return;
             }
-            let result = match (shelf, anchor) {
-                (Some(shelf), Some(key)) => deps
-                    .port
-                    .vod_discovery_around(shelf, key)
-                    .await
-                    .map(|page| (page, None)),
-                (Some(shelf), None) => deps
-                    .port
-                    .vod_discovery(DiscoveryQuery::after(shelf, offset as usize))
-                    .await
-                    .map(|page| (page, None)),
-                (None, _) if through > 0 => {
-                    deps.port.vod_catalog_through(query, through).await.map(
-                        |(cards, more, sources, categories)| {
-                            (
-                                DiscoveryPage {
-                                    cards,
-                                    more,
-                                    start: 0,
-                                },
-                                Some((sources, categories)),
-                            )
-                        },
-                    )
+            let request = match (shelf, anchor) {
+                (Some(shelf), Some(key)) => ListQuery::Around { shelf, key },
+                (Some(shelf), None) => {
+                    ListQuery::Discovery(DiscoveryQuery::after(shelf, offset as usize))
                 }
-                (None, _) => deps.port.vod_catalog(query, offset).await.map(
-                    |(cards, more, sources, categories)| {
-                        (
-                            DiscoveryPage {
-                                cards,
-                                more,
-                                start: offset,
-                            },
-                            Some((sources, categories)),
-                        )
-                    },
-                ),
+                (None, _) => ListQuery::Catalog {
+                    query,
+                    offset,
+                    at_least: through,
+                },
             };
+            let mut queued = if append {
+                None
+            } else {
+                deps.port.queued_progress(&request)
+            };
+            let mut result = deps.port.list(request.clone(), queued.is_none()).await;
+            if result.is_err()
+                && queued.take().is_some()
+                && self.is_live()
+                && self.screen.with_untracked(|s| s.accepts_reply(generation))
+            {
+                result = deps.port.list(request, true).await;
+            }
             if !self.is_live() {
                 return;
             }
@@ -915,15 +1015,7 @@ impl VodStore {
                     return;
                 }
                 match result {
-                    Ok((page, filters)) => {
-                        if let Some((sources, categories)) = filters {
-                            s.publish_catalog(generation, page, sources, categories, append);
-                        } else if append {
-                            s.publish(generation, page.cards, page.more, true);
-                        } else {
-                            s.publish_window(generation, page);
-                        }
-                    }
+                    Ok(list) => publish_list(s, generation, list, append),
                     Err(()) => s.fail(
                         VodMessage::LoadFailed.tag(),
                         if append {
@@ -936,6 +1028,12 @@ impl VodStore {
                     ),
                 }
             });
+            if let Some(queued) = queued {
+                queued.await;
+                self.refresh_progress(list, &*deps.port).await;
+            } else if append {
+                self.refresh_if_deferred(list, &*deps.port).await;
+            }
         }));
     }
 
@@ -949,6 +1047,7 @@ impl VodStore {
         }) else {
             return;
         };
+        let list = self.begin_list_read(false);
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
             if !self.is_live()
@@ -958,7 +1057,7 @@ impl VodStore {
             {
                 return;
             }
-            let result = deps.port.vod_discovery(query).await;
+            let result = deps.port.list(ListQuery::Discovery(query), true).await;
             if !self.is_live() {
                 return;
             }
@@ -967,13 +1066,14 @@ impl VodStore {
                     return;
                 }
                 match result {
-                    Ok(page) => s.finish_previous(generation, start, page, step_up),
+                    Ok(list) => s.finish_previous(generation, start, list.page, step_up),
                     Err(()) => s.fail(
                         VodMessage::LoadFailed.tag(),
                         Operation::Previous { start, step_up },
                     ),
                 }
             });
+            self.refresh_if_deferred(list, &*deps.port).await;
         }));
     }
 
@@ -1127,6 +1227,7 @@ impl VodStore {
         let Some(deps) = self.deps() else {
             return;
         };
+        let list = self.progress_refresh.with(|state| state.list);
         let generation = self.edit(|s| s.begin_details(key.clone()));
         let tasks = Rc::clone(&deps.tasks);
         tasks.spawn(Box::pin(async move {
@@ -1134,6 +1235,7 @@ impl VodStore {
             if !self.is_live() {
                 return;
             }
+            let failed = result.is_err();
             self.screen.update(|s| {
                 if !s.finish_operation(generation) {
                     return;
@@ -1146,6 +1248,9 @@ impl VodStore {
                     ),
                 }
             });
+            if failed {
+                self.refresh_if_deferred(list, &*deps.port).await;
+            }
         }));
     }
 
@@ -1626,6 +1731,177 @@ mod tests {
         store.close();
         store.enforce_parental(|_| false);
         assert!(!store.returns_to_untracked(&key_a));
+    }
+
+    #[test]
+    fn progress_refresh_preserves_a_title_choice_waiting_for_authorization() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let next = card("b");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            ..Default::default()
+        }));
+        let request = Rc::new(RefCell::new(None));
+        let parental = Rc::clone(&request);
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks {
+                    request_parental: Rc::new(move |_, current, done| {
+                        *parental.borrow_mut() = Some((current, done));
+                    }),
+                    ..VodHooks::default()
+                },
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        let (save, waiting) = futures_channel::oneshot::channel();
+        state.borrow_mut().progress_reply = Some(waiting);
+        store.activate_control(Control::Continue);
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 1);
+        store.select(first.key.clone());
+
+        state.borrow_mut().cards.push(next);
+        save.send(()).unwrap();
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 2);
+        let (current, done) = request.borrow_mut().take().unwrap();
+        assert!(current());
+        done();
+        queue.pump();
+        assert!(store.details_item_is(&first.key));
+        owner.dispose();
+    }
+
+    #[test]
+    fn returning_from_details_refreshes_the_list_after_queued_progress_commits() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        let (save, waiting) = futures_channel::oneshot::channel();
+        state.borrow_mut().progress_reply = Some(waiting);
+        store.activate_control(Control::Continue);
+        queue.pump();
+        store.select(first.key.clone());
+        queue.pump();
+        assert!(store.details_item_is(&first.key));
+
+        state.borrow_mut().cards.push(card("b"));
+        save.send(()).unwrap();
+        queue.pump();
+        assert!(store.details_item_is(&first.key));
+        store.back();
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 2);
+        assert_eq!(store.catalog().focused_key, Some(first.key));
+        owner.dispose();
+    }
+
+    #[test]
+    fn progress_refresh_keeps_discovery_pages_loaded_during_the_save() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let cards: Vec<_> = (0..90).map(|id| card(&id.to_string())).collect();
+        let first = cards[0].key.clone();
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards,
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        let (save, waiting) = futures_channel::oneshot::channel();
+        state.borrow_mut().progress_reply = Some(waiting);
+        store.open_shelf(Shelf::ContinueWatching);
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 40);
+        let (page, waiting) = futures_channel::oneshot::channel();
+        state.borrow_mut().list_reply = Some(waiting);
+        store.load_more_if_idle();
+        queue.pump();
+        assert!(store.chrome().busy);
+
+        let recent = card("recent");
+        state.borrow_mut().cards.insert(0, recent.clone());
+        save.send(()).unwrap();
+        queue.pump();
+        assert!(store.chrome().busy);
+        page.send(()).unwrap();
+        queue.pump();
+        assert_eq!(store.catalog().cards_len, 80);
+        assert_eq!(store.catalog().focused_key, Some(first));
+        assert_eq!(store.card_at(0).unwrap().key, recent.key);
+        assert!(!store.chrome().busy);
+        owner.dispose();
+    }
+
+    #[test]
+    fn failed_details_leave_the_visible_catalog_refreshed() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        let (save, waiting) = futures_channel::oneshot::channel();
+        state.borrow_mut().progress_reply = Some(waiting);
+        store.activate_control(Control::Continue);
+        queue.pump();
+
+        let (details, waiting) = futures_channel::oneshot::channel();
+        {
+            let mut state = state.borrow_mut();
+            state.cards.clear();
+            state.details_reply = Some(waiting);
+        }
+        store.select(first.key);
+        queue.pump();
+        assert!(store.chrome().busy);
+        let recent = card("recent");
+        state.borrow_mut().cards.push(recent.clone());
+        save.send(()).unwrap();
+        queue.pump();
+        details.send(()).unwrap();
+        queue.pump();
+        assert_eq!(store.chrome().error, Some(VodMessage::DetailsUnavailable));
+        assert_eq!(store.card_at(0).unwrap().key, recent.key);
+        owner.dispose();
     }
 
     #[test]

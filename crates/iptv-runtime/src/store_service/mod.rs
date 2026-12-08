@@ -1098,7 +1098,7 @@ impl Services {
                     &owner.epochs,
                     epoch,
                     connection,
-                    || owner.open_lane(epoch),
+                    || owner.open_analysis(epoch),
                     operation,
                 ));
             }))
@@ -1271,6 +1271,17 @@ impl Service {
         } else {
             self.open_reader(epoch)
         }
+    }
+
+    /// Open a cold analysis lane from the normal reader's migrated store.
+    /// Once the reader is open, first use of analysis can proceed during a write.
+    fn open_analysis(self: &Arc<Self>, epoch: u64) -> Result<Store, StoreError> {
+        if self.shared {
+            return self.open_store();
+        }
+        let owner = self.clone();
+        self.reader
+            .wait(move |connection| owner.read(epoch, connection, Store::open_reader))?
     }
 
     /// The reader's connection, made by the writer from its own open store

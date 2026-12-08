@@ -296,6 +296,63 @@ fn desktop_clicks_through_continue_watching_and_recently_added() {
 }
 
 #[test]
+fn continue_watching_refreshes_without_reopening_after_a_queued_save() {
+    let Some(home) = isolated!() else { return };
+    let (_server, _) = seed_discovery(&home);
+    let idiom = nsh_core::platform::Idiom::Desktop;
+    let mut app = Headless::start(engine(idiom)).unwrap();
+    let props = observe_props(&mut app);
+    step(app.wait_for("id:guide-row >> text:Generated live"));
+    crate::browse_fixture::open_rail_item(&mut app, "Movies");
+    let brook = "label:/^Generated Brook · Generated alpha/";
+    step(app.wait_for(brook));
+    step(app.press(brook));
+    step(app.wait_for("text:Play from beginning"));
+    step(app.press("text:Play"));
+    step(app.wait_outside(
+        "the previously unwatched movie is playing",
+        Duration::from_secs(10),
+        || {
+            props.lock().unwrap().get("source").is_some_and(|source| {
+                source["url"]
+                    .as_str()
+                    .is_some_and(|url| url.contains("/generated-alpha/generated-pass/11.mp4"))
+            })
+        },
+    ));
+
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(crate::isolated::scaled_duration(Duration::from_secs(5))));
+    app.engine().control().dispatch_event(
+        player(&app),
+        EventKind::NativeEvent,
+        EventPayload::Native {
+            name: "timeline".into(),
+            data: json!({
+                "token":props.lock().unwrap()["source"]["token"],
+                "seekId":0,
+                "ms":37000,
+                "durationMs":120000,
+                "seekable":true
+            }),
+        },
+    );
+    app.settle();
+    back_from_player(&mut app, idiom);
+    step(app.wait_for("text:Play from beginning"));
+    step(app.press("id:vod-screen >> label:Close"));
+    step(app.wait_for("id:vod-continue"));
+    step(app.press("id:vod-screen >> label:Close"));
+    step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+    crate::browse_fixture::open_rail_item(&mut app, "Continue watching");
+    step(app.wait_for("text:/^Generated Aurora · Film · Generated beta/"));
+    let saved = "text:/^Generated Brook · Film · Generated alpha/";
+    assert_eq!(app.screen().count(saved).unwrap(), 0);
+    writer.release();
+    step(app.wait_for(saved));
+}
+
+#[test]
 fn tv_remote_retries_failed_details_and_playback_exactly() {
     let Some(home) = isolated!() else { return };
     recover(home, nsh_core::platform::Idiom::Tv);
@@ -890,11 +947,7 @@ fn recover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     }
 }
 
-/// Two generated Xtream playlists on one local mock server carry the same
-/// movie and series ids and titles. Progress saved on both appears together
-/// in Continue watching, each with its playlist's name; choosing the newer
-/// one resumes it through details on the persistent player surface.
-fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::Key>) {
     let server = Server::start(&[("/player_api.php", "{}".into())]);
     let root = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&root).unwrap();
@@ -978,6 +1031,16 @@ fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
         )
         .unwrap();
     drop(store);
+    (server, keys)
+}
+
+/// Two generated Xtream playlists on one local mock server carry the same
+/// movie and series ids and titles. Progress saved on both appears together
+/// in Continue watching, each with its playlist's name; choosing the newer
+/// one resumes it through details on the persistent player surface.
+fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    let (_server, keys) = seed_discovery(&home);
+    let path = crate::isolated::data_dir(home.path()).join("iptv.sqlite");
     let mut config = engine(idiom);
     if idiom == nsh_core::platform::Idiom::Pad {
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());

@@ -57,4 +57,25 @@ impl VodRepo {
             .analyze(move |store| store.vod_discovery_around_cancelable(shelf, &key, &cancel))
             .await
     }
+
+    pub(crate) async fn discovery_window(
+        self,
+        shelf: Shelf,
+        anchor: Option<Key>,
+        start: u32,
+        loaded: u32,
+        cancel: CancelToken,
+    ) -> Result<DiscoveryPage, StoreError> {
+        self.services
+            .analyze(move |store| {
+                store.vod_discovery_window_cancelable(
+                    shelf,
+                    anchor.as_ref(),
+                    start,
+                    loaded,
+                    &cancel,
+                )
+            })
+            .await
+    }
 }

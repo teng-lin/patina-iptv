@@ -1,17 +1,33 @@
 //! On-demand catalog and playback. Credentials and ephemeral provider links stay here.
 #[cfg(all(test, feature = "native"))]
 mod recovery_tests;
+use crate::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 use crate::{Error, Runtime};
 use iptv_core::{
     playback::PlaySource,
-    vod::{Card, Details, Episode, Key, Kind, Progress, Query},
+    vod::{
+        Card, Category, Details, DiscoveryPage, DiscoveryQuery, Episode, Key, Kind, Progress,
+        Query, Shelf, Source,
+    },
 };
+use iptv_import::CancelToken;
 use iptv_library::SourceId;
 use iptv_providers::{
     model::{SourceConfig, StreamLocator},
     xtream::XtreamClient,
 };
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    future::{Future, poll_fn},
+    pin::pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Poll,
+};
+use tokio::sync::watch;
+
 #[derive(Clone)]
 struct Entry {
     incarnation: String,
@@ -27,17 +43,69 @@ type PlaybackCompletion = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
+#[derive(Clone)]
+struct PendingProgress {
+    saved: watch::Receiver<()>,
+    queued: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct ProgressWrites {
+    // FIFO completion of the latest save also fences all earlier positions.
+    latest: Option<PendingProgress>,
+    by_key: BTreeMap<Key, watch::Receiver<()>>,
+}
+
+type CatalogResult = (Vec<Card>, bool, Vec<Source>, Vec<Category>);
+
 #[derive(Default)]
 pub(crate) struct State {
     entries: Mutex<BTreeMap<Key, Entry>>,
     sessions: Mutex<BTreeMap<i64, (SourceConfig, iptv_providers::stalker::StalkerSession)>>,
     /// The discovery read in progress: one shelf is shown at a time, so a
     /// newer read, a closed shelf or a closed application cancels it.
-    discovery: Mutex<Option<iptv_import::CancelToken>>,
+    discovery: Mutex<Option<CancelToken>>,
+    progress_writes: Mutex<ProgressWrites>,
     #[cfg(test)]
     playback_completion: Mutex<Option<PlaybackCompletion>>,
 }
 impl State {
+    async fn wait_for_progress(
+        &self,
+        key: Option<&Key>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<(), Error> {
+        let pending = {
+            let writes = self
+                .progress_writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match key {
+                Some(key) => writes.by_key.get(key),
+                None => writes.latest.as_ref().map(|latest| &latest.saved),
+            }
+            .filter(|saved| saved.has_changed().is_ok())
+            .cloned()
+        };
+        let Some(mut pending) = pending else {
+            return Ok(());
+        };
+        // The writer drops the sender whether the save commits or fails.
+        let Some(cancel) = cancel else {
+            let _ = pending.changed().await;
+            return Ok(());
+        };
+        let mut saved = pin!(pending.changed());
+        let mut canceled = pin!(cancel.canceled());
+        poll_fn(|cx| {
+            if canceled.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(unavailable()));
+            }
+            saved.as_mut().poll(cx).map(|_| Ok(()))
+        })
+        .await
+    }
+
     /// A token for a new discovery read, canceling the one before.
     fn begin_discovery(&self) -> iptv_import::CancelToken {
         let token = iptv_import::CancelToken::new();
@@ -137,21 +205,10 @@ impl Runtime {
             context.update_stalker_session(session.clone());
         }
     }
-    pub async fn vod_catalog(
-        &self,
-        query: Query,
-        offset: u32,
-    ) -> Result<
-        (
-            Vec<Card>,
-            bool,
-            Vec<iptv_core::vod::Source>,
-            Vec<iptv_core::vod::Category>,
-        ),
-        Error,
-    > {
-        self.vod_catalog_pages(query, offset, 1).await
+    pub async fn vod_catalog(&self, query: Query, offset: u32) -> Result<CatalogResult, Error> {
+        self.vod_catalog_pages(query, offset, 1, true).await
     }
+
     /// The catalog from its top, a page at a time until it holds at
     /// least `through` titles (or ends), with its filter choices. A list
     /// read again after the player (its progress changed) keeps the titles
@@ -162,31 +219,20 @@ impl Runtime {
         &self,
         query: Query,
         through: u32,
-    ) -> Result<
-        (
-            Vec<Card>,
-            bool,
-            Vec<iptv_core::vod::Source>,
-            Vec<iptv_core::vod::Category>,
-        ),
-        Error,
-    > {
-        self.vod_catalog_pages(query, 0, through.max(1)).await
+    ) -> Result<CatalogResult, Error> {
+        self.vod_catalog_pages(query, 0, through.max(1), true).await
     }
+
     async fn vod_catalog_pages(
         &self,
         query: Query,
         offset: u32,
         at_least: u32,
-    ) -> Result<
-        (
-            Vec<Card>,
-            bool,
-            Vec<iptv_core::vod::Source>,
-            Vec<iptv_core::vod::Category>,
-        ),
-        Error,
-    > {
+        await_progress: bool,
+    ) -> Result<CatalogResult, Error> {
+        if await_progress && query.continue_watching {
+            self.vod.wait_for_progress(None, None).await?;
+        }
         let mut result = self
             .services()
             .vod()
@@ -195,6 +241,91 @@ impl Runtime {
         self.vod_redact_protected(&mut result.0).await?;
         Ok(result)
     }
+
+    /// A Continue Watching save still queued behind writer work. The
+    /// browser can render a committed snapshot while it waits for this save.
+    pub fn vod_queued_progress(
+        &self,
+        query: &ListQuery,
+    ) -> Option<impl Future<Output = ()> + use<>> {
+        if !query.continues_watching() {
+            return None;
+        }
+        let mut saved = self
+            .vod
+            .progress_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .latest
+            .as_ref()
+            .filter(|latest| {
+                latest.queued.load(Ordering::Relaxed) && latest.saved.has_changed().is_ok()
+            })?
+            .saved
+            .clone();
+        Some(async move {
+            let _ = saved.changed().await;
+        })
+    }
+
+    /// Read a catalog or shelf page independently of queued saves when
+    /// `await_progress` is false. The caller can then refresh after the save.
+    pub async fn vod_list(
+        &self,
+        request: ListQuery,
+        await_progress: bool,
+    ) -> Result<ListPage, Error> {
+        let page = match request {
+            ListQuery::Catalog {
+                query,
+                offset,
+                at_least,
+            } => {
+                let (cards, more, sources, categories) = self
+                    .vod_catalog_pages(query, offset, at_least.max(1), await_progress)
+                    .await?;
+                return Ok(ListPage {
+                    page: DiscoveryPage {
+                        cards,
+                        more,
+                        start: offset,
+                    },
+                    filters: Some((sources, categories)),
+                });
+            }
+            ListQuery::Discovery(query) => {
+                self.vod_discovery_with_progress(query, await_progress)
+                    .await?
+            }
+            ListQuery::Around { shelf, key } => {
+                self.vod_discovery_around_with_progress(shelf, key, await_progress)
+                    .await?
+            }
+            ListQuery::DiscoveryWindow {
+                shelf,
+                anchor,
+                start,
+                loaded,
+            } => {
+                let cancel = self.vod.begin_discovery();
+                if await_progress && shelf == Shelf::ContinueWatching {
+                    self.vod.wait_for_progress(None, Some(&cancel)).await?;
+                }
+                let mut page = self
+                    .services()
+                    .vod()
+                    .discovery_window(shelf, anchor, start, loaded, cancel)
+                    .await?;
+                self.vod_redact_protected(&mut page.cards).await?;
+                page
+            }
+        };
+        Ok(ListPage {
+            page,
+            filters: None,
+        })
+    }
+
     /// One bounded page of a cross-source discovery shelf (Continue
     /// watching, Recently added). The page size is clamped by the store.
     ///
@@ -213,9 +344,20 @@ impl Runtime {
         &self,
         query: iptv_core::vod::DiscoveryQuery,
     ) -> impl std::future::Future<Output = Result<iptv_core::vod::DiscoveryPage, Error>> + '_ {
+        self.vod_discovery_with_progress(query, true)
+    }
+
+    fn vod_discovery_with_progress(
+        &self,
+        query: DiscoveryQuery,
+        await_progress: bool,
+    ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let token = self.vod.begin_discovery();
         let services = self.services();
         async move {
+            if await_progress && query.shelf == Shelf::ContinueWatching {
+                self.vod.wait_for_progress(None, Some(&token)).await?;
+            }
             let mut page = services.vod().discovery(query, token).await?;
             self.vod_redact_protected(&mut page.cards).await?;
             Ok(page)
@@ -233,9 +375,21 @@ impl Runtime {
         shelf: iptv_core::vod::Shelf,
         key: Key,
     ) -> impl std::future::Future<Output = Result<iptv_core::vod::DiscoveryPage, Error>> + '_ {
+        self.vod_discovery_around_with_progress(shelf, key, true)
+    }
+
+    fn vod_discovery_around_with_progress(
+        &self,
+        shelf: Shelf,
+        key: Key,
+        await_progress: bool,
+    ) -> impl Future<Output = Result<DiscoveryPage, Error>> + '_ {
         let token = self.vod.begin_discovery();
         let services = self.services();
         async move {
+            if await_progress && shelf == Shelf::ContinueWatching {
+                self.vod.wait_for_progress(None, Some(&token)).await?;
+            }
             let mut page = services.vod().discovery_around(shelf, key, token).await?;
             self.vod_redact_protected(&mut page.cards).await?;
             Ok(page)
@@ -315,6 +469,11 @@ impl Runtime {
         self.parental_check(&target(&key))
             .await
             .map_err(|_| unavailable())?;
+        if retain_playback {
+            self.vod
+                .wait_for_progress(Some(&key), Some(&cancel))
+                .await?;
+        }
         let services = self.services();
         let lookup = key.clone();
         let (source, mut item, locator, provider, embedded, incarnation) = services
@@ -631,6 +790,9 @@ url,
         let parent = entry.parent.clone();
         let expected = entry.config.clone();
         let incarnation = entry.incarnation.clone();
+        if !restart {
+            self.vod.wait_for_progress(Some(&key), None).await?;
+        }
         let progress = self
             .services()
             .read(move |s| {
@@ -815,9 +977,28 @@ url,
         progress: Progress,
         incarnation: String,
     ) {
-        let _queued = self
-            .services()
-            .call(move |s| save_progress(s, key, parent, progress, incarnation));
+        let (completed, saved) = watch::channel(());
+        let queued = Arc::new(AtomicBool::new(true));
+        let mut writes = self
+            .vod
+            .progress_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writes.by_key.retain(|_, saved| saved.has_changed().is_ok());
+        writes.by_key.insert(key.clone(), saved.clone());
+        if let Some(parent) = &parent {
+            writes.by_key.insert(parent.clone(), saved.clone());
+        }
+        writes.latest = Some(PendingProgress {
+            saved,
+            queued: queued.clone(),
+        });
+        let _queued = self.services().call(move |s| {
+            queued.store(false, Ordering::Relaxed);
+            let result = save_progress(s, key, parent, progress, incarnation);
+            drop(completed);
+            result
+        });
     }
     pub async fn vod_save_progress(
         &self,
@@ -1426,6 +1607,145 @@ mod tests {
         }
         assert!(owner.drain_services());
     }
+    #[tokio::test]
+    async fn continue_watching_reads_the_queued_position_on_both_lanes() {
+        use iptv_core::vod::{DiscoveryQuery, Shelf};
+        use iptv_providers::{
+            HttpResponse, SecretUrl,
+            model::{M3uSourceConfig, Source},
+        };
+        use std::{
+            sync::mpsc,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let database_key = crate::model::DatabaseKey::from_bytes([0x73; 32]);
+        let mut store = iptv_store_sqlite::Store::open_encrypted(
+            directory.path().join("iptv.sqlite"),
+            &database_key,
+        )
+        .unwrap();
+        let source = store
+            .add_source(&Source {
+                name: "Generated playback history".into(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://example.test/history.m3u"),
+                    user_agent: None,
+                    referrer: None,
+                    origin: None,
+                }),
+            })
+            .unwrap();
+        let movies = iptv_providers::xtream::parse_vod_streams(&HttpResponse::ok(
+            r#"[{"stream_id":1,"name":"Generated movie"}]"#,
+        ))
+        .unwrap();
+        store
+            .replace_catalog(source, &[], &[], &movies.items, &[])
+            .unwrap();
+        let movie = Key {
+            source: source.0,
+            kind: Kind::Movie,
+            id: movies.items[0].id.to_string(),
+        };
+        let incarnation = store.source_incarnation(source).unwrap();
+        drop(store);
+
+        let owner = Runtime::new(crate::Ports::new(directory.path().into(), move |_| {
+            Ok(database_key.clone())
+        }));
+        owner.start_services();
+        let query = Query {
+            continue_watching: true,
+            ..Default::default()
+        };
+        let shelf = DiscoveryQuery::first(Shelf::ContinueWatching);
+        // Start the normal reader and leave analysis cold. First opening the
+        // shelf must work from an already-migrated store while the writer waits.
+        assert!(
+            owner
+                .vod_catalog(query.clone(), 0)
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
+
+        let (release, held) = mpsc::channel::<()>();
+        let (entered, busy) = tokio::sync::oneshot::channel();
+        let _hold = owner.services().call(move |_| {
+            let _ = entered.send(());
+            let _ = held.recv();
+            Ok(())
+        });
+        let limit = Duration::from_secs(5);
+        tokio::time::timeout(limit, busy).await.unwrap().unwrap();
+
+        // With no progress queued, both paths must still read while the writer is busy.
+        let empty = tokio::time::timeout(limit, async {
+            tokio::join!(
+                owner.vod_catalog(query.clone(), 0),
+                owner.vod_discovery(shelf)
+            )
+        })
+        .await
+        .unwrap();
+        assert!(empty.0.unwrap().0.is_empty());
+        assert!(empty.1.unwrap().cards.is_empty());
+
+        let position = Progress::observed(30_000, Some(120_000), false);
+        owner.queue_vod_progress(movie.clone(), None, position, incarnation);
+        let list = ListQuery::Catalog {
+            query: query.clone(),
+            offset: 0,
+            at_least: 1,
+        };
+        let discovery_list = ListQuery::Discovery(shelf);
+        let saved = owner
+            .vod_queued_progress(&list)
+            .expect("save is queued behind the gate");
+        assert!(owner.vod_queued_progress(&discovery_list).is_some());
+        let (catalog_snapshot, discovery_snapshot) = tokio::time::timeout(limit, async {
+            tokio::join!(
+                owner.vod_list(list, false),
+                owner.vod_list(discovery_list, false)
+            )
+        })
+        .await
+        .unwrap();
+        assert!(catalog_snapshot.unwrap().page.cards.is_empty());
+        assert!(discovery_snapshot.unwrap().page.cards.is_empty());
+
+        let mut catalog = std::pin::pin!(owner.vod_catalog(query, 0));
+        let mut discovery = std::pin::pin!(owner.vod_discovery(shelf));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(catalog.as_mut().poll(&mut context).is_pending());
+        assert!(discovery.as_mut().poll(&mut context).is_pending());
+        // If either path already submitted its read, its lane will take the
+        // stale snapshot before this fence completes and the writer resumes.
+        owner.services().read(|_| Ok(())).await.unwrap();
+        owner.services().analyze(|_| Ok(())).await.unwrap();
+        release.send(()).unwrap();
+        tokio::time::timeout(limit, saved).await.unwrap();
+
+        let (catalog, discovery) =
+            tokio::time::timeout(limit, async { tokio::join!(catalog, discovery) })
+                .await
+                .unwrap();
+        let catalog = catalog.unwrap().0;
+        let discovery = discovery.unwrap().cards;
+        assert_eq!(
+            (
+                catalog.first().map(|card| &card.key),
+                discovery.first().map(|card| &card.key)
+            ),
+            (Some(&movie), Some(&movie)),
+            "both Continue watching entry points see the requested save"
+        );
+    }
+
     #[test]
     fn dropping_the_owner_cancels_abandoned_discovery_before_its_fallback_drain() {
         use std::sync::mpsc;
