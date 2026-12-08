@@ -54,8 +54,11 @@ class Session(unittest.TestCase):
 
     def test_the_runner_quotes_arguments_records_each_job_and_ends_the_session(self):
         jobs = [(["/bin/preview", "state one", "--shot", "/out/a b.png"], Path("/logs/0.log")), (["/bin/preview", "two"], Path("/logs/1.log"))]
-        script = shot.runner_script(jobs, Path("/run/status"))
+        script = shot.runner_script(jobs, Path("/run/status"), {"LD_LIBRARY_PATH": "/pinned player/lib", "HOME": "/tmp/home"})
         self.assertTrue(script.startswith("#!/bin/sh\n"))
+        # The pinned player's path is set inside the session: sway may drop it.
+        self.assertIn("export LD_LIBRARY_PATH='/pinned player/lib'\n", script)
+        self.assertLess(script.index("export LD_LIBRARY_PATH"), script.index("/bin/preview"))
         self.assertIn(shlex.join(jobs[0][0]) + " > /logs/0.log 2>&1", script)
         self.assertIn('echo "1 $? ', script)
         self.assertTrue(script.rstrip().endswith("swaymsg exit"))
@@ -74,6 +77,33 @@ class Session(unittest.TestCase):
             self.assertEqual(env["LD_LIBRARY_PATH"].split(":")[0], "/runtime/lib")
             settings = Path(home, ".config/gtk-4.0/settings.ini").read_text()
             self.assertIn("gtk-xft-hintstyle=hintslight", settings)
+
+
+class AppScript(unittest.TestCase):
+    def test_a_step_is_a_key_a_wait_or_a_named_picture(self):
+        self.assertEqual(shot.parse_step("Return"), ("key", "Return"))
+        self.assertEqual(shot.parse_step("m"), ("key", "m"))
+        self.assertEqual(shot.parse_step("wait:2.5"), ("wait", 2.5))
+        self.assertEqual(shot.parse_step("shot:bar-open"), ("shot", "bar-open"))
+
+    def test_a_malformed_step_is_refused(self):
+        for text in ("", "wait:", "wait:soon", "wait:-1", "wait:999", "shot:", "shot:a/b", "Ctrl+F", "-k", "press:Return"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=text):
+                shot.parse_step(text)
+
+    def test_the_session_gets_time_for_every_wait_and_key(self):
+        short = shot.script_seconds([])
+        steps = [("key", "Return"), ("wait", 30.0), ("shot", "a")]
+        self.assertGreaterEqual(shot.script_seconds(steps), short + 30 + shot.KEY_SECONDS)
+
+    def test_each_named_picture_and_the_last_one_get_a_file(self):
+        steps = [("key", "Return"), ("shot", "open"), ("key", "Down")]
+        pictures = shot.app_pictures("out", "play-bar", (1280, 720), steps)
+        self.assertEqual(pictures, {"": Path("out/app-play-bar@1280x720.png"), "open": Path("out/app-play-bar-open@1280x720.png")})
+
+    def test_the_whole_app_fills_the_hidden_output(self):
+        config = shot.sway_config((1920, 1080), Path("/tmp/run.sh"))
+        self.assertIn(f'for_window [app_id="{shot.APP_PREVIEW_ID}"] fullscreen enable', config)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,10 @@ fn main() {
             ".local/share/iptv-rs"
         });
         std::fs::create_dir_all(&root).unwrap();
+        // Where the launcher serves the synthetic streams; tools/ui-shot.py
+        // picks a free port so several previews can run at once.
+        let port = std::env::var("PATINA_PREVIEW_PORT").unwrap_or_else(|_| "18091".into());
+        let origin = format!("http://127.0.0.1:{port}");
         let mut store = Store::open_encrypted(
             root.join("iptv.sqlite"),
             &DatabaseKey::from_bytes([0x54; 32]),
@@ -40,7 +44,7 @@ fn main() {
             .add_source(&Source {
                 name: "Generated demo".into(),
                 config: SourceConfig::M3u(M3uSourceConfig {
-                    location: SecretUrl::new("http://127.0.0.1:18091/generated.m3u"),
+                    location: SecretUrl::new(format!("{origin}/generated.m3u")),
                     user_agent: None,
                     referrer: None,
                     origin: None,
@@ -61,7 +65,9 @@ fn main() {
             .iter()
             .enumerate()
         {
-            text.push_str(&format!("#EXTINF:-1 group-title=\"Generated\",{name}\nhttp://127.0.0.1:18091/ch{i}/index.m3u8\n"));
+            text.push_str(&format!(
+                "#EXTINF:-1 group-title=\"Generated\",{name}\n{origin}/ch{i}/index.m3u8\n"
+            ));
         }
         for (group_index, group) in ["Documentaries", "Music", "Sports"].iter().enumerate() {
             for index in 0..12 {
@@ -69,7 +75,7 @@ fn main() {
                 let channel = index + 1;
                 text.push_str(&format!(
                     "#EXTINF:-1 group-title=\"{group}\",{group} {channel:02}\n\
-                     http://127.0.0.1:18091/ch{stream}/index.m3u8?group={group_index}&channel={channel}\n"
+                     {origin}/ch{stream}/index.m3u8?group={group_index}&channel={channel}\n"
                 ));
             }
         }

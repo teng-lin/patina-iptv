@@ -181,10 +181,12 @@ the Rust commands or prove the semantic completeness of an impact assessment.
 
 ## See a view change
 
+`tools/ui-shot.py` saves pictures of the UI on a hidden display, so a view
+change can be looked at before it is pushed. It takes them two ways.
+
 A page state is one real page and its store on synthetic in-memory data,
 mounted by name without the rest of the app
-(`crates/iptv-app/src/test_support/pages.rs`). `tools/ui-shot.py` turns a
-state into a picture, so a view change can be looked at before it is pushed:
+(`crates/iptv-app/src/test_support/pages.rs`):
 
 ```sh
 tools/ui-shot.py list                                   # the states
@@ -195,17 +197,38 @@ tools/ui-shot.py watch sync-code                        # again after every chan
 tools/ui-shot.py watch sync-code --window               # and a live window, replaced after each build
 ```
 
-It needs `sway` and the pinned player runtime (`AGENTS.md`). The preview
-runs in a headless sway session with a private home, so nothing shows on the
-desktop, the viewer's profile is never read, and several runs can go at
-once. To compare a change, render to two folders with `--out` before and
-after it.
+The guide, the player and the play bar reach the runtime through the window
+root and have no page state. For those, `app` starts the whole app on a
+generated library (the `guide_window_preview` example), presses the keys
+given, and saves the screen:
+
+```sh
+# Into the grid, play the channel, open the player, show the play bar, move right.
+tools/ui-shot.py app play-bar Return Return wait:5 Return wait:2 Return shot:bar Right
+# target/ui-shots/app-play-bar-bar@1280x720.png and app-play-bar@1280x720.png
+```
+
+A step is a key (`Return`, `Down`, `Escape`, `m`: a keysym name),
+`wait:SECONDS`, or `shot:LABEL` for one more picture on the way; the last
+picture is taken when the steps end. Channels play the synthetic streams of
+`fixtures/hls` (`bash tools/make-hls-fixtures.sh`); in a worktree without
+them, pass `--streams` the main checkout's `fixtures/hls`. The steps are
+timed, not checked: a step that needs loading or playback wants a `wait`
+after it, and a picture that shows the wrong screen usually needs a longer
+one. A debug build shows the key-timing line in the guide's header.
+
+Both need `sway` and the pinned player runtime (`AGENTS.md`); `app` also
+needs `grim` and `wtype`. The preview runs in a headless sway session with a
+private home, so nothing shows on the desktop, the viewer's profile is never
+read, and several runs can go at once. To compare a change, render to two
+folders with `--out` before and after it.
 
 What a picture is and is not:
 
 - It is the page as GTK draws it on Linux, with GTK's software renderer and
-  fixed font settings, so the same commit gives the same pixels on any
-  machine.
+  fixed font settings. A page state gives the same pixels for the same
+  commit on any machine; the whole app shows the clock and a moving video,
+  so two of its pictures differ there.
 - A Linux window always reports a desktop. `--size 1920x1080` or
   `--size 360x792` shows the desktop layout at that size, not the TV's or
   the phone's own layout, and Android lays text out differently. Check those
@@ -217,9 +240,7 @@ What a picture is and is not:
 Add a state in the pull request that adds or reshapes a page: a variant of
 `State`, its name in `STATES`, and a `mount_*` function that builds the store
 on a fake port and returns the page's `layer`. Give it a page test in
-`tests/app/page_states.rs`, which keeps the fixture working. The guide, the
-player and the play bar reach the runtime through the window root and have
-no page state yet.
+`tests/app/page_states.rs`, which keeps the fixture working.
 
 ## Place new behavior
 
