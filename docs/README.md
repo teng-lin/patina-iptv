@@ -12,6 +12,7 @@ link to it instead of repeating it.
 | Choosing, watching and returning on every input | [Interaction contract](interaction.md) |
 | Platform capabilities, limits and casting | [Platform support](platform-support.md) |
 | Android, iOS, accessibility and performance verification | [Testing](testing.md) |
+| Writing flake-free tests, wait patterns and boundary delays | [Test stability](test-stability.md) |
 | CI selection and required checks | [Validation tiers](ci.md) |
 | Publishing, signing, updates, store submission and privacy disclosures | [Release runbook](release.md) |
 | Encryption, backups and trust boundaries | [Security model](security.md), [vulnerability reporting](../SECURITY.md) |
