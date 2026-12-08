@@ -17,8 +17,14 @@ internal class PlaybackTransport(relay: Relay? = null) {
             publicOnly: Boolean,
             allowHttpsDowngrade: Boolean,
         ): String
-        fun updateHeaders(local: String, headers: Map<String, String>)
+
+        fun updateHeaders(
+            local: String,
+            headers: Map<String, String>,
+        )
+
         fun release(local: String)
+
         fun takeErrorCode(local: String): String?
 
         fun prepareDashRetry(local: String): Boolean
