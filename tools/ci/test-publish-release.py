@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A public release is never written to; a draft is completed and published once."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,7 +85,8 @@ class Publishing(unittest.TestCase):
         self.home = Path(temporary.name)
         self.dist = self.home / "dist"
         self.dist.mkdir()
-        (self.dist / "Patina-9.8.7-synthetic.apk").write_bytes(b"synthetic package")
+        (self.dist / "Patina-9.8.7-android-tablet-tv.apk").write_bytes(b"synthetic package")
+        (self.dist / "Patina-android.apk").write_bytes(b"synthetic package")
         (self.dist / "Patina-9.8.7-synthetic-sources.tar").write_bytes(b"synthetic sources")
         bin_directory = self.home / "bin"
         bin_directory.mkdir()
@@ -129,7 +131,8 @@ class Publishing(unittest.TestCase):
         self.assertEqual(self.actions(), ["view", "create", "upload", "view", "list", "edit"])
         state = self.state()
         self.assertEqual((state["release"], state["published"]), ("public", 1))
-        self.assertEqual(state["uploaded"], ["Patina-9.8.7-synthetic-sources.tar", "Patina-9.8.7-synthetic.apk", "SHA256SUMS"])
+        self.assertEqual(state["uploaded"], ["Patina-9.8.7-android-tablet-tv.apk", "Patina-9.8.7-synthetic-sources.tar",
+                                             "Patina-android.apk", "SHA256SUMS"])
 
     def test_only_the_highest_stable_version_becomes_latest(self):
         # The app reads releases/latest/download/update.json and refuses a
@@ -226,7 +229,7 @@ class Publishing(unittest.TestCase):
 
     def test_files_left_on_the_draft_by_an_earlier_attempt_are_removed(self):
         self.checksums()
-        self.release("draft", assets=["Patina-9.8.7-synthetic.apk", "Patina-9.8.7-renamed.apk"])
+        self.release("draft", assets=["Patina-9.8.7-android-tablet-tv.apk", "Patina-9.8.7-renamed.apk"])
         result = self.run_script("publish")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.actions(), ["view", "upload", "view", "delete-asset", "list", "edit"])
@@ -274,11 +277,11 @@ class Publishing(unittest.TestCase):
                 self.checksums()
                 self.release("absent")
                 if change == "modify":
-                    (self.dist / "Patina-9.8.7-synthetic.apk").write_bytes(b"different bytes")
+                    (self.dist / "Patina-9.8.7-android-tablet-tv.apk").write_bytes(b"different bytes")
                 elif change == "add":
                     (self.dist / "unlisted.bin").write_bytes(b"unlisted")
                 else:
-                    (self.dist / "Patina-9.8.7-synthetic.apk").unlink()
+                    (self.dist / "Patina-9.8.7-android-tablet-tv.apk").unlink()
                 result = self.run_script("publish")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("does not describe", result.stderr)
@@ -290,6 +293,7 @@ class Publishing(unittest.TestCase):
         other = self.dist / "Patina-9.8.6-android-tablet-tv.apk"
         for files, accepted in (
                 ({versioned: b"apk", permanent: b"apk"}, True),
+                ({}, False),
                 ({versioned: b"apk"}, False),
                 ({permanent: b"apk"}, False),
                 ({versioned: b"apk", permanent: b"older apk"}, False),
@@ -305,12 +309,23 @@ class Publishing(unittest.TestCase):
                 self.assertEqual((self.dist / "SHA256SUMS").exists(), accepted)
                 if accepted:
                     self.assertIn("  Patina-android.apk\n", result.stdout)
+                    continue
+                # Not even with a checksum file that describes exactly these files.
+                (self.dist / "SHA256SUMS").write_text("".join(
+                    f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                    for path in sorted(self.dist.iterdir())))
+                self.release("draft")
+                result = self.run_script("publish")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Patina-android.apk", result.stderr)
+                self.assertEqual(self.actions(), ["view"])
 
     def test_checksum_file_is_what_sha256sum_checks(self):
         self.checksums()
         text = (self.dist / "SHA256SUMS").read_text()
         self.assertEqual([line.split("  ", 1)[1] for line in text.splitlines()],
-                         ["Patina-9.8.7-synthetic-sources.tar", "Patina-9.8.7-synthetic.apk"])
+                         ["Patina-9.8.7-android-tablet-tv.apk", "Patina-9.8.7-synthetic-sources.tar",
+                          "Patina-android.apk"])
         # Rewriting does not list the checksum file itself.
         self.release("absent")
         self.assertEqual(self.run_script("checksums").returncode, 0)

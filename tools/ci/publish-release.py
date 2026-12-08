@@ -107,13 +107,12 @@ def signatures(directory):
 def check_permanent_apk(directory):
     """The APK with the permanent name is exactly this release's APK.
 
-    Found by pattern: a rehearsal's tag does not hold the version."""
-    versioned = sorted(directory.glob("Patina-*-android-tablet-tv.apk"))
+    Every release and rehearsal includes Android (release-plan.py). The APK is
+    found by pattern: a rehearsal's tag does not hold the version."""
+    versioned = [path for path in assets(directory) if path.match("Patina-*-android-tablet-tv.apk")]
     permanent = directory / PERMANENT_APK
-    if not versioned and not permanent.exists():
-        return
     if len(versioned) != 1 or not permanent.is_file():
-        raise SystemExit(f"a release with Android needs one versioned APK and {PERMANENT_APK}")
+        raise SystemExit(f"a release needs one versioned Android APK and its copy {PERMANENT_APK}")
     if digest(versioned[0]) != digest(permanent):
         raise SystemExit(f"{PERMANENT_APK} is not a copy of {versioned[0].name}")
 
@@ -212,6 +211,7 @@ def highest_stable(tag):
 def publish(directory, tag, notes=None, rehearsal=False):
     state = refuse_public(tag)
     verify_checksums(directory)
+    check_permanent_apk(directory)
     # Verify actual final bytes before creating, uploading to or publishing a draft.
     # A GitHub release-membership predicate is not build provenance.
     provenance.verify(directory, os.environ.get("GH_REPO"), os.environ.get("GITHUB_SHA"),

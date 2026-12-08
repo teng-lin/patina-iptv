@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -863,6 +863,35 @@ class PublicArtifacts(unittest.TestCase):
             (directory / "extra.txt").write_text("unlisted")
             with self.assertRaises(SystemExit):
                 verifier.verify(directory, "synthetic/repo", "a" * 40, "refs/tags/v1.0.0", runner)
+
+    def test_a_new_release_needs_the_permanent_apk_and_an_older_one_still_verifies(self):
+        verifier = module("verify-public-release")
+        versioned, permanent = "Patina-9.8.7-android-tablet-tv.apk", "Patina-android.apk"
+        for files, new, accepted in (
+                ({versioned: b"apk", permanent: b"apk"}, True, True),
+                ({versioned: b"apk"}, True, False),
+                ({versioned: b"apk", permanent: b"other"}, True, False),
+                ({versioned: b"apk"}, False, True)):
+            with self.subTest(files=files, new=new), tempfile.TemporaryDirectory() as temporary:
+                record = Path(temporary) / "record.json"
+
+                def download(command, check):
+                    directory = Path(command[command.index("--dir") + 1])
+                    for name, data in files.items():
+                        (directory / name).write_bytes(data)
+
+                arguments = ["verify-public-release.py", "v9.8.7", "a" * 40, "refs/tags/v9.8.7"]
+                if new:
+                    arguments += ["--update-record", str(record), "--signing-directory", temporary]
+                with patch("sys.argv", arguments), patch.dict(os.environ, GH_REPO="synthetic/repo"), \
+                        patch.object(verifier.subprocess, "run", download), patch.object(verifier, "verify"), \
+                        patch.object(verifier, "check_manifest"), patch.object(verifier.appcast, "check_public"):
+                    if accepted:
+                        self.assertEqual(verifier.main(), 0)
+                    else:
+                        with self.assertRaisesRegex(SystemExit, permanent):
+                            verifier.main()
+                self.assertEqual(record.exists(), new and accepted)
 
 
 if __name__ == "__main__":

@@ -741,8 +741,11 @@ It is meant for services that map a short code to a link and cannot change the
 link later, such as the one for the Downloader app on TVs. Never rename the file,
 and never publish a stable release without it: every such code would stop
 working. `publish-release.py` refuses a release whose copy is missing or
-different, and `verify-published` checks the public files again. Installed apps
-do not use it; they update from the versioned APK in `update.json`.
+different, and `verify-published` checks the public files again. Releases up to
+v0.2.2 do not carry the file, so register the link only once a later stable
+release is "Latest" and the link downloads its APK. Betas carry the file too, but
+never get the label, so the link never serves one. Installed apps do not use it;
+they update from the versioned APK in `update.json`.
 
 While `tools/ci/update-manifest-keys.txt` lists no key, the workflow publishes
 no manifest and the app keeps its GitHub release check, exactly as before. Once
