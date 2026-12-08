@@ -717,7 +717,7 @@ mod hidden_window {
                 std::time::Instant::now() < deadline,
                 "the recording window did not become visible={visible}"
             );
-            step(app.wait(Duration::from_millis(5)));
+            std::thread::yield_now();
         }
     }
     fn reopen(app: &mut Headless) {

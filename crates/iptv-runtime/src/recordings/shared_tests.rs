@@ -1529,15 +1529,6 @@ async fn recovery_release_replaces_stalled_sole_viewer_input_within_limit_one() 
                 while !head.ends_with(b"\r\n\r\n") {
                     head.push(socket.read_u8().await?);
                 }
-                // Allow an already-closing prior loopback handler to observe FIN
-                // and drop its guard before sampling concurrency; a genuinely open
-                // prior connection will stay active past this brief grace window.
-                for _ in 0..20 {
-                    if active_c.load(Ordering::SeqCst) == 0 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
                 let current = active_c.fetch_add(1, Ordering::SeqCst) + 1;
                 peak_c.fetch_max(current, Ordering::SeqCst);
                 let _guard = Active(active_c);
@@ -1650,12 +1641,6 @@ async fn shared_recording_survives_trickle_stall_and_reconnects_in_place_within_
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
                     head.push(socket.read_u8().await?);
-                }
-                for _ in 0..20 {
-                    if active_c.load(Ordering::SeqCst) == 0 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 let current = active_c.fetch_add(1, Ordering::SeqCst) + 1;
                 peak_c.fetch_max(current, Ordering::SeqCst);
@@ -1845,12 +1830,6 @@ async fn seeded_runtime_shared_recording_and_recovery_soak() {
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
                     head.push(socket.read_u8().await?);
-                }
-                for _ in 0..20 {
-                    if active_c.load(Ordering::SeqCst) == 0 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 let current = active_c.fetch_add(1, Ordering::SeqCst) + 1;
                 peak_c.fetch_max(current, Ordering::SeqCst);

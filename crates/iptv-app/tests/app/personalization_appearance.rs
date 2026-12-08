@@ -192,6 +192,10 @@ fn the_about_update_action_keeps_manual_downloads_viewer_initiated() {
     step(app.wait_for("id:app-update-panel"));
     step(app.wait_for("text:/Latest version: 9.8.7/"));
     step(app.wait_for("id:app-update-notes >> text:/The complete ending of the notes/"));
+    step(app.wait_for_gone(
+        "id:app-update-panel >> text:Checking…",
+        Duration::from_secs(10),
+    ));
     assert!(api.requests() > 0, "the actual HTTP discovery ran");
     assert!(
         app.screen().opened_urls().is_empty(),

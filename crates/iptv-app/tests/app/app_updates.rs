@@ -1779,6 +1779,10 @@ fn an_appimage_replaces_itself_with_the_verified_image_and_keeps_the_previous_on
     let app = &mut fixture.app;
     about(app);
     step(app.wait_for("id:app-update-panel >> text:/Latest version: 9.8.7/"));
+    step(app.wait_for_gone(
+        "id:app-update-panel >> text:Checking…",
+        Duration::from_secs(10),
+    ));
     step(app.press("id:app-update-panel >> text:Download and update"));
     step(app.wait_for("id:app-update-prompt >> text:Update AppImage"));
     let description = prompt_description(app);
