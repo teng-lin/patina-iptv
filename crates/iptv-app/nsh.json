@@ -54,13 +54,14 @@
         "UIInterfaceOrientationLandscapeRight"
       ],
       "NSLocalNetworkUsageDescription": "Reads playlists from local servers and streams video to the AirPlay receiver you choose.",
+      "NSCameraUsageDescription": "Scans device sync QR codes to pair with your other Patina devices.",
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoads": true,
         "NSAllowsArbitraryLoadsForMedia": true
       }
     }
   },
-  "version": "0.2.3-beta.1",
+  "version": "0.2.3-beta.2",
   "schemes": [
     "patina"
   ]

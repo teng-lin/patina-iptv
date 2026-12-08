@@ -1,6 +1,7 @@
 fake-store	stores/backup.rs	tests::export_and_restore_review_flow_updates_state_and_emits_notices
 fake-store	stores/channels_list.rs	tests::open_select_plays_and_close_notifies_multiview
 fake-store	stores/custom_groups.rs	tests::open_save_and_reorder_emit_typed_facts_and_notify_organization
+fake-store	stores/device_sync.rs	tests::copy_qr_toggle_paste_and_camera_scan_lifecycle
 fake-store	stores/device_sync.rs	tests::open_navigate_edit_peers_and_close_dispatches_expected_port_calls
 fake-store	stores/device_sync.rs	tests::peer_removal_clamps_focus_and_connecting_guards_duplicate_syncs
 fake-store	stores/epg_sources.rs	tests::open_refreshes_status_and_close_retires_gate_and_closes_parental

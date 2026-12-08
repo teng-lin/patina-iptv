@@ -610,6 +610,8 @@ fn ready_app(
             }
         });
     });
+    #[cfg(feature = "test-support")]
+    rt.set_sync_loopback_for_test(true);
     let device_sync = crate::stores::device_sync::DeviceSyncStore::new(Rc::new(
         crate::stores::device_sync::LiveDeviceSyncPort::new(Rc::clone(&rt)),
     ));

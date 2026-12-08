@@ -15,7 +15,8 @@ is below 1.0, a minor release may change behavior.
 - Accountless peer-to-peer device sync (**Settings → General → Sync devices**
   and **Sync from another device** in the first-run setup wizard) to share and
   merge playlists, favorites, overlays, custom groups, and watch history
-  directly between Patina devices using a one-time pairing code.
+  directly between Patina devices using a selectable/copyable pairing code,
+  optional QR code display, and mobile camera QR code scanning.
 - Android phones, tablets and TVs can record frame release timing, decoder drops
   and buffering in the local diagnostic log with the Playback diagnostics switch.
 - Playback diagnostics on Linux, macOS and Windows include frame timing and

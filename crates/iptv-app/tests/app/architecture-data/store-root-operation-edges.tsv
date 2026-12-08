@@ -73,8 +73,12 @@ library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStatus
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsStore
 library_ui/custom_groups.rs	stores::custom_groups::CustomGroupsSummary
 library_ui/device_sync.rs	stores::device_sync::DeviceSyncStore
+library_ui/device_sync.rs	stores::device_sync::SyncAction
+library_ui/device_sync.rs	stores::device_sync::SyncCategory
 library_ui/device_sync.rs	stores::device_sync::SyncFailure
 library_ui/device_sync.rs	stores::device_sync::SyncFocus
+library_ui/device_sync.rs	stores::device_sync::SyncMode
+library_ui/device_sync.rs	stores::device_sync::SyncNotice
 library_ui/device_sync.rs	stores::device_sync::SyncPhase
 library_ui/epg_sources_view.rs	stores::epg_sources::EpgSourcesStore
 library_ui/epg_sources_view.rs	stores::epg_sources::GuideStatusFact
@@ -1362,6 +1366,7 @@ stores/chooser.rs	stores::ports::TaskPort
 stores/custom_groups.rs	stores::ports::BoxFuture
 stores/custom_groups.rs	stores::ports::KeyboardPort
 stores/custom_groups.rs	stores::ports::TaskPort
+stores/device_sync.rs	stores::ports::BoxFuture
 stores/epg_sources.rs	stores::ports::BoxFuture
 stores/epg_sources.rs	stores::ports::KeyboardPort
 stores/epg_sources.rs	stores::ports::NoticePort

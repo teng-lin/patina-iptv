@@ -1,6 +1,7 @@
 //! Headless Device Sync UI scenario: opens Device Sync from the first-run
-//! wizard, exercises scope toggles, invalid pairing code feedback, keyboard
-//! navigation, and closing back to the wizard.
+//! wizard, exercises scope toggles, mode switching, sharing with copyable code
+//! and QR toggle, invalid pairing code feedback, keyboard navigation, and
+//! closing back to the wizard.
 
 use std::time::Duration;
 
@@ -41,9 +42,32 @@ fn first_run_device_sync_screen_handles_scope_invalid_ticket_and_close() {
     app.wait_for("text:Select at least one item to sync.")
         .unwrap();
 
-    // Re-enable playlists and submit an invalid pairing code.
+    // Re-enable playlists, start sharing, copy the code, and toggle the QR view.
     app.press("text:Playlists and logins").unwrap();
     app.wait_for("text:✓ Playlists and logins").unwrap();
+    app.press("text:Start sharing").unwrap();
+    app.wait_for("id:sync-ticket").unwrap();
+
+    app.press("id:sync-copy-code").unwrap();
+    app.wait_for("text:Pairing code copied to clipboard.")
+        .unwrap();
+
+    app.press("id:sync-toggle-qr").unwrap();
+    app.wait_for("id:sync-qr-code").unwrap();
+    app.press("id:sync-toggle-qr").unwrap();
+    app.wait_until("QR code hidden", WAIT, |s| {
+        !s.matches("id:sync-qr-code").unwrap_or(false)
+    })
+    .unwrap();
+    app.press("text:Stop sharing").unwrap();
+    app.wait_until("hosting stopped", WAIT, |s| {
+        !s.matches("id:sync-ticket").unwrap_or(false)
+    })
+    .unwrap();
+
+    // Switch to Connect mode and submit an invalid pairing code.
+    app.press("id:sync-tab-connect").unwrap();
+    app.wait_for("id:sync-ticket-input").unwrap();
     app.type_text("id:sync-ticket-input", "not-a-valid-ticket")
         .unwrap();
     app.press("text:Connect and sync").unwrap();

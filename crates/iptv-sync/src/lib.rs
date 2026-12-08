@@ -7,6 +7,7 @@
 mod merge;
 mod model;
 mod protocol;
+pub mod qr;
 mod ticket;
 #[cfg(all(feature = "native", not(target_family = "wasm")))]
 pub mod transport;

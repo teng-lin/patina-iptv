@@ -26,6 +26,7 @@ browser-package = ["iptv-presentation/external-catalog"]
 
 [dependencies]
 iptv-runtime.workspace = true
+iptv-sync.workspace = true
 iptv-library.workspace = true
 base64 = "0.22"
 sys-locale = "0.3.2"
@@ -52,8 +53,9 @@ zeroize = "1.8"
 # The native hosts (host/native): the runtime's native services, iptv-net,
 # threads and Tokio.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-nsh-extra = { workspace = true, features = ["share"] }
+nsh-extra = { workspace = true, features = ["share", "camera"] }
 iptv-runtime = { workspace = true, features = ["native"] }
+iptv-sync = { workspace = true, features = ["native"] }
 iptv-net.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync"] }
 getrandom = "0.4"
