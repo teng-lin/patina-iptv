@@ -4,11 +4,15 @@ hidden session's files, and reading back what a run reports."""
 
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import shlex
 import struct
+import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 import zlib
 
 spec = importlib.util.spec_from_file_location("ui_shot", Path(__file__).resolve().parents[1] / "ui-shot.py")
@@ -54,12 +58,13 @@ class Session(unittest.TestCase):
 
     def test_the_runner_quotes_arguments_records_each_job_and_ends_the_session(self):
         jobs = [(["/bin/preview", "state one", "--shot", "/out/a b.png"], Path("/logs/0.log")), (["/bin/preview", "two"], Path("/logs/1.log"))]
-        script = shot.runner_script(jobs, Path("/run/status"), {"LD_LIBRARY_PATH": "/pinned player/lib", "HOME": "/tmp/home"})
+        script = shot.runner_script(jobs, Path("/run/status"), {"LD_LIBRARY_PATH": "/pinned player/lib", "HOME": "/tmp/home"}, 40)
         self.assertTrue(script.startswith("#!/bin/sh\n"))
         # The pinned player's path is set inside the session: sway may drop it.
         self.assertIn("export LD_LIBRARY_PATH='/pinned player/lib'\n", script)
         self.assertLess(script.index("export LD_LIBRARY_PATH"), script.index("/bin/preview"))
-        self.assertIn(shlex.join(jobs[0][0]) + " > /logs/0.log 2>&1", script)
+        # Each job has its own time limit.
+        self.assertIn("timeout -k 3 40 " + shlex.join(jobs[0][0]) + " > /logs/0.log 2>&1", script)
         self.assertIn('echo "1 $? ', script)
         self.assertTrue(script.rstrip().endswith("swaymsg exit"))
         # Every job runs before the session ends.
@@ -77,6 +82,127 @@ class Session(unittest.TestCase):
             self.assertEqual(env["LD_LIBRARY_PATH"].split(":")[0], "/runtime/lib")
             settings = Path(home, ".config/gtk-4.0/settings.ini").read_text()
             self.assertIn("gtk-xft-hintstyle=hintslight", settings)
+
+
+class Isolation(unittest.TestCase):
+    def test_the_session_is_cut_off_from_this_desktop(self):
+        desktop = {name: "here" for name in shot.DESKTOP}
+        session = shot.session_environment({**desktop, "HOME": "/tmp/home", "GDK_BACKEND": "x11"}, Path("/tmp/work"))
+        for name in shot.DESKTOP:
+            self.assertNotIn(name, session)
+        self.assertEqual(session["HOME"], "/tmp/home")
+        self.assertEqual(session["XDG_RUNTIME_DIR"], "/tmp/work/runtime")
+        self.assertEqual(session["GDK_BACKEND"], "wayland")
+        self.assertEqual(session["WLR_BACKENDS"], "headless")
+        self.assertIn("xwayland disable", shot.sway_config((1280, 720), Path("/tmp/run.sh")))
+
+    def test_the_runner_sets_the_players_path_even_when_the_developer_already_exports_it(self):
+        current = {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/home/me", "LANG": "C"}
+        session = {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home", "LANG": "C"}
+        self.assertEqual(shot.session_exports(session, current), {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home"})
+
+    def test_a_sessions_processes_are_found_by_its_marker(self):
+        work = "/tmp/ui-shot-test-marker"
+        child = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work})
+        other = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work + "-other"})
+        # One that hides its environment is known by the session's files.
+        named = shot.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", f"{work}/sway.conf"], env={})
+        try:
+            wanted = sorted([child.pid, named.pid])
+            deadline = time.monotonic() + 5
+            # A child shows its own command line only once it has started.
+            while sorted(shot.session_processes(work)) != wanted and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(sorted(shot.session_processes(work)), wanted)
+            shot.end_session(work)
+            self.assertIsNotNone(child.wait(timeout=5))
+            self.assertIsNotNone(named.wait(timeout=5))
+            # Another session's process is left alone.
+            self.assertIsNone(other.poll())
+        finally:
+            for process in (child, other, named):
+                process.kill()
+                process.wait()
+
+    def test_the_ids_matched_here_are_the_previews_own(self):
+        examples = Path(__file__).resolve().parents[2] / "crates/iptv-app/examples"
+        self.assertIn(f'"{shot.APP_ID}"', (examples / "page_state.rs").read_text())
+        self.assertIn(f'"{shot.APP_PREVIEW_ID}"', (examples / "guide_window_preview.rs").read_text())
+
+    def test_drive_refuses_to_run_outside_the_hidden_session(self):
+        session = shot.session_environment({}, Path("/tmp/work"))
+        self.assertTrue(shot.inside_session({**session, "SWAYSOCK": "/tmp/work/runtime/sway.sock"}))
+        # This desktop's own sway, or a stray runtime directory, is not it.
+        self.assertFalse(shot.inside_session({"SWAYSOCK": "/run/user/1000/sway.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+        self.assertFalse(shot.inside_session({**session, "SWAYSOCK": "/x", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}, clear=True), mock.patch.object(shot.subprocess, "run") as run, mock.patch.object(shot.subprocess, "Popen") as popen:
+            self.assertEqual(shot.drive("/bin/preview", [], {"": "/out/a.png"}), 2)
+        run.assert_not_called()
+        popen.assert_not_called()
+
+    def test_a_system_library_directory_is_not_the_pinned_player(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lib = Path(directory, "lib")
+            lib.mkdir()
+            (lib / "libmpv.so.2").write_bytes(b"")
+            with mock.patch.dict(os.environ, {"IPTV_RS_MPV_LIB_DIR": str(lib)}):
+                with self.assertRaises(SystemExit):
+                    shot.player_runtime()
+                # A fetched runtime has its manifest beside lib/.
+                Path(directory, "runtime.json").write_text("{}")
+                self.assertEqual(shot.player_runtime(), lib.resolve())
+
+
+class Driving(unittest.TestCase):
+    def drive(self, steps, alive, window):
+        """Runs `drive` on a fake app: `alive` and `window` answer each liveness check in turn."""
+        app = mock.Mock()
+        app.poll.side_effect = lambda: None if next(alive) else 3
+        app.returncode = 3
+        commands = []
+        session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock"}
+        with (
+            mock.patch.dict(os.environ, session, clear=True),
+            mock.patch.object(shot.subprocess, "run", side_effect=lambda command, **_: commands.append(command[0])),
+            mock.patch.object(shot.subprocess, "Popen", return_value=app),
+            mock.patch.object(shot, "window_open", side_effect=lambda _: next(window)),
+            mock.patch.object(shot.time, "sleep"),
+        ):
+            code = shot.drive("/bin/preview", steps, {"": "/out/last.png", "a": "/out/a.png"})
+        return code, commands
+
+    def test_keys_and_pictures_follow_the_script(self):
+        forever = iter(lambda: True, None)
+        code, commands = self.drive([("key", "Return"), ("shot", "a"), ("wait", 2.0), ("key", "Down")], forever, forever)
+        self.assertEqual(code, 0)
+        self.assertEqual(commands, ["/bin/preview", "wtype", "grim", "wtype", "grim"])
+
+    def test_an_app_that_ended_is_not_pictured(self):
+        # Alive while its window opens and for the first key, then gone.
+        alive = iter([True, False, False, False])
+        code, commands = self.drive([("key", "Return"), ("shot", "a")], alive, iter(lambda: True, None))
+        self.assertEqual(code, 1)
+        self.assertNotIn("grim", commands)
+
+    def test_a_closed_window_is_not_pictured(self):
+        window = iter([True, False])
+        code, commands = self.drive([], iter(lambda: True, None), window)
+        self.assertEqual(code, 1)
+        self.assertNotIn("grim", commands)
+
+
+class Watching(unittest.TestCase):
+    def test_an_edit_to_an_older_file_is_seen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old, new = Path(directory, "old.rs"), Path(directory, "new.rs")
+            old.write_text("a")
+            new.write_text("b")
+            os.utime(old, ns=(1_000_000_000, 1_000_000_000))
+            os.utime(new, ns=(9_000_000_000, 9_000_000_000))
+            before = shot.fingerprint([directory])
+            self.assertEqual(before, shot.fingerprint([directory]))
+            os.utime(old, ns=(2_000_000_000, 2_000_000_000))
+            self.assertNotEqual(before, shot.fingerprint([directory]))
 
 
 class AppScript(unittest.TestCase):

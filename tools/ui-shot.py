@@ -11,8 +11,8 @@ in-memory data (crates/iptv-app/src/test_support/pages.rs). `render` without a
 state renders them all. Pictures are written to
 target/ui-shots/<state>@<width>x<height>.png.
 
-`watch` renders once, then again after every change under crates/ that still
-builds; `--window` also keeps a live window of the state open on this display
+`watch` renders once, then again after every change under crates/ or vendor/
+that still builds; `--window` also keeps a live window of the state open on this display
 and replaces it after each successful build.
 
 `app` starts the whole app on a generated library (the guide_window_preview
@@ -22,9 +22,10 @@ A step is a key to press (Return, Down, Escape, m: a keysym name),
 app-<NAME>-<LABEL>@<size>.png. Channels play the synthetic streams of
 fixtures/hls (tools/make-hls-fixtures.sh), or of `--streams DIR`.
 
-The preview runs in a headless sway session with a private home, so nothing
-shows on the desktop, nothing reads the viewer's profile, and several runs can
-go at once. A Linux window always reports a desktop: a TV or phone size here
+The preview runs in a headless sway session with a private home, runtime
+directory and D-Bus session, so nothing shows on the desktop (but for
+`watch --window`), nothing reads the viewer's profile, and several runs can go
+at once. A Linux window always reports a desktop: a TV or phone size here
 is the desktop layout at that size, not the device's own layout.
 """
 import argparse
@@ -35,6 +36,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -58,6 +60,9 @@ KEY_SECONDS = 0.5
 # One picture: the window opens, draws, stays still, and is saved.
 JOB_SECONDS = 40
 WATCHED = (".rs", ".toml", ".lock", ".tsv", ".ttf", ".otf", ".svg")
+# What `watch` looks at: our crates and the vendored one. A new NSH pin or a
+# dependency change needs a restart of `watch`.
+WATCH_ROOTS = ("crates", "vendor")
 SKIPPED = {"target", ".nsh", ".git", "node_modules"}
 
 
@@ -88,6 +93,8 @@ def sway_config(output, runner):
         f"output HEADLESS-1 mode {output[0]}x{output[1]} position 0 0 scale 1",
         "default_border none",
         "default_floating_border none",
+        # Wayland clients only: an X11 window has no app_id to match below.
+        "xwayland disable",
         # A floating window keeps the size it asks for; a tiled one fills the output.
         f'for_window [app_id="{APP_ID}"] floating enable',
         # The whole app fills the output, whatever size it asks for.
@@ -97,8 +104,8 @@ def sway_config(output, runner):
     ])
 
 
-def runner_script(jobs, status, exports):
-    """Runs each job in turn, records `<index> <exit code> <milliseconds>`, then ends the session.
+def runner_script(jobs, status, exports, seconds):
+    """Runs each job in turn for at most `seconds`, records `<index> <exit code> <milliseconds>`, then ends the session.
 
     `exports` is set here and not left to the session to pass on: a sway
     installed with file capabilities starts in the loader's secure mode,
@@ -110,7 +117,8 @@ def runner_script(jobs, status, exports):
     for index, (command, log) in enumerate(jobs):
         lines += [
             "start=$(date +%s%N)",
-            f"{shlex.join(command)} > {shlex.quote(str(log))} 2>&1",
+            # A job that hangs must not use up the others' time (exit 124).
+            f"timeout -k 3 {seconds} {shlex.join(command)} > {shlex.quote(str(log))} 2>&1",
             f'echo "{index} $? $(( ($(date +%s%N) - start) / 1000000 ))" >> {shlex.quote(str(status))}',
         ]
     lines += ["swaymsg exit", ""]
@@ -130,7 +138,9 @@ def read_status(text):
 def player_runtime():
     """The pinned libmpv's directory: the preview binary links it (AGENTS.md)."""
     runtime = Path(os.environ.get("IPTV_RS_MPV_LIB_DIR", ROOT / "target/mpv-runtime-linux/lib")).resolve()
-    if not (runtime / "libmpv.so.2").exists():
+    # A fetched runtime carries its manifest beside lib/; a system library
+    # directory does not, and must never be the one the preview loads.
+    if not (runtime / "libmpv.so.2").exists() or not (runtime.parent / "runtime.json").exists():
         raise SystemExit(
             "Fetch the pinned player runtime first:\n"
             "  python3 tools/mpv-runtime-unix/runtime.py fetch --platform linux "
@@ -174,12 +184,14 @@ def app_environment(home, runtime):
     return env
 
 
-def build(no_build, example=EXAMPLE):
+def build(no_build, runtime, example=EXAMPLE):
     """Builds a preview and returns its path; with `no_build`, the path of the last build."""
+    # The linker finds libmpv in the pinned runtime, as tools/preview-guide-windows.py has it.
+    env = dict(os.environ, IPTV_RS_MPV_LIB_DIR=str(runtime), LIBRARY_PATH=str(runtime))
     cargo = ["cargo", "build", "--locked", "-p", "iptv-app", "--features", "test-support", "--example", example]
     if not no_build:
         process = subprocess.run(
-            [*cargo, "--message-format=json-render-diagnostics"], cwd=ROOT, stdout=subprocess.PIPE, text=True
+            [*cargo, "--message-format=json-render-diagnostics"], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True
         )
         if process.returncode != 0:
             return None
@@ -196,40 +208,134 @@ def build(no_build, example=EXAMPLE):
     return binary if binary.exists() else None
 
 
+# What ties a process to this desktop: the hidden session gets none of it.
+DESKTOP = ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS")
+
+
+def session_environment(env, work):
+    """The hidden session's environment: `env` cut off from this desktop.
+
+    Its Wayland socket, its D-Bus session (dbus-run-session starts one) and
+    everything else under the runtime directory are the session's own, so a
+    preview cannot reach this desktop's portal, keyring or windows.
+    """
+    session = {name: value for name, value in env.items() if name not in DESKTOP}
+    session.update(
+        WLR_BACKENDS="headless",
+        WLR_LIBINPUT_NO_DEVICES="1",
+        GDK_BACKEND="wayland",
+        XDG_RUNTIME_DIR=str(Path(work) / "runtime"),
+        # `drive` runs only where this is set (see inside_session).
+        UI_SHOT_SESSION=str(work),
+    )
+    return session
+
+
+def inside_session(env):
+    """Whether `env` is a hidden session's: its runtime directory is the session's own."""
+    work = env.get("UI_SHOT_SESSION")
+    return bool(work) and bool(env.get("SWAYSOCK")) and env.get("XDG_RUNTIME_DIR") == str(Path(work) / "runtime")
+
+
+def session_exports(session, current):
+    """What the runner sets itself: all that differs from `current`, and the player's path always.
+
+    The path is the same as `current`'s for a developer who exports it as
+    AGENTS.md says, and sway may still drop it (see runner_script).
+    """
+    return {name: value for name, value in session.items() if current.get(name) != value or name == "LD_LIBRARY_PATH"}
+
+
+def session_processes(work):
+    """The processes started in the session of `work`.
+
+    They carry its UI_SHOT_SESSION. A sway installed with file capabilities
+    hides its environment even from its owner, so it is known by the
+    session's files on its command line.
+    """
+    marker = f"UI_SHOT_SESSION={work}".encode()
+    files = f"{work}/".encode()
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or int(entry) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{entry}/cmdline", "rb") as file:
+                named = any(part.startswith(files) for part in file.read().split(b"\0"))
+        except OSError:
+            continue
+        try:
+            with open(f"/proc/{entry}/environ", "rb") as file:
+                marked = marker in file.read().split(b"\0")
+        except OSError:
+            marked = False
+        if named or marked:
+            found.append(int(entry))
+    return found
+
+
+def end_session(work):
+    """Ends whatever a session left running: asked first, then by force.
+
+    sway starts the runner in a session of its own, so ending sway (or this
+    command) does not end a preview that hangs; the session's marker finds it.
+    """
+    for wanted, pause in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 1.0)):
+        left = session_processes(work)
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, wanted)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + pause
+        while session_processes(work) and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+
 def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
     """Runs `jobs` (lists of arguments) one after another on a hidden display.
 
     Each job gets `seconds`. Returns {job index: (exit code, milliseconds)}
     and each job's output.
     """
-    if shutil.which("sway") is None:
-        raise SystemExit("ui-shot needs sway for its hidden display (WLR_BACKENDS=headless); install sway.")
+    for tool, purpose in (("sway", "its hidden display (WLR_BACKENDS=headless)"), ("dbus-run-session", "a D-Bus session of its own")):
+        if shutil.which(tool) is None:
+            raise SystemExit(f"ui-shot needs {tool} for {purpose}; install it.")
     with tempfile.TemporaryDirectory(prefix="ui-shot-") as work:
         work = Path(work)
+        (work / "runtime").mkdir(mode=0o700)
         logs = [work / f"job-{index}.log" for index in range(len(jobs))]
         status = work / "status"
+        session = session_environment(env, work)
         runner = work / "run.sh"
-        exports = {name: value for name, value in env.items() if os.environ.get(name) != value or name == "LD_LIBRARY_PATH"}
-        runner.write_text(runner_script(list(zip(jobs, logs)), status, exports))
+        runner.write_text(runner_script(list(zip(jobs, logs)), status, session_exports(session, os.environ), seconds))
         runner.chmod(0o755)
         config = work / "sway.conf"
         config.write_text(sway_config(output, runner))
-        session = dict(env, WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1")
-        # The session must not attach to the display this command runs on.
-        for name in ("WAYLAND_DISPLAY", "DISPLAY", "SWAYSOCK", "I3SOCK", "HYPRLAND_INSTANCE_SIGNATURE"):
-            session.pop(name, None)
+        errors = work / "sway.log"
         try:
-            subprocess.run(
-                ["sway", "-c", str(config)],
-                env=session,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=seconds * len(jobs) + 10,
-            )
+            with open(errors, "wb") as log:
+                subprocess.run(
+                    ["dbus-run-session", "--", "sway", "-c", str(config)],
+                    env=session,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log,
+                    # The runner limits each job; this is for a session that will not end.
+                    timeout=(seconds + 5) * len(jobs) + 15,
+                )
         except subprocess.TimeoutExpired:
             pass
+        finally:
+            # Also on Ctrl-C and SIGTERM, before the session's files go.
+            end_session(work)
         done = read_status(status.read_text() if status.exists() else "")
         output_logs = [log.read_text(errors="replace") if log.exists() else "" for log in logs]
+        if len(done) < len(jobs):
+            # A session that never ran its jobs says why here, not in their logs.
+            for line in errors.read_text(errors="replace").splitlines()[-8:]:
+                print(f"  sway: {line}", file=sys.stderr)
     return done, output_logs
 
 
@@ -251,10 +357,16 @@ def render(binary, states, sizes, out, runtime):
         actual = png_size(path) if path.exists() else None
         if code == 0 and actual == size:
             print(f"saved {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}  ({millis / 1000:.1f} s)")
+            # Such as a page that was still drawing when its time ran out.
+            for line in logs[index].splitlines():
+                if line.startswith("ui shot:"):
+                    print(f"  warning: {line}", file=sys.stderr)
             continue
         failed += 1
         if code is None:
             reason = "did not finish"
+        elif code == 124:
+            reason = f"still running after {JOB_SECONDS} s"
         elif code != 0:
             reason = f"exit {code}"
         elif actual is None:
@@ -309,8 +421,19 @@ def window_open(app_id):
 
 def drive(binary, steps, pictures):
     """Inside the hidden session: seeds a profile, starts the app, follows the steps, saves the pictures."""
+    if not inside_session(os.environ):
+        # Here it would seed the caller's own profile and open on their desktop.
+        print("`drive` runs inside the hidden session that `ui-shot.py app` starts; use `app`.", file=sys.stderr)
+        return 2
     subprocess.run([binary, "seed"], check=True)
     app = subprocess.Popen([binary])
+
+    def gone():
+        """Why the app can no longer be pictured, or None while its window is up."""
+        if app.poll() is not None:
+            return f"the app ended with code {app.returncode}"
+        return None if window_open(APP_PREVIEW_ID) else "the app's window closed"
+
     try:
         deadline = time.monotonic() + WINDOW_SECONDS
         while not window_open(APP_PREVIEW_ID):
@@ -322,10 +445,16 @@ def drive(binary, steps, pictures):
                 return 1
             time.sleep(0.1)
         time.sleep(LOAD_SECONDS)
-        for kind, value in steps:
+        for kind, value in [*steps, ("shot", "")]:
             if kind == "wait":
                 time.sleep(value)
-            elif kind == "shot":
+                continue
+            # A picture of the empty output would look like a result.
+            reason = gone()
+            if reason:
+                print(f"{reason} before {kind} {value or 'the last picture'}", file=sys.stderr)
+                return 1
+            if kind == "shot":
                 subprocess.run(["grim", pictures[value]], check=True)
             else:
                 # wtype's keyboard is new each time: the app needs a moment
@@ -333,14 +462,20 @@ def drive(binary, steps, pictures):
                 # before the keyboard goes away.
                 subprocess.run(["wtype", "-s", "250", "-k", value, "-s", "100"], check=True)
                 time.sleep(KEY_SECONDS)
-        subprocess.run(["grim", pictures[""]], check=True)
         return 0
     finally:
-        app.terminate()
+        stop(app)
+
+
+def stop(process):
+    """Ends a preview, by force if it does not end when asked."""
+    if process.poll() is None:
+        process.terminate()
         try:
-            app.wait(timeout=5)
+            process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            app.kill()
+            process.kill()
+            process.wait()
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -359,23 +494,26 @@ def run_app(binary, args, runtime):
     for path in pictures.values():
         path.unlink(missing_ok=True)
     streams = Path(args.streams)
-    server = None
     with tempfile.TemporaryDirectory(prefix="ui-shot-home-") as home:
         env = app_environment(Path(home), runtime)
-        if all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
-            # A free port of this run's own: several can go at once.
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(streams)))
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            env["PATINA_PREVIEW_PORT"] = str(server.server_address[1])
-        else:
+        if not all((streams / f"ch{index}/index.m3u8").exists() for index in range(3)):
             print(f"no synthetic streams in {streams}: channels will not play (bash tools/make-hls-fixtures.sh, or --streams DIR)", file=sys.stderr)
+            # Still a server of this run's own, with nothing to serve: the
+            # generated playlist must not point at whatever else listens here.
+            streams = Path(home) / "no-streams"
+            streams.mkdir()
+        # A free port: several runs can go at once.
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(streams)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env["PATINA_PREVIEW_PORT"] = str(server.server_address[1])
+        # No search of the viewer's network for cast devices.
+        env["PATINA_PREVIEW_NO_CAST"] = "1"
         plan = json.dumps({"binary": str(binary), "steps": args.steps, "pictures": {label: str(path) for label, path in pictures.items()}})
         try:
             done, logs = hidden_run([[sys.executable, str(Path(__file__).resolve()), "drive", plan]], args.size, env, script_seconds(args.steps))
         finally:
-            if server is not None:
-                server.shutdown()
-                server.server_close()
+            server.shutdown()
+            server.server_close()
     missing = 0
     for path in pictures.values():
         if path.exists() and png_size(path) == args.size:
@@ -396,23 +534,25 @@ def state_names(binary, runtime):
     return listed.stdout.split()
 
 
-def fingerprint():
+def fingerprint(roots=None):
     """Changes when a watched source file is added, removed or saved."""
-    newest, count = 0.0, 0
-    for directory, names, files in os.walk(ROOT / "crates"):
-        names[:] = [name for name in names if name not in SKIPPED]
-        for name in files:
-            if name.endswith(WATCHED):
-                try:
-                    newest = max(newest, os.stat(os.path.join(directory, name)).st_mtime)
-                except FileNotFoundError:
-                    continue
-                count += 1
-    return newest, count
+    seen = []
+    for root in roots or [ROOT / name for name in WATCH_ROOTS]:
+        for directory, names, files in os.walk(root):
+            names[:] = [name for name in names if name not in SKIPPED]
+            for name in files:
+                if name.endswith(WATCHED):
+                    path = os.path.join(directory, name)
+                    try:
+                        stat = os.stat(path)
+                    except FileNotFoundError:
+                        continue
+                    seen.append((path, stat.st_mtime_ns, stat.st_size))
+    return hash(tuple(sorted(seen)))
 
 
 def watch(args, runtime):
-    size = args.size[0]
+    size = args.size
     window = None
     seen = None
     home = tempfile.TemporaryDirectory(prefix="ui-shot-window-")
@@ -428,26 +568,27 @@ def watch(args, runtime):
                 now = fingerprint()
             seen = now
             started = time.monotonic()
-            binary = build(no_build=False)
+            binary = build(False, runtime)
             built = time.monotonic() - started
             if binary is None:
                 print(f"build failed after {built:.1f} s; keeping the last picture", file=sys.stderr)
                 continue
+            # Before the name becomes a file path.
+            if args.state not in state_names(binary, runtime):
+                raise SystemExit(f"unknown page state {args.state}; `tools/ui-shot.py list` names them")
             if args.window:
                 if window is not None:
-                    window.terminate()
-                    window.wait()
+                    stop(window)
                 window = subprocess.Popen(
                     [str(binary), args.state, "--size", f"{size[0]}x{size[1]}"], env=app_environment(Path(home.name), runtime)
                 )
             if render(binary, [args.state], [size], args.out, runtime) == 0:
-                print(f"  build {built:.1f} s; watching crates/ (Ctrl-C ends)", flush=True)
+                print(f"  build {built:.1f} s; watching {' and '.join(name + '/' for name in WATCH_ROOTS)} (Ctrl-C ends)", flush=True)
     except KeyboardInterrupt:
         return 0
     finally:
         if window is not None:
-            window.terminate()
-            window.wait()
+            stop(window)
         home.cleanup()
 
 
@@ -463,9 +604,9 @@ def main(argv=None):
     shot.add_argument("--no-build", action="store_true", help="use the preview as last built")
     live = commands.add_parser("watch", help="render one state again after every change")
     live.add_argument("state", metavar="STATE")
-    live.add_argument("--size", type=parse_size, action="append")
+    live.add_argument("--size", type=parse_size, default=DEFAULT_SIZE)
     live.add_argument("--out", default=ROOT / "target/ui-shots")
-    live.add_argument("--window", action="store_true", help="also keep a live window open on this display")
+    live.add_argument("--window", action="store_true", help="also keep a live window open on this display: the one thing here that shows on the desktop")
     whole = commands.add_parser("app", help="run the whole app through key presses and save pictures")
     whole.add_argument("name", metavar="NAME", help="names the pictures: app-NAME@SIZE.png")
     whole.add_argument("steps", nargs="*", type=parse_step, metavar="STEP", help="a key (Return, Down, m), wait:SECONDS or shot:LABEL")
@@ -479,20 +620,21 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if sys.platform != "linux":
         raise SystemExit("ui-shot takes its pictures on Linux only.")
+    # Ended from outside, still close windows and sessions on the way out.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     if args.command == "drive":
         return drive(args.plan["binary"], [tuple(step) for step in args.plan["steps"]], args.plan["pictures"])
     runtime = player_runtime()
     if args.command == "app":
         if not all(c.isalnum() or c in "-_" for c in args.name):
             raise SystemExit("NAME is letters, digits, - and _")
-        binary = build(args.no_build, APP_EXAMPLE)
+        binary = build(args.no_build, runtime, APP_EXAMPLE)
         if binary is None:
             raise SystemExit(f"the {APP_EXAMPLE} preview did not build" if not args.no_build else f"no {APP_EXAMPLE} preview is built yet; run without --no-build")
         return 1 if run_app(binary, args, runtime) else 0
     if args.command == "watch":
-        args.size = args.size or [DEFAULT_SIZE]
         return watch(args, runtime)
-    binary = build(getattr(args, "no_build", False))
+    binary = build(getattr(args, "no_build", False), runtime)
     if binary is None:
         raise SystemExit("the page_state preview did not build" if not getattr(args, "no_build", False) else "no page_state preview is built yet; run without --no-build")
     known = state_names(binary, runtime)

@@ -193,7 +193,7 @@ tools/ui-shot.py list                                   # the states
 tools/ui-shot.py render sync-code                       # target/ui-shots/sync-code@1280x720.png
 tools/ui-shot.py render sync-code --size 1920x1080 --size 360x792
 tools/ui-shot.py render                                 # every state
-tools/ui-shot.py watch sync-code                        # again after every change that builds
+tools/ui-shot.py watch sync-code                        # again after every change in crates/ or vendor/ that builds
 tools/ui-shot.py watch sync-code --window               # and a live window, replaced after each build
 ```
 
@@ -217,18 +217,26 @@ timed, not checked: a step that needs loading or playback wants a `wait`
 after it, and a picture that shows the wrong screen usually needs a longer
 one. A debug build shows the key-timing line in the guide's header.
 
-Both need `sway` and the pinned player runtime (`AGENTS.md`); `app` also
-needs `grim` and `wtype`. The preview runs in a headless sway session with a
-private home, so nothing shows on the desktop, the viewer's profile is never
-read, and several runs can go at once. To compare a change, render to two
-folders with `--out` before and after it.
+Both need `sway`, `dbus-run-session` and the pinned player runtime
+(`AGENTS.md`); `app` also needs `grim` and `wtype`. The preview runs in a
+headless sway session with a home, a runtime directory and a D-Bus session
+of its own, so nothing shows on the desktop, the viewer's profile, keyring
+and portal are never reached, and several runs can go at once. The one
+exception is `watch --window`, which opens its window on your display, still
+on a private home. To compare a change, render to two folders with `--out`
+before and after it.
 
 What a picture is and is not:
 
 - It is the page as GTK draws it on Linux, with GTK's software renderer and
-  fixed font settings. A page state gives the same pixels for the same
-  commit on any machine; the whole app shows the clock and a moving video,
-  so two of its pictures differ there.
+  fixed font settings. On one machine a page state gives the same pixels
+  for the same commit, so a difference between two pictures is the change.
+  Another machine's GTK and font libraries can draw text a little
+  differently. The whole app shows the clock and a moving video, so two of
+  its pictures always differ there.
+- A page that is still drawing after 15 s (a spinner) is saved as it is,
+  with a warning. A step that ends the app, or a page that draws nothing,
+  fails; no picture is written.
 - A Linux window always reports a desktop. `--size 1920x1080` or
   `--size 360x792` shows the desktop layout at that size, not the TV's or
   the phone's own layout, and Android lays text out differently. Check those

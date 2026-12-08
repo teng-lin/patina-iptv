@@ -142,6 +142,11 @@ fn main() {
         return;
     }
     env_logger::init();
+    // A scripted capture (tools/ui-shot.py) must not look for cast devices
+    // on the viewer's network, nor picture their names.
+    if std::env::var_os("PATINA_PREVIEW_NO_CAST").is_some() {
+        iptv_app::remove_test_network_cast_port();
+    }
     #[cfg(target_os = "linux")]
     use nsh_platform_linux as platform;
     #[cfg(target_os = "macos")]

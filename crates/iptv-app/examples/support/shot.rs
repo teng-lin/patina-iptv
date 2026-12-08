@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nsh_platform_linux::gtk4::{self as gtk, gdk, gio, glib, graphene, gsk, prelude::*};
+use nsh_platform_linux::gtk4::{self as gtk, gio, glib, graphene, prelude::*};
 
 /// Set when the picture could not be saved; read by [`failed`].
 static FAILED: AtomicBool = AtomicBool::new(false);
@@ -52,21 +52,27 @@ pub fn when_settled(path: PathBuf, after: Duration) {
             }
             return glib::ControlFlow::Continue;
         };
-        if !hooked.replace(true) {
+        if !hooked.get() {
+            // A window just mapped may have no frame clock yet: ask again.
             if let Some(clock) = window.frame_clock() {
+                hooked.set(true);
                 let painted = Rc::clone(&painted);
                 clock.connect_after_paint(move |_| painted.set(Some(Instant::now())));
+                window.queue_draw();
+                return glib::ControlFlow::Continue;
             }
-            window.queue_draw();
-            return glib::ControlFlow::Continue;
         }
         let quiet =
             started.elapsed() >= after && painted.get().is_some_and(|at| at.elapsed() >= QUIET);
         if !quiet && !late {
             return glib::ControlFlow::Continue;
         }
+        if painted.get().is_none() {
+            eprintln!("ui shot: the window never painted within {LIMIT:?}");
+            return finish(false);
+        }
         if !quiet {
-            eprintln!("ui shot: still drawing after {LIMIT:?}; saving what is shown");
+            eprintln!("ui shot: still drawing after {LIMIT:?}; saved what was shown");
         }
         let saved = shot(&window).and_then(|png| {
             std::fs::write(&path, png).map_err(|error| format!("{}: {error}", path.display()))
@@ -126,9 +132,8 @@ fn shot(window: &gtk::Window) -> Result<Vec<u8>, String> {
     // frame since its last change would otherwise come out empty.
     window.snapshot_child(&child, &snapshot);
     let bounds = graphene::Rect::new(0.0, 0.0, width, height);
-    let node = snapshot
-        .to_node()
-        .unwrap_or_else(|| gsk::ColorNode::new(&gdk::RGBA::BLACK, &bounds).upcast());
+    // An empty picture would pass for a page that drew nothing.
+    let node = snapshot.to_node().ok_or("the window drew nothing")?;
     let renderer = window.renderer().ok_or("the window has no renderer")?;
     let texture = renderer.render_texture(&node, Some(&bounds));
     Ok(texture.save_to_png_bytes().to_vec())
