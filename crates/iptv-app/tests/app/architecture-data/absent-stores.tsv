@@ -164,6 +164,7 @@ multiview	root/multiview.rs	bind_picker#1	false
 multiview	root/multiview.rs	bind_picker#2	false
 multiview	root/multiview.rs	command#1	skip-branch
 multiview	root/multiview.rs	detour#1	false
+multiview	root/multiview.rs	is_current_pick#1	false
 multiview	root/multiview.rs	is_open#1	false
 multiview	root/multiview.rs	picker_command#1	skip-branch
 multiview	root/multiview.rs	picker_is_open#1	false

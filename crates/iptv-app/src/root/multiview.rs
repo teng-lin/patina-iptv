@@ -11,8 +11,8 @@ use iptv_presentation::multiview::Layout;
 use nsh_core::prelude::*;
 
 pub(crate) use crate::stores::multiview::{
-    MultiviewCommand, MultiviewHooks, MultiviewStep, MultiviewStore, PickerCommand, RetainResult,
-    State, StepResult, SurfaceStatusFact,
+    MultiviewCommand, MultiviewHooks, MultiviewStep, MultiviewStore, PickAdmission, PickerCommand,
+    RetainResult, State, StepResult, SurfaceStatusFact,
 };
 use crate::stores::window::WindowSet;
 
@@ -100,8 +100,8 @@ pub(crate) fn pick_from(owner: Owner) -> Option<usize> {
     store(owner).and_then(|s| s.pick_from())
 }
 
-pub(crate) fn replacing_surface(owner: Owner) -> Option<usize> {
-    store(owner).and_then(|s| s.replacing_surface())
+pub(crate) fn begin_pick(owner: Owner, channel: usize) -> Option<PickAdmission> {
+    store(owner).and_then(|s| s.begin_pick(channel))
 }
 
 pub(crate) fn audible_surface(owner: Owner) -> Option<usize> {

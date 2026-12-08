@@ -138,6 +138,17 @@ impl std::fmt::Display for SaveError {
 
 impl std::error::Error for SaveError {}
 
+/// Admission capacity for a live channel on the current account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveViewingCapacity {
+    /// The stream can be reserved now.
+    Available,
+    /// The stream fits once superseded connections retire.
+    Closing,
+    /// Retiring connections cannot make this stream fit.
+    Full,
+}
+
 /// Who the resolved stream is for. Each purpose holds at most one pending
 /// resolution per slot; starting a new one cancels the previous one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

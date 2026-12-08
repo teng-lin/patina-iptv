@@ -426,7 +426,7 @@ panels	shell	PanelsHooks::display_hz	callback
 panels	shell	overlays::any_overlay_open	callback
 parental	chrome	touched	argument
 parental	live_tune	enforce	callback
-parental	live_tune	tune_with_grant	argument
+parental	live_tune	request_tune	argument
 parental	playback	external_player::cancel_pending	callback
 parental	playback	player::start_surface_with_grant	argument
 parental	player	surface	argument
@@ -581,10 +581,11 @@ playback	guide	panels::backdrop	method
 playback	live_tune	admit_and_reserve_for_play	workflow
 playback	live_tune	admitted	workflow
 playback	live_tune	live_target	workflow
-playback	live_tune	tune_with_grant	workflow
+playback	live_tune	request_tune	workflow
 playback	menu	close	method
 playback	menu	close_silent	method
 playback	menu	offer_external_player_reset	method
+playback	multiview	advance_pick	method
 playback	multiview	audible_surface	method
 playback	multiview	command::MultiviewCommand::CancelPick	enum-variant
 playback	multiview	command::MultiviewCommand::Clear	enum-variant
@@ -594,6 +595,7 @@ playback	multiview	command::MultiviewCommand::Resume	enum-variant
 playback	multiview	command::MultiviewCommand::RollbackSurface	enum-variant
 playback	multiview	command::MultiviewCommand::SetTilePaused	enum-variant
 playback	multiview	detour	method
+playback	multiview	is_current_pick	method
 playback	multiview	is_open	method
 playback	multiview	layout_for	method
 playback	multiview	open_picker	workflow
@@ -1128,6 +1130,7 @@ shell	playback	multiview::detour	method
 shell	playback	multiview::is_open	method
 shell	playback	multiview::key	method
 shell	playback	multiview::mounted	method
+shell	playback	multiview::picking	method
 shell	playback	multiview::resume	method
 shell	playback	on_demand::flush	method
 shell	playback	picker::Picker::new	method

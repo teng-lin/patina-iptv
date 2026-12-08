@@ -223,6 +223,30 @@ impl Runtime {
     ) -> bool {
         !self.recordings.is_detached()
     }
+    /// No worker-owned connections here can be closing.
+    pub fn live_viewing_capacity(
+        &self,
+        replacing: Option<usize>,
+        source: SourceId,
+        channel: &str,
+    ) -> crate::model::LiveViewingCapacity {
+        if self.live_viewing_fits(replacing, source, channel) {
+            crate::model::LiveViewingCapacity::Available
+        } else {
+            crate::model::LiveViewingCapacity::Full
+        }
+    }
+
+    /// No worker-owned connection needs a retirement wait.
+    pub fn wait_for_live_viewing_capacity(
+        &self,
+        _replacing: Option<usize>,
+        _source: SourceId,
+        _channel: String,
+    ) -> impl std::future::Future<Output = ()> + use<> {
+        std::future::ready(())
+    }
+
     /// The player opens the source itself; nothing on this side owns it.
     pub fn owns_viewing_source(&self, _surface: usize, _source: &PlaySource) -> bool {
         false

@@ -181,18 +181,23 @@ pub fn activity(ui: nsh_core::prelude::Owner) {
     arm(ui);
 }
 pub fn select(ui: nsh_core::prelude::Owner) {
-    // A choice hands playback to the viewer once it plays (`Ui::play`):
-    // one a guard refuses changes nothing (`interruption.rs`).
-    sync(ui);
-    crate::root::guide::command(
-        ui,
-        crate::root::guide::GuideCommand::BrowseSelect(crate::root::shared::now_ms(ui)),
-    );
-    run(ui);
+    run(ui, true);
 }
-fn run(ui: nsh_core::prelude::Owner) {
-    // Revalidate at callback time, before using a queued identity.
+
+fn run(ui: nsh_core::prelude::Owner, selected: bool) {
+    // Revalidate before using a queued identity. Making a choice retires an
+    // earlier wait immediately, even if the new choice still has a delay.
     sync(ui);
+    let tune_epoch = crate::root::live_tune::LiveTuneEpoch::of(ui);
+    if selected {
+        if let Some(epoch) = tune_epoch {
+            epoch.advance();
+        }
+        crate::root::guide::command(
+            ui,
+            crate::root::guide::GuideCommand::BrowseSelect(crate::root::shared::now_ms(ui)),
+        );
+    }
     let effect = crate::root::guide::browse_tick(ui, crate::root::shared::now_ms(ui));
     match effect {
         Some(Effect::Tune {
@@ -200,14 +205,20 @@ fn run(ui: nsh_core::prelude::Owner) {
             fullscreen,
             chosen,
         }) => {
+            if let Some(epoch) = tune_epoch {
+                epoch.advance();
+            }
+            let cancel_pending_zap = || {
+                crate::root::player::command(
+                    ui,
+                    crate::root::player::PlayerCommand::CancelPendingZap,
+                );
+            };
             if let Some(channel) = crate::guide::favorites::channel_of(&target.key)
                 && crate::playback::player::allow_guide_channel(channel)
             {
                 if chosen && crate::playback::external_player::maybe_open(ui, channel, None) {
-                    crate::root::player::command(
-                        ui,
-                        crate::root::player::PlayerCommand::CancelPendingZap,
-                    );
+                    cancel_pending_zap();
                     return;
                 }
                 // A touch's zap always shows its banner (#285). Read before
@@ -229,10 +240,7 @@ fn run(ui: nsh_core::prelude::Owner) {
                     );
                 }
                 if target.surface == Surface::Player {
-                    crate::root::player::command(
-                        ui,
-                        crate::root::player::PlayerCommand::CancelPendingZap,
-                    );
+                    cancel_pending_zap();
                     crate::guide::lists::show_channel(ui, channel);
                     let list = crate::root::guide::list_rc_untracked(ui);
                     crate::root::channels_list::follow(ui, channel, &list);
@@ -254,10 +262,7 @@ fn run(ui: nsh_core::prelude::Owner) {
                     );
                 }
             } else if target.surface == Surface::Player {
-                crate::root::player::command(
-                    ui,
-                    crate::root::player::PlayerCommand::CancelPendingZap,
-                );
+                cancel_pending_zap();
             }
         }
         Some(Effect::Fullscreen) => {
@@ -299,7 +304,7 @@ fn arm(ui: nsh_core::prelude::Owner) {
                     if crate::root::guide::browse_deadline_untracked(ui)
                         .is_some_and(|at| crate::root::shared::now_ms(ui) >= at)
                     {
-                        run(ui);
+                        run(ui, false);
                     }
                 },
             ));

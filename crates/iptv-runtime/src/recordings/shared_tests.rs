@@ -1950,3 +1950,71 @@ async fn seeded_runtime_shared_recording_and_recovery_soak() {
     assert!(owner.drain_services());
     server.abort();
 }
+
+#[tokio::test]
+async fn live_admission_waits_for_an_unretained_input_then_reserves_only_one_slot() {
+    use crate::model::LiveViewingCapacity::{Available, Closing, Full};
+    use crate::parental::ViewingAdmission;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let source = SourceId(1);
+    let state = owner.recordings.shared();
+    let old_id = 1;
+    {
+        let mut data = state.lock();
+        data.limits.insert(source.0, 1);
+        let mut lease = data.lease(source.0);
+        lease.pending = Some(old_id);
+        data.inputs.insert(
+            old_id,
+            super::shared::Registered {
+                lease: lease.clone(),
+                closing: false,
+            },
+        );
+        data.viewers.insert(1, lease);
+    }
+
+    let capacity = || owner.live_viewing_capacity(Some(2), source, "generated-next");
+    assert_eq!(capacity(), Full);
+    let admit = |surface| {
+        owner.admit_and_reserve_viewing(
+            surface,
+            Some((source, "generated-next")),
+            true,
+            None,
+            None,
+            None,
+        )
+    };
+    assert!(matches!(admit(2), ViewingAdmission::CapacityFull));
+    // release_viewing removes the lease synchronously, before retire_unused can mark it.
+    state.lock().viewers.remove(&1);
+    assert_eq!(capacity(), Closing);
+    state.lock().inputs.get_mut(&old_id).unwrap().closing = true;
+    assert_eq!(capacity(), Closing);
+
+    let wait_one = owner.wait_for_live_viewing_capacity(Some(2), source, "generated-next".into());
+    let wait_two = owner.wait_for_live_viewing_capacity(Some(3), source, "generated-next".into());
+    tokio::pin!(wait_one, wait_two);
+    assert!(
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(wait_one.as_mut().poll(cx).is_pending())
+        })
+        .await
+    );
+    assert!(
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(wait_two.as_mut().poll(cx).is_pending())
+        })
+        .await
+    );
+
+    state.lock().inputs.remove(&old_id);
+    state.inputs_changed.notify_waiters();
+    tokio::join!(wait_one, wait_two);
+    assert_eq!(capacity(), Available);
+    assert!(matches!(admit(2), ViewingAdmission::Admitted));
+    assert!(matches!(admit(3), ViewingAdmission::CapacityFull));
+}

@@ -48,6 +48,7 @@ use iptv_core::multiview::MAX_SURFACES;
 use iptv_nav::Action;
 use iptv_presentation::capabilities::{Availability, Device, MultiviewOffer};
 use iptv_presentation::multiview::{Key, Limits, Outcome};
+use iptv_runtime::model::LiveViewingCapacity;
 use nsh_core::prelude::*;
 
 use crate::root::multiview::{MultiviewCommand, MultiviewStep};
@@ -253,7 +254,7 @@ pub fn open(ui: nsh_core::prelude::Owner) {
     }
     crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
     crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
-    crate::root::channels_list::close(ui);
+    lifecycle::dismiss_picker(ui, true);
     let limits = Limits {
         decoders: untracked(|| tiles(ui)),
         // The limit multiview is offered by (`account_streams`).
@@ -289,6 +290,9 @@ pub fn close(ui: nsh_core::prelude::Owner) {
 }
 
 fn end(ui: nsh_core::prelude::Owner) {
+    if untracked(|| picking(ui)) {
+        lifecycle::dismiss_picker(ui, true);
+    }
     // Only the tiles' surfaces: the player windows' play on.
     let tiles = crate::root::multiview::tile_surfaces_untracked(ui);
     for surface in tiles.into_iter().filter(|s| *s != 0) {
@@ -343,21 +347,49 @@ pub fn paused(ui: nsh_core::prelude::Owner, surface: usize) -> bool {
 }
 
 /// Whether the picker can close after choosing this channel for multiview.
-pub fn picked(ui: nsh_core::prelude::Owner, channel: usize) -> bool {
-    if !picking(ui) || !crate::playback::player::allow_guide_channel(channel) {
+pub fn picked(ui: Owner, channel: usize) -> bool {
+    let Some(pick) = crate::root::multiview::begin_pick(ui, channel) else {
+        return false;
+    };
+    if !crate::playback::player::allow_guide_channel(channel) {
         return false;
     }
-    log::info!("iptv multiview: picked {channel}");
-    let schedule = crate::wiring::runtime_owner::schedule();
-    // Counted as the runtime admits the stream, everything else open
-    // (recordings, a cast) included: past it, the warning, nothing added.
-    let replacing = crate::root::multiview::replacing_surface(ui);
     let owner = crate::wiring::runtime_owner::runtime();
-    let exceeded = schedule
-        .channel_key(channel)
-        .and_then(|key| crate::wiring::data::combined::owner(&owner, &key))
-        .filter(|(source, key)| !owner.live_viewing_fits(replacing, *source, key))
-        .map(|(source, _)| owner.streams_at_once(source));
+    let mut exceeded = None;
+    if !pick.already_open
+        && let Some(channel_key) = owner.schedule().channel_key(channel)
+        && let Some((source, key)) = crate::wiring::data::combined::owner(&owner, &channel_key)
+    {
+        match owner.live_viewing_capacity(pick.replacing, source, &key) {
+            LiveViewingCapacity::Available => {}
+            LiveViewingCapacity::Full => exceeded = Some(owner.streams_at_once(source)),
+            LiveViewingCapacity::Closing => {
+                // Keep the picker open so Back and another choice can cancel this pick.
+                let wait = owner.wait_for_live_viewing_capacity(pick.replacing, source, key);
+                crate::wiring::tasks::spawn_in_app(async move {
+                    wait.await;
+                    if !ui.is_live() || pick.cancel.is_canceled() {
+                        return;
+                    }
+                    ui.run(|| {
+                        if let Some(channel) = owner.schedule().find_channel(&channel_key)
+                            && crate::playback::player::allow_guide_channel(channel)
+                        {
+                            let exceeded =
+                                crate::wiring::data::combined::owner(&owner, &channel_key)
+                                    .filter(|(source, key)| {
+                                        !owner.live_viewing_fits(pick.replacing, *source, key)
+                                    })
+                                    .map(|(source, _)| owner.streams_at_once(source));
+                            apply_step(ui, MultiviewStep::Picked { channel, exceeded });
+                        }
+                        lifecycle::dismiss_picker(ui, true);
+                    });
+                });
+                return false;
+            }
+        }
+    }
     apply_step(ui, MultiviewStep::Picked { channel, exceeded });
     true
 }

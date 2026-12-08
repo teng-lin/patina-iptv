@@ -151,7 +151,7 @@ root/live_tune.rs	live_target	builder-or-workflow	-
 root/live_tune.rs	play_recent	builder-or-workflow	-
 root/live_tune.rs	try_reserve_viewing	feature-operation	-
 root/live_tune.rs	tune	feature-operation	-
-root/live_tune.rs	tune_with_grant	builder-or-workflow	-
+root/live_tune.rs	tune_with_grant	feature-operation	-
 root/live_tune.rs	watch_focused	builder-or-workflow	-
 root/media.rs	audible_volume	builder-or-workflow	-
 root/media.rs	build_media_store	builder-or-workflow	-
@@ -191,11 +191,13 @@ root/menu.rs	open_group_options	entry-point	-
 root/menu.rs	open_playlist_options	entry-point	A Main-owned Settings hook may resume after an asynchronous PIN/host step.
 root/menu.rs	open_playlist_order	entry-point	Main PlaylistStore hook retains an owner; the existing absence/close pin explicitly calls this operation.
 root/menu.rs	open_timeline_context	entry-point	-
+root/multiview.rs	advance_pick	feature-operation	-
 root/multiview.rs	audible_surface	feature-operation	-
 root/multiview.rs	bind_picker	builder-or-workflow	-
 root/multiview.rs	build_multiview_store	builder-or-workflow	-
 root/multiview.rs	command	feature-operation	-
 root/multiview.rs	detour	feature-operation	-
+root/multiview.rs	is_current_pick	feature-operation	-
 root/multiview.rs	is_open	feature-operation	-
 root/multiview.rs	layout_for	feature-operation	-
 root/multiview.rs	open_picker	builder-or-workflow	-

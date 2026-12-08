@@ -637,27 +637,37 @@ pub(crate) fn start_surface_with_grant(
             Playback::Live,
             grant,
             TuneGroup::Current,
+            true,
         );
         return crate::root::player::playing_untracked(ui) == Some(channel);
     }
-    if !allow_guide_channel(channel)
-        || !admit_and_reserve_for_play(
+    let admission = if allow_guide_channel(channel) {
+        admit_and_reserve_for_play(
             ui,
             surface,
             channel,
             Playback::Live,
             grant,
             &TuneGroup::Current,
+            false,
         )
-    {
-        let previous = player.stream(surface).channel.get_untracked();
-        crate::root::multiview::command(
-            ui,
-            crate::root::multiview::MultiviewCommand::RollbackSurface { surface, previous },
-        );
-        return false;
+    } else {
+        crate::root::live_tune::PlayAdmission::Rejected
+    };
+    match admission {
+        crate::root::live_tune::PlayAdmission::Admitted => {
+            start_surface_admitted(ui, surface, channel)
+        }
+        crate::root::live_tune::PlayAdmission::Pending => true,
+        crate::root::live_tune::PlayAdmission::Rejected => {
+            let previous = player.stream(surface).channel.get_untracked();
+            crate::root::multiview::command(
+                ui,
+                crate::root::multiview::MultiviewCommand::RollbackSurface { surface, previous },
+            );
+            false
+        }
     }
-    start_surface_admitted(ui, surface, channel)
 }
 
 fn start_surface_admitted(ui: nsh_core::prelude::Owner, surface: usize, channel: usize) -> bool {
@@ -707,7 +717,7 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     native_player.vod.set(None);
     native_player.recorded.set(None);
     crate::wiring::runtime_owner::runtime().close_recording_playback();
-    close(ui, 0);
+    close(ui, native_player, 0);
 }
 
 pub fn play_recording(
@@ -819,7 +829,7 @@ pub fn stop_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     let stream = player.stream(surface);
     stream.channel.set(None);
     stream.key.set(None);
-    close(ui, surface);
+    close(ui, player, surface);
     // A player window's stream ended (Stop, a refused or locked channel):
     // the window stays, playing nothing.
     if let Some(id) = crate::playback::player_windows::session_on(ui, surface) {
@@ -838,10 +848,15 @@ fn release_viewing(surface: usize) {
     crate::wiring::runtime_owner::runtime().release_viewing(surface);
 }
 
-fn close(owner: Owner, surface: usize) {
-    let Some(player) = crate::root::player::try_player(owner) else {
+fn close(owner: Owner, player: Player, surface: usize) {
+    if !owner.is_live() {
         return;
-    };
+    }
+    if let Some(epoch) = crate::root::live_tune::LiveTuneEpoch::of(owner)
+        && epoch.surface == surface
+    {
+        epoch.advance();
+    }
     release_viewing(surface);
     cancel_resolve(surface);
     let stream = player.stream(surface);
@@ -1027,7 +1042,7 @@ fn open_recorded(ui: Owner, player: Player, surface: usize, session: u64) -> boo
 
 fn open_early_resume(ui: Owner, player: Player, surface: usize, session: u64) {
     let Some(early) = resume::source(ui).filter(|_| surface == 0) else {
-        close(ui, surface);
+        close(ui, player, surface);
         return;
     };
     let main = player.main();
@@ -1914,7 +1929,7 @@ mod pending_archive_regressions {
             }
             .complete(Ok(()));
             stop_surface(window, 1);
-            close(window, 1);
+            close(window, local, 1);
             assert_eq!(stream.source.get_untracked(), Some(existing));
             assert_eq!(stream.channel.get_untracked(), Some(9));
             assert_eq!(stream.health.with_untracked(Health::session), session);

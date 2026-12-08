@@ -40,11 +40,16 @@ class ChangedFileMapping(unittest.TestCase):
         self.assertIn(("ipad_windows", "source_preparation"), pairs)
         self.assertIn(("multiview_menu", "source_preparation"), pairs)
 
-    def test_shared_recordings_maps_to_source_preparation_modules(self):
+    def test_shared_recordings_maps_to_playback_delay_modules(self):
         pairs = sweep.map_changed_files(["crates/iptv-runtime/src/recordings/shared.rs"])
         modules = {mod for mod, _ in pairs}
         ops = {op for _, op in pairs}
-        self.assertEqual(ops, {"source_preparation"})
+        self.assertEqual(
+            ops, {"source_preparation", "playback_retirement", "live_viewing_capacity"}
+        )
+        for module in ("cov_nav", "guide_player_windows"):
+            self.assertIn((module, "playback_retirement"), pairs)
+            self.assertIn((module, "live_viewing_capacity"), pairs)
         self.assertTrue({"casting", "ipad_windows", "multiview_menu", "tv_player", "recordings"} <= modules)
 
     def test_app_test_file_maps_directly_and_skips_non_scenarios(self):

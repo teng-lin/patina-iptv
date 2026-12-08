@@ -194,10 +194,17 @@ impl Transport {
                     let closed = Closed(input.clone());
                     let close = move || {
                         let _closed = closed;
-                        // The relay's shutdown only awaits its own thread's
-                        // oneshot: a runtime without IO or timers drives it.
-                        if let Ok(runtime) = tokio::runtime::Builder::new_current_thread().build() {
-                            runtime.block_on(relay.shutdown());
+                        // Shutdown awaits the relay thread's acknowledgement.
+                        let mut builder = tokio::runtime::Builder::new_current_thread();
+                        #[cfg(feature = "test-support")]
+                        builder.enable_time();
+                        if let Ok(runtime) = builder.build() {
+                            runtime.block_on(async move {
+                                #[cfg(feature = "test-support")]
+                                crate::boundary_delay::wait("playback_retirement", "close", None)
+                                    .await;
+                                relay.shutdown().await;
+                            });
                         }
                     };
                     let _ = std::thread::Builder::new()
@@ -253,7 +260,7 @@ impl Incoming {
     }
 }
 impl Data {
-    fn retained(&self, id: u64) -> bool {
+    pub(super) fn retained(&self, id: u64) -> bool {
         self.viewers
             .values()
             .chain(self.suspended_viewers.values())
@@ -323,6 +330,31 @@ impl Data {
             })
             .cloned()
     }
+    fn live_capacity(
+        &self,
+        replacing: Option<usize>,
+        source: SourceId,
+        channel: &str,
+    ) -> crate::model::LiveViewingCapacity {
+        use crate::model::LiveViewingCapacity::{Available, Closing, Full};
+
+        let input = replacing
+            .filter(|surface| self.force_fresh.contains(surface))
+            .map_or_else(
+                || self.shared_for(source.0, channel),
+                |surface| self.shared_for_other(source.0, channel, surface),
+            )
+            .map(|incoming| incoming.id);
+        let wanted = self.lease(source.0);
+        if self.capacity_for(&wanted, replacing, input) {
+            Available
+        } else if self.capacity_count(&wanted, replacing, input, false) {
+            Closing
+        } else {
+            Full
+        }
+    }
+
     pub(super) fn recording_capacity(&self, request: &Request) -> bool {
         let input = self.shared_for(request.source, &request.channel);
         self.capacity_with(request.source, None, input.as_ref().map(|input| input.id))
@@ -460,25 +492,31 @@ impl Runtime {
             return false;
         }
         let mut data = self.recordings.shared().lock();
-        let recovery = data.force_fresh.remove(&surface);
+        let recovery = data.force_fresh.contains(&surface);
         let input = if recovery {
             data.shared_for_other(source.0, channel, surface)
         } else {
             data.shared_for(source.0, channel)
         };
-        if (!data.active.is_empty()
+        let mut lease = data.lease(source.0);
+        // This reservation owns a slot in the new lineup. A detour swaps
+        // two surfaces and a tune can reserve twice while its old relay
+        // closes. Preparation still joins unused inputs before opening.
+        if (surface != 0
+            || !data.active.is_empty()
             || data.external_viewer.is_some()
             || !data.cast_viewers.is_empty())
-            && !data.capacity_with(
-                source.0,
+            && !data.capacity_count(
+                &lease,
                 Some(surface),
                 input.as_ref().map(|input| input.id),
+                false,
             )
         {
             return false;
         }
+        data.force_fresh.remove(&surface);
         self.recordings.shared().cancel_preparation(surface);
-        let mut lease = data.lease(source.0);
         lease.input = input;
         data.suspended_viewers.remove(&surface);
         *data.viewer_revision.entry(surface).or_default() += 1;
@@ -537,6 +575,57 @@ impl Runtime {
         let input = data.shared_for(source.0, channel);
         data.capacity_with(source.0, replacing, input.as_ref().map(|input| input.id))
     }
+    /// Reports whether a closing input is all that prevents this channel from fitting.
+    pub fn live_viewing_capacity(
+        &self,
+        replacing: Option<usize>,
+        source: SourceId,
+        channel: &str,
+    ) -> crate::model::LiveViewingCapacity {
+        if self.recordings.is_detached() {
+            return crate::model::LiveViewingCapacity::Full;
+        }
+        self.recordings
+            .shared()
+            .lock()
+            .live_capacity(replacing, source, channel)
+    }
+
+    /// Waits briefly for account capacity to change. Callers must admit and
+    /// reserve the current selection again after this returns.
+    pub fn wait_for_live_viewing_capacity(
+        &self,
+        replacing: Option<usize>,
+        source: SourceId,
+        channel: String,
+    ) -> impl Future<Output = ()> + use<> {
+        let state = self.recordings.shared().clone();
+        let services = self.services();
+        async move {
+            let _ = services
+                .spawn(async move {
+                    #[cfg(feature = "test-support")]
+                    crate::boundary_delay::wait("live_viewing_capacity", "waiting", replacing)
+                        .await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                        loop {
+                            let changed = state.inputs_changed.notified();
+                            tokio::pin!(changed);
+                            changed.as_mut().enable();
+                            if state.lock().live_capacity(replacing, source, &channel)
+                                != crate::model::LiveViewingCapacity::Closing
+                            {
+                                return;
+                            }
+                            changed.await;
+                        }
+                    })
+                    .await;
+                })
+                .await;
+        }
+    }
+
     pub fn owns_viewing_source(&self, surface: usize, source: &PlaySource) -> bool {
         self.recordings
             .shared()

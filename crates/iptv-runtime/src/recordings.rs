@@ -252,6 +252,15 @@ impl Data {
         self.capacity_for(&self.lease(source), replacing, input)
     }
     fn capacity_for(&self, wanted: &Lease, replacing: Option<usize>, input: Option<u64>) -> bool {
+        self.capacity_count(wanted, replacing, input, true)
+    }
+    fn capacity_count(
+        &self,
+        wanted: &Lease,
+        replacing: Option<usize>,
+        input: Option<u64>,
+        count_retiring: bool,
+    ) -> bool {
         let source = wanted.source;
         let same = |lease: &Lease| same_account(&lease.account, &wanted.account);
         // A replacement may retire its sole old viewer owner before opening.
@@ -285,9 +294,12 @@ impl Data {
             .chain(self.cast_viewers.values())
             .chain(
                 self.inputs
-                    .values()
-                    .filter(|registered| registered.lease.connection() != superseded)
-                    .map(|input| &input.lease),
+                    .iter()
+                    .filter(|(id, registered)| {
+                        Some(**id) != superseded
+                            && (count_retiring || (!registered.closing && self.retained(**id)))
+                    })
+                    .map(|(_, input)| &input.lease),
             )
             .chain(
                 self.suspended_viewers

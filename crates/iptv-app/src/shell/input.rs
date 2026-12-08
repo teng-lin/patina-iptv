@@ -1013,6 +1013,10 @@ fn apply(ui: nsh_core::prelude::Owner, key: RemoteKey, press: Press, action: Act
     }
     // Any key while panels show keeps them up.
     crate::root::panels::command(ui, crate::root::panels::PanelCommand::Touch);
+    if action == Action::Stop && crate::playback::multiview::picking(ui) {
+        crate::playback::multiview::key(ui, action);
+        return;
+    }
     if modal_actions::apply(ui, action) {
         return;
     }

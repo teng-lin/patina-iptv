@@ -129,6 +129,7 @@ playback/browse_playback.rs	root::guide::list_len
 playback/browse_playback.rs	root::guide::list_rc_untracked
 playback/browse_playback.rs	root::guide::pan_anchor
 playback/browse_playback.rs	root::guide::pan_anchor_untracked
+playback/browse_playback.rs	root::live_tune::LiveTuneEpoch
 playback/browse_playback.rs	root::panels::show_playing
 playback/browse_playback.rs	root::play_bar::shows
 playback/browse_playback.rs	root::player::PlayerCommand

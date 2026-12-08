@@ -844,6 +844,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
                 Duration::from_secs(60),
             ));
             assert!(!iptv_app::player_has_source(1), "the account's limit holds");
+            let close = iptv_runtime::boundary_delay::hold_next("playback_retirement", "close");
             step(app.press_window_close("player-window-5"));
             step(app.wait_for_gone("id:auxiliary-player-5", Duration::from_secs(60)));
             step(app.wait_outside(
@@ -851,8 +852,21 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
                 Duration::from_secs(60),
                 || !iptv_app::player_has_source(3),
             ));
-            // With one free again, its guide plays.
+            step(app.wait_outside(
+                "the closing relay still owns its connection",
+                Duration::from_secs(5),
+                || close.is_entered(),
+            ));
+            let waiting =
+                iptv_runtime::boundary_delay::hold_next("live_viewing_capacity", "waiting");
             step(app.press(&format!("id:{root} >> id:guide-row >> text:Local A")));
+            step(app.wait_outside(
+                "the tune waits for stream retirement",
+                Duration::from_secs(5),
+                || waiting.is_entered(),
+            ));
+            waiting.release();
+            close.release();
             step(app.wait_outside(
                 "the stopped window plays again",
                 Duration::from_secs(5),

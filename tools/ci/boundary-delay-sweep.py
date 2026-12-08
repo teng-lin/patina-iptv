@@ -41,6 +41,8 @@ KNOWN_OPERATIONS = (
     "file_picks",
     "import_publication",
     "dns",
+    "playback_retirement",
+    "live_viewing_capacity",
 )
 
 # All wired seams run in the default nightly sweep.
@@ -92,6 +94,8 @@ NIGHTLY_SWEEP_TARGETS: dict[str, tuple[str, ...]] = {
         "phone_windows",
         "stalker_cancel",
     ),
+    "playback_retirement": ("cov_nav", "guide_player_windows",),
+    "live_viewing_capacity": ("cov_nav", "guide_player_windows",),
 }
 
 # Helper and source-scanning modules under crates/iptv-app/tests/app/ that do
@@ -340,6 +344,15 @@ CHANGED_FILE_RULES: tuple[MappingRule, ...] = (
         prefixes=("crates/iptv-app/src/shell/",),
         modules=("casting", "ipad_windows", "multiview_menu", "tv_player", "cold_start"),
         operations=("source_preparation",),
+    ),
+    MappingRule(
+        prefixes=(
+            "crates/iptv-runtime/src/recordings/shared.rs",
+            "crates/iptv-app/src/playback/multiview.rs",
+            "crates/iptv-app/src/root/live_tune.rs",
+        ),
+        modules=NIGHTLY_SWEEP_TARGETS["playback_retirement"],
+        operations=("playback_retirement", "live_viewing_capacity",),
     ),
 )
 

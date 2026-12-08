@@ -236,17 +236,6 @@ pub fn any_open(owner: Owner) -> bool {
     crate::root::player_windows::any_open(owner)
 }
 
-/// Whether the player window `playback` may play `channel`: its stream,
-/// replacing the window's own, fits the playlist's streams at once as the
-/// runtime counts them (`live_stream_fits`), so a refusal is said here
-/// rather than met as a provider error the player retries.
-pub fn stream_fits(owner: Owner, channel: usize) -> bool {
-    untracked(|| {
-        crate::root::player::surface(owner)
-            .is_some_and(|surface| live_stream_fits(Some(surface), channel))
-    })
-}
-
 /// The session of the player window on `surface`, if one is open.
 pub fn session_on(owner: Owner, surface: usize) -> Option<SessionId> {
     crate::root::player_windows::on_surface_untracked(owner, surface).map(|session| session.id)

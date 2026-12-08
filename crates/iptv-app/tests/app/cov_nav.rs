@@ -696,17 +696,25 @@ fn multiview_keys(app: &mut Headless) {
     gone(app, MENU);
     choose(app, "Reduce screen");
     // Change channel: channel three's tile becomes channel four's.
+    step(
+        app.wait_outside("tile three's source is published", WAIT, || {
+            iptv_app::player_has_source(2)
+        }),
+    );
+    let close = iptv_runtime::boundary_delay::hold_next("playback_retirement", "close");
     choose(app, "Change channel");
     wait_list(app, true);
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.wait_for(&tile_channel("Test Channel Four")));
     gone(app, &tile_channel("Test Channel Three"));
-    // A fourth tile: the device's limit; the menu offers no more.
+    // Pick the fourth tile while the replaced input is still closing.
+    step(app.wait_outside("the replaced relay is closing", WAIT, || close.is_entered()));
     choose(app, "Add screen");
     wait_list(app, true);
     step(app.press_key("up"));
     step(app.press_key("enter"));
+    close.release();
     step(app.wait_for(&tile_channel("Test Channel Three")));
     assert_eq!(app.screen().count(TILE).unwrap(), 4);
     step(app.press_key("enter"));
@@ -720,11 +728,24 @@ fn multiview_keys(app: &mut Headless) {
         step(app.press_key(key));
     }
 
-    // Full screen: a detour; Back brings the grid back as it was.
+    // All four sources are live at the provider limit before the detour swaps surfaces.
+    step(
+        app.wait_outside("all four tile sources are published", WAIT, || {
+            (0..4).all(iptv_app::player_has_source)
+        }),
+    );
+    let swapped = iptv_runtime::boundary_delay::hold_next("playback_retirement", "close");
     choose(app, "Full screen");
     gone(app, TILE);
+    step(app.wait_outside("the swapped relay is closing", WAIT, || {
+        swapped.is_entered()
+    }));
     step(app.press_key("backspace"));
     step(app.wait_for(TILE));
+    for channel in ["One", "Two", "Three", "Four"] {
+        step(app.wait_for(&tile_channel(&format!("Test Channel {channel}"))));
+    }
+    swapped.release();
     assert_eq!(app.screen().count(TILE).unwrap(), 4);
     // Remove screen: three left.
     choose(app, "Remove screen");
@@ -761,15 +782,15 @@ fn multiview_keys(app: &mut Headless) {
     step(app.press_key("o"));
     gone(app, TILE);
     step(app.press_key("f"));
-    // Stop ends it all: nothing plays, the guide.
+    // Stop works with the picker open and closes both it and Multiview.
     step(app.press_key("m"));
     step(app.wait_for("text:Multiview"));
     step(app.play_bar_option("Multiview"));
     step(app.wait_for(TILE));
     step(app.press_key("up"));
-    step(app.press_key("backspace"));
-    wait_list(app, false);
+    wait_list(app, true);
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     gone(app, TILE);
+    wait_list(app, false);
     step(app.wait_for("text:Nothing playing"));
 }

@@ -153,12 +153,7 @@ pub fn collapse(ui: nsh_core::prelude::Owner) {
     }
     // A list picking a tile (Search and add, the channel picker) goes
     // with the session: a pick would find none.
-    if untracked(|| crate::root::search::picking(ui)) {
-        crate::root::search::close(ui);
-    }
-    if untracked(|| crate::root::multiview::picker_is_open(ui)) {
-        crate::root::multiview::picker_command(ui, crate::root::multiview::PickerCommand::Close);
-    }
+    dismiss_picker(ui, false);
     match heard {
         None => {}
         Some((true, _, _)) => {
@@ -169,6 +164,17 @@ pub fn collapse(ui: nsh_core::prelude::Owner) {
             log::info!("iptv multiview: no longer offered here; surface {surface} heard plays on");
             leave(ui, channel, surface);
         }
+    }
+}
+
+/// Dismiss the picker that opened for a multiview selection.
+pub(super) fn dismiss_picker(ui: Owner, include_channel_list: bool) {
+    if untracked(|| crate::root::search::picking(ui)) {
+        crate::root::search::close(ui);
+    } else if untracked(|| crate::root::multiview::picker_is_open(ui)) {
+        crate::root::multiview::picker_command(ui, crate::root::multiview::PickerCommand::Close);
+    } else if include_channel_list {
+        crate::root::channels_list::close(ui);
     }
 }
 

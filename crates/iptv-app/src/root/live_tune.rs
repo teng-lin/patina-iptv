@@ -10,7 +10,7 @@ use crate::playback::player::TuneGroup;
 use iptv_core::guide::Schedule;
 use iptv_core::parental::Target;
 use iptv_runtime::Runtime;
-use iptv_runtime::model::SourceId;
+use iptv_runtime::model::{LiveViewingCapacity, SourceId};
 use iptv_runtime::parental::{VerifiedGrant, ViewingAdmission};
 use nsh_core::prelude::{Owner, Stored, provide_context, set_interval, stored, use_context};
 
@@ -26,13 +26,15 @@ use crate::stores::window::WindowSet;
 pub(crate) struct LiveTuneEpoch {
     owner: Owner,
     epoch: Stored<u64>,
+    pub(crate) surface: usize,
 }
 
 impl LiveTuneEpoch {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(surface: usize) -> Self {
         Self {
             owner: Owner::current(),
             epoch: stored(0),
+            surface,
         }
     }
 
@@ -88,6 +90,11 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
     if surface != 0 && selection == crate::guide::ProgramSelection::Replay {
         selection = crate::guide::ProgramSelection::Unavailable;
     }
+    if selection == crate::guide::ProgramSelection::AlreadyLive
+        && let Some(epoch) = LiveTuneEpoch::of(ui)
+    {
+        epoch.advance();
+    }
     match selection {
         crate::guide::ProgramSelection::AlreadyLive
             if crate::playback::external_player::maybe_open(ui, channel, None) => {}
@@ -132,7 +139,7 @@ pub(crate) fn tune(
     playback: Playback,
     group: TuneGroup,
 ) {
-    tune_with_grant(ui, channel, playback, None, group);
+    tune_with_grant(ui, channel, playback, None, group, true);
 }
 
 /// Starts `channel` with an optional pre-verified parental grant.
@@ -142,7 +149,11 @@ pub(crate) fn tune_with_grant(
     playback: Playback,
     grant: Option<VerifiedGrant>,
     group: TuneGroup,
+    can_wait: bool,
 ) {
+    if let Some(epoch) = LiveTuneEpoch::of(ui) {
+        epoch.advance();
+    }
     let Some(surface) = crate::root::player::surface(ui) else {
         return;
     };
@@ -159,7 +170,10 @@ pub(crate) fn tune_with_grant(
     if !crate::playback::player::allow_guide_channel(channel) {
         return;
     }
-    if !admit_and_reserve_for_play(ui, surface, channel, playback, grant, &group) {
+    if !matches!(
+        admit_and_reserve_for_play(ui, surface, channel, playback, grant, &group, can_wait),
+        PlayAdmission::Admitted
+    ) {
         return;
     }
     if surface == 0 && playback == Playback::Live && crate::root::cast::change(ui, channel) {
@@ -268,10 +282,25 @@ pub(crate) fn admitted(
     }
 }
 
+pub(crate) enum PlayAdmission {
+    Admitted,
+    Pending,
+    Rejected,
+}
+
+fn no_window_capacity(surface: usize) {
+    crate::kit::toast::notify_on(
+        surface,
+        crate::kit::i18n::tr(
+            "No provider connection available; stop another stream or check Streams at once",
+        ),
+    );
+}
+
 /// Single synchronous admission-and-reservation gate for `Ui::play` and
 /// `player::start_surface`.
 ///
-/// Returns `true` only when parental admission and viewing capacity reservation
+/// Returns `Admitted` only when parental admission and viewing capacity reservation
 /// both succeed on `surface` (atomically consuming `grant` and leaving the
 /// previous channel on surface 0 if different). On
 /// [`ViewingAdmission::ParentalRequired`], opens the window's parental prompt
@@ -284,25 +313,43 @@ pub(crate) fn admit_and_reserve_for_play(
     playback: Playback,
     grant: Option<VerifiedGrant>,
     group: &TuneGroup,
-) -> bool {
+    can_wait: bool,
+) -> PlayAdmission {
     let tune_epoch = LiveTuneEpoch::of(ui);
     let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
     let owner = crate::wiring::runtime_owner::runtime();
     let target = live_target(ui, channel);
 
-    // Secondary player windows check their stream budget before consuming any
-    // VerifiedGrant so a capacity-full secondary window never unlocks content.
-    if surface != 0
-        && crate::root::player::surface(ui) == Some(surface)
-        && !crate::playback::player_windows::stream_fits(ui, channel)
-    {
-        crate::kit::toast::notify_on(
-            surface,
-            crate::kit::i18n::tr(
-                "No provider connection available; stop another stream or check Streams at once",
-            ),
-        );
-        return false;
+    let secondary = surface != 0 && crate::root::player::surface(ui) == Some(surface);
+    // Do not grant parental access to a secondary window unless it has capacity.
+    if secondary {
+        let schedule = owner.schedule();
+        if let Some(channel_key) = schedule.channel_key(channel)
+            && let Some((source, key)) = crate::wiring::data::combined::owner(&owner, &channel_key)
+        {
+            match owner.live_viewing_capacity(Some(surface), source, &key) {
+                LiveViewingCapacity::Available => {}
+                LiveViewingCapacity::Closing
+                    if can_wait && playback == Playback::Live && tune_epoch.is_some() =>
+                {
+                    let group = group.clone();
+                    let wait = owner.wait_for_live_viewing_capacity(Some(surface), source, key);
+                    crate::wiring::tasks::spawn_in_app(async move {
+                        wait.await;
+                        if tune_epoch.is_some_and(|epoch| epoch.is_current(ticket))
+                            && let Some(channel) = owner.schedule().find_channel(&channel_key)
+                        {
+                            ui.run(|| tune_with_grant(ui, channel, playback, grant, group, false));
+                        }
+                    });
+                    return PlayAdmission::Pending;
+                }
+                LiveViewingCapacity::Full | LiveViewingCapacity::Closing => {
+                    no_window_capacity(surface);
+                    return PlayAdmission::Rejected;
+                }
+            }
+        }
     }
 
     let casting_live = surface == 0 && playback == Playback::Live && owner.cast_target().is_some();
@@ -327,12 +374,16 @@ pub(crate) fn admit_and_reserve_for_play(
         leaving.as_ref(),
         grant,
     ) {
-        ViewingAdmission::Admitted => true,
+        ViewingAdmission::Admitted => PlayAdmission::Admitted,
+        ViewingAdmission::CapacityFull if surface != 0 => {
+            no_window_capacity(if secondary { surface } else { 0 });
+            PlayAdmission::Rejected
+        }
         ViewingAdmission::CapacityFull => {
             crate::kit::toast::notify(crate::kit::i18n::tr(
                 "No provider connection available while recording; stop a recording or check Streams at once",
             ));
-            false
+            PlayAdmission::Rejected
         }
         ViewingAdmission::ParentalRequired(required) => {
             let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
@@ -345,7 +396,7 @@ pub(crate) fn admit_and_reserve_for_play(
                 group,
                 still_current,
             );
-            false
+            PlayAdmission::Rejected
         }
     }
 }
@@ -372,7 +423,7 @@ fn prompt_for_tune(
                     if let Some((channel, playback)) =
                         pending.remap(&*crate::wiring::runtime_owner::schedule())
                     {
-                        tune_with_grant(ui, channel, playback, grant, TuneGroup::Current);
+                        tune_with_grant(ui, channel, playback, grant, TuneGroup::Current, true);
                     } else {
                         crate::kit::toast::notify(crate::kit::i18n::tr(
                             "Guide time changed. Choose the program again.",
@@ -398,7 +449,7 @@ fn prompt_for_tune(
                     return;
                 };
                 if surface == window_surface {
-                    tune_with_grant(ui, channel, playback, grant, group);
+                    tune_with_grant(ui, channel, playback, grant, group, true);
                 } else {
                     crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
                 }
@@ -584,7 +635,7 @@ mod tests {
         let queue = Rc::new(TestQueue::default());
 
         let (main_owner, (main_epoch, main_store)) = create_root(|| {
-            let epoch = LiveTuneEpoch::new();
+            let epoch = LiveTuneEpoch::new(0);
             epoch.provide();
             let store = ParentalStore::new(
                 StubParental { locked: true },
@@ -618,7 +669,7 @@ mod tests {
         // Surface 1 (secondary window) uses `locked: false` so the callback WOULD
         // fire if disposal or epoch retirement were broken (non-tautological).
         let (child_owner, (child_epoch, child_store)) = create_root(|| {
-            let epoch = LiveTuneEpoch::new();
+            let epoch = LiveTuneEpoch::new(0);
             epoch.provide();
             let store = ParentalStore::new(
                 StubParental { locked: false },
@@ -661,7 +712,7 @@ mod tests {
 
         // An unlocked request whose ticket is superseded before pump must not fire.
         let (sub_owner, (sub_epoch, sub_store)) = create_root(|| {
-            let epoch = LiveTuneEpoch::new();
+            let epoch = LiveTuneEpoch::new(0);
             epoch.provide();
             let store = ParentalStore::new(
                 StubParental { locked: false },

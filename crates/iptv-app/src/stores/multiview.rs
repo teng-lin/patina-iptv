@@ -184,10 +184,18 @@ pub(crate) struct MultiviewHooks {
     pub(crate) default_schedule: Rc<dyn Fn() -> Rc<dyn Schedule>>,
 }
 
+/// A pick that may have to wait for its provider connection.
+pub(crate) struct PickAdmission {
+    pub(crate) replacing: Option<usize>,
+    pub(crate) already_open: bool,
+    pub(crate) cancel: iptv_import::CancelToken,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct MultiviewStore {
     session: Signal<Option<State>>,
     picker: Signal<Option<PickerScreen>>,
+    pending_pick: Stored<Option<iptv_import::CancelToken>>,
     hooks: Stored<MultiviewHooks>,
 }
 
@@ -196,7 +204,14 @@ impl MultiviewStore {
         Self {
             session: signal(None),
             picker: signal(None),
+            pending_pick: stored(None),
             hooks: stored(hooks),
+        }
+    }
+
+    fn cancel_pending_pick(&self) {
+        if let Some(cancel) = self.pending_pick.with(Option::take) {
+            cancel.cancel();
         }
     }
 
@@ -248,13 +263,26 @@ impl MultiviewStore {
         })
     }
 
-    pub(crate) fn replacing_surface(&self) -> Option<usize> {
-        self.session.with_untracked(|m| {
+    pub(crate) fn begin_pick(&self, channel: usize) -> Option<PickAdmission> {
+        self.cancel_pending_pick();
+        let (replacing, already_open) = self.session.with_untracked(|m| {
             let m = m.as_ref()?;
-            match m.pick() {
-                Some(Pick::Replace(tile)) => m.tiles().get(tile).map(|t| t.surface),
-                _ => None,
-            }
+            let replacing = match m.pick()? {
+                Pick::Replace(tile) => m.tiles().get(tile).map(|t| t.surface),
+                Pick::Add => None,
+            };
+            Some((
+                replacing,
+                m.tiles().iter().any(|tile| tile.channel == channel),
+            ))
+        })?;
+        let cancel = iptv_import::CancelToken::new();
+        self.pending_pick
+            .with(|pending| *pending = Some(cancel.clone()));
+        Some(PickAdmission {
+            replacing,
+            already_open,
+            cancel,
         })
     }
 
@@ -301,6 +329,12 @@ impl MultiviewStore {
     }
 
     pub(crate) fn command(&self, cmd: MultiviewCommand) {
+        if matches!(
+            cmd,
+            MultiviewCommand::Open { .. } | MultiviewCommand::Clear | MultiviewCommand::CancelPick
+        ) {
+            self.cancel_pending_pick();
+        }
         match cmd {
             MultiviewCommand::Open {
                 channel,
@@ -370,6 +404,7 @@ impl MultiviewStore {
         failed: [bool; MAX_SURFACES],
         step: MultiviewStep,
     ) -> Option<StepResult> {
+        self.cancel_pending_pick();
         let mut result = None;
         let is_failed = |surface: usize| failed.get(surface).copied().unwrap_or(false);
         self.session.update(|m| {
@@ -442,6 +477,9 @@ impl MultiviewStore {
                 );
             }
         });
+        if !gone.is_empty() {
+            self.cancel_pending_pick();
+        }
         RetainResult { moved, gone, any }
     }
 

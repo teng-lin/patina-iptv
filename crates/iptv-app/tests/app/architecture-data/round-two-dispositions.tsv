@@ -426,7 +426,7 @@ panels	shell	PanelsHooks::display_hz	stay	read-fact	disputed	root/panels.rs:101	
 panels	shell	overlays::any_overlay_open	stay	read-fact	source-anchor	root/panels.rs:35	Keep the foreign value, with the current tracked or untracked access.
 parental	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
 parental	live_tune	enforce	stay	root-workflow	source-anchor	shell/app.rs:206	Keep the ordered cross-owner operation and inspect its fan-out separately.
-parental	live_tune	tune_with_grant	stay	root-workflow	source-anchor	root/live_tune.rs:127; shell/app.rs:196–212	Keep the ordered cross-owner operation and inspect its fan-out separately.
+parental	live_tune	request_tune	stay	root-workflow	source-anchor	root/live_tune.rs:127; shell/app.rs:196–212	Keep the ordered cross-owner operation and inspect its fan-out separately.
 parental	playback	external_player::cancel_pending	stay	reaction	source-anchor	shell/app.rs:203	Keep the existing reaction and its tracked/untracked boundary.
 parental	playback	player::start_surface_with_grant	stay	read-fact	source-anchor	shell/app.rs:20	Keep the foreign value, with the current tracked or untracked access.
 parental	player	surface	stay	read-fact	source-anchor	shell/app.rs:135	Keep the foreign value, with the current tracked or untracked access.
@@ -581,10 +581,11 @@ playback	guide	panels::backdrop	stay	command	proposal		caller holds only its win
 playback	live_tune	admit_and_reserve_for_play	stay	root-workflow	proposal		caller holds only its window
 playback	live_tune	admitted	stay	root-workflow	proposal		caller holds only its window
 playback	live_tune	live_target	stay	root-workflow	proposal		caller holds only its window
-playback	live_tune	tune_with_grant	stay	root-workflow	proposal		caller holds only its window
+playback	live_tune	request_tune	stay	root-workflow	proposal		caller holds only its window
 playback	menu	close	stay	command	proposal		caller holds only its window
 playback	menu	close_silent	stay	command	proposal		caller holds only its window
 playback	menu	offer_external_player_reset	stay	command	proposal		caller holds only its window
+playback	multiview	advance_pick	stay	command	proposal		The multiview store owns pick cancellation.
 playback	multiview	audible_surface	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::CancelPick	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::Clear	stay	command	proposal		caller holds only its window
@@ -594,6 +595,7 @@ playback	multiview	command::MultiviewCommand::Resume	stay	command	proposal		call
 playback	multiview	command::MultiviewCommand::RollbackSurface	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::SetTilePaused	stay	command	proposal		caller holds only its window
 playback	multiview	detour	stay	command	proposal		caller holds only its window
+playback	multiview	is_current_pick	stay	read-fact	proposal		The multiview store validates deferred picks.
 playback	multiview	is_open	stay	read-fact	proposal		caller holds only its window
 playback	multiview	layout_for	stay	command	proposal		caller holds only its window
 playback	multiview	open_picker	stay	root-workflow	proposal		caller holds only its window
@@ -1128,6 +1130,7 @@ shell	playback	multiview::detour	stay	command	proposal		Retain this named depend
 shell	playback	multiview::is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	playback	multiview::key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	multiview::mounted	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	playback	multiview::picking	stay	read-fact	traced	shell/input.rs:1016	Stop checks whether a Multiview picker owns input before modal dispatch.
 shell	playback	multiview::resume	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	on_demand::flush	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	playback	picker::Picker::new	C	root-workflow	traced	shell/app.rs:534–542,808–816; playback/picker.rs:86–105	Implemented in #652 (dbaec428). Main and Secondary installers supply their own chooser and the corresponding shared handle.
