@@ -731,6 +731,7 @@ fn long_ok_rapid_taps_and_a_surface_change_during_a_hold() {
 
     // A press that started on the guide must not open the play bar after
     // a touch takes the video full screen.
+    step(app.pause_clock());
     step(app.press("id:guide-ui >> label:Local B"));
     plays(app, &lifetime, "http://example.test/b", 2);
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
@@ -990,6 +991,8 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
+    // Only explicit clock advances count toward a held key's duration.
+    step(app.pause_clock());
 
     // OK held in the guide while a tap on Local C opens its PIN prompt; OK
     // goes up while the prompt shows; the prompt is canceled before the
@@ -997,13 +1000,7 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    // Wait with the manual clock frozen so async PIN lookup cannot advance past
-    // the long-press threshold before KeyPhase::Up.
-    step(
-        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-            screen.matches(PIN).unwrap_or(false)
-        }),
-    );
+    step(app.wait_for(PIN));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
     step(app.back());
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
@@ -1183,6 +1180,7 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
+    step(app.pause_clock());
 
     // Back down in the guide, a tap opens Local C's PIN prompt, Back goes
     // up under it: Android's Back on that release does not dismiss the
@@ -1190,11 +1188,7 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(
-        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-            screen.matches(PIN).unwrap_or(false)
-        }),
-    );
+    step(app.wait_for(PIN));
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Up));
     step(app.back());
     assert!(shows(app, PIN), "the earlier Back leaves the prompt open");
@@ -1230,11 +1224,7 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(
-        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-            screen.matches(PIN).unwrap_or(false)
-        }),
-    );
+    step(app.wait_for(PIN));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat));
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
@@ -1275,6 +1265,7 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
+    step(app.pause_clock());
     let swallowed = "released after a long back; no step back";
     let on_channels = "key=right phase=Down ctx=Guide";
 
@@ -1287,11 +1278,7 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(
-        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-            screen.matches(PIN).unwrap_or(false)
-        }),
-    );
+    step(app.wait_for(PIN));
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
@@ -1306,11 +1293,7 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(
-        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
-            screen.matches(PIN).unwrap_or(false)
-        }),
-    );
+    step(app.wait_for(PIN));
     step(app.run_for(Duration::from_millis(2_000)));
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
