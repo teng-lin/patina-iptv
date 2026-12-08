@@ -547,6 +547,49 @@ mod tests {
         );
     }
 
+    /// `docs/test-stability.md` rule 3 lists which waits move a manual clock.
+    #[test]
+    fn only_unpaused_screen_waits_move_a_manual_clock() {
+        use nsh_core::prelude::*;
+
+        #[component]
+        fn StillApp() -> impl IntoElement {
+            view().child(text("Still"))
+        }
+
+        let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<StillApp>());
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+        let mut app = crate::headless::Headless::start(config).unwrap();
+        app.first_render().unwrap();
+
+        const ABSENT: &str = "text:Never shown";
+        type Wait = fn(&mut crate::headless::Headless, Duration) -> Result<(), String>;
+        let wait_for: Wait = |app, budget| app.wait_for_within(ABSENT, budget);
+        let wait_until: Wait = |app, budget| {
+            app.wait_until("absent text", budget, |screen| {
+                screen.matches(ABSENT).unwrap()
+            })
+        };
+        let wait_outside: Wait = |app, budget| app.wait_outside("nothing", budget, || false);
+        let wait_for_fixed: Wait = |app, budget| app.wait_for_within_fixed_clock(ABSENT, budget);
+
+        let budget = Duration::from_millis(120);
+        let moved = |app: &mut crate::headless::Headless, wait: Wait| {
+            let before = app.clock().now();
+            let err = wait(app, budget).unwrap_err();
+            assert!(err.contains("never happened"), "{err}");
+            app.clock().now().saturating_duration_since(before)
+        };
+        assert!(moved(&mut app, wait_for) > Duration::ZERO);
+        assert!(moved(&mut app, wait_until) > Duration::ZERO);
+        assert_eq!(moved(&mut app, wait_outside), Duration::ZERO);
+        assert_eq!(moved(&mut app, wait_for_fixed), Duration::ZERO);
+
+        app.pause_clock().unwrap();
+        assert_eq!(moved(&mut app, wait_for), Duration::ZERO);
+        assert_eq!(moved(&mut app, wait_until), Duration::ZERO);
+    }
+
     #[test]
     fn wait_outside_helpers_handle_requested_frames_and_clock_budget() {
         use nsh_core::prelude::*;
