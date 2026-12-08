@@ -3114,7 +3114,7 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n#")
                 .await
                 .unwrap();
-            for _ in 0..20 {
+            loop {
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 if socket.write_all(b"x").await.is_err() {
                     break;

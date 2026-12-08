@@ -440,7 +440,7 @@ fn unused_screen_wait_until_detector_follows_helpers_and_reports_unknown_forms()
 /// Shrink-only cap on `wait_outside_advancing` call sites across `tests/app/`.
 /// Prefer advancing a known timer explicitly and waiting with `wait_outside`
 /// (which holds manual app clocks fixed).
-const WAIT_OUTSIDE_ADVANCING_LIMIT: usize = 13;
+const WAIT_OUTSIDE_ADVANCING_LIMIT: usize = 12;
 
 fn count_method_calls(source: &str, method: &str) -> usize {
     let tokens = rust_tokens(source);
@@ -480,7 +480,7 @@ fn wait_outside_advancing_count_only_shrinks() {
 /// Shrink-only cap on `thread::sleep` calls across `tests/app/` (excluding
 /// harness internals `isolated.rs` and `support.rs`). Prefer deterministic
 /// waits (`wait_outside`, `wait_for*`, manual-clock `run_for`) or latches.
-const TEST_THREAD_SLEEP_LIMIT: usize = 26;
+const TEST_THREAD_SLEEP_LIMIT: usize = 21;
 
 fn count_thread_sleeps(source: &str) -> usize {
     let tokens = rust_tokens(source);
@@ -525,11 +525,10 @@ fn test_thread_sleep_count_only_shrinks() {
 /// refresh scheduling) fires mid-scenario. Wait with `wait_outside` (the
 /// clock fixed) and advance a known timer explicitly instead.
 ///
-/// Shrink-only; the two left are `rate_match`'s waits for the player's
-/// source token. Loops that move the clock a fixed number of times
+/// Shrink-only; zero remain. Loops that move the clock a fixed number of times
 /// (`for _ in 0..3 { run_for(…) }`, `while held < ms`) are not counted:
 /// they pass a known amount of time rather than wait.
-const CLOCK_MOVING_WAIT_LOOP_LIMIT: usize = 2;
+const CLOCK_MOVING_WAIT_LOOP_LIMIT: usize = 0;
 
 /// The `while`/`loop`/`for` loops in `source` that wait by moving the clock
 /// ([`CLOCK_MOVING_WAIT_LOOP_LIMIT`]).

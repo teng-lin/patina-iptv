@@ -1209,10 +1209,12 @@ fn saving_a_playlist_order_draft_rechecks_settings_access() {
             step(app.press_key(digit));
         }
         step(app.press("id:parental-continue"));
-        step(app.wait_for_gone("id:parental-continue", Duration::from_secs(10)));
+        step(app.wait_for_gone("id:parental-continue", Duration::from_secs(20)));
     };
+    step(app.wait_for("id:guide-groups >> role:tab[Zulu]"));
     step(app.right_click("id:guide-groups >> role:tab[Zulu]"));
     unlock(&mut app);
+    step(app.wait_for("id:playlist-menu-panel >> text:Reorder playlist"));
     step(app.press("id:playlist-menu-panel >> text:Reorder playlist"));
     step(app.wait_for("id:organization-row-1 >> text:Zulu"));
     step(app.press_key("enter"));

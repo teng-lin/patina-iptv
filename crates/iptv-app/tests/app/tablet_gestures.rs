@@ -454,6 +454,17 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     step(app.drag("text:C1 P0", Point::new(px(600.0), px(0.0))));
     step(app.wait(SETTLE));
     nothing_activated(&app, &tuned, &db, "drag onto replayable listings");
+    step(app.wait_until(
+        "panned back to past programs",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .texts()
+                .into_iter()
+                .filter_map(|t| t.strip_prefix("C1 P")?.parse::<i64>().ok())
+                .any(|k| k < 0)
+        },
+    ));
     assert!(
         shown(&app).iter().any(|&k| k < 0),
         "dragged back to the past: {:?}",
@@ -466,6 +477,17 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     step(app.drag("text:C1 P0", Point::new(px(-200.0), px(0.0))));
     let lifted = shown(&app);
     step(app.wait(SETTLE));
+    let lifted_max = lifted.iter().copied().max();
+    step(
+        app.wait_until("fling rested programs", Duration::from_secs(5), |screen| {
+            let max = screen
+                .texts()
+                .into_iter()
+                .filter_map(|t| t.strip_prefix("C1 P")?.parse::<i64>().ok())
+                .max();
+            max.is_some() && max >= lifted_max
+        }),
+    );
     let rested = shown(&app);
     nothing_activated(&app, &tuned, &db, "fling");
     assert!(

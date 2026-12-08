@@ -75,7 +75,7 @@ fn the_pip_windows_controls_follow_the_pointer() {
         step(app.press_key("right"));
     }
     step(app.press_key("enter"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for("id:pip-video"));
     assert!(pip_open(&mut app));
     assert!(!shows_controls(&app), "hidden at rest");
 

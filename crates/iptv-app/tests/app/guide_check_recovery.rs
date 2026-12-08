@@ -1039,7 +1039,8 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
     ));
     let asked = s.server.requests();
     // The update waits for the store; the workers refuse the Add, then it.
-    iptv_app::occupy_writer(Duration::from_secs(3));
+    let writer = iptv_app::hold_writer();
+    assert!(writer.wait_entered(Duration::from_secs(5)));
     iptv_app::refuse_work(2);
     step(s.app.press(retry));
     to_guide(&mut s.app);
@@ -1050,6 +1051,7 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
         IMPORT,
     ));
     assert!(!s.pending(), "the update owns the guide meanwhile");
+    drop(writer);
     s.until_pending("the failed Add left the playlist its back-off");
     s.leave_wizard(&second.link);
     s.settle();

@@ -183,8 +183,11 @@ fn source(lifetime: &Arc<Mutex<Lifetime>>) -> Option<String> {
 /// Waits until the player has been given `url`, then for its stream open.
 #[track_caller]
 fn plays(app: &mut crate::Headless, lifetime: &Arc<Mutex<Lifetime>>, url: &str, opens: u64) {
+    if source(lifetime).as_deref() != Some(url) || iptv_app::player_opens(0) < opens {
+        step(app.run_for(Duration::from_millis(300)));
+    }
     step(
-        app.wait_outside_advancing(&format!("{url} opens"), Duration::from_secs(10), || {
+        app.wait_outside(&format!("{url} opens"), Duration::from_secs(10), || {
             source(lifetime).as_deref() == Some(url) && iptv_app::player_opens(0) >= opens
         }),
     );
@@ -2534,6 +2537,10 @@ fn channel_up_and_down_step_next_and_previous_across_surfaces_and_wrap_skipping_
     step(app.raw_key_tap("PageDown"));
     opens += 1;
     plays(app, &lifetime, "http://example.test/ch6", opens);
+    assert!(
+        shows(app, "id:play-bar-layer"),
+        "play bar stays open across zaps"
+    );
     step(app.back());
     step(app.wait_for_gone("id:play-bar-layer", Duration::from_secs(2)));
 

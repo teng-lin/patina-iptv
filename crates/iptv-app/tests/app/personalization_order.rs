@@ -166,7 +166,9 @@ http://example.test/e
     ] {
         step(app.open_guide_groups());
         step(app.right_click(group_heading));
-        step(app.press(&format!("id:menu-panel >> text:Group order: {group_mode}")));
+        let group_order = format!("id:menu-panel >> text:Group order: {group_mode}");
+        step(app.wait_for(&group_order));
+        step(app.press(&group_order));
         pick(app, option, sort);
         step(app.open_guide_groups());
         wait_visible_order(app, &groups);
@@ -499,6 +501,7 @@ fn custom_channel_order_from_a_group_menu_opens_the_drag_editor() {
     step(app.press_key("tab"));
     step(app.wait_for("id:guide-groups >> text:News"));
     step(app.right_click("id:guide-groups >> text:News"));
+    step(app.wait_for("id:menu-panel >> text:/^Channel order:/"));
     step(app.press("id:menu-panel >> text:/^Channel order:/"));
     for option in [
         "Playlist order",

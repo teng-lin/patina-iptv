@@ -230,11 +230,11 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
     );
     let clock_before_ok = app.clock().now();
     step(app.press_key("enter"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while iptv_app::player_opens(0) == opens && std::time::Instant::now() < deadline {
-        app.settle(); // flush native workers without advancing the manual clock
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    step(app.wait_outside(
+        "OK commits replay seek with manual clock frozen",
+        Duration::from_secs(5),
+        || iptv_app::player_opens(0) > opens,
+    ));
     assert_eq!(
         app.clock().now(),
         clock_before_ok,

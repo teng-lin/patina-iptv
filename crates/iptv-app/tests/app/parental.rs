@@ -701,24 +701,28 @@ mod hidden_window {
     fn WindowHarness() -> impl IntoElement {
         <iptv_app::App as nsh_core::element::Component>::element(())
     }
-    fn reopen(app: &mut Headless) {
-        step(app.reopen());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    fn wait_main_visible(app: &mut Headless, visible: bool) {
+        let deadline =
+            std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(5));
         loop {
             app.settle();
             if app
                 .window_state("main")
                 .unwrap()
-                .is_some_and(|window| window.visible)
+                .is_some_and(|window| window.visible == visible)
             {
                 break;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "the recording window did not acknowledge reopening"
+                "the recording window did not become visible={visible}"
             );
-            std::thread::sleep(Duration::from_millis(1));
+            step(app.wait(Duration::from_millis(5)));
         }
+    }
+    fn reopen(app: &mut Headless) {
+        step(app.reopen());
+        wait_main_visible(app, true);
     }
     fn code(screen: &nsh_testing::Screen) -> Option<String> {
         screen
@@ -878,6 +882,7 @@ mod hidden_window {
         continue_entry(&mut app);
         wait(&mut app, "Checking…");
         step(app.press_window_close("main"));
+        wait_main_visible(&mut app, false);
         writer.execute_batch("ROLLBACK").unwrap();
         reopen(&mut app);
         wait(&mut app, "Enter parental PIN");
@@ -920,6 +925,7 @@ mod hidden_window {
         );
 
         step(app.press_window_close("main"));
+        wait_main_visible(&mut app, false);
         reopen(&mut app);
         step(app.back());
         assert!(code(app.screen()).is_none());
@@ -1231,6 +1237,7 @@ mod hidden_window {
         personalization::menu(&mut app, "Protect channel with PIN");
         // Hide and reopen the main window before the store worker replies.
         step(app.press_window_close("main"));
+        wait_main_visible(&mut app, false);
         assert!(!app.window_state("main").unwrap().unwrap().visible);
         reopen(&mut app);
         writer.execute_batch("ROLLBACK").unwrap();

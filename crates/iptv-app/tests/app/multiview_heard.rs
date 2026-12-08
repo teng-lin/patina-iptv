@@ -170,6 +170,14 @@ fn multiview_focus_never_moves_the_sound_and_listen_to_this_does() {
     menu(app, 5, "Full screen");
     step(app.wait_for_gone("id:multiview-tile", Duration::from_secs(2)));
     only_heard(app, &seen, 3, 0, "the detour's full-screen tile");
+    // Wait for the surface-0/surface-1 trade's asynchronous source preparation
+    // to finish before snapshotting `detour`, so returning to the grid only
+    // checks that going back itself opens nothing more.
+    step(app.wait_outside(
+        "detour swap opened traded surfaces",
+        Duration::from_secs(10),
+        || iptv_app::player_opens(0) > opened[0] && iptv_app::player_opens(1) > opened[1],
+    ));
     let detour = opens(3);
     step(app.back());
     step(app.wait_for(&tile(7)));

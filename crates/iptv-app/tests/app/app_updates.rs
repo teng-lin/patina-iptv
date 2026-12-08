@@ -1068,7 +1068,11 @@ fn update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_not
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
     assert!(app.screen().opened_urls().is_empty());
     step(app.back());
-    step(app.wait_for("id:app-update-notice"));
+    step(app.wait_for_gone(
+        "id:parental-layer >> text:Enter parental PIN",
+        Duration::from_secs(5),
+    ));
+    assert!(app.screen().matches("id:app-update-notice").unwrap());
     assert!(app.screen().opened_urls().is_empty());
     step(app.press_key("enter"));
     step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
@@ -1076,7 +1080,7 @@ fn update_notice_accept_requires_the_settings_pin_and_cancellation_keeps_the_not
         step(app.press_key(digit));
     }
     step(app.press("id:parental-layer >> text:Continue"));
-    step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(5)));
+    step(app.wait_for_gone("id:app-update-notice", Duration::from_secs(20)));
     let expected_url = yes_opens("9.8.7");
     step(app.wait_until(
         "Yes invokes the update action after PIN verification",

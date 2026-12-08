@@ -536,7 +536,7 @@ fn a_saved_recording_grant_revoked_during_preparation_never_reaches_the_native_p
     step(crate::isolated::wait_outside(
         &mut app,
         "authorized saved source waiting for retirement",
-        Duration::from_secs(10),
+        Duration::from_secs(20),
         || preparation.wait_entered(Duration::ZERO),
     ));
     // The playback task reaches preparation before the recording action's

@@ -97,22 +97,28 @@ fn WindowHarness() -> impl IntoElement {
     <iptv_app::App as nsh_core::element::Component>::element(())
 }
 
-/// Shows the hidden main window again via `WindowEvent::Reopen` and waits until it is visible.
-fn reopen(app: &mut Headless) {
-    step(app.reopen());
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !app
+/// Waits until the main window reaches `visible`.
+fn wait_main_visible(app: &mut Headless, visible: bool) {
+    let deadline =
+        std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(5));
+    while app
         .window_state("main")
         .unwrap()
-        .is_some_and(|window| window.visible)
+        .is_none_or(|window| window.visible != visible)
     {
         assert!(
             std::time::Instant::now() < deadline,
-            "the main window came back"
+            "the main window did not become visible={visible}"
         );
         app.settle();
-        std::thread::sleep(Duration::from_millis(5));
+        step(app.wait(Duration::from_millis(5)));
     }
+}
+
+/// Shows the hidden main window again via `WindowEvent::Reopen` and waits until it is visible.
+fn reopen(app: &mut Headless) {
+    step(app.reopen());
+    wait_main_visible(app, true);
 }
 
 pub(crate) struct Fixture {
@@ -910,7 +916,8 @@ fn new_window_opens_a_window_on_its_own_guide_playing_nothing() {
     // A compact window takes only the transport keys and Back: the shortcut
     // opens nothing from it, though a player surface is free again.
     step(app.press_window_close("player-window-3"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-3", Duration::from_secs(5)));
+    assert!(app.window_state("player-window-3").unwrap().is_none());
     let pip = "id:auxiliary-player-1 >> label:Picture in picture";
     step(app.hover("id:auxiliary-player-1 >> label:Video"));
     if !app.screen().matches(pip).unwrap() {
@@ -973,7 +980,7 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     // Closing a window affects that window only (#475): the main window
     // hides with its own playback stopped, and the player window plays on.
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    wait_main_visible(app, false);
     assert!(!app.window_state("main").unwrap().unwrap().visible);
     assert!(!iptv_app::player_has_source(0));
     assert!(app.window_state("player-window-1").unwrap().is_some());
@@ -1165,7 +1172,7 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
             .focused
     );
     step(app.press_key("mod+n"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    wait_main_visible(app, true);
     assert!(main_visible(app), "New window brings the main window back");
     assert!(app.window_state("player-window-2").unwrap().is_none());
     assert!(
@@ -1176,16 +1183,12 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
 
     // Hidden again, then the last window closes: Patina quits.
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    wait_main_visible(app, false);
     assert!(!main_visible(app));
     assert!(!fixture.seen.quit(), "hiding is no quit");
     step(app.press_window_close("player-window-1"));
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    while !fixture.seen.quit() {
-        assert!(std::time::Instant::now() < deadline, "Patina quits");
-        app.settle();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let seen = fixture.seen.clone();
+    step(app.wait_outside("Patina quits", Duration::from_secs(15), move || seen.quit()));
     assert!(app.window_state("player-window-1").unwrap().is_none());
 }
 
@@ -1200,7 +1203,8 @@ fn a_minimized_main_window_is_not_hidden_by_closing() {
     play_then_guide(app, 3);
     open_in_new_window(app, 6, 1);
     MINIMIZE.store(true, std::sync::atomic::Ordering::SeqCst);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline =
+        std::time::Instant::now() + crate::isolated::scaled_duration(Duration::from_secs(5));
     while !app
         .window_state("main")
         .unwrap()
@@ -1208,7 +1212,7 @@ fn a_minimized_main_window_is_not_hidden_by_closing() {
     {
         assert!(std::time::Instant::now() < deadline, "minimized");
         app.settle();
-        std::thread::sleep(Duration::from_millis(5));
+        step(app.wait(Duration::from_millis(5)));
     }
     assert!(iptv_app::player_has_source(0), "minimized, it plays on");
 
@@ -1251,7 +1255,12 @@ fn with_a_player_window_open_the_recording_question_waits_for_the_last_window() 
     open_in_new_window(app, 6, 1);
 
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    wait_main_visible(app, false);
     assert!(!main_visible(app), "hidden: a player window remains");
     assert!(!app.screen().matches("id:quit-confirm").unwrap());
     assert!(iptv_app::player_has_source(1), "the player window plays on");
@@ -1281,6 +1290,12 @@ fn with_autoplay_closing_the_main_window_plays_nothing_until_the_viewer_moves() 
     assert!(video_full_screen(app));
     let opens = iptv_app::player_opens(0);
     step(app.press_window_close("main"));
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    wait_main_visible(app, false);
     app.idle(Duration::from_millis(2500)).unwrap();
     assert!(!app.window_state("main").unwrap().unwrap().visible);
     assert!(!iptv_app::player_has_source(0), "nothing plays hidden");

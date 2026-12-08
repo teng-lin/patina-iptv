@@ -638,10 +638,12 @@ async fn an_isolated_recording_owner_can_restart_without_a_native_background_ser
     let owner = owner(&directory.path().join("generated-app"));
     let mut request = seed(&owner, &server()).await;
     owner.start_recordings();
-    for _ in 0..100 {
-        if owner.recordings.shared().lock().ready {
-            break;
-        }
+    let ready_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !owner.recordings.shared().lock().ready {
+        assert!(
+            tokio::time::Instant::now() < ready_deadline,
+            "isolated recording owner never became ready"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(owner.shutdown_recording_host());
@@ -782,13 +784,17 @@ async fn record_stop_play_and_delete_preserve_real_media_and_its_lease() {
     let owner = owner(&directory.path().join("catalog"));
     let mut request = seed(&owner, &server()).await;
     request.start = now();
-    request.end = now() + 20;
+    request.end = request.start + 20;
     let id = owner.schedule_recording(request).await.unwrap();
     until(&owner, id, |j| j.status == Status::Recording).await;
-    for _ in 0..500 {
-        if std::fs::metadata(path(&owner.services(), id, true)).is_ok_and(|m| m.len() >= 188) {
-            break;
-        }
+    let spool = path(&owner.services(), id, true);
+    let media_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !std::fs::metadata(&spool).is_ok_and(|m| m.len() >= 188) {
+        assert!(
+            tokio::time::Instant::now() < media_deadline,
+            "spool file never received 188 bytes (len={:?})",
+            std::fs::metadata(&spool).ok().map(|m| m.len())
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     owner.stop_recording(id).await.unwrap();
@@ -1249,10 +1255,12 @@ async fn a_surviving_ui_and_a_restarted_host_keep_one_recording_budget() {
     one_stream(&owner);
     let mut request = seed(&owner, &server()).await;
     owner.start_recordings();
-    for _ in 0..100 {
-        if owner.recordings.shared().lock().ready {
-            break;
-        }
+    let ready_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !owner.recordings.shared().lock().ready {
+        assert!(
+            tokio::time::Instant::now() < ready_deadline,
+            "background recording host never became ready"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(owner.reserve_viewing(0, SourceId(request.source)));

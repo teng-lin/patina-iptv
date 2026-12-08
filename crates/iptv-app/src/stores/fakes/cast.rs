@@ -480,3 +480,78 @@ fn cast_store_firewall_setup_copies_ufw_rules_and_acknowledges() {
         assert!(!store.pairing_open());
     });
 }
+
+#[test]
+fn cast_store_reopen_while_discovering_shows_chooser_and_publishes_after_channel_change() {
+    #[derive(Clone, Default)]
+    struct DeferredTasks(Rc<RefCell<Vec<BoxFuture<()>>>>);
+    impl TaskPort for DeferredTasks {
+        fn spawn(&self, future: BoxFuture<()>) {
+            self.0.borrow_mut().push(future);
+        }
+    }
+
+    let runtime = Runtime::default();
+    let _entered = runtime.enter();
+    let (_root, ()) = create_root(|| {
+        let receiver = Receiver {
+            id: "airplay:generated".to_owned(),
+            name: "Generated TV".to_owned(),
+            protocol: NetworkProtocol::AirPlay,
+        };
+        let port = FakeCastPort::default();
+        port.state
+            .discovered_receivers
+            .borrow_mut()
+            .push(receiver.clone());
+        let tasks = DeferredTasks::default();
+        let ui = RecordingUi::default();
+        let chooser_open = Rc::new(Cell::new(false));
+        let shown: Rc<RefCell<Vec<Vec<Receiver>>>> = Rc::default();
+        let channel = Rc::new(RefCell::new(Some("channel:a".to_owned())));
+
+        let mut test_hooks = hooks();
+        let open_flag = chooser_open.clone();
+        test_hooks.is_cast_chooser_open = Rc::new(move || open_flag.get());
+        let open_on_show = chooser_open.clone();
+        let shown_log = shown.clone();
+        test_hooks.chooser = Rc::new(move |action| {
+            if let CastChooserAction::ShowReceivers(receivers) = action {
+                open_on_show.set(true);
+                shown_log.borrow_mut().push(receivers);
+            }
+        });
+        let ch_hook = channel.clone();
+        test_hooks.main_channel_key = Rc::new(move || ch_hook.borrow().clone());
+
+        let store = CastStore::new(true, port, tasks.clone(), ui.clone(), ui, test_hooks);
+
+        // First open starts discovery (held in DeferredTasks) and opens the chooser.
+        store.open();
+        assert_eq!(tasks.0.borrow().len(), 1);
+        assert_eq!(shown.borrow().len(), 1);
+
+        // Close chooser, switch channel, and reopen while discovery is still in flight.
+        chooser_open.set(false);
+        *channel.borrow_mut() = Some("channel:b".to_owned());
+        store.open();
+        assert!(
+            chooser_open.get(),
+            "reopening while discovering shows chooser"
+        );
+        assert_eq!(tasks.0.borrow().len(), 1, "does not spawn a duplicate scan");
+        assert_eq!(shown.borrow().len(), 2);
+
+        // Re-invoking open while already open and discovering does not clobber the chooser.
+        store.open();
+        assert_eq!(shown.borrow().len(), 2);
+
+        // Completing the in-flight scan publishes discovered receivers to the reopened chooser.
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        for mut fut in tasks.0.borrow_mut().drain(..) {
+            assert!(fut.as_mut().poll(&mut cx).is_ready());
+        }
+        assert_eq!(shown.borrow().last().unwrap(), &vec![receiver]);
+    });
+}

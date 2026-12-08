@@ -1158,11 +1158,33 @@ async fn alternate_service_addresses_fail_over_before_any_pairing_request() {
 
 #[tokio::test]
 async fn verification_refusal_does_not_send_a_trust_message_to_another_address() {
-    async fn observed_verify(accessory: Accessory) -> bool {
-        let Ok(mut wire) = timeout(Duration::from_millis(350), accessory.accept()).await else {
-            return false;
+    async fn observed_verify(
+        accessory: Accessory,
+        mut done: tokio::sync::watch::Receiver<bool>,
+    ) -> bool {
+        let mut wire = tokio::select! {
+            biased;
+            wire = accessory.accept() => wire,
+            _ = done.wait_for(|&finished| finished) => {
+                // Drain any connection already queued on the second peer before
+                // declaring that it never received a verification request.
+                let Ok(wire) = timeout(Duration::from_millis(20), accessory.accept()).await else {
+                    return false;
+                };
+                wire
+            }
         };
-        match wire.receive().await {
+        let received = tokio::select! {
+            biased;
+            received = wire.receive() => received,
+            _ = done.wait_for(|&finished| finished) => {
+                let Ok(received) = timeout(Duration::from_millis(20), wire.receive()).await else {
+                    return false;
+                };
+                received
+            }
+        };
+        match received {
             Ok(message) => {
                 assert_eq!(message.request_target, "POST /pair-verify");
                 wire.respond(&message, 403, &[]).await;
@@ -1178,14 +1200,21 @@ async fn verification_refusal_does_not_send_a_trust_message_to_another_address()
     let (keys, _, _) = first.saved_pairing();
     let addresses = [first.address(), second.address()];
     let backend = AirPlay::new(None);
+    let (done_tx, done_rx) = tokio::sync::watch::channel(false);
     let (result, first, second) = tokio::join!(
-        backend.connect_addresses(
-            &addresses,
-            PinHint::Required,
-            Some(Credential::from_bytes(keys))
-        ),
-        observed_verify(first),
-        observed_verify(second),
+        async {
+            let result = backend
+                .connect_addresses(
+                    &addresses,
+                    PinHint::Required,
+                    Some(Credential::from_bytes(keys)),
+                )
+                .await;
+            done_tx.send_replace(true);
+            result
+        },
+        observed_verify(first, done_rx.clone()),
+        observed_verify(second, done_rx),
     );
     let error = result
         .err()

@@ -172,15 +172,24 @@ impl Rig {
     /// The main player's source token, once it has one: a busy machine
     /// can take a while to tune (waited for, never assumed).
     fn token(&mut self) -> u64 {
-        for _ in 0..100 {
-            if let Some(token) =
-                prop(&self.fixture.app, &self.props, "video-player", "source")["token"].as_u64()
-            {
-                return token;
-            }
-            step(self.fixture.app.run_for(Duration::from_millis(100)));
+        let id = node(&self.fixture.app, "video-player");
+        let props = self.props.clone();
+        let current = || {
+            props
+                .lock()
+                .unwrap()
+                .get(&id)
+                .and_then(|map| map.get("source"))
+                .and_then(|v| v["token"].as_u64())
+        };
+        if current().is_none() {
+            step(self.fixture.app.wait_outside(
+                "main player source token",
+                Duration::from_secs(10),
+                || current().is_some(),
+            ));
         }
-        panic!("no source on the main player after 10 s");
+        current().expect("main player source token")
     }
 }
 
@@ -256,15 +265,24 @@ fn back_during_the_notice_cancels_and_an_unanswered_trial_reverts() {
 
     // Another 50p channel: requested; nobody answers the prompt.
     let before = rig.token();
+    let id = node(&rig.fixture.app, "video-player");
+    let props_zap = rig.props.clone();
     let app = &mut rig.fixture.app;
     step(app.press_key("down"));
-    // The zap's switch delay and the open: wait for the new token.
-    for _ in 0..50 {
-        step(rig.fixture.app.run_for(Duration::from_millis(100)));
-        if rig.token() != before {
-            break;
-        }
-    }
+    // Advance past the zap switch delay once, then wait at fixed app time for
+    // the new source token.
+    step(app.run_for(Duration::from_millis(600)));
+    step(
+        app.wait_outside("next channel source token", Duration::from_secs(10), || {
+            props_zap
+                .lock()
+                .unwrap()
+                .get(&id)
+                .and_then(|map| map.get("source"))
+                .and_then(|v| v["token"].as_u64())
+                .is_some_and(|token| token != before)
+        }),
+    );
     let token = rig.token();
     assert_ne!(token, before, "the next channel opened");
     let app = &mut rig.fixture.app;

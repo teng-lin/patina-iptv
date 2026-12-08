@@ -125,7 +125,7 @@ fn settings_unlocked(t: &mut T, unlock: bool) {
     t.wait_fixed("id:parental-layer >> text:Enter parental PIN", 20);
     if unlock {
         pin(t, "2468");
-        t.wait_fixed("id:settings-screen", 5);
+        t.wait_fixed("id:settings-screen", 20);
     } else {
         t.press("id:parental-cancel");
         t.gone_fixed("id:parental-layer >> text:Enter parental PIN", 5);

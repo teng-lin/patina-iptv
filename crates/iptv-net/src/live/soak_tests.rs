@@ -481,9 +481,13 @@ async fn handle_conn(
         .and_then(|l| l.split_whitespace().nth(1))
         .unwrap_or("/");
 
-    // Give a just-closed peer socket one poll tick to release its ConnGuard on
-    // loopback when FIN and new SYN arrive in the same epoll batch.
-    if state.active.load(Ordering::SeqCst) >= state.schedule.limit {
+    // Give a just-closed peer socket a brief chance to observe FIN and drop its
+    // ConnGuard on loopback when FIN and new SYN arrive in the same epoll batch;
+    // a genuinely open peer stays active past this window and still trips 429.
+    for _ in 0..20 {
+        if state.active.load(Ordering::SeqCst) < state.schedule.limit {
+            break;
+        }
         tokio::task::yield_now().await;
     }
 

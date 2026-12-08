@@ -1386,16 +1386,18 @@ async fn a_progressive_ts_stream_reopens_when_the_provider_ends_a_response() {
 
 /// #569: after a sustained progressive TS response (>= RETRY_DELAY), the live
 /// input reopens immediately without sleeping RETRY_DELAY.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_progressive_ts_stream_reopens_without_delay_after_a_sustained_response() {
+    let _inline = crate::playback::use_inline_relay_runtime();
+    let _clock = pace_socket_clock();
     crate::test_log::install();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
     let url = format!("http://{}/live.ts", listener.local_addr().unwrap());
     let requests = Arc::new(AtomicUsize::new(0));
-    let closed_at: Arc<Mutex<Option<Instant>>> = Arc::default();
-    let reopened_at: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let closed_at: Arc<Mutex<Option<tokio::time::Instant>>> = Arc::default();
+    let reopened_at: Arc<Mutex<Option<tokio::time::Instant>>> = Arc::default();
     let seen = requests.clone();
     let closed = closed_at.clone();
     let reopened = reopened_at.clone();
@@ -1412,7 +1414,7 @@ async fn a_progressive_ts_stream_reopens_without_delay_after_a_sustained_respons
                 }
                 let attempt = seen.fetch_add(1, Ordering::SeqCst);
                 if attempt == 1 {
-                    *reopened.lock().unwrap() = Some(Instant::now());
+                    *reopened.lock().unwrap() = Some(tokio::time::Instant::now());
                 }
                 socket
                     .write_all(
@@ -1423,7 +1425,7 @@ async fn a_progressive_ts_stream_reopens_without_delay_after_a_sustained_respons
                     socket.write_all(&packet(1).repeat(4)).await?;
                     tokio::time::sleep(RETRY_DELAY + Duration::from_millis(50)).await;
                     socket.write_all(&packet(1).repeat(4)).await?;
-                    *closed.lock().unwrap() = Some(Instant::now());
+                    *closed.lock().unwrap() = Some(tokio::time::Instant::now());
                 } else {
                     let body = packet(2).repeat(4);
                     let mut interval = tokio::time::interval(Duration::from_millis(20));

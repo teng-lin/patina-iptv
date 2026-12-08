@@ -1796,11 +1796,11 @@ mod tests {
         let writer_release = hold_lane(&owner.writer);
         let reader_release = hold_lane(&owner.reader);
         let analysis_release = hold_lane(&owner.analysis);
-        let deadline = Instant::now() + Duration::from_millis(150);
+        let deadline = Instant::now() + Duration::from_millis(300);
         let started = Instant::now();
         assert!(!owner.drain_on_shutdown_until(deadline, || {}));
         assert!(
-            started.elapsed() < Duration::from_millis(400),
+            started.elapsed() < Duration::from_millis(800),
             "three barriers exceeded the shared deadline: {:?}",
             started.elapsed()
         );

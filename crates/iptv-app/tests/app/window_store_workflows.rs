@@ -195,8 +195,9 @@ fn closing_a_window_during_pin_recovery_passes_the_result_to_the_main_window() {
 
     app.wait_for(main_row).unwrap();
     app.right_click(main_row).unwrap();
-    app.press("id:app-ui >> id:menu-panel >> text:Protect channel with PIN")
-        .unwrap();
+    let protect = "id:app-ui >> id:menu-panel >> text:Protect channel with PIN";
+    app.wait_for(protect).unwrap();
+    app.press(protect).unwrap();
     app.wait_for_within(&format!("{main_pin} >> text:Choose a new PIN"), wait)
         .unwrap();
     enter_pin(&mut app, main_pin, "2468");

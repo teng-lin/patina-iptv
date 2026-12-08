@@ -428,9 +428,6 @@ impl CastStore {
     }
 
     pub(crate) fn open(&self) {
-        if self.discovering.get_untracked() {
-            return;
-        }
         let port = self.port();
         let hooks = self.hooks();
         let airplay = port.airplay_casting_enabled();
@@ -441,18 +438,19 @@ impl CastStore {
                 cached.clone()
             }
         });
-        (hooks.chooser)(CastChooserAction::ShowReceivers(cached.clone()));
-        if !port.network_cast_available() {
+        let discovering = self.discovering.get_untracked();
+        if !discovering || !(hooks.is_cast_chooser_open)() {
+            (hooks.chooser)(CastChooserAction::ShowReceivers(cached.clone()));
+        }
+        if !port.network_cast_available() || discovering {
             return;
         }
         self.evicted_receivers.replace(HashSet::new());
         self.state.update(|state| state.discovering = true);
-        let channel = untracked(|| (hooks.main_channel_key)());
         let store = *self;
         let showing = move || {
             store.owner.is_live()
                 && (hooks.is_cast_chooser_open)()
-                && channel == untracked(|| (hooks.main_channel_key)())
                 && untracked(|| store.available())
         };
         let showing_progress = showing.clone();

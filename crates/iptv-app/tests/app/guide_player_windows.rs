@@ -858,7 +858,17 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     }
     // Stop while compact: the window comes back as it was, on its guide.
     step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
-    step(app.press("text:Open in new window"));
+    let open_item = "id:menu-panel >> role:menuitem[Open in new window]";
+    step(app.wait_until(
+        "Open in new window enabled",
+        Duration::from_secs(5),
+        |screen| {
+            screen
+                .accessibility_state(open_item)
+                .is_ok_and(|state| !state.disabled)
+        },
+    ));
+    step(app.press(open_item));
     step(app.wait_for("id:auxiliary-player-7 >> label:Video"));
     let normal = app.window_state("player-window-7").unwrap().unwrap();
     enter_popup_pip(&mut app, 7);

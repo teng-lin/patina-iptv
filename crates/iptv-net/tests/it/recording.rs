@@ -479,24 +479,32 @@ async fn four_stalled_recording_clients_expire_and_a_paused_player_can_reopen_a_
                 | std::io::ErrorKind::BrokenPipe
         )),
     }
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(16)).await;
-    for _ in 0..20 {
-        tokio::task::yield_now().await;
-    }
-    tokio::time::resume();
-    let response = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
+    // Allow at most two 16 s virtual-time advances so a writer still filling its
+    // kernel send buffer on pass 1 can stall and expire on pass 2 without masking
+    // regressions that materially extend the 15 s WRITE_IDLE timeout.
+    let mut found = None;
+    for _ in 0..2 {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(16)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::resume();
+        let poll_end = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < poll_end {
             if let Ok(response) = recording_response(&relay.url, "GET", Some("bytes=10-19")).await
                 && response.starts_with(b"HTTP/1.1 206 Partial Content\r\n")
             {
-                break response;
+                found = Some(response);
+                break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    })
-    .await
-    .expect("expired clients must release a serving slot");
+        if found.is_some() {
+            break;
+        }
+    }
+    let response = found.expect("expired clients must release a serving slot");
     assert!(response.ends_with(&[0; 10]));
     assert!(
         String::from_utf8_lossy(&response).contains("Content-Range: bytes 10-19/134217728\r\n")
