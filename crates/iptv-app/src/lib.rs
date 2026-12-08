@@ -66,7 +66,7 @@ pub use shell::input::keyboard_repeats;
 #[cfg(feature = "test-support")]
 pub use stores::backup::{Pickers, set_pickers_for_test};
 #[cfg(feature = "test-support")]
-pub use test_support::pages::mount_page_state;
+pub use test_support::pages::{mount_page_state, page_state_names};
 pub use time::clock;
 pub use ui::{Input, Playback, Stats, ViewMode, channel_name, drag_editing, in_archive, tint};
 pub use wiring::runtime_owner::schedule;

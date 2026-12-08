@@ -43,29 +43,37 @@ enum State {
     SettingsClearHistory,
 }
 
+/// Every page state by name, in the order [`page_state_names`] lists them.
+const STATES: [(&str, State); 9] = [
+    ("vod-empty", State::VodEmpty),
+    ("vod-loaded", State::VodLoaded),
+    ("vod-error", State::VodError),
+    ("guide-assign-matched", State::GuideMatched),
+    ("guide-assign-no-data", State::GuideNoData),
+    ("guide-assign-filtered", State::GuideFiltered),
+    ("settings-general", State::SettingsGeneral),
+    ("settings-font-size", State::SettingsFontSize),
+    ("settings-clear-history", State::SettingsClearHistory),
+];
+
 impl State {
     fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "vod-empty" => Self::VodEmpty,
-            "vod-loaded" => Self::VodLoaded,
-            "vod-error" => Self::VodError,
-            "guide-assign-matched" => Self::GuideMatched,
-            "guide-assign-no-data" => Self::GuideNoData,
-            "guide-assign-filtered" => Self::GuideFiltered,
-            "settings-general" => Self::SettingsGeneral,
-            "settings-font-size" => Self::SettingsFontSize,
-            "settings-clear-history" => Self::SettingsClearHistory,
-            _ => return None,
-        })
+        STATES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|&(_, state)| state)
     }
+}
+
+/// The names [`mount_page_state`] accepts.
+pub fn page_state_names() -> impl Iterator<Item = &'static str> {
+    STATES.iter().map(|&(name, _)| name)
 }
 
 /// Mount a real page with synthetic data and isolated in-memory ports.
 ///
-/// Supported states are `vod-empty`, `vod-loaded`, `vod-error`,
-/// `guide-assign-matched`, `guide-assign-no-data`, `guide-assign-filtered`,
-/// `settings-general`, `settings-font-size`, and `settings-clear-history`.
-/// An unknown state returns an invalid-input error.
+/// [`page_state_names`] lists the supported states. An unknown state
+/// returns an invalid-input error.
 pub fn mount_page_state(name: &str) -> io::Result<Root> {
     if State::named(name).is_none() {
         return Err(io::Error::new(
@@ -113,23 +121,28 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
     );
     let touch = TouchHook::new(|| {});
     let tasks = FixtureTasks(Owner::current());
-    let notice = toast::layer(|| Placement::Bottom);
-    let page = match state {
-        State::VodEmpty | State::VodLoaded | State::VodError => {
-            mount_vod(state, tasks, kit, touch).into_element()
-        }
-        State::GuideMatched | State::GuideNoData | State::GuideFiltered => {
-            mount_guide(state, kit, touch).into_element()
-        }
-        State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
-            mount_settings(state, settings, tasks, kit, touch).into_element()
-        }
-    };
-    view()
-        .flex_1()
-        .bg(rgb(theme.background.window))
-        .child(page)
-        .child(notice)
+    // A Rust root has no window of its own: without this one the page
+    // renders into NSH's hidden host and the desktops show nothing.
+    nsh_core::element::desktop::window()
+        .id("main")
+        .content(move || {
+            let page = match state {
+                State::VodEmpty | State::VodLoaded | State::VodError => {
+                    mount_vod(state, tasks, kit, touch).into_element()
+                }
+                State::GuideMatched | State::GuideNoData | State::GuideFiltered => {
+                    mount_guide(state, kit, touch).into_element()
+                }
+                State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
+                    mount_settings(state, settings, tasks, kit, touch).into_element()
+                }
+            };
+            view()
+                .flex_1()
+                .bg(rgb(theme.background.window))
+                .child(page)
+                .child(toast::layer(|| Placement::Bottom))
+        })
 }
 
 fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> impl IntoElement {

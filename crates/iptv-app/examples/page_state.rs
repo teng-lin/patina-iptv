@@ -1,5 +1,13 @@
 //! Open a native window on one synthetic page state.
+//!
+//! ```text
 //! cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
+//! page_state vod-loaded --size 1920x1080        # the window's size in points
+//! page_state vod-loaded --shot vod-loaded.png   # save a picture and exit (Linux)
+//! page_state --list                             # the states it knows
+//! ```
+//!
+//! `tools/ui-shot.py` wraps the last two: it runs this on a hidden display.
 
 #[cfg(target_os = "linux")]
 use nsh_platform_linux as platform;
@@ -8,25 +16,89 @@ use nsh_platform_macos as platform;
 #[cfg(target_os = "windows")]
 use nsh_platform_windows as platform;
 
+#[cfg(target_os = "linux")]
+#[path = "support/shot.rs"]
+mod shot;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+struct Request {
+    state: String,
+    size: (i32, i32),
+    shot: Option<std::path::PathBuf>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn request() -> Result<Request, String> {
+    let mut request = Request {
+        state: String::new(),
+        size: (1280, 720),
+        shot: None,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--list" => {
+                for name in iptv_app::page_state_names() {
+                    println!("{name}");
+                }
+                std::process::exit(0);
+            }
+            "--size" => {
+                let value = args.next().ok_or("--size needs WIDTHxHEIGHT")?;
+                request.size = value
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|&(w, h): &(i32, i32)| w > 0 && h > 0)
+                    .ok_or(format!(
+                        "--size {value}: expected WIDTHxHEIGHT, such as 1920x1080"
+                    ))?;
+            }
+            "--shot" => request.shot = Some(args.next().ok_or("--shot needs a PNG path")?.into()),
+            name if !name.starts_with('-') && request.state.is_empty() => {
+                request.state = name.to_owned();
+            }
+            other => return Err(format!("unexpected argument {other}")),
+        }
+    }
+    Ok(request)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
-    let state = std::env::args().nth(1).unwrap_or_default();
-    let root = match iptv_app::mount_page_state(&state) {
+    let request = request().unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
+    let root = match iptv_app::mount_page_state(&request.state) {
         Ok(root) => root,
         Err(error) => {
-            eprintln!("{error}; supply a page state such as vod-loaded");
+            eprintln!("{error}; supply a page state such as vod-loaded (--list names them)");
             std::process::exit(2);
         }
     };
-    platform::run_app(
+    if let Some(path) = request.shot {
+        #[cfg(target_os = "linux")]
+        shot::when_settled(path, std::time::Duration::ZERO);
+        #[cfg(not(target_os = "linux"))]
+        {
+            eprintln!("--shot {} is implemented on Linux only", path.display());
+            std::process::exit(2);
+        }
+    }
+    let code = platform::run_app(
         platform::AppSource::Rust(root),
         platform::AppOptions {
-            title: format!("Patina page state — {state}"),
+            title: format!("Patina page state — {}", request.state),
             app_id: "org.example.patina.page-state".into(),
-            size: (1280, 720),
+            size: request.size,
             ..Default::default()
         },
-    )
+    );
+    #[cfg(target_os = "linux")]
+    if shot::failed() {
+        std::process::exit(1);
+    }
+    code
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
