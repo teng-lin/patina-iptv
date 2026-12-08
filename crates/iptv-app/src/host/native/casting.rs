@@ -1013,6 +1013,8 @@ impl Playing {
                 let session = self.session.clone();
                 #[cfg(target_os = "android")]
                 let service = self.service.lock().expect("cast service poisoned").take();
+                #[cfg(target_os = "android")]
+                let viewer_stopped = Arc::clone(&self.viewer_stopped);
                 // The OS controls and the app may both stop this media. Keep one
                 // joined retirement and one receiver result even if a waiter drops.
                 tokio::spawn(async move {
@@ -1020,6 +1022,12 @@ impl Playing {
                         retire_relay(&relay).await;
                     }
                     let session = session.lock().await.take();
+                    #[cfg(target_os = "android")]
+                    let retire = if viewer_stopped.load(std::sync::atomic::Ordering::Acquire) {
+                        Retire::End
+                    } else {
+                        retire
+                    };
                     let result = match session {
                         Some(session) => stop_remote(session, retire).await.map_err(|_| stop_error),
                         None => Ok(()),

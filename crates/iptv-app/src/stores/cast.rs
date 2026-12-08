@@ -1010,12 +1010,12 @@ impl CastStore {
 
     fn cancel_replacement(&self) {
         let port = self.port();
-        if !self.pending_stop_current() {
-            port.next_cast_intent();
-            port.cancel_stream_resolution(StreamPurpose::Cast);
-            port.cancel_pending_native_cast();
-        }
+        let stop_requested = self.pending_stop_current();
+        let ticket = port.next_cast_intent();
+        port.cancel_stream_resolution(StreamPurpose::Cast);
+        port.cancel_pending_native_cast();
         self.state.update(|state| {
+            state.stop_pending = stop_requested.then_some(ticket);
             state.local_pending = None;
             state.paused_intent = None;
         });
