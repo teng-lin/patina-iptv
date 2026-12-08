@@ -134,6 +134,7 @@ fn the_timeline_pans_by_touch_and_left_reaches_retained_listings() {
     // 1200 dp back is about four hours here.
     step(app.scroll("id:guide-timeline", px(-1200.0)));
     step(app.wait_for("text:Now"));
+    step(app.wait(Duration::from_millis(500)));
     let wheeled = shown(&app);
     assert!(wheeled.iter().all(|&n| n < -2), "wheeled back: {wheeled:?}");
     step(app.scroll("id:guide-timeline", px(1200.0)));

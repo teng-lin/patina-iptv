@@ -85,7 +85,7 @@ fn enter(app: &mut Headless) {
 /// Back in the main window, the player full screen: the strip comes
 /// again.
 fn back_in_app(app: &mut Headless) {
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone(COMPACT, Duration::from_secs(5)));
     assert!(!pip_open(app), "the window is itself again");
     let attributes = last_titled_attributes(app);
     assert_eq!(attributes.title.as_deref(), Some("Patina"));
@@ -314,10 +314,15 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     enter(&mut app);
     step(app.hover("id:pip-video"));
     step(app.press("id:pip-close"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "compact main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    step(app.wait_for_gone(COMPACT, Duration::from_secs(5)));
+    step(app.wait_for("id:guide-ui >> text:Test Channel One"));
     assert!(!pip_open(&mut app));
     assert!(!iptv_app::player_has_source(0), "playback stopped");
-    step(app.wait_for("id:guide-ui >> text:Test Channel One"));
     assert_eq!(main_size(&mut app), before);
     assert!(
         app.window_state("main").unwrap().is_some(),
@@ -334,6 +339,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
         Duration::from_secs(5),
         || !iptv_app::player_has_source(0),
     ));
+    step(app.wait_for_gone(COMPACT, Duration::from_secs(5)));
     step(app.wait_for("id:guide-ui >> text:Test Channel One"));
     assert!(!pip_open(&mut app));
     assert!(!iptv_app::player_has_source(0), "playback stopped");
