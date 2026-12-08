@@ -507,7 +507,12 @@ fn one_of_the_main_player_and_its_windows_is_heard_and_each_shows_it() {
 
     // Closing the heard window: back to the one heard before it.
     step(app.press_window_close("player-window-2"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.wait_outside(
+        "player-window-2 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(2),
+    ));
     assert!(app.window_state("player-window-2").unwrap().is_none());
     only_heard(app, &seen, 2, 1, "the heard window closed");
     assert_eq!(seen.title("player-window-1"), "Desk 05");

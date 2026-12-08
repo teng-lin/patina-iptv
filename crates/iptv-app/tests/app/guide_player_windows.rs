@@ -1233,6 +1233,7 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
     ));
     assert!(app.window_state("player-window-1").unwrap().is_some());
     step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
     assert!(app.window_state("player-window-1").unwrap().is_none());
     drop(live_prep);
     app.settle();
@@ -1262,6 +1263,12 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
         || independent_prep.wait_entered(Duration::ZERO),
     ));
     step(app.press_window_close("player-window-2"));
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.wait_outside(
+        "player-window-2 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1),
+    ));
     assert!(app.window_state("player-window-2").unwrap().is_none());
     drop(independent_prep);
     app.settle();

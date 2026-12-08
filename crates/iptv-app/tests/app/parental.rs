@@ -829,6 +829,11 @@ mod hidden_window {
         continue_entry(&mut app);
         wait(&mut app, "Checking…");
         step(app.press_window_close("main"));
+        step(app.wait_outside(
+            "main playback stopped on close",
+            Duration::from_secs(5),
+            || !iptv_app::player_has_source(0),
+        ));
         assert!(!app.window_state("main").unwrap().unwrap().visible);
         assert!(!iptv_app::player_has_source(0));
         writer.execute_batch("ROLLBACK").unwrap();

@@ -329,10 +329,14 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.wait_for("id:player-banner"));
     enter(&mut app);
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "compact main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    step(app.wait_for("id:guide-ui >> text:Test Channel One"));
     assert!(!pip_open(&mut app));
     assert!(!iptv_app::player_has_source(0), "playback stopped");
-    step(app.wait_for("id:guide-ui >> text:Test Channel One"));
     assert!(
         app.window_state("main").unwrap().is_some(),
         "Patina goes on"

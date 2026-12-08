@@ -959,7 +959,12 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     // playback stops and the window comes back on its guide; nothing hides
     // and the player window plays on.
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "compact main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    step(app.wait_for_gone("id:pip-video", Duration::from_secs(5)));
     assert!(app.window_state("main").unwrap().unwrap().visible);
     assert!(!app.screen().matches("id:pip-video").unwrap());
     assert!(!iptv_app::player_has_source(0));
@@ -976,7 +981,11 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     // Its last window closed, Patina keeps recording with the main window
     // hidden (macOS: the Dock icon).
     step(app.press_window_close("player-window-1"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "player-window-1 closed and unmounted",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1) && fixture.seen.player(1).is_none(),
+    ));
     assert!(app.window_state("player-window-1").unwrap().is_none());
     assert!(
         fixture.seen.player(1).is_none(),
@@ -1011,7 +1020,11 @@ fn closing_the_main_window_during_recordings_hides_it_while_player_windows_play_
     }
     assert!(iptv_app::player_has_source(0));
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
     assert!(!iptv_app::player_has_source(0));
     reopen(app);
     app.idle(Duration::from_millis(300)).unwrap();
@@ -1125,7 +1138,11 @@ fn closing_the_main_window_keeps_player_windows_and_the_last_window_quits() {
     let opens = iptv_app::player_opens(1);
 
     step(app.press_window_close("main"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "main playback stopped on close",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
     assert!(!main_visible(app), "the main window hides");
     assert!(
         app.window_state("main").unwrap().is_some(),
@@ -1205,7 +1222,12 @@ fn a_minimized_main_window_is_not_hidden_by_closing() {
 
     step(app.press_window_close("player-window-2"));
     step(app.press_window_close("player-window-1"));
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
+    step(app.wait_outside(
+        "player-window-1 surface freed",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(1),
+    ));
     assert!(!fixture.seen.quit(), "Patina goes on");
     assert!(app.window_state("main").unwrap().is_some());
     assert!(iptv_app::player_has_source(0), "the main window plays on");
