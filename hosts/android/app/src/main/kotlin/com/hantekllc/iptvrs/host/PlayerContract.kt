@@ -24,6 +24,8 @@ internal data class PlayerSource(
     val url: String?,
     /** Only public addresses may be loaded (the default when unset). */
     val publicOnly: Boolean,
+    /** Allow media stream requests to follow HTTPS-to-HTTP redirects (false when unset). */
+    val allowHttpsDowngrade: Boolean = false,
     val headers: Map<String, String>,
     /** A new token reopens the same url. */
     val token: Long,
@@ -45,6 +47,7 @@ internal data class PlayerSource(
             return PlayerSource(
                 url = map["url"] as? String,
                 publicOnly = map["publicOnly"] != false,
+                allowHttpsDowngrade = map["allowHttpsDowngrade"] == true,
                 headers = headers,
                 token = (map["token"] as? Number)?.toLong() ?: 0L,
                 live = map["live"] == true,

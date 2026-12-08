@@ -18,10 +18,11 @@ class PlaybackTransportTest {
             url: String,
             headers: Map<String, String>,
             publicOnly: Boolean,
+            allowHttpsDowngrade: Boolean,
         ): String {
             if (failCreate) throw IOException("Playback transport unavailable")
             created += 1
-            calls += "create $url $headers $publicOnly"
+            calls += "create $url $headers $publicOnly $allowHttpsDowngrade"
             return address(created, url)
         }
 
@@ -71,10 +72,10 @@ class PlaybackTransportTest {
         assertTrue(RelayGuard.allows(transport.prefix, second))
         assertEquals(
             listOf(
-                "create $A {User-Agent=ua} true",
+                "create $A {User-Agent=ua} true false",
                 "update 40001 {User-Agent=other}",
                 "release 40001",
-                "create $B {} false",
+                "create $B {} false false",
             ),
             relay.calls,
         )
@@ -90,7 +91,7 @@ class PlaybackTransportTest {
         assertNull(transport.takeError())
         transport.update(mapOf("User-Agent" to "ua"))
         transport.close()
-        assertEquals(listOf("create $A {} true", "release 40001"), relay.calls)
+        assertEquals(listOf("create $A {} true false", "release 40001"), relay.calls)
         // The same address after a close: a new relay.
         transport.open(A, emptyMap(), true)
         assertEquals(2, relay.created)
@@ -112,7 +113,7 @@ class PlaybackTransportTest {
         relay.address = { _, url -> url }
         assertThrows(IOException::class.java) { transport.open(A, emptyMap(), true) }
         assertNull(transport.prefix)
-        assertEquals(listOf("create $A {} true", "release $A"), relay.calls)
+        assertEquals(listOf("create $A {} true false", "release $A"), relay.calls)
         // Nothing stays open: the next open creates again.
         relay.address = { n, url -> "http://127.0.0.1:${40000 + n}/${token(n)}/$url" }
         transport.open(A, emptyMap(), true)
@@ -142,6 +143,24 @@ class PlaybackTransportTest {
         assertThrows(IOException::class.java) { transport.open(B, emptyMap(), true) }
         assertNull(transport.prefix)
         assertNull(transport.takeError())
-        assertEquals(listOf("create $A {} true", "release 40001"), relay.calls)
+        assertEquals(listOf("create $A {} true false", "release 40001"), relay.calls)
+    }
+
+    @Test fun changingPolicyFlagsReopensTheRelay() {
+        val relay = FakeRelay()
+        val transport = PlaybackTransport(relay)
+        val first = transport.open(A, emptyMap(), publicOnly = true, allowHttpsDowngrade = false)
+        assertEquals(first, transport.open(A, emptyMap(), publicOnly = true, allowHttpsDowngrade = false))
+        val second = transport.open(A, emptyMap(), publicOnly = true, allowHttpsDowngrade = true)
+        assertNotEquals(first, second)
+        assertEquals(
+            listOf(
+                "create $A {} true false",
+                "update 40001 {}",
+                "release 40001",
+                "create $A {} true true",
+            ),
+            relay.calls,
+        )
     }
 }

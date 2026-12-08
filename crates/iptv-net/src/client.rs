@@ -265,6 +265,7 @@ impl NetClient {
             &shown,
         )
         .await
+        .map_err(redirect::ExecuteError::into_fetch_error)
         .inspect_err(|e| log::debug!("{shown}: {e}"))?;
         let status = resp.status().as_u16();
         log::debug!("{shown}: HTTP {status}");
@@ -309,6 +310,7 @@ impl NetClient {
         };
         Ok(Prepared {
             public_only: request.public_only,
+            allow_https_downgrade: false,
             #[cfg(debug_assertions)]
             allow_private_fixture: self.config.allow_private_fixture,
             method,

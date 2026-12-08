@@ -268,6 +268,7 @@ fn playback_relay_respects_public_only_and_rejects_file_urls() {
     let loopback_public = SourceSpec {
         url: format!("http://{addr}/live/ch1.ts"),
         public_only: true,
+        allow_https_downgrade: false,
         token: Some(1),
         headers: Vec::new(),
     };
@@ -310,6 +311,7 @@ fn playback_relay_respects_public_only_and_rejects_file_urls() {
         let file_src = SourceSpec {
             url: "file:///tmp/synthetic-recording.ts".into(),
             public_only,
+            allow_https_downgrade: false,
             token: Some(2),
             headers: Vec::new(),
         };

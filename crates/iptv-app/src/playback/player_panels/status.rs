@@ -23,6 +23,7 @@ enum Status {
         title: String,
         message: String,
         detail: String,
+        allow_downgrade: bool,
     },
     /// A replayed program reached its end.
     Over,
@@ -85,6 +86,7 @@ fn status_of(store: PanelsStore) -> Status {
                     ],
                 ),
             },
+            allow_downgrade: kind == iptv_core::playback::ErrorKind::HttpsDowngrade,
         },
     }
 }
@@ -239,9 +241,24 @@ pub fn status(
                     let retry_active_border = retry_active.clone();
                     let toggle_pause = toggle_pause.clone();
                     let retry_playback = retry_playback.clone();
+                    let allow_downgrade = move || {
+                        matches!(
+                            status.get(),
+                            Status::Failed {
+                                allow_downgrade: true,
+                                ..
+                            }
+                        )
+                    };
                     text(move || {
                         if on_demand_btn() && !failed() {
                             tr("Play again").to_owned()
+                        } else if allow_downgrade() {
+                            if retry_keys_label() {
+                                tr("OK  Allow HTTPS to HTTP redirects").to_owned()
+                            } else {
+                                tr("Allow HTTPS to HTTP redirects").to_owned()
+                            }
                         } else if retry_keys_label() {
                             tr("OK  Try again").to_owned()
                         } else {

@@ -62,7 +62,10 @@ fn device_limit(m: &State) -> Option<String> {
 enum TileStatus {
     Playing,
     Waiting(String),
-    Failed(String),
+    Failed {
+        message: String,
+        allow_downgrade: bool,
+    },
 }
 
 fn tile_status(store: MultiviewStore, surface: usize) -> TileStatus {
@@ -74,12 +77,21 @@ fn tile_status(store: MultiviewStore, surface: usize) -> TileStatus {
         SurfaceStatusFact::Failed {
             kind,
             account_limit,
-        } => TileStatus::Failed(crate::kit::playback_words::failure_message(
-            &kind,
-            false,
-            account_limit,
-        )),
+        } => TileStatus::Failed {
+            allow_downgrade: kind == iptv_core::playback::ErrorKind::HttpsDowngrade,
+            message: crate::kit::playback_words::failure_message(&kind, false, account_limit),
+        },
     }
+}
+
+pub(super) fn tile_allows_downgrade(store: MultiviewStore, surface: usize) -> bool {
+    matches!(
+        tile_status(store, surface),
+        TileStatus::Failed {
+            allow_downgrade: true,
+            ..
+        }
+    )
 }
 
 fn dialog_is(store: MultiviewStore, f: impl Fn(&Dialog) -> bool) -> bool {
@@ -201,7 +213,7 @@ fn tile(store: MultiviewStore, kit: Kit, touch: TouchHook, index: usize) -> impl
             },
         ))
         .child(when(
-            move || matches!(status(), TileStatus::Failed(_)),
+            move || matches!(status(), TileStatus::Failed { .. }),
             move || {
                 view()
                     .items_center()
@@ -212,28 +224,34 @@ fn tile(store: MultiviewStore, kit: Kit, touch: TouchHook, index: usize) -> impl
                     .bg(panel)
                     .child(
                         text(move || match status() {
-                            TileStatus::Failed(m) => m.to_owned(),
+                            TileStatus::Failed { message, .. } => message,
                             _ => String::new(),
                         })
                         .text_size(px(OSD_DETAIL))
                         .text_color(rgb(WHITE)),
                     )
                     .child(
-                        text(move || tr("Try again"))
-                            .px(px(16.0))
-                            .py(px(6.0))
-                            .rounded(px(RADIUS))
-                            .text_size(px(OSD_DETAIL))
-                            .text_color(rgb(WHITE))
-                            .bg(move || tint(accent(), FOCUS_ALPHA))
-                            .border(px(2.0))
-                            .border_color(move || rgb(kit.with_theme(|t| t.accent.light)))
-                            .on_press(move || {
-                                touch.notify();
-                                if let Some(s) = surface() {
-                                    (store.hooks().retry_surface)(s);
-                                }
-                            }),
+                        text(move || match status() {
+                            TileStatus::Failed {
+                                allow_downgrade: true,
+                                ..
+                            } => tr("Allow HTTPS to HTTP redirects"),
+                            _ => tr("Try again"),
+                        })
+                        .px(px(16.0))
+                        .py(px(6.0))
+                        .rounded(px(RADIUS))
+                        .text_size(px(OSD_DETAIL))
+                        .text_color(rgb(WHITE))
+                        .bg(move || tint(accent(), FOCUS_ALPHA))
+                        .border(px(2.0))
+                        .border_color(move || rgb(kit.with_theme(|t| t.accent.light)))
+                        .on_press(move || {
+                            touch.notify();
+                            if let Some(s) = surface() {
+                                (store.hooks().retry_surface)(s);
+                            }
+                        }),
                     )
             },
         ))

@@ -73,19 +73,24 @@ impl VideoMode {
 struct SourceSpec {
     url: String,
     public_only: bool,
+    allow_https_downgrade: bool,
     token: Option<u64>,
     headers: Vec<(String, String)>,
 }
 
 impl SourceSpec {
     fn same_identity(&self, other: &Self) -> bool {
-        self.url == other.url && self.token == other.token && self.public_only == other.public_only
+        self.url == other.url
+            && self.token == other.token
+            && self.public_only == other.public_only
+            && self.allow_https_downgrade == other.allow_https_downgrade
     }
 }
 
 fn start_relay(src: &SourceSpec) -> Result<PlaybackRelay, String> {
     let policy = PlaybackPolicy {
         public_only: src.public_only,
+        allow_https_downgrade: src.allow_https_downgrade,
         ..PlaybackPolicy::default()
     };
     PlaybackRelay::start_with_policy(&src.url, &src.headers, policy).map_err(|err| err.to_string())
@@ -698,6 +703,10 @@ impl NativeComponent for TuiPlayer {
                             .get("publicOnly")
                             .and_then(|p| p.as_bool())
                             .unwrap_or(true);
+                        let allow_https_downgrade = obj
+                            .get("allowHttpsDowngrade")
+                            .and_then(|p| p.as_bool())
+                            .unwrap_or(false);
                         let token = obj.get("token").and_then(|t| t.as_u64());
                         let headers = obj
                             .get("headers")
@@ -711,6 +720,7 @@ impl NativeComponent for TuiPlayer {
                         Some(SourceSpec {
                             url,
                             public_only,
+                            allow_https_downgrade,
                             token,
                             headers,
                         })

@@ -244,7 +244,10 @@ impl NativePort for Sender {
                 PlaybackRelay::start_airplay(
                     &source.url,
                     &source.headers,
-                    super::super::transport::policy(source.public_only),
+                    super::super::transport::policy_for(
+                        source.public_only,
+                        source.allow_https_downgrade,
+                    ),
                     SocketAddr::new(ip, 0),
                 )
                 .map_err(|_| Error::Unavailable)

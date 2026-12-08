@@ -122,6 +122,7 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
             "",
         ),
         ("general.user_agent", text(Plain, 512, ""), PL, ""),
+        ("playlists.allow_https_downgrade", boolean(false), GL, ""),
         ("playlists.update_interval", hours(0, 168, 1, 24), PL, ""),
         ("playlists.update_on_start", boolean(false), PL, ""),
         // Channels.

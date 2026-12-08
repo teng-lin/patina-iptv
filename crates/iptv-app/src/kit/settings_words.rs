@@ -165,6 +165,7 @@ pub fn label(key: &str) -> &'static str {
         "playlists.include_live" => tr("Live channels"),
         "playlists.include_vod" => tr("Movies and series"),
         "playlists.max_connections" => tr("Streams at once"),
+        "playlists.allow_https_downgrade" => tr("Allow HTTPS to HTTP redirects"),
         "playlists.sort" => tr("Playlist order"),
         "playlists.update_interval" => tr("Refresh playlists every"),
         "playlists.update_on_start" => tr("Refresh when the app starts"),

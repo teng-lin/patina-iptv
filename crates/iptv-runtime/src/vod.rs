@@ -678,6 +678,7 @@ url,
         let playing_source = key.source;
         let expected_config = entry.config.clone();
         let expected_incarnation = entry.incarnation.clone();
+        let allow_https_downgrade = self.allows_https_downgrade();
         let source = services
             .spawn(async move {
                 let mut source = match (&entry.config, &entry.locator) {
@@ -741,6 +742,7 @@ url,
                     }
                     _ => return Err(unavailable()),
                 };
+                source.allow_https_downgrade = allow_https_downgrade;
                 if let SourceConfig::Xtream(c) = &entry.config
                     && let Some(ua) = &c.user_agent
                 {

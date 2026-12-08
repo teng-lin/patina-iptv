@@ -1700,6 +1700,10 @@ async fn resolve(
         })
         .await
         .map_err(|_| "Playlist unavailable")?;
+    stream.allow_https_downgrade = services.settings().bool(
+        iptv_settings::keys::PLAYLISTS_ALLOW_HTTPS_DOWNGRADE,
+        &iptv_settings::Target::Global,
+    );
     if !current {
         return Err("Playlist unavailable");
     }
@@ -1789,6 +1793,7 @@ async fn record(
             ));
             let policy = PlaybackPolicy {
                 public_only: source.public_only,
+                allow_https_downgrade: source.allow_https_downgrade,
                 extra_roots_der: net.extra_roots_der,
                 #[cfg(debug_assertions)]
                 allow_private_fixture: net.allow_private_fixture,

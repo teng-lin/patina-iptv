@@ -11,7 +11,12 @@ internal class PlaybackTransport(relay: Relay? = null) {
     /** The Rust relay's lifetime calls (`crates/iptv-app/src/host/native/android_transport.rs`). */
     internal interface Relay {
         /** A new relay for `url`; its local address. Throws [IOException]. */
-        fun create(url: String, headers: Map<String, String>, publicOnly: Boolean): String
+        fun create(
+            url: String,
+            headers: Map<String, String>,
+            publicOnly: Boolean,
+            allowHttpsDowngrade: Boolean,
+        ): String
         fun updateHeaders(local: String, headers: Map<String, String>)
         fun release(local: String)
         fun takeErrorCode(local: String): String?
@@ -25,7 +30,13 @@ internal class PlaybackTransport(relay: Relay? = null) {
                 url: String,
                 headers: Map<String, String>,
                 publicOnly: Boolean,
-            ) = this@PlaybackTransport.create(url, JSONObject(headers).toString(), publicOnly)
+                allowHttpsDowngrade: Boolean,
+            ) = this@PlaybackTransport.create(
+                url,
+                JSONObject(headers).toString(),
+                publicOnly,
+                allowHttpsDowngrade,
+            )
 
             override fun updateHeaders(
                 local: String,
@@ -40,6 +51,8 @@ internal class PlaybackTransport(relay: Relay? = null) {
         }
 
     private var target: String? = null
+    private var targetPublicOnly: Boolean? = null
+    private var targetAllowHttpsDowngrade: Boolean? = null
     private var local: String? = null
 
     /**
@@ -54,14 +67,17 @@ internal class PlaybackTransport(relay: Relay? = null) {
         url: String,
         headers: Map<String, String>,
         publicOnly: Boolean,
+        allowHttpsDowngrade: Boolean = false,
     ): String {
-        if (target != url) close()
+        if (target != url || targetPublicOnly != publicOnly || targetAllowHttpsDowngrade != allowHttpsDowngrade) {
+            close()
+        }
         val active = local
         if (active != null) {
             update(headers)
             return active
         }
-        val created = relay.create(url, headers, publicOnly)
+        val created = relay.create(url, headers, publicOnly, allowHttpsDowngrade)
         // Not a relay address: nothing could load through it.
         val capability =
             RelayGuard.prefixOf(created) ?: run {
@@ -69,6 +85,8 @@ internal class PlaybackTransport(relay: Relay? = null) {
                 throw IOException("Playback transport unavailable")
             }
         target = url
+        targetPublicOnly = publicOnly
+        targetAllowHttpsDowngrade = allowHttpsDowngrade
         local = created
         prefix = capability
         return created
@@ -87,12 +105,15 @@ internal class PlaybackTransport(relay: Relay? = null) {
         local?.let { relay.release(it) }
         local = null
         target = null
+        targetPublicOnly = null
+        targetAllowHttpsDowngrade = null
     }
 
     private external fun create(
         url: String,
         headers: String,
         publicOnly: Boolean,
+        allowHttpsDowngrade: Boolean,
     ): String
 
     private external fun updateHeaders(

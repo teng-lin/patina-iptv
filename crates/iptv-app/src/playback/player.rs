@@ -193,6 +193,8 @@ pub struct Stream {
     pub finished: Signal<bool>,
     /// A retry that came due while the app was away ([`recover::resume`]).
     parked: Signal<Option<Retry>>,
+    /// The runtime owning this surface's active playback transport.
+    viewing_owner: Stored<std::cell::RefCell<Option<Rc<Runtime>>>>,
     /// What the open stream offers and what the viewer chose (`media.rs`).
     pub tracks: Signal<Tracks>,
     pub choice: Signal<Choice>,
@@ -245,6 +247,7 @@ impl Stream {
             resume_ms: signal(None),
             finished: signal(false),
             parked: signal(None),
+            viewing_owner: stored(std::cell::RefCell::new(None)),
             tracks: signal(Tracks::default()),
             choice: signal(Choice::default()),
             format: signal(Format::default()),
@@ -1332,7 +1335,11 @@ fn load_authorized(
         return;
     }
 
+    stream
+        .viewing_owner
+        .with(|slot| *slot.borrow_mut() = Some(Rc::clone(&owner)));
     owner.apply_user_agent(&mut source.headers);
+    source.allow_https_downgrade = owner.allows_https_downgrade();
     // Callers set a resume request immediately after load(). Preparation may
     // finish later, so clear the previous session before that request is set.
     stream.resume_ms.set(None);

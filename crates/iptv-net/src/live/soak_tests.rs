@@ -955,6 +955,7 @@ impl RecordingVerifier {
 fn test_policy() -> PlaybackPolicy {
     PlaybackPolicy {
         public_only: false,
+        allow_https_downgrade: false,
         extra_roots_der: Vec::new(),
         #[cfg(debug_assertions)]
         allow_private_fixture: true,

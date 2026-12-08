@@ -222,6 +222,14 @@ pub static PLAYLISTS: &[Setting] = &[
         key("Sent with requests to providers, guide sources and recordings; a playlist's own User-Agent replaces it. Empty sends the app's own."),
     )
     .scope(Scope::Playlist),
+    // default: ours — off (#722). Scoped to media stream requests only;
+    // login and API calls keep refusing HTTPS-to-HTTP downgrades.
+    playlists(
+        "network",
+        "playlists.allow_https_downgrade",
+        boolean(false),
+        key("Allow media streams to follow HTTPS-to-HTTP redirects. Login and API requests stay encrypted."),
+    ),
     // default: ours
     playlists(
         "updates",

@@ -1,7 +1,15 @@
 //! Playback provenance and the explicit synthetic-development override.
 pub(crate) fn policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
+    policy_for(public_only, false)
+}
+
+pub(crate) fn policy_for(
+    public_only: bool,
+    allow_https_downgrade: bool,
+) -> iptv_net::playback::PlaybackPolicy {
     iptv_net::playback::PlaybackPolicy {
         public_only,
+        allow_https_downgrade,
         // Play through the same extra trust anchors the importer uses. This
         // runs on player and JNI threads, which hold no application handle:
         // the anchors come from the configuration no setting changes.

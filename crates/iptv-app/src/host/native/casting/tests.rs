@@ -54,6 +54,7 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
             connection,
             source: PlaySource {
                 public_only: false,
+                allow_https_downgrade: false,
                 url: "http://127.0.0.1:9/generated.m3u8".into(),
                 headers: Vec::new(),
             },

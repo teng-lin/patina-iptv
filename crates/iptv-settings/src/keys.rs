@@ -184,6 +184,9 @@ pub const VOD_SORT: EnumKey = EnumKey("vod.sort");
 /// A playlist's own streams-at-once ceiling (#282).
 pub const PLAYLISTS_MAX_CONNECTIONS: IntKey = IntKey("playlists.max_connections");
 
+/// Allow media stream requests to follow HTTPS-to-HTTP redirects (#722).
+pub const PLAYLISTS_ALLOW_HTTPS_DOWNGRADE: BoolKey = BoolKey("playlists.allow_https_downgrade");
+
 pub const VOD_AUTOPLAY_NEXT_EPISODE: BoolKey = BoolKey("vod.autoplay_next_episode");
 
 pub const GUIDE_SHOW_LOGOS: BoolKey = BoolKey("guide.show_logos");

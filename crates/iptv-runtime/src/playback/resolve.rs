@@ -148,9 +148,11 @@ impl crate::Runtime {
         context: Option<Rc<PlaybackContext>>,
         timeout: Duration,
     ) -> impl Future<Output = Result<PlaySource, ResolveFailure>> + use<> {
+        let allow_https_downgrade = self.allows_https_downgrade();
         let pending = match resolution {
-            Resolution::Play(source) => {
+            Resolution::Play(mut source) => {
                 self.cancel_stream_resolution(purpose);
+                source.allow_https_downgrade = allow_https_downgrade;
                 Err(Ok(source))
             }
             Resolution::Unavailable(_) => {
@@ -178,7 +180,12 @@ impl crate::Runtime {
                             };
                             iptv_import::stalker_link(&net, &mut portal, &cmd, false, &token)
                                 .await
-                                .map(|url| StalkerLink::source(&portal, url, &channel_headers))
+                                .map(|url| {
+                                    let mut source =
+                                        StalkerLink::source(&portal, url, &channel_headers);
+                                    source.allow_https_downgrade = allow_https_downgrade;
+                                    source
+                                })
                                 .map_err(|error| classify_import_error(&error))
                         })
                         .await;

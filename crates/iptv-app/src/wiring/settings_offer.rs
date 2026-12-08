@@ -38,6 +38,7 @@ pub const WIRED: &[&str] = &[
     "guide.visible_minutes",
     "general.resume_last_channel",
     "general.user_agent",
+    "playlists.allow_https_downgrade",
     "playlists.sort",
     "epg.update",
     "appearance.accent",

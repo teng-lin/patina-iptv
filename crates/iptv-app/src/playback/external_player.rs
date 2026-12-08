@@ -450,6 +450,7 @@ async fn connect_handoff(
     )>,
 ) {
     owner.apply_user_agent(&mut source.headers);
+    source.allow_https_downgrade = owner.allows_https_downgrade();
     let pending = PendingHandoff::new(ui, ticket, owner.clone());
     let handoff = host::connect_external_player(source, || {
         if current() {

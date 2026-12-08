@@ -30,6 +30,11 @@ impl crate::Runtime {
     ) -> iptv_guide::playback::SourceAuthority {
         source_authority(stored)
     }
+
+    /// Whether media streams may follow HTTPS-to-HTTP redirects.
+    pub fn allows_https_downgrade(&self) -> bool {
+        self.setting_flag(iptv_settings::keys::PLAYLISTS_ALLOW_HTTPS_DOWNGRADE)
+    }
 }
 
 pub fn context_for(config: &SourceConfig, meta: &SourceMeta) -> Option<PlaybackContext> {

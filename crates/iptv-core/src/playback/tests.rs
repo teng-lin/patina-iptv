@@ -79,6 +79,7 @@ fn errors_are_classified_by_what_a_retry_can_do() {
         (K::Format, Cause::Fatal),
         (K::Unavailable, Cause::Fatal),
         (K::Account, Cause::Fatal),
+        (K::HttpsDowngrade, Cause::Fatal),
         (K::Network, Cause::Network),
         (K::Http(500), Cause::Transient),
         (K::Http(0), Cause::Transient),
@@ -94,5 +95,9 @@ fn errors_are_classified_by_what_a_retry_can_do() {
     assert_eq!(
         K::from_player_code("ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT", None),
         K::Network
+    );
+    assert_eq!(
+        K::from_player_code("ERROR_CODE_HTTPS_DOWNGRADE", None),
+        K::HttpsDowngrade
     );
 }

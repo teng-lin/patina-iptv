@@ -730,6 +730,35 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     );
     state(&mut app, "ready");
 
+    // A blocked HTTPS-to-HTTP redirect stops immediately with a clear error
+    // and an action that enables the setting and retries (#722).
+    assert_eq!(
+        prop(&app, &props, "source")["allowHttpsDowngrade"],
+        json!(false)
+    );
+    let before = opens();
+    let previous = prop(&app, &props, "source");
+    send(
+        &mut app,
+        "error",
+        json!({ "code": "ERROR_CODE_HTTPS_DOWNGRADE" }),
+    );
+    step(app.wait_for("text:This provider redirected to an unencrypted connection."));
+    step(app.wait_for("text:OK  Allow HTTPS to HTTP redirects"));
+    assert!(!seen(&app, "text:Reconnecting…"), "no reconnect loop");
+    run(&mut app, Duration::from_secs(5));
+    assert_eq!(opens(), before, "blocked downgrade does not auto-retry");
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("text:/^Can't play/", Duration::from_secs(1)));
+    step(app.wait_outside(
+        "downgrade opt-in retry reached the native player",
+        Duration::from_secs(5),
+        || opens() > before,
+    ));
+    let retried = wait_live_reload(&mut app, &props, &previous, false);
+    assert_eq!(retried["allowHttpsDowngrade"], json!(true));
+    state(&mut app, "ready");
+
     // An unsupported format remains a fatal failure and keeps Try again.
     send(
         &mut app,

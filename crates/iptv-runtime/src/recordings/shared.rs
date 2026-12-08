@@ -153,6 +153,17 @@ impl Transport {
             Self::Passthrough(input) => !input.closing.load(Ordering::Acquire),
         }
     }
+    fn take_error_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Shared(_) => None,
+            Self::Passthrough(input) => input
+                .relay
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .and_then(|relay| relay.take_error_code()),
+        }
+    }
     async fn shutdown(self) {
         match self {
             Self::Shared(input) => input.shutdown().await,
@@ -535,6 +546,17 @@ impl Runtime {
             .and_then(|lease| lease.input.as_ref())
             .is_some_and(|input| input.input.url() == source.url)
     }
+    /// Consumes the most recent upstream transport error recorded by the
+    /// runtime-owned passthrough relay for `surface`, if any.
+    pub fn take_viewing_error_code(&self, surface: usize) -> Option<&'static str> {
+        let incoming = {
+            let data = self.recordings.shared().lock();
+            data.viewers
+                .get(&surface)
+                .and_then(|lease| lease.input.clone())
+        };
+        incoming.and_then(|incoming| incoming.input.take_error_code())
+    }
     pub(crate) fn viewing_observed_dash(
         &self,
         source: &PlaySource,
@@ -767,6 +789,7 @@ impl Runtime {
                     source.default_header("User-Agent", &net.user_agent);
                     let policy = PlaybackPolicy {
                         public_only: source.public_only,
+                        allow_https_downgrade: source.allow_https_downgrade,
                         extra_roots_der: net.extra_roots_der,
                         #[cfg(debug_assertions)]
                         allow_private_fixture: net.allow_private_fixture,

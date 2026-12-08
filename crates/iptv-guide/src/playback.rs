@@ -329,6 +329,7 @@ impl StalkerLink {
     ) -> PlaySource {
         PlaySource {
             public_only: session.stream_must_be_public(&url),
+            allow_https_downgrade: false,
             headers: session.playback_headers(&url),
             url,
         }
@@ -396,6 +397,7 @@ fn source(context: Option<&PlaybackContext>, url: String, channel: &Channel) -> 
         url,
         headers,
         public_only,
+        allow_https_downgrade: false,
     }
     .with_headers(channel_headers(channel))
 }

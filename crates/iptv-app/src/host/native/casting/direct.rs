@@ -220,7 +220,10 @@ impl Handoff {
                 let input = LiveInput::begin_with_cancel(
                     &self.source.url,
                     &self.source.headers,
-                    super::super::transport::policy(self.source.public_only),
+                    super::super::transport::policy_for(
+                        self.source.public_only,
+                        self.source.allow_https_downgrade,
+                    ),
                     iptv_import::CancelToken::new(),
                 )
                 .map_err(|_| Error::Unavailable)?;

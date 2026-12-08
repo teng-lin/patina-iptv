@@ -14,6 +14,8 @@ pub struct PlaySource {
     /// Embedded content URLs require public destinations at every request hop.
     /// False trusts only the explicitly configured original origin.
     pub public_only: bool,
+    /// Opt-in to follow HTTPS-to-HTTP redirects on media streams.
+    pub allow_https_downgrade: bool,
     pub url: String,
     pub headers: Vec<(String, String)>,
 }
@@ -27,6 +29,7 @@ impl std::fmt::Debug for PlaySource {
             .collect();
         f.debug_struct("PlaySource")
             .field("public_only", &self.public_only)
+            .field("allow_https_downgrade", &self.allow_https_downgrade)
             .field("url", &"[redacted]")
             .field("headers", &headers)
             .finish()
@@ -43,6 +46,7 @@ impl PlaySource {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             public_only: true,
+            allow_https_downgrade: false,
             url: url.into(),
             headers: Vec::new(),
         }

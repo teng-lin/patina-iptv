@@ -9,6 +9,10 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
+- **Allow HTTPS to HTTP redirects** setting (**Settings → Playlists**, off by
+  default, scoped to media stream requests only). When a provider redirects an
+  HTTPS stream to plain HTTP while the setting is off, playback shows a clear
+  error with an action to enable it instead of looping on **Reconnecting…**.
 - **Update channel** setting (**Settings → General → Update channel**, defaulting
   to **Stable**) so users can opt into **Beta** pre-release updates and return
   to **Stable** without downgrading.

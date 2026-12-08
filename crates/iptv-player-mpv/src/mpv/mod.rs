@@ -257,6 +257,7 @@ struct State {
     live: bool,
     headers: Vec<(String, String)>,
     public_only: bool,
+    allow_https_downgrade: bool,
     picture: String,
     aspect: Option<f64>,
     width: i64,
@@ -396,6 +397,7 @@ impl Inner {
                 live: false,
                 headers: Vec::new(),
                 public_only: true,
+                allow_https_downgrade: false,
                 picture: "normal".to_owned(),
                 aspect: None,
                 width: 0,
@@ -613,6 +615,9 @@ impl Inner {
         let public_only = source
             .and_then(|s| s[SourceProps::PUBLIC_ONLY].as_bool())
             .unwrap_or(true);
+        let allow_https_downgrade = source
+            .and_then(|s| s[SourceProps::ALLOW_HTTPS_DOWNGRADE].as_bool())
+            .unwrap_or(false);
         let token = source
             .and_then(|s| s[SourceProps::TOKEN].as_i64())
             .unwrap_or(0);
@@ -632,7 +637,10 @@ impl Inner {
             .unwrap_or_default();
         let (changed, keep) = {
             let mut st = self.state.borrow_mut();
-            let changed = url != st.url || token != st.token || public_only != st.public_only;
+            let changed = url != st.url
+                || token != st.token
+                || public_only != st.public_only
+                || allow_https_downgrade != st.allow_https_downgrade;
             let keep = map::keeps_frame(st.url.as_deref(), url.as_deref(), reconnect);
             st.url = url;
             st.token = token;
@@ -648,6 +656,7 @@ impl Inner {
             st.live = live;
             st.headers = headers;
             st.public_only = public_only;
+            st.allow_https_downgrade = allow_https_downgrade;
             (changed, keep)
         };
         self.apply_http();
@@ -708,6 +717,7 @@ impl Inner {
                 st.state(&mut out, PlayerState::Buffering);
                 let live = st.live;
                 let public_only = st.public_only;
+                let allow_https_downgrade = st.allow_https_downgrade;
                 drop(st);
                 let options = map::load_options(live, keep_frame);
                 self.send(Cmd::Load {
@@ -716,6 +726,7 @@ impl Inner {
                     live,
                     options,
                     public_only,
+                    allow_https_downgrade,
                 });
             }
         }

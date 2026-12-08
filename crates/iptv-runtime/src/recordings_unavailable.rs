@@ -248,4 +248,7 @@ impl Runtime {
     ) -> impl std::future::Future<Output = Result<PlaySource, Error>> + use<> {
         std::future::ready(Ok(source))
     }
+    pub fn take_viewing_error_code(&self, _surface: usize) -> Option<&'static str> {
+        None
+    }
 }

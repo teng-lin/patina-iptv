@@ -390,5 +390,6 @@ pub fn upstream_source(native: &serde_json::Value) -> serde_json::Value {
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     source["publicOnly"] = serde_json::json!(original.public_only);
+    source["allowHttpsDowngrade"] = serde_json::json!(original.allow_https_downgrade);
     source
 }

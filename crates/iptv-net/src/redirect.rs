@@ -5,7 +5,8 @@
 //! as Stalker's `SN` or a playlist's `X-Api-Key` on another host. Here a
 //! hop that changes origin (scheme, host or port) keeps only what
 //! [`crate::cross_origin`] allows, and no `Referer` is ever added.
-//! HTTPS-to-HTTP downgrades are refused.
+//! HTTPS-to-HTTP downgrades are refused unless explicitly opted in for a
+//! media stream request.
 
 use iptv_import::{FetchError, FetchErrorKind};
 use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, LOCATION};
@@ -18,12 +19,35 @@ use crate::error::from_reqwest;
 #[derive(Clone)]
 pub(crate) struct Prepared {
     pub public_only: bool,
+    /// Opt-in for media stream requests only; login/API callers leave this false.
+    pub allow_https_downgrade: bool,
     #[cfg(debug_assertions)]
     pub allow_private_fixture: bool,
     pub method: Method,
     pub url: Url,
     pub headers: HeaderMap,
     pub body: Option<Vec<u8>>,
+}
+
+/// Failure from [`execute`], distinguishing a blocked HTTPS-to-HTTP downgrade
+/// so the playback relay can report it explicitly instead of reconnecting.
+pub(crate) enum ExecuteError {
+    HttpsDowngrade(FetchError),
+    Other(FetchError),
+}
+
+impl ExecuteError {
+    pub(crate) fn into_fetch_error(self) -> FetchError {
+        match self {
+            Self::HttpsDowngrade(err) | Self::Other(err) => err,
+        }
+    }
+}
+
+impl From<FetchError> for ExecuteError {
+    fn from(err: FetchError) -> Self {
+        Self::Other(err)
+    }
 }
 
 impl Prepared {
@@ -51,8 +75,9 @@ pub(crate) async fn execute(
     max: usize,
     hosts: Option<&[String]>,
     shown: &str,
-) -> Result<reqwest::Response, FetchError> {
-    let redirect = |what: String| FetchError::new(FetchErrorKind::Redirect, what);
+) -> Result<reqwest::Response, ExecuteError> {
+    let redirect =
+        |what: String| ExecuteError::Other(FetchError::new(FetchErrorKind::Redirect, what));
     let mut hops = 0;
     let initial_origin = p.url.origin();
     loop {
@@ -109,9 +134,13 @@ pub(crate) async fn execute(
             p.public_only = true;
         }
         if p.url.scheme() == "https" && next.scheme() == "http" {
-            return Err(redirect(
-                "HTTPS redirect would use an unencrypted connection".into(),
-            ));
+            if !p.allow_https_downgrade {
+                return Err(ExecuteError::HttpsDowngrade(FetchError::new(
+                    FetchErrorKind::Redirect,
+                    "HTTPS redirect would use an unencrypted connection",
+                )));
+            }
+            log::warn!("{shown}: following HTTPS-to-HTTP redirect");
         }
         if next.origin() != p.url.origin() {
             // A body that is sent again (307/308) keeps its media type; the

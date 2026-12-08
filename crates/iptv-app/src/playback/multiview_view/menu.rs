@@ -47,13 +47,19 @@ pub fn action_label(action: TileAction) -> &'static str {
     }
 }
 
-/// The open menu's items and focus.
-fn content(store: MultiviewStore) -> (Vec<TileAction>, usize) {
-    with_state(store, |m| match m.dialog() {
-        Some(Dialog::Options { items, focus, .. }) => (items.clone(), *focus),
-        _ => (Vec::new(), 0),
+/// The open menu's items, focus, and whether the tile failed on an HTTPS downgrade.
+fn content(store: MultiviewStore) -> (Vec<TileAction>, usize, bool) {
+    let (tile, items, focus) = with_state(store, |m| match m.dialog() {
+        Some(Dialog::Options { tile, items, focus }) => (
+            m.tiles().get(*tile).map(|t| t.surface),
+            items.clone(),
+            *focus,
+        ),
+        _ => (None, Vec::new(), 0),
     })
-    .unwrap_or_default()
+    .unwrap_or_default();
+    let allow_downgrade = tile.is_some_and(|surface| super::tile_allows_downgrade(store, surface));
+    (items, focus, allow_downgrade)
 }
 
 pub fn panel(store: MultiviewStore, kit: Kit) -> impl IntoElement {
@@ -70,8 +76,14 @@ pub fn panel(store: MultiviewStore, kit: Kit) -> impl IntoElement {
                     .hover(|s| s.bg(tint(WHITE, RESTING_ALPHA)))
                     .on_press(move || (store.hooks().choose)(i))
                     .child(
-                        list_rows::name(size, move || action().map_or("", action_label))
-                            .text_color(move || mark().text()),
+                        list_rows::name(size, move || match action() {
+                            Some(TileAction::Retry) if content.with(|c| c.2) => {
+                                tr("Allow HTTPS to HTTP redirects")
+                            }
+                            Some(act) => action_label(act),
+                            None => "",
+                        })
+                        .text_color(move || mark().text()),
                     )
             },
         )

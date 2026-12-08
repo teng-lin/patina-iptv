@@ -36,6 +36,7 @@ pub(crate) fn failure_message(
         ErrorKind::Unavailable => tr("This channel has no stream address."),
         ErrorKind::Account => tr("The provider refused this account."),
         ErrorKind::StreamLimit => tr("No provider connection available; check Streams at once"),
+        ErrorKind::HttpsDowngrade => tr("This provider redirected to an unencrypted connection."),
         ErrorKind::Http(404 | 410) => tr("The provider doesn't have this stream."),
         _ if kind.cause() == Cause::Refused => return refused_message(account_limit),
         ErrorKind::Http(_) => tr("The provider answered with an error."),
@@ -89,6 +90,10 @@ mod tests {
             (
                 ErrorKind::StreamLimit,
                 "No provider connection available; check Streams at once",
+            ),
+            (
+                ErrorKind::HttpsDowngrade,
+                "This provider redirected to an unencrypted connection.",
             ),
             (
                 ErrorKind::Http(410),

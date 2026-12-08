@@ -259,6 +259,7 @@ impl VideoCoord {
             s.as_ref().map(|s| SourceProps {
                 url: s.url.clone(),
                 public_only: s.public_only,
+                allow_https_downgrade: s.allow_https_downgrade,
                 headers: s.headers.iter().cloned().collect(),
                 token,
                 live,

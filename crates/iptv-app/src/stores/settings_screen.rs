@@ -34,6 +34,7 @@ pub(crate) const PAGES: &[Page] = &[
             Part::Playlists,
             Part::Offered(&[
                 "playlists.max_connections",
+                "playlists.allow_https_downgrade",
                 "playlists.add",
                 "playlists.share_library",
                 "playlists.import_library",

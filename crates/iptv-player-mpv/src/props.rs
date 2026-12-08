@@ -13,6 +13,7 @@ wire_struct! {
     pub struct SourceProps {
         URL => url: String = "url",
         PUBLIC_ONLY => public_only: bool = "publicOnly",
+        ALLOW_HTTPS_DOWNGRADE => allow_https_downgrade: bool = "allowHttpsDowngrade",
         HEADERS => headers: BTreeMap<String, String> = "headers",
         TOKEN => token: u64 = "token",
         LIVE => live: bool = "live",

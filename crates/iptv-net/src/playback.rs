@@ -87,6 +87,8 @@ pub fn use_inline_relay_runtime() -> InlineRelayGuard {
 #[derive(Clone, PartialEq, Eq)]
 pub struct PlaybackPolicy {
     pub public_only: bool,
+    /// Opt-in to follow HTTPS-to-HTTP redirects on media streams.
+    pub allow_https_downgrade: bool,
     /// DER certificates trusted in addition to the Mozilla roots: the
     /// client's [`crate::NetConfig::extra_roots_der`]. A server whose
     /// certificate needs one of them imports; without them here it would
@@ -99,11 +101,18 @@ impl Default for PlaybackPolicy {
     fn default() -> Self {
         Self {
             public_only: true,
+            allow_https_downgrade: false,
             extra_roots_der: Vec::new(),
             #[cfg(debug_assertions)]
             allow_private_fixture: false,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelayError {
+    Fetch(FetchErrorKind),
+    HttpsDowngrade,
 }
 
 /// Owns the lifetime of one stream and all of its adaptive subresources.
@@ -119,7 +128,7 @@ pub struct PlaybackRelay {
     cancel_inflight: tokio::sync::mpsc::UnboundedSender<oneshot::Sender<()>>,
     closed: Option<oneshot::Receiver<()>>,
     headers: Arc<Mutex<HeaderMap>>,
-    error: Arc<Mutex<Option<FetchErrorKind>>>,
+    error: Arc<Mutex<Option<RelayError>>>,
     dash_root: Arc<Mutex<DashRoot>>,
     #[cfg(any(test, feature = "test-support"))]
     write_timeouts: Arc<std::sync::atomic::AtomicUsize>,
@@ -189,7 +198,7 @@ struct Session {
     dash_cast: Option<Mutex<dash_cast::Routes>>,
     external_gate: Option<ExternalGate>,
     headers: Arc<Mutex<HeaderMap>>,
-    error: Arc<Mutex<Option<FetchErrorKind>>>,
+    error: Arc<Mutex<Option<RelayError>>>,
     dash_root: Arc<Mutex<DashRoot>>,
     client: reqwest::Client,
     public_client: reqwest::Client,
@@ -1131,11 +1140,16 @@ impl PlaybackRelay {
     }
 
     pub fn take_error_code(&self) -> Option<&'static str> {
-        self.error.lock().ok()?.take().map(|kind| match kind {
-            FetchErrorKind::Connect => "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
-            FetchErrorKind::Timeout => "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT",
-            FetchErrorKind::Unsupported => "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED",
-            _ => "ERROR_CODE_IO_UNSPECIFIED",
+        self.error.lock().ok()?.take().map(|err| match err {
+            RelayError::HttpsDowngrade => "ERROR_CODE_HTTPS_DOWNGRADE",
+            RelayError::Fetch(FetchErrorKind::Connect) => "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            RelayError::Fetch(FetchErrorKind::Timeout) => {
+                "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT"
+            }
+            RelayError::Fetch(FetchErrorKind::Unsupported) => {
+                "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED"
+            }
+            RelayError::Fetch(_) => "ERROR_CODE_IO_UNSPECIFIED",
         })
     }
 
@@ -1424,14 +1438,23 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         return answer(session, &mut socket, head_only, 400, b"Unsupported request").await;
     }
     if session.root.scheme() == "https" && target.scheme() == "http" {
-        return answer(
-            session,
-            &mut socket,
-            head_only,
-            502,
-            b"Unencrypted playback downgrade refused",
-        )
-        .await;
+        if !session.policy.allow_https_downgrade {
+            if let Ok(mut error) = session.error.lock() {
+                *error = Some(RelayError::HttpsDowngrade);
+            }
+            return answer(
+                session,
+                &mut socket,
+                head_only,
+                502,
+                b"Unencrypted playback downgrade refused",
+            )
+            .await;
+        }
+        log::warn!(
+            "iptv relay {}: following HTTPS-to-HTTP subresource request",
+            relay_port(session),
+        );
     }
     if let Some(gate) = &session.external_gate
         && !gate.admit().await
@@ -1491,6 +1514,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     let source_observation = track_source.then_some(root_request);
     let prepared = Prepared {
         public_only: session.policy.public_only || target.origin() != session.root.origin(),
+        allow_https_downgrade: session.policy.allow_https_downgrade,
         #[cfg(debug_assertions)]
         allow_private_fixture: session.policy.allow_private_fixture,
         // HEAD describes the rewritten entity too, so inspect the same GET
@@ -1636,7 +1660,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         }
         session.observe_non_dash_source(source_observation)?;
         if let Ok(mut error) = session.error.lock() {
-            *error = Some(FetchErrorKind::Unsupported);
+            *error = Some(RelayError::Fetch(FetchErrorKind::Unsupported));
         }
         return answer(
             session,
@@ -1765,7 +1789,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
         let Ok(body) = rewritten else {
             session.observe_non_dash_source(source_observation)?;
             if let Ok(mut error) = session.error.lock() {
-                *error = Some(FetchErrorKind::Unsupported);
+                *error = Some(RelayError::Fetch(FetchErrorKind::Unsupported));
             }
             return answer(
                 session,
@@ -1818,13 +1842,25 @@ async fn fetch(session: &Session, prepared: &Prepared) -> Option<reqwest::Respon
             Some(response)
         }
         Err(failure) => {
-            log::info!(
-                "iptv relay {}: a provider request failed: {:?}",
-                relay_port(session),
-                failure.kind
-            );
+            let relay_error = match failure {
+                redirect::ExecuteError::HttpsDowngrade(_) => {
+                    log::info!(
+                        "iptv relay {}: provider redirected HTTPS stream to HTTP (blocked by policy)",
+                        relay_port(session),
+                    );
+                    RelayError::HttpsDowngrade
+                }
+                redirect::ExecuteError::Other(err) => {
+                    log::info!(
+                        "iptv relay {}: a provider request failed: {:?}",
+                        relay_port(session),
+                        err.kind
+                    );
+                    RelayError::Fetch(err.kind)
+                }
+            };
             if let Ok(mut error) = session.error.lock() {
-                *error = Some(failure.kind);
+                *error = Some(relay_error);
             }
             None
         }
@@ -2021,7 +2057,7 @@ async fn sniff(
         .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
         && let Ok(mut error) = session.error.lock()
     {
-        *error = Some(FetchErrorKind::Timeout);
+        *error = Some(RelayError::Fetch(FetchErrorKind::Timeout));
     }
     result
 }

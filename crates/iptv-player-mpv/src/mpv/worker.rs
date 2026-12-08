@@ -80,6 +80,7 @@ pub enum Cmd {
     Load {
         load: LoadId,
         public_only: bool,
+        allow_https_downgrade: bool,
         url: String,
         live: bool,
         options: Vec<(&'static str, String)>,
@@ -435,6 +436,7 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge) -> Vec<Note> {
             live,
             options,
             public_only,
+            allow_https_downgrade,
         } => {
             if !bridge.guarded {
                 return vec![Note::LoadRejected {
@@ -472,10 +474,12 @@ fn execute(mpv: &Mpv, cmd: Cmd, bridge: &mut Bridge) -> Vec<Note> {
                         code: "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED",
                     }];
                 }
+                let mut policy = (bridge.policy)(public_only);
+                policy.allow_https_downgrade = allow_https_downgrade;
                 let Ok(transport) = iptv_net::playback::PlaybackRelay::start_with_policy(
                     &url,
                     &bridge.headers,
-                    (bridge.policy)(public_only),
+                    policy,
                 ) else {
                     mpv.command(&["stop"]);
                     return vec![Note::Loading { load, entry: None }];
@@ -932,6 +936,7 @@ mod tests {
         Cmd::Load {
             load: LoadId::new(),
             public_only: true,
+            allow_https_downgrade: false,
             url,
             live,
             options: super::super::map::load_options(live, false),
@@ -1070,6 +1075,7 @@ mod tests {
         worker.send(Cmd::Load {
             load: LoadId::new(),
             public_only: false,
+            allow_https_downgrade: false,
             url: format!("http://{origin_address}/list.m3u8"),
             live: false,
             options: super::super::map::load_options(false, false),
@@ -1192,6 +1198,7 @@ mod tests {
             worker.send(Cmd::Load {
                 load: LoadId::new(),
                 public_only: false,
+                allow_https_downgrade: false,
                 url: format!("http://{address}/{name}.wav"),
                 live: true,
                 options: super::super::map::load_options(true, false),
@@ -1271,6 +1278,7 @@ mod tests {
         worker.send(Cmd::Load {
             load: LoadId::new(),
             public_only: true,
+            allow_https_downgrade: false,
             url,
             live: false,
             options,
@@ -1401,6 +1409,7 @@ mod tests {
                 Cmd::Load {
                     load: request.clone(),
                     public_only: false,
+                    allow_https_downgrade: false,
                     url: format!("http://{}/synthetic", listener.local_addr().unwrap()),
                     live: false,
                     options: super::super::map::load_options(false, false),

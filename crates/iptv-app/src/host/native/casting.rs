@@ -707,7 +707,7 @@ impl Prepared for Handoff {
                 PlaybackRelay::start_cast(
                     &source.url,
                     &source.headers,
-                    super::transport::policy(source.public_only),
+                    super::transport::policy_for(source.public_only, source.allow_https_downgrade),
                     listen,
                     remote.ip(),
                     format,

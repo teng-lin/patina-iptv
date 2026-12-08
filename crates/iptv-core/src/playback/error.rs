@@ -24,6 +24,9 @@ pub enum ErrorKind {
     /// nothing, so retrying cannot help until the viewer stops a stream or
     /// raises the setting.
     StreamLimit,
+    /// The provider redirected an HTTPS stream to plain HTTP while
+    /// HTTPS-to-HTTP redirects are disabled (#722).
+    HttpsDowngrade,
     Other,
 }
 
@@ -53,7 +56,9 @@ impl ErrorKind {
             return Self::Http(status);
         }
         let c = code.to_ascii_uppercase();
-        if c.contains("PARSING") || c.contains("DECOD") || c.contains("UNSUPPORTED") {
+        if c.contains("HTTPS_DOWNGRADE") {
+            Self::HttpsDowngrade
+        } else if c.contains("PARSING") || c.contains("DECOD") || c.contains("UNSUPPORTED") {
             Self::Format
         } else if c.contains("BAD_HTTP_STATUS") {
             Self::Http(0)
@@ -80,7 +85,8 @@ impl ErrorKind {
             | Self::Format
             | Self::Unavailable
             | Self::Account
-            | Self::StreamLimit => Cause::Fatal,
+            | Self::StreamLimit
+            | Self::HttpsDowngrade => Cause::Fatal,
             Self::Http(401 | 403 | 429 | 458 | 509) => Cause::Refused,
             Self::Network => Cause::Network,
             Self::Http(_) | Self::Ended | Self::Stalled | Self::Resolve | Self::Other => {

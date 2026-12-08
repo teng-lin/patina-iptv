@@ -227,6 +227,7 @@ class PlayerComponent(
     private var sourceHeaders: Map<String, String> = emptyMap()
     private val transport = PlaybackTransport()
     private var publicOnly = true
+    private var allowHttpsDowngrade = false
     private var headers: Map<String, String> = emptyMap()
 
     /** Set after the one format fallback (HLS or progressive) for the current stream. */
@@ -589,8 +590,9 @@ class PlayerComponent(
                 // A load outside the relay: as the desktops' players report an
                 // address they may not open (no retry, no reopen).
                 val refused = RelayGuard.refusedIn(error)
+                val fatalDowngrade = transportError == "ERROR_CODE_HTTPS_DOWNGRADE"
                 val status = if (transportError == null && !refused) httpStatus(error) else null
-                if (!refused && quickReopen(error, status)) return
+                if (!refused && !fatalDowngrade && quickReopen(error, status)) return
                 // A live stream keeps its last frame: the app reconnects it,
                 // with "Reconnecting…" or its card over the frame.
                 if (!live || !rendered) shutter.visibility = View.VISIBLE
@@ -768,11 +770,17 @@ class PlayerComponent(
         // The same stream again (a retry): keep its last frame.
         val keepFrame = next != null && (next == url || source?.reconnect == true)
         val nextPublicOnly = source?.publicOnly != false
-        val changed = next != url || nextToken != token || nextPublicOnly != publicOnly
+        val nextAllowHttpsDowngrade = source?.allowHttpsDowngrade == true
+        val changed =
+            next != url ||
+                nextToken != token ||
+                nextPublicOnly != publicOnly ||
+                nextAllowHttpsDowngrade != allowHttpsDowngrade
         if (changed) transport.close()
         sourceHeaders = source?.headers ?: emptyMap()
         url = next
         publicOnly = nextPublicOnly
+        allowHttpsDowngrade = nextAllowHttpsDowngrade
         token = nextToken
         applyHeaders()
         reportAudible()
@@ -869,7 +877,7 @@ class PlayerComponent(
         diagnostics.close()
         val local =
             try {
-                transport.open(target, headers, publicOnly)
+                transport.open(target, headers, publicOnly, allowHttpsDowngrade)
             } catch (_: java.io.IOException) {
                 player.stop()
                 emit(PlayerEvent.Error("ERROR_CODE_IO_UNSPECIFIED"))

@@ -191,7 +191,7 @@ async fn prepare_external_player(source: PlaySource) -> Option<ExternalPlayback>
         let playback = PlaybackRelay::start_external(
             &source.url,
             &source.headers,
-            super::transport::policy(source.public_only),
+            super::transport::policy_for(source.public_only, source.allow_https_downgrade),
         )
         .ok()
         .map(|(relay, admission)| ExternalPlayback(relay, admission));
@@ -430,6 +430,7 @@ mod linux {
             runtime.block_on(async {
                 let source = PlaySource {
                     public_only: true,
+                    allow_https_downgrade: false,
                     url: "https://stream.example.test/generated.ts".to_owned(),
                     headers: Vec::new(),
                 };

@@ -458,6 +458,7 @@ async fn a_server_behind_an_extra_root_certificate_plays_as_well_as_it_imports()
     let origin = TestServer::https(|_| Resp::ok(vec![0x47, 0, 1, 2]), acceptor).await;
     let policy = |extra_roots_der| PlaybackPolicy {
         public_only: true,
+        allow_https_downgrade: false,
         extra_roots_der,
         allow_private_fixture: true,
     };
@@ -482,6 +483,117 @@ async fn a_server_behind_an_extra_root_certificate_plays_as_well_as_it_imports()
         )
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn https_to_http_redirect_is_refused_by_default_and_allowed_when_opted_in() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (acceptor, der) = super::support::self_signed();
+    let http_target = TestServer::http(|_| Resp::ok(vec![0x47, 0, 1, 2])).await;
+    let redirect_to = http_target.url("/stream.ts");
+    let https_origin =
+        TestServer::https(move |_| Resp::redirect(302, &redirect_to), acceptor).await;
+    let headers = vec![
+        ("User-Agent".into(), "SyntheticPlayer/1.0".into()),
+        ("Authorization".into(), "Bearer synthetic-secret".into()),
+        ("Cookie".into(), "session=synthetic-cookie".into()),
+        ("X-Api-Key".into(), "synthetic-api-key".into()),
+        (
+            "Referer".into(),
+            "https://portal.example.test/watch?token=synthetic".into(),
+        ),
+    ];
+
+    // Default (off): refused before contacting the plain HTTP target.
+    let blocked_policy = PlaybackPolicy {
+        public_only: true,
+        allow_https_downgrade: false,
+        extra_roots_der: vec![der.clone()],
+        allow_private_fixture: true,
+    };
+    let blocked =
+        PlaybackRelay::start_with_policy(&https_origin.url("/live.ts"), &headers, blocked_policy)
+            .unwrap();
+    assert_eq!(reqwest::get(blocked.url()).await.unwrap().status(), 502);
+    assert_eq!(
+        blocked.take_error_code(),
+        Some("ERROR_CODE_HTTPS_DOWNGRADE")
+    );
+    assert!(http_target.requests().is_empty());
+
+    // Opt-in (on): follows redirect, never forwards auth, cookies, custom secrets or Referer.
+    let allowed_policy = PlaybackPolicy {
+        public_only: true,
+        allow_https_downgrade: true,
+        extra_roots_der: vec![der],
+        allow_private_fixture: true,
+    };
+    let allowed =
+        PlaybackRelay::start_with_policy(&https_origin.url("/live.ts"), &headers, allowed_policy)
+            .unwrap();
+    let response = reqwest::get(allowed.url()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), &[0x47, 0, 1, 2]);
+    assert_eq!(allowed.take_error_code(), None);
+
+    let requests = http_target.requests();
+    assert_eq!(requests.len(), 1);
+    let req = &requests[0];
+    assert_eq!(req.header("user-agent"), Some("SyntheticPlayer/1.0"));
+    assert_eq!(req.header("authorization"), None);
+    assert_eq!(req.header("cookie"), None);
+    assert_eq!(req.header("x-api-key"), None);
+    assert_eq!(req.header("referer"), None);
+}
+
+#[tokio::test]
+async fn https_hls_redirect_to_http_manifest_serves_http_segments_when_opted_in() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (acceptor, der) = super::support::self_signed();
+    let http_target = TestServer::http(|req| match req.path.as_str() {
+        "/live/index.m3u8" => Resp::ok("#EXTM3U\n#EXTINF:2,\nseg0.ts\n"),
+        "/live/seg0.ts" => Resp::ok(vec![0x47, 0x40, 0x11, 0x10]),
+        _ => Resp::status(404),
+    })
+    .await;
+    let redirect_to = http_target.url("/live/index.m3u8");
+    let https_origin =
+        TestServer::https(move |_| Resp::redirect(302, &redirect_to), acceptor).await;
+    let headers = vec![
+        ("User-Agent".into(), "SyntheticPlayer/1.0".into()),
+        ("Authorization".into(), "Bearer synthetic-secret".into()),
+        ("Cookie".into(), "session=synthetic-cookie".into()),
+    ];
+    let allowed = PlaybackRelay::start_with_policy(
+        &https_origin.url("/start.m3u8"),
+        &headers,
+        PlaybackPolicy {
+            public_only: true,
+            allow_https_downgrade: true,
+            extra_roots_der: vec![der],
+            allow_private_fixture: true,
+        },
+    )
+    .unwrap();
+    let manifest_resp = reqwest::get(allowed.url()).await.unwrap();
+    assert_eq!(manifest_resp.status(), 200);
+    let manifest = manifest_resp.text().await.unwrap();
+    let segments = relay_urls(&allowed, &manifest);
+    assert_eq!(segments.len(), 1);
+    let seg_resp = reqwest::get(&segments[0]).await.unwrap();
+    assert_eq!(seg_resp.status(), 200);
+    assert_eq!(
+        seg_resp.bytes().await.unwrap().as_ref(),
+        &[0x47, 0x40, 0x11, 0x10]
+    );
+    assert_eq!(allowed.take_error_code(), None);
+    let requests = http_target.requests();
+    assert_eq!(requests.len(), 2);
+    for req in &requests {
+        assert_eq!(req.header("user-agent"), Some("SyntheticPlayer/1.0"));
+        assert_eq!(req.header("authorization"), None);
+        assert_eq!(req.header("cookie"), None);
+    }
 }
 
 /// The Android host refuses any load outside this shape (`RelayGuard.kt`):
