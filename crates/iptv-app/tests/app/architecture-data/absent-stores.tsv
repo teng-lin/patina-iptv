@@ -70,6 +70,7 @@ custom_groups	shell/back.rs	go_back#13	false
 custom_groups	shell/input/modal_actions.rs	apply#12	skip-branch
 custom_groups	shell/overlays.rs	Overlay::is_open#11	false
 device_sync	root/settings_screen.rs	build_settings_store#2	skip-branch
+device_sync	root/settings_screen.rs	build_settings_store#3	skip-branch
 device_sync	shell/app.rs	ready_app#5	skip-branch
 device_sync	shell/back.rs	go_back#3	false
 device_sync	shell/input/modal_actions.rs	apply#3	skip-branch

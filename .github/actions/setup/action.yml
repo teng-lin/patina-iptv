@@ -97,7 +97,7 @@ runs:
         snapshot=$(normalize "$host build-essential perl libasound2t64 libpulse0 libva2 libmpv2
           ruby-dev rpm zstd libarchive-tools patchelf file desktop-file-utils
           libgirepository1.0-dev librsvg2-dev xvfb x11-utils xauth dbus-x11
-          libgl1-mesa-dri gnome-keyring libglib2.0-bin")
+          libgl1-mesa-dri libxtst6 gnome-keyring libglib2.0-bin")
         identity=$(printf '%s\n' "$snapshot" | sha256sum | cut -c1-16)
         distribution=$(. "${PATINA_OS_RELEASE:-/etc/os-release}" && echo "$ID$VERSION_ID")
         # Bump the format only when the saved snapshot layout changes.

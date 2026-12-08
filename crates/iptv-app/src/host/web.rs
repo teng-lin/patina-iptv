@@ -387,6 +387,11 @@ pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
     }
 }
 
+/// A browser does not know its device's name.
+pub(crate) fn device_name() -> Option<String> {
+    None
+}
+
 /// One thread: `work` runs now, before this returns.
 pub(crate) fn background(_name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     work();

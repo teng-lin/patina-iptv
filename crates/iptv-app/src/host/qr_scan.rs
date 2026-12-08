@@ -1,31 +1,147 @@
-//! Host facade for mobile camera QR code scanning (Android and iOS).
+//! Reading a library code off another device's screen, and handing this
+//! device's code over as text.
 //!
-//! Desktop, TV, web, and headless hosts report [`available`] as `false` and
-//! return [`QrScanResult::Unavailable`] without touching platform camera APIs.
+//! Android shows a live viewfinder ([`viewfinder`], `ScannerComponent.kt`)
+//! that reads the code by itself. An iPad only has the system's camera screen
+//! ([`take_photo`]). Desktops, TVs and the browser host have no camera to read
+//! a code with.
 
-/// Outcome of a mobile camera QR scan attempt.
+use nsh_core::prelude::*;
+
+/// How this device can read a code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CameraKind {
+    None,
+    /// [`viewfinder`]; it reports itself whether there is a camera.
+    Viewfinder,
+    /// [`take_photo`].
+    Photo,
+}
+
+/// What the viewfinder reports.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ScannerEvent {
+    /// A library code was read. Sent once: the camera has stopped.
+    Code(String),
+    Live,
+    Denied,
+    Unavailable,
+}
+
+impl ScannerEvent {
+    fn of(event: &NativeEvent) -> Option<Self> {
+        match event.name.as_ref() {
+            "code" => Some(Self::Code(event.data["code"].as_str()?.to_owned())),
+            "camera" => match event.data["state"].as_str()? {
+                "live" => Some(Self::Live),
+                "denied" => Some(Self::Denied),
+                "unavailable" => Some(Self::Unavailable),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// Outcome of the system's camera screen.
 #[cfg_attr(
     target_family = "wasm",
     expect(dead_code, reason = "camera capture is native-only")
 )]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum QrScanResult {
-    /// A validated Patina sync pairing code decoded from the captured QR code.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum PhotoScan {
     Code(String),
-    /// The user dismissed the camera without taking a photo.
     Canceled,
-    /// Camera access was denied by the OS or user.
-    PermissionDenied,
-    /// This device has no camera available for scanning.
-    Unavailable,
-    /// Photo was captured, but no valid Patina sync QR code was found.
-    InvalidCode,
-    /// Camera capture failed unexpectedly.
+    /// The photo shows no library code.
+    NoCode,
+    Denied,
     Failed,
 }
 
-/// Whether this device has a native OS share sheet (AirDrop, Quick Share,
-/// Messages, etc.) that can share a pairing code.
+/// The live camera picture. It asks for the camera permission when it appears
+/// and again each time `asks` changes.
+pub(crate) fn viewfinder(
+    asks: impl Fn() -> u64 + 'static,
+    on_event: impl Fn(ScannerEvent) + 'static,
+) -> NativeView {
+    native("tv.scanner")
+        .prop("asks", move || serde_json::Value::from(asks()))
+        .on_native_event(move |event: &NativeEvent| {
+            if let Some(event) = ScannerEvent::of(event) {
+                on_event(event);
+            }
+        })
+}
+
+/// Lets this device hear others on the Wi-Fi for as long as it is mounted:
+/// Android drops multicast otherwise. Nothing elsewhere.
+pub(crate) fn nearby_access() -> impl IntoElement {
+    when(
+        || crate::host::ANDROID,
+        || {
+            native("tv.nearby")
+                .absolute()
+                .w(px(0.0))
+                .h(px(0.0))
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+        },
+    )
+}
+
+/// Whether the system's camera screen can take a photo.
+pub(crate) async fn photo_available() -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        nsh_extra::camera::available().await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        false
+    }
+}
+
+/// Opens the system's camera screen and reads the code off the photo.
+pub(crate) async fn take_photo() -> PhotoScan {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        capture_and_decode().await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        PhotoScan::Failed
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn capture_and_decode() -> PhotoScan {
+    use nsh_core::geometry::{DevicePixels, Percentage};
+    use nsh_extra::camera::{DENIED, PhotoRequest, take_photo};
+
+    let mut request = PhotoRequest::default();
+    request.max_dimension = Some(DevicePixels(1600));
+    request.quality = Some(Percentage(0.9));
+
+    match take_photo(request).await {
+        Ok(None) => PhotoScan::Canceled,
+        Ok(Some(photo)) => {
+            let bytes = photo.data;
+            let (tx, rx) = futures_channel::oneshot::channel();
+            let spawned = crate::host::background("iptv-qr-decode", move || {
+                let _ = tx.send(iptv_sync::qr::decode_ticket_from_jpeg(&bytes));
+            });
+            match (spawned, rx.await) {
+                (Ok(()), Ok(Ok(code))) => PhotoScan::Code(code),
+                (Ok(()), Ok(Err(_))) => PhotoScan::NoCode,
+                _ => PhotoScan::Failed,
+            }
+        }
+        Err(err) if err.code.as_deref() == Some(DENIED) => PhotoScan::Denied,
+        Err(_) => PhotoScan::Failed,
+    }
+}
+
+/// Whether the system has a share sheet that can carry the code.
 pub(crate) async fn share_available() -> bool {
     #[cfg(not(target_family = "wasm"))]
     {
@@ -41,14 +157,13 @@ pub(crate) async fn share_available() -> bool {
     }
 }
 
-/// Opens the system share sheet with `ticket` as plain text. Returns `true`
-/// when the user completed sharing, `false` if canceled or unavailable.
-pub(crate) async fn share_ticket(title: String, ticket: String) -> bool {
+/// Opens the system's share sheet with `text`; whether it was sent.
+pub(crate) async fn share_text(title: String, text: String) -> bool {
     #[cfg(not(target_family = "wasm"))]
     {
         let request = nsh_extra::share::ShareRequest::new()
             .title(title)
-            .text(ticket);
+            .text(text);
         matches!(
             nsh_extra::share::show(request).await,
             Ok(outcome) if outcome.action == nsh_extra::share::ShareAction::Shared
@@ -56,67 +171,7 @@ pub(crate) async fn share_ticket(title: String, ticket: String) -> bool {
     }
     #[cfg(target_family = "wasm")]
     {
-        let _ = (title, ticket);
+        let _ = (title, text);
         false
-    }
-}
-
-/// Whether this device has a camera that can capture a QR code photo.
-pub(crate) async fn available() -> bool {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        nsh_extra::camera::available().await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        false
-    }
-}
-
-/// Opens the system camera on supported mobile devices and decodes a Patina
-/// sync pairing code from the captured photo off the UI thread.
-pub(crate) async fn scan_ticket() -> QrScanResult {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        capture_and_decode_qr().await
-    }
-    #[cfg(target_family = "wasm")]
-    {
-        QrScanResult::Unavailable
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-async fn capture_and_decode_qr() -> QrScanResult {
-    use nsh_core::geometry::{DevicePixels, Percentage};
-    use nsh_extra::camera::{DENIED, PhotoRequest, UNAVAILABLE, take_photo};
-
-    let mut request = PhotoRequest::default();
-    request.max_dimension = Some(DevicePixels(1600));
-    request.quality = Some(Percentage(0.9));
-
-    match take_photo(request).await {
-        Ok(None) => QrScanResult::Canceled,
-        Ok(Some(photo)) => {
-            let bytes = photo.data;
-            let (tx, rx) = futures_channel::oneshot::channel();
-            let spawned = crate::host::background("iptv-qr-decode", move || {
-                let decoded = iptv_sync::qr::decode_ticket_from_jpeg(&bytes);
-                let _ = tx.send(decoded);
-            });
-            if spawned.is_err() {
-                return QrScanResult::Failed;
-            }
-            match rx.await {
-                Ok(Ok(code)) => QrScanResult::Code(code),
-                Ok(Err(_)) => QrScanResult::InvalidCode,
-                Err(_) => QrScanResult::Failed,
-            }
-        }
-        Err(err) => match err.code.as_deref() {
-            Some(code) if code == DENIED => QrScanResult::PermissionDenied,
-            Some(code) if code == UNAVAILABLE => QrScanResult::Unavailable,
-            _ => QrScanResult::Failed,
-        },
     }
 }

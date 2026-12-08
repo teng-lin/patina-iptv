@@ -12,7 +12,7 @@ use nsh_core::{element::Root, prelude::*};
 
 use crate::{
     Input,
-    host::qr_scan::QrScanResult,
+    host::qr_scan::{CameraKind, PhotoScan},
     kit::{
         facts::{InputFacts, Kit, ThemeFacts, TouchHook},
         toast::{self, Placement},
@@ -22,8 +22,7 @@ use crate::{
     shell::ports::{LiveKeyboardPort, LiveNoticePort},
     stores::{
         device_sync::{
-            DeviceSyncPort, DeviceSyncStore, PairedPeer, SyncCapabilities, SyncPhase, SyncScope,
-            SyncStatus,
+            DeviceSyncPort, DeviceSyncStore, SyncDevice, SyncPhase, SyncRole, SyncScope, SyncStatus,
         },
         fakes::{guide_assign::FakePort, settings, vod},
         guide_assign::{GuideAssignStore, LoadedGuideData},
@@ -46,8 +45,8 @@ enum State {
     SettingsGeneral,
     SettingsFontSize,
     SettingsClearHistory,
-    SyncStart,
-    SyncCode,
+    SyncImport,
+    SyncShare,
 }
 
 /// Every page state by name, in the order [`page_state_names`] lists them.
@@ -61,8 +60,8 @@ const STATES: [(&str, State); 11] = [
     ("settings-general", State::SettingsGeneral),
     ("settings-font-size", State::SettingsFontSize),
     ("settings-clear-history", State::SettingsClearHistory),
-    ("sync-start", State::SyncStart),
-    ("sync-code", State::SyncCode),
+    ("sync-import", State::SyncImport),
+    ("sync-share", State::SyncShare),
 ];
 
 impl State {
@@ -145,7 +144,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
                     mount_settings(state, settings, tasks, kit, touch).into_element()
                 }
-                State::SyncStart | State::SyncCode => {
+                State::SyncImport | State::SyncShare => {
                     mount_sync(state, tasks, kit, touch).into_element()
                 }
             };
@@ -272,7 +271,7 @@ fn mount_settings(
     settings_view::layer(store, kit, touch, || false)
 }
 
-/// A device with two paired peers; `sync-code` is already sharing its code.
+/// A device without a camera, whose code is on screen on either side.
 struct FixtureSyncPort {
     status: SyncStatus,
     tasks: FixtureTasks,
@@ -282,35 +281,34 @@ impl DeviceSyncPort for FixtureSyncPort {
     fn current_status(&self) -> SyncStatus {
         self.status.clone()
     }
-    fn load_peers(&self) {}
     fn set_scope(&self, _scope: SyncScope) {}
-    fn start_host(&self, _device_name: String) {}
-    fn connect_ticket(&self, _ticket: String, _device_name: String) {}
-    fn sync_peer(&self, _endpoint_id: String, _device_name: String) {}
-    fn remove_peer(&self, _endpoint_id: String) {}
+    fn show_code(&self, _role: SyncRole) {}
+    fn answer(&self, _approve: bool) {}
+    fn find_devices(&self, _role: SyncRole) {}
+    fn use_code(&self, _role: SyncRole, _code: &str) {}
+    fn connect(&self, _id: &str, _number: Option<String>) {}
     fn cancel(&self) {}
-    fn copy_clipboard(&self, _text: String) -> BoxFuture<bool> {
-        Box::pin(async { true })
+    fn leave(&self) {}
+    fn has_text(&self) -> bool {
+        idiom() != nsh_core::platform::Idiom::Tv
     }
-    fn read_clipboard(&self) -> BoxFuture<String> {
-        Box::pin(async { String::new() })
+    fn camera(&self) -> BoxFuture<CameraKind> {
+        Box::pin(async { CameraKind::None })
     }
-    fn is_tv(&self) -> bool {
-        idiom() == nsh_core::platform::Idiom::Tv
+    fn take_photo(&self) -> BoxFuture<PhotoScan> {
+        Box::pin(std::future::pending())
     }
-    fn capabilities(&self) -> BoxFuture<SyncCapabilities> {
-        Box::pin(async {
-            SyncCapabilities {
-                can_scan_qr: false,
-                can_share: false,
-            }
-        })
-    }
-    fn share_code(&self, _text: String) -> BoxFuture<bool> {
+    fn can_share_text(&self) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
-    fn scan_qr_code(&self) -> BoxFuture<QrScanResult> {
-        Box::pin(async { QrScanResult::Canceled })
+    fn share_text(&self, _text: String) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+    fn copy_text(&self, _text: String) -> BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn copied_text(&self) -> BoxFuture<String> {
+        Box::pin(async { String::new() })
     }
     fn spawn(&self, task: BoxFuture<()>) {
         self.tasks.spawn(task);
@@ -318,31 +316,43 @@ impl DeviceSyncPort for FixtureSyncPort {
 }
 
 fn mount_sync(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> impl IntoElement {
-    let peer = |id: &str, name: &str, synced| PairedPeer {
-        endpoint_id: id.into(),
-        device_name: name.into(),
-        relay_url: None,
-        last_synced_at: synced,
-    };
-    let phase = if matches!(state, State::SyncCode) {
-        SyncPhase::Hosting {
-            ticket: "patina-sync-synthetic-0123456789abcdefghijklmnopqrstuvwxyz".into(),
-            device_name: "Synthetic desk".into(),
-        }
+    let share = matches!(state, State::SyncShare);
+    // Not a code any device accepts.
+    let ticket = "PATINA-SYNC:SYNTHETIC".to_owned();
+    let (phase, found) = if share {
+        let phase = SyncPhase::Sharing {
+            ticket,
+            device_name: Some("Synthetic desk".into()),
+            request: None,
+        };
+        (phase, vec!["Living room TV"])
     } else {
-        SyncPhase::Idle
+        let phase = SyncPhase::Receiving {
+            ticket,
+            device_name: "Synthetic desk".into(),
+            number: Some("123456".into()),
+        };
+        (phase, vec!["Synthetic study", "Synthetic tablet"])
     };
     let store = DeviceSyncStore::new(Rc::new(FixtureSyncPort {
         status: SyncStatus {
             phase,
-            peers: vec![
-                peer("synthetic-peer-one", "Living room TV", Some(1_700_000_000)),
-                peer("synthetic-peer-two", "Synthetic tablet", None),
-            ],
             scope: SyncScope::default(),
+            nearby: found
+                .into_iter()
+                .map(|name| SyncDevice {
+                    id: name.into(),
+                    device_name: name.into(),
+                })
+                .collect(),
+            searching: true,
         },
         tasks,
     }));
-    store.open();
+    if share {
+        store.open_share();
+    } else {
+        store.open_import();
+    }
     device_sync_view::layer(store, kit, touch, || false)
 }

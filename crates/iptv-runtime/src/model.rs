@@ -241,60 +241,127 @@ pub enum SaveFailure {
 
 #[cfg(test)]
 pub use iptv_library::FeedResult;
-pub use iptv_sync::{PairedPeer, SyncMergeSummary, SyncScope, SyncTicket};
+pub use iptv_sync::{SyncCounts, SyncScope, SyncTicket, TicketPurpose};
 
-/// Typed user-facing failure reason mapped to localized messages in the UI.
+/// Why sharing or importing a library did not finish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncFailure {
+    /// The user turned every category off.
     EmptyScope,
-    InvalidTicket,
-    PeerNotFound,
-    Unauthorized,
-    NoCommonCategories,
-    IncompatibleProtocol,
-    Timeout,
-    ConnectionFailed,
+    /// The chosen categories hold nothing another device could use.
+    NothingToShare,
+    /// Nobody imported before the code ran out.
+    Expired,
+    /// Not a Patina code.
+    InvalidCode,
+    /// The code was used, replaced or ran out.
+    CodeRefused,
+    /// The typed number is not the one the other device shows.
+    WrongNumber,
+    /// Both devices import, or both share.
+    WrongDirection,
+    /// The two devices speak different protocol versions.
+    Incompatible,
+    /// The sharing device's user said no or did not answer.
+    Declined,
+    /// The sharing device is serving another one.
+    Busy,
+    /// The other device cannot be reached.
+    Unreachable,
+    /// Parental controls keep the library closed.
+    Locked,
     LibraryReadFailed,
     LibrarySaveFailed,
-    Interrupted,
 }
 
-/// Current lifecycle phase of an on-demand device sync operation.
+/// A nearby device asking for this one's library.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SyncRequest {
+    pub device_name: String,
+    /// The six digits the asking device shows too.
+    pub code: String,
+}
+
+impl std::fmt::Debug for SyncRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncRequest").finish_non_exhaustive()
+    }
+}
+
+/// A device that shares its library, or waits for one, on this network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncDevice {
+    pub id: String,
+    pub device_name: String,
+}
+
+/// Where sharing or importing a library is.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub enum SyncPhase {
     #[default]
     Idle,
-    /// Preparing the local Iroh endpoint before a pairing ticket is ready.
-    StartingHost,
-    /// Waiting for another Patina device to connect using `ticket` (or paired identity).
-    Hosting { ticket: String, device_name: String },
-    /// Connecting outbound to a peer and exchanging playlists/history.
-    Connecting,
-    /// Last sync finished cleanly.
-    Completed {
-        peer_name: String,
-        summary: SyncMergeSummary,
+    /// Opening the endpoint; the code follows.
+    StartingShare,
+    /// Waiting for a device to scan `ticket` or to find this one nearby.
+    Sharing {
+        ticket: String,
+        /// The name nearby devices list this one under; `None` where they
+        /// cannot find it.
+        device_name: Option<String>,
+        request: Option<SyncRequest>,
     },
-    /// Last sync failed or timed out.
+    /// Handing the library to a device.
+    Sending {
+        device_name: String,
+    },
+    /// This library reached another device.
+    Shared {
+        device_name: String,
+        counts: SyncCounts,
+    },
+    /// Opening the endpoint to receive on; the code follows.
+    StartingReceive,
+    /// Waiting for the device that has the library to scan `ticket`, or to
+    /// find this one nearby and give its `number`.
+    Receiving {
+        ticket: String,
+        device_name: String,
+        /// Six digits; `None` where devices cannot find each other.
+        number: Option<String>,
+    },
+    /// Getting the library of another device.
+    Importing {
+        device_name: String,
+        /// The six digits to compare while its user decides.
+        code: Option<String>,
+    },
+    /// Another device's library is now in this one.
+    Imported {
+        device_name: String,
+        counts: SyncCounts,
+    },
     Failed(SyncFailure),
 }
 
+/// Leaves the codes out: both admit a device.
 impl std::fmt::Debug for SyncPhase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Idle => f.write_str("Idle"),
-            Self::StartingHost => f.write_str("StartingHost"),
-            Self::Hosting { device_name, .. } => f
-                .debug_struct("Hosting")
-                .field("ticket", &"<redacted>")
-                .field("device_name", device_name)
-                .finish(),
-            Self::Connecting => f.write_str("Connecting"),
-            Self::Completed { peer_name, summary } => f
-                .debug_struct("Completed")
-                .field("peer_name", peer_name)
-                .field("summary", summary)
-                .finish(),
+            Self::StartingShare => f.write_str("StartingShare"),
+            Self::Sharing { request, .. } => f
+                .debug_struct("Sharing")
+                .field("requested", &request.is_some())
+                .finish_non_exhaustive(),
+            Self::Sending { .. } => f.write_str("Sending"),
+            Self::Shared { counts, .. } => f.debug_tuple("Shared").field(counts).finish(),
+            Self::StartingReceive => f.write_str("StartingReceive"),
+            Self::Receiving { .. } => f.write_str("Receiving"),
+            Self::Importing { code, .. } => f
+                .debug_struct("Importing")
+                .field("asking", &code.is_some())
+                .finish_non_exhaustive(),
+            Self::Imported { counts, .. } => f.debug_tuple("Imported").field(counts).finish(),
             Self::Failed(reason) => f.debug_tuple("Failed").field(reason).finish(),
         }
     }
@@ -304,6 +371,10 @@ impl std::fmt::Debug for SyncPhase {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncStatus {
     pub phase: SyncPhase,
-    pub peers: Vec<PairedPeer>,
+    /// What this device includes when it shares.
     pub scope: SyncScope,
+    /// The devices this one looks for nearby: those sharing, or those waiting.
+    pub nearby: Vec<SyncDevice>,
+    /// Whether this one looks for any; not every system lets it.
+    pub searching: bool,
 }

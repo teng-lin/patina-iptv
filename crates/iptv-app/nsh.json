@@ -24,9 +24,10 @@
   },
   "macos": {
     "infoPlist": {
-      "NSLocalNetworkUsageDescription": "Finds nearby receivers and streams video to the one you choose.",
+      "NSLocalNetworkUsageDescription": "Finds nearby receivers and devices running Patina, to stream video or share your library with the one you choose.",
       "NSBonjourServices": [
-        "_googlecast._tcp"
+        "_googlecast._tcp",
+        "_patina-sync._udp"
       ],
       "NSAppTransportSecurity": {
         "NSAllowsLocalNetworking": true
@@ -53,15 +54,15 @@
         "UIInterfaceOrientationLandscapeLeft",
         "UIInterfaceOrientationLandscapeRight"
       ],
-      "NSLocalNetworkUsageDescription": "Reads playlists from local servers and streams video to the AirPlay receiver you choose.",
-      "NSCameraUsageDescription": "Scans device sync QR codes to pair with your other Patina devices.",
+      "NSLocalNetworkUsageDescription": "Reads playlists from local servers, streams video to the AirPlay receiver you choose and shares your library with your other devices.",
+      "NSCameraUsageDescription": "Reads the code another device shows, to import its library or send it yours.",
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoads": true,
         "NSAllowsArbitraryLoadsForMedia": true
       }
     }
   },
-  "version": "0.2.3-beta.2",
+  "version": "0.2.3-beta.3",
   "schemes": [
     "patina"
   ]

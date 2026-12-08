@@ -277,6 +277,7 @@ impl Runtime {
         self.unbind_recordings();
         self.inspection.close_workers();
         self.parental_lock();
+        self.backup.sync.shut_down();
         self.cancel_guide_checks();
         self.cancel_all_stream_resolutions();
         // A Recently added sort still running must not hold the analysis

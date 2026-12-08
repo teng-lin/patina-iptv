@@ -154,25 +154,23 @@ fn settings_history_can_cancel_confirmation() {
 }
 
 #[test]
-fn sync_start_lists_paired_devices_and_can_switch_to_entering_a_code() {
+fn sync_share_shows_the_code_and_can_copy_it() {
     let Some(_home) = isolated!() else { return };
-    let mut app = open("sync-start", "text:Start sharing");
-    assert_eq!(app.screen().count("text:Living room TV").unwrap(), 1);
-    assert_eq!(app.screen().count("text:Synthetic tablet").unwrap(), 1);
-    assert_eq!(app.screen().count("id:sync-ticket").unwrap(), 0);
-    app.press("id:sync-tab-connect").unwrap();
-    app.wait_for("id:sync-ticket-input").unwrap();
-    app.wait_for("text:Connect and sync").unwrap();
-    app.wait_for_gone("text:Start sharing", GONE).unwrap();
+    let mut app = open("sync-share", "id:sync-qr-code");
+    app.wait_for("id:sync-nearby-device >> text:Living room TV")
+        .unwrap();
+    // This fixture has no camera to scan the other device's code with.
+    assert_eq!(app.screen().count("id:sync-scan-code").unwrap(), 0);
+    app.press("id:sync-send-code").unwrap();
+    app.wait_for("id:sync-send-code >> text:Copied").unwrap();
 }
 
 #[test]
-fn sync_code_shows_the_code_being_shared() {
+fn sync_import_shows_its_number_and_the_devices_nearby() {
     let Some(_home) = isolated!() else { return };
-    let app = open("sync-code", "text:Stop sharing");
-    assert_eq!(app.screen().count("id:sync-ticket").unwrap(), 1);
-    assert_eq!(app.screen().count("id:sync-copy-code").unwrap(), 1);
-    assert_eq!(app.screen().count("id:sync-toggle-qr").unwrap(), 1);
-    // This fixture has no camera and no share sheet.
-    assert_eq!(app.screen().count("id:sync-share-code").unwrap(), 0);
+    let mut app = open("sync-import", "id:sync-qr-code");
+    app.wait_for("text:/123 456/").unwrap();
+    app.wait_for("id:sync-paste-code").unwrap();
+    assert_eq!(app.screen().count("id:sync-nearby-device").unwrap(), 2);
+    assert_eq!(app.screen().count("id:sync-viewfinder").unwrap(), 0);
 }

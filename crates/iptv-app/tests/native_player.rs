@@ -1,5 +1,6 @@
-//! Real Linux GTK/GL surfaces playing generated streams. The lifecycle lane
-//! runs under Xvfb. The cadence test uses a visible Wayland output.
+//! Real Linux GTK/GL surfaces playing generated streams, and real key and
+//! button events in the app's window. The lifecycle and input lanes run under
+//! Xvfb. The cadence test uses a visible Wayland output.
 #![cfg(all(target_os = "linux", debug_assertions))]
 use gtk::{glib, prelude::*};
 use nsh_core::prelude::*;
@@ -665,6 +666,213 @@ fn run_selection(clip: Clip) {
             .and_downcast::<gtk::Window>()
             .unwrap_or_else(|| main.clone());
         measure_presentations(&player_window, &area);
+    }
+    drop(cleanup);
+}
+
+/// Key and button events the X server itself sends (XTest), so they take GTK's
+/// and NSH's whole input path. The headless driver skips that path: its
+/// `back()` kept working when the desktop window's own Back keys did not (#691).
+#[cfg(feature = "test-support")]
+struct XInput {
+    display: *mut libc::c_void,
+    keycode: unsafe extern "C" fn(*mut libc::c_void, libc::c_ulong) -> u8,
+    set_focus:
+        unsafe extern "C" fn(*mut libc::c_void, libc::c_ulong, libc::c_int, libc::c_ulong) -> i32,
+    sync: unsafe extern "C" fn(*mut libc::c_void, libc::c_int) -> i32,
+    key: unsafe extern "C" fn(*mut libc::c_void, libc::c_uint, libc::c_int, libc::c_ulong) -> i32,
+    button:
+        unsafe extern "C" fn(*mut libc::c_void, libc::c_uint, libc::c_int, libc::c_ulong) -> i32,
+    motion: unsafe extern "C" fn(
+        *mut libc::c_void,
+        libc::c_int,
+        libc::c_int,
+        libc::c_int,
+        libc::c_ulong,
+    ) -> i32,
+    window_xid: unsafe extern "C" fn(*mut libc::c_void) -> libc::c_ulong,
+}
+#[cfg(feature = "test-support")]
+impl XInput {
+    const RETURN: libc::c_ulong = 0xff0d;
+    const ESCAPE: libc::c_ulong = 0xff1b;
+    const LEFT: libc::c_ulong = 0xff51;
+    const ALT_L: libc::c_ulong = 0xffe9;
+    const BACK_BUTTON: libc::c_uint = 8;
+
+    fn open() -> Self {
+        /// The function `name` of `library` (null: one already loaded).
+        unsafe fn function<T: Copy>(library: *mut libc::c_void, name: &std::ffi::CStr) -> T {
+            // SAFETY: the caller names a C function of type `T`.
+            unsafe {
+                let found = libc::dlsym(library, name.as_ptr());
+                assert!(!found.is_null(), "missing {name:?}");
+                std::mem::transmute_copy(&found)
+            }
+        }
+        let library = |name: &std::ffi::CStr| {
+            // SAFETY: loads a system library, which stays loaded.
+            let library = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
+            assert!(!library.is_null(), "missing {name:?}");
+            library
+        };
+        let (x11, xtst) = (library(c"libX11.so.6"), library(c"libXtst.so.6"));
+        // SAFETY: the signatures are Xlib's, XTest's and GDK's; the connection
+        // is this test's own.
+        unsafe {
+            let open: unsafe extern "C" fn(*const libc::c_char) -> *mut libc::c_void =
+                function(x11, c"XOpenDisplay");
+            let display = open(std::ptr::null());
+            assert!(!display.is_null(), "requires an X11 display");
+            Self {
+                display,
+                keycode: function(x11, c"XKeysymToKeycode"),
+                set_focus: function(x11, c"XSetInputFocus"),
+                sync: function(x11, c"XSync"),
+                key: function(xtst, c"XTestFakeKeyEvent"),
+                button: function(xtst, c"XTestFakeButtonEvent"),
+                motion: function(xtst, c"XTestFakeMotionEvent"),
+                window_xid: function(std::ptr::null_mut(), c"gdk_x11_surface_get_xid"),
+            }
+        }
+    }
+
+    /// The keyboard goes to `window`, as a window manager would give it (Xvfb
+    /// has none).
+    fn focus(&self, window: &gtk::Window) {
+        use glib::translate::ToGlibPtr;
+        let surface = window.surface().expect("mapped window");
+        assert_eq!(surface.display().type_().name(), "GdkX11Display");
+        let pointer: *mut gtk::gdk::ffi::GdkSurface = surface.to_glib_none().0;
+        // SAFETY: an X11 surface's window, on this test's connection.
+        unsafe {
+            (self.set_focus)(self.display, (self.window_xid)(pointer.cast()), 2, 0);
+            (self.sync)(self.display, 0);
+        }
+        wait("the app's window has the keyboard", || window.is_active());
+    }
+
+    /// Presses `keys` in order and releases them in reverse.
+    fn press(&self, keys: &[libc::c_ulong]) {
+        // SAFETY: XTest on this test's connection.
+        unsafe {
+            let codes: Vec<_> = keys
+                .iter()
+                .map(|&key| libc::c_uint::from((self.keycode)(self.display, key)))
+                .collect();
+            assert!(codes.iter().all(|&code| code != 0), "keys of the layout");
+            for &code in &codes {
+                (self.key)(self.display, code, 1, 0);
+            }
+            for &code in codes.iter().rev() {
+                (self.key)(self.display, code, 0, 0);
+            }
+            (self.sync)(self.display, 0);
+        }
+    }
+
+    /// Moves the pointer over the middle of `window`, which is at the screen's
+    /// corner without a window manager.
+    fn point(&self, window: &gtk::Window) {
+        let pointer = gtk::EventControllerMotion::new();
+        window.add_controller(pointer.clone());
+        // SAFETY: XTest on this test's connection.
+        unsafe {
+            (self.motion)(self.display, -1, window.width() / 2, window.height() / 2, 0);
+            (self.sync)(self.display, 0);
+        }
+        wait("the pointer is over the app's window", || {
+            pointer.contains_pointer()
+        });
+        window.remove_controller(&pointer);
+    }
+
+    /// Presses and releases `button` where the pointer is.
+    fn click(&self, button: libc::c_uint) {
+        // SAFETY: XTest on this test's connection.
+        unsafe {
+            (self.button)(self.display, button, 1, 0);
+            (self.button)(self.display, button, 0, 0);
+            (self.sync)(self.display, 0);
+        }
+    }
+}
+
+/// The mapped view with test id `id` (NSH names its widget so).
+#[cfg(feature = "test-support")]
+fn shown(id: &str) -> Option<gtk::Widget> {
+    fn find(widget: gtk::Widget, id: &str) -> Option<gtk::Widget> {
+        if !widget.is_mapped() {
+            return None;
+        }
+        if widget.widget_name() == id {
+            return Some(widget);
+        }
+        let mut child = widget.first_child();
+        while let Some(at) = child {
+            child = at.next_sibling();
+            if let Some(found) = find(at, id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    gtk::Window::list_toplevels()
+        .into_iter()
+        .find_map(|window| find(window, id))
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[ignore = "requires an isolated Xvfb display and software GL; shared CI plan runs it explicitly"]
+fn native_back_keys_and_button_go_back_in_the_main_window() {
+    if !isolated_native("native_back_keys_and_button_go_back_in_the_main_window") {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    // SAFETY: this exact native test runs in a fresh process; configure it before
+    // GTK, the real application, or its workers can read the environment.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("IPTV_RS_TEST_LOCALE", "en-US");
+    }
+    iptv_app::install_test_key([0x54; 32]);
+    gtk::init().expect("mandatory native GTK initialization");
+    nsh_platform_linux::set_components(components);
+    let _recording_host = RecordingHost(home.path().join(".local/share/iptv-rs"));
+    let mut cleanup = Cleanup::default();
+    let (host, view) = window(Root::of::<iptv_app::App>(), home.path());
+    cleanup.0.push((host, view));
+
+    const WELCOME: &str = "wizard-welcome";
+    const FORM: &str = "wizard-source-type";
+    // The splash stays over the mounted screen for a while and takes its clicks.
+    wait("the first run's welcome screen", || {
+        shown(WELCOME).is_some() && shown("startup-splash").is_none()
+    });
+    let main = shown(WELCOME)
+        .and_then(|welcome| welcome.root())
+        .and_downcast::<gtk::Window>()
+        .expect("the app's main window");
+    let input = XInput::open();
+    input.focus(&main);
+    input.point(&main);
+    let backs: [(&str, &dyn Fn()); 3] = [
+        ("Escape", &|| input.press(&[XInput::ESCAPE])),
+        ("Alt+Left", &|| input.press(&[XInput::ALT_L, XInput::LEFT])),
+        ("the mouse's back button", &|| {
+            input.click(XInput::BACK_BUTTON)
+        }),
+    ];
+    for (name, back) in backs {
+        input.press(&[XInput::RETURN]);
+        wait("Enter opens the playlist form", || {
+            shown(FORM).is_some() && shown(WELCOME).is_none()
+        });
+        back();
+        wait(&format!("{name} goes back to the welcome screen"), || {
+            shown(WELCOME).is_some() && shown(FORM).is_none()
+        });
     }
     drop(cleanup);
 }

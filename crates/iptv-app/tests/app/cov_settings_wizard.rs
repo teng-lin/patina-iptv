@@ -34,7 +34,9 @@ const ONE_CHANNEL: &str =
     "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Old Channel\nhttp://stream.example.test/old.m3u8\n";
 
 /// A local server with canned responses and an optional per-scenario response.
-fn serve(scenario: impl Fn(&str) -> Option<&'static str> + Send + Sync + 'static) -> u16 {
+pub(crate) fn serve(
+    scenario: impl Fn(&str) -> Option<&'static str> + Send + Sync + 'static,
+) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let scenario = Arc::new(scenario);

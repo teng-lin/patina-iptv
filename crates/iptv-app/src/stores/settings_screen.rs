@@ -35,6 +35,8 @@ pub(crate) const PAGES: &[Page] = &[
             Part::Offered(&[
                 "playlists.max_connections",
                 "playlists.add",
+                "playlists.share_library",
+                "playlists.import_library",
                 "playlists.update_all",
                 "playlists.sort",
                 "playlists.reorder",
@@ -232,7 +234,8 @@ pub(crate) struct SettingsHooks {
     pub(crate) settings_guarded: GuardedCallback,
     pub(crate) change_pin: ChangePinCallback,
     pub(crate) backup_command: Rc<dyn Fn(BackupCommand)>,
-    pub(crate) open_device_sync: Rc<dyn Fn()>,
+    pub(crate) share_library: Rc<dyn Fn()>,
+    pub(crate) import_library: Rc<dyn Fn()>,
     pub(crate) backup_create_picker: Rc<dyn Fn() -> bool>,
     pub(crate) open_updates: Rc<dyn Fn()>,
     pub(crate) open_remote_editor: Rc<dyn Fn()>,
@@ -1130,8 +1133,12 @@ impl SettingsStore {
                     }
                 }));
             }
-            "general.sync_devices" => {
-                let open = Rc::clone(&hooks.open_device_sync);
+            "playlists.share_library" | "playlists.import_library" => {
+                let open = Rc::clone(if key == "playlists.share_library" {
+                    &hooks.share_library
+                } else {
+                    &hooks.import_library
+                });
                 (hooks.request_parental_settings)(Box::new(move || open()));
             }
             "general.backup" => {

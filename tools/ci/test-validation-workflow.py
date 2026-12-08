@@ -732,15 +732,18 @@ class Workflows(unittest.TestCase):
         for step in tool_steps:
             self.assertIn("cache: 'false'", step)
 
-    def test_real_gtk_lifecycle_is_in_ordinary_linux_pr_validation(self):
+    def test_real_gtk_checks_are_in_ordinary_linux_pr_validation(self):
         checks = module("check-plan")
         steps = {step["name"]: step["argv"] for step in checks.plan(tier="pr")}
-        command = steps["native-gtk-lifecycle"]
-        self.assertIn("tools/ci/run-xvfb.py", command)
-        self.assertIn(checks.GTK_LIFECYCLE, command)
-        self.assertIn("--ignored", command)
-        self.assertIn("--exact", command)
-        self.assertEqual(command[command.index("--features") + 1], checks.COVERAGE_FEATURES)
+        for name, test in (("native-gtk-lifecycle", checks.GTK_LIFECYCLE),
+                           ("native-gtk-back-input", checks.GTK_BACK_INPUT)):
+            with self.subTest(name=name):
+                command = steps[name]
+                self.assertIn("tools/ci/run-xvfb.py", command)
+                self.assertIn(test, command)
+                self.assertIn("--ignored", command)
+                self.assertIn("--exact", command)
+                self.assertEqual(command[command.index("--features") + 1], checks.COVERAGE_FEATURES)
 
     def test_advisories_output_reaches_host_packages_and_android_workflows(self):
         validation = (ROOT / ".github/workflows/validation.yml").read_text()

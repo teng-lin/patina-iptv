@@ -190,11 +190,11 @@ mounted by name without the rest of the app
 
 ```sh
 tools/ui-shot.py list                                   # the states
-tools/ui-shot.py render sync-code                       # target/ui-shots/sync-code@1280x720.png
-tools/ui-shot.py render sync-code --size 1920x1080 --size 360x792
+tools/ui-shot.py render sync-share                      # target/ui-shots/sync-share@1280x720.png
+tools/ui-shot.py render sync-share --size 1920x1080 --size 360x792
 tools/ui-shot.py render                                 # every state
-tools/ui-shot.py watch sync-code                        # again after every source or asset change in crates/ or vendor/ that builds
-tools/ui-shot.py watch sync-code --window               # and a live window, replaced after each build
+tools/ui-shot.py watch sync-share                       # again after every source or asset change in crates/ or vendor/ that builds
+tools/ui-shot.py watch sync-share --window               # and a live window, replaced after each build
 ```
 
 The guide, the player and the play bar reach the runtime through the window

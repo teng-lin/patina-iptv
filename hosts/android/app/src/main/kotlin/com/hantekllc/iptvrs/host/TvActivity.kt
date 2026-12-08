@@ -88,6 +88,8 @@ open class TvActivity : Activity() {
             BackupComponent(this, context, backups)
         }
         nsh.registerComponent(ImeVisibilityComponent.NAME, ::ImeVisibilityComponent)
+        nsh.registerComponent(NearbyComponent.NAME, ::NearbyComponent)
+        nsh.registerComponent(ScannerComponent.NAME) { context -> ScannerComponent(this, context) }
         nsh.registerComponent(DeviceComponent.NAME) { context ->
             DeviceComponent(context, ::updatePhoneOrientation, displayModes)
         }
@@ -290,6 +292,15 @@ open class TvActivity : Activity() {
         if (!hostMounted || !backups.activityResult(requestCode, resultCode, data)) {
             super.onActivityResult(requestCode, resultCode, data)
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        ScannerComponent.onPermissionAnswer(requestCode)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

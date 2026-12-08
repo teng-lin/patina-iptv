@@ -74,6 +74,8 @@ pub fn merge_states(
         watch_history,
         channel_watch_time,
         vod_progress,
+        // Applying only adds to the local locks, so they need no merging.
+        parental: remote.parental.clone(),
     };
 
     (merged, summary)
@@ -500,7 +502,7 @@ mod tests {
         // Merging again is idempotent with zero new changes.
         let (merged_again, summary_again) = merge_states(&merged, &remote, SyncScope::ALL);
         assert_eq!(merged_again, merged);
-        assert_eq!(summary_again.total_changes(), 0);
+        assert_eq!(summary_again, SyncMergeSummary::default());
     }
 
     #[test]
@@ -691,6 +693,6 @@ mod tests {
         // Repeated merge is strictly idempotent.
         let (again, summary_again) = merge_states(&merged, &b, SyncScope::ALL);
         assert_eq!(again, merged);
-        assert_eq!(summary_again.total_changes(), 0);
+        assert_eq!(summary_again, SyncMergeSummary::default());
     }
 }

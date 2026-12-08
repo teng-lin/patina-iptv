@@ -97,6 +97,10 @@ custom_groups	playback	external_player::cancel_pending	closure-body
 custom_groups	shared	library_version	trigger
 custom_groups	shell	Overlay::CustomGroups.accessibility_covered	argument
 device_sync	chrome	touched	argument
+device_sync	shared	data_version	trigger
+device_sync	shared	library_activity	trigger
+device_sync	shared	library_all	trigger
+device_sync	shared	library_shown	trigger
 device_sync	shell	Overlay::DeviceSync.accessibility_covered	argument
 epg_sources	chrome	touched	argument
 epg_sources	guide_inspect	open	closure-body
@@ -768,7 +772,7 @@ playlists	chrome	apply::ChromeCommand::ApplyMode	closure-body
 playlists	chrome	mode_untracked	closure-body
 playlists	chrome	touched	argument
 playlists	custom_groups	open	closure-body
-playlists	device_sync	open	closure-body
+playlists	device_sync	open_import	closure-body
 playlists	epg_sources	open	closure-body
 playlists	guide_inspect	open	closure-body
 playlists	guide_repair	add	closure-body
@@ -856,7 +860,8 @@ settings	backup	request_restore	enum-variant
 settings	cast	airplay_ports	callback
 settings	cast	pairing_action	callback
 settings	chrome	touched	argument
-settings	device_sync	open	callback
+settings	device_sync	open_import	callback
+settings	device_sync	open_share	callback
 settings	guide	SettingsHooks::format_timestamp	callback
 settings	navigation	add_playlist	enum-variant
 settings	navigation	guide_sources	enum-variant
@@ -947,10 +952,12 @@ shell	custom_groups	key	method
 shell	custom_groups	open	method
 shell	custom_groups	reload	method
 shell	device_sync	back	method
+shell	device_sync	close	method
 shell	device_sync	is_open	method
 shell	device_sync	key	method
 shell	device_sync	on_runtime_status	method
-shell	device_sync	open	method
+shell	device_sync	open_import	method
+shell	device_sync	wait_for_channels	method
 shell	epg_sources	back	method
 shell	epg_sources	is_open	method
 shell	epg_sources	key	method
@@ -1158,6 +1165,7 @@ shell	playlists	back	method
 shell	playlists	close	method
 shell	playlists	is_open	method
 shell	playlists	key	method
+shell	playlists	open	method
 shell	playlists	open_on_demand	method
 shell	playlists	reload	method
 shell	playlists	set_files	method
@@ -1227,6 +1235,7 @@ shell	wizard	back	method
 shell	wizard	back_leaves	trigger
 shell	wizard	close_after_external_import	method
 shell	wizard	is_open	method
+shell	wizard	is_open_untracked	method
 shell	wizard	key	method
 shell	wizard	open_add	method
 shell	wizard	set_pickers	method
@@ -1310,11 +1319,16 @@ wizard	backup	offered	return-value
 wizard	backup	picks_files	return-value
 wizard	backup	request_restore	closure-body
 wizard	chrome	touched	argument
-wizard	device_sync	open	callback
+wizard	device_sync	is_open	trigger
+wizard	device_sync	open_import	callback
 wizard	live_tune	enforce	return-value
 wizard	parental	request	return-value
 wizard	playback	external_player::cancel_pending	return-value
 wizard	playlists	close	closure-body
 wizard	settings	close	closure-body
+wizard	shared	data_version	trigger
+wizard	shared	library_activity	trigger
+wizard	shared	library_all	trigger
+wizard	shared	library_shown	trigger
 wizard	shell	Overlay::Wizard.accessibility_covered	argument
 wizard	shell	back::ask_before_leaving	callback

@@ -92,7 +92,7 @@ jobs:
         timeout-minutes: 25
         with:
           cache-on-failure: 'true'
-          apt-packages: xvfb libgl1-mesa-dri ${{ matrix.os == 'ubuntu-24.04' && inputs.credentials && 'gnome-keyring dbus-x11 libglib2.0-bin' || '' }}
+          apt-packages: xvfb libgl1-mesa-dri libxtst6 ${{ matrix.os == 'ubuntu-24.04' && inputs.credentials && 'gnome-keyring dbus-x11 libglib2.0-bin' || '' }}
           extra-workspaces: ${{ matrix.os == 'ubuntu-24.04' && 'hosts/tizen-nsh' || '' }}
           policy-tool: ${{ matrix.part == 'core' }}
           # The core part builds every dependency the app part does; only it saves.

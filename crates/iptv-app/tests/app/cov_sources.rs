@@ -363,8 +363,8 @@ fn user_agent_refresh_and_keys(t: &mut T) {
     t.count(&note(&format!("Updated {TIME}")), 2, 20);
 
     // Keys: the focus pill, the hints, Menu opens a playlist's actions.
-    // Two playlist rows, then Add, then Refresh all (focused).
-    for _ in 0..3 {
+    // Two playlist rows, then Add, Share, Import and Refresh all (focused).
+    for _ in 0..5 {
         t.key("up");
     }
     t.wait(

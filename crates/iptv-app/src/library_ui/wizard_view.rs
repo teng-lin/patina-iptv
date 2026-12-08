@@ -186,8 +186,8 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                 size,
                 scrolling,
                 Target::SyncDevice,
-                || tr("Sync from another device"),
-                || tr("Copy playlists and watch history without an account"),
+                || tr("Import from another device"),
+                || tr("Copy playlists, favorites and history over. No account needed."),
                 Some(Icon::BackToApp),
             )
             .test_id("wizard-welcome-sync")

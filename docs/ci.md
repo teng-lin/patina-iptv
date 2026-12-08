@@ -576,7 +576,9 @@ bash tools/ci/import-stress.sh
 ```
 
 Linux native lifecycle checks require `Xvfb`, software GL, and the pinned media
-runtime. All fixtures and network traffic are synthetic. Hosted CI uploads Cargo
+runtime. `native-gtk-back-input` also needs `libXtst`: it sends real Escape,
+Alt+Left and mouse back events to the app's window, which the headless
+scenarios' `back()` does not. All fixtures and network traffic are synthetic. Hosted CI uploads Cargo
 timing reports, coverage and performance reports. Compare critical-path duration
 and total runner-minutes after master caches warm; cold runs and queue time are
 not steady-state measurements.

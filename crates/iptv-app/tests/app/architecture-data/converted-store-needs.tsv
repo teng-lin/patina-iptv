@@ -381,7 +381,7 @@ settings	SettingsHooks::backup_create_picker	backup
 settings	SettingsHooks::change_pin	parental
 settings	SettingsHooks::clear_search_history	search
 settings	SettingsHooks::format_timestamp	guide
-settings	SettingsHooks::open_device_sync	device_sync
+settings	SettingsHooks::import_library	device_sync
 settings	SettingsHooks::open_remote_editor	remote_editor
 settings	SettingsHooks::open_updates	updates
 settings	SettingsHooks::pacing_so_far	playback
@@ -397,6 +397,7 @@ settings	SettingsHooks::protected_settings	parental
 settings	SettingsHooks::request_parental_settings	parental
 settings	SettingsHooks::reset_watch_history	playback
 settings	SettingsHooks::settings_guarded	parental
+settings	SettingsHooks::share_library	device_sync
 settings	SettingsHooks::show_airplay_setup	cast
 updates	UpdatesHooks::back_controls	shell
 updates	UpdatesHooks::close_after_shutdown	playback

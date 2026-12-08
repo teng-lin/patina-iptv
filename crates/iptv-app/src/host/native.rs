@@ -24,6 +24,8 @@ pub(crate) mod credential_key;
 mod keep_awake;
 pub(crate) mod platform_data;
 mod process;
+#[cfg(target_os = "android")]
+mod qr_reader;
 pub(crate) mod recording_host;
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 mod simulator_entitlements;
@@ -144,6 +146,45 @@ pub(crate) fn image_extent(bytes: &[u8]) -> super::Extent {
         Some(Natural::Pixels(width, height)) => super::Extent::Pixels(width, height),
         Some(Natural::Vector(_)) => super::Extent::Vector,
         None => super::Extent::Unknown,
+    }
+}
+
+/// The name this computer goes by on its network. `None` on a phone, a tablet
+/// or a TV, whose host reports one (`wiring::device::name`).
+pub(crate) fn device_name() -> Option<String> {
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").ok();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let name = {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is writable for the length passed with it.
+        let read = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        std::ffi::CStr::from_bytes_until_nul(&buffer)
+            .ok()
+            .filter(|_| read == 0)
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let name: Option<String> = None;
+    name.as_deref().and_then(own_name)
+}
+
+/// `hostname` without its domain, unless every computer is called that.
+fn own_name(hostname: &str) -> Option<String> {
+    let name = hostname.split('.').next()?.trim();
+    (!name.is_empty() && !name.eq_ignore_ascii_case("localhost")).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod device_name_tests {
+    use super::own_name;
+
+    #[test]
+    fn a_hostname_names_the_computer_without_its_domain() {
+        assert_eq!(own_name("study-pc.local").as_deref(), Some("study-pc"));
+        assert_eq!(own_name("STUDY").as_deref(), Some("STUDY"));
+        assert_eq!(own_name("localhost.localdomain"), None);
+        assert_eq!(own_name(""), None);
     }
 }
 

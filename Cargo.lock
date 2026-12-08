@@ -1204,7 +1204,7 @@ dependencies = [
  "cbc",
  "dbus",
  "fastrand",
- "hkdf",
+ "hkdf 0.12.4",
  "num",
  "once_cell",
  "sha2 0.10.9",
@@ -1300,6 +1300,7 @@ dependencies = [
  "block-buffer 0.12.2",
  "const-oid 0.10.3",
  "crypto-common 0.2.2",
+ "ctutils",
 ]
 
 [[package]]
@@ -2375,7 +2376,16 @@ version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
 dependencies = [
- "hmac",
+ "hmac 0.12.1",
+]
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac 0.13.0",
 ]
 
 [[package]]
@@ -2385,6 +2395,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest 0.10.7",
+]
+
+[[package]]
+name = "hmac"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -2832,7 +2851,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iptv-app"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2892,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-cast"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "adts-reader",
  "dbus",
@@ -2925,14 +2944,14 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "iptv-epg"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -2943,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-guide"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -2952,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-import"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -2967,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-library"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-epg",
  "iptv-providers",
@@ -2975,11 +2994,11 @@ dependencies = [
 
 [[package]]
 name = "iptv-nav"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 
 [[package]]
 name = "iptv-net"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "chrono",
  "cookie_store",
@@ -3003,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-player-mpv"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "dispatch2",
  "iptv-core",
@@ -3031,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-presentation"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3045,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-providers"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-core",
  "percent-encoding",
@@ -3059,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-runtime"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "chrono",
  "futures-channel",
@@ -3093,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-search"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3102,21 +3121,21 @@ dependencies = [
 
 [[package]]
 name = "iptv-settings"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "iptv-sqlcipher-init"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "iptv-store-sqlite"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3140,17 +3159,20 @@ dependencies = [
 
 [[package]]
 name = "iptv-sync"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
- "base64 0.22.1",
+ "blake3",
+ "data-encoding",
  "getrandom 0.4.4",
  "image",
  "iroh",
  "log",
+ "mdns-sd",
  "qrcodegen",
  "rqrr",
  "serde",
  "serde_json",
+ "spake2",
  "subtle",
  "tokio",
  "zeroize",
@@ -3159,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-tui"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
@@ -3183,7 +3205,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-web"
-version = "0.2.3-beta.2"
+version = "0.2.3-beta.3"
 dependencies = [
  "futures-channel",
  "iptv-core",
@@ -5000,7 +5022,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
 dependencies = [
  "digest 0.10.7",
- "hmac",
+ "hmac 0.12.1",
 ]
 
 [[package]]
@@ -6045,7 +6067,7 @@ dependencies = [
  "cbc",
  "futures-util",
  "generic-array",
- "hkdf",
+ "hkdf 0.12.4",
  "num",
  "once_cell",
  "rand 0.8.8",
@@ -6416,6 +6438,19 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spake2"
+version = "0.5.0-pre.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d5601a88f45d069ad786f75c4fb13e7f127b0aadda913fb2cd65948d3c9a561"
+dependencies = [
+ "curve25519-dalek",
+ "getrandom 0.4.4",
+ "hkdf 0.13.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]

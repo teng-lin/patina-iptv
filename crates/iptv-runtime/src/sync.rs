@@ -1,31 +1,42 @@
-//! On-demand accountless device sync owned by [`crate::Runtime`].
+//! Sharing this device's library with another one, and importing another's.
 //!
-//! Coordinates exporting/applying portable state via `iptv-store-sqlite` and
-//! running Iroh P2P QUIC sessions on the owner's Tokio executor when the user
-//! opens Device Sync or triggers a manual sync.
+//! Nothing runs until the user opens Share or Import. One session runs at a
+//! time; starting another, changing what to include or leaving ends it. The
+//! transport and its one-time keys are `iptv-sync`'s.
 
 use std::cell::RefCell;
-#[cfg(feature = "native")]
-use std::collections::BTreeSet;
 use std::rc::Rc;
 #[cfg(feature = "native")]
 use std::time::Duration;
 
 #[cfg(feature = "native")]
-use iptv_sync::transport::SyncCancel;
+use iptv_sync::{
+    Refusal, SyncError, SyncState, SyncedParental,
+    nearby::{self, NearbyDevice, NearbyNetwork},
+    transport::{
+        self, ImportSource, ReceiveSession, SendTarget, ShareEvent, ShareSession, SyncCancel,
+        TransportMode,
+    },
+};
 
 pub use crate::model::{
-    PairedPeer, SyncFailure, SyncMergeSummary, SyncPhase, SyncScope, SyncStatus, SyncTicket,
+    SyncCounts, SyncDevice, SyncFailure, SyncPhase, SyncRequest, SyncScope, SyncStatus, SyncTicket,
+    TicketPurpose,
 };
 use crate::{Runtime, RuntimeEvent};
 
-/// Default timeout for a hosting session waiting for another device to connect.
+/// How long a code stays valid.
 #[cfg(feature = "native")]
-const HOST_TIMEOUT: Duration = Duration::from_secs(300);
+const SHARE_LIFETIME: Duration = Duration::from_secs(300);
 
-/// Default timeout for dialing a peer and completing state exchange.
+/// How many numbers may be used up by wrong tries before this device shows only
+/// its code: somebody is guessing.
 #[cfg(feature = "native")]
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
+const MAX_NUMBERS_SPENT: usize = 3;
+
+/// How long reaching the other device may take.
+#[cfg(feature = "native")]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -35,564 +46,728 @@ pub(crate) struct State {
 #[derive(Default)]
 struct Inner {
     status: SyncStatus,
+    /// Counts sessions: a finished one must not touch its successor's status.
     generation: u64,
     listener: Option<Rc<dyn Fn(SyncStatus)>>,
     #[cfg(feature = "native")]
     cancel: Option<SyncCancel>,
+    /// The answer a nearby device waits for.
+    #[cfg(feature = "native")]
+    answer: Option<tokio::sync::oneshot::Sender<bool>>,
+    /// Ends the search for nearby devices.
+    #[cfg(feature = "native")]
+    browsing: Option<SyncCancel>,
+    /// The devices behind [`SyncStatus::nearby`].
+    #[cfg(feature = "native")]
+    devices: Vec<NearbyDevice>,
     #[cfg(all(feature = "native", feature = "test-support"))]
-    loopback_only: bool,
+    test_network: Option<Option<NearbyNetwork>>,
+}
+
+impl State {
+    /// Ends everything on the network; nobody is told any more.
+    pub(crate) fn shut_down(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.listener = None;
+        inner.end_session();
+        #[cfg(feature = "native")]
+        inner.end_search();
+    }
+}
+
+impl Inner {
+    /// Ends the running session, if any. Its work ends in the background.
+    fn end_session(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        #[cfg(feature = "native")]
+        {
+            self.answer = None;
+            if let Some(cancel) = self.cancel.take() {
+                cancel.cancel();
+            }
+        }
+        self.status.phase = SyncPhase::Idle;
+    }
+
+    /// Ends the search for nearby devices, if any.
+    #[cfg(feature = "native")]
+    fn end_search(&mut self) {
+        if let Some(search) = self.browsing.take() {
+            search.cancel();
+        }
+        self.devices.clear();
+    }
 }
 
 impl Runtime {
-    /// Registers a UI listener invoked whenever the device sync status changes.
+    /// Registers a UI listener invoked whenever the sync status changes.
     pub fn on_sync_status(&self, listener: Rc<dyn Fn(SyncStatus)>) {
         self.backup.sync.inner.borrow_mut().listener = Some(listener);
     }
 
-    fn notify_sync_status(&self, status: SyncStatus) {
-        let listener = self.backup.sync.inner.borrow().listener.clone();
+    /// Changes the sync state, then tells the UI.
+    fn update_sync(&self, change: impl FnOnce(&mut Inner)) {
+        let (status, listener) = {
+            let mut inner = self.backup.sync.inner.borrow_mut();
+            change(&mut inner);
+            (inner.status.clone(), inner.listener.clone())
+        };
         if let Some(listener) = listener {
             listener(status.clone());
         }
         self.emit(RuntimeEvent::SyncUpdated(status));
     }
 
-    /// Whether this build includes native Iroh P2P sync support.
-    #[must_use]
-    pub const fn sync_available(&self) -> bool {
-        cfg!(feature = "native")
+    /// Ends a running share or import once the PIN locks the settings again.
+    pub(crate) fn end_locked_sync(&self) {
+        #[cfg(feature = "native")]
+        if self.parental_has_pin()
+            && !self.parental_settings_allowed()
+            && self.backup.sync.inner.borrow().cancel.is_some()
+        {
+            self.update_sync(|inner| {
+                inner.end_session();
+                inner.status.phase = SyncPhase::Failed(SyncFailure::Locked);
+            });
+        }
     }
 
-    /// Returns the current device sync status snapshot.
+    /// Returns the current sync status snapshot.
     #[must_use]
     pub fn sync_status(&self) -> SyncStatus {
         self.backup.sync.inner.borrow().status.clone()
     }
 
-    /// Updates which categories (playlists, favorites/groups, history) are synced.
-    ///
-    /// If any hosting or connecting session is currently active, cancels it so
-    /// neither side ever sends or applies categories the user just turned off.
+    /// Chooses what to include when sharing. Ends a running session, so nothing
+    /// the user just turned off is ever sent.
     pub fn set_sync_scope(&self, scope: SyncScope) {
-        let status = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
+        self.update_sync(|inner| {
+            inner.end_session();
             inner.status.scope = scope;
-            if matches!(
-                inner.status.phase,
-                SyncPhase::StartingHost | SyncPhase::Hosting { .. } | SyncPhase::Connecting
-            ) {
-                inner.generation = inner.generation.wrapping_add(1);
-                #[cfg(feature = "native")]
-                if let Some(cancel) = inner.cancel.take() {
-                    cancel.cancel();
-                }
-                inner.status.phase = SyncPhase::Idle;
-            }
-            inner.status.clone()
-        };
-        self.notify_sync_status(status);
-    }
-
-    /// Forces Iroh sync to use loopback-only mode in hermetic tests.
-    #[cfg(all(feature = "native", feature = "test-support"))]
-    pub fn set_sync_loopback_for_test(&self, loopback_only: bool) {
-        self.backup.sync.inner.borrow_mut().loopback_only = loopback_only;
-    }
-
-    /// Loads paired peers from the encrypted store and emits [`RuntimeEvent::SyncUpdated`].
-    pub fn load_sync_peers(self: &Rc<Self>) {
-        let services = self.services();
-        let owner = Rc::clone(self);
-        self.spawn(async move {
-            if let Ok(peers) = services.call(|store| store.paired_sync_peers()).await {
-                let status = {
-                    let mut inner = owner.backup.sync.inner.borrow_mut();
-                    inner.status.peers = peers;
-                    inner.status.clone()
-                };
-                owner.notify_sync_status(status);
-            }
         });
     }
 
-    fn parental_blocks_sync(&self) -> bool {
-        self.parental_has_pin() && !self.parental_settings_allowed()
-    }
-
-    /// Removes a previously paired device from the local peer list.
-    ///
-    /// If any hosting or connecting session is currently active, cancels it so
-    /// the removed peer cannot authenticate or be re-inserted by a pending sync.
-    pub fn remove_paired_peer(self: &Rc<Self>, endpoint_id: String) {
-        if self.parental_blocks_sync() {
-            return;
-        }
-        let canceled_status = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
-            if matches!(
-                inner.status.phase,
-                SyncPhase::StartingHost | SyncPhase::Hosting { .. } | SyncPhase::Connecting
-            ) {
-                inner.generation = inner.generation.wrapping_add(1);
-                #[cfg(feature = "native")]
-                if let Some(cancel) = inner.cancel.take() {
-                    cancel.cancel();
-                }
-                inner.status.phase = SyncPhase::Idle;
-                Some(inner.status.clone())
-            } else {
-                None
-            }
-        };
-        if let Some(status) = canceled_status {
-            self.notify_sync_status(status);
-        }
-        let services = self.services();
-        let owner = Rc::clone(self);
-        self.spawn(async move {
-            if let Ok(peers) = services
-                .call(move |store| store.remove_paired_sync_peer(&endpoint_id))
-                .await
-            {
-                let status = {
-                    let mut inner = owner.backup.sync.inner.borrow_mut();
-                    inner.status.peers = peers;
-                    inner.status.clone()
-                };
-                owner.notify_sync_status(status);
-            }
-        });
-    }
-
-    /// Cancels any active hosting or connecting sync session.
+    /// Ends the running share or import.
     pub fn cancel_sync(&self) {
-        let status = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
-            inner.generation = inner.generation.wrapping_add(1);
-            #[cfg(feature = "native")]
-            if let Some(cancel) = inner.cancel.take() {
-                cancel.cancel();
-            }
-            inner.status.phase = SyncPhase::Idle;
-            inner.status.clone()
-        };
-        self.notify_sync_status(status);
+        self.update_sync(Inner::end_session);
     }
 
-    /// Starts an on-demand Iroh hosting session and publishes a one-time pairing
-    /// ticket so another Patina device can connect and merge playlists/history.
-    #[cfg(feature = "native")]
-    pub fn start_sync_host(self: &Rc<Self>, device_name: String) {
-        if self.parental_blocks_sync() {
-            let generation = self.bump_sync_generation();
-            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
-            return;
+    /// Ends the running share or import and the search for nearby devices.
+    pub fn leave_sync(&self) {
+        self.update_sync(|inner| {
+            inner.end_session();
+            #[cfg(feature = "native")]
+            inner.end_search();
+            inner.status.nearby.clear();
+            inner.status.searching = false;
+        });
+    }
+}
+
+/// Builds without the native transport: the UI does not offer sync.
+#[cfg(not(feature = "native"))]
+impl Runtime {
+    pub fn share_library(self: &Rc<Self>, _device_name: String) {}
+    pub fn answer_sync_request(&self, _approve: bool) {}
+    pub fn find_sync_devices(self: &Rc<Self>, _purpose: TicketPurpose) {}
+    pub fn import_with_code(self: &Rc<Self>, _code: &str, _device_name: String) {}
+    pub fn receive_library(self: &Rc<Self>, _device_name: String) {}
+    pub fn send_with_code(self: &Rc<Self>, _code: &str, _device_name: String) {}
+    pub fn send_to_device(self: &Rc<Self>, _id: &str, _number: String, _device_name: String) {}
+    pub fn import_from_device(self: &Rc<Self>, _id: &str, _device_name: String) {}
+}
+
+#[cfg(feature = "native")]
+impl Runtime {
+    /// Keeps tests off the real network: sessions stay on this machine, and
+    /// devices only find each other on `nearby`, if given.
+    #[cfg(feature = "test-support")]
+    pub fn set_sync_network_for_test(&self, nearby: Option<NearbyNetwork>) {
+        self.backup.sync.inner.borrow_mut().test_network = Some(nearby);
+    }
+
+    fn sync_network(&self) -> (TransportMode, Option<NearbyNetwork>) {
+        #[cfg(feature = "test-support")]
+        if let Some(nearby) = &self.backup.sync.inner.borrow().test_network {
+            return (TransportMode::LoopbackOnly, nearby.clone());
         }
-        let (generation, scope, mode, cancel) = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
-            inner.generation = inner.generation.wrapping_add(1);
-            if let Some(prev) = inner.cancel.take() {
-                prev.cancel();
+        // iOS gives multicast only to apps with a special entitlement.
+        let nearby = (!cfg!(target_os = "ios")).then(NearbyNetwork::lan);
+        (TransportMode::Network, nearby)
+    }
+
+    /// Starts a session in `phase`, ending the one before: its generation and
+    /// cancellation. `None` while parental controls keep the library closed.
+    fn begin_sync(&self, phase: SyncPhase) -> Option<(u64, SyncCancel)> {
+        let locked = self.parental_has_pin() && !self.parental_settings_allowed();
+        let cancel = SyncCancel::new();
+        self.update_sync(|inner| {
+            inner.end_session();
+            if locked {
+                inner.status.phase = SyncPhase::Failed(SyncFailure::Locked);
+            } else {
+                inner.cancel = Some(cancel.clone());
+                inner.status.phase = phase;
             }
-            let cancel = SyncCancel::new();
-            inner.cancel = Some(cancel.clone());
-            inner.status.phase = SyncPhase::StartingHost;
-            let mode = transport_mode(&inner);
-            (inner.generation, inner.status.scope, mode, cancel)
-        };
-        self.notify_sync_status(self.sync_status());
+        });
+        let generation = self.backup.sync.inner.borrow().generation;
+        (!locked).then_some((generation, cancel))
+    }
 
-        if !scope.any() {
-            self.finish_sync_failure(generation, SyncFailure::EmptyScope);
-            return;
+    /// Changes the state of session `generation`; false when it has ended.
+    fn update_sync_session(&self, generation: u64, change: impl FnOnce(&mut Inner)) -> bool {
+        let current = self.backup.sync.inner.borrow().generation == generation;
+        if current {
+            self.update_sync(change);
         }
+        current
+    }
 
+    fn finish_sync(&self, generation: u64, phase: SyncPhase) {
+        self.update_sync_session(generation, |inner| {
+            inner.cancel = None;
+            inner.answer = None;
+            inner.status.phase = phase;
+        });
+    }
+
+    fn fail_sync(&self, generation: u64, reason: SyncFailure) {
+        self.finish_sync(generation, SyncPhase::Failed(reason));
+    }
+
+    /// Whether parental controls leave the library open, as stored: the PIN may
+    /// have locked it since the screen was opened.
+    async fn library_open(&self) -> bool {
+        self.parental_refresh_targets(Vec::new()).await.is_ok() && self.parental_settings_allowed()
+    }
+
+    async fn library_to_share(&self, scope: SyncScope) -> Result<SyncState, SyncFailure> {
+        if !self.library_open().await {
+            return Err(SyncFailure::Locked);
+        }
+        let mut state = self
+            .services()
+            .call(move |store| store.export_sync_state(scope))
+            .await
+            .map_err(|err| {
+                log::warn!("iptv sync: could not read the library: {err}");
+                SyncFailure::LibraryReadFailed
+            })?;
+        if SyncCounts::from(&state).is_empty() {
+            return Err(SyncFailure::NothingToShare);
+        }
+        let policy = crate::parental::policy_settings(&self.settings());
+        state.parental.live = policy.live;
+        state.parental.vod = policy.vod;
+        state.parental.settings = policy.settings;
+        Ok(state)
+    }
+
+    /// Protects here what the other device protects. The PIN stays there: this
+    /// device asks for one of its own at the first lock.
+    async fn adopt_protection(
+        self: &Rc<Self>,
+        from: &SyncedParental,
+    ) -> Result<(), crate::settings::SaveError> {
+        use iptv_settings::{Value, keys};
+        let mut switches = Vec::new();
+        if from.live {
+            switches.push((keys::PARENTAL_LIVE_ENABLED.as_str(), Value::Bool(true)));
+        }
+        if from.vod {
+            switches.push((keys::PARENTAL_VOD_ENABLED.as_str(), Value::Bool(true)));
+        }
+        if from.settings {
+            let all = Value::Enum("blocked_content_and_settings".into());
+            switches.push((keys::PARENTAL_REQUIRE_PIN_FOR.as_str(), all));
+        }
+        crate::settings::protect(self, switches).await
+    }
+
+    /// Shares this device's library: shows a one-time code and announces the
+    /// device nearby until one device imported it or the code ran out.
+    pub fn share_library(self: &Rc<Self>, device_name: String) {
+        let Some((generation, cancel)) = self.begin_sync(SyncPhase::StartingShare) else {
+            return;
+        };
+        let scope = self.sync_status().scope;
+        if !scope.any() {
+            return self.fail_sync(generation, SyncFailure::EmptyScope);
+        }
+        let (mode, network) = self.sync_network();
         let services = self.services();
         let owner = Rc::clone(self);
         self.spawn(async move {
-            let prepared = services
-                .call(move |store| {
-                    let identity = crate::backup::load_or_create_sync_identity(store)?;
-                    let peers = store.paired_sync_peers()?;
-                    let state = store.export_sync_state(scope)?;
-                    Ok((identity, peers, state))
-                })
-                .await;
-
-            let (identity, peers, local_state) = match prepared {
-                Ok(data) => data,
-                Err(err) => {
-                    log::warn!("iptv sync: could not read local library: {err}");
-                    owner.finish_sync_failure(generation, SyncFailure::LibraryReadFailed);
-                    return;
-                }
+            let state = match owner.library_to_share(scope).await {
+                Ok(state) => state,
+                Err(reason) => return owner.fail_sync(generation, reason),
             };
 
-            let paired_ids: BTreeSet<String> =
-                peers.iter().map(|p| p.endpoint_id.clone()).collect();
-            let host_name = iptv_sync::sanitize_device_name(&device_name);
-            let host_name_for_task = host_name.clone();
-
+            let device_name = iptv_sync::sanitize_device_name(&device_name);
+            let (events, mut happened) = tokio::sync::mpsc::unbounded_channel();
+            let name = device_name.clone();
             let started = services
-                .spawn(async move {
-                    iptv_sync::transport::HostSession::start(
-                        &identity,
-                        mode,
-                        local_state,
-                        scope,
-                        host_name_for_task,
-                        paired_ids,
-                    )
-                    .await
-                })
+                .spawn(async move { ShareSession::start(mode, state, scope, &name, events).await })
                 .await;
-
             let session = match started {
                 Ok(Ok(session)) => session,
-                Ok(Err(err)) => {
-                    log::warn!("iptv sync: host start failed: {err}");
-                    owner.finish_sync_failure(generation, map_sync_error(&err));
-                    return;
-                }
-                Err(_) => {
-                    owner.finish_sync_failure(generation, SyncFailure::Interrupted);
-                    return;
+                failed => {
+                    if let Ok(Err(err)) = failed {
+                        log::warn!("iptv sync: could not start sharing: {err}");
+                    }
+                    return owner.fail_sync(generation, SyncFailure::Unreachable);
                 }
             };
-
-            let ticket = match session.ticket().encode() {
-                Ok(encoded) => encoded,
-                Err(err) => {
-                    log::warn!("iptv sync: ticket encode failed: {err}");
-                    let _ = services.spawn(async move { session.cancel().await }).await;
-                    owner.finish_sync_failure(generation, map_sync_error(&err));
-                    return;
-                }
+            // Announced for exactly as long as the session is served.
+            let network = network.as_ref().filter(|_| !cancel.is_canceled());
+            let announced = announce(network, session.announcement());
+            let sharing = SyncPhase::Sharing {
+                ticket: session.ticket().encode(),
+                device_name: announced.is_some().then_some(device_name),
+                request: None,
             };
-
-            if !owner.is_current_sync(generation) {
-                let _ = services.spawn(async move { session.cancel().await }).await;
+            if !owner.update_sync_session(generation, |inner| {
+                inner.status.phase = sharing.clone();
+            }) {
+                drop(services.spawn(session.close()));
                 return;
             }
 
-            {
-                let mut inner = owner.backup.sync.inner.borrow_mut();
-                inner.status.phase = SyncPhase::Hosting {
-                    ticket,
-                    device_name: host_name,
-                };
+            let served = services.spawn(async move {
+                let _announced = announced;
+                session.serve(SHARE_LIFETIME, cancel).await
+            });
+            // Ends with the session, which holds the sender.
+            while let Some(event) = happened.recv().await {
+                owner.update_sync_session(generation, |inner| {
+                    inner.answer = None;
+                    inner.status.phase = match event {
+                        ShareEvent::Request(asked) => {
+                            inner.answer = Some(asked.answer);
+                            with_request(
+                                &sharing,
+                                SyncRequest {
+                                    device_name: asked.device_name,
+                                    code: asked.code,
+                                },
+                            )
+                        }
+                        ShareEvent::Sending { device_name } => SyncPhase::Sending { device_name },
+                        ShareEvent::Waiting => sharing.clone(),
+                    };
+                });
             }
-            owner.notify_sync_status(owner.sync_status());
-
-            let cancel_for_wait = cancel.clone();
-            let outcome = services
-                .spawn(async move { session.wait_for_sync(HOST_TIMEOUT, cancel_for_wait).await })
-                .await;
-
-            let outcome = match outcome {
-                Ok(res) => res,
-                Err(_) => Err(iptv_sync::SyncError::Canceled),
-            };
-            owner.apply_sync_outcome(generation, cancel, outcome).await;
+            match served.await {
+                Ok(Ok(shared)) => owner.finish_sync(
+                    generation,
+                    SyncPhase::Shared {
+                        device_name: shared.device_name,
+                        counts: shared.counts,
+                    },
+                ),
+                Ok(Err(SyncError::Timeout)) => owner.fail_sync(generation, SyncFailure::Expired),
+                _ => owner.fail_sync(generation, SyncFailure::Unreachable),
+            }
         });
     }
 
-    /// Unavailable stub for non-native (wasm32) builds.
-    #[cfg(not(feature = "native"))]
-    pub fn start_sync_host(self: &Rc<Self>, _device_name: String) {
-        self.emit(RuntimeEvent::Notify(
-            "Device sync is not available on this platform.",
-        ));
-    }
-
-    /// Connects to a hosting Patina device using its pairing ticket and merges
-    /// playlists, favorites, and watch history bidirectionally.
-    #[cfg(feature = "native")]
-    pub fn connect_sync_ticket(self: &Rc<Self>, ticket_text: String, device_name: String) {
-        if self.parental_blocks_sync() {
-            let generation = self.bump_sync_generation();
-            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
-            return;
-        }
-        let ticket = match SyncTicket::decode(&ticket_text) {
-            Ok(ticket) => ticket,
-            Err(err) => {
-                log::warn!("iptv sync: invalid pairing ticket: {err}");
-                let generation = self.bump_sync_generation();
-                self.finish_sync_failure(generation, SyncFailure::InvalidTicket);
-                return;
+    /// Answers the nearby device in [`SyncPhase::Sharing`]'s request.
+    pub fn answer_sync_request(&self, approve: bool) {
+        let approve = approve && (!self.parental_has_pin() || self.parental_settings_allowed());
+        self.update_sync(|inner| {
+            if let Some(answer) = inner.answer.take() {
+                let _ = answer.send(approve);
             }
-        };
-        self.connect_target(
-            iptv_sync::transport::SyncTarget::Ticket(ticket),
-            device_name,
-        );
-    }
-
-    /// Unavailable stub for non-native (wasm32) builds.
-    #[cfg(not(feature = "native"))]
-    pub fn connect_sync_ticket(self: &Rc<Self>, _ticket_text: String, _device_name: String) {
-        self.emit(RuntimeEvent::Notify(
-            "Device sync is not available on this platform.",
-        ));
-    }
-
-    /// Re-syncs with an already-paired device (without needing a new pairing code).
-    #[cfg(feature = "native")]
-    pub fn sync_with_paired_peer(self: &Rc<Self>, endpoint_id: String, device_name: String) {
-        if self.parental_blocks_sync() {
-            let generation = self.bump_sync_generation();
-            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
-            return;
-        }
-        let peer = self
-            .backup
-            .sync
-            .inner
-            .borrow()
-            .status
-            .peers
-            .iter()
-            .find(|p| p.endpoint_id == endpoint_id)
-            .cloned();
-        let Some(peer) = peer else {
-            let generation = self.bump_sync_generation();
-            self.finish_sync_failure(generation, SyncFailure::PeerNotFound);
-            return;
-        };
-        self.connect_target(
-            iptv_sync::transport::SyncTarget::PairedPeer {
-                peer,
-                direct_addrs: Vec::new(),
-            },
-            device_name,
-        );
-    }
-
-    /// Unavailable stub for non-native (wasm32) builds.
-    #[cfg(not(feature = "native"))]
-    pub fn sync_with_paired_peer(self: &Rc<Self>, _endpoint_id: String, _device_name: String) {
-        self.emit(RuntimeEvent::Notify(
-            "Device sync is not available on this platform.",
-        ));
-    }
-
-    #[cfg(feature = "native")]
-    fn bump_sync_generation(&self) -> u64 {
-        let mut inner = self.backup.sync.inner.borrow_mut();
-        inner.generation = inner.generation.wrapping_add(1);
-        if let Some(prev) = inner.cancel.take() {
-            prev.cancel();
-        }
-        inner.generation
-    }
-
-    #[cfg(feature = "native")]
-    fn is_current_sync(&self, generation: u64) -> bool {
-        self.backup.sync.inner.borrow().generation == generation
-    }
-
-    #[cfg(feature = "native")]
-    fn connect_target(
-        self: &Rc<Self>,
-        target: iptv_sync::transport::SyncTarget,
-        device_name: String,
-    ) {
-        let (generation, scope, mode, cancel) = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
-            inner.generation = inner.generation.wrapping_add(1);
-            if let Some(prev) = inner.cancel.take() {
-                prev.cancel();
+            if let SyncPhase::Sharing { request, .. } = &mut inner.status.phase {
+                *request = None;
             }
-            let cancel = SyncCancel::new();
-            inner.cancel = Some(cancel.clone());
-            inner.status.phase = SyncPhase::Connecting;
-            let mode = transport_mode(&inner);
-            (inner.generation, inner.status.scope, mode, cancel)
-        };
-        self.notify_sync_status(self.sync_status());
+        });
+    }
 
-        if !scope.any() {
-            self.finish_sync_failure(generation, SyncFailure::EmptyScope);
+    /// Looks for devices with `purpose` on this network, into
+    /// [`SyncStatus::nearby`], until [`leave_sync`](Self::leave_sync).
+    pub fn find_sync_devices(self: &Rc<Self>, purpose: TicketPurpose) {
+        let (_, Some(network)) = self.sync_network() else {
             return;
-        }
-
+        };
+        let cancel = SyncCancel::new();
+        self.update_sync(|inner| {
+            inner.end_search();
+            inner.status.nearby.clear();
+            inner.status.searching = true;
+            inner.browsing = Some(cancel.clone());
+        });
         let services = self.services();
         let owner = Rc::clone(self);
-        let local_name = iptv_sync::sanitize_device_name(&device_name);
-
         self.spawn(async move {
-            let prepared = services
-                .call(move |store| {
-                    let identity = crate::backup::load_or_create_sync_identity(store)?;
-                    let state = store.export_sync_state(scope)?;
-                    Ok((identity, state))
-                })
-                .await;
-
-            let (identity, local_state) = match prepared {
-                Ok(data) => data,
-                Err(err) => {
-                    log::warn!("iptv sync: could not read local library: {err}");
-                    owner.finish_sync_failure(generation, SyncFailure::LibraryReadFailed);
-                    return;
-                }
+            let search = cancel.clone();
+            let mut found = match services
+                .spawn(async move { nearby::browse(&network, search) })
+                .await
+            {
+                Ok(Ok(found)) => found,
+                Ok(Err(err)) => return log::warn!("iptv sync: {err}"),
+                Err(_) => return,
             };
-
-            let cancel_for_connect = cancel.clone();
-            let outcome = services
-                .spawn(async move {
-                    iptv_sync::transport::connect_and_sync(
-                        &identity,
-                        mode,
-                        target,
-                        local_state,
-                        scope,
-                        local_name,
-                        CONNECT_TIMEOUT,
-                        cancel_for_connect,
-                    )
-                    .await
-                })
-                .await;
-
-            let outcome = match outcome {
-                Ok(res) => res,
-                Err(_) => Err(iptv_sync::SyncError::Canceled),
-            };
-            owner.apply_sync_outcome(generation, cancel, outcome).await;
+            while found.changed().await.is_ok() && !cancel.is_canceled() {
+                let mut devices = found.borrow_and_update().clone();
+                devices.retain(|device| device.purpose == purpose);
+                owner.update_sync(|inner| {
+                    inner.status.nearby = devices
+                        .iter()
+                        .map(|device| SyncDevice {
+                            id: device.endpoint_id.clone(),
+                            device_name: device.device_name.clone(),
+                        })
+                        .collect();
+                    inner.devices = devices;
+                });
+            }
         });
     }
 
-    #[cfg(feature = "native")]
-    async fn apply_sync_outcome(
+    /// Imports the library behind a scanned or pasted code.
+    pub fn import_with_code(self: &Rc<Self>, code: &str, device_name: String) {
+        match SyncTicket::decode(code) {
+            Ok(ticket) if ticket.purpose == TicketPurpose::Share => {
+                self.import_library(ImportSource::Ticket(ticket), device_name);
+            }
+            Ok(_) => self.reject_code(&SyncError::WrongDirection),
+            Err(err) => self.reject_code(&err),
+        }
+    }
+
+    fn reject_code(&self, err: &SyncError) {
+        let reason = failure(err);
+        self.update_sync(|inner| {
+            inner.end_session();
+            inner.status.phase = SyncPhase::Failed(reason);
+        });
+    }
+
+    /// Sends this library to the device whose code was scanned.
+    pub fn send_with_code(self: &Rc<Self>, code: &str, device_name: String) {
+        let ticket = match SyncTicket::decode(code) {
+            Ok(ticket) if ticket.purpose == TicketPurpose::Receive => ticket,
+            Ok(_) => return self.reject_code(&SyncError::WrongDirection),
+            Err(err) => return self.reject_code(&err),
+        };
+        let device = ticket.device_name.clone();
+        self.send_library(SendTarget::Ticket(ticket), device, device_name);
+    }
+
+    /// Sends this library to the nearby device `id`, which shows `number`.
+    pub fn send_to_device(self: &Rc<Self>, id: &str, number: String, device_name: String) {
+        let device = {
+            let inner = self.backup.sync.inner.borrow();
+            inner.devices.iter().find(|d| d.endpoint_id == id).cloned()
+        };
+        let Some(device) = device else {
+            return self.reject_code(&SyncError::Timeout);
+        };
+        let name = device.device_name.clone();
+        self.send_library(SendTarget::Nearby { device, number }, name, device_name);
+    }
+
+    fn send_library(self: &Rc<Self>, target: SendTarget, device: String, device_name: String) {
+        let Some((generation, cancel)) = self.begin_sync(SyncPhase::Sending {
+            device_name: device,
+        }) else {
+            return;
+        };
+        let scope = self.sync_status().scope;
+        if !scope.any() {
+            return self.fail_sync(generation, SyncFailure::EmptyScope);
+        }
+        let (mode, _) = self.sync_network();
+        let services = self.services();
+        let owner = Rc::clone(self);
+        self.spawn(async move {
+            let state = match owner.library_to_share(scope).await {
+                Ok(state) => state,
+                Err(reason) => return owner.fail_sync(generation, reason),
+            };
+            let sent = services.spawn(async move {
+                transport::send(
+                    mode,
+                    &target,
+                    state,
+                    scope,
+                    &device_name,
+                    CONNECT_TIMEOUT,
+                    cancel,
+                )
+                .await
+            });
+            match sent.await {
+                Ok(Ok(shared)) => owner.finish_sync(
+                    generation,
+                    SyncPhase::Shared {
+                        device_name: shared.device_name,
+                        counts: shared.counts,
+                    },
+                ),
+                Ok(Err(err)) => {
+                    log::warn!("iptv sync: could not send: {err}");
+                    owner.fail_sync(generation, failure(&err));
+                }
+                Err(_) => owner.fail_sync(generation, SyncFailure::Unreachable),
+            }
+        });
+    }
+
+    /// Shows a code for the device that has the library to scan and a number for
+    /// it to type, and new ones whenever they run out, until a library arrived
+    /// or the session ends.
+    pub fn receive_library(self: &Rc<Self>, device_name: String) {
+        let Some((generation, cancel)) = self.begin_sync(SyncPhase::StartingReceive) else {
+            return;
+        };
+        let (mode, network) = self.sync_network();
+        let services = self.services();
+        let owner = Rc::clone(self);
+        let device_name = iptv_sync::sanitize_device_name(&device_name);
+        self.spawn(async move {
+            let mut spent = 0;
+            let import = loop {
+                let (events, mut happened) = tokio::sync::mpsc::unbounded_channel();
+                let name = device_name.clone();
+                let started = services
+                    .spawn(async move { ReceiveSession::start(mode, &name, events).await })
+                    .await;
+                let session = match started {
+                    Ok(Ok(session)) => session,
+                    failed => {
+                        if let Ok(Err(err)) = failed {
+                            log::warn!("iptv sync: could not show a code: {err}");
+                        }
+                        // The nearby list may still work: no reason to fail.
+                        return owner.finish_sync(generation, SyncPhase::Idle);
+                    }
+                };
+                // Announced for exactly as long as the session is served.
+                let network = network
+                    .as_ref()
+                    .filter(|_| spent < MAX_NUMBERS_SPENT && !cancel.is_canceled());
+                let announced = announce(network, session.announcement());
+                let receiving = SyncPhase::Receiving {
+                    ticket: session.ticket().encode(),
+                    device_name: device_name.clone(),
+                    number: announced.is_some().then(|| session.number().to_owned()),
+                };
+                if !owner.update_sync_session(generation, |inner| {
+                    inner.status.phase = receiving.clone();
+                }) {
+                    drop(services.spawn(session.close()));
+                    return;
+                }
+                let canceled = cancel.clone();
+                let served = services.spawn(async move {
+                    let _announced = announced;
+                    session.serve(SHARE_LIFETIME, canceled).await
+                });
+                // Ends with the session, which holds the sender.
+                while let Some(sender) = happened.recv().await {
+                    owner.update_sync_session(generation, |inner| {
+                        inner.status.phase = match sender {
+                            Some(device_name) => SyncPhase::Importing {
+                                device_name,
+                                code: None,
+                            },
+                            None => receiving.clone(),
+                        };
+                    });
+                }
+                match served.await {
+                    Ok(Ok(import)) => break import,
+                    Ok(Err(SyncError::Timeout)) => {}
+                    Ok(Err(SyncError::NumberSpent)) => spent += 1,
+                    _ => return owner.finish_sync(generation, SyncPhase::Idle),
+                }
+            };
+            owner.store_import(generation, cancel, import).await;
+        });
+    }
+
+    /// Asks the nearby device `id` for its library.
+    pub fn import_from_device(self: &Rc<Self>, id: &str, device_name: String) {
+        let device = {
+            let inner = self.backup.sync.inner.borrow();
+            inner.devices.iter().find(|d| d.endpoint_id == id).cloned()
+        };
+        // A device that just left is gone from the list, too.
+        if let Some(device) = device {
+            self.import_library(ImportSource::Nearby(device), device_name);
+        }
+    }
+
+    fn import_library(self: &Rc<Self>, source: ImportSource, device_name: String) {
+        let Some((generation, cancel)) = self.begin_sync(SyncPhase::Importing {
+            device_name: source.device_name().to_owned(),
+            code: None,
+        }) else {
+            return;
+        };
+        let (mode, _) = self.sync_network();
+        let services = self.services();
+        let owner = Rc::clone(self);
+        self.spawn(async move {
+            let (code, compared) = tokio::sync::oneshot::channel();
+            let canceled = cancel.clone();
+            let fetched = services.spawn(async move {
+                transport::import(
+                    mode,
+                    &source,
+                    &device_name,
+                    CONNECT_TIMEOUT,
+                    canceled,
+                    |shown| drop(code.send(shown)),
+                )
+                .await
+            });
+            // Answers at once when no comparison is needed: the import drops it.
+            if let Ok(shown) = compared.await {
+                owner.update_sync_session(generation, |inner| {
+                    if let SyncPhase::Importing { code, .. } = &mut inner.status.phase {
+                        *code = Some(shown);
+                    }
+                });
+            }
+            let import = match fetched.await {
+                Ok(Ok(import)) => import,
+                Ok(Err(err)) => {
+                    log::warn!("iptv sync: could not import: {err}");
+                    return owner.fail_sync(generation, failure(&err));
+                }
+                Err(_) => return owner.fail_sync(generation, SyncFailure::Unreachable),
+            };
+            owner.store_import(generation, cancel, import).await;
+        });
+    }
+
+    async fn store_import(
         self: &Rc<Self>,
         generation: u64,
         cancel: SyncCancel,
-        outcome: Result<iptv_sync::transport::SyncOutcome, iptv_sync::SyncError>,
+        mut import: transport::Import,
     ) {
-        if !self.is_current_sync(generation) || cancel.is_canceled() {
-            return;
+        let services = self.services();
+        let state = std::mem::take(&mut import.state);
+        if !self.library_open().await {
+            drop(services.spawn(import.finish(false)));
+            return self.fail_sync(generation, SyncFailure::Locked);
         }
-        if self.parental_blocks_sync() {
-            self.finish_sync_failure(generation, SyncFailure::Unauthorized);
-            return;
+        // First, so that nothing is stored that its locks do not protect.
+        if !cancel.is_canceled()
+            && let Err(err) = self.adopt_protection(&state.parental).await
+        {
+            log::warn!("iptv sync: could not turn on parental controls: {err}");
+            drop(services.spawn(import.finish(false)));
+            return self.fail_sync(generation, SyncFailure::LibrarySaveFailed);
         }
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            Err(iptv_sync::SyncError::Canceled) => return,
-            Err(err) => {
-                log::warn!("iptv sync: session failed: {err}");
-                self.finish_sync_failure(generation, map_sync_error(&err));
-                return;
-            }
-        };
-
-        let now = chrono::Utc::now().timestamp();
-        let mut peer = outcome.peer;
-        peer.last_synced_at = Some(now);
-        let peer_name = peer.device_name.clone();
-        let peer_state = outcome.peer_state;
-        let effective_scope = outcome.effective_scope;
-        let cancel_for_write = cancel.clone();
-
-        let applied = self
-            .services()
+        let scope = import.scope;
+        let device_name = import.device_name.clone();
+        let applied = services
             .call(move |store| {
-                if cancel_for_write.is_canceled() {
+                if cancel.is_canceled() {
                     return Ok(None);
                 }
-                let (apply_result, summary) =
-                    store.merge_and_apply_sync_state(&peer_state, effective_scope)?;
-                let peers = store.upsert_paired_sync_peer(peer)?;
-                Ok(Some((apply_result, peers, summary)))
+                store.merge_and_apply_sync_state(&state, scope).map(Some)
             })
             .await;
-
-        match applied {
-            Ok(None) => {}
-            Ok(Some((apply_result, peers, summary))) => {
-                let sources_changed = !apply_result.added_source_ids.is_empty()
-                    || !apply_result.updated_source_ids.is_empty();
-                // Always reconcile the library once a write commits, even if the
-                // sync screen was closed or canceled while the commit ran.
-                if sources_changed && let Ok(snapshot) = crate::library::snapshot(self).await {
-                    crate::library::install(self, snapshot);
-                }
-
-                if self.is_current_sync(generation) {
-                    let status = {
-                        let mut inner = self.backup.sync.inner.borrow_mut();
-                        inner.cancel = None;
-                        inner.status.peers = peers;
-                        inner.status.phase = SyncPhase::Completed { peer_name, summary };
-                        inner.status.clone()
-                    };
-                    self.notify_sync_status(status);
-                }
-
-                if sources_changed || apply_result.user_data_changed {
-                    self.emit(RuntimeEvent::LibraryChanged);
-                }
-                if apply_result.user_data_changed {
-                    crate::favorites::resync(self);
-                    if let Some(shown) = self.catalog.shown_source() {
-                        crate::data::organization_changed(self, shown);
-                    }
-                }
-                if sources_changed {
-                    crate::data::activate_after_sync(
-                        self,
-                        &apply_result.added_source_ids,
-                        &apply_result.updated_source_ids,
-                    );
-                }
-            }
+        drop(services.spawn(import.finish(matches!(applied, Ok(Some(_))))));
+        let (applied, summary) = match applied {
+            Ok(Some(applied)) => applied,
+            Ok(None) => return,
             Err(err) => {
-                log::warn!("iptv sync: could not save synced data: {err}");
-                self.finish_sync_failure(generation, SyncFailure::LibrarySaveFailed);
+                log::warn!("iptv sync: could not store the library: {err}");
+                return self.fail_sync(generation, SyncFailure::LibrarySaveFailed);
+            }
+        };
+
+        // It is stored: show it even if the screen was left meanwhile.
+        if self.parental_refresh().await.is_err() {
+            log::warn!("iptv sync: could not refresh the parental locks");
+        }
+        let sources_changed =
+            !applied.added_source_ids.is_empty() || !applied.updated_source_ids.is_empty();
+        if sources_changed && let Ok(snapshot) = crate::library::snapshot(self).await {
+            crate::library::install(self, snapshot);
+        }
+        let imported = SyncPhase::Imported {
+            device_name,
+            counts: summary.into(),
+        };
+        self.update_sync(|inner| {
+            // Giving up came too late for it, unless something else runs now.
+            let waits = matches!(
+                inner.status.phase,
+                SyncPhase::Idle
+                    | SyncPhase::StartingReceive
+                    | SyncPhase::Receiving { .. }
+                    | SyncPhase::Failed(SyncFailure::Locked)
+            );
+            if inner.generation == generation || waits {
+                inner.end_session();
+                inner.status.phase = imported;
+            }
+        });
+        if sources_changed || applied.user_data_changed {
+            self.emit(RuntimeEvent::LibraryChanged);
+        }
+        if applied.user_data_changed {
+            crate::favorites::resync(self);
+            if let Some(shown) = self.catalog.shown_source() {
+                crate::data::organization_changed(self, shown);
             }
         }
-    }
-
-    #[cfg(feature = "native")]
-    fn finish_sync_failure(&self, generation: u64, reason: SyncFailure) {
-        if !self.is_current_sync(generation) {
-            return;
+        if sources_changed {
+            crate::data::activate_after_sync(
+                self,
+                &applied.added_source_ids,
+                &applied.updated_source_ids,
+            );
         }
-        let status = {
-            let mut inner = self.backup.sync.inner.borrow_mut();
-            inner.cancel = None;
-            inner.status.phase = SyncPhase::Failed(reason);
-            inner.status.clone()
-        };
-        self.notify_sync_status(status);
     }
 }
 
 #[cfg(feature = "native")]
-fn map_sync_error(err: &iptv_sync::SyncError) -> SyncFailure {
+fn announce(
+    network: Option<&NearbyNetwork>,
+    announcement: Option<(NearbyDevice, u16)>,
+) -> Option<nearby::Announcement> {
+    let (device, port) = announcement?;
+    nearby::Announcement::start(network?, &device, port)
+        .inspect_err(|err| log::warn!("iptv sync: {err}"))
+        .ok()
+}
+
+#[cfg(feature = "native")]
+fn with_request(sharing: &SyncPhase, asked: SyncRequest) -> SyncPhase {
+    let mut phase = sharing.clone();
+    if let SyncPhase::Sharing { request, .. } = &mut phase {
+        *request = Some(asked);
+    }
+    phase
+}
+
+#[cfg(feature = "native")]
+fn failure(err: &SyncError) -> SyncFailure {
     match err {
-        iptv_sync::SyncError::InvalidTicket(_) => SyncFailure::InvalidTicket,
-        iptv_sync::SyncError::Unauthorized => SyncFailure::Unauthorized,
-        iptv_sync::SyncError::Timeout => SyncFailure::Timeout,
-        iptv_sync::SyncError::Protocol(_) => SyncFailure::IncompatibleProtocol,
-        iptv_sync::SyncError::Rejected(msg) if msg.contains("no sync categories") => {
-            SyncFailure::NoCommonCategories
+        SyncError::InvalidTicket(_) => SyncFailure::InvalidCode,
+        SyncError::WrongDirection => SyncFailure::WrongDirection,
+        SyncError::WrongNumber => SyncFailure::WrongNumber,
+        // Ends a session that then starts anew.
+        SyncError::NumberSpent => SyncFailure::Expired,
+        SyncError::Incompatible | SyncError::Refused(Refusal::Incompatible) => {
+            SyncFailure::Incompatible
         }
-        iptv_sync::SyncError::Rejected(_) | iptv_sync::SyncError::Transport(_) => {
-            SyncFailure::ConnectionFailed
-        }
-        iptv_sync::SyncError::Canceled => SyncFailure::Interrupted,
+        SyncError::Refused(Refusal::Unauthorized) => SyncFailure::CodeRefused,
+        SyncError::Refused(Refusal::Declined) => SyncFailure::Declined,
+        SyncError::Refused(Refusal::Busy) => SyncFailure::Busy,
+        SyncError::Protocol(_)
+        | SyncError::Transport(_)
+        | SyncError::Timeout
+        | SyncError::Canceled => SyncFailure::Unreachable,
     }
-}
-
-#[cfg(feature = "native")]
-fn transport_mode(inner: &Inner) -> iptv_sync::transport::TransportMode {
-    #[cfg(feature = "test-support")]
-    if inner.loopback_only {
-        return iptv_sync::transport::TransportMode::LoopbackOnly;
-    }
-    let _ = inner;
-    iptv_sync::transport::TransportMode::Network
 }

@@ -131,6 +131,16 @@ fn diagnostic_log_filters_debug_and_trace_levels() {
 }
 
 #[test]
+fn sharing_a_library_leaves_the_apps_own_records_in_the_log() {
+    let mut ring = DiagnosticLog::new();
+    let mut push = |level, target| ring.push(Duration::ZERO, level, target, "x", &[]).is_some();
+    assert!(!push(log::Level::Info, "iroh::socket::transports"));
+    assert!(!push(log::Level::Info, "tracing::span"));
+    assert!(push(log::Level::Warn, "iroh::socket::transports"));
+    assert!(push(log::Level::Info, "iptv_app::shell"));
+}
+
+#[test]
 fn redaction_strips_synthetic_urls_credentials_paths_and_backtraces() {
     let roots = normalize_roots([
         "/tmp/synthetic-patina-data".to_owned(),

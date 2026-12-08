@@ -1,22 +1,16 @@
-//! Export and transactional merge of portable [`iptv_sync::SyncState`], plus
-//! encrypted persistence of this device's sync identity and paired peers in
-//! `store_meta`.
+//! Export and transactional merge of portable [`iptv_sync::SyncState`].
 
 use std::collections::{BTreeMap, HashMap};
 
 use iptv_sync::{
-    PairedPeer, SYNC_SCHEMA_VERSION, SyncMergeSummary, SyncScope, SyncState, SyncedChannelOverlay,
-    SyncedCustomGroup, SyncedFavorite, SyncedGuideSource, SyncedSource, SyncedVodProgress,
-    SyncedWatchHistory, SyncedWatchTime, merge_states,
+    SYNC_SCHEMA_VERSION, SyncMergeSummary, SyncScope, SyncState, SyncedChannelOverlay,
+    SyncedCustomGroup, SyncedFavorite, SyncedGuideSource, SyncedLock, SyncedSource,
+    SyncedVodProgress, SyncedWatchHistory, SyncedWatchTime, merge_states,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use zeroize::Zeroizing;
 
 use crate::error::{Result, StoreError};
 use crate::{SourceId, Store};
-
-const META_SYNC_IDENTITY_KEY: &str = "sync.identity_key";
-const META_SYNC_PAIRED_PEERS: &str = "sync.paired_peers";
 
 const MAX_SYNC_SOURCES: usize = 500;
 const MAX_SYNC_ITEMS: usize = 50_000;
@@ -33,85 +27,6 @@ pub struct SyncApplyResult {
 }
 
 impl Store {
-    /// Loads this device's 32-byte Iroh sync identity key from `store_meta`, if present.
-    pub fn sync_identity_key(&self) -> Result<Option<[u8; 32]>> {
-        let raw: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM store_meta WHERE key = ?1",
-                [META_SYNC_IDENTITY_KEY],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(hex) = raw.map(Zeroizing::new) else {
-            return Ok(None);
-        };
-        Ok(decode_hex_32(&hex))
-    }
-
-    /// Saves this device's 32-byte Iroh sync identity key in `store_meta`.
-    pub fn save_sync_identity_key(&mut self, key: &[u8; 32]) -> Result<()> {
-        let hex = Zeroizing::new(encode_hex(key));
-        self.conn.execute(
-            "INSERT INTO store_meta (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![META_SYNC_IDENTITY_KEY, hex.as_str()],
-        )?;
-        Ok(())
-    }
-
-    /// Lists all previously paired sync peers.
-    pub fn paired_sync_peers(&self) -> Result<Vec<PairedPeer>> {
-        let raw: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT value FROM store_meta WHERE key = ?1",
-                [META_SYNC_PAIRED_PEERS],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(json) = raw else {
-            return Ok(Vec::new());
-        };
-        Ok(serde_json::from_str(&json).unwrap_or_default())
-    }
-
-    /// Inserts or updates a paired peer record.
-    pub fn upsert_paired_sync_peer(&mut self, peer: PairedPeer) -> Result<Vec<PairedPeer>> {
-        let mut peers = self.paired_sync_peers()?;
-        if let Some(existing) = peers.iter_mut().find(|p| p.endpoint_id == peer.endpoint_id) {
-            existing.device_name = peer.device_name;
-            if peer.relay_url.is_some() {
-                existing.relay_url = peer.relay_url;
-            }
-            if peer.last_synced_at.is_some() {
-                existing.last_synced_at = peer.last_synced_at;
-            }
-        } else {
-            peers.push(peer);
-        }
-        self.write_paired_peers(&peers)?;
-        Ok(peers)
-    }
-
-    /// Removes a paired peer by its `endpoint_id`.
-    pub fn remove_paired_sync_peer(&mut self, endpoint_id: &str) -> Result<Vec<PairedPeer>> {
-        let mut peers = self.paired_sync_peers()?;
-        peers.retain(|p| p.endpoint_id != endpoint_id);
-        self.write_paired_peers(&peers)?;
-        Ok(peers)
-    }
-
-    fn write_paired_peers(&mut self, peers: &[PairedPeer]) -> Result<()> {
-        let json = serde_json::to_string(peers).unwrap_or_else(|_| "[]".to_owned());
-        self.conn.execute(
-            "INSERT INTO store_meta (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![META_SYNC_PAIRED_PEERS, json],
-        )?;
-        Ok(())
-    }
-
     /// Exports portable user-authored state (playlists, favorites, overlays,
     /// custom groups, and watch history) for peer-to-peer sync.
     ///
@@ -169,6 +84,7 @@ fn validate_sync_limits(state: &SyncState) -> Result<()> {
         || state.watch_history.len() > MAX_SYNC_ITEMS
         || state.channel_watch_time.len() > MAX_SYNC_ITEMS
         || state.vod_progress.len() > MAX_SYNC_ITEMS
+        || state.parental.locks.len() > MAX_SYNC_ITEMS
     {
         return Err(StoreError::Unavailable("sync_limit_exceeded"));
     }
@@ -250,6 +166,8 @@ fn export_sync_state_in(conn: &Connection, scope: SyncScope) -> Result<SyncState
             });
         }
     }
+
+    state.parental.locks = export_locks(conn, scope, &uid_by_id)?;
 
     if scope.playlists {
         let mut stmt = conn.prepare(
@@ -553,6 +471,86 @@ fn export_sync_state_in(conn: &Connection, scope: SyncScope) -> Result<SyncState
     Ok(state)
 }
 
+/// Everything locked by hand. Categories the provider marks as adult lock
+/// themselves on every device.
+fn export_locks(
+    conn: &Connection,
+    scope: SyncScope,
+    uid_by_id: &HashMap<i64, String>,
+) -> Result<Vec<SyncedLock>> {
+    // The user's own groups have other IDs on another device, so they go by
+    // name. Where the groups stay behind, their channels are locked instead.
+    let groups = if scope.favorites_and_organization {
+        "SELECT b.source_id, b.kind, 'custom:' || g.name FROM parental_blocks b
+         JOIN custom_groups g ON g.source_id = b.source_id AND b.content_id = 'custom:' || g.id
+         WHERE b.blocked = 1 AND b.kind = 'group'"
+    } else {
+        "SELECT b.source_id, 'live', m.channel_id FROM parental_blocks b
+         JOIN custom_groups g ON g.source_id = b.source_id AND b.content_id = 'custom:' || g.id
+         JOIN custom_group_members m ON m.group_id = g.id
+         WHERE b.blocked = 1 AND b.kind = 'group'"
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT source_id, kind, content_id FROM parental_blocks
+         WHERE blocked = 1 AND NOT (kind = 'group' AND content_id LIKE 'custom:%')
+         UNION SELECT source_id, 'live', channel_id FROM channel_overlays WHERE blocked = 1
+         UNION {groups}"
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get::<_, String>(2)?))
+    })?;
+    let mut locks = Vec::new();
+    for row in rows {
+        let (source_id, kind, content_id) = row?;
+        if let Some(source_uid) = uid_by_id.get(&source_id) {
+            locks.push(SyncedLock {
+                source_uid: source_uid.clone(),
+                kind,
+                content_id,
+            });
+        }
+    }
+    Ok(locks)
+}
+
+/// Adds locks. One that was lifted on this device stays lifted.
+fn apply_locks(
+    tx: &Transaction<'_>,
+    locks: &[SyncedLock],
+    id_by_uid: &HashMap<String, i64>,
+) -> Result<bool> {
+    let mut changed = false;
+    for lock in locks {
+        let Some(&source_id) = id_by_uid.get(&lock.source_uid) else {
+            continue;
+        };
+        if lock.content_id.is_empty() || crate::parental::kind(&lock.kind).is_none() {
+            continue;
+        }
+        let name = lock.content_id.strip_prefix("custom:");
+        let content_id = match name.filter(|_| lock.kind == "group") {
+            Some(name) => {
+                let group: Option<String> = tx
+                    .query_row(
+                        "SELECT 'custom:' || id FROM custom_groups WHERE source_id = ?1 AND name = ?2",
+                        params![source_id, name],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(group) = group else { continue };
+                group
+            }
+            None => lock.content_id.clone(),
+        };
+        changed |= tx.execute(
+            "INSERT INTO parental_blocks (source_id, kind, content_id, blocked)
+             VALUES (?1, ?2, ?3, 1) ON CONFLICT (source_id, kind, content_id) DO NOTHING",
+            params![source_id, lock.kind, content_id],
+        )? > 0;
+    }
+    Ok(changed)
+}
+
 fn apply_sync_state_in(
     tx: &Transaction<'_>,
     merged: &SyncState,
@@ -585,6 +583,11 @@ fn apply_sync_state_in(
         if apply_custom_groups(tx, &merged.custom_groups, &id_by_uid)? {
             result.user_data_changed = true;
         }
+    }
+
+    // After the groups they may name.
+    if apply_locks(tx, &merged.parental.locks, &id_by_uid)? {
+        result.user_data_changed = true;
     }
 
     if scope.watch_history {
@@ -966,7 +969,7 @@ fn apply_overlays(
                     custom_name = excluded.custom_name,
                     custom_number = excluded.custom_number,
                     hidden = excluded.hidden,
-                    blocked = excluded.blocked,
+                    blocked = MAX(blocked, excluded.blocked),
                     epg_mode = excluded.epg_mode,
                     epg_source = excluded.epg_source,
                     epg_channel = excluded.epg_channel,
@@ -1208,28 +1211,6 @@ fn apply_vod_progress(
     Ok(changed)
 }
 
-fn encode_hex(bytes: &[u8; 32]) -> String {
-    let mut out = String::with_capacity(64);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
-
-fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
-    let hex = hex.trim();
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, slot) in out.iter_mut().enumerate() {
-        let pair = hex.get(i * 2..i * 2 + 2)?;
-        *slot = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1298,6 +1279,89 @@ mod tests {
         assert_eq!(b_export.favorites.len(), 1);
         assert_eq!(b_export.watch_history.len(), 1);
         assert_eq!(b_export.custom_groups.len(), 2);
+    }
+
+    #[test]
+    fn locks_travel_in_every_scope_and_are_only_ever_added() {
+        use iptv_core::parental::{ContentKind as Kind, Target};
+        let lock = |source: SourceId, kind, id: &str| Target {
+            source: source.0,
+            kind,
+            id: id.to_owned(),
+        };
+        let mut from = Store::open_in_memory().unwrap();
+        let source = from
+            .add_source(&Source {
+                name: "Study".to_owned(),
+                config: SourceConfig::M3u(M3uSourceConfig {
+                    location: SecretUrl::new("https://synthetic.invalid/a.m3u"),
+                    origin: None,
+                    user_agent: None,
+                    referrer: None,
+                }),
+            })
+            .unwrap();
+        let late = from.create_custom_group(source, "Late").unwrap();
+        from.add_to_custom_group(late, &ContentId::from_stored("ch-2"))
+            .unwrap();
+        for target in [
+            lock(source, Kind::Live, "ch-1"),
+            lock(source, Kind::VodCategory, "horror"),
+            lock(source, Kind::Group, &format!("custom:{}", late.0)),
+        ] {
+            from.set_parental_blocked(&target, true).unwrap();
+        }
+
+        let playlists_only = SyncScope {
+            favorites_and_organization: false,
+            watch_history: false,
+            ..SyncScope::ALL
+        };
+        let state = from.export_sync_state(playlists_only).unwrap();
+        let mut phone = Store::open_in_memory().unwrap();
+        let (applied, _) = phone
+            .merge_and_apply_sync_state(&state, playlists_only)
+            .unwrap();
+        let at = applied.added_source_ids[0];
+        let mut blocked = phone.parental_blocks().unwrap();
+        blocked.sort();
+        let mut expected = vec![
+            lock(at, Kind::Live, "ch-1"),
+            lock(at, Kind::Live, "ch-2"),
+            lock(at, Kind::VodCategory, "horror"),
+        ];
+        expected.sort();
+        assert_eq!(
+            blocked, expected,
+            "the group stayed behind, its lock did not"
+        );
+
+        // Its own locked group stays a group's lock when others come in.
+        let mine = phone.create_custom_group(at, "Mine").unwrap();
+        phone
+            .add_to_custom_group(mine, &ContentId::from_stored("ch-3"))
+            .unwrap();
+        let own = lock(at, Kind::Group, &format!("custom:{}", mine.0));
+        phone.set_parental_blocked(&own, true).unwrap();
+        phone
+            .merge_and_apply_sync_state(&state, playlists_only)
+            .unwrap();
+        let alone = lock(at, Kind::Live, "ch-3");
+        assert!(!phone.parental_target_blocked(&alone).unwrap());
+
+        // Here, the groups are numbered differently.
+        let state = from.export_sync_state(SyncScope::ALL).unwrap();
+        phone
+            .set_parental_blocked(&lock(at, Kind::Live, "ch-1"), false)
+            .unwrap();
+        phone
+            .merge_and_apply_sync_state(&state, SyncScope::ALL)
+            .unwrap();
+        let groups = phone.custom_groups(at).unwrap();
+        let late = groups.iter().find(|g| g.name == "Late").unwrap().id;
+        assert!(phone.parental_custom_group_blocked(late).unwrap());
+        let lifted = lock(at, Kind::Live, "ch-1");
+        assert!(!phone.parental_target_blocked(&lifted).unwrap());
     }
 
     #[test]
@@ -1377,41 +1441,34 @@ mod tests {
         assert!(device_b.sources().unwrap().is_empty());
     }
 
-    #[test]
-    fn identity_key_and_paired_peers_persist_in_store_meta() {
-        let mut store = Store::open_in_memory().unwrap();
-        assert!(store.sync_identity_key().unwrap().is_none());
-
-        let key = [0x42; 32];
-        store.save_sync_identity_key(&key).unwrap();
-        assert_eq!(store.sync_identity_key().unwrap(), Some(key));
-
-        let peer = PairedPeer {
-            endpoint_id: "synthetic-peer-1".to_owned(),
-            device_name: "Tablet".to_owned(),
-            relay_url: Some("https://relay.synthetic.invalid/".to_owned()),
-            last_synced_at: Some(1234),
-        };
-        let peers = store.upsert_paired_sync_peer(peer.clone()).unwrap();
-        assert_eq!(peers, vec![peer]);
-
-        let peers = store.remove_paired_sync_peer("synthetic-peer-1").unwrap();
-        assert!(peers.is_empty());
-    }
-
     #[cfg(not(target_family = "wasm"))]
     #[test]
-    fn backup_snapshot_strips_sync_identity_key() {
+    fn backup_snapshot_strips_the_sync_identity_of_earlier_betas() {
         let dir = tempfile::tempdir().unwrap();
         let live_path = dir.path().join("live.sqlite");
         let snap_path = dir.path().join("snap.sqlite");
 
-        let mut store = Store::open(&live_path).unwrap();
-        store.save_sync_identity_key(&[0x77; 32]).unwrap();
+        let store = Store::open(&live_path).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO store_meta (key, value) VALUES
+                 ('sync.identity_key', 'synthetic'), ('sync.paired_peers', '[]')",
+                [],
+            )
+            .unwrap();
         store.snapshot_to(&snap_path).unwrap();
 
-        let restored = Store::open(&snap_path).unwrap();
-        assert!(restored.sync_identity_key().unwrap().is_none());
+        let left: i64 = Store::open(&snap_path)
+            .unwrap()
+            .conn
+            .query_row(
+                "SELECT count(*) FROM store_meta WHERE key LIKE 'sync.%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

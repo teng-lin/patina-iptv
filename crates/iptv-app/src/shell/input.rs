@@ -506,8 +506,8 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
             }
         });
     }
-    // Back on a PC keyboard: Escape is the platform's (NSH), Backspace ours
-    // (it does not fire while a text field edits).
+    // Back on a PC keyboard: Backspace here (it does not fire while a text
+    // field edits), Escape in `back::bind_back`.
     on_key("backspace", move |_| {
         if number::backspace(ui) {
             return;

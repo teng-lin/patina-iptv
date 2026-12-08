@@ -1462,6 +1462,17 @@ fn playlist_reorder_from_settings_and_guide_restores_expansion_and_visibility() 
     crate::personalization::saved_settings(&mut app, &settings_path, sort_is("manual"));
     restored(&mut app);
     assert_eq!(persisted(), [beta, alpha, gamma]);
+    // The headings trade places after the save: a click before that meets Beta.
+    step(app.wait_until(
+        "Beta reordered above Alpha",
+        Duration::from_secs(5),
+        |screen| {
+            let texts = screen.texts();
+            let alpha = texts.iter().position(|t| *t == "Alpha");
+            let beta = texts.iter().position(|t| *t == "Beta");
+            matches!((alpha, beta), (Some(a), Some(b)) if b < a)
+        },
+    ));
     step(app.right_click("id:guide-groups >> role:tab[Alpha]"));
     step(app.wait_for("id:playlist-menu-panel >> role:header[Alpha]"));
     step(app.wait_for("id:playlist-menu-panel >> text:Playlist order: Custom order"));

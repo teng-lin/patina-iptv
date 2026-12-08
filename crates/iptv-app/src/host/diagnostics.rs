@@ -220,7 +220,7 @@ impl DiagnosticLogger {
 
 impl log::Log for DiagnosticLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        if DiagnosticLog::accepts(metadata.level()) {
+        if DiagnosticLog::accepts(metadata.level(), metadata.target()) {
             return true;
         }
         self.inner
@@ -230,7 +230,7 @@ impl log::Log for DiagnosticLogger {
     }
 
     fn log(&self, record: &log::Record<'_>) {
-        let accepts_ring = DiagnosticLog::accepts(record.level());
+        let accepts_ring = DiagnosticLog::accepts(record.level(), record.target());
         let inner = self
             .inner
             .read()
