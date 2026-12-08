@@ -404,6 +404,8 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
     step(app.wait_for("text:Delete “Beta”?"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(10)));
+    step(app.wait_for(&row("Alpha")));
     step(app.wait_for_gone(&row("Beta"), Duration::from_secs(10)));
     // The playlist that stays keeps its one row; the commands follow it.
     assert_eq!(
@@ -412,7 +414,6 @@ fn all_playlists_row_identity_follows_playlist_deletion() {
             .unwrap(),
         1
     );
-    step(app.wait_for(&row("Alpha")));
     step(app.wait_for("id:settings-content >> text:Add a playlist"));
 }
 
@@ -1091,19 +1092,28 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     assert!(load().source(gamma).unwrap().is_some());
     step(app.press(settings_delete));
     step(app.press(&format!("{confirmation} >> text:Delete")));
+    step(app.wait_for_gone(confirmation, Duration::from_secs(8)));
+    step(app.wait_for(&row("Alpha")));
     step(app.wait_for_gone(settings_delete, Duration::from_secs(8)));
     step(app.wait_for_gone(&row("Gamma"), Duration::from_secs(8)));
     assert!(!app.screen().matches(&row("Beta")).unwrap());
-    step(app.wait_for(&row("Alpha")));
     assert!(load().source(gamma).unwrap().is_none());
     assert_eq!(load().sources().unwrap()[0].id, alpha);
-    assert!(!load().all_playlists().unwrap());
+    step(app.wait_outside(
+        "single-playlist mode was persisted",
+        Duration::from_secs(5),
+        || load().all_playlists().is_ok_and(|combined| !combined),
+    ));
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.open_guide_groups());
     step(app.wait_for("id:guide-groups >> role:tab[All channels]"));
     step(app.wait_for("id:guide-groups >> role:tab[News]"));
-    assert!(!app.shows("id:guide-groups >> role:tab[All playlists]"));
-    assert!(!app.shows(alpha_heading));
+    assert!(
+        !app.screen()
+            .matches("id:guide-groups >> role:tab[All playlists]")
+            .unwrap()
+    );
+    assert!(!app.screen().matches(alpha_heading).unwrap());
 }
 
 #[test]
@@ -2791,6 +2801,9 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
     step(app.wait_for(&format!("text:Delete “{deleted_name}”?")));
     step(app.press_key("down"));
     step(app.press_key("enter"));
+    // The task hides the Settings rows while the deletion is still pending.
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(10)));
+    step(app.wait_for(&row(kept_name)));
     step(app.wait_for_gone(&row(deleted_name), Duration::from_secs(10)));
     step(app.press("id:settings-content >> role:button[Close]"));
 
@@ -2800,7 +2813,10 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
             Duration::from_secs(20),
         ));
         step(app.wait_for(&format!("id:guide-row >> text:{}", kept_groups[1].1)));
-        assert!(!app.shows(&format!("id:guide-row >> text:{deleted_channel}")));
+        step(app.wait_for_gone(
+            &format!("id:guide-row >> text:{deleted_channel}"),
+            Duration::from_secs(10),
+        ));
         step(app.wait_for("id:guide-header-source"));
         step(app.wait_for(&format!(
             "id:guide-header-details >> text:{kept_name} · {}",
@@ -2817,9 +2833,13 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
             "id:guide-groups >> role:tab[{}]",
             kept_groups[1].0
         )));
-        assert!(!app.shows("id:guide-groups >> role:tab[All playlists]"));
-        assert!(!app.shows(&format!("id:guide-groups >> role:tab[{kept_name}]")));
-        assert!(!app.shows(&format!("id:guide-groups >> text:    {}", kept_groups[0].0)));
+        for absent in [
+            "id:guide-groups >> role:tab[All playlists]".to_owned(),
+            format!("id:guide-groups >> role:tab[{kept_name}]"),
+            format!("id:guide-groups >> text:/^    {}$/", kept_groups[0].0),
+        ] {
+            assert!(!app.screen().matches(&absent).unwrap(), "{absent}");
+        }
 
         // Selecting the second surviving group updates both the rows and source label.
         step(app.press(&format!(
@@ -2835,13 +2855,15 @@ fn assert_flattened_after_deleting(home: &crate::isolated::Home, delete_first: b
         )));
     };
 
-    assert!(
-        !crate::isolated::open_database(&path)
-            .unwrap()
-            .all_playlists()
-            .unwrap(),
-        "deleting down to one playlist must persist all_playlists = false"
-    );
+    step(app.wait_outside(
+        "single-playlist mode was persisted",
+        Duration::from_secs(5),
+        || {
+            crate::isolated::open_database(&path)
+                .and_then(|store| store.all_playlists())
+                .is_ok_and(|combined| !combined)
+        },
+    ));
     verify_flat(&mut app);
 
     // Restarting must open directly in flat single-playlist mode.

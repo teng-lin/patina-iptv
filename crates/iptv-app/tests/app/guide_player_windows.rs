@@ -1080,6 +1080,7 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
         }),
     );
     step(app.wait_for(&format!("id:{root} >> label:Video")));
+    step(app.pause_clock());
 
     // Auxiliary window: trigger toast, reveal play bar with pointer, verify
     // bar panel itself stayed at safe_bottom + BAR_BOTTOM_MARGIN (20dp) and
@@ -1199,9 +1200,8 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
         "lowered main toast clears safe_bottom + 28dp: actual={lowered_bottom}, bubble={lowered:?}"
     );
 
-    // Narrow viewport with asymmetric horizontal safe areas: commit an
-    // unknown channel number to trigger a longer toast and verify the bubble
-    // wraps within [safe.left + 16*scale, width - safe.right - 16*scale].
+    // Extend the number toast in the narrow viewport and verify its bubble
+    // stays within [safe.left + 16*scale, width - safe.right - 16*scale].
     let narrow_w = 360.0_f32;
     let narrow_h = 740.0_f32;
     step(app.set_viewport(Size::new(px(narrow_w), px(narrow_h))));
@@ -1209,10 +1209,8 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
     step(app.press_key("9"));
     step(app.press_key("9"));
     step(app.press_key("9"));
-    app.clock()
-        .advance_to(app.clock().now() + Duration::from_secs(2));
-    app.settle();
-    step(app.wait_for("id:app-notice >> id:toast-bubble"));
+    step(app.fast_forward(Duration::from_secs(2)));
+    step(app.wait_for("id:app-notice >> text:1999"));
     let narrow_scale = desktop_scale(narrow_w, narrow_h);
     let edge = (16.0 * narrow_scale).round();
     let wrapped = bounds_of(&app, "id:app-notice >> id:toast-bubble");

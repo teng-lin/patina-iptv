@@ -159,6 +159,7 @@ fn manage_playlists_is_offered_for_hidden_sources_and_disappears_when_empty() {
     step(app.open_playlist_actions("Synthetic personalization"));
     step(app.press("id:playlist-actions-list >> text:Delete"));
     step(app.press("id:playlist-delete-confirmation >> text:Delete"));
+    step(app.wait_for_gone("id:playlists-task", Duration::from_secs(5)));
     step(app.wait_for_gone(manage, Duration::from_secs(5)));
     step(app.wait_for("id:settings-content >> text:Add a playlist"));
     assert!(
@@ -612,8 +613,13 @@ fn deleting(t: &mut T) {
     t.press("text:Keep it");
     t.gone("text:Delete “Linked”?", 2);
     t.press("id:playlist-menu-panel >> text:Delete");
-    t.press("text:Delete");
-    t.gone("text:Linked", 5);
+    t.press("id:playlist-delete-confirmation >> text:Delete");
+    t.gone("id:playlist-menu-panel", 5);
+    t.wait(
+        "id:settings-content >> role:checkbox[/^Synthetic Renamed · /]",
+        5,
+    );
+    t.gone("id:settings-content >> role:checkbox[/^Linked · /]", 5);
     assert!(!t.shows("text:Reorder playlists"), "one playlist left");
     actions(t, "Synthetic Renamed");
     t.press("text:Delete");
