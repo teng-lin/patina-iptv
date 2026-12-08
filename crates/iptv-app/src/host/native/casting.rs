@@ -1016,8 +1016,6 @@ impl Playing {
                 // The OS controls and the app may both stop this media. Keep one
                 // joined retirement and one receiver result even if a waiter drops.
                 tokio::spawn(async move {
-                    #[cfg(target_os = "android")]
-                    let _service = service;
                     if let Some(relay) = relay {
                         retire_relay(&relay).await;
                     }
@@ -1026,6 +1024,8 @@ impl Playing {
                         Some(session) => stop_remote(session, retire).await.map_err(|_| stop_error),
                         None => Ok(()),
                     };
+                    #[cfg(target_os = "android")]
+                    drop(service);
                     publish.send_replace(Some(result));
                 });
                 outcome

@@ -228,7 +228,7 @@ impl CastPort for LiveCastPort {
         Box::pin(async move { rt.replace_native_cast().await })
     }
 
-    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>> {
+    fn replace_network_cast(&self) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move { rt.replace_network_cast().await })
     }

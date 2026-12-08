@@ -572,22 +572,32 @@ impl Runtime {
     }
     /// Stop the current network media before a new load on the same receiver.
     /// The receiver application stays open for the replacement.
-    pub async fn replace_network_cast(&self) -> Result<(), Error> {
+    pub async fn replace_network_cast(&self) -> CastObservation<()> {
         let remote = self
             .cast
             .active
             .borrow()
             .as_ref()
             .filter(|active| matches!(active.receiver, Target::Network(_)))
-            .map(|active| active.remote.clone())
-            .ok_or(Error::Unavailable)?;
+            .map(|active| active.remote.clone());
+        let Some(remote) = remote else {
+            return CastObservation {
+                result: Err(Error::Unavailable),
+                viewer_stopped: false,
+            };
+        };
         let worker = remote.clone();
         let result = self
             .spawn_network(async move { worker.stop_for_replacement().await })
-            .await
-            .map_err(|_| Error::Unknown)?;
-        self.clear_cast(&remote);
-        result
+            .await;
+        let result = result.map_err(|_| Error::Unknown).and_then(|result| {
+            self.clear_cast(&remote);
+            result
+        });
+        CastObservation {
+            result,
+            viewer_stopped: remote.viewer_stopped(),
+        }
     }
     /// Retire the old media before a channel replacement while keeping the
     /// native player's selected route. Explicit Stop always disconnects it.

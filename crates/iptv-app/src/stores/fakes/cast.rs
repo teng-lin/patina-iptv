@@ -258,13 +258,16 @@ impl CastPort for FakeCastPort {
         })
     }
 
-    fn replace_network_cast(&self) -> BoxFuture<Result<(), Error>> {
+    fn replace_network_cast(&self) -> BoxFuture<iptv_runtime::cast::CastObservation<()>> {
         let state = Rc::clone(&self.state);
         Box::pin(async move {
             state
                 .replaced_network_casts
                 .set(state.replaced_network_casts.get() + 1);
-            Ok(())
+            iptv_runtime::cast::CastObservation {
+                result: Ok(()),
+                viewer_stopped: false,
+            }
         })
     }
 

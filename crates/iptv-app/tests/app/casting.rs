@@ -2848,9 +2848,104 @@ fn a_failed_cast_scan_keeps_tvs_found_before_the_failure() {
     *fake.discovery_error.lock().unwrap() = Some(Error::Unknown);
     open_cast(app);
     step(app.wait_for(generated_tv_row(false)));
+    step(app.back());
+    step(app.wait_for_gone(generated_tv_row(false), Duration::from_secs(10)));
+    open_cast(app);
+    step(app.wait_for(generated_tv_row(false)));
     release.send(()).unwrap();
     step(app.wait_for("text:Could not look for TVs."));
     assert!(app.screen().matches(generated_tv_row(false)).unwrap());
+}
+
+fn viewer_stop_during_cast_replacement(home: crate::isolated::Home, different_receiver: bool) {
+    let fake = FakeCast {
+        extra_airplay: different_receiver,
+        ..FakeCast::default()
+    };
+    let mut fixture = select_generated_tv(home, &fake);
+    let app = &mut fixture.app;
+    open_cast(app);
+    let reply = fake.hold_next_command();
+    if different_receiver {
+        let row = "id:chooser-items >> text:Generated AirPlay · AirPlay";
+        step(app.wait_for(row));
+        step(app.press(row));
+    } else {
+        step(app.press("id:play-bar-next-channel"));
+    }
+    step(
+        app.wait_outside("retiring old cast", Duration::from_secs(10), || {
+            count(&fake, "disconnected at stop") == 1
+        }),
+    );
+    take_handoff_writes();
+    fake.viewer_stopped.store(true, Ordering::SeqCst);
+    reply.send(()).unwrap();
+    step(
+        app.wait_outside("handoff settled", Duration::from_secs(10), || {
+            !iptv_app::cast_busy()
+        }),
+    );
+    assert!(take_handoff_writes().contains(&CastHandoffWrite::ClearPlaying));
+    assert_eq!(count(&fake, "load"), 1);
+    assert_eq!(count(&fake, "allow"), 1);
+    assert!(!iptv_app::player_has_source(0));
+    assert!(!app.screen().matches("id:cast-ended-status").unwrap());
+}
+
+#[test]
+fn a_system_stop_during_a_channel_change_keeps_playback_stopped() {
+    let Some(home) = isolated!() else { return };
+    viewer_stop_during_cast_replacement(home, false);
+}
+
+#[test]
+fn a_system_stop_during_a_receiver_change_keeps_playback_stopped() {
+    let Some(home) = isolated!() else { return };
+    viewer_stop_during_cast_replacement(home, true);
+}
+
+#[test]
+fn a_system_stop_seen_while_preparing_cancels_the_replacement() {
+    let Some(home) = isolated!() else { return };
+    let fake = FakeCast::default();
+    let mut fixture = select_generated_tv(home, &fake);
+    let app = &mut fixture.app;
+    open_cast(app);
+    let (release, held) = tokio::sync::oneshot::channel();
+    *fake.held_prepare.lock().unwrap() = Some(held);
+    step(app.press("id:play-bar-next-channel"));
+    step(
+        app.wait_outside("preparing replacement", Duration::from_secs(10), || {
+            count(&fake, "connecting") == 1
+        }),
+    );
+    take_handoff_writes();
+    fake.viewer_stopped.store(true, Ordering::SeqCst);
+    fake.states
+        .lock()
+        .unwrap()
+        .push_back(Ok(RemoteState::Ended));
+    let mut cleared = false;
+    step(app.wait_outside(
+        "the monitor cleared the cast",
+        Duration::from_secs(10),
+        || {
+            cleared |= take_handoff_writes().contains(&CastHandoffWrite::ClearPlaying);
+            cleared
+        },
+    ));
+    // The canceled preparation may already have dropped its receiver.
+    let _ = release.send(());
+    step(
+        app.wait_outside("handoff settled", Duration::from_secs(10), || {
+            !iptv_app::cast_busy()
+        }),
+    );
+    assert_eq!(count(&fake, "load"), 1);
+    assert_eq!(count(&fake, "allow"), 1);
+    assert!(!iptv_app::player_has_source(0));
+    assert!(!app.screen().matches("id:cast-ended-status").unwrap());
 }
 
 #[test]
