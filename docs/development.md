@@ -205,7 +205,7 @@ given, and saves the screen:
 ```sh
 # Into the grid, play the channel, open the player, show the play bar, move right.
 tools/ui-shot.py app play-bar Return Return wait:5 Return wait:2 Return shot:bar Right
-# target/ui-shots/app-play-bar-bar@1280x720.png and app-play-bar@1280x720.png
+# target/ui-shots/app-play-bar.bar@1280x720.png and app-play-bar@1280x720.png
 ```
 
 A step is a key (`Return`, `Down`, `Escape`, `m`: a keysym name),

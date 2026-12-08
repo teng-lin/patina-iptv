@@ -19,7 +19,7 @@ and replaces it after each successful build.
 example), follows the steps and saves target/ui-shots/app-<NAME>@<size>.png.
 A step is a key to press (Return, Down, Escape, m: a keysym name),
 `wait:SECONDS`, or `shot:LABEL` for one more picture on the way,
-app-<NAME>-<LABEL>@<size>.png. Channels play the synthetic streams of
+app-<NAME>.<LABEL>@<size>.png. Channels play the synthetic streams of
 fixtures/hls (tools/make-hls-fixtures.sh), or of `--streams DIR`.
 
 The preview runs in a headless sway session with a private home, runtime
@@ -36,6 +36,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -45,6 +46,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = "page_state"
@@ -117,15 +119,32 @@ def parse_size(text):
 
 
 def png_size(path):
-    """A PNG file's (width, height), or None when it is not a whole PNG."""
+    """A PNG file's (width, height), or None when it is not a whole PNG with every row of its image."""
     data = Path(path).read_bytes()
-    head = data[:24]
-    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
         return None
+    chunks, at = [], 8
+    while at + 12 <= len(data):
+        length = struct.unpack_from(">I", data, at)[0]
+        chunks.append((data[at + 4 : at + 8], data[at + 8 : at + 8 + length]))
+        at += 12 + length
     # The closing chunk: a writer stopped halfway never got to it.
-    if not data.endswith(b"\0\0\0\0IEND\xaeB`\x82"):
+    if at != len(data) or not data.endswith(b"\0\0\0\0IEND\xaeB`\x82") or chunks[0][0] != b"IHDR" or len(chunks[0][1]) != 13:
         return None
-    return struct.unpack(">II", head[16:24])
+    width, height, depth, color, _, _, interlaced = struct.unpack(">IIBBBBB", chunks[0][1])
+    # Samples in a pixel, by colour type. GTK and grim write whole bytes and
+    # do not interlace.
+    samples = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+    if samples is None or depth not in (8, 16) or interlaced:
+        return None
+    try:
+        rows = zlib.decompress(b"".join(body for kind, body in chunks if kind == b"IDAT"))
+    except zlib.error:
+        return None
+    # Each row is a filter byte and its pixels.
+    if len(rows) != height * (1 + (width * samples * depth + 7) // 8):
+        return None
+    return width, height
 
 
 def picture(out, state, size):
@@ -349,6 +368,7 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 """
 
 
+
 def session_exports(session, current):
     """What the runner sets itself: all that differs from `current`, and the player's path always.
 
@@ -428,13 +448,14 @@ def end_session(work):
 
 
 def session_directory():
-    """A new directory for a session's files, short enough for its sockets.
+    """A new directory for a session's files, with a short and plain path.
 
     A Unix socket's path holds about a hundred characters, and the runtime
-    directory's sockets add about fifty to this one.
+    directory's sockets add about fifty to this one. The path also goes into
+    sway's and the bus's configuration, where a space or an & means something.
     """
     work = tempfile.mkdtemp(prefix="ui-shot-")
-    if len(work) > 48:
+    if len(work) > 48 or not re.fullmatch(r"[A-Za-z0-9/._-]+", work):
         os.rmdir(work)
         work = tempfile.mkdtemp(prefix="ui-shot-", dir="/tmp")
     return Path(work)
@@ -510,7 +531,31 @@ def discard(path, before):
     One that another run has put there since is that run's result, and stays.
     """
     if before is not None and identity(path) == before:
-        Path(path).unlink(missing_ok=True)
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError as error:
+            # Such as a folder, or another user's file: say so, and go on to the rest.
+            print(f"  cannot remove the older {Path(path).name}: {error.strerror}", file=sys.stderr)
+
+
+def publish(moves):
+    """Moves each checked picture to its place: all of `moves` ((staged, path) pairs), or none.
+
+    Returns None, or why they could not be moved.
+    """
+    placed = []
+    # A request to end waits, so it cannot leave half of them either.
+    with undisturbed():
+        for staged, path in moves:
+            ours = identity(staged)
+            try:
+                os.replace(staged, path)
+            except OSError as error:
+                for other, identified in placed:
+                    discard(other, identified)
+                return f"cannot save {path.name}: {error.strerror}"
+            placed.append((path, ours))
+    return None
 
 
 def shown(path):
@@ -536,8 +581,8 @@ def render(binary, states, sizes, out, runtime):
         for index, (state, size, path) in enumerate(wanted):
             code, millis = done.get(index, (None, None))
             actual = staged_size(staged[index])
-            if code == 0 and actual == size:
-                os.replace(staged[index], path)
+            unsaved = None
+            if code == 0 and actual == size and (unsaved := publish([(staged[index], path)])) is None:
                 print(f"saved {shown(path)}  ({millis / 1000:.1f} s)")
                 # Such as a page that was still drawing when its time ran out.
                 for line in logs[index].splitlines():
@@ -550,6 +595,8 @@ def render(binary, states, sizes, out, runtime):
                 reason = failure(code, JOB_SECONDS)
             elif actual is None:
                 reason = "wrote no picture"
+            elif unsaved:
+                reason = unsaved
             else:
                 reason = f"picture is {actual[0]}x{actual[1]}"
             print(f"FAILED {state} at {size[0]}x{size[1]}: {reason}", file=sys.stderr)
@@ -592,7 +639,9 @@ def app_pictures(out, name, size, steps):
             if value in paths:
                 # The second would replace the first under one file name.
                 raise SystemExit(f"shot:{value} is used twice; give each picture its own label")
-            paths[value] = picture(out, f"app-{name}-{value}", size)
+            # A dot, which neither part can hold: `demo shot:open` and
+            # `demo-open` are different pictures.
+            paths[value] = picture(out, f"app-{name}.{value}", size)
     return paths
 
 
@@ -721,11 +770,13 @@ def run_app(binary, args, runtime):
         else:
             for label, actual in wrong.items():
                 print(f"FAILED {pictures[label].name}: {'wrote no whole picture' if actual is None else 'wrong size'}", file=sys.stderr)
+        if not failed and (unsaved := publish([(staged[label], path) for label, path in pictures.items()])):
+            failed = True
+            print(f"FAILED {args.name}: {unsaved}", file=sys.stderr)
         for label, path in pictures.items():
             if failed:
                 discard(path, before[label])
             else:
-                os.replace(staged[label], path)
                 print(f"saved {shown(path)}")
     if failed:
         for line in logs[0].splitlines()[-12:]:

@@ -23,11 +23,15 @@ shot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shot)
 
 
-def png(width, height):
-    """The smallest file with a PNG's header for that size and its closing chunk."""
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    chunk = b"IHDR" + header
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(header)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + b"\0\0\0\0IEND\xaeB`\x82"
+def png(width, height, rows=None):
+    """A black picture of that size, or one that holds only `rows` rows."""
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    pixels = bytes((1 + width * 4) * (height if rows is None else rows))
+    image = chunk(b"IDAT", zlib.compress(pixels)) if pixels else b""
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + image + chunk(b"IEND", b"")
 
 
 class Sizes(unittest.TestCase):
@@ -193,6 +197,17 @@ class Isolation(unittest.TestCase):
         self.assertIn("<listen>unix:dir=/tmp/work/runtime</listen>", config)
         self.assertNotIn("servicedir", config)
 
+    def test_the_sessions_files_have_a_path_its_configurations_can_hold(self):
+        for name in ("A&B", "a run", "long" * 20):
+            with tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory, name)
+                parent.mkdir()
+                with mock.patch.object(shot.tempfile, "tempdir", str(parent)):
+                    work = shot.session_directory()
+                work.rmdir()
+                self.assertEqual(work.parent, Path("/tmp"), name)
+                self.assertEqual(os.listdir(parent), [], name)
+
     def test_the_ids_matched_here_are_the_previews_own(self):
         examples = Path(__file__).resolve().parents[2] / "crates/iptv-app/examples"
         self.assertIn(f'"{shot.APP_ID}"', (examples / "page_state.rs").read_text())
@@ -258,12 +273,25 @@ class Publishing(unittest.TestCase):
             path.write_bytes(png(1280, 720)[:-5])
             self.assertIsNone(shot.png_size(path))
 
+    def test_a_picture_without_all_of_its_image_is_not_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "empty.png")
+            for rows in (0, 719):
+                path.write_bytes(png(1280, 720, rows=rows))
+                self.assertIsNone(shot.png_size(path), rows)
+            # No bits in a pixel: rows of filter bytes alone would add up.
+            header = struct.pack(">IIBBBBB", 2, 2, 0, 6, 0, 0, 0)
+            image = zlib.compress(bytes(2))
+            chunks = b"".join(struct.pack(">I", len(body)) + kind + body + bytes(4) for kind, body in ((b"IHDR", header), (b"IDAT", image)))
+            path.write_bytes(png(2, 2)[:8] + chunks + png(2, 2)[-12:])
+            self.assertIsNone(shot.png_size(path))
+
     @unittest.skipUnless(sys.platform == "linux", "the tool runs on Linux")
     def test_an_interrupted_build_takes_its_children_with_it(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix="a run ") as directory:
             note = Path(directory, "child")
             # The child ignores the polite request, and outlives its parent.
-            script = f"(trap '' TERM; echo $BASHPID > {note}.new; mv {note}.new {note}; while :; do sleep 0.1; done) & wait"
+            script = """(trap '' TERM; echo $BASHPID > "$1.new"; mv "$1.new" "$1"; while :; do sleep 0.1; done) & wait"""
             before = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
 
             def interrupt():
@@ -276,7 +304,7 @@ class Publishing(unittest.TestCase):
             waiter.start()
             try:
                 with self.assertRaises(KeyboardInterrupt):
-                    shot.run_group(["bash", "-c", script])
+                    shot.run_group(["bash", "-c", script, "bash", str(note)])
             finally:
                 waiter.join()
                 signal.signal(signal.SIGALRM, before)
@@ -471,7 +499,7 @@ class Results(unittest.TestCase):
     def test_a_script_that_ran_to_its_end_saves_every_picture(self):
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(self.app(out, self.STEPS, 0), 0)
-            self.assertEqual(sorted(os.listdir(out)), ["app-demo-bar@1280x720.png", "app-demo@1280x720.png"])
+            self.assertEqual(sorted(os.listdir(out)), ["app-demo.bar@1280x720.png", "app-demo@1280x720.png"])
 
     def test_a_script_that_did_not_reach_its_end_keeps_no_picture(self):
         for code in (1, 124, 137, None):
@@ -485,6 +513,23 @@ class Results(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             self.assertEqual(self.app(out, self.STEPS, 0, written=("bar",)), 1)
             self.assertEqual(os.listdir(out), [])
+            # The one that is missing may also come after one that is there.
+            self.assertEqual(self.app(out, self.STEPS, 0, written=("",)), 1)
+            self.assertEqual(os.listdir(out), [])
+
+    def test_pictures_that_cannot_all_be_moved_in_are_not_saved(self):
+        with tempfile.TemporaryDirectory() as out:
+            Path(out, "app-demo@1280x720.png").write_bytes(png(*self.SIZE))
+            # In the way of the second picture, after the first has moved.
+            Path(out, "app-demo.bar@1280x720.png").mkdir()
+            self.assertEqual(self.app(out, self.STEPS, 0), 1)
+            self.assertEqual(os.listdir(out), ["app-demo.bar@1280x720.png"])
+
+    def test_a_rendered_picture_that_cannot_be_moved_in_fails_alone(self):
+        with tempfile.TemporaryDirectory() as out:
+            Path(out, "a@1280x720.png").mkdir()
+            self.assertEqual(self.render(out, ["a", "b"], [self.SIZE], [0, 0])[0], 1)
+            self.assertTrue(Path(out, "b@1280x720.png").is_file())
 
 
 class CommandLine(unittest.TestCase):
@@ -609,7 +654,9 @@ class AppScript(unittest.TestCase):
     def test_each_named_picture_and_the_last_one_get_a_file(self):
         steps = [("key", "Return"), ("shot", "open"), ("key", "Down")]
         pictures = shot.app_pictures("out", "play-bar", (1280, 720), steps)
-        self.assertEqual(pictures, {"": Path("out/app-play-bar@1280x720.png"), "open": Path("out/app-play-bar-open@1280x720.png")})
+        self.assertEqual(pictures, {"": Path("out/app-play-bar@1280x720.png"), "open": Path("out/app-play-bar.open@1280x720.png")})
+        # Another script's last picture is not this one's named picture.
+        self.assertNotIn(shot.app_pictures("out", "play-bar-open", (1280, 720), [])[""], pictures.values())
 
     def test_the_whole_app_fills_the_hidden_output(self):
         config = shot.sway_config((1920, 1080), Path("/tmp/run.sh"))
