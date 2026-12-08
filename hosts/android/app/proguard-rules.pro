@@ -18,18 +18,44 @@
     static *** pause(...);
     static *** cancel(...);
 }
+-keep,allowoptimization class com.longbridge.nsh.Permissions {
+    static *** states(...);
+    static *** request(...);
+}
+-keep,allowoptimization class com.longbridge.nsh.Activities {
+    static *** start(...);
+    static *** canStart(...);
+    static *** outputFile(...);
+    static *** contentUri(...);
+}
+-keep,allowoptimization class com.longbridge.nsh.Picker {
+    static *** probe(...);
+    static *** encode(...);
+}
+-keep,allowoptimization class com.longbridge.nsh.NativeProxy {
+    static *** create(...);
+}
+-keep,allowoptimization class com.longbridge.nsh.NativeReceiver {
+    static *** register(...);
+    static *** unregister(...);
+}
 -keep,allowoptimization class com.longbridge.nsh.NshView {
     void submit(byte[], java.lang.Object[], long);
     void reportError(java.lang.String);
     byte[] readAsset(java.lang.String);
     void requestJsFrame();
     void runMainThreadTasks();
+    void keyboardSettled();
+    android.view.View nativeView(int);
+    android.app.Activity presentingActivity();
     void shaderFrame(int, java.nio.ByteBuffer, int, int, boolean, float);
+    boolean[] shadersInSight(int[]);
     void appStopped();
     void hostMessage(java.lang.String, java.lang.String, long);
     void openUrlMessage(java.lang.String, long);
     void devStatus(java.lang.String);
     void devError(java.lang.String, java.lang.String, boolean);
+    void usePackageAssets(java.lang.String);
 }
 -keepclassmembers,allowoptimization class com.longbridge.nsh.SelectableView {
     java.lang.String copiedText(int, int, int);

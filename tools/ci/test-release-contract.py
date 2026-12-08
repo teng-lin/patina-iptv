@@ -432,6 +432,52 @@ class Candidate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.candidate.unpack_zip(archive, group)
 
+    def test_android_proguard_keeps_all_nsh_jni_symbols(self):
+        repo = Path(__file__).resolve().parents[2]
+        java_rs = repo.parent / "nsh-patina" / "crates" / "nsh-platform-android" / "src" / "java.rs"
+        if not java_rs.is_file():
+            self.skipTest("pinned ../nsh-patina checkout not present")
+        source = java_rs.read_text(encoding="utf-8")
+        proguard = (repo / "hosts" / "android" / "app" / "proguard-rules.pro").read_text(encoding="utf-8")
+        # Map every `let <var> = class(&mut env, "com/longbridge/nsh/<Class>")` and
+        # `let <alias>: &JClass = <var>.as_obj().into()` in java::init to its dotted class name.
+        classes = {}
+        for var, path in re.findall(r'let\s+(\w+)\s*=\s*class\([^,]+,\s*"(com/longbridge/nsh/[^"]+)"\)', source):
+            classes[var] = path.replace("/", ".")
+        for alias, var in re.findall(r'let\s+(\w+)\s*:\s*&JClass[^=]*=\s*(\w+)\.as_obj\(\)\.into\(\)', source):
+            if var in classes:
+                classes[alias] = classes[var]
+        self.assertTrue(classes, "expected NSH JNI class lookups in java.rs")
+        # Also include cfg-gated `test_agent: class(&mut env, "com/longbridge/nsh/TestAgent")`.
+        all_classes = set(classes.values()) | {
+            path.replace("/", ".")
+            for path in re.findall(r'class\([^,]+,\s*"(com/longbridge/nsh/[^"]+)"\)', source)
+        }
+        keep_blocks = {
+            name: body
+            for name, body in re.findall(
+                r'-keep(?:classmembers)?(?:,[^\s]+)?\s+class\s+(com\.longbridge\.nsh\.\w+)\s*\{([^}]*)\}',
+                proguard,
+                re.DOTALL,
+            )
+        }
+        for cls in sorted(all_classes):
+            self.assertIn(cls, keep_blocks, f"missing ProGuard keep rule for JNI class {cls}")
+        for var, method in re.findall(
+            r'get_(?:static_)?method_id\(\s*(\w+)\s*,\s*"([^"]+)"',
+            source,
+            re.DOTALL,
+        ):
+            cls = classes[var]
+            body = keep_blocks[cls]
+            if "<methods>" in body:
+                continue
+            self.assertRegex(
+                body,
+                rf'\b{re.escape(method)}\s*\(',
+                f"missing ProGuard keep rule for JNI method {cls}.{method}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
