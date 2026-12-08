@@ -785,10 +785,23 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     // Stop with nothing playing, G with its channel in the preview. Keyboard
     // actions change its presentation during their own key dispatch.
     // Session 5 is the window that fills the account while 4 is stopped.
+    let open_in_new_window = |app: &mut crate::Headless| {
+        let open_item = "id:menu-panel >> role:menuitem[Open in new window]";
+        step(app.wait_until(
+            "Open in new window enabled",
+            Duration::from_secs(5),
+            |screen| {
+                screen
+                    .accessibility_state(open_item)
+                    .is_ok_and(|state| !state.disabled)
+            },
+        ));
+        step(app.press(open_item));
+    };
     for session in [4, 6] {
         let root = format!("auxiliary-player-{session}");
         step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
-        step(app.press("text:Open in new window"));
+        open_in_new_window(&mut app);
         step(app.wait_for(&format!("id:{root} >> label:Video")));
         step(app.wait_outside(
             "the reopened window source is published",
@@ -817,7 +830,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
             // Stopped, it holds no stream: with the account's three in use
             // (main, C and another window), its guide plays nothing.
             step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
-            step(app.press("text:Open in new window"));
+            open_in_new_window(&mut app);
             step(
                 app.wait_outside("the third stream plays", Duration::from_secs(5), || {
                     iptv_app::player_has_source(3)
@@ -858,17 +871,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
     }
     // Stop while compact: the window comes back as it was, on its guide.
     step(app.right_click("id:app-ui >> id:guide-row >> text:Local B"));
-    let open_item = "id:menu-panel >> role:menuitem[Open in new window]";
-    step(app.wait_until(
-        "Open in new window enabled",
-        Duration::from_secs(5),
-        |screen| {
-            screen
-                .accessibility_state(open_item)
-                .is_ok_and(|state| !state.disabled)
-        },
-    ));
-    step(app.press(open_item));
+    open_in_new_window(&mut app);
     step(app.wait_for("id:auxiliary-player-7 >> label:Video"));
     let normal = app.window_state("player-window-7").unwrap().unwrap();
     enter_popup_pip(&mut app, 7);
