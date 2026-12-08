@@ -997,7 +997,13 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(app.wait_for(PIN));
+    // Wait with the manual clock frozen so async PIN lookup cannot advance past
+    // the long-press threshold before KeyPhase::Up.
+    step(
+        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
+            screen.matches(PIN).unwrap_or(false)
+        }),
+    );
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
     step(app.back());
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
@@ -1184,7 +1190,11 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(app.wait_for(PIN));
+    step(
+        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
+            screen.matches(PIN).unwrap_or(false)
+        }),
+    );
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Up));
     step(app.back());
     assert!(shows(app, PIN), "the earlier Back leaves the prompt open");
@@ -1220,7 +1230,11 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(app.wait_for(PIN));
+    step(
+        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
+            screen.matches(PIN).unwrap_or(false)
+        }),
+    );
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Repeat));
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
@@ -1273,7 +1287,11 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(app.wait_for(PIN));
+    step(
+        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
+            screen.matches(PIN).unwrap_or(false)
+        }),
+    );
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
@@ -1288,7 +1306,11 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     step(app.remote_phase(RemoteKey::Back, KeyPhase::Down));
     step(app.press("id:guide-ui >> label:Local C"));
     step(app.run_for(Duration::from_millis(300)));
-    step(app.wait_for(PIN));
+    step(
+        app.wait_until("PIN prompt opened", Duration::from_secs(5), |screen| {
+            screen.matches(PIN).unwrap_or(false)
+        }),
+    );
     step(app.run_for(Duration::from_millis(2_000)));
     step(app.press("id:parental-cancel"));
     step(app.wait_for_gone(PIN, Duration::from_secs(2)));

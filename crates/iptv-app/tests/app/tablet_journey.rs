@@ -1054,6 +1054,7 @@ fn a_split_screen_tablet_keeps_every_play_bar_button_inside_the_window() {
     let surface = player(&app);
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
     step(app.wait_for("id:vod-screen"));
+    step(app.wait_for("label:/^Generated Aurora ·/"));
     step(app.press("label:/^Generated Aurora ·/"));
     step(app.wait_for("text:Play"));
     step(app.press("text:Play"));

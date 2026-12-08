@@ -338,6 +338,7 @@ fn resizing_movies_and_shows_keeps_the_title_and_the_episode() {
     resize(&mut app, EXPANDED);
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
     step(app.wait_for("id:vod-screen"));
+    step(app.wait_for("label:/^Generated Voyage ·/"));
     step(app.press("label:/^Generated Voyage ·/"));
     step(app.wait_for("text:/Generated First/"));
     step(app.press_key("down"));
