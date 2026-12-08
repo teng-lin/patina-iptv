@@ -12,14 +12,19 @@ use nsh_core::{element::Root, prelude::*};
 
 use crate::{
     Input,
+    host::qr_scan::QrScanResult,
     kit::{
         facts::{InputFacts, Kit, ThemeFacts, TouchHook},
         toast::{self, Placement},
     },
-    library_ui::guide_assign_view,
+    library_ui::{device_sync as device_sync_view, guide_assign_view},
     screens::{settings_view, vod_view},
     shell::ports::{LiveKeyboardPort, LiveNoticePort},
     stores::{
+        device_sync::{
+            DeviceSyncPort, DeviceSyncStore, PairedPeer, SyncCapabilities, SyncPhase, SyncScope,
+            SyncStatus,
+        },
         fakes::{guide_assign::FakePort, settings, vod},
         guide_assign::{GuideAssignStore, LoadedGuideData},
         ports::{BoxFuture, TaskPort},
@@ -41,10 +46,12 @@ enum State {
     SettingsGeneral,
     SettingsFontSize,
     SettingsClearHistory,
+    SyncStart,
+    SyncCode,
 }
 
 /// Every page state by name, in the order [`page_state_names`] lists them.
-const STATES: [(&str, State); 9] = [
+const STATES: [(&str, State); 11] = [
     ("vod-empty", State::VodEmpty),
     ("vod-loaded", State::VodLoaded),
     ("vod-error", State::VodError),
@@ -54,6 +61,8 @@ const STATES: [(&str, State); 9] = [
     ("settings-general", State::SettingsGeneral),
     ("settings-font-size", State::SettingsFontSize),
     ("settings-clear-history", State::SettingsClearHistory),
+    ("sync-start", State::SyncStart),
+    ("sync-code", State::SyncCode),
 ];
 
 impl State {
@@ -135,6 +144,9 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 }
                 State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
                     mount_settings(state, settings, tasks, kit, touch).into_element()
+                }
+                State::SyncStart | State::SyncCode => {
+                    mount_sync(state, tasks, kit, touch).into_element()
                 }
             };
             view()
@@ -258,4 +270,79 @@ fn mount_settings(
         _ => {}
     }
     settings_view::layer(store, kit, touch, || false)
+}
+
+/// A device with two paired peers; `sync-code` is already sharing its code.
+struct FixtureSyncPort {
+    status: SyncStatus,
+    tasks: FixtureTasks,
+}
+
+impl DeviceSyncPort for FixtureSyncPort {
+    fn current_status(&self) -> SyncStatus {
+        self.status.clone()
+    }
+    fn load_peers(&self) {}
+    fn set_scope(&self, _scope: SyncScope) {}
+    fn start_host(&self, _device_name: String) {}
+    fn connect_ticket(&self, _ticket: String, _device_name: String) {}
+    fn sync_peer(&self, _endpoint_id: String, _device_name: String) {}
+    fn remove_peer(&self, _endpoint_id: String) {}
+    fn cancel(&self) {}
+    fn copy_clipboard(&self, _text: String) -> BoxFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn read_clipboard(&self) -> BoxFuture<String> {
+        Box::pin(async { String::new() })
+    }
+    fn is_tv(&self) -> bool {
+        idiom() == nsh_core::platform::Idiom::Tv
+    }
+    fn capabilities(&self) -> BoxFuture<SyncCapabilities> {
+        Box::pin(async {
+            SyncCapabilities {
+                can_scan_qr: false,
+                can_share: false,
+            }
+        })
+    }
+    fn share_code(&self, _text: String) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+    fn scan_qr_code(&self) -> BoxFuture<QrScanResult> {
+        Box::pin(async { QrScanResult::Canceled })
+    }
+    fn spawn(&self, task: BoxFuture<()>) {
+        self.tasks.spawn(task);
+    }
+}
+
+fn mount_sync(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> impl IntoElement {
+    let peer = |id: &str, name: &str, synced| PairedPeer {
+        endpoint_id: id.into(),
+        device_name: name.into(),
+        relay_url: None,
+        last_synced_at: synced,
+    };
+    let phase = if matches!(state, State::SyncCode) {
+        SyncPhase::Hosting {
+            ticket: "patina-sync-synthetic-0123456789abcdefghijklmnopqrstuvwxyz".into(),
+            device_name: "Synthetic desk".into(),
+        }
+    } else {
+        SyncPhase::Idle
+    };
+    let store = DeviceSyncStore::new(Rc::new(FixtureSyncPort {
+        status: SyncStatus {
+            phase,
+            peers: vec![
+                peer("synthetic-peer-one", "Living room TV", Some(1_700_000_000)),
+                peer("synthetic-peer-two", "Synthetic tablet", None),
+            ],
+            scope: SyncScope::default(),
+        },
+        tasks,
+    }));
+    store.open();
+    device_sync_view::layer(store, kit, touch, || false)
 }

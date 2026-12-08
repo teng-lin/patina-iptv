@@ -759,7 +759,7 @@ has the commands.
 | Store tests | One store on fake ports, with failure cases | `#[cfg(test)]` in `stores/*.rs` and `stores/fakes/` |
 | Workflow tests | One coordinator over several stores | `#[cfg(test)]` in `root/*.rs` |
 | Controller pins | A controller's order of writes, tracked reads and behavior after a window closes | `stores/fakes/playback_controllers_tests/` and the controllers' own test modules |
-| Page tests | One real view and its store on in-memory ports, mounted in a named state at a given size and idiom. They exist for on-demand, Guide Assign and Settings. | `tests/app/page_states.rs` |
+| Page tests | One real view and its store on in-memory ports, mounted in a named state at a given size and idiom. They exist for on-demand, Guide Assign, Settings and Sync devices. | `tests/app/page_states.rs` |
 | Scenarios | The whole app, headless, on synthetic fixtures, each in its own process. They cover shell navigation, input routing and runtime integration. | `tests/app/` |
 
 [`test-tiers.tsv`](../crates/iptv-app/tests/app/architecture-data/test-tiers.tsv)
@@ -770,6 +770,9 @@ Page tests and the native preview share one entry point,
 ```sh
 cargo run -p iptv-app --features test-support --example page_state -- vod-loaded
 ```
+
+`tools/ui-shot.py` renders the same states to pictures on a hidden display
+([See a view change](development.md#see-a-view-change)).
 
 ## The runtime in brief
 

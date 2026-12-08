@@ -1,4 +1,4 @@
-//! VOD, Guide Assign, and Settings mounted independently of the shell.
+//! VOD, Guide Assign, Settings, and Sync devices mounted independently of the shell.
 
 use std::time::Duration;
 
@@ -151,4 +151,28 @@ fn settings_history_can_cancel_confirmation() {
     app.press("id:settings-editor >> text:Cancel").unwrap();
     app.wait_for_gone(CONFIRM_HISTORY, GONE).unwrap();
     app.wait_for("text:Clear history").unwrap();
+}
+
+#[test]
+fn sync_start_lists_paired_devices_and_can_switch_to_entering_a_code() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open("sync-start", "text:Start sharing");
+    assert_eq!(app.screen().count("text:Living room TV").unwrap(), 1);
+    assert_eq!(app.screen().count("text:Synthetic tablet").unwrap(), 1);
+    assert_eq!(app.screen().count("id:sync-ticket").unwrap(), 0);
+    app.press("id:sync-tab-connect").unwrap();
+    app.wait_for("id:sync-ticket-input").unwrap();
+    app.wait_for("text:Connect and sync").unwrap();
+    app.wait_for_gone("text:Start sharing", GONE).unwrap();
+}
+
+#[test]
+fn sync_code_shows_the_code_being_shared() {
+    let Some(_home) = isolated!() else { return };
+    let app = open("sync-code", "text:Stop sharing");
+    assert_eq!(app.screen().count("id:sync-ticket").unwrap(), 1);
+    assert_eq!(app.screen().count("id:sync-copy-code").unwrap(), 1);
+    assert_eq!(app.screen().count("id:sync-toggle-qr").unwrap(), 1);
+    // This fixture has no camera and no share sheet.
+    assert_eq!(app.screen().count("id:sync-share-code").unwrap(), 0);
 }

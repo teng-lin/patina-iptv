@@ -179,6 +179,48 @@ verify wrapper delegation, this portable inventory, coverage arguments and this
 map's local links. They run on Linux, macOS and Windows; they do not execute
 the Rust commands or prove the semantic completeness of an impact assessment.
 
+## See a view change
+
+A page state is one real page and its store on synthetic in-memory data,
+mounted by name without the rest of the app
+(`crates/iptv-app/src/test_support/pages.rs`). `tools/ui-shot.py` turns a
+state into a picture, so a view change can be looked at before it is pushed:
+
+```sh
+tools/ui-shot.py list                                   # the states
+tools/ui-shot.py render sync-code                       # target/ui-shots/sync-code@1280x720.png
+tools/ui-shot.py render sync-code --size 1920x1080 --size 360x792
+tools/ui-shot.py render                                 # every state
+tools/ui-shot.py watch sync-code                        # again after every change that builds
+tools/ui-shot.py watch sync-code --window               # and a live window, replaced after each build
+```
+
+It needs `sway` and the pinned player runtime (`AGENTS.md`). The preview
+runs in a headless sway session with a private home, so nothing shows on the
+desktop, the viewer's profile is never read, and several runs can go at
+once. To compare a change, render to two folders with `--out` before and
+after it.
+
+What a picture is and is not:
+
+- It is the page as GTK draws it on Linux, with GTK's software renderer and
+  fixed font settings, so the same commit gives the same pixels on any
+  machine.
+- A Linux window always reports a desktop. `--size 1920x1080` or
+  `--size 360x792` shows the desktop layout at that size, not the TV's or
+  the phone's own layout, and Android lays text out differently. Check those
+  on a device or an emulator ([Testing](testing.md)).
+- `watch` is not hot reload: each change is rebuilt and the page starts
+  again in its named state, so scroll position, focus and typed text are
+  lost.
+
+Add a state in the pull request that adds or reshapes a page: a variant of
+`State`, its name in `STATES`, and a `mount_*` function that builds the store
+on a fake port and returns the page's `layer`. Give it a page test in
+`tests/app/page_states.rs`, which keeps the fixture working. The guide, the
+player and the play bar reach the runtime through the window root and have
+no page state yet.
+
 ## Place new behavior
 
 Keep durable selection, transitions and policy in the appropriate portable

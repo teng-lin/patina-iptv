@@ -47,6 +47,8 @@ page	tests/app/page_states.rs	guide_assign_no_data_can_switch_to_automatic
 page	tests/app/page_states.rs	settings_font_size_updates_in_memory
 page	tests/app/page_states.rs	settings_general_can_open_appearance
 page	tests/app/page_states.rs	settings_history_can_cancel_confirmation
+page	tests/app/page_states.rs	sync_code_shows_the_code_being_shared
+page	tests/app/page_states.rs	sync_start_lists_paired_devices_and_can_switch_to_entering_a_code
 page	tests/app/page_states.rs	vod_empty_offers_a_refresh
 page	tests/app/page_states.rs	vod_error_can_recover
 page	tests/app/page_states.rs	vod_loaded_opens_title_details
