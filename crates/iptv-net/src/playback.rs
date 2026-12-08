@@ -61,6 +61,12 @@ thread_local! {
     static INLINE_RELAY_RUNTIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static ON_WORKER_START: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// While alive on a `current_thread` tokio runtime (such as `#[tokio::test(start_paused = true)]`),
 /// `PlaybackRelay` runs its accept/proxy loop on the current runtime instead of spawning an OS
 /// thread with a separate real-time runtime, so virtual-time tests share one clock across the
@@ -136,15 +142,74 @@ pub struct PlaybackRelay {
     retired: Arc<AtomicBool>,
 }
 
-/// Observes whether a [`PlaybackRelay`] worker has dropped its listener and exited.
+struct RelayClosed {
+    done: Option<oneshot::Sender<()>>,
+    #[cfg(any(test, feature = "test-support"))]
+    retired: Arc<AtomicBool>,
+}
+
+impl Drop for RelayClosed {
+    fn drop(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        self.retired.store(true, Ordering::Release);
+        if let Some(done) = self.done.take() {
+            let _ = done.send(());
+        }
+    }
+}
+
+impl RelayClosed {
+    fn spawn(self, future: impl Future<Output = ()> + Send + 'static) -> Result<(), FetchError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if INLINE_RELAY_RUNTIME.with(|flag| flag.get())
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(async move {
+                // The caller's runtime still owns any pooled connections.
+                let _closed = self;
+                future.await;
+            });
+            return Ok(());
+        }
+
+        std::thread::Builder::new()
+            .name("iptv-playback-http".into())
+            .spawn(move || {
+                self.run_worker(future, || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                });
+            })
+            .map_err(io_error)?;
+        Ok(())
+    }
+
+    fn run_worker(
+        self,
+        future: impl Future<Output = ()>,
+        build_runtime: impl FnOnce() -> io::Result<tokio::runtime::Runtime>,
+    ) {
+        let _closed = self;
+        let future = future;
+        let Ok(runtime) = build_runtime() else {
+            return;
+        };
+        runtime.block_on(future);
+        // Drop tasks that own pooled sockets before sending the acknowledgement.
+        // A blocking resolver may still be inside getaddrinfo indefinitely.
+        runtime.shutdown_background();
+    }
+}
+
+/// Observes whether a [`PlaybackRelay`] has reached its retirement acknowledgement.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct RelayRetirement(Arc<AtomicBool>);
 
 #[cfg(any(test, feature = "test-support"))]
 impl RelayRetirement {
-    /// Returns `true` once the relay worker has dropped its listening socket
-    /// and is about to acknowledge retirement.
+    /// Returns `true` when the relay worker acknowledges retirement.
     pub fn is_retired(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
@@ -932,27 +997,18 @@ impl PlaybackRelay {
         let (cancel_inflight, mut cancel_rx) =
             tokio::sync::mpsc::unbounded_channel::<oneshot::Sender<()>>();
         let (closed_tx, closed) = oneshot::channel();
-        struct Closed {
-            done: Option<oneshot::Sender<()>>,
-            #[cfg(any(test, feature = "test-support"))]
-            retired: Arc<AtomicBool>,
-        }
-        impl Drop for Closed {
-            fn drop(&mut self) {
-                #[cfg(any(test, feature = "test-support"))]
-                self.retired.store(true, Ordering::Release);
-                if let Some(done) = self.done.take() {
-                    let _ = done.send(());
-                }
-            }
-        }
-        let closed_guard = Closed {
+        let closed_guard = RelayClosed {
             done: Some(closed_tx),
             #[cfg(any(test, feature = "test-support"))]
             retired: retired_worker,
         };
+        #[cfg(test)]
+        let on_worker_start = ON_WORKER_START.with(std::cell::RefCell::take);
         let relay_future = async move {
-            let _closed = closed_guard;
+            #[cfg(test)]
+            if let Some(start) = on_worker_start {
+                start();
+            }
             let mut stopped = stopped;
             let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
                 return;
@@ -996,47 +1052,7 @@ impl PlaybackRelay {
             tasks.abort_all();
             while tasks.join_next().await.is_some() {}
         };
-        #[cfg(any(test, feature = "test-support"))]
-        let inline_handle = INLINE_RELAY_RUNTIME
-            .with(|flag| flag.get())
-            .then(tokio::runtime::Handle::try_current)
-            .and_then(Result::ok);
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(handle) = inline_handle {
-            handle.spawn(relay_future);
-        } else {
-            std::thread::Builder::new()
-                .name("iptv-playback-http".into())
-                .spawn(move || {
-                    // Release captured resources before acknowledging retirement,
-                    // including when constructing the worker runtime fails.
-                    let future = relay_future;
-                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    else {
-                        return;
-                    };
-                    rt.block_on(future);
-                })
-                .map_err(io_error)?;
-        }
-        #[cfg(not(any(test, feature = "test-support")))]
-        std::thread::Builder::new()
-            .name("iptv-playback-http".into())
-            .spawn(move || {
-                // Release captured resources before acknowledging retirement,
-                // including when constructing the worker runtime fails.
-                let future = relay_future;
-                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
-                rt.block_on(future);
-            })
-            .map_err(io_error)?;
+        closed_guard.spawn(relay_future)?;
         Ok(Self {
             requests,
             prefix,
@@ -1057,8 +1073,7 @@ impl PlaybackRelay {
         })
     }
 
-    /// Returns an observer that reports `true` once this relay's worker has
-    /// dropped its listening socket and exited.
+    /// Returns an observer for this relay's retirement acknowledgement.
     #[cfg(any(test, feature = "test-support"))]
     pub fn retirement(&self) -> RelayRetirement {
         RelayRetirement(self.retired.clone())
@@ -2366,6 +2381,126 @@ pub mod fuzzing {
 mod tests {
     mod airplay;
     use super::*;
+
+    const WORKER_WAIT: Duration = Duration::from_secs(5);
+
+    fn relay_with_worker_setup(setup: impl FnOnce() + Send + 'static) -> PlaybackRelay {
+        ON_WORKER_START.with(|start| start.replace(Some(Box::new(setup))));
+        PlaybackRelay::start("http://127.0.0.1:1/fixture.ts", &[]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_worker_socket_to_close() {
+        use std::{
+            sync::mpsc,
+            task::{Context, Waker},
+        };
+
+        // A pooled HTTP connection is owned by a spawned worker task.
+        // Hold an equivalent TCP connection open in that task's destructor.
+        struct HeldSocket {
+            _socket: std::net::TcpStream,
+            closing: Option<oneshot::Sender<()>>,
+            release: mpsc::Receiver<()>,
+        }
+
+        impl Drop for HeldSocket {
+            fn drop(&mut self) {
+                let _ = self.closing.take().unwrap().send(());
+                let _ = self.release.recv();
+            }
+        }
+
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socket = std::net::TcpStream::connect(upstream.local_addr().unwrap()).unwrap();
+        let (mut provider, _) = upstream.accept().await.unwrap();
+        let (started, running) = oneshot::channel();
+        let (closing, held) = oneshot::channel();
+        let (release, gate) = mpsc::channel();
+        let relay = relay_with_worker_setup(move || {
+            tokio::spawn(async move {
+                let _socket = HeldSocket {
+                    _socket: socket,
+                    closing: Some(closing),
+                    release: gate,
+                };
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+            });
+        });
+        tokio::time::timeout(WORKER_WAIT, running)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut shutdown = std::pin::pin!(relay.shutdown());
+        assert!(
+            shutdown
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        tokio::time::timeout(WORKER_WAIT, held)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            shutdown
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        assert_eq!(
+            provider.try_read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        release.send(()).unwrap();
+        tokio::time::timeout(WORKER_WAIT, shutdown).await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(WORKER_WAIT, provider.read(&mut [0]))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_does_not_join_a_blocked_lookup() {
+        let (started, running) = oneshot::channel();
+        let (release, lookup) = std::sync::mpsc::channel::<()>();
+        let relay = relay_with_worker_setup(move || {
+            // The system resolver also runs getaddrinfo as a blocking task.
+            tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = lookup.recv();
+            });
+        });
+        tokio::time::timeout(WORKER_WAIT, running)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(WORKER_WAIT, relay.shutdown())
+            .await
+            .expect("shutdown must return while the lookup is still held");
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn worker_acknowledges_shutdown_after_runtime_creation_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done, mut closed) = oneshot::channel();
+        RelayClosed {
+            done: Some(done),
+            retired: Arc::default(),
+        }
+        .run_worker(async move { drop(listener) }, || {
+            Err(io::Error::other("injected runtime creation failure"))
+        });
+        closed.try_recv().unwrap();
+        assert!(std::net::TcpStream::connect(address).is_err());
+    }
 
     #[test]
     fn dash_retry_body_and_clock_allowlist_follow_the_newest_source() {
