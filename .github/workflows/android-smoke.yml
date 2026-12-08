@@ -109,6 +109,9 @@ jobs:
           echo "Android smoke Rust profile: $PATINA_SMOKE_RUST_PROFILE"
           bash tools/sync-host.sh
           (cd hosts/android && ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug)
+          # Also build the R8-minified DirectRelease APK (debug-signed for the
+          # emulator) so smoke catches missing ProGuard/R8 JNI keep rules before release.
+          (cd hosts/android && IPTV_DEBUG_SIGNED_RELEASE=1 ./gradlew --no-daemon assembleDirectRelease)
       - name: Rust compilation and linking timings
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -121,6 +124,12 @@ jobs:
         with:
           name: android-smoke-input
           path: hosts/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-smoke-release-input
+          path: hosts/android/app/build/outputs/apk/directRelease/app-directRelease.apk
           if-no-files-found: error
           retention-days: 3
   # The synthetic streams take about a minute to encode and depend only on
@@ -198,6 +207,10 @@ jobs:
           path: hosts/android/app/build/outputs/apk/debug
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          name: android-smoke-release-input
+          path: hosts/android/app/build/outputs/apk/directRelease
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
           name: android-smoke-streams
           path: fixtures/hls
       # The playlist and guide are centred on the current time, so they are
@@ -230,6 +243,7 @@ jobs:
         run: >-
           python3 tools/ci/android/ci-emulator.py "$AVD_TARGET" "$AVD_PROFILE"
           hosts/android/app/build/outputs/apk/debug/app-debug.apk
+          --release-apk hosts/android/app/build/outputs/apk/directRelease/app-directRelease.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

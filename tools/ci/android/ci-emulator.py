@@ -105,6 +105,58 @@ def wait_for_boot(process, name, env):
     raise RuntimeError(f"emulator boot timed out; {last_error}")
 
 
+def verify_release_launch(apk, target, env, output):
+    """Install and boot the R8-minified DirectRelease APK to catch ProGuard/JNI crashes."""
+    pkg = "com.hantekllc.iptvrs.validation"
+    category = (
+        "android.intent.category.LEANBACK_LAUNCHER"
+        if target == "android-tv"
+        else "android.intent.category.LAUNCHER"
+    )
+    print(f"Verifying R8-minified release APK launch: {apk}", flush=True)
+    adb("logcat", "-b", "main", "-b", "system", "-b", "crash", "-c", phase="release-launch", env=env, timeout=15)
+    adb("install", "-r", str(apk), phase="release-launch", env=env, timeout=120)
+    try:
+        resolved = adb(
+            "shell", "cmd", "package", "resolve-activity", "--brief",
+            "-a", "android.intent.action.MAIN", "-c", category, "-p", pkg,
+            phase="release-launch", env=env, timeout=15, capture=True,
+        ).strip().splitlines()
+        activity = resolved[-1].strip() if resolved else ""
+        if not activity.startswith(f"{pkg}/"):
+            raise RuntimeError(f"cannot resolve launcher activity for {pkg}: {resolved!r}")
+        adb(
+            "shell", "am", "start", "-W", "-n", activity,
+            "-a", "android.intent.action.MAIN", "-c", category,
+            phase="release-launch", env=env, timeout=60,
+        )
+        deadline = time.monotonic() + 60
+        started = False
+        log_text = ""
+        while time.monotonic() < deadline:
+            log_text = adb(
+                "logcat", "-b", "main", "-b", "crash", "-d",
+                phase="release-launch", env=env, timeout=15, capture=True,
+            )
+            if "FATAL EXCEPTION" in log_text or f"Process {pkg}" in log_text and "has died" in log_text:
+                (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
+                raise RuntimeError(f"R8-minified release APK crashed on launch; see {output / 'release-launch.log'}")
+            if "iptv startup: fonts registered" in log_text:
+                started = True
+                break
+            time.sleep(1)
+        if not started:
+            (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
+            raise RuntimeError(f"R8-minified release APK did not finish startup within 60s; see {output / 'release-launch.log'}")
+        pid = adb("shell", "pidof", pkg, phase="release-launch", env=env, timeout=15, capture=True).strip()
+        if not pid:
+            (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
+            raise RuntimeError(f"R8-minified release APK process exited after startup; see {output / 'release-launch.log'}")
+        print(f"R8-minified release APK booted cleanly (pid {pid})", flush=True)
+    finally:
+        subprocess.run(["adb", "-s", SERIAL, "uninstall", pkg], env=env, check=False, timeout=30)
+
+
 def run_smoke(apk, env, output):
     for attempt in range(2):
         process = subprocess.Popen(["bash", SMOKE, SERIAL, apk], env=env, start_new_session=True)
@@ -125,6 +177,7 @@ def main():
     parser.add_argument("target", choices=("google_apis", "android-tv"))
     parser.add_argument("profile", choices=("pixel_tablet", "tv_1080p"))
     parser.add_argument("apk", type=Path)
+    parser.add_argument("--release-apk", type=Path, default=None)
     args = parser.parse_args()
 
     sdk_path = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -158,6 +211,8 @@ def main():
                                         stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
             try:
                 wait_for_boot(emulator, name, env)
+                if args.release_apk is not None:
+                    verify_release_launch(args.release_apk, args.target, env, output)
                 return run_smoke(args.apk, env, output)
             finally:
                 stop(emulator, 3)
