@@ -101,28 +101,54 @@ class Isolation(unittest.TestCase):
         session = {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home", "LANG": "C"}
         self.assertEqual(shot.session_exports(session, current), {"LD_LIBRARY_PATH": "/pinned/lib", "HOME": "/tmp/home"})
 
-    def test_a_sessions_processes_are_found_by_its_marker(self):
+    def test_a_sessions_processes_are_found_by_its_marker_and_ended(self):
         work = "/tmp/ui-shot-test-marker"
         child = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work})
         other = shot.subprocess.Popen(["sleep", "30"], env={"UI_SHOT_SESSION": work + "-other"})
-        # One that hides its environment is known by the session's files.
-        named = shot.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", f"{work}/sway.conf"], env={})
+        # A reader of a session file is not part of the session.
+        reader = shot.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", f"{work}/sway.conf"], env={})
         try:
-            wanted = sorted([child.pid, named.pid])
             deadline = time.monotonic() + 5
-            # A child shows its own command line only once it has started.
-            while sorted(shot.session_processes(work)) != wanted and time.monotonic() < deadline:
+            # A child shows its own environment only once it has started.
+            while shot.session_processes(work) != [child.pid] and time.monotonic() < deadline:
                 time.sleep(0.02)
-            self.assertEqual(sorted(shot.session_processes(work)), wanted)
+            self.assertEqual(shot.session_processes(work), [child.pid])
             shot.end_session(work)
             self.assertIsNotNone(child.wait(timeout=5))
-            self.assertIsNotNone(named.wait(timeout=5))
-            # Another session's process is left alone.
+            # Another session's process and the reader are left alone.
             self.assertIsNone(other.poll())
+            self.assertIsNone(reader.poll())
         finally:
-            for process in (child, other, named):
+            for process in (child, other, reader):
                 process.kill()
                 process.wait()
+
+    def test_sway_is_known_by_the_sessions_config_and_nothing_else_is(self):
+        work = "/tmp/ui-shot-test-sway"
+
+        def process(arguments):
+            opened = mock.mock_open(read_data=b"\0".join(arguments) + b"\0")
+            def choose(path, mode="r"):
+                if path.endswith("/environ"):
+                    raise PermissionError(path)
+                return opened(path, mode)
+            return mock.patch("builtins.open", side_effect=choose)
+
+        with process([b"sway", b"-c", b"/tmp/ui-shot-test-sway/sway.conf"]):
+            self.assertTrue(shot.in_session(1, work))
+        with process([b"/usr/bin/sway", b"-c", b"/tmp/ui-shot-test-sway/sway.conf"]):
+            self.assertTrue(shot.in_session(1, work))
+        with process([b"sway", b"-c", b"/home/me/.config/sway/config"]):
+            self.assertFalse(shot.in_session(1, work))
+        with process([b"tail", b"-f", b"/tmp/ui-shot-test-sway/job-0.log"]):
+            self.assertFalse(shot.in_session(1, work))
+        with process([b"vim", b"/tmp/ui-shot-test-sway/sway.conf"]):
+            self.assertFalse(shot.in_session(1, work))
+
+    def test_the_session_bus_starts_no_installed_service(self):
+        config = shot.BUS_CONFIG.format(runtime="/tmp/work/runtime")
+        self.assertIn("<listen>unix:dir=/tmp/work/runtime</listen>", config)
+        self.assertNotIn("servicedir", config)
 
     def test_the_ids_matched_here_are_the_previews_own(self):
         examples = Path(__file__).resolve().parents[2] / "crates/iptv-app/examples"
@@ -130,11 +156,14 @@ class Isolation(unittest.TestCase):
         self.assertIn(f'"{shot.APP_PREVIEW_ID}"', (examples / "guide_window_preview.rs").read_text())
 
     def test_drive_refuses_to_run_outside_the_hidden_session(self):
-        session = shot.session_environment({}, Path("/tmp/work"))
+        session = {**shot.session_environment({}, Path("/tmp/work")), "WAYLAND_DISPLAY": "wayland-1"}
         self.assertTrue(shot.inside_session({**session, "SWAYSOCK": "/tmp/work/runtime/sway.sock"}))
         # This desktop's own sway, or a stray runtime directory, is not it.
-        self.assertFalse(shot.inside_session({"SWAYSOCK": "/run/user/1000/sway.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}))
-        self.assertFalse(shot.inside_session({**session, "SWAYSOCK": "/x", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+        self.assertFalse(shot.inside_session({"SWAYSOCK": "/run/user/1000/sway.sock", "XDG_RUNTIME_DIR": "/run/user/1000", "WAYLAND_DISPLAY": "wayland-1"}))
+        self.assertFalse(shot.inside_session({**session, "SWAYSOCK": "/tmp/work/runtime/sway.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+        # Nor is the session's marker beside this desktop's sockets.
+        self.assertFalse(shot.inside_session({**session, "SWAYSOCK": "/run/user/1000/sway.sock"}))
+        self.assertFalse(shot.inside_session({**session, "SWAYSOCK": "/tmp/work/runtime/sway.sock", "WAYLAND_DISPLAY": "/run/user/1000/wayland-1"}))
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}, clear=True), mock.patch.object(shot.subprocess, "run") as run, mock.patch.object(shot.subprocess, "Popen") as popen:
             self.assertEqual(shot.drive("/bin/preview", [], {"": "/out/a.png"}), 2)
         run.assert_not_called()
@@ -160,7 +189,7 @@ class Driving(unittest.TestCase):
         app.poll.side_effect = lambda: None if next(alive) else 3
         app.returncode = 3
         commands = []
-        session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock"}
+        session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock", "WAYLAND_DISPLAY": "wayland-1"}
         with (
             mock.patch.dict(os.environ, session, clear=True),
             mock.patch.object(shot.subprocess, "run", side_effect=lambda command, **_: commands.append(command[0])),
@@ -183,6 +212,24 @@ class Driving(unittest.TestCase):
         code, commands = self.drive([("key", "Return"), ("shot", "a")], alive, iter(lambda: True, None))
         self.assertEqual(code, 1)
         self.assertNotIn("grim", commands)
+
+    def test_a_picture_taken_as_the_app_ended_is_not_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            last = Path(directory, "last.png")
+            app = mock.Mock()
+            # Alive at the look before the picture, gone at the look after it.
+            app.poll.side_effect = [None, 3, 3, 3]
+            app.returncode = 3
+            session = {**shot.session_environment({}, Path("/tmp/work")), "SWAYSOCK": "/tmp/work/runtime/sway.sock", "WAYLAND_DISPLAY": "wayland-1"}
+            with (
+                mock.patch.dict(os.environ, session, clear=True),
+                mock.patch.object(shot.subprocess, "run", side_effect=lambda command, **_: last.write_bytes(b"png") if command[0] == "grim" else None),
+                mock.patch.object(shot.subprocess, "Popen", return_value=app),
+                mock.patch.object(shot, "window_open", return_value=True),
+                mock.patch.object(shot.time, "sleep"),
+            ):
+                self.assertEqual(shot.drive("/bin/preview", [], {"": str(last)}), 1)
+            self.assertFalse(last.exists())
 
     def test_a_closed_window_is_not_pictured(self):
         window = iter([True, False])

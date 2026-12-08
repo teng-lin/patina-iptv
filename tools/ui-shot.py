@@ -232,9 +232,31 @@ def session_environment(env, work):
 
 
 def inside_session(env):
-    """Whether `env` is a hidden session's: its runtime directory is the session's own."""
+    """Whether `env` is a hidden session's: its runtime directory is the session's own, and so are its sockets."""
     work = env.get("UI_SHOT_SESSION")
-    return bool(work) and bool(env.get("SWAYSOCK")) and env.get("XDG_RUNTIME_DIR") == str(Path(work) / "runtime")
+    if not work or not env.get("SWAYSOCK") or not env.get("WAYLAND_DISPLAY"):
+        return False
+    runtime = Path(work) / "runtime"
+    # sway keeps both sockets in its runtime directory: this desktop's own are elsewhere.
+    return env.get("XDG_RUNTIME_DIR") == str(runtime) and Path(env["SWAYSOCK"]).parent == runtime and "/" not in env["WAYLAND_DISPLAY"]
+
+
+# The session's D-Bus: no service directories, so nothing installed on this
+# machine (a portal, a keyring) is started on a preview's request.
+BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:dir={runtime}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
 
 
 def session_exports(session, current):
@@ -246,52 +268,81 @@ def session_exports(session, current):
     return {name: value for name, value in session.items() if current.get(name) != value or name == "LD_LIBRARY_PATH"}
 
 
-def session_processes(work):
-    """The processes started in the session of `work`.
+def in_session(pid, work):
+    """Whether process `pid` was started in the session of `work`.
 
-    They carry its UI_SHOT_SESSION. A sway installed with file capabilities
-    hides its environment even from its owner, so it is known by the
-    session's files on its command line.
+    Its processes carry the session's UI_SHOT_SESSION. A sway installed with
+    file capabilities hides its environment even from its owner, so sway is
+    known by the session's config on its command line. Nothing else is: a
+    `tail` of a job's log names a session file too.
     """
-    marker = f"UI_SHOT_SESSION={work}".encode()
-    files = f"{work}/".encode()
-    found = []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit() or int(entry) == os.getpid():
-            continue
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as file:
+            if f"UI_SHOT_SESSION={work}".encode() in file.read().split(b"\0"):
+                return True
+    except OSError:
+        pass
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as file:
+            arguments = file.read().split(b"\0")
+    except OSError:
+        return False
+    return os.path.basename(arguments[0]) == b"sway" and f"{work}/sway.conf".encode() in arguments[1:]
+
+
+def session_processes(work):
+    """The processes started in the session of `work`."""
+    return [int(entry) for entry in os.listdir("/proc") if entry.isdigit() and int(entry) != os.getpid() and in_session(int(entry), work)]
+
+
+def signal_session(work, wanted):
+    """Sends `wanted` to the session's processes. Returns how many there were."""
+    found = session_processes(work)
+    for pid in found:
         try:
-            with open(f"/proc/{entry}/cmdline", "rb") as file:
-                named = any(part.startswith(files) for part in file.read().split(b"\0"))
+            # Held open, the process cannot be replaced by another of the
+            # same number between the second look and the signal.
+            handle = os.pidfd_open(pid)
         except OSError:
             continue
         try:
-            with open(f"/proc/{entry}/environ", "rb") as file:
-                marked = marker in file.read().split(b"\0")
+            if in_session(pid, work):
+                signal.pidfd_send_signal(handle, wanted)
         except OSError:
-            marked = False
-        if named or marked:
-            found.append(int(entry))
-    return found
+            pass
+        finally:
+            os.close(handle)
+    return len(found)
 
 
 def end_session(work):
     """Ends whatever a session left running: asked first, then by force.
 
     sway starts the runner in a session of its own, so ending sway (or this
-    command) does not end a preview that hangs; the session's marker finds it.
+    command) does not end a preview that hangs.
     """
-    for wanted, pause in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 1.0)):
-        left = session_processes(work)
-        if not left:
-            return
-        for pid in left:
-            try:
-                os.kill(pid, wanted)
-            except ProcessLookupError:
-                pass
-        deadline = time.monotonic() + pause
-        while session_processes(work) and time.monotonic() < deadline:
-            time.sleep(0.05)
+    if not signal_session(work, signal.SIGTERM):
+        return
+    asked = time.monotonic()
+    while session_processes(work) and time.monotonic() - asked < 3:
+        time.sleep(0.05)
+    # Until none is left: one may start another between two looks.
+    forced = time.monotonic()
+    while signal_session(work, signal.SIGKILL) and time.monotonic() - forced < 5:
+        time.sleep(0.05)
+
+
+def session_directory():
+    """A new directory for a session's files, short enough for its sockets.
+
+    A Unix socket's path holds about a hundred characters, and the runtime
+    directory's sockets add about fifty to this one.
+    """
+    work = tempfile.mkdtemp(prefix="ui-shot-")
+    if len(work) > 48:
+        os.rmdir(work)
+        work = tempfile.mkdtemp(prefix="ui-shot-", dir="/tmp")
+    return Path(work)
 
 
 def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
@@ -303,9 +354,10 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
     for tool, purpose in (("sway", "its hidden display (WLR_BACKENDS=headless)"), ("dbus-run-session", "a D-Bus session of its own")):
         if shutil.which(tool) is None:
             raise SystemExit(f"ui-shot needs {tool} for {purpose}; install it.")
-    with tempfile.TemporaryDirectory(prefix="ui-shot-") as work:
-        work = Path(work)
-        (work / "runtime").mkdir(mode=0o700)
+    work = session_directory()
+    try:
+        runtime = work / "runtime"
+        runtime.mkdir(mode=0o700)
         logs = [work / f"job-{index}.log" for index in range(len(jobs))]
         status = work / "status"
         session = session_environment(env, work)
@@ -314,11 +366,13 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
         runner.chmod(0o755)
         config = work / "sway.conf"
         config.write_text(sway_config(output, runner))
+        bus = work / "bus.conf"
+        bus.write_text(BUS_CONFIG.format(runtime=runtime))
         errors = work / "sway.log"
         try:
             with open(errors, "wb") as log:
                 subprocess.run(
-                    ["dbus-run-session", "--", "sway", "-c", str(config)],
+                    ["dbus-run-session", f"--config-file={bus}", "--", "sway", "-c", str(config)],
                     env=session,
                     stdout=subprocess.DEVNULL,
                     stderr=log,
@@ -336,6 +390,8 @@ def hidden_run(jobs, output, env, seconds=JOB_SECONDS):
             # A session that never ran its jobs says why here, not in their logs.
             for line in errors.read_text(errors="replace").splitlines()[-8:]:
                 print(f"  sway: {line}", file=sys.stderr)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return done, output_logs
 
 
@@ -456,6 +512,12 @@ def drive(binary, steps, pictures):
                 return 1
             if kind == "shot":
                 subprocess.run(["grim", pictures[value]], check=True)
+                # Gone while the screen was read: this may be a picture of nothing.
+                reason = gone()
+                if reason:
+                    Path(pictures[value]).unlink(missing_ok=True)
+                    print(f"{reason} during {kind} {value or 'the last picture'}", file=sys.stderr)
+                    return 1
             else:
                 # wtype's keyboard is new each time: the app needs a moment
                 # to read its keymap before the key, and to see the release
@@ -579,9 +641,16 @@ def watch(args, runtime):
             if args.window:
                 if window is not None:
                     stop(window)
-                window = subprocess.Popen(
-                    [str(binary), args.state, "--size", f"{size[0]}x{size[1]}"], env=app_environment(Path(home.name), runtime)
-                )
+                # A SIGTERM waits until the window is ours to close.
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+                try:
+                    window = subprocess.Popen(
+                        [str(binary), args.state, "--size", f"{size[0]}x{size[1]}"],
+                        env=app_environment(Path(home.name), runtime),
+                        preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}),
+                    )
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
             if render(binary, [args.state], [size], args.out, runtime) == 0:
                 print(f"  build {built:.1f} s; watching {' and '.join(name + '/' for name in WATCH_ROOTS)} (Ctrl-C ends)", flush=True)
     except KeyboardInterrupt:
