@@ -1821,3 +1821,122 @@ fn a_secondary_window_touch_zap_keeps_its_banner_after_switch_delay() {
     ));
     step(app.wait_for("id:auxiliary-player-1 >> id:player-banner >> text:/Desk 06/"));
 }
+
+/// Hold the recorder's first result for a library with one scheduled job.
+fn start_with_recording_reply_held(
+    home: crate::isolated::Home,
+) -> (Fixture, iptv_runtime::boundary_delay::BoundaryHold) {
+    let reply = iptv_runtime::boundary_delay::hold_next("recording_startup", "jobs");
+    let mut fixture = start_with(home, |_| {}, 3, 1);
+    step(fixture.app.wait_outside(
+        "the recorder's first job result is held",
+        Duration::from_secs(5),
+        || reply.is_entered(),
+    ));
+    step(fixture.app.wait_for("id:guide-row >> text:Desk 03"));
+    (fixture, reply)
+}
+
+#[test]
+fn close_while_recorder_starts_asks_after_the_jobs_arrive() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_CLOSE_ASKS", "1")],
+    ) else {
+        return;
+    };
+    let (mut fixture, reply) = start_with_recording_reply_held(home);
+    let app = &mut fixture.app;
+    step(app.press_window_close("main"));
+    assert!(main_visible(app));
+    assert!(!fixture.seen.quit());
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+
+    reply.release();
+    step(app.wait_for("id:quit-confirm"));
+    assert!(main_visible(app));
+}
+
+#[test]
+fn explicit_quit_replaces_the_window_close_while_the_recorder_starts() {
+    let Some(home) = isolated!() else { return };
+    let (mut fixture, reply) = start_with_recording_reply_held(home);
+    let app = &mut fixture.app;
+    step(app.press_window_close("main"));
+    step(app.quit_request());
+    assert!(main_visible(app));
+    assert!(!fixture.seen.quit());
+
+    reply.release();
+    step(app.wait_for("id:quit-confirm"));
+    assert!(main_visible(app));
+}
+
+#[test]
+fn close_while_recorder_starts_quits_if_the_jobs_do_not_arrive() {
+    let Some(home) = isolated!() else { return };
+    let (mut fixture, reply) = start_with_recording_reply_held(home);
+    let app = &mut fixture.app;
+    step(app.press_window_close("main"));
+    assert!(
+        !fixture.seen.quit(),
+        "give the recorder time to read its jobs"
+    );
+    step(
+        app.wait_outside("Patina quits", Duration::from_secs(8), || {
+            fixture.seen.quit()
+        }),
+    );
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    reply.release();
+}
+
+#[test]
+fn close_while_recorder_starts_is_cancelled_by_a_new_window() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_CLOSE_ASKS", "1")],
+    ) else {
+        return;
+    };
+    let (mut fixture, reply) = start_with_recording_reply_held(home);
+    let app = &mut fixture.app;
+    step(app.press_window_close("main"));
+    step(app.press_key("mod+n"));
+    step(app.wait_for("id:auxiliary-player-1 >> id:guide-ui"));
+    reply.release();
+
+    step(app.press_window_close("player-window-1"));
+    step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
+    assert!(main_visible(app));
+    assert!(!fixture.seen.quit());
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    step(app.press_window_close("main"));
+    step(app.wait_for("id:quit-confirm"));
+}
+
+#[test]
+fn close_while_recorder_starts_yields_to_system_shutdown() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_SYSTEM_CLOSE", "1")],
+    ) else {
+        return;
+    };
+    let (mut fixture, reply) = start_with_recording_reply_held(home);
+    let app = &mut fixture.app;
+    // The native quit request enters the same readiness wait as last-window close.
+    step(app.quit_request());
+    assert!(!fixture.seen.quit());
+    step(app.press_window_close("main"));
+    step(app.wait_outside(
+        "system quit bypasses the job read",
+        Duration::from_secs(1),
+        || fixture.seen.quit(),
+    ));
+    assert!(!app.screen().matches("id:quit-confirm").unwrap());
+    reply.release();
+}

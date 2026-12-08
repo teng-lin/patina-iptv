@@ -120,6 +120,19 @@ impl Runtime {
     pub(crate) fn recorded_provider_limit(&self, _source: SourceId) -> Option<u32> {
         None
     }
+    /// This platform has no recorder to stop.
+    pub fn request_recording_host_shutdown(&self) {}
+
+    /// This platform never needs the recorder to keep running.
+    pub fn recording_background(&self) -> crate::model::RecordingBackground {
+        crate::model::RecordingBackground::NotNeeded
+    }
+
+    /// No recorder needs to load jobs on this platform.
+    pub async fn wait_for_recording_background(&self) -> crate::model::RecordingBackground {
+        self.recording_background()
+    }
+
     pub fn start_recordings(&self) {}
     pub fn sync_recording_contexts(&self) {}
     pub(crate) fn account_streams_reported(&self, _limit: Option<u32>) {}

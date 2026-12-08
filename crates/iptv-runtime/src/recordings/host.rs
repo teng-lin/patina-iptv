@@ -202,6 +202,23 @@ impl State {
         true
     }
 }
+impl State {
+    fn recording_background(&self) -> crate::model::RecordingBackground {
+        use crate::model::RecordingBackground::{Needed, NotNeeded, Unknown};
+        let execution = self.execution();
+        let data = self.lock();
+        if !execution.started || data.stopped || execution.shutdown.is_canceled() {
+            NotNeeded
+        } else if !data.ready {
+            Unknown
+        } else if data.jobs.iter().any(|job| job.status.active()) {
+            Needed
+        } else {
+            NotNeeded
+        }
+    }
+}
+
 impl Runtime {
     pub(crate) fn start_recording_host(&self) {
         self.recordings.shared().start(Some(&self.services()));
@@ -215,6 +232,45 @@ impl Runtime {
     pub fn stop_captures(&self, why: EarlyStop) -> usize {
         self.recordings.shared().stop_captures(why)
     }
+    /// Asks the recorder to stop when the platform is ending the session.
+    pub fn request_recording_host_shutdown(&self) {
+        self.recordings.shared().request_shutdown();
+    }
+
+    /// Reports whether the recorder has read its jobs and needs to keep running.
+    pub fn recording_background(&self) -> crate::model::RecordingBackground {
+        self.recordings.shared().recording_background()
+    }
+
+    /// Allows a starting recorder up to three seconds to load its job list.
+    pub async fn wait_for_recording_background(&self) -> crate::model::RecordingBackground {
+        use crate::model::RecordingBackground::Unknown;
+        let status = self.recording_background();
+        if status != Unknown {
+            return status;
+        }
+        let state = self.recordings.shared().clone();
+        self.services()
+            .spawn(async move {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    loop {
+                        let ready = state.job_list_ready.notified();
+                        tokio::pin!(ready);
+                        ready.as_mut().enable();
+                        let status = state.recording_background();
+                        if status != Unknown {
+                            return status;
+                        }
+                        ready.await;
+                    }
+                })
+                .await
+                .unwrap_or(Unknown)
+            })
+            .await
+            .unwrap_or(Unknown)
+    }
+
     pub fn recording_background_needed(&self) -> bool {
         let data = self.recordings.shared().lock();
         data.jobs.iter().any(|job| job.status.active())

@@ -18,6 +18,7 @@ on:
           - dns
           - playback_retirement
           - live_viewing_capacity
+          - recording_startup
       delay_ms:
         description: Delay in milliseconds (or comma-separated list, e.g. 250,1000)
         type: string

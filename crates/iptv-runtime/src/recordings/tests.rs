@@ -1077,6 +1077,12 @@ async fn native_host_stop_joins_an_in_flight_account_refresh_and_closes_its_stor
     *state.account_refresh.lock().unwrap() = Some(refresh.0.clone());
     owner.start_recordings();
     assert!(refresh.wait_entered(Duration::from_secs(30)));
+    // Cancellation can advance the scheduler to store retirement while the
+    // held refresh still owns its connection.
+    assert_eq!(
+        state.lock().shutdown_phase,
+        ShutdownPhase::StartupRefreshAccounts
+    );
     let host = state.host.lock().unwrap().as_ref().unwrap().clone();
     let stopping = state.clone();
     let diag = tokio::task::spawn_blocking(move || {
@@ -1092,7 +1098,6 @@ async fn native_host_stop_joins_an_in_flight_account_refresh_and_closes_its_stor
         diag.canceled_generation > diag.completed_generation,
         "{diag:?}"
     );
-    assert_eq!(diag.phase, "startup-refresh-accounts", "{diag:?}");
     refresh.release();
     assert!(
         tokio::task::spawn_blocking(move || state.stop())
@@ -1766,4 +1771,19 @@ fn stop_diagnostics_report_generations_and_phase_on_timeout_and_completion() {
     assert_eq!(completed.completed_generation, 3);
     assert_eq!(completed.phase, "completed");
     assert_eq!(completed.active_captures, 0);
+}
+
+#[test]
+fn an_unstarted_recorder_answers_the_background_query_immediately() {
+    use std::task::{Context, Poll, Waker};
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let mut answer = std::pin::pin!(owner.wait_for_recording_background());
+    assert_eq!(
+        answer
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(crate::model::RecordingBackground::NotNeeded)
+    );
 }

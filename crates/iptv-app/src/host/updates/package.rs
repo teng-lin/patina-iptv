@@ -46,7 +46,11 @@ impl PackageAction {
             #[cfg(windows)]
             Self::Windows(asset) => {
                 let owner = _owner;
-                if owner.recording_background_needed() {
+                let recording = owner.wait_for_recording_background().await;
+                if prompts.cancelled() {
+                    return;
+                }
+                if recording == iptv_runtime::model::RecordingBackground::Needed {
                     return prompts.notify(key("Finish recording before installing the update."));
                 }
                 let setup = if let Some(setup) = owner.take_windows_setup(&asset) {

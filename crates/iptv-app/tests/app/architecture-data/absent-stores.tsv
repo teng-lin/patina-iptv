@@ -213,7 +213,7 @@ parental	root/parental.rs	request_if#1	skip-branch
 parental	root/settings_screen.rs	build_settings_store#1	skip-branch
 parental	shell/app.rs	install_secondary_window_stores#1	skip-branch
 parental	shell/back.rs	go_back#2	skip-branch
-parental	shell/desktop.rs	bind#1	skip-branch
+parental	shell/desktop.rs	hide_main#1	skip-branch
 parental	shell/input.rs	key_event#1	skip-branch
 parental	shell/input/modal_actions.rs	apply#2	skip-branch
 parental	shell/overlays.rs	Overlay::is_open#1	false

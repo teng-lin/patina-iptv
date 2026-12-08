@@ -6,11 +6,15 @@
 //! full screen" and do nothing.
 
 use crate::kit::i18n::tr;
-use nsh_core::prelude::{effect, px, timer, untracked};
+use iptv_runtime::model::RecordingBackground;
+use nsh_core::desktop::{CloseReason, MenuRole, WindowMode};
+use nsh_core::prelude::{Owner, Stored, effect, px, stored, timer, untracked};
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use nsh_core::desktop::{MenuRole, WindowMode};
 use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, set_application_menu};
 
 mod display_bounds;
@@ -56,49 +60,21 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
     let mut attributes = nsh_core::desktop::WindowAttributes::default();
     attributes.close_on_press = Some(false);
     window.set(attributes);
-    // Hides the main window with nothing playing in it (`docs/interaction.md`,
-    // "Closing"): no stream plays or holds a connection out of sight. The
-    // viewer's Stop, not only the stream's: nothing counts as playing, so
-    // choosing the same channel after it shows again plays it. Player
-    // windows are left as they are.
-    let hide_main = move |window: &WindowRef| {
-        if let Some(store) = ui.run(crate::stores::window::WindowSet::lookup).parental() {
-            store.hidden();
-        }
-        crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
-        crate::playback::player_keys::stop_playback(ui);
-        // Nothing autoplays in the hidden window, nor on showing again.
-        crate::playback::browse_playback::hold(ui);
-        HIDDEN_BY_CLOSE.with(|hidden| hidden.set(true));
-        window.hide();
-    };
-    // The main window closed as Patina's last window (no player window is
-    // open): Patina quits. During a capture Windows and Linux ask first, so
-    // no recorder runs without a window (#275); macOS keeps recording with
-    // its Dock icon, the window hidden, and asks on Quit.
-    let close_last = move |window: &WindowRef| {
-        let recording = crate::wiring::runtime_owner::runtime().recording_background_needed();
-        if recording && !close_keeps_recording() {
-            quit_confirm::open(ui);
-        } else if recording {
-            hide_main(window);
-        } else {
-            quit(ui);
-        }
+    let close = DesktopClose {
+        ui,
+        pending: stored(None),
     };
     // The last player window closed while closing hid the main window:
     // that was Patina's last window, closing as the main window's own
     // close does (#475).
     let windows_open = std::cell::Cell::new(false);
-    let last_window = window.clone();
     effect(move || {
         let open = crate::playback::player_windows::any_open(ui);
-        if windows_open.replace(open) && !open {
-            untracked(|| {
-                if !QUITTING.with(Cell::get) && main_hidden() {
-                    close_last(&last_window);
-                }
-            });
+        let was_open = windows_open.replace(open);
+        if open {
+            close.cancel_last_window();
+        } else if was_open && main_hidden() {
+            untracked(|| close.request(CloseIntent::LastHiddenWindow));
         }
     });
     // Shown again by the system or `on_reopen`: no longer hidden by closing.
@@ -109,52 +85,162 @@ pub fn bind(ui: nsh_core::prelude::Owner) {
         let prev = was_visible.replace(visible);
         if visible && !prev {
             HIDDEN_BY_CLOSE.with(|hidden| hidden.set(false));
+            if close
+                .pending
+                .with(|request| request.as_deref() == Some(&CloseIntent::LastHiddenWindow))
+            {
+                close.cancel_last_window();
+            }
         }
     });
-    let close_window = window.clone();
     window.on_close_press(move |reason| {
-        if QUITTING.with(Cell::get) {
+        #[cfg(feature = "test-support")]
+        let reason = if std::env::var_os("IPTV_TEST_SYSTEM_CLOSE").is_some() {
+            CloseReason::System
+        } else {
+            reason
+        };
+        if reason == CloseReason::System {
+            close.quit_immediately();
             return;
         }
-        // The compact window closed by the viewer (Super+W, Alt+F4) does
-        // what its ✕ does: playback stops and the window comes back on its
-        // guide. Patina goes on. The system ending the session still quits.
-        if reason != nsh_core::desktop::CloseReason::System
-            && crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close)
-        {
+        if QUITTING.with(Cell::get) || close.pending.with(|request| request.is_some()) {
             return;
         }
-        if reason == nsh_core::desktop::CloseReason::System {
-            quit(ui);
+        // A viewer closing the compact player first returns to the guide.
+        if crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close) {
             return;
         }
-        // Closing a window affects that window only (#475): while player
-        // windows are open the main window hides, its own playback stopped,
-        // and they play on. Patina goes on until the last window closes
-        // (the effect above).
+        // Closing a window affects that window only while player windows are open.
         if untracked(|| crate::playback::player_windows::any_open(ui)) {
-            hide_main(&close_window);
-            return;
+            close.hide_main();
+        } else {
+            close.request(CloseIntent::LastMainWindow);
         }
-        close_last(&close_window);
     });
     keep_reachable(window.clone());
     // Reopening from the macOS Dock or a second launch brings the hidden or
     // minimized main window back.
     nsh_core::element::desktop::on_reopen(show_main);
-    // Quit (the menu's, the platform's key) asks first during a capture.
     nsh_core::element::desktop::on_quit_request(move || {
-        if QUITTING.with(Cell::get) {
+        close.request(CloseIntent::Quit);
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseIntent {
+    LastMainWindow,
+    LastHiddenWindow,
+    Quit,
+}
+
+type PendingClose = Stored<Option<Rc<CloseIntent>>>;
+
+#[derive(Clone, Copy)]
+struct DesktopClose {
+    ui: Owner,
+    pending: PendingClose,
+}
+
+impl DesktopClose {
+    fn cancel_last_window(self) {
+        self.pending.with(|request| {
+            if request
+                .as_deref()
+                .is_some_and(|intent| *intent != CloseIntent::Quit)
+            {
+                *request = None;
+            }
+        });
+    }
+
+    fn request(self, intent: CloseIntent) {
+        let Self { ui, pending } = self;
+        if QUITTING.with(Cell::get)
+            || pending.with(|request| {
+                request.as_deref().is_some_and(|current| {
+                    intent != CloseIntent::Quit || *current == CloseIntent::Quit
+                })
+            })
+        {
             return;
         }
-        if crate::wiring::runtime_owner::runtime().recording_background_needed() {
+        pending.with(|request| *request = None);
+        if ui
+            .run(crate::stores::window::WindowSet::lookup)
+            .main(|main| main.chrome.has_store_startup_failure())
+            .unwrap_or(false)
+        {
+            self.quit_immediately();
+            return;
+        }
+        let runtime = crate::wiring::runtime_owner::runtime();
+        let status = runtime.recording_background();
+        if status != RecordingBackground::Unknown {
+            self.finish(intent, status);
+            return;
+        }
+
+        let ticket = Rc::new(intent);
+        pending.with(|request| *request = Some(Rc::clone(&ticket)));
+        crate::wiring::tasks::spawn_in_app(async move {
+            let status = runtime.wait_for_recording_background().await;
+            if !ui.is_live()
+                || !pending.with(|request| {
+                    let current = request
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, &ticket));
+                    if current {
+                        *request = None;
+                    }
+                    current
+                })
+                || QUITTING.with(Cell::get)
+                || (intent != CloseIntent::Quit
+                    && untracked(|| crate::playback::player_windows::any_open(ui)))
+                || (intent == CloseIntent::LastHiddenWindow && !main_hidden())
+            {
+                return;
+            }
+            ui.run(|| self.finish(intent, status));
+        });
+    }
+
+    fn finish(self, intent: CloseIntent, status: RecordingBackground) {
+        let ui = self.ui;
+        if status == RecordingBackground::Unknown {
+            self.quit_immediately();
+        } else if status == RecordingBackground::NotNeeded {
+            quit(ui);
+        } else if intent == CloseIntent::Quit {
             // The question shows in the main window: out of compact first.
             crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
             quit_confirm::open(ui);
+        } else if close_keeps_recording() {
+            self.hide_main();
         } else {
-            quit(ui);
+            quit_confirm::open(ui);
         }
-    });
+    }
+
+    fn quit_immediately(self) {
+        self.pending.with(|request| *request = None);
+        QUITTING.with(|quitting| quitting.set(true));
+        crate::wiring::runtime_owner::runtime().request_recording_host_shutdown();
+        close_after_shutdown(self.ui);
+    }
+
+    fn hide_main(self) {
+        let ui = self.ui;
+        if let Some(store) = ui.run(crate::stores::window::WindowSet::lookup).parental() {
+            store.hidden();
+        }
+        crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::Close);
+        crate::playback::player_keys::stop_playback(ui);
+        crate::playback::browse_playback::hold(ui);
+        HIDDEN_BY_CLOSE.with(|hidden| hidden.set(true));
+        with_window(WindowRef::hide);
+    }
 }
 
 /// Whether closing hid the main window, and it has not shown since. Not

@@ -91,7 +91,11 @@ pub(super) async fn update(
         return;
     }
     let Some(image) = image else { return };
-    if owner.recording_background_needed() {
+    let recording = owner.wait_for_recording_background().await;
+    if prompts.cancelled() {
+        return;
+    }
+    if recording == iptv_runtime::model::RecordingBackground::Needed {
         return prompts.notify(key("Finish recording before installing the update."));
     }
     let Some(parent) = image.path().parent() else {

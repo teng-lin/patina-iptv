@@ -50,7 +50,11 @@ pub(super) fn try_cancel_current() -> bool {
 }
 
 pub(super) async fn update(owner: &Rc<Runtime>, prompts: &impl UpdatePrompts, version: String) {
-    if owner.recording_background_needed() {
+    let recording = owner.wait_for_recording_background().await;
+    if prompts.cancelled() {
+        return;
+    }
+    if recording == iptv_runtime::model::RecordingBackground::Needed {
         return prompts.notify(key("Finish recording before installing the update."));
     }
     let Ok(version) = CString::new(version) else {
