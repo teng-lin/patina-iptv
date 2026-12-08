@@ -438,7 +438,9 @@ class Candidate(unittest.TestCase):
         if not java_rs.is_file():
             self.skipTest("pinned ../nsh-patina checkout not present")
         source = java_rs.read_text(encoding="utf-8")
-        proguard = (repo / "hosts" / "android" / "app" / "proguard-rules.pro").read_text(encoding="utf-8")
+        proguard_raw = (repo / "hosts" / "android" / "app" / "proguard-rules.pro").read_text(encoding="utf-8")
+        # Strip ProGuard comments so commented-out rules cannot satisfy the contract.
+        proguard = "\n".join(line.split("#", 1)[0] for line in proguard_raw.splitlines())
         # Map every `let <var> = class(&mut env, "com/longbridge/nsh/<Class>")` and
         # `let <alias>: &JClass = <var>.as_obj().into()` in java::init to its dotted class name.
         classes = {}
@@ -448,34 +450,76 @@ class Candidate(unittest.TestCase):
             if var in classes:
                 classes[alias] = classes[var]
         self.assertTrue(classes, "expected NSH JNI class lookups in java.rs")
-        # Also include cfg-gated `test_agent: class(&mut env, "com/longbridge/nsh/TestAgent")`.
         all_classes = set(classes.values()) | {
             path.replace("/", ".")
             for path in re.findall(r'class\([^,]+,\s*"(com/longbridge/nsh/[^"]+)"\)', source)
         }
-        keep_blocks = {
-            name: body
-            for name, body in re.findall(
-                r'-keep(?:classmembers)?(?:,[^\s]+)?\s+class\s+(com\.longbridge\.nsh\.\w+)\s*\{([^}]*)\}',
-                proguard,
-                re.DOTALL,
-            )
-        }
-        for cls in sorted(all_classes):
-            self.assertIn(cls, keep_blocks, f"missing ProGuard keep rule for JNI class {cls}")
-        for var, method in re.findall(
-            r'get_(?:static_)?method_id\(\s*(\w+)\s*,\s*"([^"]+)"',
-            source,
+        # Every class looked up via env.find_class(...) requires `-keep` (not `-keepclassmembers`)
+        # so R8 cannot rename or strip the class itself.
+        keep_blocks = {}
+        for name, body in re.findall(
+            r'-keep(?:,[^\s]+)?\s+class\s+(com\.longbridge\.nsh\.\w+)\s*\{([^}]*)\}',
+            proguard,
             re.DOTALL,
         ):
+            keep_blocks[name] = keep_blocks.get(name, "") + "\n" + body
+        for cls in sorted(all_classes):
+            self.assertIn(cls, keep_blocks, f"missing -keep rule for JNI class {cls}")
+        jni_primitives = {
+            "Z": "boolean", "B": "byte", "C": "char", "S": "short",
+            "I": "int", "J": "long", "F": "float", "D": "double", "V": "void",
+        }
+        def parse_jni_types(desc):
+            types, i = [], 0
+            while i < len(desc):
+                dims = 0
+                while desc[i] == "[":
+                    dims += 1
+                    i += 1
+                if desc[i] == "L":
+                    end = desc.index(";", i)
+                    base = desc[i + 1:end].replace("/", ".")
+                    i = end + 1
+                else:
+                    base = jni_primitives[desc[i]]
+                    i += 1
+                types.append(base + "[]" * dims)
+            return types
+        lookups = re.findall(
+            r'get_(static_)?method_id\(\s*(\w+)\s*,\s*"([^"]+)"\s*,\s*"(\([^)]*\)[^"]+)"',
+            source,
+            re.DOTALL,
+        )
+        self.assertGreaterEqual(len(lookups), 30, "expected full set of NSH JNI method lookups in java.rs")
+        for is_static, var, method, descriptor in lookups:
             cls = classes[var]
             body = keep_blocks[cls]
             if "<methods>" in body:
                 continue
-            self.assertRegex(
+            params_desc, ret_desc = descriptor[1:].split(")", 1)
+            expected_params = parse_jni_types(params_desc)
+            expected_ret = parse_jni_types(ret_desc)[0]
+            matches = re.findall(
+                rf'(static\s+)?([^\s;]+)\s+{re.escape(method)}\s*\(([^)]*)\)\s*;',
                 body,
-                rf'\b{re.escape(method)}\s*\(',
-                f"missing ProGuard keep rule for JNI method {cls}.{method}",
+            )
+            self.assertTrue(matches, f"missing ProGuard keep rule for JNI method {cls}.{method} {descriptor}")
+            ok = False
+            for rule_static, rule_ret, rule_params in matches:
+                if bool(is_static) != bool(rule_static):
+                    continue
+                if rule_ret not in ("***", expected_ret):
+                    continue
+                if rule_params.strip() == "...":
+                    ok = True
+                    break
+                parsed_params = [p.strip() for p in rule_params.split(",") if p.strip()]
+                if parsed_params == expected_params:
+                    ok = True
+                    break
+            self.assertTrue(
+                ok,
+                f"ProGuard rule for {cls}.{method} does not match JNI descriptor {descriptor} (static={bool(is_static)})",
             )
 
 

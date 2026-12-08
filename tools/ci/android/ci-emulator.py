@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -105,6 +106,32 @@ def wait_for_boot(process, name, env):
     raise RuntimeError(f"emulator boot timed out; {last_error}")
 
 
+def read_logcat(env):
+    """Read main, system, and crash logcat buffers with replacement decoding."""
+    result = subprocess.run(
+        [sys.executable, ADB_GUARD, "--phase", "release-launch", "--category", "logcat",
+         "--timeout", "15", "--", "adb", "-s", SERIAL, "logcat", "-b", "main", "-b", "system", "-b", "crash", "-d"],
+        env=env, check=False, capture_output=True, text=True, errors="replace",
+    )
+    return result.stdout or ""
+
+
+def package_crashed(log_text, pkg):
+    """Return True when logcat contains a Java or native crash or process death for pkg."""
+    escaped = re.escape(pkg)
+    if re.search(rf"Process {escaped}\b.*has died", log_text):
+        return True
+    lines = log_text.splitlines()
+    for index, line in enumerate(lines):
+        if "FATAL EXCEPTION" in line:
+            window = "\n".join(lines[index:index + 5])
+            if re.search(rf"Process:\s*{escaped}\b", window):
+                return True
+        if ("Fatal signal" in line or "Abort message:" in line) and re.search(rf"\b{escaped}\b", "\n".join(lines[max(0, index - 3):index + 5])):
+            return True
+    return False
+
+
 def verify_release_launch(apk, target, env, output):
     """Install and boot the R8-minified DirectRelease APK to catch ProGuard/JNI crashes."""
     pkg = "com.hantekllc.iptvrs.validation"
@@ -114,6 +141,11 @@ def verify_release_launch(apk, target, env, output):
         else "android.intent.category.LAUNCHER"
     )
     print(f"Verifying R8-minified release APK launch: {apk}", flush=True)
+    # Remove the prior debug validation APK so DirectRelease installs cleanly on a settled emulator.
+    try:
+        subprocess.run(["adb", "-s", SERIAL, "uninstall", pkg], env=env, check=False, timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
     adb("logcat", "-b", "main", "-b", "system", "-b", "crash", "-c", phase="release-launch", env=env, timeout=15)
     adb("install", "-r", str(apk), phase="release-launch", env=env, timeout=120)
     try:
@@ -125,36 +157,54 @@ def verify_release_launch(apk, target, env, output):
         activity = resolved[-1].strip() if resolved else ""
         if not activity.startswith(f"{pkg}/"):
             raise RuntimeError(f"cannot resolve launcher activity for {pkg}: {resolved!r}")
-        adb(
+        start_out = adb(
             "shell", "am", "start", "-W", "-n", activity,
             "-a", "android.intent.action.MAIN", "-c", category,
-            phase="release-launch", env=env, timeout=60,
+            phase="release-launch", env=env, timeout=60, capture=True,
         )
-        deadline = time.monotonic() + 60
+        if "Error:" in start_out or "Status: ok" not in start_out:
+            raise RuntimeError(f"release launcher did not start: {start_out.strip()!r}")
+        deadline = time.monotonic() + 90
         started = False
-        log_text = ""
         while time.monotonic() < deadline:
-            log_text = adb(
-                "logcat", "-b", "main", "-b", "crash", "-d",
-                phase="release-launch", env=env, timeout=15, capture=True,
-            )
-            if "FATAL EXCEPTION" in log_text or f"Process {pkg}" in log_text and "has died" in log_text:
-                (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
+            log_text = read_logcat(env)
+            if package_crashed(log_text, pkg):
                 raise RuntimeError(f"R8-minified release APK crashed on launch; see {output / 'release-launch.log'}")
-            if "iptv startup: fonts registered" in log_text:
+            if "iptv startup: fonts registered" in log_text and "iptv pip: supported" in log_text:
                 started = True
                 break
             time.sleep(1)
         if not started:
-            (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
-            raise RuntimeError(f"R8-minified release APK did not finish startup within 60s; see {output / 'release-launch.log'}")
-        pid = adb("shell", "pidof", pkg, phase="release-launch", env=env, timeout=15, capture=True).strip()
-        if not pid:
-            (output / "release-launch.log").write_text(log_text, encoding="utf-8", errors="replace")
+            raise RuntimeError(f"R8-minified release APK did not finish startup within 90s; see {output / 'release-launch.log'}")
+        # Confirm no crash arrived right after startup and the process + activity remain live.
+        if package_crashed(read_logcat(env), pkg):
+            raise RuntimeError(f"R8-minified release APK crashed after startup; see {output / 'release-launch.log'}")
+        pid_result = subprocess.run(
+            [sys.executable, ADB_GUARD, "--phase", "release-launch", "--category", "shell",
+             "--timeout", "15", "--", "adb", "-s", SERIAL, "shell", "pidof", pkg],
+            env=env, check=False, capture_output=True, text=True, errors="replace",
+        )
+        pid = (pid_result.stdout or "").strip()
+        if pid_result.returncode != 0 or not re.fullmatch(r"[0-9]+(?: [0-9]+)*", pid):
             raise RuntimeError(f"R8-minified release APK process exited after startup; see {output / 'release-launch.log'}")
-        print(f"R8-minified release APK booted cleanly (pid {pid})", flush=True)
+        activities = adb("shell", "dumpsys", "activity", "activities", phase="release-launch", env=env, timeout=15, capture=True)
+        package_name, act_name = activity.split("/", 1)
+        expanded = package_name + "/" + (package_name + act_name if act_name.startswith(".") else act_name)
+        if not any(
+            re.search(r"(?:mResumedActivity|topResumedActivity|ResumedActivity)", line)
+            and (activity in line or expanded in line)
+            for line in activities.splitlines()
+        ):
+            raise RuntimeError(f"R8-minified release launcher {activity} is not resumed; see {output / 'release-launch.log'}")
+        print(f"R8-minified release APK booted cleanly (pid {pid}, {activity})", flush=True)
+    except Exception:
+        (output / "release-launch.log").write_text(read_logcat(env), encoding="utf-8", errors="replace")
+        raise
     finally:
-        subprocess.run(["adb", "-s", SERIAL, "uninstall", pkg], env=env, check=False, timeout=30)
+        try:
+            subprocess.run(["adb", "-s", SERIAL, "uninstall", pkg], env=env, check=False, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def run_smoke(apk, env, output):
@@ -211,9 +261,10 @@ def main():
                                         stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
             try:
                 wait_for_boot(emulator, name, env)
-                if args.release_apk is not None:
+                status = run_smoke(args.apk, env, output)
+                if status == 0 and args.release_apk is not None:
                     verify_release_launch(args.release_apk, args.target, env, output)
-                return run_smoke(args.apk, env, output)
+                return status
             finally:
                 stop(emulator, 3)
 
