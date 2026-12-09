@@ -7,6 +7,10 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-09
+
+The macOS and Windows downloads are preview builds.
+
 ### Added
 
 - **Allow HTTPS to HTTP redirects** setting (**Settings → Playlists**, off by
@@ -1118,7 +1122,8 @@ First public release, for Android TV and tablets, Linux and macOS.
 - Packages: a signed Android APK, Linux `.deb`, `.rpm`, pacman package and
   AppImage, and an ad hoc signed macOS disk image.
 
-[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/teng-lin/patina-iptv/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/teng-lin/patina-iptv/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/teng-lin/patina-iptv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/teng-lin/patina-iptv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/teng-lin/patina-iptv/compare/v0.1.16...v0.2.0
