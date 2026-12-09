@@ -443,7 +443,7 @@ class IncrementalPlan(unittest.TestCase):
         record, plan = self.plan()
         self.assertEqual(record["paths"], ["crates/iptv-core/src/pr.rs"])
         self.assertEqual(plan, v.select(["crates/iptv-core/src/pr.rs"]) | {"incremental": record})
-        self.assertTrue(all(plan[lane] for lane in ("host", "windows", "android", "coverage")))
+        self.assertTrue(all(plan[lane] for lane in ("host", "windows", "android")))
 
     def test_master_side_rust_only_plans_no_lanes(self):
         self.repo.on_master({"crates/iptv-core/src/master.rs": "pub fn master() { /* master */ }\n"})
@@ -458,7 +458,7 @@ class IncrementalPlan(unittest.TestCase):
         self.repo.merge_master({"crates/iptv-core/src/pr.rs": "pub fn pr() { /* PR change */ }\npub fn added_on_master() {}\n"})
         record, plan = self.plan()
         self.assertEqual(record["paths"], ["crates/iptv-core/src/pr.rs"])
-        self.assertTrue(plan["host"] and plan["coverage"])
+        self.assertTrue(plan["host"])
 
     def test_force_push_or_rebase_plans_the_whole_pr(self):
         self.repo.git("reset", "-q", "--hard", "master")
@@ -671,7 +671,7 @@ class DraftReadyReuse(unittest.TestCase):
                                   "lanes": ["host-linux", "macos-host", "windows", "android"]})
         whole = v.select(self.paths())
         draft = v.select(self.paths(), draft=True)
-        self.assertTrue(whole["host"] and whole["windows"] and whole["android"] and whole["coverage"])
+        self.assertTrue(whole["host"] and whole["windows"] and whole["android"])
         self.assertEqual((plan["host"], plan["windows"], plan["android"], plan["macos_host"]), (False, False, False, "skip"))
         # Every lane the draft deferred still runs, exactly as a whole-PR plan selects it.
         for lane in v.DRAFT_DEFERRED:
@@ -1024,7 +1024,8 @@ class Selection(unittest.TestCase):
             (workflows / "child.yaml").write_text("jobs:\n  cycle:\n    uses: ./.github/workflows/shared.yml\n")
             self.assertEqual(v.validation_workflows(root), {f".github/workflows/{name}" for name in
                                                            ("validation.yml", "shared.yml", "child.yaml")})
-            self.assertTrue(all(v.select([".github/workflows/child.yaml"], root=root)[lane] for lane in v.LANES))
+            plan = v.select([".github/workflows/child.yaml"], root=root)
+            self.assertEqual([lane for lane in v.LANES if not plan[lane]], ["coverage"])
             # Even a formerly classified lane becomes light when it is no longer called.
             self.assertFalse(any(v.select([".github/workflows/ci.yml"], root=root)[lane] for lane in v.LANES))
             for text in ("jobs:\n  x:\n    uses: ./.github/workflows/missing.yml\n",
@@ -1046,7 +1047,8 @@ class Selection(unittest.TestCase):
                          'jobs:\n  x:\n      uses: "./.github\\u002fworkflows/ci.yml"\n'):
                 (workflows / "validation.yml").write_text(text)
                 self.assertIsNone(v.validation_workflows(root))
-                self.assertTrue(all(v.select([".github/workflows/unrelated.yml"], root=root)[lane] for lane in v.LANES))
+                plan = v.select([".github/workflows/unrelated.yml"], root=root)
+                self.assertEqual([lane for lane in v.LANES if not plan[lane]], ["coverage"])
 
     def test_workflow_lint_is_selected_for_actions_and_full_tiers(self):
         self.assertTrue(v.select([".github/actions/setup/action.yml"])["actionlint"])
@@ -1094,8 +1096,6 @@ class Selection(unittest.TestCase):
             self.assertTrue(plan[lane], lane)
         for lane in ("android_package", "packages", "windows-package", "smoke"):
             self.assertFalse(plan[lane], lane)
-        # Rust source changes measure coverage so a floor drop fails the PR, not master.
-        self.assertTrue(plan["coverage"])
         self.assertTrue(plan["fuzz"])
         self.assertTrue(plan["stress"])
 
@@ -1125,15 +1125,15 @@ class Selection(unittest.TestCase):
         self.assertEqual(v.gate(plan, needs), [])
         self.assertIn("macOS host routing is missing or invalid", v.gate({**plan, "macos_host": "packages"}, needs))
 
-    def test_rust_sources_and_tests_select_coverage_but_docs_and_manifests_do_not(self):
+    def test_pr_tier_skips_coverage_even_when_coverage_infrastructure_changes(self):
         for path in ("crates/iptv-app/src/screens/recordings_view.rs", "crates/iptv-app/tests/app/recordings.rs",
-                     "crates/iptv-store-sqlite/tests/it/migrations.rs", "crates/iptv-web/src/lib.rs"):
-            self.assertTrue(v.select([path])["coverage"], path)
-        for path in ("README.md", "docs/ci.md", "crates/iptv-presentation/src/i18n/messages.tsv",
-                     "hosts/android/app/build.gradle.kts", "Cargo.lock"):
-            self.assertFalse(v.select([path])["coverage"], path)
-        # Drafts still defer it until the pull request is marked ready.
-        self.assertFalse(v.select(["crates/iptv-app/src/screens/recordings_view.rs"], draft=True)["coverage"])
+                     ".github/workflows/coverage.yml", ".github/actions/setup/action.yml",
+                     "tools/ci/coverage.sh", "tools/ci/check-coverage-floors.py", "tools/ci/check-plan.py"):
+            for draft in (False, True):
+                with self.subTest(path=path, draft=draft):
+                    plan = v.select([path], draft=draft)
+                    self.assertFalse(plan["coverage"])
+                    self.assertNotIn("coverage", plan["deferred"])
 
     def test_ci_helper_change_does_not_build_installers(self):
         plan = v.select(["tools/ci/test-sbom.py"])
@@ -1142,11 +1142,11 @@ class Selection(unittest.TestCase):
         for lane in ("packages", "windows-package", "android_package", "coverage", "smoke"):
             self.assertFalse(plan[lane], lane)
 
-    def test_graph_changes_validate_every_lane(self):
+    def test_graph_changes_validate_every_pr_lane(self):
         for path in (".github/workflows/validation.yml", ".github/actions/setup/action.yml", "tools/ci/apt-install.sh",
                      "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py"):
             plan = v.select([path])
-            self.assertTrue(all(plan[lane] for lane in v.LANES), path)
+            self.assertEqual([lane for lane in v.LANES if not plan[lane]], ["coverage"], path)
 
     def test_dependency_changes_keep_native_builds_without_desktop_installers(self):
         for path in ("Cargo.lock", "Cargo.toml", "crates/iptv-guide/Cargo.toml", "rust-toolchain.toml",
@@ -1194,7 +1194,7 @@ class Selection(unittest.TestCase):
         for path, selected in v.LANE_WORKFLOWS.items():
             with self.subTest(path=path):
                 plan = v.select([path])
-                self.assertEqual([lane for lane in v.LANES if plan[lane]], [selected])
+                self.assertEqual([lane for lane in v.LANES if plan[lane]], [] if selected == "coverage" else [selected])
                 self.assertTrue(plan["helpers_full"])
 
     def test_storage_and_epg_changes_keep_large_regressions(self):
@@ -1324,7 +1324,7 @@ class Aggregate(unittest.TestCase):
         self.assertEqual(v.gate(self.plan, self.needs), [])
 
     def test_a_draft_defers_heavy_lanes_and_never_passes_the_gate(self):
-        # A shared CI input selects every lane, heavy ones included.
+        # A shared CI input selects the heavy PR lanes.
         ready = v.select([".github/actions/setup/action.yml"])
         draft = v.select([".github/actions/setup/action.yml"], draft=True)
         self.assertFalse(ready["draft"])
@@ -1344,7 +1344,7 @@ class Aggregate(unittest.TestCase):
         errors = v.gate(draft, self.successful_needs(draft))
         self.assertEqual(len(errors), 1)
         self.assertIn("draft pull request", errors[0])
-        self.assertIn("packages, windows-package, coverage, smoke", errors[0])
+        self.assertIn("packages, windows-package, smoke", errors[0])
         self.assertEqual(v.gate(ready, self.successful_needs(ready)), [])
         # A failing lane is still reported beside the draft notice.
         needs = self.successful_needs(draft)
@@ -1595,8 +1595,7 @@ class TestOnlyChanges(unittest.TestCase):
                 for lane in ("android", "smoke", "ios", "packages", "windows-package"):
                     self.assertFalse(plan[lane], lane)
                 self.assertEqual(plan["fuzz"], [])
-                # The tests themselves still run on every host, and coverage still measures them.
-                self.assertTrue(plan["host"] and plan["windows"] and plan["coverage"])
+                self.assertTrue(plan["host"] and plan["windows"])
                 self.assertNotEqual(plan["macos_host"], "skip")
                 self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
         # Storage tests still run the allocation and credential lanes that execute them.
@@ -1617,16 +1616,16 @@ class ScopedCiInputs(unittest.TestCase):
 
     def test_the_cargo_check_runner_runs_the_lanes_that_execute_it(self):
         plan = v.select(["tools/ci/check-plan.py", "tools/ci/test-check-plan.py"])
-        self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host", "windows", "coverage"])
+        self.assertEqual([lane for lane in v.LANES if plan[lane]], ["host", "windows"])
         self.assertEqual((plan["macos_host"], plan["macos_app"]), ("host", True))
         self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
-    def test_scoped_inputs_with_any_other_ci_input_select_every_lane(self):
+    def test_scoped_inputs_with_any_other_ci_input_select_every_pr_lane(self):
         for other in ("tools/ci/apt-install.sh", ".github/workflows/validation.yml", "tools/ci/pins.py"):
             for scoped in v.SCOPED_CI:
                 with self.subTest(other=other, scoped=scoped):
                     plan = v.select([scoped, other])
-                    self.assertTrue(all(plan[lane] for lane in v.LANES))
+                    self.assertEqual([lane for lane in v.LANES if not plan[lane]], ["coverage"])
 
     def test_scoped_inputs_are_ci_inputs_and_their_consumers_are_known(self):
         for path, lanes in v.SCOPED_CI.items():

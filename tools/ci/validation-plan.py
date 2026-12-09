@@ -27,7 +27,7 @@ CI = (".github/workflows/**", ".github/actions/**", "tools/ci/validation-plan.py
       "tools/ci/build-inventory.py", "tools/ci/build-provenance.py", "tools/ci/release-plan.py", "tools/ci/signing-config.py",
       "tools/ci/signing-policy.json", "tools/ci/publish-release.py", "tools/ci/native-candidates.json", "tools/ci/native_candidates.py", "tools/ci/run-xvfb.py")
 # Called leaf workflows have their own coverage. Other called/shared workflows
-# exercise every lane; workflows outside the call graph receive helper checks.
+# exercise every PR lane; workflows outside the call graph receive helper checks.
 LANE_WORKFLOWS = {
     ".github/workflows/ci.yml": "host",
     ".github/workflows/android-smoke.yml": "smoke",
@@ -76,7 +76,6 @@ SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", "hosts/android/**", "crates/iptv
 STRESS_CRATES = ("iptv-store-sqlite", "iptv-sqlcipher-init", "iptv-import", "iptv-epg",
                  "iptv-providers", "iptv-guide", "iptv-core", "iptv-library", "iptv-settings")
 STRESS = (*BUILD, *(f"crates/{crate}/**" for crate in STRESS_CRATES), "tools/ci/import-stress.sh")
-COVERAGE = ("tools/ci/coverage.sh", "tools/ci/*coverage*.py")
 HOST_INPUTS = ("docs/platform-support.md", "tools/ci/lint.sh", "tools/ci/check-line-length.sh")
 OTHER_HOSTS = ("hosts/android/**", "hosts/ios/**", "hosts/linux/**", "hosts/windows/**",
                "hosts/tizen/**", "hosts/tizen-nsh/**", "tools/bootstrap.ps1")
@@ -100,12 +99,12 @@ DOCS = ("docs/**", ".gitignore", ".editorconfig")
 SHIPPED_MARKDOWN = ("tools/mpv-runtime*/**", "crates/iptv-app/fonts/**", "vendor/**", PYATV_NOTICE, *HOST_INPUTS)
 METADATA = (".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md", ".github/CODEOWNERS", ".github/dependabot.yml")
 # CI inputs whose consumers are known, and the lanes that execute them. Any
-# other CI input changes how every lane runs and selects all of them.
+# other CI input changes how every PR lane runs and selects all of them.
 # The planner runs in this PR's own plan job and its tests in helpers;
-# check-plan.py runs the cargo checks of the host, Windows and coverage lanes.
+# check-plan.py runs the PR's Cargo checks on the host and Windows lanes.
 SCOPED_CI = {
     "tools/ci/validation-plan.py": (),
-    "tools/ci/check-plan.py": ("host", "windows", "coverage"),
+    "tools/ci/check-plan.py": ("host", "windows"),
 }
 # Every file a workspace version bump rewrites (docs/release.md).
 VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "fuzz/Cargo.lock",
@@ -260,7 +259,7 @@ BRANCH_PR_RUNS = 100
 
 # Heavy lanes a draft pull request defers until it is marked ready for review.
 # `macos_app` is the macOS application harness inside the macOS host checks.
-DRAFT_DEFERRED = ("packages", "windows-package", "coverage", "smoke", "macos_app")
+DRAFT_DEFERRED = ("packages", "windows-package", "smoke", "macos_app")
 
 
 def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reuse=None, incremental=None,
@@ -337,9 +336,8 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
         "packages": bool(platforms),
         "package_matrix": {"include": platforms},
         "windows-package": full or ci or "windows-package" in requested or matches(inputs, WINDOWS_PACKAGE),
-        # Any Rust source change can move a crate below its coverage floor;
-        # catch it before merge instead of on master's gate (#290).
-        "coverage": full or ci or "coverage" in requested or matches(inputs, (*COVERAGE, "crates/**/*.rs")),
+        # Nightly and release validation measure coverage with instrumented tests.
+        "coverage": full,
         "fuzz": fuzz_targets(production, full or ci or "fuzz" in requested, root),
         "smoke": full or ci or "smoke" in requested or matches(production, SMOKE),
         "stress": full or ci or "stress" in requested or matches(inputs, STRESS),

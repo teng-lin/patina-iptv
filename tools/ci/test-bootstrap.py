@@ -147,7 +147,7 @@ class StaticBootstrapContractTests(unittest.TestCase):
         self.assertFalse(any(readme_plan[lane] for lane in vp.LANES))
 
         pkg_plan = vp.select(["tools/ci/linux-packages.txt"])
-        self.assertTrue(all(pkg_plan[lane] for lane in vp.LANES))
+        self.assertEqual([lane for lane in vp.LANES if not pkg_plan[lane]], ["coverage"])
 
         sh_plan = vp.select(["tools/bootstrap.sh"])
         self.assertTrue(sh_plan["host"])

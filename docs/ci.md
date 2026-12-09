@@ -18,7 +18,7 @@ subscriptions, so each selected lane runs once. Selection and the aggregate use
 | Android compile | Both ARM ABIs for production Rust/dependency/Android changes | Both ARM ABIs | Shipping package jobs compile both |
 | Tablet/TV playback, lifecycle and remote-input smoke | UI/Android/runtime/player/input/network changes | Both forms | Both forms for candidate code |
 | Installers and APK/AAB | Desktop installers for packaging scripts, resources and bundled runtime changes; one x86_64 debug APK for selected emulator smoke | Desktop preview formats; ARM compilation and emulator smoke | Unsigned release ARM APK/AAB and desktop installers, built once and retained |
-| Coverage and floors | Rust source changes and coverage/validation infrastructure changes (deferred on drafts); manual run available | Full workspace | Full report for this candidate SHA |
+| Coverage and floors | Manual **Coverage** workflow available | Full workspace | Full report for this candidate SHA |
 | Fuzz | Affected targets, 30 seconds each; common dependency changes select all | All targets, 300 seconds each | All targets, 30 seconds each from the restored corpus (only nightly saves it) |
 | Allocation and large EPG/catalog budgets | Storage/import/EPG and their parser, schedule and model dependencies; small functional regressions stay in Linux tests | Full release-mode fixture, including ignored million-program EPG case | Full release-mode fixture |
 
@@ -27,9 +27,8 @@ commit whose Validation passed, and nothing when a passing ready PR run already
 tested the exact tree on top of it ([Master pushes](#master-pushes)). The nightly
 run keeps the full suites on master between releases.
 With the [reuse switch](#reusing-a-ready-prs-test-results-on-master) on, a
-master candidate whose tree a passing ready PR run already tested takes that
-run's Linux host, coverage, emulator smoke, stress and credential results
-instead of repeating them; every other master column above still runs.
+master candidate whose tree a passing ready PR run already tested can reuse
+that run's Linux host, emulator smoke, stress and credential results.
 
 Some PR changes have narrower plans ([Narrow PR plans](#narrow-pr-plans)): a
 version bump runs Linux host checks and helpers, test-only Rust skips the
@@ -40,7 +39,9 @@ Ordinary PR correctness tests still cover the whole Linux workspace. Only the
 three allocation-measurement modules are deferred to the explicit stress lane;
 functional streaming, import, encryption, cancellation and storage tests stay in
 the ordinary suite. The stress lane uses the existing `memory` executable and
-`--include-ignored`, retaining the original allocation assertions.
+`--include-ignored` on PRs that touch storage, import, EPG, or their inputs.
+Nightly validation runs the allocation tests and enforces the coverage floors
+on master.
 
 The PR native tier runs the full tier's workspace Clippy over every target with
 warnings denied, so a warning only macOS or Windows compiles (a field only
@@ -264,7 +265,7 @@ including optional iOS packaging. Publication still attests the final signed
 bytes under the release workflow/tag/SHA and verifies public bytes afterwards.
 
 PR validation cancels older runs of that PR. A draft PR runs only the fast lanes;
-its packaging, Windows installer, coverage, emulator smoke and macOS application
+its packaging, Windows installer, emulator smoke and macOS application
 harness lanes wait until it is marked ready for review. That run repeats only what the
 earlier run at the same commit deferred or did not pass (see "Reusing the draft run when a PR is
 marked ready"); with no such run it is a complete run. Open a PR as a draft
@@ -304,9 +305,8 @@ candidate is built or sealed (`candidate_build=false`; `seal-candidate` skips).
 Lanes a scoped push skips do not refresh their master caches; the nightly run,
 which selects every lane, still does at least daily.
 
-Full-tier-only failures (the complete macOS and Windows suites, every fuzz
-target) now surface in the nightly run and on the next pending
-release rather than on the merge that caused them. The
+Coverage floor failures and failures in the full macOS, Windows, and fuzz
+suites surface in the nightly run and on the next pending release. The
 [master observer](#master-failure-signal-and-bounded-infrastructure-retry)
 reports nightly failures.
 
@@ -332,16 +332,16 @@ restores a candidate on every master push.
 - **Test-only Rust.** Integration test directories (`crates/*/tests/**`) and
   `tests.rs` or `*_tests.rs` module files never compile into Android, iOS, the
   smoke APK or fuzz targets, so they skip those lanes. Host, Windows,
-  macOS application, coverage, stress and credential lanes still run them.
+  macOS application, stress and credential lanes still run them.
   `test-validation-plan.py` checks that every such module is declared under
   `#[cfg(test)]` and that production code never includes an integration test
   file. A `tests/` directory inside `src` is not test-only: iptv-cast's
   `test-support` feature compiles one.
 - **Planner and cargo check runner.** `tools/ci/validation-plan.py` runs in the
   PR's own plan and gate jobs and in its helper tests, so it selects no lane.
-  `tools/ci/check-plan.py` selects only the host, Windows and coverage lanes
-  that execute it, with the macOS application harness. Together with any other
-  CI input, every lane runs as before (`SCOPED_CI`).
+  `tools/ci/check-plan.py` selects the host and Windows lanes, with the macOS
+  application harness. Together with a shared CI input, every PR lane runs
+  (`SCOPED_CI`).
 
 ### Reusing a ready PR's test results on master
 
@@ -365,13 +365,14 @@ workflow, planner and tier contract.
 Only lanes whose PR run executes exactly the release tier's checks can be
 reused, and only when that attempt shows them executed and passed: the Linux host
 parts (`host / host-tests (ubuntu-24.04, core|app)`; PRs skip only the allocation
-modules, which the stress lane runs), `coverage`, `smoke` (build, streams, tablet
-and TV), `stress`, and production credentials (standalone, or the step on the
-Linux core part). The macOS and Windows full host suites (PRs run their native
-tiers), fuzz over every target, iOS, helpers, the unsigned candidate packages and
-`seal-candidate` always run on the master SHA. With Linux reused, credentials run
-in their own job unless they were reused too, and the macOS host still reports
-its evidence to the aggregate.
+modules, which the stress lane runs), `smoke` (build, streams, tablet and TV),
+`stress`, and production credentials (standalone or the step on the Linux core
+part).
+The macOS and Windows full host suites (PRs run their native tiers), fuzz over
+every target, iOS, helpers, the unsigned candidate packages and `seal-candidate`
+always run on the master SHA. With Linux reused, credentials run in their own job
+unless they were reused too, and the macOS host still reports its evidence to the
+aggregate.
 
 Any doubt runs every lane: no qualifying run, an API error, an incomplete job list
 or an unexpected record. The plan step writes what it reused, or why not, to its
@@ -446,7 +447,7 @@ full-history checkout.
 ### Reusing the draft run when a PR is marked ready
 
 A draft PR's run runs the fast lanes and defers the heavy ones (`DRAFT_DEFERRED`:
-packages, the Windows installer, coverage, Android smoke and the macOS
+packages, the Windows installer, Android smoke and the macOS
 application harness). Its aggregate fails on purpose. Marking the PR ready at the
 same commit used to rerun every lane, including the ones the draft run had just
 passed. Now the `ready_for_review` run reruns only what the draft deferred and
