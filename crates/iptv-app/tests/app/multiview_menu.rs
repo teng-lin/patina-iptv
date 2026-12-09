@@ -800,7 +800,7 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
         "id:guide-row >> text:/^Test Channel One$/ >> nth=0"
     };
     if another_playlist {
-        step(app.wait_until(
+        step(app.run_until(
             "both accounts imported before choosing Alpha's channel",
             IMPORT,
             |screen| {
@@ -810,8 +810,12 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
                     == 2
             },
         ));
-    } else {
+    } else if native_primary {
         step(app.wait_for_within(first, IMPORT));
+    } else {
+        // The cached playlist can dismiss the splash while the Xtream import
+        // still needs its progress timer to publish the channels.
+        step(app.wait_for_import(first));
     }
     step(app.press(first));
     if !native_primary {

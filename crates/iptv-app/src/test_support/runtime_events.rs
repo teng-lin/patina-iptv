@@ -24,6 +24,7 @@ fn with_runtime_fixture(test: impl FnOnce(Rc<iptv_runtime::Runtime>)) {
         directory.path().to_path_buf(),
         |_| Ok(iptv_runtime::model::DatabaseKey::from_bytes([0x44; 32])),
     )));
+    runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
     with_runtime(Rc::clone(&runtime), || test(runtime));
 }
 

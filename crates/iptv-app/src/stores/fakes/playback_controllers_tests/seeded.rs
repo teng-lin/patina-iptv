@@ -312,6 +312,8 @@ pub(super) fn run_seeded_clock(
                 },
                 |duration| Box::pin(timer(duration)),
             );
+            // Timer callbacks run after the setup closure's runtime scope ends.
+            crate::wiring::runtime_owner::bind_test_runtime(Rc::clone(&runtime));
             runtime.start_services();
             let refreshed = runtime.parental_refresh().await;
             let (source_id, stored, group_id, alpha_key, beta_key) =
@@ -375,11 +377,11 @@ pub(super) fn run_seeded_clock(
     } else {
         app.wait_for_within("text:done", HOST_WAIT).unwrap();
     }
+    let _directory = lock(&DIR).take();
+    drop(app);
     if let Some(payload) = lock(&PANIC).take() {
-        *lock(&DIR) = None;
         resume_unwind(payload);
     }
-    *lock(&DIR) = None;
 }
 
 pub(super) fn wait_for_seeded(

@@ -2405,13 +2405,13 @@ mod vod_availability_tests {
             directory.path().into(),
             move |_| Ok(key.clone()),
         )));
+        owner.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
         owner.start_services();
         let mounted = owner.schedule();
         let channel = mounted.channel_key(0).unwrap();
         owner.organization.favorites().with(|state| {
             let mut state = state.borrow_mut();
             state.source = Some(old);
-            state.index = KeyIndex::build(mounted.as_ref());
             state.list = Favorites::from_keys([(old, channel)]);
             state.load = Load::Loaded;
             state.has_vod = true;

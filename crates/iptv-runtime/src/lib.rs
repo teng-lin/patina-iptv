@@ -381,6 +381,13 @@ impl Runtime {
         self.catalog.schedule()
     }
 
+    /// Install a generated fixture and index its channels for favorites.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_schedule(&self, schedule: Rc<dyn Schedule>) {
+        favorites::rebuild_index(self, &*schedule);
+        self.set_schedule(schedule);
+    }
+
     pub(crate) fn set_schedule(&self, schedule: Rc<dyn Schedule>) -> Rc<dyn Schedule> {
         self.catalog.replace_schedule(schedule)
     }
@@ -665,9 +672,12 @@ mod tests {
     }
 
     #[test]
-    fn independent_runtimes_index_their_synthetic_schedules_without_a_sink() {
+    fn independent_runtimes_index_their_schedules_without_a_sink() {
         let first = Rc::new(Runtime::default());
         let second = Runtime::default();
+        for runtime in [&*first, &second] {
+            runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
+        }
         let first_catalog = first.schedule();
         let second_catalog = second.schedule();
         let key = first_catalog.channel_key(0).unwrap();
