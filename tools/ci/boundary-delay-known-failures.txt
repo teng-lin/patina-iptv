@@ -5,12 +5,3 @@
 #
 # A failure at 60 ms not listed here fails the nightly sweep.
 # A listed test that passes in a sweep produces a warning so this list shrinks.
-
-store_results cov_data::stored_playlists_switch_refresh_and_go #711
-store_results desktop_workflows::back_from_a_movie_restores_the_window_then_its_details_and_continue_watching #712
-store_results foundation_inspection::inspect_offscreen_source_and_unmatched_samples_without_changing_saved_choices #711
-store_results guide_check_recovery::a_failed_add_keeps_the_guide_timer_of_the_playlist_on_screen #711
-store_results guide_player_windows::toast_placement_clears_safe_areas_and_play_bar_without_moving_it #712
-store_results personalization_groups::custom_groups_filter_select_copy_move_rename_delete_and_restore_focus #711
-store_results personalization_groups::guide_group_rename_requires_a_custom_name_and_can_restore_a_provider_name #711
-store_results record_now_hosts::android_phones_and_tablets_move_record_now_under_more_first_and_show_the_library_once_it_holds_one #712
