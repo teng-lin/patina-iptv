@@ -245,11 +245,7 @@ pub(super) fn open_actions(app: &mut Headless, name: &str) {
     let ready = |screen: &nsh_testing::Screen| {
         screen.matches(&settings_row).unwrap_or(false) || screen.matches(&list_row).unwrap_or(false)
     };
-    if app.clock().is_manual() {
-        app.wait_until_fixed_clock(&label, Duration::from_secs(5), ready);
-    } else {
-        step(app.wait_until(&label, Duration::from_secs(5), ready));
-    }
+    step(app.wait_until(&label, Duration::from_secs(5), ready));
     if app.screen().matches(&list_row).unwrap() {
         step(app.press(&list_row));
     } else {
@@ -678,11 +674,11 @@ fn stored_playlists_switch_refresh_and_go() {
     step(app.wait_for_gone("text:Renamed list", Duration::from_secs(2)));
     act(&mut app, "third_list", "Delete");
     step(app.press("text:Delete"));
-    step(app.wait_for_gone_fixed_clock(
+    step(app.wait_for_gone(
         "id:settings-content >> role:checkbox[/^third_list/]",
         IMPORT,
     ));
-    step(app.wait_for_gone_fixed_clock("id:playlists-list >> text:third_list", IMPORT));
+    step(app.wait_for_gone("id:playlists-list >> text:third_list", IMPORT));
     step(app.wait_for_within("id:guide-row >> text:Alpha One", IMPORT));
     act(&mut app, "first", "Delete");
     step(app.press("text:Delete"));
