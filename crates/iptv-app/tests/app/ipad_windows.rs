@@ -934,7 +934,7 @@ fn ipad_another_app_beside_changes_nothing_and_a_reauthorized_return_reopens_onc
     step(app.wait_outside("reopened once", WAIT, || {
         iptv_app::player_opens(0) == opens + 1
     }));
-    step(app.wait(Duration::from_millis(200)));
+    step(app.run_for(Duration::from_millis(200)));
     assert_eq!(iptv_app::player_opens(0), opens + 1, "one reopen");
     assert_eq!(sources(&seen), playing, "the same channel");
     kept(app, &seen, surface);

@@ -891,7 +891,7 @@ fn calls_and_unplugged_headphones_pause_by_policy_and_never_restart_a_stop() {
     step(app.press_remote(nsh_tv::RemoteKey::Stop));
     step(app.wait_outside("stopped", WAIT, || !iptv_app::player_has_source(0)));
     audio(app, surface, "focusGain");
-    step(app.wait(Duration::from_secs(1)));
+    step(app.run_for(Duration::from_secs(1)));
     assert!(!iptv_app::player_has_source(0), "a stop stays stopped");
     assert_eq!(sources(&seen), playing, "no stream opened again");
     // Observed from after the player mounted: never removed or moved since.

@@ -47,9 +47,11 @@ See [docs/README.md](docs/README.md) for the full documentation map.
   modifying, or debugging tests.** Key non-negotiables:
   - Wait on non-UI state (fakes, store, native host) with `Headless::wait_outside`,
     not `wait_until(..., |_| ...)`.
-  - Never advance a manual clock while waiting on async workers: advance known
-    timers explicitly, then use `wait_outside` or a `*_fixed_clock` wait, or call
-    `pause_clock()` first. `wait_for` and `wait_until` move the clock.
+  - Start new tests with `Headless::start_controlled(config)` so app time moves
+    only when the test asks (`run_for`, `run_until`, `fast_forward`). Waits
+    (`wait_for`, `wait_until`, `wait_outside`) hold a controlled clock still and
+    wait in real time; never advance a manual clock while waiting on async
+    workers.
   - Wait on the exact post-transition control/state (never an already-mounted
     control, container, or fixed `.idle(300ms)`).
   - Verify `IPTV_TEST_BOUNDARY_DELAY_MS`-reproducible flake fixes fail-before

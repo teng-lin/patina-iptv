@@ -500,6 +500,8 @@ fn run_until_advances_app_time_step_by_step_up_to_limit() {
 #[test]
 fn controlled_first_wait_clears_startup_splash_via_run_until() {
     let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<SplashApp>())).unwrap();
+    app.wait_for("id:startup-splash").unwrap();
+    assert!(app.screen().matches("id:startup-splash").unwrap());
     app.wait_for("text:Splash cleared").unwrap();
     assert!(app.shows("Splash cleared"));
     assert!(!app.screen().matches("id:startup-splash").unwrap());

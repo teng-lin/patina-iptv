@@ -173,8 +173,10 @@ impl Headless {
         format!("{err} ({})", self.wait_diagnostics(app_start))
     }
 
-    /// Observe initial mounts normally, but wait for the startup splash to
-    /// clear before dispatching user input.
+    /// Waits for the initial frame and for the startup splash to clear before
+    /// dispatching user input (and before the first non-splash wait on a
+    /// paused manual clock, using [`Headless::run_until`] so the splash timer
+    /// can finish).
     pub fn ready_for_input(&mut self) -> Result<(), String> {
         if !self.ready_for_input {
             self.wait_until_raw("initial app frame", Duration::from_secs(20), |screen| {
@@ -588,7 +590,9 @@ impl Headless {
 
     /// [`Headless::wait_for`], waiting scaled `timeout` at most.
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        self.ensure_ready_for_controlled_wait()?;
+        if !selector.contains("startup-splash") {
+            self.ensure_ready_for_controlled_wait()?;
+        }
         let app_start = self.clock().now();
         let timeout = scaled_duration(timeout);
         let left = self.answering_picks(timeout, |screen| screen.matches(selector).unwrap_or(true));
@@ -680,7 +684,9 @@ impl Headless {
             let scaled = scaled_duration(max_app_time);
             let deadline = Instant::now() + scaled;
             let result = loop {
-                self.answer_pending_picks(deadline)?;
+                if let Err(err) = self.answer_pending_picks(deadline) {
+                    break Err(err);
+                }
                 if done(self.screen()) {
                     break Ok(());
                 }

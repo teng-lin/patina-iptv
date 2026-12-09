@@ -499,7 +499,7 @@ fn calls_system_clock_headless_start(source: &str) -> bool {
         window[0] == "Headless"
             && window[1] == "::"
             && matches!(window[2], "start" | "start_with_text_engine")
-            && window[3] == "("
+            && matches!(window[3], "(" | "::")
     })
 }
 
@@ -1145,6 +1145,9 @@ fn stability_ratchet_detectors_handle_comments_and_paths() {
     "#;
     assert_eq!(count_thread_sleeps(source), 2);
     assert!(calls_system_clock_headless_start(source));
+    assert!(calls_system_clock_headless_start(
+        "Headless::start_with_text_engine::<Engine, _>(cfg, f);"
+    ));
     assert!(!calls_system_clock_headless_start(
         "// Headless::start(cfg);\nHeadless::start_controlled(cfg);"
     ));
