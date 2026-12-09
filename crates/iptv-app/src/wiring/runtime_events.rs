@@ -15,22 +15,49 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) -> bool {
             | RuntimeEvent::StoreStartupFailed { .. }
     );
     match event {
-        RuntimeEvent::ResumeChannel(channel, group) => {
-            if crate::root::player::playing_untracked(ui).is_none() {
-                crate::root::live_tune::admitted(ui, channel, move || {
-                    crate::playback::player::play(
-                        ui,
-                        channel,
-                        crate::Playback::Live,
-                        TuneGroup::Saved(group.clone()),
-                    );
-                    if crate::root::player::playing_untracked(ui) == Some(channel) {
-                        crate::guide::lists::resumed(ui, channel, group.as_deref());
-                    }
-                });
+        RuntimeEvent::ResumeChannel {
+            channel,
+            group,
+            name,
+        } => {
+            if let Some(player) = crate::root::player::try_player(ui)
+                && crate::root::player::playing_untracked(ui).is_none()
+                && player.request_resume()
+            {
+                crate::root::live_tune::admitted(
+                    ui,
+                    player,
+                    channel,
+                    name,
+                    move |channel, name| {
+                        if !player.resume_pending() {
+                            return;
+                        }
+                        crate::playback::player::play(
+                            ui,
+                            channel,
+                            crate::Playback::Live,
+                            TuneGroup::Saved(group.clone()),
+                        );
+                        if crate::root::player::playing_untracked(ui) == Some(channel) {
+                            player.set_startup_channel(name);
+                            crate::guide::lists::resumed(ui, channel, group.as_deref());
+                            crate::root::chrome::apply(
+                                ui,
+                                crate::root::chrome::ChromeCommand::ApplyMode(
+                                    crate::kit::mode::Action::EnterFullscreen,
+                                ),
+                            );
+                            crate::root::panels::show_playing(ui);
+                        }
+                    },
+                );
             }
         }
-        RuntimeEvent::SchedulePresented(steps) => crate::kit::startup::shown(&steps),
+        RuntimeEvent::SchedulePresented(steps) => {
+            crate::kit::startup::shown(&steps);
+            crate::playback::player::resume::adopt(ui);
+        }
         RuntimeEvent::CatalogChanged => {
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpDataVersion);
             crate::wiring::tasks::spawn_in_app(async move {
@@ -40,12 +67,14 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) -> bool {
                 crate::root::live_tune::enforce(ui);
             });
         }
-        RuntimeEvent::EarlyResume { source, done } => {
-            crate::wiring::tasks::spawn_in_app(async move {
-                crate::playback::player::resume::early(ui, &source).await;
-                let _ = done.send(());
-            })
-        }
+        RuntimeEvent::EarlyResume {
+            source,
+            combined,
+            done,
+        } => crate::wiring::tasks::spawn_in_app(async move {
+            let started = crate::playback::player::resume::early(ui, &source, combined).await;
+            let _ = done.send(started);
+        }),
         RuntimeEvent::Message(message) => crate::kit::toast::notify(&message),
         RuntimeEvent::SettingsSaveFailed(failure) => {
             crate::root::settings_screen::save_failed(failure)
@@ -117,17 +146,6 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) -> bool {
             crate::shell::startup_view::store_failed(ui, path, error)
         }
         RuntimeEvent::Notify(message) => crate::kit::toast::notify(crate::kit::i18n::tr(message)),
-        RuntimeEvent::ResumeFullscreen => {
-            if crate::root::player::playing_untracked(ui).is_some() {
-                crate::root::chrome::apply(
-                    ui,
-                    crate::root::chrome::ChromeCommand::ApplyMode(
-                        crate::kit::mode::Action::EnterFullscreen,
-                    ),
-                );
-                crate::root::panels::show_playing(ui);
-            }
-        }
         RuntimeEvent::GuideChanged => {
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpGuidePages)
         }

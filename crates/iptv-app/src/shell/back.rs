@@ -148,9 +148,12 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
         return true;
     }
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
+    let player = crate::root::player::player(ui);
+    let startup = player.cancel_resume();
     browse_playback::activity(ui);
     untracked(|| {
         let top = crate::wiring::navigation::top_overlay(ui);
+        let mode = crate::root::chrome::mode(ui);
         let panels = crate::root::panels::shown(ui) != iptv_presentation::panels::Shown::Hidden
             || crate::root::play_bar::shows(ui);
         let menu = crate::root::menu::is_menu_open(ui)
@@ -160,11 +163,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 .run(crate::stores::window::WindowSet::lookup)
                 .main(|main| main.favorites_editor)
                 .is_some_and(|store| store.is_open());
-        match (
-            crate::root::chrome::mode(ui),
-            crate::root::guide::focus_pane(ui),
-            panels || menu,
-        ) {
+        match (mode, crate::root::guide::focus_pane(ui), panels || menu) {
             _ if top == Some(Overlay::QuitConfirm) => desktop::quit_confirm::back(ui),
             _ if top == Some(Overlay::Leave) => {
                 crate::root::chooser::close(ui);
@@ -289,7 +288,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                     iptv_presentation::panels::Shown::Card
                         | iptv_presentation::panels::Shown::Controls
                 )
-                && crate::root::chrome::mode(ui) == ViewMode::Fullscreen
+                && mode == ViewMode::Fullscreen
                 && crate::root::rate_match::back(ui) =>
             {
                 true
@@ -300,11 +299,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 desktop::set_fullscreen(false);
                 true
             }
-            (ViewMode::Fullscreen, _, false)
-                if crate::root::player::player(ui)
-                    .recorded
-                    .with(Option::is_some) =>
-            {
+            (ViewMode::Fullscreen, _, false) if player.recorded.with(Option::is_some) => {
                 crate::root::recordings::open(ui);
                 true
             }
@@ -314,6 +309,10 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
             _ if multiview::is_open(ui) => multiview::back(ui),
             // A tile watched full screen: back to the grid as it was.
             _ if multiview::detour(ui) => multiview::resume(ui),
+            (ViewMode::Fullscreen, _, _) if startup && top.is_none() => {
+                crate::playback::player_keys::stopped(ui);
+                true
+            }
             (ViewMode::Fullscreen, _, true) => {
                 crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
                 crate::root::play_bar::hide(ui);

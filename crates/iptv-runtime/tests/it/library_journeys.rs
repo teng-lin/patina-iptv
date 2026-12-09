@@ -14,8 +14,7 @@ async fn displayed(
 ) {
     tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(channels) = receiver.recv().await {
-            if channels == expected {
-                assert_eq!(owner.schedule().channel_count(), expected);
+            if channels == expected && owner.schedule().channel_count() == expected {
                 return;
             }
         }
@@ -104,6 +103,13 @@ fn aggregate_policy_and_deletion_never_reassign_another_sources_channel_identity
         owner.load_settings();
         data::start(&owner);
         displayed(&owner, &mut events, 8).await;
+        for source in &sources {
+            if let Some(finished) = owner.pending_import_completion(*source) {
+                tokio::time::timeout(Duration::from_secs(15), finished)
+                    .await
+                    .unwrap();
+            }
+        }
         // Two quick edits use the latest stored fields without reopening the guide.
         let schedule = owner.schedule();
         let source = sources[1];
@@ -304,6 +310,13 @@ fn deleting_down_to_one_playlist_keeps_surviving_guide_check_timer() {
         data::start(&owner);
         displayed(&owner, &mut events, 8).await;
 
+        for source in &sources {
+            if let Some(finished) = owner.pending_import_completion(*source) {
+                tokio::time::timeout(Duration::from_secs(15), finished)
+                    .await
+                    .unwrap();
+            }
+        }
         let due = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

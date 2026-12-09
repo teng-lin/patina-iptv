@@ -1536,6 +1536,7 @@ wiring/runtime_events.rs	root::menu::catalog_changed
 wiring/runtime_events.rs	root::menu::invalidate_shifted_context
 wiring/runtime_events.rs	root::panels::show_playing
 wiring/runtime_events.rs	root::player::playing_untracked
+wiring/runtime_events.rs	root::player::try_player
 wiring/runtime_events.rs	root::playlists::close
 wiring/runtime_events.rs	root::playlists::open
 wiring/runtime_events.rs	root::recordings::invalidate_context

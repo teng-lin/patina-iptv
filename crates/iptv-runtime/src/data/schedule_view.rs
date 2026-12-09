@@ -332,7 +332,7 @@ pub(super) async fn switch_all_ready(owner: &Rc<crate::Runtime>) {
     if owner.imports.generation.with(Cell::get) != generation || combined::active(owner) {
         return;
     }
-    next_generation(owner, None);
+    let generation = next_generation(owner, None);
     combined::reset_single(owner);
     source_changed(owner, None);
     crate::stored::note_shown(owner, None);
@@ -340,6 +340,12 @@ pub(super) async fn switch_all_ready(owner: &Rc<crate::Runtime>) {
     combined::clear_parts(owner);
     owner.emit(crate::RuntimeEvent::AccountStreams(None));
     combined::reset_epoch(owner, now_unix());
+    if owner.imports.resume.get() {
+        opening::resume_combined(owner, generation).await;
+        if owner.browser_generation() != generation || !combined::active(owner) {
+            return;
+        }
+    }
     rebuild_combined(owner);
     if let Ok(playlists) = library::playlists(owner) {
         for playlist in playlists
@@ -679,8 +685,11 @@ pub(super) fn resume_combined(owner: &Rc<crate::Runtime>) {
                 if schedule.channel_block(c) != iptv_core::organization::Block::None {
                     return;
                 }
-                owner.emit(crate::RuntimeEvent::ResumeChannel(c, last.group));
-                owner.emit(crate::RuntimeEvent::ResumeFullscreen);
+                owner.emit(RuntimeEvent::ResumeChannel {
+                    channel: c,
+                    group: last.group,
+                    name: schedule.channel_name(c),
+                });
             }
         }
     });

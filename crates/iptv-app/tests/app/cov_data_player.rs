@@ -144,7 +144,7 @@ fn player(app: &Headless) -> NodeId {
 }
 
 /// The host sends `name` with `data` from surface 0; the app settles.
-fn send(app: &mut Headless, name: &str, data: Value) {
+pub(super) fn send(app: &mut Headless, name: &str, data: Value) {
     let id = player(app);
     app.engine().control().dispatch_event(
         id,

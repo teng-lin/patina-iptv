@@ -167,7 +167,7 @@ fn cached_startup_pages_descriptions_and_manual_choices_preserve_channel_identit
         let weak = Rc::downgrade(&owner);
         let last = std::cell::RefCell::new(owner.schedule());
         owner.bind(move |event| match event {
-            RuntimeEvent::EarlyResume { done, .. } => { count.set(count.get() + 1); let _ = done.send(()); },
+            RuntimeEvent::EarlyResume { done, .. } => { count.set(count.get() + 1); let _ = done.send(false); },
             RuntimeEvent::ScheduleChanged { previous, current, .. } => {
                 let owner = weak.upgrade().unwrap();
                 let channels = current.channel_count();

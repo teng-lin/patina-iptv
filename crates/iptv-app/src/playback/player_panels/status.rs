@@ -33,9 +33,6 @@ fn status_of(store: PanelsStore) -> Status {
     let hooks = store.hooks();
     let channel = (hooks.playing_channel)();
     let demand = (hooks.on_demand_active)();
-    if channel.is_none() && !demand {
-        return Status::Hidden;
-    }
     if (hooks.mode)() == ViewMode::Overlay {
         return Status::Hidden; // the guide covers the video
     }
@@ -49,22 +46,46 @@ fn status_of(store: PanelsStore) -> Status {
         _ => detail.to_owned(),
     };
     let catch_up = matches!((hooks.playback_kind)(), Playback::CatchUp { .. });
-    match (hooks.main_health_status)() {
+    let health = (hooks.main_health_status)();
+    let startup_channel = match &health {
+        MainHealthFact::Waiting {
+            startup_channel, ..
+        }
+        | MainHealthFact::Failed {
+            startup_channel, ..
+        } => startup_channel.as_ref(),
+        _ => None,
+    };
+    if channel.is_none() && startup_channel.is_none() && !demand {
+        return Status::Hidden;
+    }
+    match health {
         MainHealthFact::Hidden => Status::Hidden,
         MainHealthFact::Over => Status::Over,
-        MainHealthFact::Waiting(w) => Status::Waiting(waiting_text(&w)),
+        MainHealthFact::Waiting {
+            reason,
+            startup_channel,
+        } => {
+            let waiting = waiting_text(&reason);
+            Status::Waiting(match startup_channel {
+                Some(name) => format!("{name} · {waiting}"),
+                None => waiting,
+            })
+        }
         MainHealthFact::Failed {
             kind,
             detail,
             attempts,
             retrying,
             account_limit,
+            startup_channel,
         } => Status::Failed {
             title: trf(
                 "Can't play {name}",
                 &[(
                     "name",
                     (hooks.on_demand_title)()
+                        .or(startup_channel)
                         .unwrap_or_else(|| (hooks.channel_name)(channel.unwrap_or(0)))
                         .as_str()
                         .into(),

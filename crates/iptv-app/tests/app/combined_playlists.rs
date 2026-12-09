@@ -40,7 +40,7 @@ fn wait_for_requests(
     assert_eq!(requests.load(Ordering::SeqCst), expected, "{what}");
 }
 
-fn seed(store: &mut Store, home: &Path, name: &str) -> SourceId {
+pub(super) fn seed(store: &mut Store, home: &Path, name: &str) -> SourceId {
     seed_with_channels(store, home, name, "")
 }
 

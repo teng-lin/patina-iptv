@@ -137,15 +137,18 @@ event::LibraryChanged	playback	external_player::enforce	B2	root-workflow	proposa
 event::LibraryChanged	shared	apply::SharedCommand::BumpLibraryVersion	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.
 event::OpenPlaylists	playlists	open	stay	command	proposal		Keep the named action on the owner that carries it out.
 event::RefreshProgress	shared	apply::SharedCommand::SetLibraryActivity	stay	command	proposal		Keep the named action on the owner that carries it out.
+event::ResumeChannel	chrome	apply::ChromeCommand::ApplyMode	stay	root-workflow	proposal		Enter fullscreen in the same callback that accepts the startup tune.
 event::ResumeChannel	guide	lists::resumed	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 event::ResumeChannel	live_tune	admitted	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
+event::ResumeChannel	panels	show_playing	stay	root-workflow	proposal		Show the banner after the resumed channel enters fullscreen.
+event::ResumeChannel	playback	Player::request_resume	stay	command	proposal		Claim the startup attempt before asking for parental authorization.
+event::ResumeChannel	playback	Player::resume_pending	stay	read-fact	proposal		Skip automatic playback after the viewer backs out or chooses a channel.
+event::ResumeChannel	playback	Player::set_startup_channel	stay	command	proposal		Name the channel while the accepted startup tune is connecting.
 event::ResumeChannel	playback	player::TuneGroup::Saved	stay	command	traced	wiring/runtime_events.rs:10–23	Startup passes the saved group, including its absence, to the live tune.
 event::ResumeChannel	playback	player::play	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 event::ResumeChannel	player	playing_untracked	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
-event::ResumeFullscreen	chrome	apply::ChromeCommand::ApplyMode	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.
-event::ResumeFullscreen	panels	show_playing	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.
-event::ResumeFullscreen	player	playing_untracked	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.
 event::ScheduleChanged	wiring	schedule_changed	B2	root-workflow	proposal		Use a named projection without changing the existing ordering, batching or entry point.
+event::SchedulePresented	playback	player::resume::adopt	stay	root-workflow	proposal		Attach the cached stream to the owning guide row while preserving playback.
 event::SettingsChanged	shared	apply::SharedCommand::BumpSettings	stay	command	proposal		Keep the named action on the owner that carries it out.
 event::SettingsSaveFailed	settings_screen	save_failed	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 event::ShownSource	shared	apply::SharedCommand::SetLibraryShown	stay	command	proposal		Keep the named action on the owner that carries it out.
@@ -387,6 +390,7 @@ panels	playback	PanelsHooks::control_enabled	stay	read-fact	source-anchor	root/p
 panels	playback	PanelsHooks::retry_playback	stay	command	source-anchor	root/panels.rs:129	Keep the named request so its owning feature performs the action.
 panels	playback	PanelsHooks::takes_swipes	stay	read-fact	source-anchor	root/panels.rs:136	Keep the foreign value, with the current tracked or untracked access.
 panels	playback	PanelsHooks::touch_zap_apply	stay	read-fact	source-anchor	root/panels.rs:137	Keep the foreign value, with the current tracked or untracked access.
+panels	playback	Player::channel_before_guide	stay	read-fact	proposal		Identify the channel in the player health status before the guide is ready.
 panels	playback	Player::recorded	stay	read-fact	source-anchor	root/panels.rs:74	Keep the foreign value, with the current tracked or untracked access.
 panels	playback	Player::vod	stay	read-fact	source-anchor	root/panels.rs:69	Keep the foreign value, with the current tracked or untracked access.
 panels	playback	Stream::format	stay	read-fact	source-anchor	root/panels.rs:85	Keep the foreign value, with the current tracked or untracked access.
@@ -1115,7 +1119,9 @@ shell	play_bar	remote	stay	command	proposal		Retain this named dependency on the
 shell	play_bar	shows	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	play_bar	tapped	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	play_bar	used	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	playback	Player::cancel_resume	stay	command	proposal		Back cancels a pending startup tune before showing the guide.
 shell	playback	Player::recorded	stay	read-fact	proposal		Keep the existing owner projection and its tracking behavior.
+shell	playback	Player::startup_channel	stay	read-fact	proposal		Dismiss the splash once the fullscreen player starts opening the saved channel.
 shell	playback	Player::vod	stay	read-fact	proposal		Keep the existing owner projection and its tracking behavior.
 shell	playback	browse_playback::activity	stay	command	traced	shell/back.rs:132; shell/input.rs:938; shell/input.rs:550; playback/browse_playback.rs:175	The caller reaches playback::browse_playback::activity on the originating window through the listed method route. Keep the operation when replacing its Owner argument.
 shell	playback	browse_playback::bind	stay	command	traced	shell/app.rs:598; playback/player_windows.rs:715; playback/browse_playback.rs:303	The caller reaches playback::browse_playback::bind on the originating window through the listed method route. Keep the operation when replacing its Owner argument.

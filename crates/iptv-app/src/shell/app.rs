@@ -736,6 +736,8 @@ fn ready_app(
             log::info!("iptv panels hidden: left full screen");
             crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
             search.on_left_fullscreen();
+        } else if startup_pending.get_untracked() && main_player.startup_channel().is_some() {
+            startup_pending.set(false);
         }
     });
     effect(move || {

@@ -140,6 +140,8 @@ async fn send_stored_after(
         })
     };
     let started = Instant::now();
+    #[cfg(feature = "test-support")]
+    crate::boundary_delay::wait_for_hold("stored_opening", "first_screen").await;
     let (from, to) = first_screen(now);
     let resumes = super::settings::flag(&settings, iptv_settings::keys::RESUME_LAST_CHANNEL);
     let focus =
@@ -158,7 +160,7 @@ async fn send_stored_after(
         };
     let keys = first_rows(&channels, focus.as_deref());
     let query_keys = keys.clone();
-    if let Ok(guide) = services
+    let guide = services
         .read(move |store| {
             store.load_epg(
                 id,
@@ -171,7 +173,12 @@ async fn send_stored_after(
             )
         })
         .await
-        && guide.bound_count() > 0
+        .unwrap_or_default();
+    if guide.bound_count() > 0
+        || matches!(
+            job.purpose,
+            super::imports::Purpose::Startup | super::imports::Purpose::Combined
+        )
     {
         let kib = guide.heap_bytes() / 1024;
         services.mark(
@@ -182,11 +189,12 @@ async fn send_stored_after(
         let held = Held { from, to, keys };
         let (shown, on_screen) = futures_channel::oneshot::channel();
         if tx.send(Msg::FirstScreen(first, held, Shown(shown))).is_ok() {
-            // Ok when shown, Canceled when dropped unshown: either way the
-            // first screen no longer needs the reader.
+            // The first screen no longer needs the reader once shown or dropped.
             let _ = on_screen.await;
         }
     }
+    #[cfg(feature = "test-support")]
+    crate::boundary_delay::wait_for_hold("stored_opening", "guide_window").await;
     let started = Instant::now();
     let window = super::paging::window(now, stored::stored_past_days());
     let window = EpgWindow {

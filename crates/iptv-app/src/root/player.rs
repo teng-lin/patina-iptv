@@ -400,6 +400,7 @@ impl VideoCoord {
                 if token == stream.token.get_untracked() {
                     if surface == 0 {
                         crate::kit::startup::mark("video rendered");
+                        player.finish_startup();
                     }
                     if stream.render_logged.get_untracked() != token {
                         stream.render_logged.set(token);
@@ -418,6 +419,15 @@ impl VideoCoord {
                 return;
             }
             PlayerEvent::State(state) => {
+                if surface == 0
+                    && state == iptv_core::playback::PlayerState::Ready
+                    && (!crate::host::ANDROID
+                        || stream
+                            .tracks
+                            .with_untracked(|t| t.video.is_empty() && !t.audio.is_empty()))
+                {
+                    player.finish_startup();
+                }
                 crate::playback::player::on_state(ui, surface, state);
                 state.name().to_owned()
             }

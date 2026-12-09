@@ -11,7 +11,7 @@ use iptv_core::playback::{ErrorKind, PlayerState};
 use iptv_presentation::playback_health::Retry;
 use nsh_core::prelude::*;
 
-use super::{Stream, begin_recovery, later, open, target};
+use super::{Stream, begin_recovery, later, open, resume as startup, target};
 use crate::Playback;
 
 pub(super) fn fail(
@@ -220,6 +220,7 @@ pub fn on_error(ui: nsh_core::prelude::Owner, surface: usize, code: &str, http: 
 /// behind it).
 pub fn failed(owner: Owner) -> bool {
     (crate::root::player::playing_untracked(owner).is_some()
+        || startup::source(owner).is_some()
         || crate::playback::on_demand::active(owner))
         && surface_failed(owner, 0)
 }
@@ -241,7 +242,10 @@ pub fn retry(ui: nsh_core::prelude::Owner) {
 
 /// "Try again" on `surface`.
 pub fn retry_surface(ui: nsh_core::prelude::Owner, surface: usize) {
-    if target(ui, surface).is_none() && !(surface == 0 && crate::playback::on_demand::active(ui)) {
+    if target(ui, surface).is_none()
+        && !(surface == 0
+            && (startup::source(ui).is_some() || crate::playback::on_demand::active(ui)))
+    {
         return;
     }
     let now = crate::root::shared::now_ms(ui);
