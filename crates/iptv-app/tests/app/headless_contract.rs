@@ -505,4 +505,26 @@ fn controlled_first_wait_clears_startup_splash_via_run_until() {
     app.wait_for("text:Splash cleared").unwrap();
     assert!(app.shows("Splash cleared"));
     assert!(!app.screen().matches("id:startup-splash").unwrap());
+
+    // First-call run_until respects max_app_time (including Duration::ZERO)
+    // without an unbudgeted readiness advance.
+    let mut budgeted =
+        Headless::start_controlled(EngineConfig::new(Root::of::<SplashApp>())).unwrap();
+    let before = budgeted.clock().now();
+    let err = budgeted
+        .run_until(
+            "splash cleared with zero budget",
+            Duration::ZERO,
+            |screen| screen.shows("Splash cleared"),
+        )
+        .expect_err("zero-budget run_until must not advance app time past the splash");
+    assert!(
+        err.contains("never happened in 0 ms of app time"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        budgeted.clock().now(),
+        before,
+        "zero-budget run_until must leave the manual clock untouched"
+    );
 }

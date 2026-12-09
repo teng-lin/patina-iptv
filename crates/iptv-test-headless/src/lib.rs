@@ -412,13 +412,18 @@ impl Headless {
     /// timed gestures).
     ///
     /// If `config.clock` is not already manual, installs
-    /// `Clock::manual(SystemTime::now())`.
+    /// `Clock::manual(SystemTime::now())`. Caller-supplied manual clocks must
+    /// not be frame-driven (`with_frames()`), because `pause_clock` rejects
+    /// frame-driven clocks.
     pub fn start_controlled(config: EngineConfig) -> std::io::Result<Self> {
         Self::start_controlled_with_text_engine(config, || nsh_core::ApproxTextEngine)
     }
 
     /// Starts the headless runner with a custom text engine and a paused
     /// manual clock.
+    ///
+    /// Caller-supplied manual clocks must not use `with_frames()`, because
+    /// `pause_clock` rejects frame-driven clocks.
     pub fn start_controlled_with_text_engine<M, F>(
         mut config: EngineConfig,
         factory: F,
@@ -588,9 +593,21 @@ impl Headless {
         self.wait_for_within(selector, nsh_testing::WAIT)
     }
 
+    /// Returns whether `selector` explicitly targets `id:startup-splash`
+    /// (alone or as a compound segment).
+    fn targets_startup_splash(selector: &str) -> bool {
+        selector
+            .split(">>")
+            .any(|segment| segment.trim() == "id:startup-splash")
+    }
+
     /// [`Headless::wait_for`], waiting scaled `timeout` at most.
+    ///
+    /// On a controlled clock, the first wait for a non-splash selector runs
+    /// [`Headless::ready_for_input`] first to clear the startup splash before
+    /// `timeout` begins.
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
-        if !selector.contains("startup-splash") {
+        if !Self::targets_startup_splash(selector) {
             self.ensure_ready_for_controlled_wait()?;
         }
         let app_start = self.clock().now();
@@ -678,7 +695,6 @@ impl Headless {
         max_app_time: Duration,
         done: impl Fn(&Screen) -> bool,
     ) -> Result<(), String> {
-        self.ensure_ready_for_controlled_wait()?;
         if !self.clock().is_manual() {
             let app_start = self.clock().now();
             let scaled = scaled_duration(max_app_time);
