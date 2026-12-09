@@ -876,6 +876,11 @@ impl Runtime {
     pub async fn wait_boundary_delay(&self, operation: &str, phase: &str) {
         boundary_delay::wait(operation, phase, None).await;
     }
+
+    /// Wait for an explicitly armed test hold at this boundary.
+    pub async fn wait_boundary_hold(&self, operation: &str, phase: &str) {
+        boundary_delay::wait_for_hold(operation, phase).await;
+    }
 }
 
 #[cfg(all(test, feature = "native"))]

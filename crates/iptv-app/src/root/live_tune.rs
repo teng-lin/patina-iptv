@@ -157,6 +157,8 @@ pub(crate) fn tune_with_grant(
     let Some(surface) = crate::root::player::surface(ui) else {
         return;
     };
+    #[cfg(feature = "test-support")]
+    crate::test_support::playback::record_tune_request(surface);
     if nsh_core::prelude::untracked(|| crate::root::cast::is_busy(ui)) {
         crate::kit::toast::notify(crate::kit::i18n::tr(
             "Wait for the current cast request to finish.",

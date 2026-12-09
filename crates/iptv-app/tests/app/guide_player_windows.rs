@@ -1,5 +1,6 @@
 //! The actual guide context menu opens independent players without tuning main.
 use crate::personalization::step;
+use iptv_app::{PlaybackContinuation, watch_playback_continuation};
 use iptv_providers::{
     SecretUrl,
     model::{M3uSourceConfig, Source, SourceConfig},
@@ -11,6 +12,7 @@ use nsh_core::{
 use nsh_engine::EngineConfig;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -124,6 +126,14 @@ fn launch_with_clock(
     home: &crate::isolated::Home,
     manual_clock: bool,
 ) -> (crate::Headless, Props, crate::support::Server) {
+    launch_with_playlist(home, manual_clock, crate::personalization::M3U)
+}
+
+fn launch_with_playlist(
+    home: &crate::isolated::Home,
+    manual_clock: bool,
+    playlist: &str,
+) -> (crate::Headless, Props, crate::support::Server) {
     let root = home.data_dir();
     std::fs::create_dir_all(&root).unwrap();
     let mut settings = iptv_settings::Settings::new();
@@ -145,7 +155,7 @@ fn launch_with_clock(
     // A loopback 404 drives the shared-input probe to its normal fallback
     // without DNS. The headless host below acknowledges the published loads.
     let server = crate::support::Server::start(&[]);
-    let playlist = crate::personalization::M3U.replace("http://example.test/", &server.url("/"));
+    let playlist = playlist.replace("http://example.test/", &server.url("/"));
     let parsed = iptv_providers::m3u::parse_m3u(&playlist);
     store
         .replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
@@ -1242,11 +1252,17 @@ fn toast_placement_clears_safe_areas_and_play_bar_without_moving_it() {
 #[test]
 fn closing_a_player_window_mid_source_preparation_does_not_panic() {
     let Some(home) = isolated!() else { return };
-    let (mut app, _props, _server) = launch(&home);
+    // The headless decoder accepts this native-only source without opening a
+    // connection. HTTP sources use the runtime's transport even after a probe fails.
+    const NATIVE_SOURCE: &str = "rtsp://127.0.0.1:9/b";
+    let playlist = crate::personalization::M3U.replace("http://example.test/b", NATIVE_SOURCE);
+    let (mut app, props, _server) = launch_with_playlist(&home, false, &playlist);
     step(app.wait_for("id:guide-row >> text:Local A"));
 
     // 1. Live preparation path (`prepare_live_source`): hold preparation, open
     //    a player window on Local B, close it mid-prepare, then release.
+    let opens_before = iptv_app::player_opens(1);
+    let live_done = watch_playback_continuation(1, PlaybackContinuation::LivePreparation);
     let live_prep = iptv_app::hold_source_preparation();
     step(app.right_click("id:guide-row >> text:Local B"));
     step(app.wait_for("text:Open in new window"));
@@ -1262,8 +1278,14 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
     step(app.wait_for_gone("id:auxiliary-player-1", Duration::from_secs(5)));
     assert!(app.window_state("player-window-1").unwrap().is_none());
     drop(live_prep);
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "closed window's live preparation continuation completes",
+        Duration::from_secs(5),
+        || live_done.load(Ordering::Acquire),
+    ));
+    app.settle();
     assert!(!iptv_app::player_has_source(1));
+    assert_eq!(iptv_app::player_opens(1), opens_before);
 
     // 2. Independent preparation path (`prepare_independent_source`): open a
     //    player window and let its initial native-provider load publish so
@@ -1275,18 +1297,21 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
     step(app.wait_outside(
         "player window initial source published",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(1),
+        || iptv_app::player_has_source(1) && has_published_source(&props, 1),
     ));
+    assert_eq!(prop(&props, 1, "source")["url"], NATIVE_SOURCE);
     assert!(app.window_state("player-window-2").unwrap().is_some());
     let opens_before = iptv_app::player_opens(1);
-    let independent_prep = iptv_app::hold_source_preparation();
+    let independent_done =
+        watch_playback_continuation(1, PlaybackContinuation::IndependentPreparation);
+    let independent_prep =
+        iptv_runtime::boundary_delay::hold_next("playback_continuation", "independent_preparation");
     // Zap the focused player window to channel 3 (Local C) while preparation is held.
     step(app.press_key("up"));
-    step(crate::isolated::wait_outside(
-        &mut app,
+    step(app.wait_outside(
         "player window independent source preparation entered",
         Duration::from_secs(5),
-        || independent_prep.wait_entered(Duration::ZERO),
+        || independent_prep.is_entered(),
     ));
     step(app.press_window_close("player-window-2"));
     step(app.wait_for_gone("id:auxiliary-player-2", Duration::from_secs(5)));
@@ -1296,10 +1321,14 @@ fn closing_a_player_window_mid_source_preparation_does_not_panic() {
         || !iptv_app::player_has_source(1),
     ));
     assert!(app.window_state("player-window-2").unwrap().is_none());
-    drop(independent_prep);
-    // Give the released runtime preparation task a turn to wake and verify it
-    // returns cleanly without panicking or opening a new source on surface 1.
-    app.idle(Duration::from_millis(300)).unwrap();
+    independent_prep.release();
+    step(app.wait_outside(
+        "closed window's independent preparation continuation completes",
+        Duration::from_secs(5),
+        || independent_done.load(Ordering::Acquire),
+    ));
+    app.settle();
+    assert!(!iptv_app::player_has_source(1));
     assert_eq!(iptv_app::player_opens(1), opens_before);
 }
 
@@ -1319,6 +1348,8 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
             iptv_app::player_has_source(1) && has_published_source(&props, 1)
         }),
     );
+    let authorization_done =
+        watch_playback_continuation(1, PlaybackContinuation::LiveAuthorization);
     let policy = iptv_runtime::boundary_delay::hold_next("store_results", "live_authorization");
     // This starts from the already mounted secondary window, not the main
     // window that originally allocated its surface.
@@ -1341,10 +1372,17 @@ fn closing_during_live_authorization_does_not_publish_to_the_reused_surface() {
         || iptv_app::player_has_source(1) && has_published_source(&props, 1),
     ));
     let opens = iptv_app::player_opens(1);
+    let source = prop(&props, 1, "source");
     policy.release();
-    app.idle(Duration::from_millis(300)).unwrap();
+    step(app.wait_outside(
+        "closed window's authorization continuation completes",
+        Duration::from_secs(5),
+        || authorization_done.load(Ordering::Acquire),
+    ));
+    app.settle();
     assert!(app.window_state("player-window-2").unwrap().is_some());
     assert!(iptv_app::player_has_source(1));
+    assert_eq!(prop(&props, 1, "source"), source);
     assert_eq!(iptv_app::player_opens(1), opens);
 }
 

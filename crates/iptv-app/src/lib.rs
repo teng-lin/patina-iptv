@@ -73,6 +73,11 @@ pub use test_support::pages::{mount_page_state, page_state_names};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::panic_guard;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use test_support::playback::{
+    PlaybackContinuation, main_tune_requests, watch_playback_continuation,
+};
 pub use time::clock;
 pub use ui::{Input, Playback, Stats, ViewMode, channel_name, drag_editing, in_archive, tint};
 pub use wiring::runtime_owner::schedule;

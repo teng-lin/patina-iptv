@@ -503,10 +503,27 @@ fn numeric_channel_entry_commits_corrected_identity_and_invalid_input_does_not_z
         },
     ));
     assert_eq!(lifetime.lock().unwrap().sources, ["http://example.test/b"]);
+    // On the guide, Enter submits numeric input. Fullscreen Enter can show
+    // controls instead, which would clear the digits without submitting them.
+    step(app.press_key("f"));
+    let playing_marker = "id:guide-row >> text:▶";
+    step(app.wait_for_fixed_clock(playing_marker));
+    let local_b = app.screen().id(playing_marker).unwrap();
     let opens = iptv_app::player_opens(0);
+    let tune_requests = iptv_app::main_tune_requests();
     step(app.press_key("9"));
     step(app.press_key("9"));
+    step(app.wait_for_fixed_clock("id:app-notice >> text:99"));
     step(app.press_key("enter"));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        tune_requests,
+        "an unknown number must not request a tune"
+    );
+    assert_eq!(app.screen().id(playing_marker).unwrap(), local_b);
+    assert_eq!(iptv_app::player_opens(0), opens);
+    assert_eq!(lifetime.lock().unwrap().sources, ["http://example.test/b"]);
+
     step(app.press_key("1"));
     step(app.press_key("enter"));
     step(app.wait_outside(
@@ -521,15 +538,16 @@ fn numeric_channel_entry_commits_corrected_identity_and_invalid_input_does_not_z
                 .is_some_and(|url| url == "http://example.test/a")
         },
     ));
+    assert_eq!(iptv_app::main_tune_requests(), tune_requests + 1);
     assert_eq!(
         lifetime.lock().unwrap().sources,
         ["http://example.test/b", "http://example.test/a"],
-        "unknown number never aliases channel zero"
+        "the valid recovery publishes just one new source"
     );
     assert_eq!(
         iptv_app::player_opens(0),
         opens + 1,
-        "unknown number never aliases channel zero"
+        "the valid recovery opens the player once"
     );
     persistent(app, &lifetime, player);
 }

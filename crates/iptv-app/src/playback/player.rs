@@ -50,6 +50,9 @@ pub(crate) mod watch_time;
 use recover::{fail, watch_stall};
 pub use recover::{failed, on_error, on_state, retry, retry_surface, surface_failed};
 
+#[cfg(feature = "test-support")]
+use crate::test_support::playback::{PlaybackContinuation, acknowledge};
+
 /// Where a live tune gets its last-watched guide group.
 #[derive(Clone)]
 pub(crate) enum TuneGroup {
@@ -985,7 +988,7 @@ fn open(ui: nsh_core::prelude::Owner, surface: usize, session: u64) {
     if let Some((channel, _)) = target(ui, surface)
         && let Some(target) = live_target(ui, channel)
     {
-        crate::wiring::tasks::spawn_in_app(async move {
+        let continuation = async move {
             let owner = crate::wiring::runtime_owner::runtime();
             let allowed = owner
                 .live_channel_allowed(iptv_library::SourceId(target.source), target.id)
@@ -1003,7 +1006,14 @@ fn open(ui: nsh_core::prelude::Owner, surface: usize, session: u64) {
             } else {
                 stop_surface(ui, surface);
             }
-        });
+        };
+        #[cfg(feature = "test-support")]
+        let continuation = acknowledge(
+            surface,
+            PlaybackContinuation::LiveAuthorization,
+            continuation,
+        );
+        crate::wiring::tasks::spawn_in_app(continuation);
     } else {
         open_allowed(ui, native_player, surface, session);
     }
@@ -1393,7 +1403,7 @@ fn load_authorized(
             },
         );
         let prepared = owner.prepare_live_source(surface, source_id, channel, source, authority);
-        crate::wiring::tasks::spawn_in_app(async move {
+        let continuation = async move {
             let result = prepared.await;
             if !ui.is_live() || !stream.is_current(session) {
                 return;
@@ -1412,7 +1422,11 @@ fn load_authorized(
                     }
                 }
             }
-        });
+        };
+        #[cfg(feature = "test-support")]
+        let continuation =
+            acknowledge(surface, PlaybackContinuation::LivePreparation, continuation);
+        crate::wiring::tasks::spawn_in_app(continuation);
     } else {
         let vod_authority = if surface == 0
             && let Some((playing, _)) = player.vod.get_untracked()
@@ -1456,8 +1470,12 @@ fn load_authorized(
             },
         );
         let prepared = owner.prepare_independent_source(surface, provider, source, authority);
-        crate::wiring::tasks::spawn_in_app(async move {
+        let continuation = async move {
             let result = prepared.await;
+            #[cfg(feature = "test-support")]
+            owner
+                .wait_boundary_hold("playback_continuation", "independent_preparation")
+                .await;
             if !ui.is_live() || !stream.is_current(session) {
                 return;
             }
@@ -1481,7 +1499,14 @@ fn load_authorized(
                 }
             }
             publish_source(ui, player, surface, session, source);
-        });
+        };
+        #[cfg(feature = "test-support")]
+        let continuation = acknowledge(
+            surface,
+            PlaybackContinuation::IndependentPreparation,
+            continuation,
+        );
+        crate::wiring::tasks::spawn_in_app(continuation);
     }
 }
 
