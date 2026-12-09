@@ -58,8 +58,9 @@ def bump(root, requested, dry_run=False):
     changes = {}
     locks = [
         ("Cargo.lock", names, names),
-        # The terminal binary is built in CI but is not an NSH runner dependency.
-        ("tools/ci/package.Cargo.lock", names, names - {"iptv-tui"}),
+        # The terminal binary and dev-only headless test harness are built in CI
+        # but are not NSH runner dependencies.
+        ("tools/ci/package.Cargo.lock", names, names - {"iptv-tui", "iptv-test-headless"}),
     ]
     # The fuzz harness is a workspace of its own; its lock names only the
     # crates it fuzzes, and its builds are --locked like every other.
