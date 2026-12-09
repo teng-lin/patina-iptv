@@ -12,7 +12,7 @@
 <body>
 <main>
   <h1>Patina IPTV Privacy Policy</h1>
-  <p>Last updated: December 8, 2026.</p>
+  <p>Last updated: December 9, 2026.</p>
   <p>This policy applies to Patina IPTV for Android phones, tablets and TV, iPad,
     macOS, Windows and Linux. Some features are available only on some of these.
     Patina is maintained by the Patina IPTV project. For privacy questions or
@@ -28,9 +28,12 @@
   <p>Patina encrypts the local catalog and imported playlist copies, including
     the provider credentials stored there. The catalog key is protected using
     Android Keystore, the Apple Keychain, Windows Credential Manager or the Linux
-    Secret Service. On Android and iPad, Patina excludes its private data from
-    automatic system backups. On computers, your own backup tools may copy app
-    files. Backups you export from Patina can contain
+    Secret Service. If Secret Service is unavailable on Linux, you can choose to
+    store a new catalog’s key unencrypted in a file with permissions 0600 in
+    Patina’s data directory. Anyone with access to your user account can read that
+    catalog. On Android and iPad, Patina excludes its private data from automatic
+    system backups. On computers, your own backup tools may copy app files,
+    including a Linux file key. Backups you export from Patina exclude the key and can contain
     playlists, credentials, settings and history. Exported backups and recorded
     video files are unencrypted. Keep them in a location you trust.</p>
   <p>Patina keeps diagnostic messages about the app on your device, including a

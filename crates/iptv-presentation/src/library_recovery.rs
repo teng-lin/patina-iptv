@@ -14,6 +14,7 @@ pub enum Cause {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Retry,
+    UseFileKey,
     Details,
     StartFresh,
     RestoreBackup,
@@ -31,6 +32,7 @@ pub enum ConfirmChoice {
 pub enum Effect {
     None,
     Retry,
+    UseFileKey,
     RestoreBackup,
     StartFresh,
 }
@@ -53,6 +55,7 @@ enum ActiveWork {
 
 const CORRUPT_ACTIONS: [Action; 3] = [Action::RestoreBackup, Action::StartFresh, Action::Details];
 const CORRUPT_WITHOUT_RESTORE_ACTIONS: [Action; 2] = [Action::StartFresh, Action::Details];
+const FILE_KEY_ACTIONS: [Action; 3] = [Action::Retry, Action::UseFileKey, Action::Details];
 const RETRY_ACTIONS: [Action; 2] = [Action::Retry, Action::Details];
 const DETAILS_ONLY_ACTIONS: [Action; 1] = [Action::Details];
 
@@ -62,6 +65,7 @@ pub struct Recovery {
     cause: Cause,
     retry: Retry,
     restore_available: bool,
+    file_key_available: bool,
     focus: Action,
     focus_moved: bool,
     details: bool,
@@ -83,6 +87,7 @@ impl Recovery {
             cause,
             retry,
             restore_available: cause == Cause::Corrupt,
+            file_key_available: false,
             focus: Action::Details,
             focus_moved: false,
             details: false,
@@ -142,6 +147,14 @@ impl Recovery {
         }
     }
 
+    /// Offer a file key when the Linux broker reports a new profile.
+    pub fn set_file_key_available(&mut self, available: bool) {
+        self.file_key_available = available && self.cause == Cause::KeyUnavailable;
+        if !self.actions().contains(&self.focus) {
+            self.focus = self.actions()[0];
+        }
+    }
+
     /// Actions offered in focus order for the current cause.
     pub fn actions(self) -> &'static [Action] {
         match self.cause {
@@ -151,6 +164,8 @@ impl Recovery {
             Cause::KeyUnavailable | Cause::Other => {
                 if self.retry == Retry::Unavailable {
                     &DETAILS_ONLY_ACTIONS
+                } else if self.file_key_available {
+                    &FILE_KEY_ACTIONS
                 } else {
                     &RETRY_ACTIONS
                 }
@@ -231,6 +246,12 @@ impl Recovery {
                 Effect::Retry
             }
             Action::Retry => Effect::None,
+            Action::UseFileKey => {
+                self.focus = action;
+                self.focus_moved = true;
+                self.retry = Retry::Checking;
+                Effect::UseFileKey
+            }
             Action::RestoreBackup if self.cause == Cause::Corrupt && self.restore_available => {
                 self.focus = action;
                 self.focus_moved = true;
@@ -342,6 +363,21 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::{Action, Cause, ConfirmChoice, Effect, Recovery, Retry};
+
+    #[test]
+    fn file_key_requires_its_own_action_and_a_new_library() {
+        let mut recovery = Recovery::for_cause(Cause::KeyUnavailable, Retry::Ready);
+        assert_eq!(recovery.activate(Action::UseFileKey), Effect::None);
+        recovery.set_file_key_available(true);
+        assert_eq!(recovery.focus(), Action::Retry);
+        assert!(recovery.step(1));
+        assert_eq!(recovery.select_focused(), Effect::UseFileKey);
+        assert_eq!(recovery.select_focused(), Effect::None);
+        recovery.failed(Retry::Failed);
+        recovery.set_file_key_available(false);
+        assert_eq!(recovery.focus(), Action::Retry);
+        assert_eq!(recovery.activate(Action::UseFileKey), Effect::None);
+    }
 
     #[test]
     fn actions_depend_on_cause_and_wrong_key_never_offers_start_fresh() {

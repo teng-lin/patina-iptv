@@ -1,7 +1,9 @@
 //! Stable Secret Service backend with a bounded unlock prompt. Attribute names
 //! match keyring's existing item, so this does not create a second credential.
 use dbus_secret_service::{EncryptionType, SecretService};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
+
+use crate::host::library_key::{LOCKED, LOCKED_NEW, NO_KEYRING, NO_KEYRING_NEW};
 pub(super) struct Entry {
     broker: SecretService,
     service: String,
@@ -10,6 +12,48 @@ pub(super) struct Entry {
 }
 fn error(error: dbus_secret_service::Error) -> keyring::Error {
     keyring::Error::PlatformFailure(Box::new(error))
+}
+pub(super) fn recovery_error(
+    failure: &keyring::Error,
+    root: &Path,
+    database: &Path,
+) -> Option<iptv_runtime::Error> {
+    use dbus_secret_service::Error;
+    let key = match failure {
+        keyring::Error::NoStorageAccess(_) => LOCKED,
+        keyring::Error::PlatformFailure(source) => match source.downcast_ref::<Error>()? {
+            Error::Unavailable | Error::NoResult => NO_KEYRING,
+            Error::Locked | Error::Prompt => LOCKED,
+            Error::Dbus(error) => match error.name()? {
+                "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                | "org.freedesktop.DBus.Error.NoServer"
+                | "org.freedesktop.DBus.Error.FileNotFound"
+                | "org.freedesktop.DBus.Error.Spawn.ExecFailed"
+                | "org.freedesktop.DBus.Error.Spawn.ServiceNotFound"
+                | "org.freedesktop.DBus.Error.NotSupported" => NO_KEYRING,
+                "org.freedesktop.Secret.Error.IsLocked" => LOCKED,
+                _ => return None,
+            },
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let reason = if database == root.join("iptv.sqlite") && super::file_key::is_new_profile(root) {
+        if key == LOCKED {
+            LOCKED_NEW
+        } else {
+            NO_KEYRING_NEW
+        }
+    } else {
+        key
+    };
+    Some(iptv_runtime::Error::key_unavailable(reason))
+}
+
+fn unlock_error(failure: dbus_secret_service::Error) -> keyring::Error {
+    // The service reported a locked item or collection before we prompted.
+    keyring::Error::NoStorageAccess(Box::new(failure))
 }
 impl Entry {
     pub(super) fn new(service: &str, account: &str, label: String) -> Result<Self, keyring::Error> {
@@ -44,14 +88,14 @@ impl Entry {
             .or_else(|| found.locked.first())
             .expect("one item");
         if item.is_locked().map_err(error)? {
-            item.unlock().map_err(error)?;
+            item.unlock().map_err(unlock_error)?;
         }
         item.get_secret().map_err(error)
     }
     pub(super) fn set_secret(&self, secret: &[u8]) -> Result<(), keyring::Error> {
         let collection = self.broker.get_default_collection().map_err(error)?;
         if collection.is_locked().map_err(error)? {
-            collection.unlock().map_err(error)?;
+            collection.unlock().map_err(unlock_error)?;
         }
         let mut attributes = self.attributes();
         attributes.insert("application", "rust-keyring");

@@ -73,7 +73,14 @@ pub(crate) fn splash() -> impl nsh_core::prelude::IntoElement {
 pub(super) enum Cause {
     Corrupt,
     KeyUnavailable(&'static str),
-    Newer { found: u32, supported: u32 },
+    LinuxLibraryKey {
+        message: &'static str,
+        offer_file_key: bool,
+    },
+    Newer {
+        found: u32,
+        supported: u32,
+    },
     RestartRequired(&'static str),
     Other(&'static str),
 }
@@ -82,7 +89,7 @@ impl Cause {
     fn recovery_cause(&self) -> RecoveryCause {
         match self {
             Self::Corrupt => RecoveryCause::Corrupt,
-            Self::KeyUnavailable(_) => RecoveryCause::KeyUnavailable,
+            Self::KeyUnavailable(_) | Self::LinuxLibraryKey { .. } => RecoveryCause::KeyUnavailable,
             Self::Newer { .. } => RecoveryCause::NewerSchema,
             Self::RestartRequired(_) => RecoveryCause::RestartRequired,
             Self::Other(_) => RecoveryCause::Other,
@@ -147,6 +154,18 @@ fn store_failed_in(
     } else if error.reopen_reason().is_some() {
         log::warn!("iptv storage initialization failed: {error:?}");
         (Cause::RestartRequired(diagnostic()), false)
+    } else if let Some((message, offer_file_key)) = error
+        .unavailable_reason()
+        .and_then(crate::host::library_key::recovery)
+    {
+        log::warn!("iptv storage initialization failed: {error:?}");
+        (
+            Cause::LinuxLibraryKey {
+                message,
+                offer_file_key,
+            },
+            true,
+        )
     } else if error.is_credential_unavailable() {
         log::warn!("iptv storage initialization failed: {error:?}");
         let reason = error
@@ -192,6 +211,13 @@ fn store_failed_in(
         )
     };
     controls.set_restore_available(restore_available);
+    controls.set_file_key_available(matches!(
+        cause,
+        Cause::LinuxLibraryKey {
+            offer_file_key: true,
+            ..
+        }
+    ));
     let suppress_path_in_details = suppress_path_in_details || matches!(cause, Cause::Corrupt);
     crate::root::chrome::apply(
         owner,
@@ -297,8 +323,22 @@ pub(crate) fn confirm_fresh(owner: Owner) {
 fn run_effect(ui_owner: Owner, effect: Effect) {
     match effect {
         Effect::None => {}
-        Effect::Retry => {
-            iptv_runtime::data::retry_startup(&crate::wiring::runtime_owner::runtime());
+        Effect::Retry | Effect::UseFileKey => {
+            let owner = crate::wiring::runtime_owner::runtime();
+            let retry = iptv_runtime::data::retry_startup;
+            if effect == Effect::Retry {
+                retry(&owner);
+                return;
+            }
+            crate::wiring::tasks::spawn_in_app(async move {
+                let directory = owner.data_dir().to_owned();
+                match crate::host::library_key::enable(directory.clone()).await {
+                    Ok(()) => retry(&owner),
+                    Err(error) => {
+                        store_failed(ui_owner, Some(directory.join("iptv.sqlite")), error)
+                    }
+                }
+            });
         }
         Effect::StartFresh => {
             crate::wiring::tasks::spawn_in_app(async move {

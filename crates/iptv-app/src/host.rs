@@ -14,6 +14,7 @@
 //!   executor.
 pub(crate) mod backup_documents;
 pub(crate) mod diagnostics;
+pub(crate) mod library_key;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 pub(crate) mod playlist_files;

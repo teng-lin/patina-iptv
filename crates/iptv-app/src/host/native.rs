@@ -21,6 +21,8 @@ pub(crate) mod diagnostics;
 mod external_player;
 pub(crate) use external_player::*;
 pub(crate) mod credential_key;
+#[cfg(all(target_os = "linux", not(feature = "test-support")))]
+pub(super) use credential_key::enable as enable_library_file_key;
 mod keep_awake;
 pub(crate) mod platform_data;
 mod process;
@@ -90,7 +92,8 @@ pub(crate) fn ports(directory: PathBuf, _pairing_label: String) -> iptv_runtime:
     #[cfg(target_os = "android")]
     let sender =
         casting::android::registered().then(|| casting::Sender::new(&directory, _pairing_label));
-    let mut ports = iptv_runtime::Ports::new(directory, credential_key::database_key);
+    let key_broker = credential_key::broker(&directory);
+    let mut ports = iptv_runtime::Ports::new(directory, key_broker);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
         ports.cast = Some(std::sync::Arc::new(sender));

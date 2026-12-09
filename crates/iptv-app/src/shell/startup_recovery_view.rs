@@ -25,6 +25,10 @@ pub(crate) fn store_failure_layer(
             .store_startup_failure()
             .map(|failure| failure.controls)
     };
+    let key_message = move || match chrome.store_startup_failure()?.cause {
+        Cause::LinuxLibraryKey { message, .. } => Some(message),
+        _ => None,
+    };
     let retry = move || controls().map_or(Retry::Unavailable, Recovery::retry);
     let expanded = move || controls().is_some_and(Recovery::details);
     let working = move || controls().is_some_and(Recovery::working);
@@ -51,6 +55,9 @@ pub(crate) fn store_failure_layer(
                     })
                 },
                 move || {
+                    if let Some(reason) = key_message() {
+                        return tr(reason);
+                    }
                     tr(match cause_kind() {
                         Some(RecoveryCause::NewerSchema) => {
                             "This library was opened by a newer version of Patina."
@@ -132,44 +139,45 @@ pub(crate) fn store_failure_layer(
                             ),
                     )
             };
+            let instructions = move || {
+                tr(match cause_kind() {
+                    Some(RecoveryCause::NewerSchema) => {
+                        "Install the same version you last used, or a newer one, then reopen Patina."
+                    }
+                    Some(RecoveryCause::Corrupt) if has_action(RecoveryAction::RestoreBackup) => {
+                        "Restore a Patina backup, or start fresh with an empty library. \
+                         Starting fresh keeps your app settings and device credentials and \
+                         moves the unreadable library file into a recovery folder."
+                    }
+                    Some(RecoveryCause::Corrupt) => {
+                        "Start fresh with an empty library. Starting fresh keeps your \
+                         app settings and device credentials and moves the unreadable \
+                         library file into a recovery folder."
+                    }
+                    Some(RecoveryCause::RestartRequired) => {
+                        "Unlock the device, check file permissions, then reopen Patina."
+                    }
+                    Some(RecoveryCause::KeyUnavailable) if retry() != Retry::Unavailable => {
+                        "Unlock the device and check that Patina can access the system \
+                         credential store, then try again. Your saved library has not \
+                         been changed."
+                    }
+                    _ if retry() != Retry::Unavailable => {
+                        "Unlock the device and check that Patina has access to storage \
+                         and enough free space. Then try again."
+                    }
+                    _ => "Open the details to see what prevented Patina from loading your library.",
+                })
+            };
             let content = view()
                 .gap(move || size.px(14.0))
-                .child(ui_kit::body(
-                    size,
-                    move || {
-                        tr(match cause_kind() {
-                            Some(RecoveryCause::NewerSchema) => {
-                                "Install the same version you last used, or a newer one, then reopen Patina."
-                            }
-                            Some(RecoveryCause::Corrupt)
-                                if has_action(RecoveryAction::RestoreBackup) =>
-                            {
-                                "Restore a Patina backup, or start fresh with an empty library. \
-                                 Starting fresh keeps your app settings and device credentials and \
-                                 moves the unreadable library file into a recovery folder."
-                            }
-                            Some(RecoveryCause::Corrupt) => {
-                                "Start fresh with an empty library. Starting fresh keeps your \
-                                 app settings and device credentials and moves the unreadable \
-                                 library file into a recovery folder."
-                            }
-                            Some(RecoveryCause::RestartRequired) => {
-                                "Unlock the device, check file permissions, then reopen Patina."
-                            }
-                            Some(RecoveryCause::KeyUnavailable) if retry() != Retry::Unavailable => {
-                                "Unlock the device and check that Patina can access the system \
-                                 credential store, then try again. Your saved library has not \
-                                 been changed."
-                            }
-                            _ if retry() != Retry::Unavailable => {
-                                "Unlock the device and check that Patina has access to storage \
-                                 and enough free space. Then try again."
-                            }
-                            _ => {
-                                "Open the details to see what prevented Patina from loading your library."
-                            }
-                        })
-                    },
+                .child(when(
+                    move || has_action(RecoveryAction::UseFileKey),
+                    move || setup_view::paragraph(size, file_key_warning),
+                ))
+                .child(when(
+                    move || key_message().is_none(),
+                    move || setup_view::paragraph(size, instructions),
                 ))
                 .child(
                     when(move || confirming().is_some(), confirm_fresh_card).otherwise(move || {
@@ -228,6 +236,7 @@ fn action_buttons(
     let retry_focused = move || focus_at(RecoveryAction::Retry);
     let restore_focused = move || focus_at(RecoveryAction::RestoreBackup);
     let fresh_focused = move || focus_at(RecoveryAction::StartFresh);
+    let file_key_focused = move || focus_at(RecoveryAction::UseFileKey);
     let details_focused = move || focus_at(RecoveryAction::Details);
     let controls = move || {
         chrome
@@ -325,6 +334,28 @@ fn action_buttons(
                 )
             },
         ))
+        .child(when(
+            move || has_action(RecoveryAction::UseFileKey),
+            move || {
+                scrolling.control(
+                    ui_kit::button_kit(
+                        kit,
+                        touch,
+                        scale,
+                        move || tr("Use a file key"),
+                        file_key_focused,
+                        move || (chrome.hooks().recovery_activate)(RecoveryAction::UseFileKey),
+                    )
+                    .test_id("store-recovery-use-file-key")
+                    .accessibility_description(file_key_warning)
+                    .accessibility_state(move || AccessibilityState {
+                        disabled: working(),
+                        ..Default::default()
+                    }),
+                    file_key_focused,
+                )
+            },
+        ))
         .child(
             scrolling.control(
                 ui_kit::button_kit(
@@ -350,6 +381,13 @@ fn action_buttons(
                 details_focused,
             ),
         )
+}
+
+fn file_key_warning() -> &'static str {
+    crate::kit::i18n::tr(
+        "A file key is stored unencrypted in a 0600 file in Patina’s data folder. \
+         Anyone with access to your user account can read this library.",
+    )
 }
 
 fn failure_notice(
@@ -398,6 +436,7 @@ fn failure_details(
                     tr("The library database failed an integrity check after unlocking.")
                         .to_owned()
                 }
+                Cause::LinuxLibraryKey { message: reason, .. } => tr(reason).to_owned(),
                 Cause::KeyUnavailable(reason)
                 | Cause::RestartRequired(reason)
                 | Cause::Other(reason) => crate::kit::i18n::tr(reason).to_owned(),

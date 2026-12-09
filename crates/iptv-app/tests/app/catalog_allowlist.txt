@@ -206,6 +206,9 @@ iptv-runtime/src/model.rs	Could not save settings ({kind})
 iptv-runtime/src/model.rs	Settings updated, but saving safely could not be confirmed ({kind})
 # Reasons and marks kept for the log, and messages for the platform.
 iptv-app/src/host/native/android_transport.rs	Playback transport unavailable
+iptv-app/src/host/library_key.rs	locked Secret Service keyring for a new library
+iptv-app/src/host/library_key.rs	no Secret Service keyring for a new library
+iptv-app/src/host/native/credential_key/file_key.rs	secure random generator failed
 iptv-app/src/host/native/credential_key.rs	cannot inspect existing database
 iptv-app/src/host/native/credential_key.rs	cannot lock the credential broker
 iptv-app/src/host/native/credential_key.rs	database key is missing from the platform credential broker

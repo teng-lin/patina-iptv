@@ -13,12 +13,14 @@ catalog scratch databases must use `Store::open_staging_connection` and
 `Store::attach_staging_database`; a separately opened SQLCipher file needs the raw key
 again when attached. Temporary SQLite sorting uses memory.
 
-The random 256-bit database key is held by the platform credential broker:
+Patina generates a random 256-bit database key. Key storage depends on the platform.
 
-- Linux: Secret Service, through stable keyring/dbus-secret-service libraries. The
-  default persistent collection must be available and unlocked. A locked or missing
-  broker produces a store-unavailable error; the app never falls back to plaintext.
-  Unlock prompts have a maximum thirty-second wait rather than blocking forever.
+- Linux uses Secret Service by default. Unlock prompts wait up to thirty seconds.
+  When the keyring is unavailable, a new library can explicitly opt into a file key.
+  Patina stores that key unencrypted in `iptv.sqlite.file-key` with mode `0600`
+  in its data directory. Anyone with access to the user account can read the
+  library, and system backups can copy the key. Portable Patina backups exclude
+  the key. Existing keyring-backed libraries require access to their original keyring.
 - macOS and iOS: the application-specific Keychain entry. Apple builds use SQLCipher's
   CommonCrypto backend, avoiding another OpenSSL alongside MPVKit.
 - Windows: a per-user Windows Credential Manager entry; app data is stored under
@@ -60,8 +62,8 @@ removed on completion or the next startup after an interruption. This is the sam
 plaintext exposure intentionally authorized for the portable archive, not normal
 catalog or playlist persistence. Backup passphrases remain a separate feature.
 Backups need the same care as the
-provider credentials they contain. Losing the OS credential store makes its existing
-encrypted catalog inaccessible; a portable backup can be restored on a new installation.
+provider credentials they contain. Losing the database key makes the encrypted catalog inaccessible. A portable
+backup can be restored on a new installation.
 A portable backup leaves out the downloaded guide's programs and descriptions, which
 the restored app downloads again; the guide sources, channel matches and repairs stay.
 The snapshot is vacuumed, so the removed rows leave no free pages behind in the archive.
@@ -75,9 +77,9 @@ platform credential broker.
 
 Validation includes wrong-key/plain-reader rejection, raw database and WAL scans,
 legacy schemas, a committed uncheckpointed legacy WAL, migration failure preservation,
-portable backup roundtrips, and encrypted scratch attachment. The ignored Linux broker
-integration test must run inside an isolated DBus session and temporary keyring data
-root with `IPTV_TEST_ISOLATED_BROKER=1`; it must never target the user's login keyring.
+portable backup roundtrips, and encrypted scratch attachment. The Linux credential
+tests run with `tools/ci/isolated-credentials.py`, using a private D-Bus session
+and disposable keyring data.
 
 ## Transport
 

@@ -17,6 +17,22 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST = "host::native::credential_key::tests::isolated_secret_service_persists_key_and_reopens_catalog"
+NO_PROVIDER_TEST = "host::native::credential_key::tests::isolated_missing_secret_service_requires_explicit_file_key"
+CONTENTION_TEST = "host::native::credential_key::file_key::tests::opt_in_waits_for_store_open_and_checks_the_library_again"
+TESTS = (TEST, NO_PROVIDER_TEST, CONTENTION_TEST)
+
+# No service directories, so the broker cannot auto-start for the first test.
+BUS_CONFIG = """<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
 
 
 def environment(root, inherited):
@@ -39,6 +55,8 @@ def inside(binary):
         raise RuntimeError("refusing a broker outside the disposable profile")
     if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise RuntimeError("an isolated D-Bus session is required")
+    subprocess.run([binary, "--ignored", "--exact", NO_PROVIDER_TEST, "--nocapture"], check=True, timeout=30)
+    subprocess.run([binary, "--exact", CONTENTION_TEST, "--nocapture"], check=True, timeout=30)
     daemon = subprocess.Popen(["gnome-keyring-daemon", "--foreground", "--unlock", "--components=secrets"],
                               stdin=subprocess.PIPE, start_new_session=True)
     try:
@@ -91,15 +109,18 @@ def main():
     if len(executables) != 1:
         raise RuntimeError("expected exactly one production application test executable")
     binary = executables.pop()
-    listing = subprocess.check_output([binary, "--list", "--ignored", "--format=terse"], text=True)
-    if listing.splitlines().count(TEST + ": test") != 1:
-        raise RuntimeError("production credential test absent (test-support must be disabled)")
+    listing = subprocess.check_output([binary, "--list", "--format=terse"], text=True)
+    for test in TESTS:
+        if listing.splitlines().count(test + ": test") != 1:
+            raise RuntimeError(f"production credential test {test} absent (test-support must be disabled)")
     with tempfile.TemporaryDirectory(prefix="patina-credentials-") as temporary:
         root = Path(temporary)
         (root / "run").mkdir(mode=0o700)
         (root / ".patina-broker").write_text("owned disposable credential test\n")
-        subprocess.run(["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()),
-                        "--inside", binary], env=environment(root, os.environ), check=True, timeout=210)
+        config = root / "bus.conf"
+        config.write_text(BUS_CONFIG)
+        subprocess.run(["dbus-run-session", f"--config-file={config}", "--", sys.executable, str(Path(__file__).resolve()),
+                        "--inside", binary], env=environment(root, os.environ), check=True, timeout=240)
 
 
 if __name__ == "__main__":

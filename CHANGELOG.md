@@ -11,6 +11,9 @@ is below 1.0, a minor release may change behavior.
 
 - Picture in picture from the main window now floats and stays above other
   windows on Hyprland, and restores the previous layout on exit.
+- On Linux, library recovery explains when the system keyring is missing or
+  locked. New libraries can explicitly use a local file key when the keyring
+  is unavailable.
 
 ## [0.2.3] - 2026-12-09
 

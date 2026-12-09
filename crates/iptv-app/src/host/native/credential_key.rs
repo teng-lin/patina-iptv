@@ -1,4 +1,4 @@
-//! The database key never lives in application preferences or the database tree.
+//! Library keys use the platform broker, with an explicit file-key option on Linux.
 //! Blocking platform credential access runs exclusively on the store worker.
 use std::path::Path;
 
@@ -16,6 +16,10 @@ mod linux;
 use keyring::Entry;
 #[cfg(all(target_os = "linux", not(feature = "test-support")))]
 use linux::Entry;
+#[cfg(all(target_os = "linux", not(feature = "test-support")))]
+mod file_key;
+#[cfg(all(target_os = "linux", not(feature = "test-support")))]
+pub(in crate::host) use file_key::enable;
 
 #[cfg(all(target_os = "android", not(feature = "test-support")))]
 mod android;
@@ -29,7 +33,24 @@ pub fn install_test_key(bytes: [u8; 32]) {
     let _ = TEST_KEY.set(DatabaseKey::from_bytes(bytes));
 }
 
+/// Bind the key broker to the profile, including requests for staged databases.
+pub(super) fn broker(
+    directory: &Path,
+) -> impl Fn(&Path) -> Result<DatabaseKey, Error> + Send + Sync + 'static {
+    #[cfg(all(target_os = "linux", not(feature = "test-support")))]
+    {
+        let directory = directory.to_owned();
+        move |path| platform_key(&directory, path)
+    }
+    #[cfg(any(not(target_os = "linux"), feature = "test-support"))]
+    {
+        let _ = directory;
+        database_key
+    }
+}
+
 /// Platform credential port. The runtime owns opening and migrating the store.
+#[cfg(any(not(target_os = "linux"), feature = "test-support"))]
 pub(crate) fn database_key(path: &Path) -> Result<DatabaseKey, Error> {
     #[cfg(feature = "test-support")]
     {
@@ -53,10 +74,7 @@ fn platform_key(_: &Path) -> Result<DatabaseKey, Error> {
     not(feature = "test-support"),
     any(target_os = "linux", target_os = "macos", target_os = "ios", windows)
 ))]
-fn platform_key(path: &Path) -> Result<DatabaseKey, Error> {
-    use std::io::Read;
-    use zeroize::Zeroizing;
-    // Serialize first use across processes, before creating the keyring entry.
+fn catalog_lock(path: &Path) -> Result<std::fs::File, Error> {
     let mut lock_name = path.as_os_str().to_owned();
     lock_name.push(".key-lock");
     let mut options = std::fs::OpenOptions::new();
@@ -66,11 +84,39 @@ fn platform_key(path: &Path) -> Result<DatabaseKey, Error> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
     let lock = options
         .open(Path::new(&lock_name))
         .map_err(|_| Error::key_unavailable("cannot lock the credential broker"))?;
     lock.lock()
         .map_err(|_| Error::key_unavailable("cannot lock the credential broker"))?;
+    Ok(lock)
+}
+
+#[cfg(all(
+    not(feature = "test-support"),
+    any(target_os = "linux", target_os = "macos", target_os = "ios", windows)
+))]
+fn platform_key(
+    #[cfg(target_os = "linux")] root: &Path,
+    path: &Path,
+) -> Result<DatabaseKey, Error> {
+    use std::io::Read;
+    use zeroize::Zeroizing;
+
+    // Serialize first use across processes, including file-key opt-in.
+    #[cfg(target_os = "linux")]
+    let _lock = catalog_lock(&root.join("iptv.sqlite"))?;
+    #[cfg(not(target_os = "linux"))]
+    let _lock = catalog_lock(path)?;
+    #[cfg(target_os = "linux")]
+    if let Some(key) = file_key::read(root)? {
+        return Ok(key);
+    }
     #[cfg(target_os = "linux")]
     let entry = Entry::new(
         "org.iptv-rs.database",
@@ -79,8 +125,14 @@ fn platform_key(path: &Path) -> Result<DatabaseKey, Error> {
     );
     #[cfg(not(target_os = "linux"))]
     let entry = Entry::new("org.iptv-rs.database", "catalog-v1");
-    let entry = entry
-        .map_err(|_| Error::key_unavailable("platform credential broker could not be opened"))?;
+    let entry = entry.map_err(|error| {
+        #[cfg(target_os = "linux")]
+        if let Some(error) = linux::recovery_error(&error, root, path) {
+            return error;
+        }
+        let _ = error;
+        Error::key_unavailable("platform credential broker could not be opened")
+    })?;
     let secret = match entry.get_secret() {
         Ok(secret) => Zeroizing::new(secret),
         Err(keyring::Error::NoEntry) => {
@@ -110,12 +162,22 @@ fn platform_key(path: &Path) -> Result<DatabaseKey, Error> {
                     .flat_map(|byte| [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]])
                     .collect::<Vec<_>>(),
             );
-            entry.set_secret(&encoded).map_err(|_| {
+            entry.set_secret(&encoded).map_err(|error| {
+                #[cfg(target_os = "linux")]
+                if let Some(error) = linux::recovery_error(&error, root, path) {
+                    return error;
+                }
+                let _ = error;
                 Error::key_unavailable("platform credential broker could not save the database key")
             })?;
             encoded
         }
-        Err(_) => {
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            if let Some(error) = linux::recovery_error(&error, root, path) {
+                return Err(error);
+            }
+            let _ = error;
             return Err(Error::key_unavailable(
                 "platform credential broker is locked or unavailable",
             ));
@@ -193,22 +255,12 @@ mod tests {
             std::env::var("IPTV_TEST_ISOLATED_BROKER").as_deref(),
             Ok("1")
         );
-        if std::env::var_os("IPTV_TEST_BROKER_UNAVAILABLE_CHILD").is_some() {
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("iptv.sqlite");
-            assert!(database_key(&path).is_err());
-            assert!(
-                !path.exists(),
-                "broker failure must not create a plaintext catalog"
-            );
-            return;
-        }
         super::cast_store::verify_disposable_pairing_store();
         let directory = tempfile::tempdir().unwrap();
         let owner = || {
             std::rc::Rc::new(iptv_runtime::Runtime::new(iptv_runtime::Ports::new(
                 directory.path().to_owned(),
-                database_key,
+                broker(directory.path()),
             )))
         };
         let first = owner();
@@ -269,38 +321,130 @@ mod tests {
         assert!(restored.drain_services());
         drop(restored);
 
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "host::native::credential_key::tests::isolated_secret_service_persists_key_and_reopens_catalog",
-                "--ignored",
-            ])
-            .env("IPTV_TEST_BROKER_UNAVAILABLE_CHILD", "1")
-            .env(
-                "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}/absent-bus", directory.path().display()),
-            )
-            .spawn()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("missing-broker child exceeded its deadline");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        assert!(
-            status.success(),
-            "missing broker must fail closed in a fresh process"
-        );
-        // No unlock UI is available in the disposable session. The existing
-        // catalog must stay intact when its broker collection is locked.
+        // The isolated session has no UI to respond to the unlock prompt.
         entry.lock_collection().unwrap();
+        let problem = platform_key(directory.path(), &path).err().unwrap();
+        assert_eq!(
+            problem.unavailable_reason(),
+            Some(crate::host::library_key::LOCKED)
+        );
+        assert!(file_key::enable(directory.path()).is_err());
+        assert!(
+            !directory
+                .path()
+                .join(iptv_runtime::storage::LIBRARY_FILE_KEY)
+                .exists()
+        );
         assert_closed();
+    }
+
+    /// Run on a disposable D-Bus session configured without service activation.
+    #[test]
+    #[ignore = "requires an isolated D-Bus session with no Secret Service provider"]
+    fn isolated_missing_secret_service_requires_explicit_file_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::host::library_key::{FILE_KEY_EXISTING, NO_KEYRING, NO_KEYRING_NEW};
+
+        assert_eq!(
+            std::env::var("IPTV_TEST_ISOLATED_BROKER").as_deref(),
+            Ok("1")
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let path = root.join("iptv.sqlite");
+        let key_file = root.join(iptv_runtime::storage::LIBRARY_FILE_KEY);
+        let open = || platform_key(root, &path);
+
+        assert_eq!(
+            open().err().unwrap().unavailable_reason(),
+            Some(NO_KEYRING_NEW)
+        );
+        assert!(!path.exists());
+        assert!(!key_file.exists());
+
+        // Even a fully encrypted file whose key is unavailable must be kept.
+        let existing =
+            iptv_runtime::Runtime::new(iptv_runtime::Ports::new(root.to_owned(), |_| {
+                Ok(DatabaseKey::from_bytes([0x73; 32]))
+            }));
+        existing.start_services();
+        block_on(iptv_runtime::commands::combined_resume_key(&existing)).unwrap();
+        assert!(existing.drain_services());
+        drop(existing);
+        let original = std::fs::read(&path).unwrap();
+        assert_eq!(open().err().unwrap().unavailable_reason(), Some(NO_KEYRING));
+        assert_eq!(
+            file_key::enable(root).unwrap_err().unavailable_reason(),
+            Some(FILE_KEY_EXISTING)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!key_file.exists());
+
+        // Simulate the restore window in which the previous DB is set aside.
+        let previous = iptv_runtime::storage::sibling(root, "restore-previous");
+        std::fs::rename(root, &previous).unwrap();
+        std::fs::create_dir(root).unwrap();
+        assert_eq!(open().err().unwrap().unavailable_reason(), Some(NO_KEYRING));
+        assert!(file_key::enable(root).is_err());
+        std::fs::remove_dir_all(&previous).unwrap();
+
+        file_key::enable(root).unwrap();
+        assert_eq!(
+            std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let owner = || {
+            std::rc::Rc::new(iptv_runtime::Runtime::new(iptv_runtime::Ports::new(
+                root.to_owned(),
+                broker(root),
+            )))
+        };
+        let first = owner();
+        first.start_services();
+        block_on(iptv_runtime::commands::remember_combined_channel(
+            &first,
+            "synthetic-file-key-channel".into(),
+        ))
+        .unwrap();
+        assert!(first.drain_services());
+        drop(first);
+
+        // Repeated consent is idempotent, including after the catalog exists.
+        file_key::enable(root).unwrap();
+        let second = owner();
+        second.start_services();
+        assert_eq!(
+            block_on(iptv_runtime::commands::combined_resume_key(&second))
+                .unwrap()
+                .as_deref(),
+            Some("synthetic-file-key-channel")
+        );
+        assert!(second.drain_services());
+        drop(second);
+
+        // Activate a real staged restore, which renames the profile while
+        // keeping the file key out of the portable backup and staging tree.
+        let stage = iptv_runtime::storage::sibling(root, "restore-pending");
+        std::fs::create_dir(&stage).unwrap();
+        let staged_path = stage.join("iptv.sqlite");
+        std::fs::copy(&path, &staged_path).unwrap();
+        std::fs::write(
+            stage.join("settings.json"),
+            iptv_settings::Settings::new().to_json_string(),
+        )
+        .unwrap();
+        let restored = owner();
+        assert!((restored.restore_activation())().is_ok());
+        assert!(!stage.exists());
+        assert!(key_file.is_file());
+        restored.start_services();
+        assert_eq!(
+            block_on(iptv_runtime::commands::combined_resume_key(&restored))
+                .unwrap()
+                .as_deref(),
+            Some("synthetic-file-key-channel")
+        );
+        assert!(restored.drain_services());
     }
 }

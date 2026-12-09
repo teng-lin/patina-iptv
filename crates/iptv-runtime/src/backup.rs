@@ -1418,6 +1418,9 @@ fn preserve_non_backup_entries(previous: &Path, root: &Path) -> Result<()> {
     for name in [
         "recovered",
         "iptv.sqlite.encrypted",
+        // A Linux profile can explicitly use a file key. The portable backup
+        // excludes the key, so restoration must keep the current device's copy.
+        crate::storage::LIBRARY_FILE_KEY,
         crate::cast::FIREWALL_NOTICE_FILE,
         // The log and crash report of the runs before the restore, wanted
         // most after a restore over a damaged library (#455).

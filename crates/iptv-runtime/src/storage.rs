@@ -8,7 +8,7 @@ use std::{
 
 /// Serializes catalog file replacement, startup restore activation, and store
 /// opens across independent owners sharing the same private storage directory.
-pub(crate) fn with_directory_replacement<T>(directory: &Path, run: impl FnOnce() -> T) -> T {
+pub fn with_directory_replacement<T>(directory: &Path, run: impl FnOnce() -> T) -> T {
     static REPLACEMENT: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
     let gate = {
         let mut gates = REPLACEMENT
@@ -34,6 +34,9 @@ pub(crate) fn with_directory_replacement<T>(directory: &Path, run: impl FnOnce()
 /// diagnostics: the desktop log (`patina.log` and its rotations) and the
 /// last crash report. They are not in backups, and a restore keeps them.
 pub const DIAGNOSTICS_DIR: &str = "diagnostics";
+
+/// Linux's opt-in library key. Restores preserve this device's copy.
+pub const LIBRARY_FILE_KEY: &str = "iptv.sqlite.file-key";
 
 pub fn sibling(root: &Path, suffix: &str) -> PathBuf {
     root.with_file_name(format!(
