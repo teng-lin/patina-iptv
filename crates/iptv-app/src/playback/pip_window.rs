@@ -78,8 +78,12 @@ pub(crate) fn window_attributes(
         Workspaces::Current
     });
     attributes.taskbar = Some(!compact);
-    attributes.minimizable = Some(!compact);
-    attributes.maximizable = Some(!compact);
+    // GTK's frameless window already hides these buttons. Changing their
+    // policy swaps the title bar and destroys the player's GL context.
+    if !crate::host::LINUX {
+        attributes.minimizable = Some(!compact);
+        attributes.maximizable = Some(!compact);
+    }
     attributes.close_on_escape = Some(false);
     attributes.min_size = Some(if compact {
         Some(nsh_core::Size::new(px(COMPACT_MIN.0), px(COMPACT_MIN.1)))

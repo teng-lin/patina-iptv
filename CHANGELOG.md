@@ -41,6 +41,7 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- Playback continues when entering and leaving picture in picture on Linux.
 - Escape, Alt+Left (also Cmd+[ on macOS) and the mouse's back button go back
   again in the main window on Linux, macOS and Windows.
 - When casting ends unexpectedly, the player shows a status you can recover from

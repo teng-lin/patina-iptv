@@ -90,6 +90,11 @@ fn back_in_app(app: &mut Headless) {
     let attributes = last_titled_attributes(app);
     assert_eq!(attributes.title.as_deref(), Some("Patina"));
     assert_eq!(attributes.frame, Some(WindowFrameStyle::Default));
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        (attributes.minimizable, attributes.maximizable),
+        (None, None)
+    );
     assert!(iptv_app::player_has_source(0), "playing on");
     // Back as it was: the video full screen, not the guide (no Back went
     // on to the window it restored).
@@ -242,6 +247,12 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     assert_eq!(attributes.frame, Some(WindowFrameStyle::None));
     assert_eq!(attributes.level, Some(WindowLevel::Floating));
     assert_eq!(attributes.taskbar, Some(false));
+    // A change to these flags swaps GTK's title bar and destroys the video context.
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        (attributes.minimizable, attributes.maximizable),
+        (None, None)
+    );
     assert_eq!(main_size(&mut app), (600.0, 338.0));
     assert_eq!(iptv_app::player_opens(0), opens, "no second stream");
 
