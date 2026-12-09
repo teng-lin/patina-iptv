@@ -236,6 +236,63 @@ mod playlist_lifecycle_tests {
     }
 
     #[test]
+    fn deletion_prunes_the_aggregate_before_its_store_backed_rebuild() {
+        use crate::time::now_unix;
+        use iptv_epg::GuideStore;
+        use iptv_guide::EpgSchedule;
+        use iptv_guide::combined::{CombinedSchedule, SourceSchedule};
+
+        run(async |owner| {
+            let ids = owner
+                .services()
+                .call(|store| {
+                    Ok([
+                        store.add_source(&synthetic("Synthetic alpha"))?,
+                        store.add_source(&synthetic("Synthetic beta"))?,
+                        store.add_source(&synthetic("Synthetic gamma"))?,
+                    ])
+                })
+                .await
+                .unwrap();
+            let [alpha, beta, gamma] = ids;
+            crate::library::install(&owner, crate::library::snapshot(&owner).await.unwrap());
+            crate::library::set_all(&owner, true);
+            let now = now_unix();
+            let sources = ids
+                .into_iter()
+                .map(|id| SourceSchedule {
+                    id: id.0,
+                    name: format!("Synthetic {}", id.0),
+                    schedule: Rc::new(EpgSchedule::new(Vec::new(), GuideStore::default(), now)),
+                })
+                .collect();
+            owner.imports.epoch.set(now);
+            owner.set_schedule(Rc::new(
+                CombinedSchedule::new(sources, now).with_collapsed_sources(vec![alpha.0, beta.0]),
+            ));
+
+            delete(&owner, beta).await.unwrap();
+            // The spawned rebuild has not run yet. Deletion has already
+            // published the surviving sources and kept their expansion state.
+            let schedule = owner.schedule();
+            let combined = schedule
+                .as_any()
+                .unwrap()
+                .downcast_ref::<CombinedSchedule>()
+                .unwrap();
+            assert_eq!(
+                combined
+                    .sources()
+                    .iter()
+                    .map(|part| part.id)
+                    .collect::<Vec<_>>(),
+                [alpha.0, gamma.0]
+            );
+            assert_eq!(combined.collapsed_sources().collect::<Vec<_>>(), [alpha.0]);
+        });
+    }
+
+    #[test]
     fn deleting_the_shown_source_previews_the_enabled_manual_order_fallback() {
         run(async |owner| {
             let (shown, fallback, hidden) = owner

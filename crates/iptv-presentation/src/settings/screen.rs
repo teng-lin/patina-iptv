@@ -25,9 +25,9 @@
 //! (after a confirmation when the catalog asks for one).
 //!
 //! Playlists ([`Part::Playlists`]): the stored playlists, each with a
-//! check box that shows or hides it ([`Screen::set_playlists`]). OK
-//! flips the box; Menu (a long press, a right-click) asks for the
-//! playlist's own actions ([`Effect::PlaylistActions`]).
+//! check box that shows or hides it ([`Screen::set_playlists`]). Left and
+//! Right move between the checkbox, More options and Delete. OK selects
+//! the focused control, and Menu opens the playlist's options directly.
 
 pub use iptv_settings::validate::grid;
 
@@ -105,6 +105,25 @@ pub struct PlaylistRow {
 pub enum RowId {
     Key(&'static str),
     Playlist(i64),
+}
+
+/// The focused control within a playlist row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaylistControl {
+    #[default]
+    Visibility,
+    More,
+    Delete,
+}
+
+impl PlaylistControl {
+    fn activate(self, id: i64) -> Effect {
+        match self {
+            Self::Visibility => Effect::TogglePlaylist(id),
+            Self::More => Effect::PlaylistActions(id),
+            Self::Delete => Effect::ConfirmPlaylistDeletion(id),
+        }
+    }
 }
 
 /// One entry of the pages list.
@@ -418,6 +437,8 @@ pub enum Effect {
     TogglePlaylist(i64),
     /// Open playlist `id`'s own actions.
     PlaylistActions(i64),
+    /// Ask before deleting playlist `id`.
+    ConfirmPlaylistDeletion(i64),
     Close,
 }
 
@@ -430,6 +451,7 @@ pub struct Screen {
     page: usize,
     pane: Pane,
     focus: Option<RowId>,
+    playlist_control: PlaylistControl,
     editor: Option<Editor>,
     playlists: Vec<PlaylistRow>,
 }
@@ -449,6 +471,7 @@ impl Screen {
             page: pages.iter().position(|p| p.key == key).unwrap_or(0),
             pane: Pane::Pages,
             focus: None,
+            playlist_control: PlaylistControl::default(),
             editor: None,
             playlists: Vec::new(),
         }
@@ -492,7 +515,7 @@ impl Screen {
                     .unwrap_or(0)
                     .min(shown.len() - 1);
                 self.pane = Pane::Pages;
-                self.focus = None;
+                self.set_focus(None);
                 self.editor = None;
             }
             self.pages = shown;
@@ -513,7 +536,7 @@ impl Screen {
             self.editor = None;
         }
         if self.pane == Pane::Rows && self.focus.is_none_or(|k| !there(k)) {
-            self.focus = None;
+            self.set_focus(None);
             self.enter_rows(ctx);
             if self.focus.is_none() {
                 self.pane = Pane::Pages;
@@ -546,6 +569,23 @@ impl Screen {
         self.focus
     }
 
+    /// The focused playlist control, when no editor covers the rows.
+    pub fn focused_playlist_control(&self) -> Option<(i64, PlaylistControl)> {
+        match self.focus {
+            Some(RowId::Playlist(id)) if self.pane == Pane::Rows && self.editor.is_none() => {
+                Some((id, self.playlist_control))
+            }
+            _ => None,
+        }
+    }
+
+    fn set_focus(&mut self, focus: Option<RowId>) {
+        if self.focus != focus {
+            self.focus = focus;
+            self.playlist_control = PlaylistControl::Visibility;
+        }
+    }
+
     /// The stored playlists [`Part::Playlists`] lists, in their order. The
     /// focus stays on its playlist while it is there, else moves to the
     /// one that took its place.
@@ -554,9 +594,10 @@ impl Screen {
             && !playlists.iter().any(|p| p.id == id)
         {
             let at = self.playlists.iter().position(|p| p.id == id);
-            self.focus = at
+            let next = at
                 .and_then(|at| playlists.get(at).or(playlists.last()))
                 .map(|p| RowId::Playlist(p.id));
+            self.set_focus(next);
         }
         self.playlists = playlists;
     }
@@ -601,7 +642,7 @@ impl Screen {
         };
         if to != self.page {
             self.page = to;
-            self.focus = None;
+            self.set_focus(None);
         }
         Effect::None
     }
@@ -618,7 +659,7 @@ impl Screen {
             let active = rows
                 .iter()
                 .find(|r| r.id().is_some() && ctx.status(r) == Status::Active);
-            self.focus = active.and_then(Row::id).or(Some(ids[0]));
+            self.set_focus(active.and_then(Row::id).or(Some(ids[0])));
         }
         self.pane = Pane::Rows;
     }
@@ -641,21 +682,31 @@ impl Screen {
             // Nothing is highlighted: OK shows the focus on the first row
             // rather than acting on a row nobody saw focused.
             None if matches!(key, Key::Ok | Key::Menu) => {
-                self.focus = Some(keys[0]);
+                self.set_focus(Some(keys[0]));
                 return Effect::None;
             }
             None => 0,
         };
         let step = |by: isize| Some(keys[moved(at, by, keys.len())]);
-        match key {
-            Key::Up => self.focus = step(-1),
-            Key::Down => self.focus = step(1),
-            Key::PageUp => self.focus = step(-(PAGE as isize)),
-            Key::PageDown => self.focus = step(PAGE as isize),
-            Key::Left | Key::Back => self.pane = Pane::Pages,
-            Key::Right => {}
-            Key::Ok => return self.activate(rows[at], ctx),
-            Key::Menu => return self.menu(rows[at]),
+        use PlaylistControl::{Delete, More, Visibility};
+        match (key, self.focused_playlist_control()) {
+            (Key::Up, _) => self.set_focus(step(-1)),
+            (Key::Down, _) => self.set_focus(step(1)),
+            (Key::PageUp, _) => self.set_focus(step(-(PAGE as isize))),
+            (Key::PageDown, _) => self.set_focus(step(PAGE as isize)),
+            (Key::Right, Some((_, Visibility))) | (Key::Left, Some((_, Delete))) => {
+                self.playlist_control = More;
+            }
+            (Key::Right, Some((_, More))) => self.playlist_control = Delete,
+            (Key::Left, Some((_, More))) => self.playlist_control = Visibility,
+            (Key::Left | Key::Back, _) => {
+                self.pane = Pane::Pages;
+                self.playlist_control = Visibility;
+            }
+            (Key::Right, _) => {}
+            (Key::Ok, Some((id, control))) => return control.activate(id),
+            (Key::Ok, None) => return self.activate(rows[at], ctx),
+            (Key::Menu, _) => return self.menu(rows[at]),
         }
         Effect::None
     }
@@ -676,8 +727,22 @@ impl Screen {
             return Effect::None;
         };
         self.pane = Pane::Rows;
-        self.focus = Some(id);
+        self.set_focus(Some(id));
+        self.playlist_control = PlaylistControl::Visibility;
         self.menu(row)
+    }
+
+    /// Selects a playlist's inline control by source identity.
+    pub fn tap_playlist_control(&mut self, id: i64, control: PlaylistControl, ctx: &Ctx) -> Effect {
+        let focus = RowId::Playlist(id);
+        if !self.rows(ctx).iter().any(|row| row.id() == Some(focus)) {
+            return Effect::None;
+        }
+        self.editor = None;
+        self.pane = Pane::Rows;
+        self.set_focus(Some(focus));
+        self.playlist_control = control;
+        control.activate(id)
     }
 
     /// OK (or a tap) on `row`.
@@ -782,7 +847,7 @@ impl Screen {
         self.pane = Pane::Pages;
         if index != self.page && index < self.pages.len() {
             self.page = index;
-            self.focus = None;
+            self.set_focus(None);
         }
     }
 
@@ -808,7 +873,8 @@ impl Screen {
             return Effect::None;
         };
         self.pane = Pane::Rows;
-        self.focus = Some(id);
+        self.set_focus(Some(id));
+        self.playlist_control = PlaylistControl::Visibility;
         self.activate(row, ctx)
     }
 

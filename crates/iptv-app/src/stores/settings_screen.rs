@@ -10,6 +10,7 @@ use iptv_runtime::model::{GuideStatus, SaveError, SaveFailure, SourceId};
 use iptv_settings::schema::ValueType;
 use iptv_settings::{Section, Settings, Target, Value, keys};
 use nsh_core::prelude::*;
+pub(crate) use presentation_settings::screen::PlaylistControl;
 use presentation_settings::screen::{
     self as settings_screen, Ctx, Editor, Effect, Key, Offer, Page, Pane, Part, PlaylistRow, Row,
     RowId, Screen, Status, grid,
@@ -396,11 +397,14 @@ impl SettingsStore {
             Effect::TogglePlaylist(id) => {
                 self.toggle_playlist_visibility(SourceId(id));
             }
-            Effect::PlaylistActions(id) => {
+            Effect::PlaylistActions(id) | Effect::ConfirmPlaylistDeletion(id) => {
                 let playlist_action = Rc::clone(&hooks.playlist_action);
-                (hooks.settings_guarded)(Box::new(move || {
-                    playlist_action(SettingsPlaylistAction::Options(SourceId(id)));
-                }));
+                let action = if matches!(effect, Effect::PlaylistActions(_)) {
+                    SettingsPlaylistAction::Options(SourceId(id))
+                } else {
+                    SettingsPlaylistAction::Delete(SourceId(id))
+                };
+                (hooks.settings_guarded)(Box::new(move || playlist_action(action)));
             }
             Effect::Run(key) => self.run(key),
             Effect::Close => self.close(),
@@ -558,13 +562,6 @@ impl SettingsStore {
         }));
     }
 
-    pub(crate) fn delete_playlist(&self, id: i64) {
-        let playlist_action = Rc::clone(&self.hooks().playlist_action);
-        (self.hooks().settings_guarded)(Box::new(move || {
-            playlist_action(SettingsPlaylistAction::Delete(SourceId(id)));
-        }));
-    }
-
     pub(crate) fn key(&self, action: Action) {
         let Some(key) = screen_key(action) else {
             return;
@@ -640,6 +637,23 @@ impl SettingsStore {
         self.apply_effect(effect);
     }
 
+    pub(crate) fn tap_playlist_control(&self, id: i64, control: PlaylistControl) {
+        let mut effect = Effect::None;
+        let port = self.port();
+        let settings = port.settings();
+        let offer = |key: &str| port.offer(key);
+        let ctx = Ctx {
+            settings: &settings,
+            offer: &offer,
+        };
+        self.screen.update(|screen| {
+            if let Some(screen) = screen {
+                effect = screen.tap_playlist_control(id, control, &ctx);
+            }
+        });
+        self.apply_effect(effect);
+    }
+
     pub(crate) fn editor_action(&self, action: EditorAction) {
         let typing = self.editing_text();
         let mut effect = Effect::None;
@@ -660,17 +674,9 @@ impl SettingsStore {
         self.apply_effect(effect);
     }
 
-    pub(crate) fn focused_playlist(&self) -> Option<i64> {
-        match self.screen.with(|s| {
-            s.as_ref().and_then(|s| {
-                (s.pane() == Pane::Rows && s.editor().is_none())
-                    .then(|| s.focus_id())
-                    .flatten()
-            })
-        })? {
-            RowId::Playlist(id) => Some(id),
-            RowId::Key(_) => None,
-        }
+    pub(crate) fn focused_playlist(&self) -> Option<(i64, PlaylistControl)> {
+        self.screen
+            .with(|s| s.as_ref().and_then(Screen::focused_playlist_control))
     }
 
     pub(crate) fn pages_view(&self) -> (Vec<SettingsPageView>, Option<usize>, bool) {
@@ -706,12 +712,13 @@ impl SettingsStore {
         self.screen.with(|s| s.as_ref().map(|s| s.page().key))
     }
 
-    pub(crate) fn focused_row_id(&self) -> Option<RowId> {
+    pub(crate) fn focused_row(&self) -> Option<(RowId, Option<PlaylistControl>)> {
         self.screen.with(|s| {
             s.as_ref().and_then(|s| {
                 (s.pane() == Pane::Rows && s.editor().is_none())
                     .then(|| s.focus_id())
                     .flatten()
+                    .map(|id| (id, s.focused_playlist_control().map(|(_, control)| control)))
             })
         })
     }
@@ -1022,7 +1029,7 @@ impl SettingsStore {
             (_, Some(Editor::Confirm { .. })) => tr("OK go ahead   Back cancel"),
             (Pane::Pages, None) => tr("▲▼ page   ▶ OK its settings   Back close"),
             (Pane::Rows, None) if self.focused_playlist().is_some() => {
-                tr("▲▼ move   OK show or hide   Menu its settings   ◀ Back pages")
+                tr("▲▼ move   ◀▶ playlist controls   OK select   Back pages")
             }
             (Pane::Rows, None) => tr("▲▼ move   OK change   ◀ Back pages"),
         }

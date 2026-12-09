@@ -454,6 +454,9 @@ pub(super) async fn leave_combined_to_single(owner: &Rc<crate::Runtime>, source:
         }
         return;
     }
+    // The outgoing aggregate can still contain the deleted playlist. Retire
+    // it before loading a replacement that may be slow or unavailable.
+    show_nothing(owner);
     let Some(stored) = crate::library::load(owner, source) else {
         return;
     };
@@ -530,6 +533,41 @@ pub(super) async fn show_combined(
     if can_resume && owner.imports.resume.with(Cell::get) {
         resume_combined(owner);
     }
+}
+
+/// Prune a committed deletion even if the next rebuild cannot read favorites.
+pub(super) fn remove_combined_source(owner: &Rc<Runtime>, source: SourceId) {
+    let revision = combined::invalidate_rebuild(owner);
+    owner.catalog.schedule_parts().borrow_mut().remove(&source);
+    owner.catalog.provider_limits().borrow_mut().remove(&source);
+    let current = owner.schedule();
+    let Some(current) = current
+        .as_any()
+        .and_then(|s| s.downcast_ref::<CombinedSchedule>())
+    else {
+        return;
+    };
+    if !current.sources().iter().any(|part| part.id == source.0) {
+        return;
+    }
+    commit_schedule(
+        owner,
+        ScheduleUpdate::Combined {
+            generation: generation(owner),
+            revision,
+            sources: current
+                .sources()
+                .iter()
+                .filter(|part| part.id != source.0)
+                .cloned()
+                .collect(),
+            collapsed: current
+                .collapsed_sources()
+                .filter(|&id| id != source.0)
+                .collect(),
+        },
+        || {},
+    );
 }
 
 pub(super) fn rebuild_combined(owner: &Rc<crate::Runtime>) {

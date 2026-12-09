@@ -891,6 +891,7 @@ root/settings_screen.rs	root::shared::settings_version
 root/settings_screen.rs	root::updates::open
 root/settings_screen.rs	stores::playlists::PlaylistsStore
 root/settings_screen.rs	stores::settings_screen::BackupCommand
+root/settings_screen.rs	stores::settings_screen::PlaylistControl
 root/settings_screen.rs	stores::settings_screen::SettingsHooks
 root/settings_screen.rs	stores::settings_screen::SettingsPlaylistAction
 root/settings_screen.rs	stores::settings_screen::SettingsStore
@@ -938,6 +939,7 @@ screens/search_view.rs	stores::search::SearchStore
 screens/settings_view/editors.rs	stores::settings_screen::EditorAction
 screens/settings_view/editors.rs	stores::settings_screen::EditorKind
 screens/settings_view/editors.rs	stores::settings_screen::SettingsStore
+screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowView
 screens/settings_view/view.rs	stores::settings_screen::SettingsStore
@@ -1171,6 +1173,7 @@ shell/input.rs	root::settings_screen::focused_playlist
 shell/input.rs	root::shared::now_ms
 shell/input.rs	root::shared::settings_version
 shell/input.rs	stores::parental::Prompt
+shell/input.rs	stores::settings_screen::PlaylistControl
 shell/input.rs	stores::window::WindowSet
 shell/input.rs	stores::window::WindowSet.parental
 shell/input.rs	stores::window::WindowSet.remote_editor

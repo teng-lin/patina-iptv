@@ -15,6 +15,7 @@ use nsh_core::{KeyCapture, KeyEvent};
 
 use crate::guide::{Move, Pane};
 use crate::shell::overlays::Overlay;
+use crate::stores::settings_screen::PlaylistControl;
 use crate::{Input, ViewMode};
 
 mod back;
@@ -106,7 +107,7 @@ fn capture(ui: nsh_core::prelude::Owner) -> Option<Capture> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputOwner {
     Overlay(crate::shell::overlays::Overlay),
-    SettingsPlaylist(i64),
+    SettingsPlaylist(i64, PlaylistControl),
     ChannelList(iptv_presentation::channel_list::ListPane),
     Multiview,
     PlayBar,
@@ -126,9 +127,9 @@ fn surface(ui: &nsh_core::prelude::Owner) -> Surface {
                 .map(InputOwner::ChannelList)
                 .unwrap_or(InputOwner::Overlay(overlay))
         } else if overlay == crate::shell::overlays::Overlay::Settings
-            && let Some(id) = crate::root::settings_screen::focused_playlist(owner)
+            && let Some((id, control)) = crate::root::settings_screen::focused_playlist(owner)
         {
-            InputOwner::SettingsPlaylist(id)
+            InputOwner::SettingsPlaylist(id, control)
         } else {
             InputOwner::Overlay(overlay)
         }
@@ -714,7 +715,7 @@ fn key_event(
         if phase == Phase::Down {
             nav.keymap = crate::shell::keymap::keymap();
             if key == RemoteKey::Ok
-                && matches!(here.1, InputOwner::SettingsPlaylist(_))
+                && matches!(here.1, InputOwner::SettingsPlaylist(..))
                 && !crate::shell::keymap::overridden(ctx, key)
             {
                 nav.keymap.set_override(iptv_nav::Binding {

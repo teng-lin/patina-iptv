@@ -371,7 +371,7 @@ fn user_agent_refresh_and_keys(t: &mut T) {
         t.key("up");
     }
     t.wait(
-        "text:▲▼ move   OK show or hide   Menu its settings   ◀ Back pages",
+        "text:▲▼ move   ◀▶ playlist controls   OK select   Back pages",
         2,
     );
     let menu = t.app.press_remote(nsh_tv::RemoteKey::Menu);

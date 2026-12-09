@@ -41,6 +41,7 @@ pub fn round_back(
         move || side,
         move || slop,
         bg,
+        || rgb(WHITE),
         chevron,
         move || label().to_owned(),
         on_press,
@@ -57,25 +58,27 @@ pub fn round_more(
     label: impl Fn() -> String + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
-    round_button(side, bg, icons::Icon::More, label, on_press)
+    round_button(side, bg, || rgb(WHITE), icons::Icon::More, label, on_press)
 }
 
 /// A round icon button with a tap target of at least [`TOUCH`].
 pub(crate) fn round_button(
     side: impl Fn() -> f32 + Copy + 'static,
     bg: impl Fn() -> Rgba + 'static,
+    fg: impl Fn() -> Rgba + 'static,
     icon: icons::Icon,
     label: impl Fn() -> String + 'static,
     on_press: impl Fn() + 'static,
 ) -> View {
     let slop = move || ((TOUCH - side()) / 2.0).max(0.0);
-    round_icon(side, slop, bg, icons::src(icon), label, on_press)
+    round_icon(side, slop, bg, fg, icons::src(icon), label, on_press)
 }
 
 fn round_icon(
     side: impl Fn() -> f32 + Copy + 'static,
     slop: impl Fn() -> f32 + 'static,
     bg: impl Fn() -> Rgba + 'static,
+    fg: impl Fn() -> Rgba + 'static,
     icon: ImageSrc,
     label: impl Fn() -> String + 'static,
     on_press: impl Fn() + 'static,
@@ -94,7 +97,7 @@ fn round_icon(
         .child(
             svg(icon)
                 .size(move || px((side() * 0.55).round()))
-                .text_color(rgb(WHITE)),
+                .text_color(fg),
         )
 }
 

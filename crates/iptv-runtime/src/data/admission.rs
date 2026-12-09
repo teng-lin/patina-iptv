@@ -495,6 +495,7 @@ pub async fn delete(owner: &Rc<crate::Runtime>, id: SourceId) -> Result<(), Stor
     }
     crate::picked_files::release_unused(owner, [origin]);
     if combined::active(owner) {
+        remove_combined_source(owner, id);
         let remaining = playlists(owner)?;
         if let [only] = remaining.as_slice()
             && only.policy.enabled
@@ -517,10 +518,12 @@ pub async fn delete(owner: &Rc<crate::Runtime>, id: SourceId) -> Result<(), Stor
     if owner.catalog.shown_source() != Some(id) {
         return Ok(());
     }
+    // The deleted catalog cannot remain the fallback while a switch loads,
+    // or if that switch fails. Clear it and stop its playback immediately.
+    show_nothing(owner);
     match crate::library::newest(owner)? {
         Some(next) => run_import(owner, next, Purpose::Switch, false),
         None => {
-            show_nothing(owner);
             owner.emit(crate::RuntimeEvent::ClosePlaylists);
             if playlists(owner)?.is_empty() {
                 owner.emit(crate::RuntimeEvent::FirstRun);

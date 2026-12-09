@@ -12,7 +12,9 @@ use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
 use crate::kit::scale::Scale;
 use crate::kit::settings_words as words;
 use crate::kit::ui_kit::{self, HEADING_ROW};
-use crate::stores::settings_screen::{SettingsRowKind, SettingsRowView, SettingsStore};
+use crate::stores::settings_screen::{
+    PlaylistControl, SettingsRowKind, SettingsRowView, SettingsStore,
+};
 use crate::theme::{LIST_TEXT, TEXT_DISABLED_ALPHA};
 use crate::tint;
 
@@ -175,11 +177,12 @@ fn rows_list(
     size: Scale,
 ) -> impl IntoElement {
     let list = element_ref();
-    let focused_id = computed(move || store.focused_row_id());
+    let focused_row = computed(move || store.focused_row());
+    let focused_control = computed(move || focused_row.get().and_then(|(_, control)| control));
     let focused_index = computed(move || {
-        focused_id
+        focused_row
             .get()
-            .and_then(|id| rows.with(|r| r.iter().position(|row| row.id == Some(id))))
+            .and_then(|(id, _)| rows.with(|r| r.iter().position(|row| row.id == Some(id))))
     });
     effect(move || {
         if let Some(i) = focused_index.get()
@@ -195,7 +198,18 @@ fn rows_list(
     });
     nsh_core::element::list(
         move || rows.with(Vec::len),
-        move |at| row_view(store, kit, touch, rows, at, focused_index, size),
+        move |at| {
+            row_view(
+                store,
+                kit,
+                touch,
+                rows,
+                at,
+                focused_index,
+                focused_control,
+                size,
+            )
+        },
     )
     .estimated_item_size(list_rows::pitch(size, ROW))
     .element_ref(&list)
@@ -210,16 +224,26 @@ fn row_view(
     rows: Memo<Vec<SettingsRowView>>,
     at: Position,
     focused_index: Memo<Option<usize>>,
+    focused_control: Memo<Option<PlaylistControl>>,
     size: Scale,
 ) -> impl IntoElement {
     let row = move || rows.with(|rows| rows.get(at.index()).cloned());
     let heading = move || row().is_some_and(|r| r.kind == SettingsRowKind::Heading);
     let lit = move || row().is_some_and(|r| r.lit);
     let focused = move || kit.keys_shown() && focused_index.get() == Some(at.index());
-    let mark = move || Mark::of(focused(), false);
     let playlist = move || match row().map(|r| r.kind) {
         Some(SettingsRowKind::Playlist { id, enabled }) => Some((id, enabled)),
         _ => None,
+    };
+    let mark = move || {
+        Mark::of(
+            focused()
+                && matches!(
+                    focused_control.get(),
+                    None | Some(PlaylistControl::Visibility)
+                ),
+            false,
+        )
     };
     let open_actions = move || {
         touch.notify();
@@ -339,39 +363,54 @@ fn row_view(
         move || {
             let side = move || size.whole(32.0);
             let inset = move || px((ui_kit::TOUCH - side()) / 2.0);
-            let bg = move || tint(kit.with_theme(|t| t.background.panel), PANEL_ALPHA);
+            let button = move |control, icon, label: fn(&str) -> String| {
+                let focused = move || focused() && focused_control.get() == Some(control);
+                ui_kit::round_button(
+                    side,
+                    move || {
+                        if focused() {
+                            Mark::Focused.bg()
+                        } else {
+                            tint(kit.with_theme(|t| t.background.panel), PANEL_ALPHA)
+                        }
+                    },
+                    move || {
+                        if focused() {
+                            Mark::Focused.text()
+                        } else {
+                            rgb(WHITE)
+                        }
+                    },
+                    icon,
+                    move || label(&title()),
+                    move || {
+                        touch.notify();
+                        if let Some((id, _)) = playlist() {
+                            store.tap_playlist_control(id, control);
+                        }
+                    },
+                )
+                .accessibility_state(move || AccessibilityState {
+                    selected: focused(),
+                    ..Default::default()
+                })
+                .mx(inset)
+            };
             view()
                 .flex_row()
                 .items_center()
+                .child(button(
+                    PlaylistControl::More,
+                    ui_kit::icons::Icon::More,
+                    |name| trf("More options for {name}", &[("name", name.into())]),
+                ))
                 .child(
-                    ui_kit::round_more(
-                        side,
-                        bg,
-                        move || {
-                            trf(
-                                "More options for {name}",
-                                &[("name", title().as_str().into())],
-                            )
-                        },
-                        open_actions,
-                    )
-                    .mx(inset),
-                )
-                .child(
-                    ui_kit::round_button(
-                        side,
-                        bg,
+                    button(
+                        PlaylistControl::Delete,
                         ui_kit::icons::Icon::Trash,
-                        move || trf("Delete “{name}”", &[("name", title().as_str().into())]),
-                        move || {
-                            touch.notify();
-                            if let Some((id, _)) = playlist() {
-                                store.delete_playlist(id);
-                            }
-                        },
+                        |name| trf("Delete “{name}”", &[("name", name.into())]),
                     )
-                    .test_id("settings-delete-playlist")
-                    .mx(inset),
+                    .test_id("settings-delete-playlist"),
                 )
         },
     ))

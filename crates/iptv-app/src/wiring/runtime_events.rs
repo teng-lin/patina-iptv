@@ -91,7 +91,7 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) {
                 crate::root::shared::SharedCommand::SetAccountStreams(limit),
             );
         }
-        RuntimeEvent::ForgetSource(source) => crate::playback::player::forget_source(source),
+        RuntimeEvent::ForgetSource(source) => crate::playback::player::forget_source(ui, source),
         RuntimeEvent::OpenPlaylists => crate::root::playlists::open(ui),
         RuntimeEvent::ClosePlaylists => crate::root::playlists::close(ui),
         RuntimeEvent::FirstRun => crate::root::wizard::open_first_run(ui),

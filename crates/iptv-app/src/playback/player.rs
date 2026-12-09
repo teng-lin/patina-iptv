@@ -316,6 +316,11 @@ impl Player {
         self.recorded.set(None);
     }
 
+    fn forget_live_channels(&self) {
+        self.main().key.set(None);
+        self.history.set(ChannelHistory::default());
+    }
+
     /// The full-screen player's (surface 0).
     pub fn main(&self) -> Stream {
         self.streams[0]
@@ -1642,7 +1647,7 @@ pub fn previous_channel(ui: nsh_core::prelude::Owner) {
     let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&key) else {
         return;
     };
-    show_channel(ui, channel);
+    crate::guide::lists::show_channel(ui, channel);
     crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
         && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
@@ -1664,13 +1669,20 @@ pub fn go_live(ui: nsh_core::prelude::Owner) {
     }
 }
 
-fn show_channel(ui: nsh_core::prelude::Owner, channel: usize) {
-    crate::guide::lists::show_channel(ui, channel);
-}
-
-/// Playlist `source` was deleted: its last channel goes too (after any
-/// write still queued for it).
-pub fn forget_source(source: iptv_runtime::model::SourceId) {
+/// Retire playback independent of the guide and forget the deleted source's last channel.
+pub fn forget_source(ui: Owner, source: iptv_runtime::model::SourceId) {
+    if let Some(player) = crate::root::player::try_player(ui)
+        && (player.vod.with_untracked(|vod| {
+            vod.as_ref()
+                .is_some_and(|(playing, _)| playing.key.source == source.0)
+        }) || player.early.with_untracked(|early| {
+            early
+                .as_ref()
+                .is_some_and(|playing| playing.source_id == source.0)
+        }))
+    {
+        crate::playback::player_keys::stopped(ui);
+    }
     crate::wiring::runtime_owner::runtime().forget_last_channel(source);
 }
 /// The last channel of playlist `source` (the shared one of older builds
@@ -1704,10 +1716,7 @@ pub fn source_changed(ui: nsh_core::prelude::Owner) {
             crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
         );
     }
-    crate::root::player::player(ui).main().key.set(None);
-    crate::root::player::player(ui)
-        .history
-        .set(ChannelHistory::default());
+    crate::root::player::player(ui).forget_live_channels();
 }
 
 /// Data changes keep the playing channel (found again by key); stall

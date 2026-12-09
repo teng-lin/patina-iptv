@@ -297,7 +297,7 @@ fn guide_keys(app: &mut Headless) {
     // carries movies or shows, Movies and Shows are not offered;
     // Recordings and Settings follow (the playlists are in the settings).
     const SETTINGS: &str = "text:▲▼ page   ▶ OK its settings   Back close";
-    const PLAYLIST_ROW: &str = "text:▲▼ move   OK show or hide   Menu its settings   ◀ Back pages";
+    const PLAYLIST_ROW: &str = "text:▲▼ move   ◀▶ playlist controls   OK select   Back pages";
     assert!(
         !app.screen()
             .matches("id:navigation-rail >> label:Movies")

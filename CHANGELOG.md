@@ -41,6 +41,10 @@ is below 1.0, a minor release may change behavior.
 
 ### Fixed
 
+- On TV, use D-pad Right to reach a playlist's More options and Delete buttons
+  in Settings → Playlists.
+- Deleting a playlist stops playback from it and removes its channels from the
+  guide, even when a replacement playlist cannot load.
 - Playback continues when entering and leaving picture in picture on Linux.
 - Escape, Alt+Left (also Cmd+[ on macOS) and the mouse's back button go back
   again in the main window on Linux, macOS and Windows.

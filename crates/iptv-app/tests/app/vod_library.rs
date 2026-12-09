@@ -291,6 +291,49 @@ fn tv_remote_resumes_from_continue_watching_on_the_same_surface() {
 }
 
 #[test]
+fn deleting_a_playlist_stops_only_its_own_movie() {
+    let Some(home) = isolated!() else { return };
+    let (_server, _) = seed_discovery(&home);
+    let idiom = nsh_core::platform::Idiom::Desktop;
+    let mut app = Headless::start_controlled(engine(idiom)).unwrap();
+    crate::browse_fixture::open_rail_item(&mut app, "Continue watching");
+    step(app.press("text:/^Generated Aurora · Film · Generated beta/"));
+    step(app.press("text:Resume"));
+    step(
+        app.wait_outside("movie started", Duration::from_secs(5), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    let surface = player(&app);
+    back_from_player(&mut app, idiom);
+    step(app.wait_for("text:Play from beginning"));
+    step(app.back());
+    step(app.wait_for_gone("text:Play from beginning", Duration::from_secs(5)));
+    step(app.back());
+    step(app.wait_for_gone("id:vod-screen", Duration::from_secs(5)));
+
+    step(app.open_settings_playlists());
+    for name in ["Generated alpha", "Generated beta"] {
+        let delete = format!("id:settings-content >> role:button[Delete “{name}”]");
+        step(app.press(&delete));
+        step(app.press("id:playlist-delete-confirmation >> text:Delete"));
+        step(app.wait_for_gone(&delete, Duration::from_secs(5)));
+        if name == "Generated alpha" {
+            step(
+                app.wait_for("id:settings-content >> role:checkbox[/^Generated beta.*On screen/]"),
+            );
+            assert!(iptv_app::player_has_source(0), "the movie belongs to Beta");
+        }
+    }
+    step(app.wait_outside(
+        "deleted playlist's movie stopped",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    assert_eq!(player(&app), surface);
+}
+
+#[test]
 fn desktop_clicks_through_continue_watching_and_recently_added() {
     let Some(home) = isolated!() else { return };
     discover(home, nsh_core::platform::Idiom::Desktop);

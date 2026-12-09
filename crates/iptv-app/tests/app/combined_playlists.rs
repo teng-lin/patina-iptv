@@ -1083,7 +1083,7 @@ fn playlist_popup_hides_and_settings_restores_the_original_playlist() {
     };
     playlists(&mut app);
     step(app.remote_tap(RemoteKey::Right));
-    step(app.wait_for("text:▲▼ move   OK show or hide   Menu its settings   ◀ Back pages"));
+    step(app.wait_for("text:▲▼ move   ◀▶ playlist controls   OK select   Back pages"));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
     step(app.wait(Duration::from_millis(700)));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
@@ -3003,6 +3003,152 @@ fn the_all_playlists_menu_checks_an_unchecked_playlist_again() {
         step(app.back());
         step(app.wait_for_gone(checkbox, Duration::from_secs(5)));
     }
+}
+
+#[test]
+fn settings_playlist_icons_are_reachable_by_dpad() {
+    use nsh_core::platform::{Idiom, Os};
+    use nsh_tv::RemoteKey;
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("IPTV_TEST_DEVICE_SIGNALS", "1")],
+    ) else {
+        return;
+    };
+    iptv_app::use_remote_key_phases();
+    let mut fixture = crate::personalization::launch(
+        home,
+        Settings::new(),
+        true,
+        |config| {
+            config.environment.idiom = Idiom::Tv;
+            config.environment.os = Os::Android;
+            config.viewport = Size::new(px(960.0), px(540.0));
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    crate::device_signals::report(app, "tv", false, true);
+    playlists(app);
+    let more = "id:settings-content >> role:button[More options for Synthetic personalization]";
+    let trash = "id:settings-content >> role:button[Delete “Synthetic personalization”]";
+    let selected =
+        |app: &Headless, button| app.screen().accessibility_state(button).unwrap().selected;
+    for key in [RemoteKey::Right, RemoteKey::Right] {
+        step(app.remote_tap(key));
+    }
+    assert!(selected(app, more));
+    assert!(!selected(app, trash));
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:playlist-menu-panel >> role:header[Synthetic personalization]"));
+    step(app.back());
+    step(app.wait_for_gone("id:playlist-menu-panel", Duration::from_secs(5)));
+    step(app.remote_tap(RemoteKey::Right));
+    assert!(selected(app, trash));
+    assert!(!selected(app, more));
+    step(app.remote_tap(RemoteKey::Ok));
+    let confirmation = "id:playlist-delete-confirmation";
+    step(
+        app.wait_for("id:playlist-delete-confirmation >> text:Delete “Synthetic personalization”?"),
+    );
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for_gone(confirmation, Duration::from_secs(5)));
+    step(app.remote_tap(RemoteKey::Left));
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:playlist-menu-panel >> role:header[Synthetic personalization]"));
+    step(app.back());
+    step(app.wait_for_gone("id:playlist-menu-panel", Duration::from_secs(5)));
+
+    // Moving to Delete by touch while OK is held invalidates the old press.
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
+    step(app.press(trash));
+    step(app.press("id:playlist-delete-confirmation >> text:Keep it"));
+    step(app.wait_for_gone(confirmation, Duration::from_secs(5)));
+    step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
+    assert!(!app.screen().matches(confirmation).unwrap());
+}
+
+#[test]
+fn deleting_the_playing_playlist_clears_it_even_when_the_replacement_cannot_load() {
+    let Some(home) = isolated!() else { return };
+    assert_delete_with_unavailable_replacement(home, false);
+}
+
+#[test]
+fn deleting_the_playing_playlist_from_the_aggregate_clears_an_unusable_catalog() {
+    let Some(home) = isolated!() else { return };
+    assert_delete_with_unavailable_replacement(home, true);
+}
+
+fn assert_delete_with_unavailable_replacement(home: crate::isolated::Home, combined: bool) {
+    let mut settings = Settings::new();
+    settings
+        .set("guide.stay_on_guide", Value::Bool(true))
+        .unwrap();
+    settings
+        .set("general.resume_last_channel", Value::Bool(false))
+        .unwrap();
+    let mut fixture = crate::personalization::launch_prepared(
+        home,
+        settings,
+        true,
+        |path, source| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            store.set_active_source(source).unwrap();
+            store.set_all_playlists(combined).unwrap();
+            store
+                .add_source(&Source {
+                    name: "Unavailable replacement".into(),
+                    config: SourceConfig::M3u(M3uSourceConfig {
+                        location: SecretUrl::new(
+                            path.with_file_name("unavailable.m3u").to_string_lossy(),
+                        ),
+                        user_agent: None,
+                        referrer: None,
+                        origin: None,
+                    }),
+                })
+                .unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    if !combined {
+        step(app.open_playlist_actions("Synthetic personalization"));
+        step(app.press("id:playlist-actions-list >> text:Show this playlist"));
+        step(app.wait_for_gone("id:playlists-task", Duration::from_secs(5)));
+        step(app.wait_for(
+            "id:settings-content >> role:checkbox[/^Synthetic personalization.*On screen/]",
+        ));
+        step(app.press("id:settings-content >> role:button[Close]"));
+    }
+    let channel = "id:guide-row >> text:★ Local A";
+    step(app.open_guide_groups());
+    if !combined {
+        step(app.wait_for("id:guide-groups >> role:tab[All channels]"));
+    }
+    step(app.press_key("right"));
+    step(app.press_key("enter"));
+    step(app.run_for(Duration::from_millis(500)));
+    step(
+        app.wait_outside("playback started", Duration::from_secs(5), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    playlists(app);
+    step(app.press("id:settings-content >> role:button[Delete “Synthetic personalization”]"));
+    step(app.press("id:playlist-delete-confirmation >> text:Delete"));
+    step(app.wait_for_gone(&row("Synthetic personalization"), Duration::from_secs(5)));
+    step(app.wait_outside(
+        "deleted playlist stopped playing",
+        Duration::from_secs(5),
+        || !iptv_app::player_has_source(0),
+    ));
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone(channel, Duration::from_secs(5)));
 }
 
 #[test]

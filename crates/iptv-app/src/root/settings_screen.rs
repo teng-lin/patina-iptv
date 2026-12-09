@@ -9,7 +9,7 @@ use nsh_core::prelude::Owner;
 use crate::shell::ports::settings::LiveSettingsPort;
 use crate::shell::ports::{LiveKeyboardPort, LiveNoticePort, LiveTaskPort};
 use crate::stores::settings_screen::{
-    BackupCommand, SettingsHooks, SettingsPlaylistAction, SettingsStore,
+    BackupCommand, PlaylistControl, SettingsHooks, SettingsPlaylistAction, SettingsStore,
 };
 use crate::stores::window::WindowSet;
 
@@ -148,7 +148,7 @@ pub(crate) fn key(owner: Owner, action: iptv_nav::Action) {
     }
 }
 
-pub(crate) fn focused_playlist(owner: Owner) -> Option<i64> {
+pub(crate) fn focused_playlist(owner: Owner) -> Option<(i64, PlaylistControl)> {
     store(owner).and_then(|s| s.focused_playlist())
 }
 
