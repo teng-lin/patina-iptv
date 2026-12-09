@@ -25,7 +25,6 @@ fn round_two_records_match_checked_in_lists() {
     }
     check!(
         "absent-stores",
-        "app-size",
         "crossing-owner-evidence",
         "crossing-return-slots",
         "crossings",

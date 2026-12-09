@@ -161,6 +161,13 @@ class CouplingReportTests(unittest.TestCase):
         self.assertIn("| root/player.rs | pause | entry-point | May run after window close. |", report)
         self.assertNotIn("| root/player.rs | resume |", report)
 
+        # Only a fresh scan has the source sizes.
+        (self.data / "app-size.tsv").unlink()
+        unscanned = []
+        REPORT.crossing_tables(unscanned, None, head)
+        self.assertIn("### M6 test tiers", unscanned)
+        self.assertNotIn("### M7 non-test app source lines", unscanned)
+
         base = {("guide", "player", "playing"): "method", ("guide", "player", "old"): "method"}
         REPORT.crossing_changes(out, head, base)
         report = "\n".join(out)

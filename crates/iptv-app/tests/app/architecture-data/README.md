@@ -22,7 +22,8 @@ python3 tools/ci/coupling-report.py --head HEAD --base origin/master --scan-outp
 ```
 
 The round-two scanner records and metrics are generated for the PR head and
-merge base and retained in the `coupling-report` CI artifact. Scanner fixtures
+merge base and retained in the `coupling-report` CI artifact. The app's source
+line counts (`app-size.tsv`) exist only there. Scanner fixtures
 run in the app test binary. Gate 0 records the audited baseline here.
 `round_two_records_match_checked_in_lists` compares the generated lists
 with the checked-in rows. That test accepts additions and removals in

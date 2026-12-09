@@ -170,10 +170,12 @@ def crossing_tables(out, ref, inventory):
     tests = load_rows(ref, "test-tiers", 3, required=True)
     heading(out, "M6 test tiers", ("Tier", "Tests"), sorted(Counter(tier for tier, _, _ in tests).items()))
 
-    size = load_rows(ref, "app-size", 2, required=True)
-    heading(out, "M7 non-test app source lines", ("Tree", "Lines"), [
-        *size, ("Total", sum(int(lines) for _, lines in size))
-    ])
+    # Counted by the scan and not checked in: every change to the app would edit it.
+    size = load_rows(ref, "app-size", 2)
+    if size is not None:
+        heading(out, "M7 non-test app source lines", ("Tree", "Lines"), [
+            *size, ("Total", sum(int(lines) for _, lines in size))
+        ])
 
 
 def crossing_changes(out, head, base):

@@ -75,7 +75,7 @@ See [docs/README.md](docs/README.md) for the full documentation map.
     `cargo check --locked -p iptv-core -p iptv-presentation --target wasm32-unknown-unknown`
   - `cargo test --locked -p iptv-app --features test-support --test app -- architecture:: catalog_lint::`
     (re-run after any `crates/iptv-app/src/` or `tests/app/` edit to verify
-    ratchets and `app-size.tsv`)
+    the ratchets and records)
 - **Look at view changes.** When a change alters how a screen looks, take
   its picture before and after (on Linux; the tool needs `sway`) and look at
   both before calling it done:
