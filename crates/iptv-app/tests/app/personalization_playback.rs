@@ -152,10 +152,13 @@ fn guide_activates_a_live_channel_twice_and_wraps_rows_and_groups() {
     step(app.press_key("tab"));
     step(app.press_key("up"));
     step(app.press_key("up"));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("role:grid[Favorites]"));
     step(app.press_key("up"));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("role:grid[Sport]"));
     step(app.press_key("down"));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("role:grid[Favorites]"));
     step(app.press_key("down"));
     step(app.press_key("down"));
