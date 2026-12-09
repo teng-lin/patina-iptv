@@ -209,7 +209,7 @@ pub(super) fn to_guide(app: &mut Headless) {
     for _ in 0..5 {
         let open = app.screen().count("text:Close").unwrap();
         let task = app.screen().matches("id:playlist-actions-list").unwrap();
-        if task && open == 1 {
+        if task {
             // A playlist's actions over the settings: Back closes them.
             step(app.back());
         } else if open > 0 {

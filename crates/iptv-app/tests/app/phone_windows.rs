@@ -356,7 +356,11 @@ fn phone_play_bar_keeps_transport_centered_on_its_side_where_it_can() {
     step(app.wait_for("id:chooser-items >> text:Picture in picture"));
     // The short window gives the chooser its rows: the bar steps aside.
     assert!(bounds(app, "play-bar-favorite").is_none());
-    step(app.press("label:Close the chooser"));
+    // Tap the backdrop beside the centered chooser panel.
+    step(app.press_at(
+        "label:Close the chooser",
+        nsh_core::prelude::point(nsh_core::prelude::px(4.0), nsh_core::prelude::px(4.0)),
+    ));
     step(app.wait_for("id:play-bar-favorite"));
 
     // More keeps the current list open across a resize, and closes once the

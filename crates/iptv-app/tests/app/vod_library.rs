@@ -2443,8 +2443,11 @@ fn the_empty_state_covers_every_playlist_the_catalog_reads() {
     step(app.wait_for("text:Show this playlist"));
     step(app.press("text:Show this playlist"));
     // Settings closes on the combined guide, which lists the M3U channel
-    // too; the switch shows the M3U playlist alone once its stored channels
-    // are read.
+    // too; if the playlist was already active, close Settings before using the
+    // navigation rail.
+    if app.screen().matches("text:Close").unwrap() {
+        step(app.press("text:Close"));
+    }
     step(app.wait_for_gone("text:/^Generated live/", Duration::from_secs(20)));
     step(app.wait_for("text:Generated local live"));
     assert_eq!(

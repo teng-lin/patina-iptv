@@ -93,9 +93,11 @@ fn the_pip_windows_controls_follow_the_pointer() {
 
     // One click, and another well after it: two clicks, not a double
     // click (the window stays); the video drags the window again between.
-    step(app.press("id:pip-video"));
+    // Click clear of the centered playback controls on the PiP overlay.
+    let video_spot = point(px(16.0), px(100.0));
+    step(app.press_at("id:pip-video", video_spot));
     app.wait(Duration::from_millis(900)).unwrap();
-    step(app.press("id:pip-video"));
+    step(app.press_at("id:pip-video", video_spot));
     app.idle(Duration::from_millis(300)).unwrap();
     assert!(pip_open(&mut app), "not a double click");
     app.wait(Duration::from_millis(900)).unwrap();

@@ -553,6 +553,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         }),
     );
     assert_eq!(iptv_app::player_opens(0), main_opens);
+    step(app.press("id:auxiliary-player-1 >> id:channel-list-beside"));
     step(app.press("id:auxiliary-player-1 >> label:Video"));
     step(app.wait_for("label:Channel list"));
     step(app.press("label:Channel list"));
@@ -564,6 +565,7 @@ fn guide_context_menu_scenario(mut app: crate::Headless, props: Props) {
         Duration::from_secs(60),
         || iptv_app::player_opens(1) > opens_before_b,
     ));
+    step(app.press("id:auxiliary-player-1 >> id:channel-list-beside"));
 
     assert_eq!(
         iptv_app::player_opens(0),

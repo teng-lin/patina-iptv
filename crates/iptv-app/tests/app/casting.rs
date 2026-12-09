@@ -1796,6 +1796,10 @@ fn native_channel_change_retires_the_old_stream_and_stop_does_not_reopen_locally
     step(fixture.app.play_bar_option("Channel list"));
     step(fixture.app.wait_for("id:channel-list >> text:/Local B/"));
     step(fixture.app.press("id:channel-list >> text:/Local B/"));
+    step(fixture.app.press_at(
+        "id:channel-list-beside",
+        nsh_core::prelude::point(nsh_core::prelude::px(10.0), nsh_core::prelude::px(10.0)),
+    ));
     step(
         fixture
             .app
@@ -2575,6 +2579,7 @@ fn stopping_airplay_from_the_bar_then_playing_restores_it(home: crate::isolated:
     step(app.play_bar_option("Channel list"));
     step(app.wait_for("id:channel-list >> text:/Local A/"));
     step(app.press("id:channel-list >> text:/Local A/"));
+    step(app.press("id:channel-list-beside"));
     step(
         app.wait_outside("local playback", Duration::from_secs(10), || {
             iptv_app::player_has_source(0)
@@ -3043,6 +3048,7 @@ fn stop_then_play_restores_the_bar(home: crate::isolated::Home, via: Via) {
     step(app.play_bar_option("Channel list"));
     step(app.wait_for("id:channel-list >> text:/Local A/"));
     step(app.press("id:channel-list >> text:/Local A/"));
+    step(app.press("id:channel-list-beside"));
     step(
         app.wait_outside("local playback", Duration::from_secs(10), || {
             iptv_app::player_has_source(0)
