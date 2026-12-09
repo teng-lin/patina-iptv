@@ -5,7 +5,15 @@ use iptv_runtime::{RuntimeEvent, ScheduleCause};
 use nsh_core::prelude::batch;
 use std::rc::Rc;
 
-pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) {
+/// Applies the event and reports whether it presents an initial screen.
+pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) -> bool {
+    let presents_screen = matches!(
+        event,
+        RuntimeEvent::SchedulePresented(_)
+            | RuntimeEvent::FirstRun
+            | RuntimeEvent::OpenPlaylists
+            | RuntimeEvent::StoreStartupFailed { .. }
+    );
     match event {
         RuntimeEvent::ResumeChannel(channel, group) => {
             if crate::root::player::playing_untracked(ui).is_none() {
@@ -132,6 +140,7 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) {
         }
         RuntimeEvent::SyncUpdated(_) => {}
     }
+    presents_screen
 }
 
 fn schedule_changed(

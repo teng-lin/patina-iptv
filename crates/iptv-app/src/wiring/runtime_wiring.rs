@@ -2,7 +2,6 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use iptv_runtime::RuntimeEvent;
 use nsh_core::element::create_root;
 use nsh_core::prelude::*;
 
@@ -102,16 +101,7 @@ pub(crate) fn start(ui: Owner, diagnostics: StorageGuard, startup_pending: Signa
             if !gate.is_open() {
                 return;
             }
-            let presents_screen = startup_pending.get_untracked()
-                && matches!(
-                    event,
-                    RuntimeEvent::SchedulePresented(_)
-                        | RuntimeEvent::FirstRun
-                        | RuntimeEvent::OpenPlaylists
-                        | RuntimeEvent::StoreStartupFailed { .. }
-                );
-            crate::wiring::runtime_events::apply(ui, event);
-            if presents_screen {
+            if crate::wiring::runtime_events::apply(ui, event) && startup_pending.get_untracked() {
                 startup_pending.set(false);
             }
         });
