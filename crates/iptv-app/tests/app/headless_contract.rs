@@ -1,0 +1,295 @@
+//! Contract tests for Patina's headless test harness and the NSH behaviors it
+//! relies on (`settle`, manual/paused clock waits, gesture timing, `press`
+//! failure semantics, and `on_pick` timeout reporting).
+//!
+//! Run `headless_contract::` first whenever updating `nsh.rev`. If a test here
+//! fails after an NSH bump, audit the tests that depend on the old behavior
+//! before updating the expected contract.
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use nsh_core::element::{Root, signal, spawn};
+use nsh_core::geometry::point;
+use nsh_core::prelude::*;
+use nsh_core::time::Clock;
+use nsh_engine::EngineConfig;
+use tokio::sync::oneshot;
+
+use crate::Headless;
+
+type GateSlot = Arc<Mutex<Option<oneshot::Receiver<&'static str>>>>;
+
+static WORKER_GATE: Mutex<Option<GateSlot>> = Mutex::new(None);
+
+fn install_worker_gate() -> oneshot::Sender<&'static str> {
+    let (tx, rx) = oneshot::channel();
+    let slot = Arc::new(Mutex::new(Some(rx)));
+    *WORKER_GATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(slot);
+    tx
+}
+
+#[component]
+fn HeldWorkerApp() -> impl IntoElement {
+    let label = signal("Initial");
+    let rx = WORKER_GATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if let Some(rx) = rx {
+        let _task = spawn(async move {
+            if let Ok(next) = rx.await {
+                label.set(next);
+            }
+        });
+    }
+    view().child(text(move || label.get()))
+}
+
+#[component]
+fn ShortTimerApp() -> impl IntoElement {
+    let fired = signal(false);
+    let _timer = set_timeout(Duration::from_millis(10), move || {
+        fired.set(true);
+    });
+    view().child(text(move || {
+        if fired.get() {
+            "Timer fired"
+        } else {
+            "Waiting"
+        }
+    }))
+}
+
+#[component]
+fn StaticApp() -> impl IntoElement {
+    view().child(text("Steady"))
+}
+
+#[component]
+fn DraggableBoxApp() -> impl IntoElement {
+    view()
+        .test_id("drag-box")
+        .w(px(200.0))
+        .h(px(200.0))
+        .child(text("Drag me"))
+}
+
+#[component]
+fn DisabledButtonApp() -> impl IntoElement {
+    view().child(
+        view()
+            .test_id("disabled-btn")
+            .disabled(true)
+            .on_press(|| {})
+            .child(text("Disabled")),
+    )
+}
+
+#[test]
+fn settle_returns_while_worker_is_still_held() {
+    let release = install_worker_gate();
+    let mut app = Headless::start(EngineConfig::new(Root::of::<HeldWorkerApp>())).unwrap();
+    app.wait_for("text:Initial").unwrap();
+
+    // `settle` does not wait for external/background work still held on a gate.
+    app.settle();
+    assert!(app.shows("Initial"));
+    assert!(!app.shows("Released"));
+
+    // Releasing the gate lets the background task complete and update the screen.
+    release.send("Released").unwrap();
+    app.wait_for("text:Released").unwrap();
+    assert!(app.shows("Released"));
+}
+
+#[test]
+fn settle_on_system_clock_waits_for_short_timer() {
+    let mut app = Headless::start(EngineConfig::new(Root::of::<ShortTimerApp>())).unwrap();
+    app.settle();
+    app.wait(Duration::ZERO).unwrap();
+    assert!(
+        app.shows("Timer fired"),
+        "expected settle() on system clock to wait for a 10 ms timer"
+    );
+}
+
+#[test]
+fn wait_until_on_manual_clock_advances_in_100ms_steps_up_to_timeout() {
+    let mut config = EngineConfig::new(Root::of::<StaticApp>());
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("text:Steady").unwrap();
+
+    let clock = app.clock().clone();
+    let start = clock.now();
+    let timeout = Duration::from_millis(250);
+    let scaled = crate::isolated::scaled_duration(timeout);
+    let stamps = RefCell::new(Vec::new());
+
+    let err = app
+        .wait_until("never true", timeout, |screen| {
+            stamps.borrow_mut().push(clock.now());
+            screen.matches("text:Never").unwrap_or(false)
+        })
+        .expect_err("wait_until must time out when predicate stays false");
+    assert!(
+        err.contains("never true never happened"),
+        "unexpected error: {err}"
+    );
+
+    let stamps = stamps.into_inner();
+    assert!(
+        stamps.len() >= 2,
+        "expected multiple observations across manual-clock wait, got {}",
+        stamps.len()
+    );
+    for pair in stamps.windows(2) {
+        let step = pair[1].saturating_duration_since(pair[0]);
+        assert!(
+            step <= Duration::from_millis(100),
+            "manual-clock wait jumped {} ms between looks (limit 100 ms)",
+            step.as_millis()
+        );
+    }
+
+    let total = clock.now().saturating_duration_since(start);
+    assert_eq!(
+        total, scaled,
+        "expected wait_until to advance manual clock by the full scaled timeout"
+    );
+}
+
+#[test]
+fn wait_for_after_pause_clock_times_out_in_real_time_without_moving_clock() {
+    let mut config = EngineConfig::new(Root::of::<StaticApp>());
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("text:Steady").unwrap();
+    app.pause_clock().unwrap();
+
+    let app_start = app.clock().now();
+    let wall_start = Instant::now();
+    let timeout = Duration::from_millis(120);
+    let scaled = crate::isolated::scaled_duration(timeout);
+
+    let err = app
+        .wait_for_within("text:Missing", timeout)
+        .expect_err("missing target must time out");
+    assert!(err.contains("never happened"), "unexpected error: {err}");
+    assert_eq!(
+        app.clock().now(),
+        app_start,
+        "wait_for_within must not advance a paused manual clock"
+    );
+    assert!(
+        wall_start.elapsed() >= scaled.saturating_sub(Duration::from_millis(20)),
+        "paused-clock wait_for_within returned too early: {:?} < {:?}",
+        wall_start.elapsed(),
+        scaled
+    );
+}
+
+#[test]
+fn wait_after_pause_clock_only_passes_real_time_and_run_for_moves_exact_app_time() {
+    let mut config = EngineConfig::new(Root::of::<StaticApp>());
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("text:Steady").unwrap();
+    app.pause_clock().unwrap();
+
+    let app_start = app.clock().now();
+    let wall_start = Instant::now();
+    app.wait(Duration::from_millis(80)).unwrap();
+    assert_eq!(
+        app.clock().now(),
+        app_start,
+        "wait() must not advance a paused manual clock"
+    );
+    assert!(
+        wall_start.elapsed() >= Duration::from_millis(60),
+        "wait() on a paused clock should elapse real time, elapsed {:?}",
+        wall_start.elapsed()
+    );
+
+    let step = Duration::from_millis(250);
+    app.run_for(step).unwrap();
+    assert_eq!(
+        app.clock().now().saturating_duration_since(app_start),
+        step,
+        "run_for() must advance the manual clock by exactly the requested duration"
+    );
+}
+
+#[test]
+fn drag_on_paused_clock_advances_expected_gesture_time() {
+    let mut config = EngineConfig::new(Root::of::<DraggableBoxApp>());
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:drag-box").unwrap();
+    app.pause_clock().unwrap();
+
+    let before = app.clock().now();
+    app.drag("id:drag-box", point(px(50.0), px(0.0))).unwrap();
+    let elapsed = app.clock().now().saturating_duration_since(before);
+
+    // Default DragOptions uses LANDING = 100 ms (5 display frames at 16.667 ms
+    // since 6 * 16.667 ms > 100 ms) plus ceil(50 / 10) = 5 drag-step frames
+    // = 10 display frames total.
+    let expected = Duration::from_micros(16_667) * 10;
+    assert_eq!(
+        elapsed, expected,
+        "drag(50 px) on a paused clock moved app time by {:?}, expected {:?}",
+        elapsed, expected
+    );
+}
+
+#[test]
+fn nsh_press_fails_immediately_on_missing_or_disabled_target() {
+    let mut app = Headless::start(EngineConfig::new(Root::of::<DisabledButtonApp>())).unwrap();
+    app.wait_for("id:disabled-btn").unwrap();
+
+    assert_eq!(app.screen().press_target("id:missing-btn"), Ok(None));
+    assert_eq!(app.screen().press_target("id:disabled-btn"), Ok(None));
+
+    let started = Instant::now();
+    let missing_err = (*app)
+        .press("id:missing-btn")
+        .expect_err("NSH press on a missing target must fail");
+    let disabled_err = (*app)
+        .press("id:disabled-btn")
+        .expect_err("NSH press on a disabled target must fail");
+
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "NSH press should fail immediately, took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        !missing_err.is_empty() && !disabled_err.is_empty(),
+        "expected descriptive errors: missing={missing_err:?}, disabled={disabled_err:?}"
+    );
+}
+
+#[test]
+fn wait_until_with_on_pick_reports_full_timeout() {
+    let mut app = Headless::start(EngineConfig::new(Root::of::<StaticApp>())).unwrap();
+    app.wait_for("text:Steady").unwrap();
+    app.on_pick(|_| Vec::new());
+
+    let timeout = Duration::from_millis(150);
+    let scaled = crate::isolated::scaled_duration(timeout);
+    let err = app
+        .wait_until("picker target", timeout, |screen| {
+            screen.matches("text:Never").unwrap_or(false)
+        })
+        .expect_err("wait_until must time out");
+
+    let expected = format!("picker target never happened in {} ms", scaled.as_millis());
+    assert!(
+        err.contains(&expected),
+        "expected timeout error to name full timeout `{expected}`, got: {err}"
+    );
+}

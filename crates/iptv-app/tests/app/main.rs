@@ -59,6 +59,7 @@ mod guide_nav;
 mod guide_pages;
 mod guide_player_windows;
 mod guide_scroll_cost;
+mod headless_contract;
 mod interface_languages;
 mod ipad_windows;
 mod keyboard_dismissal;

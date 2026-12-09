@@ -736,6 +736,18 @@ impl Headless {
         self.0.shows(text)
     }
 
+    /// Replaces the remaining-budget timeout reported by `nsh_testing` after
+    /// [`Self::answering_picks`] consumed part or all of `full` with the full
+    /// wait timeout so timeout errors never report `0 ms`.
+    fn rewrite_wait_timeout(err: String, reported: Duration, full: Duration) -> String {
+        if reported == full {
+            return err;
+        }
+        let from = format!(" never happened in {} ms", reported.as_millis());
+        let to = format!(" never happened in {} ms", full.as_millis());
+        err.replacen(&from, &to, 1)
+    }
+
     /// The step `waitFor(<selector>)`: applies batches until a view on
     /// screen matches `selector`, waiting scaled [`nsh_testing::WAIT`] at most.
     pub fn wait_for(&mut self, selector: &str) -> Result<(), String> {
@@ -749,6 +761,7 @@ impl Headless {
         let left = self.answering_picks(timeout, |screen| screen.matches(selector).unwrap_or(true));
         self.0
             .wait_for_within(selector, left)
+            .map_err(|err| Self::rewrite_wait_timeout(err, left, timeout))
             .map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
@@ -761,6 +774,7 @@ impl Headless {
             self.answering_picks(timeout, |screen| !screen.matches(selector).unwrap_or(false));
         self.0
             .wait_for_gone(selector, left)
+            .map_err(|err| Self::rewrite_wait_timeout(err, left, timeout))
             .map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
@@ -796,6 +810,7 @@ impl Headless {
         let left = self.answering_picks(timeout, &done);
         self.0
             .wait_until(what, left, done)
+            .map_err(|err| Self::rewrite_wait_timeout(err, left, timeout))
             .map_err(|err| self.enrich_wait_error(err, app_start))
     }
 

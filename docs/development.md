@@ -315,6 +315,15 @@ git -C ../nsh-patina checkout --detach "$(cat nsh.rev)"
 cargo build --release --locked --manifest-path ../nsh-patina/Cargo.toml -p nsh-cli
 ```
 
+After changing `nsh.rev`, run the headless contract tests first:
+
+```sh
+cargo test --locked -p iptv-app --features test-support --test app -- headless_contract::
+```
+
+If a test in `headless_contract::` fails, find the tests that rely on the old
+behavior before changing the expected value.
+
 NSH is a path dependency, so CI and `tools/check.sh` use `nsh.rev` to check the
 checkout. `tools/check.sh` requires a clean checkout at that commit. Set
 `IPTV_ALLOW_NSH_DRIFT=1` only while developing the framework locally.
