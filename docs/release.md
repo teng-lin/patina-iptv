@@ -264,6 +264,11 @@ smoke tests, checksum and publication jobs then run for the tag. Promotion
 shares a concurrency group with the tag-triggered workflow and refuses to
 replace a public release.
 
+If the tagged commit lacks versioned release notes, merge them into `master`
+before starting manual promotion. The publisher's workspace version must
+match the tag. Promotion still requires the tagged commit's matching version
+and the validated packages from that exact commit.
+
 For a manually promoted release, `candidate-manifest.json` records the tag,
 the tagged commit, the validation run and the input digests. The final build
 provenance identifies the `master` run that signed and published those

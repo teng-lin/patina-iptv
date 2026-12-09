@@ -150,6 +150,23 @@ class Contract(unittest.TestCase):
                 arguments[index] = invalid
                 plan.check_promotion(*arguments)
 
+    def test_manual_promotion_accepts_versioned_notes_added_on_master_after_tagging(self):
+        candidate = module("release-candidate")
+        with tempfile.TemporaryDirectory() as temporary:
+            tagged = Path(temporary) / "tagged"
+            publisher = Path(temporary) / "publisher"
+            for checkout in (tagged, publisher):
+                checkout.mkdir()
+                (checkout / "Cargo.toml").write_text('[workspace.package]\nversion="9.8.7"\n')
+                (checkout / "CHANGELOG.md").write_text("## [Unreleased]\n- Synthetic release.\n")
+            with self.assertRaisesRegex(ValueError, "nonempty"):
+                candidate.check_promotion_changelog(tagged, publisher, "v9.8.7", "9.8.7")
+            (publisher / "CHANGELOG.md").write_text("## [9.8.7]\n- Synthetic release.\n")
+            candidate.check_promotion_changelog(tagged, publisher, "v9.8.7", "9.8.7")
+            (tagged / "Cargo.toml").write_text('[workspace.package]\nversion="9.8.6"\n')
+            with self.assertRaisesRegex(ValueError, "tag must match"):
+                candidate.check_promotion_changelog(tagged, publisher, "v9.8.7", "9.8.6")
+
     def test_explicit_signing_mode_cannot_silently_downgrade_or_accept_partial_secrets(self):
         signing = module("signing-config")
         self.assertTrue(signing.validate("signed", [True] * 6))

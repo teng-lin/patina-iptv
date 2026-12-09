@@ -217,6 +217,17 @@ def unpack_zip(archive, group):
                 shutil.copyfileobj(source, destination)
 
 
+def check_promotion_changelog(source_tree, publisher_tree, tag, tagged_version):
+    ref = f'refs/tags/{tag}'
+    try:
+        release_plan.check_changelog(source_tree, ref)
+    except ValueError:
+        if tag != f'v{tagged_version}':
+            raise
+        # The manifest job uses the changelog from this same master checkout.
+        release_plan.check_changelog(publisher_tree, ref)
+
+
 def promote(directory, environment=os.environ, root=ROOT):
     tag, run_id = environment['PROMOTE_TAG'], environment['VALIDATION_RUN']
     release_plan.check_promotion(environment['GITHUB_EVENT_NAME'], environment['GITHUB_REF'],
@@ -232,9 +243,9 @@ def promote(directory, environment=os.environ, root=ROOT):
         subprocess.run(['git', 'worktree', 'add', '--detach', str(source_tree), commit],
                        cwd=root, stdout=sys.stderr, check=True)
         try:
-            release_plan.check_changelog(source_tree, f'refs/tags/{tag}')
-            inputs = identity(source_tree)
             build = build_identity(source_tree)
+            check_promotion_changelog(source_tree, root, tag, build['version'])
+            inputs = identity(source_tree)
             plan = validation.select([], 'release', source_tree, candidate_build=True, reuse=reuse)
         finally:
             subprocess.run(['git', 'worktree', 'remove', str(source_tree)],
