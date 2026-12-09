@@ -518,8 +518,11 @@ fn stored_playlists_switch_refresh_and_go() {
         to_guide(app);
     };
     switch(&mut app, "first", "Switch off");
-    step(app.run_for(Duration::from_secs(3)));
-    step(app.wait_for_gone("text:Alpha Now", IMPORT));
+    // The debounce starts after the store reply. Drive app time until the
+    // guide reflects the edit so a late reply still gets its full debounce.
+    step(app.run_until("Alpha guide cleared", IMPORT, |screen| {
+        !screen.matches("text:Alpha Now").unwrap()
+    }));
     rail(&mut app, "Playlists");
     act(&mut app, "first", "Refresh now");
     refreshed(&mut app, "first");
@@ -544,8 +547,7 @@ fn stored_playlists_switch_refresh_and_go() {
     step(app.wait_for("text:Switch on"));
     step(app.press("text:Switch on"));
     to_guide(&mut app);
-    step(app.run_for(Duration::from_secs(3)));
-    step(app.wait_for_within("text:Alpha Now", IMPORT));
+    step(app.wait_for_import("text:Alpha Now"));
 
     // Settings: "Update the guide now" downloads it again.
     std::fs::write(&guide_a, guide("Fresh", &["a1", "a2"])).unwrap();
