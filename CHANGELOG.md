@@ -7,6 +7,11 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Fixed
+
+- Picture in picture from the main window now floats and stays above other
+  windows on Hyprland, and restores the previous layout on exit.
+
 ## [0.2.3] - 2026-12-09
 
 The macOS and Windows downloads are preview builds.

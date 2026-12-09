@@ -10,8 +10,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,13 +29,29 @@ struct Placement {
     state: PlacementState,
     was_floating: bool,
     was_pinned: bool,
+    was_maximized: bool,
     added_pip_tag: bool,
     /// Pre-compact `(x, y, width, height)` when the window was already floating.
     prior_geometry: Option<(i32, i32, i32, i32)>,
 }
 
 static PLACED: Mutex<Option<HashMap<String, Placement>>> = Mutex::new(None);
-static GENERATION: AtomicU64 = AtomicU64::new(0);
+struct PendingRestore {
+    title: String,
+    window: Option<(String, bool)>,
+    complete: Box<dyn FnOnce(bool) + Send>,
+}
+
+struct Schedule {
+    generation: u64,
+    restores: Vec<PendingRestore>,
+}
+
+static SCHEDULE: Mutex<Schedule> = Mutex::new(Schedule {
+    generation: 0,
+    restores: Vec::new(),
+});
+static ADDRESSED_MODES: OnceLock<bool> = OnceLock::new();
 
 fn socket() -> Option<PathBuf> {
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
@@ -50,6 +65,14 @@ fn socket() -> Option<PathBuf> {
             .join(signature)
             .join(".socket.sock"),
     )
+}
+
+pub(super) fn available() -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    socket().is_some_and(|path| {
+        std::fs::metadata(path).is_ok_and(|metadata| metadata.file_type().is_socket())
+    })
 }
 
 fn request(path: &std::path::Path, command: &str) -> Option<String> {
@@ -69,24 +92,140 @@ fn request(path: &std::path::Path, command: &str) -> Option<String> {
     Some(reply)
 }
 
-pub(super) fn arrange(target_size: Option<(f32, f32)>) {
+fn query_addressed_modes(path: &std::path::Path) -> bool {
+    request(
+        path,
+        "eval assert(type(hl.dsp.window.fullscreen_state) == 'function')",
+    )
+    .is_some_and(|reply| reply.trim() == "ok")
+}
+
+pub(super) fn probe_addressed_modes() {
+    if !available() {
+        return;
+    }
     let Some(path) = socket() else { return };
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = std::thread::Builder::new()
+        .name("iptv-pip-probe".into())
+        .spawn(move || ADDRESSED_MODES.get_or_init(|| query_addressed_modes(&path)));
+}
+
+pub(super) fn supports_addressed_modes() -> bool {
+    ADDRESSED_MODES.get() == Some(&true)
+}
+
+pub(super) fn arrange(target_size: Option<(f32, f32)>) {
+    schedule(target_size, None);
+}
+
+pub(super) fn restore_then(title: String, complete: Box<dyn FnOnce(bool) + Send>) -> bool {
+    schedule(
+        None,
+        Some(PendingRestore {
+            title,
+            window: None,
+            complete,
+        }),
+    )
+}
+
+fn schedule(target_size: Option<(f32, f32)>, restore: Option<PendingRestore>) -> bool {
+    let Some(path) = socket() else { return false };
+    let generation = {
+        let mut schedule = SCHEDULE.lock().expect("PiP schedule poisoned");
+        schedule.restores.extend(restore);
+        schedule.generation = schedule.generation.wrapping_add(1);
+        schedule.generation
+    };
+    if std::thread::Builder::new()
         .name("iptv-pip-placement".into())
         .spawn(move || {
             // Wait for the window title and Wayland state changes to settle.
             std::thread::sleep(Duration::from_millis(200));
             for attempt in 0..4 {
-                if GENERATION.load(Ordering::SeqCst) != generation {
-                    break;
+                let waiting_for_restore = {
+                    let schedule = SCHEDULE.lock().expect("PiP schedule poisoned");
+                    if schedule.generation != generation {
+                        return;
+                    }
+                    !schedule.restores.is_empty()
+                };
+                if !arrange_at(&path, &PLACED, target_size)
+                    && (!waiting_for_restore || confirm_restores(&path, generation))
+                {
+                    return;
                 }
-                if !arrange_at(&path, &PLACED, target_size) || attempt == 3 {
-                    break;
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(150));
                 }
-                std::thread::sleep(Duration::from_millis(150));
             }
-        });
+            fail_restores(generation);
+        })
+        .is_err()
+    {
+        fail_restores(generation);
+    }
+    true
+}
+
+fn fail_restores(generation: u64) {
+    let restores = {
+        let mut schedule = SCHEDULE.lock().expect("PiP schedule poisoned");
+        // A newer worker also reconciles departed windows. It inherits the
+        // callbacks until it has finished doing so.
+        if schedule.generation != generation {
+            return;
+        }
+        std::mem::take(&mut schedule.restores)
+    };
+    for restore in restores {
+        (restore.complete)(false);
+    }
+}
+
+fn confirm_restores(path: &std::path::Path, generation: u64) -> bool {
+    let Some(clients) = request(path, "j/clients")
+        .and_then(|reply| serde_json::from_str::<Vec<Value>>(&reply).ok())
+    else {
+        return false;
+    };
+    let pid = u64::from(std::process::id());
+    let (confirmed, settled) = {
+        let mut schedule = SCHEDULE.lock().expect("PiP schedule poisoned");
+        if schedule.generation != generation {
+            return true;
+        }
+        let confirmed: Vec<_> = schedule
+            .restores
+            .extract_if(.., |restore| {
+                let pinned = restore.window.as_ref().is_some_and(|(_, pinned)| *pinned);
+                let mut matches = clients.iter().filter(|c| {
+                    c["pid"].as_u64() == Some(pid)
+                        && c["title"].as_str() == Some(&restore.title)
+                        && restore
+                            .window
+                            .as_ref()
+                            .is_none_or(|(address, _)| c["address"].as_str() == Some(address))
+                });
+                matches.clone().next().is_some()
+                    && matches.all(|c| c["pinned"].as_bool() == Some(pinned))
+            })
+            .collect();
+        (confirmed, schedule.restores.is_empty())
+    };
+    for restore in confirmed {
+        (restore.complete)(true);
+    }
+    settled
+}
+
+fn remember_restore(client: &Value, address: &str, was_pinned: bool) {
+    let mut schedule = SCHEDULE.lock().expect("PiP schedule poisoned");
+    for restore in &mut schedule.restores {
+        if client["title"].as_str() == Some(&restore.title) {
+            restore.window = Some((address.to_owned(), was_pinned));
+        }
+    }
 }
 
 fn is_valid_address(address: &str) -> bool {
@@ -98,6 +237,17 @@ fn is_valid_address(address: &str) -> bool {
 fn is_fullscreen(client: &Value) -> bool {
     client["fullscreen"].as_bool().unwrap_or(false)
         || client["fullscreen"].as_u64().unwrap_or(0) != 0
+}
+
+fn set_maximized(path: &std::path::Path, address: &str, maximized: bool) -> bool {
+    let mode = u8::from(maximized);
+    request(
+        path,
+        &format!(
+            "eval hl.dispatch(hl.dsp.window.fullscreen_state({{internal={mode},client={mode},action=\"set\",window=\"address:{address}\"}}))"
+        ),
+    )
+    .is_some_and(|reply| reply.trim() == "ok")
 }
 
 fn has_pip_tag(client: &Value) -> bool {
@@ -234,6 +384,9 @@ fn restore_window(
             ..entry
         });
     }
+    if entry.was_maximized && !fullscreen && !set_maximized(path, address, true) {
+        return RestoreOutcome::Failed;
+    }
     log::info!("iptv pip: restored window from slot {}", entry.slot);
     RestoreOutcome::Complete
 }
@@ -253,15 +406,15 @@ fn arrange_at(
     let Some(clients) =
         request(path, "j/clients").and_then(|s| serde_json::from_str::<Value>(&s).ok())
     else {
-        return false;
+        return true;
     };
     let Some(monitors) =
         request(path, "j/monitors").and_then(|s| serde_json::from_str::<Value>(&s).ok())
     else {
-        return false;
+        return true;
     };
     let Some(clients) = clients.as_array() else {
-        return false;
+        return true;
     };
     let pid = u64::from(std::process::id());
     let own_all: Vec<_> = clients
@@ -291,6 +444,7 @@ fn arrange_at(
             .iter()
             .find(|c| c["address"].as_str() == Some(address.as_str()))
         {
+            remember_restore(client, &address, entry.was_pinned);
             match restore_window(path, &address, client, entry) {
                 RestoreOutcome::Complete => {
                     placed.remove(&address);
@@ -326,7 +480,8 @@ fn arrange_at(
             continue;
         }
         // Wait until the window has left OS fullscreen before floating it.
-        if is_fullscreen(client) {
+        let maximized = client["fullscreen"].as_u64() == Some(1);
+        if is_fullscreen(client) && !maximized {
             needs_retry = true;
             continue;
         }
@@ -351,14 +506,27 @@ fn arrange_at(
         let cur_floating = client["floating"].as_bool().unwrap_or(false);
         let cur_pinned = client["pinned"].as_bool().unwrap_or(false);
         let cur_tagged = has_pip_tag(client);
-        let baseline = existing.unwrap_or_else(|| Placement {
+        let mut baseline = existing.unwrap_or(Placement {
             slot: index,
             state: PlacementState::PendingEnter,
             was_floating: cur_floating,
             was_pinned: cur_pinned,
+            was_maximized: maximized,
             added_pip_tag: !cur_tagged,
-            prior_geometry: cur_floating.then(|| client_geometry(client)).flatten(),
+            prior_geometry: None,
         });
+        if maximized {
+            // Only an addressed command may change the mode. Older Hyprland
+            // versions can still use the native window's unmaximize request.
+            if set_maximized(path, address, false) {
+                placed.insert(address.to_owned(), baseline);
+            }
+            needs_retry = true;
+            continue;
+        }
+        if baseline.was_floating && baseline.prior_geometry.is_none() {
+            baseline.prior_geometry = client_geometry(client);
+        }
         let size = target_size
             .filter(|&(w, h)| w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
             .unwrap_or_else(|| {
@@ -555,6 +723,7 @@ mod tests {
             state: PlacementState::Active,
             was_floating: true,
             was_pinned: true,
+            was_maximized: false,
             added_pip_tag: false,
             prior_geometry: None,
         }
@@ -684,6 +853,65 @@ mod tests {
     }
 
     #[test]
+    fn legacy_compositor_does_not_take_over_native_maximize() {
+        let probe = "eval assert(type(hl.dsp.window.fullscreen_state) == 'function')";
+        for (reply, supported) in [(b"unknown request".as_slice(), false), (b"ok", true)] {
+            let server = IpcMock::new(vec![(probe, reply.to_vec())]);
+            assert_eq!(query_addressed_modes(&server.path), supported);
+            server.finish();
+        }
+    }
+
+    #[test]
+    fn maximized_window_is_normalized_for_compact_mode_and_maximized_on_exit() {
+        let mut window = client("0x54");
+        window["fullscreen"] = json!(1);
+        window["pinned"] = json!(false);
+        window["tags"] = json!([]);
+        let cache = Mutex::new(None);
+        let mut replies = snapshot(json!([window.clone()]));
+        replies.push((
+            "eval hl.dispatch(hl.dsp.window.fullscreen_state({internal=0,client=0,action=\"set\",window=\"address:0x54\"}))",
+            b"ok".to_vec(),
+        ));
+        let server = IpcMock::new(replies);
+        assert!(arrange_at(&server.path, &cache, Some((600.0, 338.0))));
+        server.finish();
+
+        window["fullscreen"] = json!(0);
+        let mut replies = snapshot(json!([window.clone()]));
+        replies.extend([
+            ("dispatch tagwindow +pip address:0x54", b"ok".to_vec()),
+            ("dispatch resizewindowpixel exact ", b"ok".to_vec()),
+            ("dispatch movewindowpixel exact ", b"ok".to_vec()),
+            ("dispatch pin address:0x54", b"ok".to_vec()),
+            ("dispatch alterzorder top,address:0x54", b"ok".to_vec()),
+        ]);
+        let server = IpcMock::new(replies);
+        assert!(!arrange_at(&server.path, &cache, Some((600.0, 338.0))));
+        server.finish();
+
+        window["title"] = json!("Synthetic normal title");
+        window["pinned"] = json!(true);
+        window["tags"] = json!(["pip"]);
+        let mut replies = snapshot(json!([window]));
+        replies.extend([
+            ("dispatch pin address:0x54", b"ok".to_vec()),
+            ("dispatch tagwindow -pip address:0x54", b"ok".to_vec()),
+            ("dispatch resizewindowpixel exact 600 338,address:0x54", b"ok".to_vec()),
+            ("dispatch movewindowpixel exact 100 200,address:0x54", b"ok".to_vec()),
+            (
+                "eval hl.dispatch(hl.dsp.window.fullscreen_state({internal=1,client=1,action=\"set\",window=\"address:0x54\"}))",
+                b"ok".to_vec(),
+            ),
+        ]);
+        let server = IpcMock::new(replies);
+        assert!(!arrange_at(&server.path, &cache, None));
+        server.finish();
+        assert!(cache.lock().unwrap().as_ref().unwrap().is_empty());
+    }
+
+    #[test]
     fn placement_targets_only_own_valid_new_windows_and_respects_existing_slots() {
         let mut foreign = client("0x30");
         foreign["pid"] = json!(u64::from(std::process::id()) + 1);
@@ -734,6 +962,7 @@ mod tests {
                 state: PlacementState::Active,
                 was_floating: true,
                 was_pinned: true,
+                was_maximized: false,
                 added_pip_tag: false,
                 prior_geometry: Some((100, 200, 600, 338)),
             })
@@ -793,6 +1022,7 @@ mod tests {
                 state: PlacementState::Active,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             })
@@ -1011,6 +1241,7 @@ mod tests {
             state: PlacementState::Active,
             was_floating: false,
             was_pinned: false,
+            was_maximized: false,
             added_pip_tag: true,
             prior_geometry: None,
         };
@@ -1065,6 +1296,7 @@ mod tests {
                 state: PlacementState::Active,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             },
@@ -1083,6 +1315,7 @@ mod tests {
                 state: PlacementState::PendingRestore,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             })
@@ -1119,6 +1352,7 @@ mod tests {
                 state: PlacementState::PendingRestore,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             },
@@ -1145,6 +1379,7 @@ mod tests {
                 state: PlacementState::Active,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             })
@@ -1183,6 +1418,7 @@ mod tests {
                 state: PlacementState::PendingEnter,
                 was_floating: false,
                 was_pinned: false,
+                was_maximized: false,
                 added_pip_tag: true,
                 prior_geometry: None,
             })

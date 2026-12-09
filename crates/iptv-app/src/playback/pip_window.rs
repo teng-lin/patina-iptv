@@ -95,6 +95,14 @@ pub(crate) fn window_attributes(
 
 type CompactApplied = Rc<dyn Fn(Option<(f32, f32)>)>;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CompactPlacement {
+    #[default]
+    Native,
+    HyprlandLegacy,
+    Hyprland,
+}
+
 /// A window's compact presentation, applied once it is out of the
 /// operating system's full screen: at once when it is not in it, else when
 /// it has left it. macOS leaves full screen asynchronously, and a style or
@@ -103,6 +111,8 @@ type CompactApplied = Rc<dyn Fn(Option<(f32, f32)>)>;
 pub(crate) struct Compacting {
     pending: Rc<RefCell<Option<Pending>>>,
     restore_after_fullscreen: Rc<Cell<bool>>,
+    main_placement: Option<Rc<Cell<CompactPlacement>>>,
+    restore_generation: Rc<Cell<u64>>,
     on_applied: CompactApplied,
 }
 
@@ -123,41 +133,36 @@ impl Compacting {
         Self {
             pending: Rc::new(RefCell::new(None)),
             restore_after_fullscreen: Rc::new(Cell::new(false)),
+            main_placement: None,
+            restore_generation: Rc::new(Cell::new(0)),
             on_applied: Rc::new(on_applied),
         }
     }
 
     /// Applies what waits once `window` reports leaving full screen.
     pub(crate) fn watch(&self, window: &WindowRef) {
-        let pending = self.pending.clone();
-        let restore_after_fullscreen = self.restore_after_fullscreen.clone();
-        let on_applied = self.on_applied.clone();
+        let compacting = self.clone();
         let target = window.clone();
         window.on_mode_change(move |mode, _| {
             if mode == WindowMode::FullScreen {
                 return;
             }
-            let waiting = pending.borrow_mut().take();
+            let waiting = compacting.pending.borrow_mut().take();
             match waiting {
                 Some(Pending::Enter(attributes, frame)) => {
-                    restore_after_fullscreen.set(false);
+                    compacting.restore_after_fullscreen.set(false);
                     let size = frame.width.zip(frame.height).map(|(w, h)| (w.0, h.0));
                     target.set(attributes);
-                    target.set_bounds(frame);
-                    on_applied(size);
+                    if compacting.placement() == CompactPlacement::Native {
+                        target.set_bounds(frame);
+                    }
+                    (compacting.on_applied)(size);
                 }
                 Some(Pending::Leave(attributes, placement)) => {
-                    let returns_fullscreen =
-                        placement.is_some_and(|p| p.mode == WindowMode::FullScreen);
-                    restore_after_fullscreen.set(returns_fullscreen);
-                    target.set(attributes);
-                    if let Some(placement) = placement {
-                        target.set_placement(placement);
-                    }
-                    on_applied(None);
+                    compacting.leave(&target, attributes, placement);
                 }
-                None if restore_after_fullscreen.replace(false) => {
-                    on_applied(None);
+                None if compacting.restore_after_fullscreen.replace(false) => {
+                    (compacting.on_applied)(None);
                 }
                 None => {}
             }
@@ -172,6 +177,17 @@ impl Compacting {
         frame: WindowFrame,
     ) {
         self.restore_after_fullscreen.set(false);
+        self.restore_generation
+            .set(self.restore_generation.get().wrapping_add(1));
+        if let Some(placement) = &self.main_placement {
+            placement.set(if !iptv_player_mpv::hyprland_places_compact_window() {
+                CompactPlacement::Native
+            } else if iptv_player_mpv::hyprland_supports_addressed_modes() {
+                CompactPlacement::Hyprland
+            } else {
+                CompactPlacement::HyprlandLegacy
+            });
+        }
         if window
             .state()
             .is_some_and(|s| s.mode == WindowMode::FullScreen)
@@ -182,8 +198,12 @@ impl Compacting {
         }
         let size = frame.width.zip(frame.height).map(|(w, h)| (w.0, h.0));
         window.set(attributes);
-        window.set_mode(WindowMode::Normal);
-        window.set_bounds(frame);
+        if self.placement() != CompactPlacement::Hyprland {
+            window.set_mode(WindowMode::Normal);
+        }
+        if self.placement() == CompactPlacement::Native {
+            window.set_bounds(frame);
+        }
         (self.on_applied)(size);
     }
 
@@ -202,13 +222,82 @@ impl Compacting {
             return;
         }
         drop(pending);
+        if let Some(placement) = placement
+            && placement.mode != WindowMode::Normal
+            && (self.placement() != CompactPlacement::Hyprland
+                || placement.mode == WindowMode::FullScreen)
+            && self.restore_after_unpin(window, placement, &attributes)
+        {
+            return;
+        }
+        window.set(attributes);
+        self.apply_placement(window, placement);
+    }
+
+    fn apply_placement(&self, window: &WindowRef, placement: Option<WindowPlacement>) {
         self.restore_after_fullscreen
             .set(placement.is_some_and(|p| p.mode == WindowMode::FullScreen));
-        window.set(attributes);
         if let Some(placement) = placement {
-            window.set_placement(placement);
+            match (self.placement(), placement.mode) {
+                (CompactPlacement::Native, _) => window.set_placement(placement),
+                (_, WindowMode::FullScreen)
+                | (CompactPlacement::HyprlandLegacy, WindowMode::Maximized) => {
+                    window.set_mode(placement.mode);
+                }
+                _ => {}
+            }
         }
         (self.on_applied)(None);
+    }
+
+    fn placement(&self) -> CompactPlacement {
+        self.main_placement
+            .as_deref()
+            .map(Cell::get)
+            .unwrap_or_default()
+    }
+
+    fn restore_after_unpin(
+        &self,
+        window: &WindowRef,
+        placement: WindowPlacement,
+        attributes: &WindowAttributes,
+    ) -> bool {
+        let Some(title) = attributes.title.as_ref() else {
+            return false;
+        };
+        // An idle auxiliary window can share the main title. Use an
+        // invisible separator while the window is still frameless.
+        let restoring_title = format!("{title}\u{2063}");
+        // Hyprland can refuse fullscreen while the compact window is pinned.
+        // Restore the saved mode once the compositor has processed the unpin.
+        let (complete, restored) = futures_channel::oneshot::channel();
+        if !iptv_player_mpv::restore_hyprland_compact_window(
+            restoring_title.clone(),
+            move |restored| {
+                let _ = complete.send(restored);
+            },
+        ) {
+            return false;
+        }
+        let mut transition = WindowAttributes::default();
+        transition.title = Some(restoring_title);
+        window.set(transition);
+        let attributes = attributes.clone();
+        let compacting = self.clone();
+        let generation = self.restore_generation.get();
+        let window = window.clone();
+        drop(spawn(async move {
+            let confirmed = matches!(restored.await, Ok(true));
+            if compacting.restore_generation.get() == generation {
+                window.set(attributes);
+                if !confirmed {
+                    log::debug!("iptv pip: compositor could not confirm the window restore");
+                }
+                compacting.apply_placement(&window, Some(placement));
+            }
+        }));
+        true
     }
 }
 
@@ -221,7 +310,10 @@ pub fn bind_main(store: PipStore) {
     }
     let saved = Cell::new(None);
     let was = Cell::new(false);
-    let compacting = Compacting::new(iptv_player_mpv::compact_main_window);
+    let compacting = Compacting {
+        main_placement: Some(Rc::new(Cell::default())),
+        ..Compacting::new(iptv_player_mpv::compact_main_window)
+    };
     crate::wiring::navigation::with_window(|window| compacting.watch(window));
     effect(move || {
         let compact = store.in_window();

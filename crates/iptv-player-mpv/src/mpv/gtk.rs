@@ -16,6 +16,7 @@ pub(super) use super::gtk_pip::sync as pip_sync;
 
 /// Registers `tv.player` and the picture-in-picture window's `tv.pip`.
 pub fn register(components: &Components) {
+    super::gtk_placement::probe_addressed_modes();
     components.register(
         NAME,
         Rc::new(|ctx| Box::new(Player::new(ctx)) as Box<dyn NativeComponent>),
@@ -86,19 +87,24 @@ impl Video {
 /// presentation does (`gtk_pip.rs`), and Hyprland gives it a slot of its
 /// own (`gtk_placement.rs`).
 pub(super) fn compact_main_window(size: Option<(f32, f32)>) {
-    let window = super::PLAYERS.with(|players| {
-        players
-            .borrow()
-            .values()
-            .filter_map(Weak::upgrade)
-            .find_map(|player| player.video.0.root().and_downcast::<gtk::Window>())
-    });
-    if let Some(window) = window {
-        super::x11::set_keep_above(&window, size.is_some());
-        // Leaving too, so the window is unpinned/retiled and the next compact
-        // presentation is arranged afresh (as `gtk_pip::window_hints` does).
-        super::gtk_placement::arrange(size);
+    if !gtk::is_initialized() {
+        return;
     }
+    // Hyprland placement uses compositor IPC. X11 hints need the player
+    // registry, which belongs to GTK's main thread.
+    super::gtk_placement::arrange(size);
+    on_main(move || {
+        let window = super::PLAYERS.with(|players| {
+            players
+                .borrow()
+                .values()
+                .filter_map(Weak::upgrade)
+                .find_map(|player| player.video.0.root().and_downcast::<gtk::Window>())
+        });
+        if let Some(window) = window {
+            super::x11::set_keep_above(&window, size.is_some());
+        }
+    });
 }
 
 /// Arranges or restores a compact window when GTK is active (skipping

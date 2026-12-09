@@ -33,6 +33,33 @@ mod mpv;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", windows))]
 pub use mpv::{arrange_compact_window, compact_main_window, register};
 
+#[cfg(all(target_os = "linux", not(test)))]
+pub use mpv::{
+    hyprland_places_compact_window, hyprland_supports_addressed_modes,
+    restore_hyprland_compact_window,
+};
+
+/// Whether the compositor owns the main window's compact geometry.
+#[cfg(not(all(target_os = "linux", not(test))))]
+pub fn hyprland_places_compact_window() -> bool {
+    false
+}
+
+/// No addressed compositor mode changes are available on this host.
+#[cfg(not(all(target_os = "linux", not(test))))]
+pub fn hyprland_supports_addressed_modes() -> bool {
+    false
+}
+
+/// No compositor placement is scheduled on this host.
+#[cfg(not(all(target_os = "linux", not(test))))]
+pub fn restore_hyprland_compact_window(
+    _title: String,
+    _complete: impl FnOnce(bool) + Send + 'static,
+) -> bool {
+    false
+}
+
 #[cfg(all(target_os = "linux", feature = "test-support"))]
 pub use mpv::observe_fresh_video_frames;
 

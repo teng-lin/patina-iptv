@@ -7,8 +7,10 @@ use nsh_core::prelude::*;
 use nsh_platform_linux::{AppOptions, AppView, Root, gtk4 as gtk};
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
+    os::unix::net::UnixListener,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -18,6 +20,7 @@ use std::{
 
 static URL: OnceLock<String> = OnceLock::new();
 static STEP: AtomicUsize = AtomicUsize::new(0);
+static MAIN_COMPACT: AtomicBool = AtomicBool::new(false);
 static READY: AtomicUsize = AtomicUsize::new(0);
 static POSITIONS: AtomicUsize = AtomicUsize::new(0);
 static IDLE: AtomicBool = AtomicBool::new(false);
@@ -25,6 +28,7 @@ static FRAMES: AtomicUsize = AtomicUsize::new(0);
 static DIAGNOSTICS: AtomicBool = AtomicBool::new(false);
 static TIMING_REPORTS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static PLAYBACK_SAMPLE: Mutex<Option<Value>> = Mutex::new(None);
+static X11_PIP_HINTS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
 
 fn policy(public_only: bool) -> iptv_net::playback::PlaybackPolicy {
     iptv_net::playback::PlaybackPolicy {
@@ -40,9 +44,14 @@ fn components(components: &nsh_platform_linux::Components) {
 fn PlayerProbe() -> impl IntoElement {
     let step = signal(0usize);
     let diagnostics = signal(false);
+    let main_compact = Cell::new(false);
     let _timer = set_interval(Duration::from_millis(10), move || {
         step.set(STEP.load(Ordering::SeqCst));
         diagnostics.set(DIAGNOSTICS.load(Ordering::SeqCst));
+        let compact = MAIN_COMPACT.load(Ordering::SeqCst);
+        if main_compact.replace(compact) != compact {
+            iptv_player_mpv::compact_main_window(compact.then_some((320.0, 180.0)));
+        }
     });
     native(iptv_player_mpv::PLAYER_VIEW)
         .flex_1()
@@ -260,6 +269,50 @@ fn window(root: Root, directory: &std::path::Path) -> (gtk::Window, std::rc::Rc<
     window.present();
     (window, view)
 }
+
+const HYPRLAND_FIXTURE: &str = "generated-compositor";
+
+fn compositor_socket() -> UnixListener {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").expect("private native runtime directory");
+    let directory = std::path::PathBuf::from(runtime)
+        .join("hypr")
+        .join(HYPRLAND_FIXTURE);
+    std::fs::create_dir_all(&directory).unwrap();
+    let listener = UnixListener::bind(directory.join(".socket.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    listener
+}
+
+fn expect_compositor_request(
+    listener: &UnixListener,
+    transition: &str,
+    expected: &[u8],
+    reply: &[u8],
+) {
+    let mut connection = None;
+    wait(transition, || match listener.accept() {
+        Ok((stream, _)) => {
+            connection = Some(stream);
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(error) => panic!("accept generated compositor request: {error}"),
+    });
+    let mut stream = connection.unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = vec![0; expected.len()];
+    stream.read_exact(&mut request).unwrap();
+    assert_eq!(request, expected);
+    stream.write_all(reply).unwrap();
+}
+
+fn expect_compositor_snapshot(listener: &UnixListener, transition: &str, clients: &[u8]) {
+    expect_compositor_request(listener, transition, b"j/clients", clients);
+    expect_compositor_request(listener, transition, b"j/monitors", b"[]");
+}
+
 #[test]
 #[ignore = "requires an isolated Xvfb display and software GL; shared CI plan runs it explicitly"]
 fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
@@ -317,6 +370,75 @@ fn native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss() {
     }
     let original_requests = server.requests.load(Ordering::SeqCst);
     assert!(original_requests > 0);
+
+    // The real main window calls this callback on NSH's engine thread.
+    // Observe the IPC worker behind it before the separate popup is mounted.
+    let compositor = compositor_socket();
+    MAIN_COMPACT.store(true, Ordering::SeqCst);
+    expect_compositor_snapshot(
+        &compositor,
+        "main-window PiP entry reaches the compositor",
+        b"[]",
+    );
+    wait("main-window PiP sets X11 hints", || {
+        *X11_PIP_HINTS.lock().unwrap() == [true]
+    });
+    MAIN_COMPACT.store(false, Ordering::SeqCst);
+    expect_compositor_snapshot(
+        &compositor,
+        "main-window PiP exit reaches the compositor",
+        b"[]",
+    );
+    wait("main-window PiP clears X11 hints", || {
+        *X11_PIP_HINTS.lock().unwrap() == [true, false]
+    });
+
+    let (send, received) = std::sync::mpsc::channel();
+    let restored_title = "Synthetic restored window\u{2063}";
+    assert!(iptv_player_mpv::restore_hyprland_compact_window(
+        restored_title.to_owned(),
+        move |restored| {
+            let _ = send.send(restored);
+        },
+    ));
+    let snapshot = |title, pinned| {
+        let pid = std::process::id();
+        serde_json::to_vec(&json!([
+            {"title": title, "pinned": pinned, "pid": pid, "address": "0x101"},
+            {"title": "Synthetic restored window", "pinned": false, "pid": pid, "address": "0x102"},
+        ]))
+        .unwrap()
+    };
+    let compact = snapshot(iptv_player_mpv::pip_window::TITLE, true);
+    let restored = snapshot(restored_title, false);
+    expect_compositor_snapshot(
+        &compositor,
+        "the deferred restore reaches the compositor",
+        &compact,
+    );
+    expect_compositor_request(
+        &compositor,
+        "the compact window is still pinned",
+        b"j/clients",
+        &compact,
+    );
+    assert!(received.try_recv().is_err());
+    expect_compositor_snapshot(&compositor, "the deferred restore retries", &restored);
+    expect_compositor_request(
+        &compositor,
+        "verify the restored window",
+        b"j/clients",
+        &restored,
+    );
+    let mut acknowledged = None;
+    wait("Hyprland restore completes", || {
+        acknowledged = received.try_recv().ok();
+        acknowledged.is_some()
+    });
+    assert_eq!(acknowledged, Some(true));
+    drop(compositor);
+    assert_eq!(primary.context().unwrap(), context);
+
     let (popup, pip) = window(Root::of::<PipProbe>(), directory.path());
     cleanup.0.push((popup.clone(), pip.clone()));
     STEP.store(1, Ordering::SeqCst);
@@ -486,6 +608,15 @@ fn generated_environment(clip: Clip) -> (tempfile::TempDir, Server) {
                 "iptv_player_mpv::playback_stats" => {
                     *PLAYBACK_SAMPLE.lock().unwrap() =
                         Some(serde_json::from_str(&record.args().to_string()).unwrap());
+                }
+                "iptv_player_mpv::mpv::x11" => {
+                    if let Some(above) = record
+                        .args()
+                        .to_string()
+                        .strip_prefix("iptv window: X11 picture-in-picture hints enabled: ")
+                    {
+                        X11_PIP_HINTS.lock().unwrap().push(above.parse().unwrap());
+                    }
                 }
                 _ => {}
             }
@@ -890,7 +1021,10 @@ fn isolated_native(name: &str) -> bool {
     let marker = directory.path().join("ran");
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     if name == "native_gtk_player_shares_pip_frames_and_recreates_only_after_context_loss" {
-        command.env_remove("IPTV_RS_PLAYBACK_STATS");
+        command
+            .env_remove("IPTV_RS_PLAYBACK_STATS")
+            .env("XDG_RUNTIME_DIR", directory.path())
+            .env("HYPRLAND_INSTANCE_SIGNATURE", HYPRLAND_FIXTURE);
     }
     let status = command
         .args([

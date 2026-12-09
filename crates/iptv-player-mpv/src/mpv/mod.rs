@@ -193,6 +193,31 @@ pub fn arrange_compact_window(size: Option<(f32, f32)>) {
     #[cfg(not(all(target_os = "linux", not(test))))]
     let _ = size;
 }
+
+/// Completes with whether Hyprland reported the window's restored pin state.
+/// Returns false when no compositor restore was scheduled.
+#[cfg(all(target_os = "linux", not(test)))]
+pub fn restore_hyprland_compact_window(
+    title: String,
+    complete: impl FnOnce(bool) + Send + 'static,
+) -> bool {
+    nsh_platform_linux::gtk4::is_initialized()
+        && gtk_placement::available()
+        && gtk_placement::restore_then(title, Box::new(complete))
+}
+
+/// Reports whether the main window can use Hyprland to size and place PiP.
+#[cfg(all(target_os = "linux", not(test)))]
+pub fn hyprland_places_compact_window() -> bool {
+    nsh_platform_linux::gtk4::is_initialized() && gtk_placement::available()
+}
+
+/// Whether Hyprland can set an individual window's maximized state.
+#[cfg(all(target_os = "linux", not(test)))]
+pub fn hyprland_supports_addressed_modes() -> bool {
+    gtk_placement::supports_addressed_modes()
+}
+
 use platform::{ComponentContext, Video};
 use worker::{Cmd, LoadId, Note, Worker};
 
