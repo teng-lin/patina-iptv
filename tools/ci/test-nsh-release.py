@@ -254,7 +254,12 @@ class FetchTests(unittest.TestCase):
             {"name": "nsh-android.tar.gz", "sha256": android_digest},
         )
         gh_out = self.dir / "gh-output"
-        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False):
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in {"IPTV_ALLOW_NSH_DRIFT", "IPTV_NSH_RELEASE_DISABLE"}
+        }
+        clean_env["GITHUB_OUTPUT"] = str(gh_out)
+        with patch.dict(os.environ, clean_env, clear=True):
             rc = nsh_release.main([
                 "check-cli", "--platform", "Linux-X64",
                 "--nsh-revision", SYNTHETIC_COMMIT, "--manifest", str(manifest), "--github-output",
@@ -263,7 +268,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "available=true")
 
         gh_out.unlink()
-        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False):
+        with patch.dict(os.environ, clean_env, clear=True):
             rc = nsh_release.main([
                 "fetch-cli", str(self.dir / "nsh"), "--platform", "Plan9-MIPS",
                 "--nsh-revision", SYNTHETIC_COMMIT, "--manifest", str(manifest), "--github-output",
@@ -273,7 +278,7 @@ class FetchTests(unittest.TestCase):
 
         for exc in (urllib.error.URLError("offline"), http.client.IncompleteRead(b"partial")):
             gh_out.unlink(missing_ok=True)
-            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False), \
+            with patch.dict(os.environ, clean_env, clear=True), \
                     patch.object(nsh_release.urllib.request, "urlopen", side_effect=exc):
                 rc = nsh_release.main([
                     "fetch-cli", str(self.dir / "nsh"), "--platform", "Linux-X64",
@@ -283,7 +288,7 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "restored=false")
 
         gh_out.unlink(missing_ok=True)
-        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False), \
+        with patch.dict(os.environ, clean_env, clear=True), \
                 patch.object(nsh_release.urllib.request, "urlopen", return_value=_FakeResponse(archive.read_bytes())):
             rc = nsh_release.main([
                 "fetch-android", str(self.dir / "android-out"), "x86_64",
@@ -293,7 +298,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "restored=true")
 
         gh_out.unlink(missing_ok=True)
-        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}, clear=False), \
+        with patch.dict(os.environ, clean_env, clear=True), \
                 patch.object(nsh_release.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"partial")):
             rc = nsh_release.main([
                 "fetch-android", str(self.dir / "android-out-err"), "x86_64",
@@ -302,7 +307,8 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(gh_out.read_text(encoding="utf-8").strip(), "restored=false")
 
-        with patch.object(nsh_release.urllib.request, "urlopen", side_effect=lambda *_, **__: _FakeResponse(b"wrong")):
+        with patch.dict(os.environ, clean_env, clear=True), \
+                patch.object(nsh_release.urllib.request, "urlopen", side_effect=lambda *_, **__: _FakeResponse(b"wrong")):
             self.assertEqual(nsh_release.main([
                 "fetch-cli", str(self.dir / "nsh"), "--platform", "Linux-X64",
                 "--nsh-revision", SYNTHETIC_COMMIT, "--manifest", str(manifest), "--github-output",

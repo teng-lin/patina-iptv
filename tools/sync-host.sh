@@ -36,19 +36,21 @@ if [ "${1:-}" != "--no-build" ]; then
   (cd "$app" && "$nsh" package --target android --abi "$abis")
 fi
 
+# Pair the APK and native runner libraries from the same generated workspace.
+if [ -d "$app/.nsh/rust-describe/android-rust-release/lib" ]; then
+  workspace="$app/.nsh/rust-describe"
+else
+  workspace="$app/.nsh/rust"
+fi
+lib="$workspace/android-rust-release/lib"
+[ -d "$lib" ] || { echo "no $lib: build the crate first" >&2; exit 1; }
 # Newest APK nsh produced; a pattern with no match must not end the script (pipefail).
 shopt -s nullglob
-apks=("$app"/.nsh/out/*.apk "$app"/.nsh/rust-describe/android/*.apk "$app"/.nsh/rust/android/*.apk)
+apks=("$app"/.nsh/out/*.apk "$workspace"/android/*.apk)
 shopt -u nullglob
 [ ${#apks[@]} -gt 0 ] || { echo "no APK under $app/.nsh: build the crate first" >&2; exit 1; }
 # shellcheck disable=SC2012
 apk=$(ls -t "${apks[@]}" | head -1)
-if [ -d "$app/.nsh/rust-describe/android-rust-release/lib" ]; then
-  lib="$app/.nsh/rust-describe/android-rust-release/lib"
-else
-  lib="$app/.nsh/rust/android-rust-release/lib"
-fi
-[ -d "$lib" ] || { echo "no $lib: build the crate first" >&2; exit 1; }
 
 rm -rf "$out" && mkdir -p "$out/jniLibs" "$out/assets"
 # Only the ABIs this run built: an older build's would ship stale code.
