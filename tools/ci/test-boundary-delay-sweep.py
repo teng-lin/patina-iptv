@@ -814,6 +814,9 @@ class WorkflowContract(unittest.TestCase):
         self.assertNotIn("--report-only", nightly_block)
         self.assertIn("shard: '1/3'", nightly_block)
         self.assertIn("shard: '3/3'", nightly_block)
+        self.assertIn("name: unit", nightly_block)
+        self.assertIn("target_kind: lib", nightly_block)
+        self.assertIn("--target-kind", nightly_block)
         # Must stay strictly outside the required Validation merge gate.
         validation = (ROOT / ".github/workflows/validation.yml").read_text(encoding="utf-8")
         self.assertNotIn("boundary-delay-sweep", validation)
@@ -904,6 +907,208 @@ class WorkflowContract(unittest.TestCase):
         options_block = self.workflow.split("options:\n", 1)[1].split("      delay_ms:", 1)[0]
         workflow_ops = set(re.findall(r"^\s+-\s+([a-z0-9_]+)\s*$", options_block, re.M)) - {"all"}
         self.assertEqual(workflow_ops, rust_seams)
+
+
+class LibUnitSweep(unittest.TestCase):
+    def test_build_cargo_command_and_pr_selection_for_lib_targets(self):
+        target = sweep.SweepTarget(
+            module="lib",
+            filter_expr="",
+            operation="store_results",
+            delay_ms=250,
+            kind="lib",
+            timeout_s=300,
+        )
+        cmd = sweep.build_cargo_command(target, test_threads=6)
+        self.assertIn("--lib", cmd)
+        self.assertNotIn("--test", cmd)
+        self.assertIn("--format=pretty", cmd)
+        self.assertIn("--test-threads=6", cmd)
+        self.assertEqual(cmd[cmd.index("--") + 1], "--format=pretty")
+
+        exact_target = sweep.SweepTarget(
+            module="lib",
+            filter_expr="stores::fakes::external_player_test",
+            operation="store_results",
+            delay_ms=250,
+            exact=True,
+            kind="lib",
+            timeout_s=90,
+        )
+        exact_cmd = sweep.build_cargo_command(exact_target, test_threads=1)
+        self.assertIn("--lib", exact_cmd)
+        self.assertIn("stores::fakes::external_player_test", exact_cmd)
+        self.assertIn("--exact", exact_cmd)
+        self.assertIn("--test-threads=1", exact_cmd)
+
+        pr_targets = sweep.build_targets(
+            mode="pr",
+            delays_ms=[250],
+            operations=sweep.KNOWN_OPERATIONS,
+            changed_files=["crates/iptv-app/src/theme.rs"],
+        )
+        self.assertEqual(len(pr_targets), 1)
+        self.assertEqual(pr_targets[0].kind, "lib")
+        self.assertEqual(pr_targets[0].operation, "store_results")
+        self.assertEqual(pr_targets[0].timeout_s, sweep.DEFAULT_LIB_TIMEOUT_S)
+
+        rt_targets = sweep.build_targets(
+            mode="pr",
+            delays_ms=[250],
+            operations=sweep.KNOWN_OPERATIONS,
+            changed_files=["crates/iptv-runtime/src/lib.rs"],
+        )
+        self.assertTrue(any(t.kind == "lib" and t.operation == "store_results" for t in rt_targets))
+
+        unrelated = sweep.build_targets(
+            mode="pr",
+            delays_ms=[250],
+            operations=sweep.KNOWN_OPERATIONS,
+            changed_files=["docs/development.md"],
+        )
+        self.assertEqual(unrelated, [])
+
+    def test_lib_prefix_solo_rerun_at_250ms_and_known_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            known_file = tmp_path / "known.txt"
+            known_file.write_text(
+                "store_results lib::stores::fakes::known_case #727\n",
+                encoding="utf-8",
+            )
+            json_out = tmp_path / "report.json"
+            reruns = []
+
+            def fake_run(cmd, cwd=None, env=None, capture_output=True, text=True, timeout=None):
+                log_dir = Path(env[sweep.LOG_ENV])
+                # Unit tests emit unattributed hit records (no scenario field).
+                (log_dir / "unit.jsonl").write_text(
+                    json.dumps({
+                        "operation": "store_results",
+                        "phase": "store.query",
+                        "occurrence": 1,
+                        "delay_ms": int(env[sweep.DELAY_MS_ENV]),
+                        "armed_at_ms": 1,
+                        "outcome": "completed",
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+                self.assertNotIn("IPTV_TEST_BOUNDARY_DELAY_SCENARIO", env)
+                self.assertNotIn("IPTV_TEST_BOUNDARY_DELAY_OCCURRENCE", env)
+                self.assertIsNotNone(timeout)
+
+                if "--exact" in cmd:
+                    name = cmd[cmd.index("--") + 1]
+                    reruns.append((name, int(env[sweep.DELAY_MS_ENV])))
+                    if name == "stores::fakes::transient_case":
+                        return subprocess.CompletedProcess(
+                            cmd, 0, stdout=f"test {name} ... ok\n", stderr=""
+                        )
+                    return subprocess.CompletedProcess(
+                        cmd, 101, stdout=f"test {name} ... FAILED\n", stderr=""
+                    )
+
+                return subprocess.CompletedProcess(
+                    cmd,
+                    101,
+                    stdout=(
+                        "test stores::fakes::passing_case ... ok\n"
+                        "test stores::fakes::known_case ... FAILED\n"
+                        "test stores::fakes::new_fail_case ... FAILED\n"
+                        "test stores::fakes::transient_case ... FAILED\n"
+                    ),
+                    stderr="",
+                )
+
+            with (
+                patch.object(sweep.subprocess, "run", side_effect=fake_run),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                rc = sweep.main([
+                    "--mode", "nightly",
+                    "--target-kind", "lib",
+                    "--operation", "store_results",
+                    "--delay-ms", "250",
+                    "--known-failures", str(known_file),
+                    "--log-dir", str(tmp_path / "logs"),
+                    "--json-out", str(json_out),
+                    "--skip-build",
+                ])
+
+            # Fails at 250 ms for the unlisted unit test that still failed solo.
+            self.assertEqual(rc, 1)
+            self.assertEqual(
+                reruns,
+                [
+                    ("stores::fakes::known_case", 250),
+                    ("stores::fakes::new_fail_case", 250),
+                    ("stores::fakes::transient_case", 250),
+                ],
+            )
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [item["scenario"] for item in report["new_failures_at_60ms"]],
+                ["lib::stores::fakes::new_fail_case"],
+            )
+            self.assertEqual(
+                [item["scenario"] for item in report["known_failures_at_60ms"]],
+                ["lib::stores::fakes::known_case"],
+            )
+            self.assertEqual(report["high_delay_only_failures"], [])
+
+    def test_parse_cargo_test_output_survives_leaked_child_test_result_line(self):
+        stdout = (
+            "running 2 tests\n"
+            "test a::first ... ok\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 459 filtered out; finished in 0.00s\n"
+            "test b::second ... FAILED\n"
+            "\n"
+            "failures:\n"
+            "---- b::second stdout ----\n"
+            "test nested::replayed ... FAILED\n"
+            "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        )
+        self.assertEqual(
+            sweep.parse_cargo_test_output(stdout),
+            [("a::first", "ok"), ("b::second", "FAILED")],
+        )
+
+    def test_lib_timeout_fails_target_and_saves_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            known_file = tmp_path / "known.txt"
+            known_file.write_text("", encoding="utf-8")
+            json_out = tmp_path / "report.json"
+
+            def fake_timeout(cmd, cwd=None, env=None, capture_output=True, text=True, timeout=None):
+                raise subprocess.TimeoutExpired(
+                    cmd=cmd,
+                    timeout=timeout or 1,
+                    output="test stores::fakes::ok_one ... ok\n",
+                    stderr="hanging test\n",
+                )
+
+            with (
+                patch.object(sweep.subprocess, "run", side_effect=fake_timeout),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                rc = sweep.main([
+                    "--mode", "nightly",
+                    "--target-kind", "lib",
+                    "--operation", "store_results",
+                    "--delay-ms", "250",
+                    "--known-failures", str(known_file),
+                    "--log-dir", str(tmp_path / "logs"),
+                    "--json-out", str(json_out),
+                    "--skip-build",
+                ])
+
+            self.assertEqual(rc, 1)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertTrue(report["targets"][0]["timed_out"])
+            self.assertIn("timed out", report["targets"][0]["label"])
+            self.assertEqual(len(report["new_failures_at_60ms"]), 1)
+            self.assertTrue(report["new_failures_at_60ms"][0]["timed_out"])
 
 
 if __name__ == "__main__":

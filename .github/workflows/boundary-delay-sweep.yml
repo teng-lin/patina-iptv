@@ -99,9 +99,10 @@ jobs:
           retention-days: 7
 
   nightly-sweep:
-    # Nightly and manual sweeps fail on new 60 ms failures not in
-    # tools/ci/boundary-delay-known-failures.txt. Split across parallel slices
-    # so the full store_results sweep stays well under the 60-minute limit.
+    # Nightly and manual sweeps fail on new 60 ms scenario failures (and new
+    # 250 ms unit-test failures) not in tools/ci/boundary-delay-known-failures.txt.
+    # Split across parallel slices so the full store_results sweep stays well
+    # under the 60-minute limit.
     if: github.repository == 'teng-lin/patina-iptv' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -114,15 +115,23 @@ jobs:
           - name: store-1
             operations: store_results
             shard: '1/3'
+            target_kind: app
           - name: store-2
             operations: store_results
             shard: '2/3'
+            target_kind: app
           - name: store-3
             operations: store_results
             shard: '3/3'
+            target_kind: app
           - name: seams
             operations: source_preparation,cast,file_picks,import_publication,dns
             shard: ''
+            target_kind: app
+          - name: unit
+            operations: store_results
+            shard: ''
+            target_kind: lib
     steps:
       - name: Select sweep slice
         id: slice
@@ -130,16 +139,22 @@ jobs:
           SLICE_NAME: ${{ matrix.slice.name }}
           SLICE_OPERATIONS: ${{ matrix.slice.operations }}
           SLICE_SHARD: ${{ matrix.slice.shard }}
+          SLICE_TARGET_KIND: ${{ matrix.slice.target_kind }}
           SWEEP_OPERATION: ${{ inputs.operation || 'all' }}
           SWEEP_FILTER: ${{ inputs.filter || '' }}
         run: |
           run=false
           ops="$SLICE_OPERATIONS"
           shard="$SLICE_SHARD"
+          target_kind="$SLICE_TARGET_KIND"
           SWEEP_FILTER=$(printf '%s' "$SWEEP_FILTER" | xargs || true)
           if [ "$SWEEP_OPERATION" = all ]; then
             if [ -n "$SWEEP_FILTER" ]; then
-              if [ "$SLICE_NAME" = store-1 ]; then
+              if [[ "$SWEEP_FILTER" == lib::* ]]; then
+                if [ "$SLICE_NAME" = unit ]; then
+                  run=true
+                fi
+              elif [ "$SLICE_NAME" = store-1 ]; then
                 run=true
                 shard=""
               elif [ "$SLICE_NAME" = seams ]; then
@@ -150,12 +165,17 @@ jobs:
             fi
           elif [ "$SWEEP_OPERATION" = store_results ]; then
             if [ -n "$SWEEP_FILTER" ]; then
-              if [ "$SLICE_NAME" = store-1 ]; then
+              if [[ "$SWEEP_FILTER" == lib::* ]]; then
+                if [ "$SLICE_NAME" = unit ]; then
+                  run=true
+                  ops="store_results"
+                fi
+              elif [ "$SLICE_NAME" = store-1 ]; then
                 run=true
                 ops="store_results"
                 shard=""
               fi
-            elif [[ "$SLICE_NAME" == store-* ]]; then
+            elif [[ "$SLICE_NAME" == store-* ]] || [ "$SLICE_NAME" = unit ]; then
               run=true
               ops="store_results"
             fi
@@ -167,6 +187,7 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "ops=$ops" >> "$GITHUB_OUTPUT"
           echo "shard=$shard" >> "$GITHUB_OUTPUT"
+          echo "target_kind=$target_kind" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.slice.outputs.run == 'true'
         with:
@@ -185,6 +206,7 @@ jobs:
         env:
           SWEEP_OPERATIONS: ${{ steps.slice.outputs.ops }}
           SWEEP_SHARD: ${{ steps.slice.outputs.shard }}
+          SWEEP_TARGET_KIND: ${{ steps.slice.outputs.target_kind }}
           SWEEP_DELAY_MS: ${{ inputs.delay_ms || '250' }}
           SWEEP_FILTER: ${{ inputs.filter || '' }}
           OUT_DIR: ${{ runner.temp }}/boundary-delay-sweep
@@ -197,6 +219,7 @@ jobs:
           fi
           args=(
             --mode nightly
+            --target-kind "$SWEEP_TARGET_KIND"
             --operation "$SWEEP_OPERATIONS"
             --delay-ms "$SWEEP_DELAY_MS"
             --log-dir "$OUT_DIR/logs"
