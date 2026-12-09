@@ -405,4 +405,72 @@ mod tests {
             assert_eq!(programs[0].title, "Synthetic Café");
         }
     }
+
+    #[test]
+    fn xz_streams_are_validated_bounded_and_reject_corrupt_or_truncated() {
+        use std::io::Write;
+        let encode_xz = |bytes: &[u8]| {
+            let mut encoder =
+                lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(0))
+                    .unwrap();
+            encoder.write_all(bytes).unwrap();
+            encoder.finish().unwrap()
+        };
+
+        // Large XZ batch (>2 MiB expanded) stays bounded by unfinished record.
+        let mut xml = String::from("<tv>");
+        for _ in 0..1_100 {
+            xml.push_str(&format!(
+                "<channel id='synthetic-café'><display-name>{}</display-name></channel>",
+                "Café".repeat(500)
+            ));
+        }
+        xml.push_str("</tv>");
+        assert!(xml.len() > 2 * 1024 * 1024);
+        let compressed = encode_xz(xml.as_bytes());
+        assert!(compressed.len() < GZIP_SLICE);
+
+        for chunk_size in [1, 17, compressed.len()] {
+            let mut parser = StrictXmltvParser::new(ParseOptions::default());
+            let mut channels = 0;
+            let mut collect = |item| {
+                if let XmltvItem::Channel(channel) = item {
+                    assert_eq!(channel.display_names, ["Café".repeat(500)]);
+                    channels += 1;
+                }
+            };
+            for piece in compressed.chunks(chunk_size) {
+                parser.feed(piece, &mut collect).unwrap();
+            }
+            let stats = parser.finish(&mut collect).unwrap();
+            assert_eq!(stats.channels, 1_100);
+            assert_eq!(channels, 1_100);
+            assert_eq!(stats.bytes_in, compressed.len() as u64);
+        }
+
+        // decoded_bytes budget is enforced on XZ input.
+        let mut options = ParseOptions::default();
+        options.limits.decoded_bytes = 4096;
+        let mut parser = StrictXmltvParser::new(options);
+        let r = parser
+            .feed(&compressed, &mut |_| {})
+            .and_then(|()| parser.finish(&mut |_| {}).map(|_| ()));
+        assert!(matches!(r, Err(StrictError::Decode(DecodeError::Limit(_)))));
+
+        // Truncated and corrupt XZ fail with StrictError::Decode(DecodeError::Xz(_)).
+        let truncated = &compressed[..compressed.len() / 2];
+        let mut corrupt = compressed.clone();
+        let mid = corrupt.len() / 2;
+        corrupt[mid..].iter_mut().for_each(|b| *b ^= 0x5a);
+        for bad in [truncated, corrupt.as_slice()] {
+            let mut parser = StrictXmltvParser::new(ParseOptions::default());
+            let r = parser
+                .feed(bad, &mut |_| {})
+                .and_then(|()| parser.finish(&mut |_| {}).map(|_| ()));
+            assert!(
+                matches!(r, Err(StrictError::Decode(DecodeError::Xz(_)))),
+                "{r:?}"
+            );
+        }
+    }
 }

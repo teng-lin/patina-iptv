@@ -70,4 +70,40 @@ fn input_line_item_and_gzip_budgets_return_typed_failures() {
         matches!(import(compressed, ImportLimits { decoded_bytes: 1024, ..Default::default() }),
         ImportError::Limit { error, .. } if error.kind == LimitKind::DecodedBytes)
     );
+    let xz_compressed = super::common::synth::xz(&expanded);
+    assert!(
+        matches!(import(xz_compressed, ImportLimits { decoded_bytes: 1024, ..Default::default() }),
+        ImportError::Limit { error, .. } if error.kind == LimitKind::DecodedBytes)
+    );
+
+    // Exact decoded_bytes boundary for XZ playlists: exact length succeeds, len - 1 fails.
+    let exact_xz = super::common::synth::xz(playlist);
+    let config = SourceConfig::M3u(M3uSourceConfig {
+        location: SecretUrl::new("https://feed.example.test/list"),
+        user_agent: None,
+        referrer: None,
+        origin: None,
+    });
+    let mut ok_options = ImportOptions::new(0);
+    ok_options.limits.decoded_bytes = playlist.len() as u64;
+    let catalog = block_on(import_source(
+        &FakeFetch::body(exact_xz.clone()),
+        &config,
+        &ok_options,
+        &mut NoProgress,
+        &CancelToken::new(),
+    ))
+    .unwrap();
+    assert_eq!(catalog.channels.len(), 2);
+
+    assert!(matches!(
+        import(
+            exact_xz,
+            ImportLimits {
+                decoded_bytes: (playlist.len() - 1) as u64,
+                ..Default::default()
+            }
+        ),
+        ImportError::Limit { error, .. } if error.kind == LimitKind::DecodedBytes
+    ));
 }

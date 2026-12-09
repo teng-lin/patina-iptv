@@ -7,6 +7,11 @@ is below 1.0, a minor release may change behavior.
 
 ## [Unreleased]
 
+### Added
+
+- Support for XZ-compressed XMLTV program guides and M3U playlists (`.xml.xz`,
+  `.m3u.xz`), detected automatically from the file contents.
+
 ### Fixed
 
 - Picture in picture from the main window now floats and stays above other

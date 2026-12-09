@@ -84,8 +84,8 @@ pub struct ParseStats {
     pub peak_buffer_bytes: usize,
 }
 
-/// Streaming XMLTV parser. Sans-IO: the caller supplies bytes (plain or
-/// gzip) in any chunking and receives records through a callback.
+/// Streaming XMLTV parser. Sans-IO: the caller supplies bytes (plain,
+/// gzip, or xz) in any chunking and receives records through a callback.
 ///
 /// ```
 /// use iptv_epg::{ParseOptions, XmltvItem, XmltvParser};
@@ -145,7 +145,7 @@ impl XmltvParser {
 
     /// Feeds the next chunk. Complete records are passed to `sink` before
     /// this returns. An error means the byte stream itself is unusable
-    /// (corrupt gzip, UTF-16); later calls are then no-ops.
+    /// (corrupt gzip/xz, UTF-16); later calls are then no-ops.
     pub fn feed(
         &mut self,
         bytes: &[u8],

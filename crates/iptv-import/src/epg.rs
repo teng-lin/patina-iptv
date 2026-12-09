@@ -1,5 +1,5 @@
 //! EPG import, streamed: per source, a chunked download into
-//! [`XmltvParser`] (gzip detected automatically) whose programs go
+//! [`XmltvParser`] (gzip and xz detected automatically) whose programs go
 //! straight to a [`GuideSink`] (the app's on-disk stage), then the
 //! catalog's channels are matched against every source's channel list by
 //! priority and bound to the best source with programs.
@@ -49,8 +49,8 @@ use crate::fetch::Fetch;
 use crate::progress::{Phase, Progress, ProgressSink};
 use crate::sink::{GuideSink, SinkError};
 
-/// Bytes one guide source may send, as downloaded (a `.gz` file before it
-/// is unpacked), counted per attempt.
+/// Bytes one guide source may send, as downloaded (a `.gz` or `.xz` file before
+/// it is unpacked), counted per attempt.
 pub const GUIDE_SOURCE_BYTES: u64 = 512 << 20;
 /// Time one guide source may take on the adapter's clock
 /// ([`Fetch::elapsed`]), retries and their waits included. The adapter

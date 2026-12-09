@@ -6,10 +6,10 @@ use crate::support;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iptv_epg::{ChannelKey, Overrides};
+use iptv_epg::{ChannelKey, FeedId, Overrides};
 use iptv_import::{
-    CancelToken, FailureKind, ImportError, ImportOptions, MemoryGuide, NoProgress, Phase, Progress,
-    SourceMeta, import_epg, import_source,
+    CancelToken, EpgSourceConfig, FailureKind, ImportError, ImportOptions, MemoryGuide, NoProgress,
+    Phase, Progress, SourceMeta, import_epg, import_source,
 };
 use iptv_net::NetClient;
 use iptv_providers::model::{
@@ -99,6 +99,74 @@ async fn m3u_playlist_then_its_url_tvg_guide() {
 async fn http_gzip_and_nested_gzip_guides_import() {
     check_m3u_guide(encoded_server(true, false).await).await;
     check_m3u_guide(encoded_server(true, true).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn xz_guide_and_http_gzip_wrapping_xz_guide_import() {
+    let xml = synth::xmltv(
+        &synth::m3u_epg_channels(20),
+        NOW - 2 * HOUR,
+        NOW + 2 * HOUR,
+        HOUR,
+    );
+    let xz_guide = synth::xz(xml.as_bytes());
+    let base: Arc<Mutex<String>> = Arc::default();
+    let base_ref = base.clone();
+    let server = TestServer::http(move |req| {
+        let base = base_ref.lock().unwrap().clone();
+        match req.path.as_str() {
+            "/iptv/playlist.m3u" => Resp::ok(synth::m3u(20, 4, None, &base)),
+            // Served with generic Content-Type and no `.xz` extension.
+            "/iptv/guide" => {
+                Resp::ok(xz_guide.clone()).header("Content-Type", "application/octet-stream")
+            }
+            // HTTP Content-Encoding: gzip wrapping an `.xml.xz` file.
+            "/iptv/guide.xml.xz" => Resp::ok(synth::gzip(&xz_guide))
+                .header("Content-Type", "application/octet-stream")
+                .header("Content-Encoding", "gzip"),
+            _ => Resp::status(404),
+        }
+    })
+    .await;
+    *base.lock().unwrap() = format!("http://127.0.0.1:{}", server.addr.port());
+
+    let net = NetClient::new(iptv_net::NetConfig {
+        allow_private_fixture: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let cancel = CancelToken::new();
+    let mut opts = ImportOptions::new(NOW);
+    opts.allow_private_fixture = true;
+    let catalog = import_source(
+        &net,
+        &m3u(server.url("/iptv/playlist.m3u")),
+        &opts,
+        &mut NoProgress,
+        &cancel,
+    )
+    .await
+    .unwrap();
+
+    for path in ["/iptv/guide", "/iptv/guide.xml.xz"] {
+        let mut sink = MemoryGuide::new();
+        let source = EpgSourceConfig::new(FeedId(1), SecretUrl::new(server.url(path)));
+        let epg = import_epg(
+            &net,
+            &[source],
+            &catalog.channels,
+            &Overrides::new(),
+            NOW,
+            &mut sink,
+            &mut NoProgress,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(epg.matches.by_tvg_id, 20, "{path}");
+        let guide = sink.into_guide(&epg);
+        assert_eq!(guide.bound_count(), 20, "{path}");
+    }
 }
 
 async fn check_m3u_guide(server: TestServer) {

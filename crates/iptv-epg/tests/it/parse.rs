@@ -237,6 +237,52 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     e.finish().unwrap()
 }
 
+fn xz(data: &[u8]) -> Vec<u8> {
+    let mut e =
+        lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(0)).unwrap();
+    e.write_all(data).unwrap();
+    e.finish().unwrap()
+}
+
+#[test]
+fn xz_input_is_detected_and_decoded() {
+    let whole = parse_chunked(FULL.as_bytes(), 1 << 20, ParseOptions::default());
+    let compressed = xz(FULL.as_bytes());
+    for n in [1, 10, 1 << 20] {
+        let r = parse_chunked(&compressed, n, ParseOptions::default());
+        assert_eq!(r.programs, whole.programs);
+        assert_eq!(r.channels, whole.channels);
+        assert_eq!(r.stats.bytes_in, compressed.len() as u64);
+    }
+    // Forcing plain on xz bytes yields garbage, not a panic.
+    let forced = ParseOptions {
+        compression: Compression::Plain,
+        ..ParseOptions::default()
+    };
+    let r = parse_chunked(&compressed, 100, forced);
+    assert!(r.programs.is_empty());
+}
+
+#[test]
+fn corrupt_and_truncated_xz_report_an_error() {
+    let mut corrupt = xz(FULL.as_bytes());
+    let n = corrupt.len();
+    corrupt.truncate(n / 2);
+    let mut parser = XmltvParser::new(ParseOptions::default());
+    let mut sink = |_| {};
+    let r = parser
+        .feed(&corrupt, &mut sink)
+        .and_then(|()| parser.finish(&mut sink).map(|_| ()));
+    assert!(matches!(r, Err(DecodeError::Xz(_))), "{r:?}");
+
+    corrupt.extend_from_slice(&[0xff; 64]);
+    let mut parser = XmltvParser::new(ParseOptions::default());
+    let r = parser
+        .feed(&corrupt, &mut sink)
+        .and_then(|()| parser.finish(&mut sink).map(|_| ()));
+    assert!(matches!(r, Err(DecodeError::Xz(_))), "{r:?}");
+}
+
 #[test]
 fn gzip_input_is_detected_and_decoded() {
     let whole = parse_chunked(FULL.as_bytes(), 1 << 20, ParseOptions::default());

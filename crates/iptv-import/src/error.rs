@@ -95,7 +95,7 @@ pub enum ParseProblem {
     NotAPortal,
     /// The body has the wrong shape (from the provider parsers).
     InvalidBody(String),
-    /// Corrupt gzip or an unsupported text encoding.
+    /// Corrupt compressed stream (gzip/xz) or an unsupported text encoding.
     Decode(String),
 }
 

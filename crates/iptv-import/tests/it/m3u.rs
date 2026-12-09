@@ -122,6 +122,45 @@ fn corrupt_gzip_is_a_decode_failure() {
 }
 
 #[test]
+fn xz_playlists_are_detected() {
+    let fetch = FakeFetch::body(synth::xz(playlist(200).as_bytes()));
+    assert_eq!(run(&fetch).unwrap().channels.len(), 200);
+    // Multi-stream XZ (with 4-byte zero inter-stream padding) fed 1 byte at a time.
+    let part1 = "#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",A\nhttp://s.example.com/a.m3u8\n";
+    let part2 = "#EXTINF:-1 tvg-id=\"b\",B\nhttp://s.example.com/b.m3u8\n";
+    let mut multi = synth::xz(part1.as_bytes());
+    multi.extend_from_slice(&[0, 0, 0, 0]);
+    multi.extend(synth::xz(part2.as_bytes()));
+    let mut fetch = FakeFetch::body(multi);
+    fetch.chunk = 1;
+    assert_eq!(run(&fetch).unwrap().channels.len(), 2);
+}
+
+#[test]
+fn corrupt_and_truncated_xz_playlist_are_decode_failures() {
+    let full = synth::xz(playlist(50).as_bytes());
+    let truncated = full[..full.len() / 2].to_vec();
+    let mut corrupt = full.clone();
+    let mid = corrupt.len() / 2;
+    corrupt[mid..].iter_mut().for_each(|b| *b ^= 0x5a);
+    let mut trailing = full;
+    trailing.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+    for bad in [truncated, corrupt, trailing] {
+        let err = run(&FakeFetch::body(bad)).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ImportError::Parse {
+                    problem: ParseProblem::Decode(_),
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
 fn failures_are_never_empty_catalogs() {
     let cases: Vec<(&str, Vec<u8>, FailureKind)> = vec![
         (

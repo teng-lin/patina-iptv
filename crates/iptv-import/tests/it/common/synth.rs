@@ -18,6 +18,13 @@ pub fn gzip(bytes: &[u8]) -> Vec<u8> {
     e.finish().unwrap()
 }
 
+pub fn xz(bytes: &[u8]) -> Vec<u8> {
+    let mut e =
+        lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::with_preset(0)).unwrap();
+    e.write_all(bytes).unwrap();
+    e.finish().unwrap()
+}
+
 /// An M3U with `n` channels in `groups` groups. Every 10th channel has
 /// catch-up; `epg` goes into `url-tvg`.
 pub fn m3u(n: usize, groups: usize, epg: Option<&str>, stream_base: &str) -> String {

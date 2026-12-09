@@ -2,7 +2,7 @@
 //! EPG layer of iptv-rs.
 //!
 //! - [`XmltvParser`]: sans-IO, incremental XMLTV parser. Feed it bytes in
-//!   any chunking (plain or gzip); it yields [`XmltvChannel`] and
+//!   any chunking (plain, gzip, or xz); it yields [`XmltvChannel`] and
 //!   [`XmltvProgram`] records, skipping malformed entries with counted
 //!   [`ParseWarnings`].
 //! - [`MatchIndex`]: maps playlist channels ([`ChannelKey`]) to EPG channel

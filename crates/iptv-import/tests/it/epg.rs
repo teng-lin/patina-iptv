@@ -702,3 +702,47 @@ fn untitled_channels_keep_their_legacy_guide_name_match() {
     assert!(guide.program_at(&key(&channels[0]), NOW).is_some());
     assert!(epg.binding(&key(&channels[1])).is_none());
 }
+
+#[test]
+fn xz_guide_is_detected_by_magic_and_reports_corrupt_or_truncated() {
+    let chans = channels(20);
+    let xml = synth::xmltv(
+        &synth::m3u_epg_channels(20),
+        NOW - 2 * HOUR,
+        NOW + 2 * HOUR,
+        HOUR,
+    );
+    let compressed = synth::xz(xml.as_bytes());
+    // URL has no `.xz` extension; detection must rely on magic bytes.
+    let mut fetch = FakeFetch::body(compressed.clone());
+    fetch.chunk = 1;
+    let (epg, guide) = run(&fetch, &[source(1, "/iptv/guide")], &chans).unwrap();
+    assert_eq!(epg.matches.by_tvg_id, 20);
+    assert_eq!(guide.bound_count(), 20);
+    assert!(guide.program_at(&key(&chans[0]), NOW).is_some());
+
+    // Truncated and corrupt XZ guides fail with a Decode parse error.
+    let truncated = compressed[..compressed.len() / 2].to_vec();
+    let mut corrupt = compressed;
+    let mid = corrupt.len() / 2;
+    corrupt[mid..].iter_mut().for_each(|b| *b ^= 0x5a);
+    for bad in [truncated, corrupt] {
+        let Err(err) = run(
+            &FakeFetch::body(bad),
+            &[source(1, "/iptv/guide.xml.xz")],
+            &chans,
+        ) else {
+            panic!("expected decode error");
+        };
+        assert!(
+            matches!(
+                &err,
+                ImportError::Parse {
+                    problem: ParseProblem::Decode(_),
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+}

@@ -1,10 +1,10 @@
 //! M3U import: streamed download (or text in memory) → [`M3uParser`].
 //!
-//! Gzip-compressed files (`.m3u.gz`, served without `Content-Encoding`) are
-//! detected by their magic bytes. Classification after parsing keeps
-//! failures apart from empty playlists: an HLS manifest, HTML/JSON error
-//! pages and all-malformed files are [`ParseProblem`]s; only a well-formed
-//! playlist without entries is [`ImportError::Empty`].
+//! Gzip- and xz-compressed files (`.m3u.gz`, `.m3u.xz`, served without
+//! `Content-Encoding`) are detected by their magic bytes. Classification after
+//! parsing keeps failures apart from empty playlists: an HLS manifest,
+//! HTML/JSON error pages and all-malformed files are [`ParseProblem`]s; only a
+//! well-formed playlist without entries is [`ImportError::Empty`].
 
 use iptv_core::import_limits::{DecodeBuffer, ImportLimits, LimitExceeded, LimitKind};
 use std::{borrow::Cow, collections::HashSet, io::Write};
@@ -14,6 +14,7 @@ use iptv_providers::content_url::LoopbackOrigin;
 use iptv_providers::m3u::{M3uParser, M3uPlaylist};
 use iptv_providers::model::{Channel, ContentKind, M3uSourceConfig, StreamLocator};
 use iptv_providers::{GroupId, HttpRequest};
+use lzma_rust2::{Action, Status, XzStream};
 
 use crate::cancel::{CancelToken, check};
 use crate::catalog::{Catalog, SourceMeta};
@@ -24,13 +25,96 @@ use crate::progress::{Phase, Progress, ProgressSink, REPORT_EVERY_BYTES};
 
 /// Leading decoded bytes kept to recognize HTML/JSON bodies.
 const SNIFF: usize = 512;
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const XZ_MAGIC: [u8; 6] = [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00];
+/// Decoder memory cap for untrusted XZ playlists (128 MiB).
+const XZ_MEM_LIMIT_KB: u32 = 128 * 1024;
+const XZ_OUT_SLICE: usize = 16 * 1024;
 
-/// Decodes (optionally gzip) and parses a playlist fed in chunks.
+struct M3uXzDecoder {
+    stream: XzStream,
+    out_buf: Vec<u8>,
+    decoded: u64,
+    limit: u64,
+}
+
+impl M3uXzDecoder {
+    fn new(limit: u64) -> Self {
+        Self {
+            stream: XzStream::new_mem_limit(true, XZ_MEM_LIMIT_KB),
+            out_buf: vec![0u8; XZ_OUT_SLICE],
+            decoded: 0,
+            limit,
+        }
+    }
+
+    fn process(
+        &mut self,
+        mut input: &[u8],
+        action: Action,
+        sniff: &mut Vec<u8>,
+        parser: &mut M3uParser,
+    ) -> Result<(), ImportError> {
+        loop {
+            let remaining = self.limit.saturating_sub(self.decoded);
+            let cap = remaining.saturating_add(1).min(XZ_OUT_SLICE as u64) as usize;
+            let res = self
+                .stream
+                .process(input, &mut self.out_buf[..cap], action)
+                .map_err(xz_error)?;
+            input = &input[res.bytes_consumed..];
+            if res.bytes_produced > 0 {
+                self.decoded = self.decoded.saturating_add(res.bytes_produced as u64);
+                LimitExceeded::check(LimitKind::DecodedBytes, self.decoded, self.limit)
+                    .map_err(limit_error)?;
+                text(sniff, parser, &self.out_buf[..res.bytes_produced])?;
+            }
+            if res.status == Status::StreamEnd {
+                if !input.is_empty() {
+                    return Err(xz_error(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "trailing data after XZ stream",
+                    )));
+                }
+                return Ok(());
+            }
+            if res.bytes_consumed == 0 && res.bytes_produced == 0 {
+                if action == Action::Finish {
+                    return Err(xz_error(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "unexpected end of XZ stream",
+                    )));
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+enum M3uStage {
+    Detect,
+    Plain,
+    Gzip(Box<MultiGzDecoder<DecodeBuffer>>),
+    Xz(Box<M3uXzDecoder>),
+}
+
+fn detect_ready(head: &[u8]) -> bool {
+    if head.len() >= XZ_MAGIC.len() {
+        return true;
+    }
+    if head.len() >= GZIP_MAGIC.len() && head.starts_with(&GZIP_MAGIC) {
+        return true;
+    }
+    let could_be_gzip = head.len() < GZIP_MAGIC.len() && GZIP_MAGIC.starts_with(head);
+    let could_be_xz = XZ_MAGIC.starts_with(head);
+    !could_be_gzip && !could_be_xz
+}
+
+/// Decodes (optionally gzip or xz) and parses a playlist fed in chunks.
 pub(crate) struct M3uFeeder {
     parser: M3uParser,
     head: Vec<u8>,
-    gzip: Option<Box<MultiGzDecoder<DecodeBuffer>>>,
-    decided: bool,
+    stage: M3uStage,
     sniff: Vec<u8>,
     /// Channels moved out of the parser as they complete (progress counts).
     taken: Vec<Channel>,
@@ -51,8 +135,7 @@ impl M3uFeeder {
             unusable_streams: 0,
             usable_groups: HashSet::new(),
             head: Vec::new(),
-            gzip: None,
-            decided: false,
+            stage: M3uStage::Detect,
             sniff: Vec::new(),
             taken: Vec::new(),
         }
@@ -63,11 +146,11 @@ impl M3uFeeder {
         self.bytes = self.bytes.saturating_add(bytes.len() as u64);
         LimitExceeded::check(LimitKind::InputBytes, self.bytes, self.limits.input_bytes)
             .map_err(limit_error)?;
-        if self.decided {
+        if !matches!(self.stage, M3uStage::Detect) {
             self.decoded(bytes)?;
         } else {
             self.head.extend_from_slice(bytes);
-            if self.head.len() >= 2 {
+            if detect_ready(&self.head) {
                 self.decide();
                 let head = std::mem::take(&mut self.head);
                 self.decoded(&head)?;
@@ -81,18 +164,22 @@ impl M3uFeeder {
     }
 
     fn decide(&mut self) {
-        self.decided = true;
-        if self.head.starts_with(&[0x1f, 0x8b]) {
-            self.gzip = Some(Box::new(MultiGzDecoder::new(DecodeBuffer::new(
+        self.stage = if self.head.starts_with(&GZIP_MAGIC) {
+            M3uStage::Gzip(Box::new(MultiGzDecoder::new(DecodeBuffer::new(
                 self.limits.decoded_bytes,
-            ))));
-        }
+            ))))
+        } else if self.head.starts_with(&XZ_MAGIC) {
+            M3uStage::Xz(Box::new(M3uXzDecoder::new(self.limits.decoded_bytes)))
+        } else {
+            M3uStage::Plain
+        };
     }
 
     fn decoded(&mut self, bytes: &[u8]) -> Result<(), ImportError> {
-        match &mut self.gzip {
-            None => text(&mut self.sniff, &mut self.parser, bytes)?,
-            Some(gz) => {
+        match &mut self.stage {
+            M3uStage::Detect => unreachable!(),
+            M3uStage::Plain => text(&mut self.sniff, &mut self.parser, bytes)?,
+            M3uStage::Gzip(gz) => {
                 // Small slices bound the inflated buffer.
                 for piece in bytes.chunks(16 * 1024) {
                     gz.write_all(piece).map_err(|e| {
@@ -104,24 +191,33 @@ impl M3uFeeder {
                     text(&mut self.sniff, &mut self.parser, &out)?;
                 }
             }
+            M3uStage::Xz(xz) => {
+                xz.process(bytes, Action::Run, &mut self.sniff, &mut self.parser)?;
+            }
         }
         Ok(())
     }
 
     pub fn finish(mut self) -> Result<(M3uPlaylist, Vec<u8>, usize), ImportError> {
-        if !self.decided {
+        if matches!(self.stage, M3uStage::Detect) {
             self.decide();
             let head = std::mem::take(&mut self.head);
             self.decoded(&head)?;
         }
-        if let Some(mut gz) = self.gzip.take() {
-            gz.try_finish().map_err(|e| {
-                gz.get_ref()
-                    .limit_error()
-                    .map_or_else(|| gzip_error(e), limit_error)
-            })?;
-            let out = gz.get_mut().take();
-            text(&mut self.sniff, &mut self.parser, &out)?;
+        match std::mem::replace(&mut self.stage, M3uStage::Plain) {
+            M3uStage::Gzip(mut gz) => {
+                gz.try_finish().map_err(|e| {
+                    gz.get_ref()
+                        .limit_error()
+                        .map_or_else(|| gzip_error(e), limit_error)
+                })?;
+                let out = gz.get_mut().take();
+                text(&mut self.sniff, &mut self.parser, &out)?;
+            }
+            M3uStage::Xz(mut xz) => {
+                xz.process(&[], Action::Finish, &mut self.sniff, &mut self.parser)?;
+            }
+            M3uStage::Detect | M3uStage::Plain => {}
         }
         let mut playlist = self.parser.finish();
         if let Some(error) = playlist.error {
@@ -202,6 +298,13 @@ fn gzip_error(e: std::io::Error) -> ImportError {
     ImportError::parse(
         Step::Playlist,
         ParseProblem::Decode(format!("corrupt gzip playlist: {e}")),
+    )
+}
+
+fn xz_error(e: std::io::Error) -> ImportError {
+    ImportError::parse(
+        Step::Playlist,
+        ParseProblem::Decode(format!("corrupt xz playlist: {e}")),
     )
 }
 
