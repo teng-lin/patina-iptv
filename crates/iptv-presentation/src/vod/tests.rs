@@ -1776,12 +1776,18 @@ fn losing_title_authorization_clears_the_details_and_episode_by_identity() {
     let details = series_details(2);
     let key = details.item.key.clone();
     screen.show_details(details);
-    screen.close_blocked_details(&card("other").key);
+    let generation = screen.begin_operation();
+    assert!(screen.close_blocked_details(&card("other").key).is_none());
     assert_eq!(screen.control, Control::Play);
     assert!(screen.episode.is_some());
 
-    screen.close_blocked_details(&key);
+    assert!(matches!(
+        screen.close_blocked_details(&key),
+        Some(BackOutcome::Stay)
+    ));
     assert!(screen.open);
+    assert!(!screen.busy);
+    assert!(!screen.accepts_reply(generation));
     assert_eq!(screen.focused, Some(key));
     assert!(screen.details.is_none());
     assert!(screen.episode.is_none());

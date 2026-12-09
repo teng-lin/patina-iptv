@@ -1086,12 +1086,14 @@ impl Screen {
             }
         }
     }
-    /// Close the details page when its title lost authorization.
-    pub fn close_blocked_details(&mut self, denied: &Key) {
+    /// Close the details page when its title lost authorization and report
+    /// whether the catalog needs to reload.
+    pub fn close_blocked_details(&mut self, denied: &Key) -> Option<BackOutcome> {
         if self.details.as_ref().is_some_and(|d| &d.item.key == denied) {
-            self.details = None;
             self.episode = None;
-            self.control = Control::Catalog;
+            Some(self.back())
+        } else {
+            None
         }
     }
 
