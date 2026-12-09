@@ -170,9 +170,8 @@ fn recycled_playlist_and_guide_rows_keep_their_content_and_actions() {
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
     std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
-        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -442,9 +441,8 @@ fn multiview_picker_expansion_preserves_the_guides_category_and_saved_expansion(
         .set("general.resume_last_channel", Value::Bool(false))
         .unwrap();
     std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -2182,9 +2180,8 @@ fn automatic_join_keeps_account_format_limit_and_the_original_guide_job_and_time
     settings.set("guide.switch_delay", Value::secs(0)).unwrap();
     std::fs::write(dir.join("settings.json"), settings.to_json_string()).unwrap();
     let (server, accounts, guides, release) = delayed_account(false);
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();

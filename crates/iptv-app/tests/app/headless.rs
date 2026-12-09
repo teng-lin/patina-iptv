@@ -413,7 +413,6 @@ mod panic_guard_tests {
     use nsh_core::{
         element::{Root, effect, signal},
         prelude::*,
-        time::Clock,
     };
     use nsh_engine::EngineConfig;
 
@@ -499,9 +498,8 @@ mod panic_guard_tests {
     #[test]
     fn app_headless_fails_on_caught_timer_panic() {
         let err = catch_unwind(AssertUnwindSafe(|| {
-            let mut config = EngineConfig::new(Root::of::<TimerPanicApp>());
-            config.clock = Clock::manual(std::time::SystemTime::now());
-            let mut app = Headless::start(config).unwrap();
+            let config = EngineConfig::new(Root::of::<TimerPanicApp>());
+            let mut app = Headless::start_controlled(config).unwrap();
             app.wait_for("text:Timer armed").unwrap();
             app.run_for(Duration::from_millis(100)).unwrap();
         }))

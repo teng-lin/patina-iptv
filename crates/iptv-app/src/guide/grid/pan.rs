@@ -428,8 +428,7 @@ mod tests {
         let root = nsh_core::element::Root::of::<TouchFixture>();
         let mut config = nsh_engine::EngineConfig::new(root);
         config.clock = crate::host::manual_test_clock();
-        let mut app = crate::test_support::headless::Headless::start(config).unwrap();
-        app.pause_clock().unwrap();
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("id:timeline").unwrap();
         let delta = Point::new(px(-200.0), px(0.0));
 

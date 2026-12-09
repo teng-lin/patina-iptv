@@ -659,10 +659,10 @@ fn a_desktop_key_remapped_to_select_repeats_only_outside_the_guide_grid() {
     assert_eq!(iptv_app::keyboard_repeats("down"), Some(false));
 
     step(app.press_key("down"));
-    step(app.wait_outside_advancing(
+    step(app.run_until(
         "the remapped key starts preview playback",
         Duration::from_secs(5),
-        || iptv_app::player_has_source(0),
+        |_| iptv_app::player_has_source(0),
     ));
     assert!(shows(app, "id:guide-preview"));
     step(app.press_key("down"));
@@ -732,7 +732,6 @@ fn long_ok_rapid_taps_and_a_surface_change_during_a_hold() {
 
     // A press that started on the guide must not open the play bar after
     // a touch takes the video full screen.
-    step(app.pause_clock());
     step(app.press("id:guide-ui >> label:Local B"));
     plays(app, &lifetime, "http://example.test/b", 2);
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
@@ -992,8 +991,6 @@ fn a_press_belongs_to_its_owner_and_a_prompt_takes_its_keys() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
-    // Only explicit clock advances count toward a held key's duration.
-    step(app.pause_clock());
 
     // OK held in the guide while a tap on Local C opens its PIN prompt; OK
     // goes up while the prompt shows; the prompt is canceled before the
@@ -1181,7 +1178,6 @@ fn a_back_or_ok_held_into_a_pin_prompt_stays_cut_short() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
-    step(app.pause_clock());
 
     // Back down in the guide, a tap opens Local C's PIN prompt, Back goes
     // up under it: Android's Back on that release does not dismiss the
@@ -1266,7 +1262,6 @@ fn touch_around_a_held_key_leaves_it_cut_short_and_back_with_its_prompt() {
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
     plays(app, &lifetime, "http://example.test/a", 1);
-    step(app.pause_clock());
     let swallowed = "released after a long back; no step back";
     let on_channels = "key=right phase=Down ctx=Guide";
 
@@ -1392,10 +1387,12 @@ fn a_zap_or_menu_during_a_hold_does_not_cut_it_short_or_restart_it() {
     step(app.run_for(Duration::from_millis(1_500)));
     // The zap finishes on a worker. Waiting for it must leave the held key
     // at 1,500 ms, even if the worker is slow to publish its result.
-    app.wait_until_fixed_clock("the queued channel opens", Duration::from_secs(10), |_| {
-        source(&lifetime).as_deref() == Some("http://example.test/b")
-            && iptv_app::player_opens(0) >= 2
-    });
+    step(
+        app.wait_outside("the queued channel opens", Duration::from_secs(10), || {
+            source(&lifetime).as_deref() == Some("http://example.test/b")
+                && iptv_app::player_opens(0) >= 2
+        }),
+    );
     assert_eq!(iptv_app::player_opens(0), 2);
     assert!(shows(app, "id:player-card"), "the held key keeps the card");
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
@@ -1632,13 +1629,14 @@ fn fullscreen_channel_browse_shows_logos_and_skips_hidden_builtin_categories() {
     // The tab marked selected is the list shown: the group the focus
     // rests on (`GROUP_REST`).
     step(app.remote_tap(RemoteKey::Up));
-    step(app.wait(Duration::from_millis(500)));
+    step(app.run_for(Duration::from_millis(500)));
     assert!(selected(app, "guide-groups >> role:tab[Sport]"));
     step(app.remote_tap(RemoteKey::Down));
-    step(app.wait(Duration::from_millis(500)));
+    step(app.run_for(Duration::from_millis(500)));
     assert!(selected(app, "guide-groups >> role:tab[News]"));
     step(app.remote_tap(RemoteKey::Right));
     step(app.remote_tap(RemoteKey::Ok));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("text:▶"));
     step(app.remote_tap(RemoteKey::Ok));
 
@@ -1650,6 +1648,7 @@ fn fullscreen_channel_browse_shows_logos_and_skips_hidden_builtin_categories() {
     hidden(app, player_groups);
     step(app.wait_until("player artwork", Duration::from_secs(5), has_logo));
     step(app.remote_tap(RemoteKey::Down));
+    step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for("id:channel-list >> text:/Local C/"));
     assert!(selected(app, "channel-list-groups >> role:tab[Sport]"));
     step(
@@ -1845,6 +1844,7 @@ fn player_browse_without_any_categories_keeps_the_channel_list() {
     );
     let app = &mut fixture.app;
     step(app.remote_tap(RemoteKey::Ok));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("text:▶"));
     step(app.remote_tap(RemoteKey::Ok));
     step(app.remote_tap(RemoteKey::Left));
@@ -1853,6 +1853,7 @@ fn player_browse_without_any_categories_keeps_the_channel_list() {
     assert!(!shows(app, "id:channel-list-groups"));
     step(app.remote_tap(RemoteKey::Down));
     step(app.remote_tap(RemoteKey::Ok));
+    step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("id:channel-list >> text:/Local B.*▶/"));
 }
 
@@ -1885,6 +1886,11 @@ fn time_taps(app: &mut crate::Headless, key: RemoteKey, presses: usize) -> Vec<u
 fn median(mut samples: Vec<u128>) -> u128 {
     samples.sort_unstable();
     samples[samples.len() / 2]
+}
+
+fn step_group_down(app: &mut crate::Headless) {
+    step(app.remote_tap(RemoteKey::Down));
+    step(app.run_for(Duration::from_millis(500)));
 }
 
 /// #495: in the player's channel list, a step through the groups column
@@ -1921,8 +1927,7 @@ fn group_steps_keep_up_with_the_keys() {
         if selected(app, "channel-list-groups >> role:tab[Generated 00]") {
             break;
         }
-        step(app.remote_tap(RemoteKey::Down));
-        step(app.wait(Duration::from_millis(500)));
+        step_group_down(app);
     }
     assert!(selected(
         app,
@@ -1931,7 +1936,7 @@ fn group_steps_keep_up_with_the_keys() {
     let groups = time_taps(app, RemoteKey::Down, 20);
     // The list waits for the focus to rest (`GROUP_REST`), longer than
     // quick separate presses are apart.
-    step(app.wait(Duration::from_millis(150)));
+    step(app.run_for(Duration::from_millis(150)));
     assert!(shows(app, "id:channel-list >> text:/Generated 00-000/"));
     assert!(!selected(
         app,
@@ -1939,6 +1944,7 @@ fn group_steps_keep_up_with_the_keys() {
     ));
     // Every step moved the focus: resting, the list of the 20th group on
     // shows.
+    step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for("id:channel-list >> text:/Generated 20-000/"));
     assert!(selected(
         app,
@@ -1982,27 +1988,28 @@ fn guide_group_steps_keep_up_with_the_keys() {
         if selected(app, "guide-groups >> role:tab[Generated 00]") {
             break;
         }
-        step(app.remote_tap(RemoteKey::Down));
-        step(app.wait(Duration::from_millis(500)));
+        step_group_down(app);
     }
     step(app.wait_for("id:guide-ui >> text:/Generated 00-000/"));
     let groups = time_taps(app, RemoteKey::Down, 20);
     // The guide waits for the focus to rest (`GROUP_REST`), longer than
     // quick separate presses are apart: it still shows the first group, and
     // the focused tab is not marked selected (the list shown) yet.
-    step(app.wait(Duration::from_millis(150)));
+    step(app.run_for(Duration::from_millis(150)));
     assert!(shows(app, "id:guide-ui >> text:/Generated 00-000/"));
     assert!(!selected(app, "guide-groups >> role:tab[Generated 20]"));
     // Every step moved the focus: resting, the guide shows the 20th group.
+    step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for("id:guide-ui >> text:/Generated 20-000/"));
     assert!(selected(app, "guide-groups >> role:tab[Generated 20]"));
     // Each step restarts the wait: 350 ms after the first of two steps 200
     // ms apart, the guide still shows the group it rested on.
     step(app.remote_tap(RemoteKey::Down));
-    step(app.wait(Duration::from_millis(200)));
+    step(app.run_for(Duration::from_millis(200)));
     step(app.remote_tap(RemoteKey::Down));
-    step(app.wait(Duration::from_millis(150)));
+    step(app.run_for(Duration::from_millis(150)));
     assert!(shows(app, "id:guide-ui >> text:/Generated 20-000/"));
+    step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for("id:guide-ui >> text:/Generated 22-000/"));
     // Quick steps, then Right and OK at once: the group the focus is on.
     for _ in 0..3 {
@@ -2020,9 +2027,10 @@ fn guide_group_steps_keep_up_with_the_keys() {
     }
     step(app.wait_for(&format!("{header} >> text:/Generated 25-003/")));
     hold(app, RemoteKey::Left, 700, true);
-    step(app.wait(Duration::from_millis(500)));
+    step(app.run_for(Duration::from_millis(500)));
     step(app.remote_tap(RemoteKey::Down));
     assert!(shows(app, &format!("{header} >> text:/Generated 25-003/")));
+    step(app.run_for(Duration::from_millis(400)));
     step(app.wait_for(&format!("{header} >> text:/Generated 26-000/")));
     if std::env::var_os("IPTV_CHANNEL_LIST_TIMING").is_some() {
         eprintln!(
@@ -2057,18 +2065,15 @@ fn a_zap_during_a_group_step_stays_in_the_focused_group() {
         if selected(app, "guide-groups >> role:tab[Generated 00]") {
             break;
         }
-        step(app.remote_tap(RemoteKey::Down));
-        step(app.wait(Duration::from_millis(500)));
+        step_group_down(app);
     }
     assert!(selected(app, "guide-groups >> role:tab[Generated 00]"));
     // Down, then at once a zap: Generated 01's list, not Generated 00's.
     step(app.remote_tap(RemoteKey::Down));
     step(app.remote_tap(RemoteKey::ChannelDown));
-    step(
-        app.wait_outside_advancing("a zap", Duration::from_secs(10), || {
-            source(&lifetime).is_some()
-        }),
-    );
+    step(app.run_until("a zap", Duration::from_secs(10), |_| {
+        source(&lifetime).is_some()
+    }));
     let zapped = source(&lifetime).unwrap();
     assert!(zapped.starts_with("http://example.test/g1/"), "{zapped}");
 }
@@ -2108,9 +2113,9 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
     let timer_longs_before = logged("iptv long press by timer:");
     let multiview_opens_before = logged("iptv multiview: open");
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 500));
-    step(app.wait(Duration::from_millis(390)));
+    step(app.run_for(Duration::from_millis(390)));
     step(app.queue_remote_phase_timed(RemoteKey::Ok, KeyPhase::Up, 501));
-    step(app.wait(Duration::from_millis(20)));
+    step(app.run_for(Duration::from_millis(20)));
     assert_eq!(logged("iptv multiview: open"), multiview_opens_before + 1);
     assert_eq!(logged("iptv long press by timer:"), timer_longs_before);
     // Close the multiview channel picker, then exit multiview back to fullscreen.
@@ -2127,11 +2132,11 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
     //    `iptv_nav::NO_REPEAT_HOLD_FALLBACK_MS`).
     focus_multiview(app);
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 2_000));
-    step(app.wait(Duration::from_millis(
+    step(app.run_for(Duration::from_millis(
         400 + iptv_nav::NO_REPEAT_HOLD_FALLBACK_MS - 1,
     )));
     step(app.queue_remote_phase_timed(RemoteKey::Ok, KeyPhase::Up, 2_001));
-    step(app.wait(Duration::from_millis(50)));
+    step(app.run_for(Duration::from_millis(50)));
     assert_eq!(logged("iptv multiview: open"), multiview_opens_before + 2);
     assert_eq!(logged("iptv long press by timer:"), timer_longs_before);
     step(app.back());
@@ -2146,7 +2151,7 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
     //    timer (a press with source timestamps waits for a repeat first).
     assert!(!shows(app, "id:play-bar-layer"));
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 3_000));
-    step(app.wait(PAST_TIMED_FALLBACK));
+    step(app.run_for(PAST_TIMED_FALLBACK));
     assert!(
         shows(app, "id:play-bar-layer"),
         "real non-repeating hold must fire before release"
@@ -2160,11 +2165,11 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
     //    invalidates the pending hold without synthesizing a tap, and a
     //    subsequent press of the same key works normally once Active returns.
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 4_000));
-    step(app.wait(Duration::from_millis(100)));
+    step(app.run_for(Duration::from_millis(100)));
     step(app.set_environment("window focus lost", |e| {
         e.lifecycle = nsh_core::platform::Lifecycle::Inactive;
     }));
-    step(app.wait(PAST_TIMED_FALLBACK));
+    step(app.run_for(PAST_TIMED_FALLBACK));
     assert!(
         !shows(app, "id:play-bar-layer"),
         "leaving Active must not synthesize a tap or fire a hold"
@@ -2183,12 +2188,12 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
 
     // 5. Cancellation when the input surface changes while a hold is pending.
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 6_000));
-    step(app.wait(Duration::from_millis(100)));
+    step(app.run_for(Duration::from_millis(100)));
     // Opening the play bar via touch/Menu changes the surface from Video to Strip.
     step(app.remote_tap(RemoteKey::Menu));
     step(app.wait_for("id:play-bar-layer"));
     let timer_longs_mid = logged("iptv long press by timer:");
-    step(app.wait(PAST_TIMED_FALLBACK));
+    step(app.run_for(PAST_TIMED_FALLBACK));
     assert_eq!(
         logged("iptv long press by timer:"),
         timer_longs_mid,
@@ -2200,9 +2205,9 @@ fn source_timestamps_and_cancellation_prevent_late_taps_from_becoming_holds() {
 
     // 7. Focus loss while a hold decision is pending clears the hold and its timer.
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 7_000));
-    step(app.wait(Duration::from_millis(100)));
+    step(app.run_for(Duration::from_millis(100)));
     step(app.remote_blur());
-    step(app.wait(PAST_TIMED_FALLBACK));
+    step(app.run_for(PAST_TIMED_FALLBACK));
     assert!(
         !shows(app, "id:play-bar-layer"),
         "focus loss must cancel a pending hold without synthesizing a tap"
@@ -2246,7 +2251,7 @@ fn a_timed_hold_waits_for_a_repeat_and_a_late_tap_stays_a_tap() {
     //    opens the play bar).
     let before = ok_decisions();
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 10_000));
-    step(app.wait(Duration::from_millis(450)));
+    step(app.run_for(Duration::from_millis(450)));
     assert!(
         !shows(app, "id:play-bar-layer"),
         "the hold timer must not decide a timed press at the threshold"
@@ -2255,7 +2260,7 @@ fn a_timed_hold_waits_for_a_repeat_and_a_late_tap_stays_a_tap() {
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Up, 10_001));
     assert!(shows(app, "id:play-bar-layer"), "the late release is a tap");
     assert_eq!(ok_decisions(), (before.0 + 1, before.1, before.2));
-    step(app.wait(PAST_TIMED_FALLBACK));
+    step(app.run_for(PAST_TIMED_FALLBACK));
     assert_eq!(ok_decisions(), (before.0 + 1, before.1, before.2));
     close_play_bar(app);
 
@@ -2287,10 +2292,10 @@ fn a_timed_hold_waits_for_a_repeat_and_a_late_tap_stays_a_tap() {
     //    fallback timer decides it while the key is still down.
     let before = ok_decisions();
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 30_000));
-    step(app.wait(Duration::from_millis(450)));
+    step(app.run_for(Duration::from_millis(450)));
     assert!(!shows(app, "id:play-bar-layer"));
     assert_eq!(ok_decisions(), before);
-    step(app.wait(PAST_TIMED_FALLBACK - Duration::from_millis(450)));
+    step(app.run_for(PAST_TIMED_FALLBACK - Duration::from_millis(450)));
     assert!(
         shows(app, "id:play-bar-layer"),
         "the fallback decides the hold"
@@ -2304,9 +2309,9 @@ fn a_timed_hold_waits_for_a_repeat_and_a_late_tap_stays_a_tap() {
     //    hold at the threshold, and the late release does nothing more.
     let before = ok_decisions();
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
-    step(app.wait(Duration::from_millis(399)));
+    step(app.run_for(Duration::from_millis(399)));
     assert!(!shows(app, "id:play-bar-layer"));
-    step(app.wait(Duration::from_millis(51)));
+    step(app.run_for(Duration::from_millis(51)));
     assert!(shows(app, "id:play-bar-layer"), "untimed: timer at 400 ms");
     assert_eq!(ok_decisions(), (before.0, before.1 + 1, before.2));
     step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
@@ -2375,7 +2380,7 @@ fn repeat_near_non_default_long_press_threshold_uses_source_timestamps() {
 
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 1_000));
     // Past the default 400 ms, but 1 ms before the configured 600 ms threshold.
-    step(app.wait(Duration::from_millis(450)));
+    step(app.run_for(Duration::from_millis(450)));
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Repeat, 1_599));
     assert!(
         !shows(app, "id:play-bar-layer"),
@@ -2396,7 +2401,7 @@ fn repeat_near_non_default_long_press_threshold_uses_source_timestamps() {
     // threshold, with no repeat: a tap, not a hold.
     let before = ok_decisions();
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 5_000));
-    step(app.wait(Duration::from_millis(650)));
+    step(app.run_for(Duration::from_millis(650)));
     assert!(!shows(app, "id:play-bar-layer"));
     assert_eq!(ok_decisions(), before);
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Up, 5_001));
@@ -2409,9 +2414,9 @@ fn repeat_near_non_default_long_press_threshold_uses_source_timestamps() {
     let fallback = 600 + iptv_nav::NO_REPEAT_HOLD_FALLBACK_MS;
     let before = ok_decisions();
     step(app.remote_phase_timed(RemoteKey::Ok, KeyPhase::Down, 9_000));
-    step(app.wait(Duration::from_millis(fallback - 10)));
+    step(app.run_for(Duration::from_millis(fallback - 10)));
     assert!(!shows(app, "id:play-bar-layer"));
-    step(app.wait(Duration::from_millis(60)));
+    step(app.run_for(Duration::from_millis(60)));
     assert!(
         shows(app, "id:play-bar-layer"),
         "the fallback decides the hold"

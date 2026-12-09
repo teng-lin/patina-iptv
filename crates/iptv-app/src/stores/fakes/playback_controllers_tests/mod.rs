@@ -385,7 +385,7 @@ pub(crate) fn run_headless_async(
         nsh_core::geometry::Points(720.0),
     );
     config.clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
-    let mut app = crate::test_support::headless::Headless::start(config).unwrap();
+    let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
     app.wait_for_within("text:AsyncHost ready", HOST_WAIT)
         .unwrap();
     if let Some(payload) = lock(&ASYNC_PANIC).take() {
@@ -418,7 +418,7 @@ pub(crate) fn run_headless_timer(
         nsh_core::geometry::Points(720.0),
     );
     config.clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
-    let mut app = crate::test_support::headless::Headless::start(config).unwrap();
+    let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
     app.wait_for_within("text:TimerHost ready", HOST_WAIT)
         .unwrap();
     if let Some(payload) = lock(&TIMER_PANIC).take() {

@@ -20,7 +20,7 @@
 
 use crate::AppHeadlessExt;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use crate::headless::Headless;
 use crate::personalization::step;
@@ -368,11 +368,9 @@ fn ipad_guide_keeps_the_focused_channel_and_the_preview_in_every_window() {
     // Play B in the preview by a hardware keyboard, then focus C.
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(
-        app.wait_outside_advancing("B plays in the preview", WAIT, || {
-            iptv_app::player_has_source(0)
-        }),
-    );
+    step(app.run_until("B plays in the preview", WAIT, |_| {
+        iptv_app::player_has_source(0)
+    }));
     step(app.press_key("down"));
     assert!(channel_selected(app, "Local C"));
     let opens = iptv_app::player_opens(0);
@@ -507,13 +505,12 @@ fn show_bar(app: &mut Headless) {
 fn ipad_app() -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(LANDSCAPE.0), px(LANDSCAPE.1)),
-        // Resizing and inspecting the layout can cross the play bar's idle
-        // deadline on a slow runner. Keep the engine clock under test control.
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     ipad(&mut config.environment);
-    Headless::start(config).unwrap()
+    // Resizing and inspecting the layout can cross the play bar's idle
+    // deadline on a slow runner. Keep the engine clock under test control.
+    Headless::start_controlled(config).unwrap()
 }
 
 #[test]

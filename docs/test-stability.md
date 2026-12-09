@@ -12,17 +12,22 @@ sweeps.
 ## Core Rules
 
 1. **Wait on the exact interactive target and its state, not its container or text child.**
-   - Mounting a container (`id:vod-screen`, `id:guide-groups`, `id:menu-panel`) does not mean its async SQLite/EPG data has populated.
-   - Disabled/busy state lives on the control (`role:menuitem[Open in new window]`, `id:play-bar-cast`), not on an inner `text:` child.
+   - `press`, `long_press`, `drag`, and `drag_and_hold` wait for their target (and enabled state for presses) on a paused clock before dispatching once; use `press_now` for negative assertions or optional-control probes.
+   - For assertions, mounting a container (`id:vod-screen`, `id:guide-groups`, `id:menu-panel`) does not mean its async SQLite/EPG data has populated, and disabled/busy state lives on the control (`role:menuitem[Open in new window]`, `id:play-bar-cast`), not an inner `text:` child.
    - Upstream NSH `settle()` returns in `<1 ms` once the NSH engine is idle and does **not** wait for Patina's background Tokio, SQLite, player, or host workers.
 2. **Wait on non-UI state with `Headless::wait_outside`, never `wait_until(..., |_| ...)`.**
    - `wait_until` only re-evaluates when the UI emits a batch; polling fakes, stores, or native hosts with an unused `Screen` hangs on an idle screen.
-3. **Never advance a manual app clock while waiting on an async worker.**
-   - **These hold a manual clock still:** `wait_outside`, `wait_for_fixed_clock`, `wait_for_within_fixed_clock`, `wait_for_gone_fixed_clock`, `wait_until_fixed_clock`, and `try_wait_until_fixed_clock`. The `*_fixed_clock` waits need a manual clock and panic without one.
-   - **These move it:** `wait_for`, `wait_for_within`, `wait_for_gone`, and `wait_until` (up to 100 ms per look), and `wait_outside_advancing` (one frame per look). They can spend their whole timeout of app time in well under a second of real time, so an active UI timer (400 ms long-press, 3–5 s play bar, 4.8 s rate-match dwell) can expire mid-scenario.
-   - After `app.pause_clock()`, only explicit steps such as `run_for` and `fast_forward` move the clock, so `wait_for` and `wait_until` are safe too. Prefer this when a key is held or a timer must not fire across several steps.
-   - When the awaited work itself sleeps on app time (an import's progress loop), use `wait_until_paced` or `wait_outside_paced`.
-   - Advance known app timers explicitly (`app.run_for(known_delay)` once), then wait with the clock still.
+3. **Start tests with `Headless::start_controlled(config)` so app time moves only when the test asks.**
+   - `start_controlled` installs a manual clock (if none was set) and pauses it immediately. All waits (`wait_for`, `wait_for_within`, `wait_for_gone`, `wait_until`, `wait_outside`, `wait_for_dialog`) wait in real time and leave app time fixed, so unrelated app timers (400 ms long-press, 3–5 s play bar, 4.8 s rate-match dwell) never expire mid-scenario.
+   - Advance known app timers or animations explicitly with `run_for(duration)` (or `fast_forward(duration)`). `app.wait(t)` only passes real time on a controlled clock.
+   - When the awaited work itself sleeps on app time (such as an import's progress loop), use `run_until` or `wait_for_import`.
+   - Sockets, SQLite, and Tokio timers still run on real time: wait for their results with `wait_for` or `wait_outside`, never by advancing app time.
+
+   | To wait for | Use |
+   | --- | --- |
+   | Something on screen | `wait_for`, `wait_for_within`, `wait_for_gone`, `wait_until` |
+   | Something outside the screen | `wait_outside` |
+   | App time to pass | `run_for`, `run_until` (or `wait_for_import` for imports) |
 4. **Never wait on controls or text already mounted before the action.**
    - Wait for the previous overlay/spinner/toast to disappear (`wait_for_gone`), or for a unique post-transition identity, text, or count.
    - Beware permanent wrapper IDs (e.g. `id:parental-layer` stays mounted while its visibility toggles; wait for `id:parental-layer >> text:Enter parental PIN` or `id:parental-card` to leave instead).
@@ -79,21 +84,23 @@ sweeps.
 - **Historical examples:** `guide_player_windows.rs`, `desktop_workflows.rs`, `pip_control.rs`, `parental.rs`, `multiview_heard.rs`, `cov_mpv_pip_window.rs`.
 
 ### 3. Manual clock advancing while waiting on async workers (`iptv-app`)
-- **Symptom:** On a manual clock, `wait_for`, `wait_until`, `wait_outside_advancing`, or `for _ in 0..N { run_for(100ms) }` spins simulated app time faster than real workers complete, exhausting the wait budget or expiring unrelated app timers (400 ms long-press, 5 s play bar auto-hide, 4.8 s rate-match dwell).
+- **Symptom:** On an unpaused manual clock or in a `for _ in 0..N { run_for(100ms) }` loop, waiting spins simulated app time faster than real workers complete, exhausting the wait budget or expiring unrelated app timers (400 ms long-press, 5 s play bar auto-hide, 4.8 s rate-match dwell).
 - **Anti-pattern:**
   ```rust
+  let mut app = Headless::start(manual_config).unwrap();
   step(app.remote_phase(RemoteKey::Ok, KeyPhase::Down));
   step(app.press("id:guide-ui >> label:Local C"));
   step(app.run_for(Duration::from_millis(300)));
-  step(app.wait_for(PIN)); // advances manual clock past 400 ms long-press!
+  step(app.wait_for(PIN)); // unpaused manual clock advances past 400 ms long-press!
   step(app.remote_phase(RemoteKey::Ok, KeyPhase::Up));
   ```
 - **Preferred:**
   ```rust
-  step(app.wait_for_fixed_clock(PIN));
+  let mut app = Headless::start_controlled(config).unwrap();
+  // ...
+  step(app.wait_for(PIN)); // controlled clock stays frozen while waiting in real time
   ```
-  `wait_until` is not a substitute: it moves the clock just as `wait_for` does.
-  For debounce/switch-delay waits, advance once (`app.run_for(Duration::from_millis(300))`), then wait at fixed app time with `app.wait_outside(...)`.
+  For debounce/switch-delay waits, advance once (`app.run_for(Duration::from_millis(300))`), then wait at fixed app time with `app.wait_outside(...)`. For work that sleeps on app time (like an import progress loop), use `app.run_until(...)` or `app.wait_for_import(...)`.
 - **Historical examples:** `tv_remote_journey.rs`, `rate_match.rs`.
 
 ### 4. Stale-state waits & premature baselines (`iptv-app`)
@@ -132,7 +139,7 @@ sweeps.
 - **Source-scanning stability ratchets** live in `crates/iptv-app/tests/app/architecture/stability.rs` and run in `architecture::`:
   - `wait_until_never_ignores_screen`
   - `app_tests_start_headless_through_wrapper`
-  - Shrink-only caps on `wait_outside_advancing`, `thread::sleep`, and `clock_moving_wait_loops` (lower the constant whenever you remove occurrences).
+  - Shrink-only caps on `system_clock_headless_start_files_only_shrink`, `thread::sleep`, and `clock_moving_wait_loops` (shrink the list/constant whenever you convert files or remove occurrences).
 - **Boundary-delay testing:** Reproduce and verify async boundary races locally with:
   ```bash
   IPTV_TEST_BOUNDARY_DELAY_MS=250 IPTV_TEST_BOUNDARY_DELAY_OPERATION=<seam> \

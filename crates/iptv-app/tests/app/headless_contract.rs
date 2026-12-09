@@ -144,6 +144,23 @@ fn LongPressOnlyApp() -> impl IntoElement {
     )
 }
 
+#[component]
+fn SplashApp() -> impl IntoElement {
+    let splash = signal(true);
+    let _timer = set_timeout(Duration::from_millis(150), move || {
+        splash.set(false);
+    });
+    view()
+        .child(when(
+            move || !splash.get(),
+            || view().child(text("Splash cleared")),
+        ))
+        .child(when(
+            move || splash.get(),
+            || view().test_id("startup-splash").child(text("Loading")),
+        ))
+}
+
 #[test]
 fn settle_returns_while_worker_is_still_held() {
     let release = install_worker_gate();
@@ -412,4 +429,78 @@ fn long_press_on_long_press_only_target_dispatches_promptly() {
     );
     app.wait_for("text:Long pressed").unwrap();
     assert!(app.shows("Long pressed"));
+}
+
+#[test]
+fn start_controlled_installs_and_pauses_manual_clock() {
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<ShortTimerApp>())).unwrap();
+    assert!(
+        app.clock().is_manual(),
+        "start_controlled must install a manual clock when config uses the system clock"
+    );
+    app.wait_for("text:Waiting").unwrap();
+    let app_start = app.clock().now();
+    let err = app
+        .wait_for_within("text:Timer fired", Duration::from_millis(80))
+        .expect_err("paused clock wait must not fire a 10 ms app timer");
+    assert!(err.contains("never happened"), "unexpected error: {err}");
+    assert_eq!(
+        app.clock().now(),
+        app_start,
+        "start_controlled must keep app time frozen during waits"
+    );
+
+    app.run_for(Duration::from_millis(10)).unwrap();
+    app.wait_for("text:Timer fired").unwrap();
+    assert!(app.shows("Timer fired"));
+
+    // Caller-provided manual clocks are preserved.
+    let mut custom = EngineConfig::new(Root::of::<StaticApp>());
+    custom.clock = Clock::manual(SystemTime::UNIX_EPOCH);
+    let custom_app = Headless::start_controlled(custom).unwrap();
+    assert_eq!(custom_app.clock().unix_ms(), 0.0);
+}
+
+#[test]
+fn run_until_advances_app_time_step_by_step_up_to_limit() {
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<ShortTimerApp>())).unwrap();
+    app.wait_for("text:Waiting").unwrap();
+    let before = app.clock().now();
+    app.run_until("short timer fires", Duration::from_millis(250), |screen| {
+        screen.shows("Timer fired")
+    })
+    .unwrap();
+    let moved = app.clock().now().saturating_duration_since(before);
+    assert!(
+        moved > Duration::ZERO && moved <= crate::headless::PROGRESS_FRAME,
+        "expected run_until to fire the 10 ms timer in one step, moved {moved:?}"
+    );
+
+    let mut steady =
+        Headless::start_controlled(EngineConfig::new(Root::of::<StaticApp>())).unwrap();
+    steady.wait_for("text:Steady").unwrap();
+    let start = steady.clock().now();
+    let limit = Duration::from_millis(200);
+    let err = steady
+        .run_until("never happens", limit, |screen| screen.shows("Never"))
+        .expect_err("run_until must fail once max_app_time is exhausted");
+    assert!(
+        err.contains("never happened in 200 ms of app time"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        steady.clock().now().saturating_duration_since(start),
+        limit,
+        "run_until must stop at exactly max_app_time"
+    );
+}
+
+#[test]
+fn controlled_first_wait_clears_startup_splash_via_run_until() {
+    let mut app = Headless::start_controlled(EngineConfig::new(Root::of::<SplashApp>())).unwrap();
+    app.wait_for("text:Splash cleared").unwrap();
+    assert!(app.shows("Splash cleared"));
+    assert!(!app.screen().matches("id:startup-splash").unwrap());
 }

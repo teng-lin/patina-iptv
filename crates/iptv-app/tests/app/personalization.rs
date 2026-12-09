@@ -177,7 +177,11 @@ pub(super) fn launch_playlist(
         config.clock = nsh_core::time::Clock::manual(SystemTime::now());
     }
     configure(&mut config);
-    let mut app = Headless::start(config).unwrap();
+    let mut app = if config.clock.is_manual() {
+        Headless::start_controlled(config).unwrap()
+    } else {
+        Headless::start(config).unwrap()
+    };
     setup(&mut app);
     step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
     Fixture {

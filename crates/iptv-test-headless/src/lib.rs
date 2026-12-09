@@ -25,7 +25,7 @@ pub const IMPORT: Duration = Duration::from_secs(20);
 /// The app time an import's progress loop sleeps between two reports
 /// (`iptv_runtime`'s `PROGRESS_FRAME`). What the loop does once the import
 /// ends (show the playlist, stop playback, keep a guide check) waits behind
-/// it: wait for that with [`Headless::wait_outside_paced`] or
+/// it: wait for that with [`Headless::run_until`] or
 /// [`Headless::wait_for_import`].
 pub const PROGRESS_FRAME: Duration = Duration::from_millis(100);
 
@@ -177,11 +177,28 @@ impl Headless {
     /// clear before dispatching user input.
     pub fn ready_for_input(&mut self) -> Result<(), String> {
         if !self.ready_for_input {
-            self.wait_until("initial app frame", Duration::from_secs(20), |screen| {
+            self.wait_until_raw("initial app frame", Duration::from_secs(20), |screen| {
                 !screen.layout_nodes().is_empty()
             })?;
-            self.wait_for_gone("id:startup-splash", Duration::from_secs(20))?;
+            if self.clock().is_manual() && self.clock_paused {
+                self.run_until_raw(
+                    "`id:startup-splash` gone",
+                    Duration::from_secs(20),
+                    |screen| screen.matches("id:startup-splash") == Ok(false),
+                )?;
+            } else {
+                self.wait_for_gone_raw("id:startup-splash", Duration::from_secs(20))?;
+            }
             self.ready_for_input = true;
+        }
+        Ok(())
+    }
+
+    /// On a paused manual clock, ensures the startup splash has cleared before
+    /// the test's first wait runs (since paused waits do not advance app time).
+    fn ensure_ready_for_controlled_wait(&mut self) -> Result<(), String> {
+        if !self.ready_for_input && self.clock().is_manual() && self.clock_paused {
+            self.ready_for_input()?;
         }
         Ok(())
     }
@@ -312,6 +329,7 @@ impl Headless {
     }
 
     pub fn wait_for_dialog(&mut self, title: &str, timeout: Duration) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
         let app_start = self.clock().now();
         let scaled = scaled_duration(timeout);
         let deadline = Instant::now() + scaled;
@@ -385,6 +403,34 @@ impl Headless {
     /// Starts the headless application runner with `config`.
     pub fn start(config: EngineConfig) -> std::io::Result<Self> {
         Self::start_with_text_engine(config, || nsh_core::ApproxTextEngine)
+    }
+
+    /// Starts the headless runner with a paused manual clock so app time moves
+    /// only when the test asks (`run_for`, `run_until`, `fast_forward`, or
+    /// timed gestures).
+    ///
+    /// If `config.clock` is not already manual, installs
+    /// `Clock::manual(SystemTime::now())`.
+    pub fn start_controlled(config: EngineConfig) -> std::io::Result<Self> {
+        Self::start_controlled_with_text_engine(config, || nsh_core::ApproxTextEngine)
+    }
+
+    /// Starts the headless runner with a custom text engine and a paused
+    /// manual clock.
+    pub fn start_controlled_with_text_engine<M, F>(
+        mut config: EngineConfig,
+        factory: F,
+    ) -> std::io::Result<Self>
+    where
+        M: TextEngine + 'static,
+        F: FnOnce() -> M + Send + 'static,
+    {
+        if !config.clock.is_manual() {
+            config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+        }
+        let mut app = Self::start_with_text_engine(config, factory)?;
+        app.pause_clock().map_err(std::io::Error::other)?;
+        Ok(app)
     }
 
     /// Starts the headless runner using a custom text engine.
@@ -542,6 +588,7 @@ impl Headless {
 
     /// [`Headless::wait_for`], waiting scaled `timeout` at most.
     pub fn wait_for_within(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
         let app_start = self.clock().now();
         let timeout = scaled_duration(timeout);
         let left = self.answering_picks(timeout, |screen| screen.matches(selector).unwrap_or(true));
@@ -554,6 +601,11 @@ impl Headless {
     /// The step `waitFor(<selector>, gone)`: applies batches until no view
     /// on screen matches `selector`, waiting scaled `timeout` at most.
     pub fn wait_for_gone(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
+        self.wait_for_gone_raw(selector, timeout)
+    }
+
+    fn wait_for_gone_raw(&mut self, selector: &str, timeout: Duration) -> Result<(), String> {
         let app_start = self.clock().now();
         let timeout = scaled_duration(timeout);
         let left =
@@ -582,10 +634,20 @@ impl Headless {
 
     /// Applies batches until `done` holds for the screen, scaled `timeout` at most.
     ///
-    /// Moves a manual clock while it waits, as [`Headless::wait_for`] does,
-    /// unless [`Headless::pause_clock`] holds it. To wait for a worker while a
-    /// key is held or an app timer runs, use [`Headless::wait_until_fixed_clock`].
+    /// On a controlled clock ([`Headless::start_controlled`]), waits in real
+    /// time without advancing app time. On an unpaused manual clock, moves the
+    /// clock as [`Headless::wait_for`] does.
     pub fn wait_until(
+        &mut self,
+        what: &str,
+        timeout: Duration,
+        done: impl Fn(&Screen) -> bool,
+    ) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
+        self.wait_until_raw(what, timeout, done)
+    }
+
+    fn wait_until_raw(
         &mut self,
         what: &str,
         timeout: Duration,
@@ -600,6 +662,130 @@ impl Headless {
             .map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
+    /// Moves a manual clock forward step by step (up to `max_app_time`) until
+    /// `done` holds, looking in real time before each step so background work
+    /// (such as an import's progress loop) is not outrun.
+    ///
+    /// On a system clock, polls in real time (at least every 50 ms) up to
+    /// scaled `max_app_time`.
+    pub fn run_until(
+        &mut self,
+        what: &str,
+        max_app_time: Duration,
+        done: impl Fn(&Screen) -> bool,
+    ) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
+        if !self.clock().is_manual() {
+            let app_start = self.clock().now();
+            let scaled = scaled_duration(max_app_time);
+            let deadline = Instant::now() + scaled;
+            let result = loop {
+                self.answer_pending_picks(deadline)?;
+                if done(self.screen()) {
+                    break Ok(());
+                }
+                if Instant::now() >= deadline {
+                    break Err(format!(
+                        "{what} never happened in {} ms",
+                        scaled.as_millis()
+                    ));
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                let slice = left.min(Duration::from_millis(50));
+                let picker = self.picker.clone();
+                match self.inner.wait_until(what, slice, |screen| {
+                    done(screen) || picker.as_ref().is_some_and(|p| p.pending(screen))
+                }) {
+                    Ok(()) => {
+                        if done(self.screen()) {
+                            break Ok(());
+                        }
+                    }
+                    Err(err) if err.contains(" never happened in ") => {
+                        if done(self.screen()) {
+                            break Ok(());
+                        }
+                    }
+                    Err(err) => {
+                        if err.contains("the app left") && done(self.screen()) {
+                            break Ok(());
+                        }
+                        break Err(err);
+                    }
+                }
+            };
+            return result.map_err(|err| self.enrich_wait_error(err, app_start));
+        }
+        self.run_until_raw(what, max_app_time, done)
+    }
+
+    fn run_until_raw(
+        &mut self,
+        what: &str,
+        max_app_time: Duration,
+        done: impl Fn(&Screen) -> bool,
+    ) -> Result<(), String> {
+        let app_start = self.clock().now();
+        let step = PROGRESS_FRAME;
+        let result = self.with_paused_clock(|app| {
+            let mut advanced = Duration::ZERO;
+            loop {
+                app.inner.fast_forward(Duration::ZERO)?;
+                app.answer_pending_picks(Instant::now() + scaled_duration(step))?;
+                if done(app.screen()) {
+                    return Ok(());
+                }
+                if advanced >= max_app_time {
+                    return Err(format!(
+                        "{what} never happened in {} ms of app time",
+                        max_app_time.as_millis()
+                    ));
+                }
+                let look = scaled_duration(step.min(max_app_time - advanced));
+                let look_deadline = Instant::now() + look;
+                loop {
+                    app.inner.fast_forward(Duration::ZERO)?;
+                    app.answer_pending_picks(look_deadline)?;
+                    if done(app.screen()) {
+                        return Ok(());
+                    }
+                    let Some(left) = look_deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    let slice = left.min(Duration::from_millis(50));
+                    let picker = app.picker.clone();
+                    match app.inner.wait_until(what, slice, |screen| {
+                        done(screen) || picker.as_ref().is_some_and(|p| p.pending(screen))
+                    }) {
+                        Ok(()) => {
+                            if done(app.screen()) {
+                                return Ok(());
+                            }
+                        }
+                        Err(err) if err.contains(" never happened in ") => {
+                            if done(app.screen()) {
+                                return Ok(());
+                            }
+                        }
+                        Err(err) => {
+                            if err.contains("the app left") && done(app.screen()) {
+                                return Ok(());
+                            }
+                            return Err(err);
+                        }
+                    }
+                }
+                let delta = step.min(max_app_time - advanced);
+                app.inner.run_for(delta)?;
+                advanced += delta;
+                if app.inner.screen().sent(&nsh_core::Command::ExitApp) && !done(app.screen()) {
+                    return Err(format!("{what} never happened: app exited"));
+                }
+            }
+        });
+        result.map_err(|err| self.enrich_wait_error(err, app_start))
+    }
+
     /// Waits until `done`, which reads state outside the screen (a database
     /// row, a mock server's requests, a native fake), scaled `timeout` at
     /// most; the app runs meanwhile. Unlike [`Headless::wait_until`], which
@@ -608,14 +794,15 @@ impl Headless {
     ///
     /// On a manual clock, the clock stays fixed so real-thread latency cannot
     /// push app timers (such as the play bar's auto-hide) ahead of the awaited
-    /// work. Use [`Headless::wait_outside_advancing`] only when the awaited
-    /// event itself requires an app timer to fire.
+    /// work. Use [`Headless::run_until`] or [`nsh_testing::Headless::run_for`] when the
+    /// awaited event itself requires an app timer to fire.
     pub fn wait_outside(
         &mut self,
         what: &str,
         timeout: Duration,
         done: impl FnMut() -> bool,
     ) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
         let app_start = self.clock().now();
         let scaled = scaled_duration(timeout);
         let deadline = Instant::now() + scaled;
@@ -669,282 +856,14 @@ impl Headless {
         result.map_err(|err| self.enrich_wait_error(err, app_start))
     }
 
-    /// Like [`Headless::wait_outside`], for state that waits behind a known
-    /// app timer which may come round more than once: an import's progress
-    /// loop sleeps `period` of app time between reports
-    /// ([`PROGRESS_FRAME`]) before it hands over its result.
-    ///
-    /// Looks with the clock fixed for `period` of real time; only when that
-    /// look ends without `done` does a manual clock move by `period`. App
-    /// time therefore never runs ahead of real time, so the scenario's other
-    /// timers (toasts, the play bar's auto-hide) fire no sooner than they
-    /// would for a user. Scaled `timeout` of real time at most.
-    pub fn wait_outside_paced(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        period: Duration,
-        mut done: impl FnMut() -> bool,
-    ) -> Result<(), String> {
-        self.paced(timeout, period, |app, look| {
-            app.wait_outside(what, look, &mut done)
-        })
-    }
-
-    /// [`Headless::wait_outside_paced`] for a predicate that also reads the
-    /// screen.
-    pub fn wait_until_paced(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        period: Duration,
-        done: impl Fn(&Screen) -> bool,
-    ) -> Result<(), String> {
-        if !self.clock().is_manual() {
-            return self.wait_until(what, timeout, done);
-        }
-        self.paced(timeout, period, |app, look| {
-            app.try_wait_until_fixed_clock(what, look, &done)
-        })
-    }
-
     /// Waits for an import's result at the pace of real time.
     pub fn wait_for_import(&mut self, selector: &str) -> Result<(), String> {
+        self.ensure_ready_for_controlled_wait()?;
         let _ = self.screen().matches(selector)?;
         if !self.clock().is_manual() {
             return self.wait_for_within(selector, IMPORT);
         }
-        self.wait_until_paced(selector, IMPORT, PROGRESS_FRAME, |screen| {
-            screen.matches(selector).unwrap()
-        })
-    }
-
-    /// Runs fixed-clock `look`s of `period` until one succeeds, moving a
-    /// manual clock by `period` after each that timed out; scaled `timeout`
-    /// of real time at most. Any other failure ends the wait.
-    fn paced(
-        &mut self,
-        timeout: Duration,
-        period: Duration,
-        mut look: impl FnMut(&mut Self, Duration) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let scaled = scaled_duration(timeout);
-        let scale = wait_scale().max(1);
-        let deadline = Instant::now() + scaled;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let slice = period.min(left);
-            // Inner wait helpers apply `scaled_duration` again; divide once so
-            // each look lasts `slice` of real time rather than `scale * slice`.
-            let unscaled_slice = (slice / scale).max(Duration::from_millis(1));
-            match look(self, unscaled_slice) {
-                Ok(()) => return Ok(()),
-                Err(err) if !err.contains(" never happened in ") => return Err(err),
-                Err(err) if Instant::now() >= deadline => {
-                    return Err(format!(
-                        "{err}; paced by {} ms for {} ms in all",
-                        period.as_millis(),
-                        scaled.as_millis()
-                    ));
-                }
-                Err(_) => {}
-            }
-            if self.clock().is_manual() {
-                self.run_for(period)?;
-            }
-        }
-    }
-
-    /// Like [`Headless::wait_outside`], but on a manual clock advances app
-    /// time one display frame per look (up to scaled `timeout`), then pumps
-    /// with the clock fixed for the rest of its real-time budget so app timers
-    /// such as retry backoffs can fire while waiting without spinning past the
-    /// deadline or after the app exits.
-    pub fn wait_outside_advancing(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        done: impl FnMut() -> bool,
-    ) -> Result<(), String> {
-        let app_start = self.clock().now();
-        let scaled = scaled_duration(timeout);
-        let deadline = Instant::now() + scaled;
-        let clock_end = self
-            .clock()
-            .is_manual()
-            .then(|| self.clock().now() + scaled);
-        let done = std::cell::RefCell::new(done);
-        let result = self.with_paused_clock(|app| {
-            loop {
-                app.answer_pending_picks(deadline)?;
-                if (done.borrow_mut())() {
-                    return Ok(());
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{what} never happened in {} ms",
-                        scaled.as_millis()
-                    ));
-                }
-                let clock_left = clock_end
-                    .map(|end| end.saturating_duration_since(app.clock().now()))
-                    .unwrap_or(Duration::ZERO);
-                if !clock_left.is_zero() {
-                    app.inner.run_for(clock_left.min(nsh_core::time::FRAME))?;
-                    app.answer_pending_picks(deadline)?;
-                    if (done.borrow_mut())() {
-                        return Ok(());
-                    }
-                    if app.inner.screen().sent(&nsh_core::Command::ExitApp) {
-                        return Err(format!("{what} never happened: app exited"));
-                    }
-                    continue;
-                }
-                let left = deadline.saturating_duration_since(Instant::now());
-                let slice = left.min(Duration::from_millis(50));
-                let picker = app.picker.clone();
-                match app.inner.wait_until(what, slice, |screen| {
-                    picker.as_ref().is_some_and(|p| p.pending(screen)) || (done.borrow_mut())()
-                }) {
-                    Ok(()) => {
-                        if (done.borrow_mut())() {
-                            return Ok(());
-                        }
-                    }
-                    Err(err) if err.contains(" never happened in ") => {
-                        if (done.borrow_mut())() {
-                            return Ok(());
-                        }
-                        if Instant::now() >= deadline {
-                            return Err(format!(
-                                "{what} never happened in {} ms",
-                                scaled.as_millis()
-                            ));
-                        }
-                    }
-                    Err(err) => {
-                        if err.contains("the app left") && (done.borrow_mut())() {
-                            return Ok(());
-                        }
-                        return Err(err);
-                    }
-                }
-            }
-        });
-        result.map_err(|err| self.enrich_wait_error(err, app_start))
-    }
-
-    /// Applies batches and pumps work from other threads while leaving a manual
-    /// clock fixed, bounded by scaled `timeout`.
-    ///
-    /// Reports app errors, app exit, and failed pick answers immediately
-    /// instead of spinning. Use this for screen waits on worker results or
-    /// transient controls where advancing app time could fire unrelated timers.
-    pub fn try_wait_until_fixed_clock(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        done: impl Fn(&Screen) -> bool,
-    ) -> Result<(), String> {
-        assert!(
-            self.clock().is_manual(),
-            "fixed-clock wait requires a manual clock"
-        );
-        let app_start = self.clock().now();
-        let scaled = scaled_duration(timeout);
-        let deadline = Instant::now() + scaled;
-        let result = self.with_paused_clock(|app| {
-            loop {
-                app.inner.fast_forward(Duration::ZERO)?;
-                app.answer_pending_picks(deadline)?;
-                if done(app.screen()) {
-                    return Ok(());
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "{what} never happened in {} ms",
-                        scaled.as_millis()
-                    ));
-                }
-                let left = deadline.saturating_duration_since(Instant::now());
-                let slice = left.min(Duration::from_millis(50));
-                let picker = app.picker.clone();
-                match app.inner.wait_until(what, slice, |screen| {
-                    done(screen) || picker.as_ref().is_some_and(|p| p.pending(screen))
-                }) {
-                    Ok(()) => {
-                        if done(app.screen()) {
-                            return Ok(());
-                        }
-                    }
-                    Err(err) if err.contains(" never happened in ") => {
-                        if done(app.screen()) {
-                            return Ok(());
-                        }
-                        if Instant::now() >= deadline {
-                            return Err(format!(
-                                "{what} never happened in {} ms",
-                                scaled.as_millis()
-                            ));
-                        }
-                    }
-                    Err(err) => {
-                        if err.contains("the app left") && done(app.screen()) {
-                            return Ok(());
-                        }
-                        return Err(err);
-                    }
-                }
-            }
-        });
-        result.map_err(|err| self.enrich_wait_error(err, app_start))
-    }
-
-    /// Like [`Headless::wait_for`], but holds a manual clock fixed while
-    /// waiting for `selector` to appear.
-    pub fn wait_for_fixed_clock(&mut self, selector: &str) -> Result<(), String> {
-        self.wait_for_within_fixed_clock(selector, nsh_testing::WAIT)
-    }
-
-    /// Like [`Headless::wait_for_within`], but holds a manual clock fixed while
-    /// waiting for `selector` to appear.
-    pub fn wait_for_within_fixed_clock(
-        &mut self,
-        selector: &str,
-        timeout: Duration,
-    ) -> Result<(), String> {
-        self.screen().matches(selector)?;
-        self.inner.step(format!("waitForFixed({selector})"));
-        self.try_wait_until_fixed_clock(&format!("`{selector}` showing"), timeout, |s| {
-            s.matches(selector) == Ok(true)
-        })
-    }
-
-    /// Like [`Headless::wait_for_gone`], but holds a manual clock fixed while
-    /// waiting for `selector` to disappear.
-    pub fn wait_for_gone_fixed_clock(
-        &mut self,
-        selector: &str,
-        timeout: Duration,
-    ) -> Result<(), String> {
-        self.screen().matches(selector)?;
-        self.inner.step(format!("waitForFixed({selector}, gone)"));
-        self.try_wait_until_fixed_clock(&format!("`{selector}` gone"), timeout, |s| {
-            s.matches(selector) == Ok(false)
-        })
-    }
-
-    /// Pumps work from other threads while leaving the manual clock fixed.
-    #[track_caller]
-    pub fn wait_until_fixed_clock(
-        &mut self,
-        what: &str,
-        timeout: Duration,
-        done: impl Fn(&Screen) -> bool,
-    ) {
-        if let Err(err) = self.try_wait_until_fixed_clock(what, timeout, done) {
-            panic!("{err}");
-        }
+        self.run_until(selector, IMPORT, |screen| screen.matches(selector).unwrap())
     }
 }
 

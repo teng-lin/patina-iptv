@@ -116,15 +116,6 @@ fn tablet(size: (f32, f32)) -> EngineConfig {
     config
 }
 
-/// These long touch journeys own their clock: host scheduling cannot expire
-/// chrome between a visibility check and its following touch. Pending guide
-/// frames still run as input settles, before the next selector is resolved.
-fn manual_tablet(size: (f32, f32)) -> EngineConfig {
-    let mut config = tablet(size);
-    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
-    config
-}
-
 fn player(app: &Headless) -> NodeId {
     let players: Vec<_> = app
         .screen()
@@ -319,7 +310,7 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("settings.json"), settings.to_json_string()).unwrap();
 
-    let mut app = Headless::start(manual_tablet(LANDSCAPE)).unwrap();
+    let mut app = Headless::start_controlled(tablet(LANDSCAPE)).unwrap();
     let seen = observe(&mut app);
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -337,7 +328,7 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     step(app.press("text:Choose a file…"));
     step(app.wait_for("text:synthetic.m3u"));
     step(app.press("text:Add playlist"));
-    step(app.wait_for_within("text:Playlist added", IMPORT));
+    step(app.wait_for_import("text:Playlist added"));
     step(app.press("text:Watch"));
     step(app.wait_for_within("text:Morning Talk", IMPORT));
     let surface = player(&app);
@@ -372,9 +363,9 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
     assert!(app.settle(), "the released guide reaches frame/engine idle");
     step(app.press("text:Recital Replay"));
     full_screen(&mut app, LANDSCAPE.0);
-    app.wait_until_fixed_clock("replay source published", WAIT, |_| {
+    step(app.wait_outside("replay source published", WAIT, || {
         sources(&seen).len() == 2
-    });
+    }));
     let replay = sources(&seen);
     assert_eq!(replay.len(), 2, "{replay:?}");
     assert!(
@@ -431,7 +422,7 @@ fn touch_alone_plays_a_channel_and_a_past_program_and_returns() {
 fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_large_text() {
     let Some(home) = isolated!() else { return };
     let _server = crate::pane_collapse::library(&home);
-    let mut app = Headless::start(manual_tablet(LANDSCAPE)).unwrap();
+    let mut app = Headless::start_controlled(tablet(LANDSCAPE)).unwrap();
     let seen = observe(&mut app);
     step(app.wait_for_within("text:Generated group", IMPORT));
     let surface = player(&app);
@@ -440,18 +431,14 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     crate::browse_fixture::open_rail_item(&mut app, "Movies");
     step(app.wait_for("id:vod-screen"));
     // The container opens before its native catalog read publishes the poster.
-    app.wait_until_fixed_clock("movie poster published", WAIT, |s| {
-        s.matches("label:/^Generated Aurora ·/").unwrap()
-    });
+    step(app.wait_for("label:/^Generated Aurora ·/"));
     step(app.press("label:/^Generated Aurora ·/"));
     step(app.wait_for("text:Play"));
     step(app.press("text:Play"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
     // Closing details precedes the runtime's asynchronous source publication.
     // Wait for that result without consuming the chrome's idle deadline.
-    app.wait_until_fixed_clock("movie source published", WAIT, |_| {
-        sources(&seen).len() == 1
-    });
+    step(app.wait_outside("movie source published", WAIT, || sources(&seen).len() == 1));
     let movie = sources(&seen);
     assert_eq!(movie.len(), 1);
     assert!(movie[0].ends_with("/movie/generated-user/generated-pass/10.mp4"));
@@ -576,17 +563,15 @@ fn touch_alone_plays_a_movie_and_an_episode_through_rotation_split_screen_and_la
     crate::browse_fixture::open_rail_item(&mut app, "Shows");
     step(app.wait_for("id:vod-screen"));
     // The container opens before its native catalog read publishes the poster.
-    app.wait_until_fixed_clock("show poster published", WAIT, |s| {
-        s.matches("label:/^Generated Voyage ·/").unwrap()
-    });
+    step(app.wait_for("label:/^Generated Voyage ·/"));
     step(app.press("label:/^Generated Voyage ·/"));
     step(app.wait_for("text:/Generated First/"));
     step(app.press("text:/Generated Second/"));
     step(app.wait_for_gone("id:vod-screen", WAIT));
     full_screen(&mut app, LANDSCAPE.0);
-    app.wait_until_fixed_clock("episode source published", WAIT, |_| {
+    step(app.wait_outside("episode source published", WAIT, || {
         sources(&seen).len() == 2
-    });
+    }));
     let episode = sources(&seen);
     assert_eq!(episode.len(), 2, "{episode:?}");
     assert!(episode[1].ends_with("/series/generated-user/generated-pass/102.mp4"));
@@ -790,6 +775,7 @@ fn a_keyboard_over_search_edits_text_without_reaching_the_player() {
     app.settle();
     step(app.clear("id:search-field"));
     step(app.type_text("id:search-field", "Local"));
+    step(app.run_for(Duration::from_millis(250)));
     step(app.wait_for("text:/Channels · 3/"));
     step(app.press_key("down"));
     step(app.press("text:/Channels · 3/"));

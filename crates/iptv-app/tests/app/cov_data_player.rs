@@ -215,7 +215,7 @@ fn wait_live_source(app: &mut Headless, props: &Props, expected: &str) {
 /// reads its flags or emits events for that load. The open counter alone can
 /// advance while the observer still holds the previous source props.
 fn wait_live_reload(app: &mut Headless, props: &Props, previous: &Value, reconnect: bool) -> Value {
-    step(app.wait_until(
+    step(app.run_until(
         "new native live retry props",
         Duration::from_secs(5),
         |screen| {
@@ -240,7 +240,7 @@ fn wait_live_reload_fixed(
 ) -> Value {
     // External authorization runs in real time. Pump its actual native props
     // at the current manual time, so a slow worker cannot manufacture stalls.
-    app.wait_until_fixed_clock(
+    step(app.wait_until(
         "a new native retry token",
         Duration::from_secs(5),
         |screen| {
@@ -252,7 +252,7 @@ fn wait_live_reload_fixed(
                 && source["token"] != previous["token"]
                 && source["url"] == previous["url"]
         },
-    );
+    ));
     prop(app, props, "source")
 }
 
@@ -378,9 +378,8 @@ fn avplay_picture_loss_covers_the_backdrop_until_the_same_source_renders_again()
     let two = streams.url("/two.m3u8");
     let playlist =
         format!("#EXTM3U\n#EXTINF:-1,Generated One\n{one}\n#EXTINF:-1,Generated Two\n{two}\n");
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
-        clock: Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
@@ -531,7 +530,7 @@ fn the_player_follows_its_host_through_waits_failures_and_replays() {
     };
     // The window full screen video fills.
     config.environment.window = size;
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     let props = observe_player_props(&mut app);
     app.on_pick(move |_| {
         vec![PickedFile::new(

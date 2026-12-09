@@ -151,7 +151,7 @@ fn resizing_the_guide_keeps_the_focused_channel_and_the_playing_preview() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(
-        app.wait_outside_advancing("B plays in the preview", Duration::from_secs(5), || {
+        app.run_until("B plays in the preview", Duration::from_secs(5), |_| {
             iptv_app::player_has_source(0)
         }),
     );

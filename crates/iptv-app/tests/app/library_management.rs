@@ -150,9 +150,8 @@ fn organization_playlist_policies_and_remote_bindings_are_editable_and_persisted
         )
         .unwrap();
     drop(store);
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
-        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();

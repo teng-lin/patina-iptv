@@ -43,8 +43,8 @@ use nsh_core::ImageData;
 use nsh_core::picker::PickedFile;
 
 use super::cov_data::{
-    IMPORT, PROGRESS_FRAME, act, copy_of, enter_text, guide, playlist, rail, refreshed,
-    replace_copy, start, step, store, to_guide,
+    IMPORT, act, copy_of, enter_text, guide, playlist, rail, refreshed, replace_copy, start, step,
+    store, to_guide,
 };
 
 /// Longer than the retry a check waits (`MIN_WAIT`, one minute).
@@ -235,9 +235,7 @@ impl Scenario {
         let source = self.source;
         step(
             self.app
-                .wait_outside_paced(what, IMPORT, PROGRESS_FRAME, || {
-                    iptv_app::guide_check_pending(source)
-                }),
+                .run_until(what, IMPORT, |_| iptv_app::guide_check_pending(source)),
         );
     }
 
@@ -433,6 +431,7 @@ fn a_failed_refresh_over_a_canceled_guide_download_keeps_the_guide_timer() {
     );
     // The second fails before any guide work.
     s.break_playlist();
+    crate::cov_data::refreshed(&mut s.app, "first");
     act(&mut s.app, "first", "Refresh now");
     step(s.app.wait_for_import("text:/ · Refresh failed/"));
     s.until_pending("the failed refresh kept a guide check");
@@ -489,16 +488,15 @@ fn a_guide_check_due_during_a_refresh_waits_for_it() {
     // The action title stays the same while updating; its status must settle.
     // Keep the clock fixed so the confirmation cannot expire during the wait.
     let source = s.source;
-    s.app.wait_until_fixed_clock(
+    step(
+        s.app
+            .wait_for_gone("id:guide-sources-screen >> text:Updating…", IMPORT),
+    );
+    step(s.app.wait_outside(
         "the revoked update unwound and kept its guide check",
         IMPORT,
-        |screen| {
-            iptv_app::guide_check_pending(source)
-                && !screen
-                    .matches("id:guide-sources-screen >> text:Updating…")
-                    .unwrap()
-        },
-    );
+        || iptv_app::guide_check_pending(source),
+    ));
     assert!(s.shows("id:app-notice >> text:Guide data deleted"));
     assert_eq!(notices.lock().unwrap().as_slice(), ["Guide data deleted"]);
     // Registration is visible before the engine polls the task that arms its
@@ -602,6 +600,7 @@ fn manual_guide_updates_arm_no_check_after_failed_work() {
     s.refresh();
     s.until_asked(asked);
     s.break_playlist();
+    crate::cov_data::refreshed(&mut s.app, "first");
     act(&mut s.app, "first", "Refresh now");
     step(s.app.wait_for_import("text:/ · Refresh failed/"));
     s.server.serve(guide("Fresh", &["a1", "a2"]));
@@ -693,12 +692,9 @@ fn manual_guide_updates_keep_the_backoff_that_refused_work_canceled() {
     step(s.app.fast_forward(BACKOFF));
     step(s.app.wait_for_within("text:Fresh Now", IMPORT));
     let source = s.source;
-    step(
-        s.app
-            .wait_outside_paced("the check answered", IMPORT, PROGRESS_FRAME, || {
-                !iptv_app::guide_check_pending(source)
-            }),
-    );
+    step(s.app.run_until("the check answered", IMPORT, |_| {
+        !iptv_app::guide_check_pending(source)
+    }));
     step(s.app.fast_forward(LATER));
     s.settle();
     assert!(!s.pending(), "no periodic check with updates on request");
@@ -718,12 +714,9 @@ fn a_catalog_refresh_keeps_the_open_channel_menu_for_the_same_channel() {
     s.server.serve(guide("Refreshed", &["a1", "a2"]));
     iptv_app::hold_reports(true);
     s.refresh();
-    step(
-        s.app
-            .wait_outside_paced("refresh report held", IMPORT, PROGRESS_FRAME, || {
-                iptv_app::reports_waiting() > 0
-            }),
-    );
+    step(s.app.run_until("refresh report held", IMPORT, |_| {
+        iptv_app::reports_waiting() > 0
+    }));
     to_guide(&mut s.app);
     step(s.app.open_guide_groups());
     step(s.app.press_key("right"));
@@ -732,12 +725,12 @@ fn a_catalog_refresh_keeps_the_open_channel_menu_for_the_same_channel() {
     step(s.app.wait_for(action));
     assert!(s.shows("id:menu-panel >> text:Alpha One"));
     iptv_app::hold_reports(false);
-    step(s.app.wait_until_paced(
-        "the refreshed guide is on screen",
-        IMPORT,
-        PROGRESS_FRAME,
-        |screen| screen.matches("text:Refreshed Now").unwrap(),
-    ));
+    step(
+        s.app
+            .run_until("the refreshed guide is on screen", IMPORT, |screen| {
+                screen.matches("text:Refreshed Now").unwrap()
+            }),
+    );
     assert!(s.shows(action), "the catalog kept the channel's action");
 }
 
@@ -752,12 +745,9 @@ fn a_refresh_reporting_after_the_guide_was_deleted_does_not_show_it_again() {
     // The refresh has read the guide and waits to report.
     iptv_app::hold_reports(true);
     s.refresh();
-    step(
-        s.app
-            .wait_outside_paced("the refresh read its guide", IMPORT, PROGRESS_FRAME, || {
-                iptv_app::reports_waiting() > 0
-            }),
-    );
+    step(s.app.run_until("the refresh read its guide", IMPORT, |_| {
+        iptv_app::reports_waiting() > 0
+    }));
     to_guide(&mut s.app);
     assert!(s.shows("text:Alpha Now"), "the stored guide is on screen");
     s.delete_guide_data();
@@ -848,7 +838,7 @@ fn a_guide_chosen_during_an_update_is_downloaded_after_it() {
     // Both channels show it: the one that had no guide data again too.
     step(
         s.app
-            .try_wait_until_fixed_clock("both channels show the new guide", IMPORT, |screen| {
+            .wait_until("both channels show the new guide", IMPORT, |screen| {
                 screen.count("text:Chosen Now").unwrap() >= 2
             }),
     );
@@ -960,7 +950,7 @@ fn manual_guide_updates_keep_no_check_the_update_answered_during_a_failed_add() 
     s.settle();
     second.serve("not a playlist".to_owned());
     s.leave_wizard(&second.link);
-    step(s.app.wait_for_within("text:Fresh Now", IMPORT));
+    step(s.app.wait_for_import("text:Fresh Now"));
     s.settle();
     assert!(!s.pending(), "the update answered: no check is owed");
     assert!(
@@ -1009,16 +999,14 @@ fn manual_guide_updates_keep_the_backoff_across_a_failed_refresh_and_a_failed_ad
     // The refresh fails under the Add's generation.
     playlist.serve("#EXTM3U\n".to_owned());
     let (data, source) = (s.data.clone(), s.source);
-    step(s.app.wait_outside_paced(
-        "the failed refresh was noted",
-        IMPORT,
-        PROGRESS_FRAME,
-        || {
-            let sources = store(&data).sources().unwrap();
-            let noted = sources.iter().find(|stored| stored.id == source);
-            noted.is_some_and(|stored| stored.import.last_error.is_some())
-        },
-    ));
+    step(
+        s.app
+            .run_until("the failed refresh was noted", IMPORT, |_| {
+                let sources = store(&data).sources().unwrap();
+                let noted = sources.iter().find(|stored| stored.id == source);
+                noted.is_some_and(|stored| stored.import.last_error.is_some())
+            }),
+    );
     s.settle();
     assert!(!s.pending(), "not set under the Add's generation");
     second.serve("not a playlist".to_owned());
@@ -1047,10 +1035,9 @@ fn manual_guide_updates_keep_the_backoff_when_work_ends_under_an_older_generatio
     let source = s.source;
     // The back-off is no UI state: look again every 50 ms, the clock fixed
     // but for the import's progress frames.
-    step(s.app.wait_until_paced(
+    step(s.app.run_until(
         "the failed download set its back-off and showed Retry",
         IMPORT,
-        PROGRESS_FRAME,
         |screen| iptv_app::guide_check_pending(source) && screen.matches(retry).unwrap(),
     ));
     let asked = s.server.requests();

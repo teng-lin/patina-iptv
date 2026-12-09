@@ -1043,11 +1043,12 @@ fn seed_discovery(home: &crate::isolated::Home) -> (Server, Vec<iptv_core::vod::
 fn discover(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
     let (_server, keys) = seed_discovery(&home);
     let path = crate::isolated::data_dir(home.path()).join("iptv.sqlite");
-    let mut config = engine(idiom);
-    if idiom == nsh_core::platform::Idiom::Pad {
-        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
-    }
-    let mut app = Headless::start(config).unwrap();
+    let config = engine(idiom);
+    let mut app = if idiom == nsh_core::platform::Idiom::Pad {
+        Headless::start_controlled(config).unwrap()
+    } else {
+        Headless::start(config).unwrap()
+    };
     let props = observe_props(&mut app);
     // The guide stays the start screen, with both playlists' channels. Not
     // the groups column: it shows only when the guide was empty first, and

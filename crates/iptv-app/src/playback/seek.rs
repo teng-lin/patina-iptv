@@ -317,7 +317,7 @@ mod tests {
     fn seek_timer_runs_on_its_live_window_and_leaves_main_alone_after_secondary_close() {
         let mut config = nsh_engine::EngineConfig::new(Root::of::<SeekTimerHarness>());
         config.clock = crate::host::manual_test_clock();
-        let mut app = crate::test_support::headless::Headless::start(config).unwrap();
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("text:Main seek clear").unwrap();
         app.press("label:Arm seek").unwrap();
         app.wait_for("text:Main seek 200").unwrap();

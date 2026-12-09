@@ -30,11 +30,10 @@ use iptv_epg::format_xmltv_time;
 use iptv_providers::model::SourceConfig;
 use iptv_store_sqlite::{SourceId, Store};
 use nsh_core::picker::PickedFile;
-use nsh_core::time::Clock;
 use nsh_core::{ImageData, Size, ViewKind, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
-pub(super) use crate::headless::{AppHeadlessExt, IMPORT, PROGRESS_FRAME};
+pub(super) use crate::headless::{AppHeadlessExt, IMPORT};
 
 pub(super) fn step(r: Result<(), String>) {
     r.unwrap_or_else(|e| panic!("{e}"));
@@ -149,11 +148,10 @@ pub(super) fn start() -> Headless {
     let size = Size::new(px(1280.0), px(720.0));
     let mut config = EngineConfig {
         viewport: size,
-        clock: Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.window = size;
-    Headless::start(config).unwrap()
+    Headless::start_controlled(config).unwrap()
 }
 
 /// The groups, then the rail beside them, then one of its items. The
@@ -462,11 +460,9 @@ fn stored_playlists_switch_refresh_and_go() {
     rail(&mut app, "Playlists");
     step(app.press("text:Refresh all playlists now"));
     step(app.wait_for_import("text:/^Saved copy of a file · 2 channels( · |$)/"));
-    step(
-        app.wait_outside_paced("playback stopped", IMPORT, PROGRESS_FRAME, || {
-            !iptv_app::player_has_source(0)
-        }),
-    );
+    step(app.run_until("playback stopped", IMPORT, |_| {
+        !iptv_app::player_has_source(0)
+    }));
 
     // Rename the second.
     act(&mut app, "second", "Rename");
@@ -481,11 +477,9 @@ fn stored_playlists_switch_refresh_and_go() {
     };
     act(&mut app, "first", "User-Agent");
     enter_text(&mut app, "SyntheticAgent/1.0");
-    step(
-        app.wait_outside_paced("the agent saved", IMPORT, PROGRESS_FRAME, || {
-            agent(&data).as_deref() == Some("SyntheticAgent/1.0")
-        }),
-    );
+    step(app.run_until("the agent saved", IMPORT, |_| {
+        agent(&data).as_deref() == Some("SyntheticAgent/1.0")
+    }));
     // With the file broken, another one fails its check: not saved.
     replace_copy(&data, &first_copy, "not a playlist").unwrap();
     act(&mut app, "first", "User-Agent");

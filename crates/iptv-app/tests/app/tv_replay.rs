@@ -60,11 +60,10 @@ fn a_replays_card_has_its_seek_bar_and_ok_seeks_then_opens_the_play_bar() {
         guide_path.display()
     );
     let config = EngineConfig {
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
         viewport: Size::new(px(960.0), px(540.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     let lifetime: Arc<Mutex<Vec<MountItem>>> = Arc::default();
     let observed = lifetime.clone();
     app.observe(move |_, batch| observed.lock().unwrap().extend(batch.items.iter().cloned()));

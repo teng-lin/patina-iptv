@@ -263,12 +263,11 @@ fn start(home: &crate::isolated::Home) -> (Headless, Tuned, std::path::PathBuf) 
 
     let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(800.0)),
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.idiom = Idiom::Pad;
     config.environment.os = Os::Android;
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     let tuned = watch_tunes(&mut app);
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -299,7 +298,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // Autoplay previews the first channel: the baseline. (The generated
     // stream never plays headless, so the player retries it meanwhile:
     // what counts is which channels were tuned.)
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     let baseline = tuned.clone();
     step(app.wait_outside(
         "baseline autoplay preview",
@@ -321,7 +320,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(2)),
         Point::new(px(-420.0), px(8.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "horizontal drag");
     step(app.wait_for("text:Now"));
     let at_now_max = at_now.iter().copied().max();
@@ -350,7 +349,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // canceled (the pan never left the channel).
     step(app.press("text:Now"));
     step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "panned back to now");
 
     // At the list's top a drag down scrolls nothing (a platform's scroll
@@ -361,7 +360,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(2)),
         Point::new(px(4.0), px(300.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "a drag down at the top");
     assert_eq!(row_y(&app, ANCHOR), top, "nothing to scroll above the top");
     step(app.press_key("up"));
@@ -373,7 +372,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(3)),
         Point::new(px(6.0), px(-300.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "vertical drag");
     let scrolled = row_y(&app, ANCHOR);
     assert!(
@@ -392,7 +391,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(rows[2])),
         Point::new(px(-260.0), px(120.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "mostly horizontal diagonal");
     step(app.wait_for("text:Now"));
     assert_eq!(
@@ -410,7 +409,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(rows[3])),
         Point::new(px(-300.0), px(200.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "1.5:1 diagonal");
     step(app.wait_for("text:Now"));
     assert_eq!(row_y(&app, ANCHOR), before, "a 1.5:1 drag scrolls nothing");
@@ -420,7 +419,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(rows[4])),
         Point::new(px(90.0), px(-200.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "mostly vertical diagonal");
     assert!(
         row_y(&app, ANCHOR) < before - 100.0,
@@ -439,7 +438,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
             Point::new(px(4.0), px(400.0)),
         ));
     }
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "scrolling back");
     assert_eq!(on_screen(&app).first(), Some(&1), "back at the top");
 
@@ -447,13 +446,13 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // two adjacent fifteen-minute ones, and a past one.
     for cell in ["text:C1 P0", "text:C3 P1", "text:C3 P2", "text:C2 P-1"] {
         step(app.drag(cell, Point::new(px(-150.0), px(4.0))));
-        step(app.wait(SETTLE));
+        step(app.run_for(SETTLE));
         nothing_activated(&app, &tuned, &db, cell);
         step(app.press("text:Now"));
         step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
     }
     step(app.drag("text:C1 P0", Point::new(px(600.0), px(0.0))));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "drag onto replayable listings");
     step(app.wait_until(
         "panned back to past programs",
@@ -477,7 +476,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     // A fling (released at full speed) carries on past the finger.
     step(app.drag("text:C1 P0", Point::new(px(-200.0), px(0.0))));
     let lifted = shown(&app);
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     let lifted_max = lifted.iter().copied().max();
     step(
         app.wait_until("fling rested programs", Duration::from_secs(5), |screen| {
@@ -504,7 +503,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     cancel_touches(&mut app);
     let held = shown(&app);
     step(app.drop_held());
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "canceled drag");
     assert_eq!(shown(&app), held, "a canceled drag does not fling");
     step(app.press("text:Now"));
@@ -518,10 +517,10 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         &format!("id:guide-row >> text:{}", name(2)),
         Point::new(px(-420.0), px(8.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     step(app.press_key("right"));
     step(app.press_key("left"));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "keys after a pan");
     step(app.press("text:Now"));
     step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
@@ -537,7 +536,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         "id:guide-timeline >> text:C5 P0",
         Point::new(px(-420.0), px(4.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     let chosen = tuned.clone();
     step(
         app.wait_outside("the tap tuned", Duration::from_secs(5), move || {
@@ -564,7 +563,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         "id:channel-list >> text:/Tab Channel 07$/",
         Point::new(px(4.0), px(-300.0)),
     ));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     // One lock for the value and its message (two would deadlock on a
     // failure).
     let after = tuned.lock().unwrap().clone();
@@ -595,7 +594,7 @@ fn bounds_of(app: &Headless, test_id: &str) -> Option<f32> {
 fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     let Some(home) = isolated!() else { return };
     let (mut app, tuned, db) = start(&home);
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     let baseline = tuned.clone();
     step(app.wait_outside(
         "baseline autoplay preview",
@@ -614,7 +613,7 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     );
     step(app.back());
     step(app.wait_for_gone(channel_menu, Duration::from_secs(3)));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "a channel's menu dismissed");
 
     step(app.long_press("text:C5 P0"));
@@ -626,7 +625,7 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     );
     step(app.back());
     step(app.wait_for_gone(channel_menu, Duration::from_secs(3)));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "the timeline's channel menu dismissed");
 
     let open_program_menu = |app: &mut Headless, title: &str| {
@@ -644,12 +643,12 @@ fn tablet_long_press_menus_tune_nothing_until_the_focus_moves() {
     step(app.wait_for(details));
     step(app.back());
     step(app.wait_for_gone(details, Duration::from_secs(3)));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "a program's details closed");
 
     // A key moves the focus on: autoplay previews that channel.
     step(app.press_key("down"));
-    step(app.wait(SETTLE));
+    step(app.run_for(SETTLE));
     let seen = tuned.clone();
     step(
         app.wait_outside("autoplay resumes", Duration::from_secs(5), move || {

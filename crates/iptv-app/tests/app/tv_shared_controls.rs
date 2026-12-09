@@ -229,7 +229,7 @@ fn tv_guide_preview_and_shared_bar_keep_the_existing_player_and_route_dpad() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(
-        app.wait_outside_advancing("B plays in preview", Duration::from_secs(5), || {
+        app.run_until("B plays in preview", Duration::from_secs(5), |_| {
             iptv_app::player_has_source(0)
         }),
     );
@@ -414,7 +414,7 @@ fn the_rail_reaches_preview_on_desktop_and_tv_without_reopening_video() {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(
-        app.wait_outside_advancing("B plays in preview", Duration::from_secs(5), || {
+        app.run_until("B plays in preview", Duration::from_secs(5), |_| {
             iptv_app::player_has_source(0)
         }),
     );
@@ -599,9 +599,10 @@ fn live_play_bar_expires_and_back_dismisses_without_stopping() {
     assert!(iptv_app::player_has_source(0));
 
     step(app.press_key("down"));
+    step(app.run_for(Duration::from_millis(500)));
     step(app.wait_for("id:player-banner"));
     step(
-        app.wait_outside_advancing("the next channel starts", Duration::from_secs(5), || {
+        app.run_until("the next channel starts", Duration::from_secs(5), |_| {
             iptv_app::player_opens(0) == playing + 1
         }),
     );

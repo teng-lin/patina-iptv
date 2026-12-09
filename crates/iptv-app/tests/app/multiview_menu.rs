@@ -771,9 +771,8 @@ fn account_streams(home: &crate::isolated::Home, scenario: AccountScenario) {
         None
     };
     drop(store);
-    let mut app = Headless::start(EngineConfig {
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
-        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();

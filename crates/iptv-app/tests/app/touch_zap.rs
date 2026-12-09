@@ -169,8 +169,7 @@ fn start_with(
     config.environment.idiom = Idiom::Pad;
     config.environment.os = Os::Android;
     // The switch delay runs on the app's clock: the test moves it.
-    config.clock = nsh_core::time::Clock::manual(SystemTime::now());
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     let tuned = watch_tunes(&mut app, observe);
     app.on_pick(move |_| {
         vec![PickedFile::new(
@@ -206,11 +205,11 @@ fn full_screen(app: &mut Headless, tuned: &Tuned, n: usize) {
 /// The video fills the screen.
 fn wide(app: &mut Headless) {
     step(app.run_for(Duration::from_millis(200)));
-    app.wait_until_fixed_clock("full screen", WAIT, |s| {
+    step(app.wait_until("full screen", WAIT, |s| {
         s.layout_nodes().iter().any(|node| {
             node.test_id.as_deref() == Some("video-player") && node.bounds.size.width.0 >= SCREEN.0
         })
-    });
+    }));
 }
 
 /// The switch delay passes: channel `n`'s stream opens (authorized on a
@@ -219,7 +218,7 @@ fn wide(app: &mut Headless) {
 fn tunes(app: &mut Headless, tuned: &Tuned, n: usize, what: &str) {
     step(app.run_for(DELAY + Duration::from_millis(100)));
     let want = url(n);
-    app.wait_until_fixed_clock(what, WAIT, |_| tuned.lock().unwrap().last() == Some(&want));
+    step(app.wait_outside(what, WAIT, || tuned.lock().unwrap().last() == Some(&want)));
 }
 
 /// The switch delay passes, and the workers have had time to open a
@@ -669,9 +668,9 @@ fn swipes_change_channel_as_ch_plus_and_minus_and_only_over_live_video() {
     step(app.press(&second));
     step(app.wait_for_gone("id:multiview-picker", WAIT));
     let second_url = url(2);
-    app.wait_until_fixed_clock("both multiview streams open", WAIT, |_| {
+    step(app.wait_outside("both multiview streams open", WAIT, || {
         (0..2).all(iptv_app::player_has_source) && streams(&tuned).last() == Some(&second_url)
-    });
+    }));
     let opened = streams(&tuned);
     let opens = [0, 1].map(iptv_app::player_opens);
     let tile = "id:multiview-tile >> nth=0";

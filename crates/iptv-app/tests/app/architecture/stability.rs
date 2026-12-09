@@ -437,43 +437,98 @@ fn unused_screen_wait_until_detector_follows_helpers_and_reports_unknown_forms()
     assert_eq!(screen_ignoring(source), (2, 2));
 }
 
-/// Shrink-only cap on `wait_outside_advancing` call sites across `tests/app/`.
-/// Prefer advancing a known timer explicitly and waiting with `wait_outside`
-/// (which holds manual app clocks fixed).
-const WAIT_OUTSIDE_ADVANCING_LIMIT: usize = 12;
+/// Exact sorted list of files in `tests/app/` that still call
+/// `Headless::start` or `Headless::start_with_text_engine` (system clock).
+///
+/// Shrink-only: new test files must use `Headless::start_controlled`, and
+/// whenever a file is converted off the system clock, remove it from this list.
+const SYSTEM_CLOCK_HEADLESS_START_FILES: &[&str] = &[
+    "accessibility_visibility.rs",
+    "archive_external.rs",
+    "backup_restore.rs",
+    "boundary_delay.rs",
+    "cold_start.rs",
+    "cold_start_slow_provider.rs",
+    "combined_playlists.rs",
+    "combined_resume.rs",
+    "corrupt_library_recovery.rs",
+    "cov_mpv_pip_window.rs",
+    "cov_nav.rs",
+    "cov_nav_touch.rs",
+    "cov_settings_screen.rs",
+    "cov_settings_wizard.rs",
+    "cov_sources.rs",
+    "desktop_workflows.rs",
+    "device_sync.rs",
+    "guide_look.rs",
+    "guide_nav.rs",
+    "guide_pages.rs",
+    "guide_player_windows.rs",
+    "guide_scroll_cost.rs",
+    "headless.rs",
+    "headless_contract.rs",
+    "isolated.rs",
+    "library_cached_epg.rs",
+    "multiview_menu.rs",
+    "page_states.rs",
+    "pane_collapse.rs",
+    "parental.rs",
+    "personalization.rs",
+    "personalization_overlay.rs",
+    "pointer.rs",
+    "recorder_startup.rs",
+    "recordings.rs",
+    "recordings_transport.rs",
+    "screens_look.rs",
+    "search_history.rs",
+    "stalker_cancel.rs",
+    "store_latency.rs",
+    "support.rs",
+    "tablet_journey.rs",
+    "tablet_rows.rs",
+    "tv_player.rs",
+    "vod_episode_end.rs",
+    "vod_finished_back.rs",
+    "vod_library.rs",
+    "window_store_workflows.rs",
+];
 
-fn count_method_calls(source: &str, method: &str) -> usize {
+fn calls_system_clock_headless_start(source: &str) -> bool {
     let tokens = rust_tokens(source);
-    let mut count = 0usize;
-    let mut i = 0usize;
-    while i + 2 < tokens.len() {
-        if tokens[i] == "." && tokens[i + 1] == method && tokens[i + 2] == "(" {
-            count += 1;
-        }
-        i += 1;
-    }
-    count
+    tokens.windows(4).any(|window| {
+        window[0] == "Headless"
+            && window[1] == "::"
+            && matches!(window[2], "start" | "start_with_text_engine")
+            && window[3] == "("
+    })
 }
 
 #[test]
-fn wait_outside_advancing_count_only_shrinks() {
+fn system_clock_headless_start_files_only_shrink() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/app");
     let mut files = Vec::new();
     sources(&root, &mut files);
     files.sort();
-    let mut total = 0usize;
+    let mut actual = Vec::new();
     for file in files {
         let name = file_name(&root, &file);
-        if is_architecture_source(&name) || matches!(name.as_str(), "headless.rs" | "isolated.rs") {
+        if is_architecture_source(&name) {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap();
-        total += count_method_calls(&source, "wait_outside_advancing");
+        if calls_system_clock_headless_start(&source) {
+            actual.push(name);
+        }
     }
+    let expected: Vec<String> = SYSTEM_CLOCK_HEADLESS_START_FILES
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect();
     assert_eq!(
-        total, WAIT_OUTSIDE_ADVANCING_LIMIT,
-        "tests/app has {total} `wait_outside_advancing` call(s); expected \
-         {WAIT_OUTSIDE_ADVANCING_LIMIT} (use `wait_outside` or lower the limit)"
+        actual, expected,
+        "tests/app files calling `Headless::start` / `Headless::start_with_text_engine` \
+         must only shrink; use `Headless::start_controlled` for new files and remove \
+         converted files from `SYSTEM_CLOCK_HEADLESS_START_FILES`"
     );
 }
 
@@ -1079,7 +1134,6 @@ fn stability_ratchet_detectors_handle_comments_and_paths() {
         // std::thread::sleep(Duration::from_secs(1));
         std::thread::sleep(Duration::from_millis(5));
         thread::sleep(Duration::from_millis(5));
-        app.wait_outside_advancing("timer", WAIT, || true);
         // nsh_testing::Headless::start(cfg);
         use nsh_testing::Headless;
         use nsh_testing::{Headless as RawHeadless};
@@ -1090,7 +1144,10 @@ fn stability_ratchet_detectors_handle_comments_and_paths() {
         crate::headless::Headless::start(cfg);
     "#;
     assert_eq!(count_thread_sleeps(source), 2);
-    assert_eq!(count_method_calls(source, "wait_outside_advancing"), 1);
+    assert!(calls_system_clock_headless_start(source));
+    assert!(!calls_system_clock_headless_start(
+        "// Headless::start(cfg);\nHeadless::start_controlled(cfg);"
+    ));
     assert_eq!(direct_nsh_headless_starts(source), 4);
 
     let nav_source = r#"

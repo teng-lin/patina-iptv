@@ -352,8 +352,7 @@ pub(super) fn run_seeded_clock(
         nsh_core::geometry::Points(720.0),
     );
     config.clock = nsh_core::time::Clock::manual(SystemTime::UNIX_EPOCH);
-    let mut app = crate::test_support::headless::Headless::start(config).unwrap();
-    app.pause_clock().unwrap();
+    let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
     for (index, &(label, advance)) in steps.iter().enumerate() {
         let selector = format!("text:{label}");
         if index == 0 {

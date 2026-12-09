@@ -495,10 +495,8 @@ mod tests {
         let Some(_home) = run(std::any::type_name_of_val(&here)) else {
             return;
         };
-        let mut config =
-            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>());
-        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>());
+        let mut app = crate::headless::Headless::start_controlled(config).unwrap();
         // Let the UI finish its initial startup render and go completely idle.
         app.wait_for_gone("id:startup-splash", Duration::from_secs(10))
             .unwrap();
@@ -550,7 +548,6 @@ mod tests {
             })
         };
         let wait_outside: Wait = |app, budget| app.wait_outside("nothing", budget, || false);
-        let wait_for_fixed: Wait = |app, budget| app.wait_for_within_fixed_clock(ABSENT, budget);
 
         let budget = Duration::from_millis(120);
         let moved = |app: &mut crate::headless::Headless, wait: Wait| {
@@ -562,7 +559,6 @@ mod tests {
         assert!(moved(&mut app, wait_for) > Duration::ZERO);
         assert!(moved(&mut app, wait_until) > Duration::ZERO);
         assert_eq!(moved(&mut app, wait_outside), Duration::ZERO);
-        assert_eq!(moved(&mut app, wait_for_fixed), Duration::ZERO);
 
         app.pause_clock().unwrap();
         assert_eq!(moved(&mut app, wait_for), Duration::ZERO);
@@ -594,13 +590,12 @@ mod tests {
 
         let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<FrameApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_controlled(config).unwrap();
         app.first_render().unwrap();
 
         // Dispatch Arm directly so step settling does not consume the frame.
         let arm_id = app.screen().id("Arm").unwrap();
         let before = app.clock().now();
-        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             arm_id,
             nsh_core::EventKind::Press,
@@ -616,30 +611,26 @@ mod tests {
             FRAME_HITS.load(Ordering::SeqCst) >= 1
         })
         .unwrap();
-        app.resume_clock().unwrap();
         assert_eq!(
             app.clock().now(),
             before,
             "wait_outside must run requested frames without advancing a manual clock"
         );
 
-        // wait_outside_advancing advances to its scaled app-time budget
-        // and then holds the clock fixed for the rest of its real-time budget.
+        // run_until advances up to its max_app_time budget and stops there.
         let budget = Duration::from_millis(120);
-        let scaled = scaled_duration(budget);
         let before_adv = app.clock().now();
         let err = app
-            .wait_outside_advancing("advancing then fixed", budget, || false)
+            .run_until("advancing then stop", budget, |_| false)
             .unwrap_err();
         assert!(err.contains("never happened"), "{err}");
         let moved = app.clock().now().saturating_duration_since(before_adv);
-        assert!(
-            moved <= scaled,
-            "wait_outside_advancing moved app clock by {moved:?}, exceeding {scaled:?}"
+        assert_eq!(
+            moved, budget,
+            "run_until moved app clock by {moved:?}, expected {budget:?}"
         );
 
-        // Once the app-time budget is used up, wait_outside_advancing keeps
-        // pumping in fixed-clock mode and still sees a late real-thread reply.
+        // run_until looks in real time before each step and sees a late reply.
         let ready = Arc::new(AtomicBool::new(false));
         let signal = ready.clone();
         let worker = std::thread::spawn(move || {
@@ -648,15 +639,12 @@ mod tests {
         });
         let before_late = app.clock().now();
         let late_budget = Duration::from_millis(400);
-        app.wait_outside_advancing("late reply after app-time budget", late_budget, || {
-            ready.load(Ordering::SeqCst)
-        })
-        .unwrap();
+        app.run_until("late reply", late_budget, |_| ready.load(Ordering::SeqCst))
+            .unwrap();
         let moved_late = app.clock().now().saturating_duration_since(before_late);
         assert!(
-            moved_late <= scaled_duration(late_budget),
-            "wait_outside_advancing moved app clock by {moved_late:?}, exceeding {:?}",
-            scaled_duration(late_budget)
+            moved_late <= late_budget,
+            "run_until moved app clock by {moved_late:?}, exceeding {late_budget:?}"
         );
         worker.join().unwrap();
     }
@@ -685,7 +673,7 @@ mod tests {
 
         let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<AnimApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_controlled(config).unwrap();
         app.first_render().unwrap();
 
         let go_id = app.screen().id("Go").unwrap();
@@ -718,15 +706,15 @@ mod tests {
         })
         .unwrap();
 
-        // In wait_outside_advancing, a newly started finite animation finishes
-        // as the wait advances app time.
+        // In run_until, a newly started finite animation finishes as the wait
+        // advances app time.
         ANIM_DONE.store(false, Ordering::SeqCst);
         app.engine().control().dispatch_event(
             go_id,
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        app.wait_outside_advancing("animation via advancing", Duration::from_secs(1), || {
+        app.run_until("animation via run_until", Duration::from_secs(1), |_| {
             ANIM_DONE.load(Ordering::SeqCst)
         })
         .unwrap();
@@ -763,7 +751,7 @@ mod tests {
         PICK_COUNT.store(-1, Ordering::SeqCst);
         let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<PickApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_controlled(config).unwrap();
         app.first_render().unwrap();
         app.on_pick(|_| {
             vec![nsh_core::picker::PickedFile::new(
@@ -789,7 +777,7 @@ mod tests {
             "answering a pick in wait_outside must not enter settle or move manual clock"
         );
 
-        // 2) Failed/cancelled pick (empty files) delivered in wait_outside_advancing
+        // 2) Failed/cancelled pick (empty files) delivered in run_until
         //    after an app timer fires.
         PICK_COUNT.store(-1, Ordering::SeqCst);
         app.on_pick(|_| Vec::new());
@@ -799,7 +787,7 @@ mod tests {
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        app.wait_outside_advancing("late cancelled pick", Duration::from_secs(2), || {
+        app.run_until("late cancelled pick", Duration::from_secs(2), |_| {
             PICK_COUNT.load(Ordering::SeqCst) == 0
         })
         .unwrap();
@@ -808,7 +796,6 @@ mod tests {
         //    the failed pick answer promptly instead of swallowing it.
         app.on_pick(|_| Vec::new());
         let picks_before = app.picks().len();
-        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             pick_id,
             nsh_core::EventKind::Press,
@@ -824,7 +811,6 @@ mod tests {
             .unwrap();
         assert!(app.pending_pick().is_some());
         app.answer_pick(Vec::new()).unwrap();
-        app.resume_clock().unwrap();
         let err = app
             .wait_outside("failed pick", Duration::from_secs(1), || false)
             .unwrap_err();
@@ -939,7 +925,7 @@ mod tests {
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ExitAppView>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+        let mut app = crate::headless::Headless::start_controlled_with_text_engine(config, || {
             StoppingTextEngine(nsh_core::ApproxTextEngine)
         })
         .unwrap();
@@ -969,11 +955,11 @@ mod tests {
             "expected simulated app stop panic: {panics:?}"
         );
 
-        // Advancing wait_outside_advancing also returns promptly when engine stops mid-wait.
+        // Advancing run_until also returns promptly when engine stops mid-wait.
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<ExitAppView>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+        let mut app = crate::headless::Headless::start_controlled_with_text_engine(config, || {
             StoppingTextEngine(nsh_core::ApproxTextEngine)
         })
         .unwrap();
@@ -985,13 +971,11 @@ mod tests {
             nsh_core::EventPayload::None,
         );
         let started = std::time::Instant::now();
-        let err = app
-            .wait_outside_advancing("never true", timeout, || false)
-            .unwrap_err();
+        let err = app.run_until("never true", timeout, |_| false).unwrap_err();
         assert!(err.contains("simulated app stop"), "{err}");
         assert!(
             started.elapsed() < prompt_limit,
-            "wait_outside_advancing spun after app stop: {:?} (limit {:?})",
+            "run_until spun after app stop: {:?} (limit {:?})",
             started.elapsed(),
             prompt_limit
         );
@@ -1060,7 +1044,7 @@ mod tests {
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<FixedScreenApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start_with_text_engine(config, || {
+        let mut app = crate::headless::Headless::start_controlled_with_text_engine(config, || {
             StoppingTextEngine(nsh_core::ApproxTextEngine)
         })
         .unwrap();
@@ -1078,33 +1062,32 @@ mod tests {
                 nsh_core::EventPayload::None,
             );
         });
-        app.wait_until_fixed_clock("worker screen update", Duration::from_secs(2), |screen| {
+        app.wait_until("worker screen update", Duration::from_secs(2), |screen| {
             screen.shows("WorkerReady")
-        });
-        app.wait_for_gone_fixed_clock("text:WorkerPending", Duration::from_secs(2))
+        })
+        .unwrap();
+        app.wait_for_gone("text:WorkerPending", Duration::from_secs(2))
             .unwrap();
         worker.join().unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "fixed-clock screen wait must not advance a manual clock for worker updates"
+            "controlled-clock screen wait must not advance a manual clock for worker updates"
         );
 
-        // 2) Fixed-clock screen waits run requested frames without advancing the manual clock.
+        // 2) Controlled-clock waits run requested frames without advancing the manual clock.
         let arm_id = app.screen().id("ArmFrame").unwrap();
-        app.pause_clock().unwrap();
         app.engine().control().dispatch_event(
             arm_id,
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        app.wait(Duration::from_millis(20)).unwrap();
-        app.resume_clock().unwrap();
-        app.wait_for_fixed_clock("text:FrameReady").unwrap();
+        app.fast_forward(Duration::ZERO).unwrap();
+        app.wait_for("text:FrameReady").unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "wait_for_fixed_clock must run requested frames without advancing a manual clock"
+            "wait_for on a controlled clock must not advance app time"
         );
 
         // 3) Late file pick is answered and its screen update observed with clock fixed.
@@ -1121,11 +1104,11 @@ mod tests {
             nsh_core::EventKind::Press,
             nsh_core::EventPayload::None,
         );
-        app.wait_for_fixed_clock("text:Picked:a.m3u").unwrap();
+        app.wait_for("text:Picked:a.m3u").unwrap();
         assert_eq!(
             app.clock().now(),
             before,
-            "answering a pick in wait_for_fixed_clock must not advance a manual clock"
+            "answering a pick in wait_for must not advance a controlled clock"
         );
 
         // 4) App stop mid-wait is reported immediately with diagnostics instead of spinning.
@@ -1137,16 +1120,14 @@ mod tests {
         );
         let started = std::time::Instant::now();
         let timeout = Duration::from_secs(5);
-        let err = app
-            .wait_for_within_fixed_clock("text:NeverShown", timeout)
-            .unwrap_err();
+        let err = app.wait_for_within("text:NeverShown", timeout).unwrap_err();
         assert!(err.contains("simulated app stop"), "{err}");
         assert!(err.contains("clock=manual"), "{err}");
         assert!(err.contains("app_time_moved=0 ms"), "{err}");
         let prompt_limit = scaled_duration(timeout) / 2;
         assert!(
             started.elapsed() < prompt_limit,
-            "fixed-clock screen wait spun after app stop: {:?} (limit {:?})",
+            "controlled-clock screen wait spun after app stop: {:?} (limit {:?})",
             started.elapsed(),
             prompt_limit
         );
@@ -1235,18 +1216,18 @@ mod tests {
                 .child(view().test_id("player-banner").child(text("Banner")))
         }
 
-        // Manual clock: fixed wait reports 0 ms app-time movement and mounted controls;
-        // advancing wait reports positive app-time movement.
+        // Controlled clock: waits report 0 ms app-time movement and mounted controls;
+        // run_until reports positive app-time movement.
         let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<OverlayApp>());
         config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
-        let mut app = crate::headless::Headless::start(config).unwrap();
+        let mut app = crate::headless::Headless::start_controlled(config).unwrap();
         app.first_render().unwrap();
 
         let err_for = app
             .wait_for_within("text:MissingElement", Duration::from_millis(30))
             .unwrap_err();
         assert!(err_for.contains("clock=manual"), "{err_for}");
-        assert!(err_for.contains("app_time_moved="), "{err_for}");
+        assert!(err_for.contains("app_time_moved=0 ms"), "{err_for}");
         assert!(
             err_for.contains("mounted_controls=[play-bar-layer, player-banner]"),
             "{err_for}"
@@ -1256,6 +1237,7 @@ mod tests {
             .wait_for_gone("id:play-bar-layer", Duration::from_millis(30))
             .unwrap_err();
         assert!(err_gone.contains("clock=manual"), "{err_gone}");
+        assert!(err_gone.contains("app_time_moved=0 ms"), "{err_gone}");
         assert!(
             err_gone.contains("mounted_controls=[play-bar-layer, player-banner]"),
             "{err_gone}"
@@ -1267,6 +1249,7 @@ mod tests {
             })
             .unwrap_err();
         assert!(err_until.contains("clock=manual"), "{err_until}");
+        assert!(err_until.contains("app_time_moved=0 ms"), "{err_until}");
         assert!(
             err_until.contains("mounted_controls=[play-bar-layer, player-banner]"),
             "{err_until}"
@@ -1283,32 +1266,16 @@ mod tests {
         );
 
         let err_adv = app
-            .wait_outside_advancing("advancing outside", Duration::from_millis(80), || false)
+            .run_until("advancing run_until", Duration::from_millis(80), |_| false)
             .unwrap_err();
         assert!(err_adv.contains("clock=manual"), "{err_adv}");
         assert!(
             !err_adv.contains("app_time_moved=0 ms"),
-            "expected advancing wait to move app clock: {err_adv}"
+            "expected run_until to move app clock: {err_adv}"
         );
         assert!(
             err_adv.contains("mounted_controls=[play-bar-layer, player-banner]"),
             "{err_adv}"
-        );
-
-        let panic_msg = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            app.wait_until_fixed_clock("never ready", Duration::from_millis(30), |_| false);
-        }))
-        .unwrap_err();
-        let panic_text = panic_msg
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| panic_msg.downcast_ref::<&str>().copied())
-            .unwrap_or("");
-        assert!(panic_text.contains("clock=manual"), "{panic_text}");
-        assert!(panic_text.contains("app_time_moved=0 ms"), "{panic_text}");
-        assert!(
-            panic_text.contains("mounted_controls=[play-bar-layer, player-banner]"),
-            "{panic_text}"
         );
 
         // System clock: reports clock=system.

@@ -379,7 +379,7 @@ mod tests {
         let mut config =
             nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<RetiredRecoveryTimers>());
         config.clock = crate::host::manual_test_clock();
-        let mut app = crate::test_support::headless::Headless::start(config).unwrap();
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
         app.wait_for("label:Retire the recovery window").unwrap();
         app.press("label:Retire the recovery window").unwrap();
         app.fast_forward(Duration::from_millis(50)).unwrap();

@@ -186,10 +186,11 @@ fn launch_with_playlist(
     } else {
         nsh_core::platform::Os::Linux
     };
-    if manual_clock {
-        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
-    }
-    let mut app = crate::Headless::start(config).unwrap();
+    let mut app = if manual_clock {
+        crate::Headless::start_controlled(config).unwrap()
+    } else {
+        crate::Headless::start(config).unwrap()
+    };
     let props: Props = Arc::default();
     let observed = props.clone();
     let control = app.engine().control().clone();

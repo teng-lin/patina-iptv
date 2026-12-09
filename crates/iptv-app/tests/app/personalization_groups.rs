@@ -469,8 +469,8 @@ fn a_repeated_notice_keeps_its_full_time_after_the_earlier_one_expires() {
     menu(app, "Manage blocked channels…");
     step(app.wait_for("id:organization-row-0 >> text:Unblocked"));
     step(app.press_key("enter"));
-    step(app.wait_for_fixed_clock(notice));
-    step(app.wait_for_fixed_clock("id:organization-row-0 >> text:Blocked"));
+    step(app.wait_for(notice));
+    step(app.wait_for("id:organization-row-0 >> text:Blocked"));
     let first = app.clock().now();
     step(app.run_for(Duration::from_millis(1_000)));
     step(app.press_key("down"));
@@ -478,7 +478,7 @@ fn a_repeated_notice_keeps_its_full_time_after_the_earlier_one_expires() {
     step(app.press_key("enter"));
     // The second row changes after the store posts its notice. Keep both
     // notice lifetimes independent of how long those replies take.
-    step(app.wait_for_fixed_clock("id:organization-row-1 >> text:Blocked"));
+    step(app.wait_for("id:organization-row-1 >> text:Blocked"));
     let past_first = first + SHOWN + Duration::from_millis(100);
     let now = app.clock().now();
     assert!(now < past_first);

@@ -81,11 +81,9 @@ fn phone_guide_stacks_upright_and_keeps_the_preview_beside_on_its_side() {
     // Play B in the preview, then focus C.
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(
-        app.wait_outside_advancing("B plays in the preview", WAIT, || {
-            iptv_app::player_has_source(0)
-        }),
-    );
+    step(app.run_until("B plays in the preview", WAIT, |_| {
+        iptv_app::player_has_source(0)
+    }));
     step(app.press_key("down"));
     assert!(channel_selected(app, "Local C"));
     let opens = iptv_app::player_opens(0);
@@ -145,7 +143,7 @@ fn phone_channel_list_stays_inside_an_upright_window() {
     let surface = player(app);
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(app.wait_outside_advancing("B plays", WAIT, || iptv_app::player_has_source(0)));
+    step(app.run_until("B plays", WAIT, |_| iptv_app::player_has_source(0)));
     // Full screen (the video fills the window), then the channel list
     // over it.
     step(app.press("id:guide-preview"));
@@ -220,7 +218,7 @@ fn phone_play_bar_keeps_transport_centered_on_its_side_where_it_can() {
     let surface = player(app);
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(app.wait_outside_advancing("B plays", WAIT, || iptv_app::player_has_source(0)));
+    step(app.run_until("B plays", WAIT, |_| iptv_app::player_has_source(0)));
     step(app.press("id:guide-preview"));
     let full = SIDEWAYS[1].0;
     step(app.wait_until("full screen", WAIT, |s| {
@@ -437,7 +435,7 @@ fn an_unfolded_phone_takes_the_tablets_sizes() {
     // again when the screen turns from a phone's into a tablet's).
     step(app.press_key("down"));
     step(app.press_key("enter"));
-    step(app.wait_outside_advancing("B plays", WAIT, || iptv_app::player_has_source(0)));
+    step(app.run_until("B plays", WAIT, |_| iptv_app::player_has_source(0)));
     step(app.press("id:guide-preview"));
     let side = |app: &mut crate::headless::Headless| {
         if bounds(app, "play-bar-back").is_none() {

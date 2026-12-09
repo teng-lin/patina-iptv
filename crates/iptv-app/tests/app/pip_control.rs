@@ -114,11 +114,10 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     let observed = native.clone();
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
-        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     config.environment.os = Os::Linux;
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     app.observe(move |_, batch| {
         for item in &batch.items {
             if let MountItem::Component { id, name } = item
@@ -142,7 +141,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     step(app.press("text:Choose a file…"));
     step(app.wait_for("text:synthetic.m3u"));
     step(app.press("text:Add playlist"));
-    step(app.wait_for_within("text:Playlist added", Duration::from_secs(20)));
+    step(app.wait_for_import("text:Playlist added"));
     step(app.press("text:Watch"));
     step(app.wait_for("text:Test Channel One"));
     step(app.set_environment("TV input", |environment| environment.idiom = Idiom::Tv));
@@ -204,12 +203,11 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     let Some(_home) = isolated!() else { return };
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
-        clock: nsh_core::time::Clock::manual(std::time::SystemTime::now()),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     // A desktop app: it has windows of its own.
     config.environment.os = Os::Linux;
-    let mut app = Headless::start(config).unwrap();
+    let mut app = Headless::start_controlled(config).unwrap();
     app.on_pick(|_| {
         vec![PickedFile::new(
             "synthetic.m3u",
@@ -227,7 +225,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.press("text:Choose a file…"));
     step(app.wait_for("text:synthetic.m3u"));
     step(app.press("text:Add playlist"));
-    step(app.wait_for_within("text:Playlist added", Duration::from_secs(20)));
+    step(app.wait_for_import("text:Playlist added"));
     step(app.press("text:Watch"));
     step(app.wait_for("text:Test Channel One"));
     step(app.set_environment("a TV", |e| e.idiom = Idiom::Tv));
@@ -261,7 +259,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.hover(COMPACT));
     step(app.wait_for("id:pip-next"));
     step(app.press("id:pip-next"));
-    step(app.wait(Duration::from_millis(500)));
+    step(app.run_for(Duration::from_millis(500)));
     step(
         app.wait_outside("pip next channel opened", Duration::from_secs(5), || {
             iptv_app::player_opens(0) > opens
@@ -276,7 +274,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     step(app.hover(COMPACT));
     step(app.wait_for("id:pip-previous"));
     step(app.press("id:pip-previous"));
-    step(app.wait(Duration::from_millis(500)));
+    step(app.run_for(Duration::from_millis(500)));
     step(app.wait_outside(
         "pip previous channel opened",
         Duration::from_secs(5),

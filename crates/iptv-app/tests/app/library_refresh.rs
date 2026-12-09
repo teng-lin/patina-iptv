@@ -88,8 +88,7 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
     std::fs::write(&file_a, playlist("A", 2)).unwrap();
     std::fs::write(&file_b, playlist("B", 2)).unwrap();
     std::fs::write(&file_c, playlist("C", 2)).unwrap();
-    let mut app = Headless::start(EngineConfig {
-        clock: nsh_core::time::Clock::manual(SystemTime::now()),
+    let mut app = Headless::start_controlled(EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
@@ -169,7 +168,7 @@ fn startup_and_periodic_refresh_skip_disabled_sources_and_failures_keep_the_cach
                 == 3
         },
     );
-    step(app.wait_for("text:A 2")); // Store commit precedes application of the refreshed UI.
+    step(app.wait_for_import("text:A 2")); // Store commit precedes application of the refreshed UI.
     let mut store = crate::isolated::open_database(&path).unwrap();
     assert_eq!(store.import_status(c).unwrap().counts.channels, 1);
     store

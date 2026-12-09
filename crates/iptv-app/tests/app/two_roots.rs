@@ -53,18 +53,17 @@ fn SecondRoot() -> impl IntoElement {
 }
 
 fn start_second() -> Headless {
-    let mut config = EngineConfig {
+    let config = EngineConfig {
         viewport: Size::new(px(1920.0), px(1080.0)),
         ..EngineConfig::new(Root::of::<SecondRoot>())
     };
-    config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
-    Headless::start(config).expect("start the second engine")
+    Headless::start_controlled(config).expect("start the second engine")
 }
 
 fn second() -> (Headless, Arc<Mutex<Lifetime>>) {
     let mut app = start_second();
     let player = record_players(&mut app);
-    app.wait_for_within_fixed_clock("id:guide-ui >> label:Local A", WAIT)
+    app.wait_for_within("id:guide-ui >> label:Local A", WAIT)
         .expect("the second root loaded the same stored guide");
     app.open_guide_groups().unwrap();
     app.press_key("right").unwrap();
@@ -310,7 +309,7 @@ fn the_shared_recorder_keeps_its_inhibitor_until_capture_stops() {
 
     let mut second = start_second();
     second
-        .wait_for_within_fixed_clock("id:guide-row >> text:A", WAIT)
+        .wait_for_within("id:guide-row >> text:A", WAIT)
         .unwrap();
     assert!(held(), "mounting a second UI preserves the capture's hold");
     drop(first);
