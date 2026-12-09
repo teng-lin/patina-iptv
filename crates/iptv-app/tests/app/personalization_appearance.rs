@@ -17,7 +17,7 @@ fn setting(app: &mut Headless, label: &str) {
     // for that layout before targeting a row by its visible text.
     assert!(app.idle(Duration::from_millis(50)).unwrap());
     for _ in 0..100 {
-        if app.screen().matches(&selector).unwrap() && app.press(&selector).is_ok() {
+        if app.screen().matches(&selector).unwrap() && app.press_now(&selector).is_ok() {
             return;
         }
         step(app.press_key("down"));
@@ -262,7 +262,7 @@ fn changing_the_guide_layout_preference_retires_the_keyboard_override() {
         // The rows also have a heading called Guide layout. Locate the
         // editable row by the accessible label that includes its value.
         for _ in 0..100 {
-            if app.press("label:/^Guide layout · /").is_ok() {
+            if app.press_now("label:/^Guide layout · /").is_ok() {
                 break;
             }
             step(app.press_key("down"));

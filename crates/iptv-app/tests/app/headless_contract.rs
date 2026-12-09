@@ -7,6 +7,7 @@
 //! before updating the expected contract.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -85,6 +86,44 @@ fn DisabledButtonApp() -> impl IntoElement {
             .disabled(true)
             .on_press(|| {})
             .child(text("Disabled")),
+    )
+}
+
+static ENABLE_GATE: Mutex<Option<oneshot::Receiver<()>>> = Mutex::new(None);
+static PRESS_ONCE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+#[component]
+fn DelayedEnableButtonApp() -> impl IntoElement {
+    let disabled = signal(true);
+    let pressed = signal(false);
+    let rx = ENABLE_GATE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(rx) = rx {
+        let _task = spawn(async move {
+            if rx.await.is_ok() {
+                disabled.set(false);
+            }
+        });
+    }
+    view().child(
+        view()
+            .test_id("delayed-btn")
+            .disabled(move || disabled.get())
+            .on_press(move || pressed.set(true))
+            .child(text(
+                move || if pressed.get() { "Pressed" } else { "Pending" },
+            )),
+    )
+}
+
+#[component]
+fn SinglePressApp() -> impl IntoElement {
+    view().child(
+        view()
+            .test_id("once-btn")
+            .on_press(|| {
+                PRESS_ONCE_COUNT.fetch_add(1, Ordering::SeqCst);
+            })
+            .child(text("Tap once")),
     )
 }
 
@@ -291,5 +330,49 @@ fn wait_until_with_on_pick_reports_full_timeout() {
     assert!(
         err.contains(&expected),
         "expected timeout error to name full timeout `{expected}`, got: {err}"
+    );
+}
+
+#[test]
+fn press_waits_for_held_worker_to_enable_button_while_press_now_fails() {
+    let (tx, rx) = oneshot::channel();
+    *ENABLE_GATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
+
+    let mut config = EngineConfig::new(Root::of::<DelayedEnableButtonApp>());
+    config.clock = Clock::manual(SystemTime::now());
+    let mut app = Headless::start(config).unwrap();
+    app.wait_for("id:delayed-btn").unwrap();
+
+    // While the worker is held, the button is disabled and press_now fails immediately.
+    let err = app
+        .press_now("id:delayed-btn")
+        .expect_err("press_now must fail immediately while button is disabled");
+    assert!(err.contains("disabled"), "unexpected error: {err}");
+
+    let before = app.clock().now();
+    // Release the worker; `press` waits for the button to become enabled without
+    // advancing the manual clock, then presses it once.
+    tx.send(()).unwrap();
+    app.press("id:delayed-btn").unwrap();
+    assert_eq!(
+        app.clock().now(),
+        before,
+        "waiting inside press() must hold a manual clock still"
+    );
+    app.wait_for("text:Pressed").unwrap();
+    assert!(app.shows("Pressed"));
+}
+
+#[test]
+fn press_sends_tap_only_once() {
+    PRESS_ONCE_COUNT.store(0, Ordering::SeqCst);
+    let mut app = Headless::start(EngineConfig::new(Root::of::<SinglePressApp>())).unwrap();
+    app.wait_for("id:once-btn").unwrap();
+
+    app.press("id:once-btn").unwrap();
+    assert_eq!(
+        PRESS_ONCE_COUNT.load(Ordering::SeqCst),
+        1,
+        "press() must dispatch the tap exactly once"
     );
 }

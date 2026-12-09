@@ -260,7 +260,7 @@ fn a_held_release_check_disables_cached_downloads_and_keeps_remote_focus_on_enab
     ] {
         let selector = format!("id:app-update-panel >> text:{label}");
         if app.screen().matches(&selector).unwrap() {
-            let error = app.press(&selector).unwrap_err();
+            let error = app.press_now(&selector).unwrap_err();
             assert!(error.contains("disabled"), "{error}");
         }
     }

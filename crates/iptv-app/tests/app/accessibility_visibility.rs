@@ -509,7 +509,8 @@ fn settings_tabs_keep_full_native_names_at_largest_text_across_input_and_languag
     let guide = exposure.settings_tab(app, "TV guide data", false);
     step(app.press_key("right"));
     for _ in 0..15 {
-        if app.screen().matches("text:Language").unwrap() && app.press("text:Language").is_ok() {
+        if app.screen().matches("text:Language").unwrap() && app.press_now("text:Language").is_ok()
+        {
             break;
         }
         step(app.press_key("down"));
@@ -869,7 +870,8 @@ fn modal_screens_and_editors_hide_only_their_underlay_and_restore_it_on_back() {
     exposure.shown(app, "settings-content", true);
     step(app.press_key("right"));
     for _ in 0..15 {
-        if app.screen().matches("text:Language").unwrap() && app.press("text:Language").is_ok() {
+        if app.screen().matches("text:Language").unwrap() && app.press_now("text:Language").is_ok()
+        {
             break;
         }
         step(app.press_key("down"));

@@ -119,7 +119,8 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
     step(app.wait_for("text:Play the last channel on start"));
     step(app.press_key("right"));
     for _ in 0..15 {
-        if app.screen().matches("text:Language").unwrap() && app.press("text:Language").is_ok() {
+        if app.screen().matches("text:Language").unwrap() && app.press_now("text:Language").is_ok()
+        {
             break;
         }
         step(app.press_key("down"));

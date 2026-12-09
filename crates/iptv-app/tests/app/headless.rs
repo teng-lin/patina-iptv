@@ -166,13 +166,85 @@ impl Headless {
         Ok(())
     }
 
+    /// Waits with a manual clock held still until `selector` resolves to an
+    /// enabled press target. Invalid or ambiguous selectors fail immediately;
+    /// timeouts fall through so NSH's own press reports missing/disabled state.
+    fn wait_for_press_target(&mut self, selector: &str) -> Result<(), String> {
+        if self.screen().press_target(selector)?.is_some() {
+            return Ok(());
+        }
+        let immediate_err = std::cell::RefCell::new(None::<String>);
+        let wait_res = self.with_paused_clock(|app| {
+            app.wait_until(
+                &format!("`{selector}` pressable"),
+                nsh_testing::WAIT,
+                |screen| match screen.press_target(selector) {
+                    Ok(Some(_)) => true,
+                    Ok(None) => false,
+                    Err(err) => {
+                        *immediate_err.borrow_mut() = Some(err);
+                        true
+                    }
+                },
+            )
+        });
+        if let Some(err) = immediate_err.into_inner() {
+            return Err(err);
+        }
+        match wait_res {
+            Ok(()) => Ok(()),
+            Err(err) if err.contains(" never happened in ") => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Waits with a manual clock held still until `selector` matches a visible
+    /// view for `drag` / `drag_and_hold`. Invalid selectors fail immediately;
+    /// timeouts fall through to NSH's own drag error.
+    fn wait_for_drag_target(&mut self, selector: &str) -> Result<(), String> {
+        if self.screen().matches(selector)? {
+            return Ok(());
+        }
+        let immediate_err = std::cell::RefCell::new(None::<String>);
+        let wait_res = self.with_paused_clock(|app| {
+            app.wait_until(
+                &format!("`{selector}` visible"),
+                nsh_testing::WAIT,
+                |screen| match screen.matches(selector) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        *immediate_err.borrow_mut() = Some(err);
+                        true
+                    }
+                },
+            )
+        });
+        if let Some(err) = immediate_err.into_inner() {
+            return Err(err);
+        }
+        match wait_res {
+            Ok(()) => Ok(()),
+            Err(err) if err.contains(" never happened in ") => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     pub fn press(&mut self, selector: &str) -> Result<(), String> {
+        self.ready_for_input()?;
+        self.wait_for_press_target(selector)?;
+        self.0.press(selector)
+    }
+
+    /// Presses `selector` immediately without waiting for it to appear or
+    /// become enabled (for negative assertions and optional-control probes).
+    pub fn press_now(&mut self, selector: &str) -> Result<(), String> {
         self.ready_for_input()?;
         self.0.press(selector)
     }
 
     pub fn long_press(&mut self, selector: &str) -> Result<(), String> {
         self.ready_for_input()?;
+        self.wait_for_press_target(selector)?;
         self.0.long_press(selector)
     }
 
@@ -213,6 +285,7 @@ impl Headless {
         by: nsh_core::geometry::Point<nsh_core::prelude::Points>,
     ) -> Result<(), String> {
         self.ready_for_input()?;
+        self.wait_for_drag_target(selector)?;
         self.0.drag(selector, by, DragOptions::default())
     }
 
@@ -222,6 +295,7 @@ impl Headless {
         by: nsh_core::geometry::Point<nsh_core::prelude::Points>,
     ) -> Result<(), String> {
         self.ready_for_input()?;
+        self.wait_for_drag_target(selector)?;
         self.0.drag_and_hold(selector, by, DragOptions::default())
     }
 

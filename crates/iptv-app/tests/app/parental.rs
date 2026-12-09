@@ -436,7 +436,7 @@ fn setup_block_remote_unlock_change_and_recovery() {
     );
     step(app.back());
     assert!(app.shows("Checking…"));
-    assert!(app.press("id:parental-cancel").is_err());
+    assert!(app.press_now("id:parental-cancel").is_err());
     writer.execute_batch("ROLLBACK").unwrap();
     wait(&mut app, "Save your recovery code");
     let code = app
