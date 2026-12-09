@@ -228,6 +228,17 @@ impl Runtime {
     pub fn shutdown_recording_host(&self) -> bool {
         self.recordings.shared().stop()
     }
+    /// Stops an idle recorder. Returns `None` if work needs confirmation and
+    /// `Some(false)` if the canceled generation has not closed yet.
+    pub fn shutdown_recording_host_if_idle(&self) -> Option<bool> {
+        let state = self.recordings.shared();
+        let generation = state.request_idle_shutdown()?;
+        Some(
+            state
+                .wait_for_shutdown(generation, State::STOP_LIMIT)
+                .stopped,
+        )
+    }
     /// [`stop_captures`] for this runtime's recordings.
     pub fn stop_captures(&self, why: EarlyStop) -> usize {
         self.recordings.shared().stop_captures(why)
@@ -235,6 +246,12 @@ impl Runtime {
     /// Asks the recorder to stop when the platform is ending the session.
     pub fn request_recording_host_shutdown(&self) {
         self.recordings.shared().request_shutdown();
+    }
+
+    /// Requests shutdown without joining the recorder when no capture has
+    /// started and the loaded job list needs no background recording.
+    pub fn request_recording_host_shutdown_if_idle(&self) -> bool {
+        self.recordings.shared().request_idle_shutdown().is_some()
     }
 
     /// Reports whether the recorder has read its jobs and needs to keep running.

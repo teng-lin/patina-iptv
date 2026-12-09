@@ -177,7 +177,7 @@ impl DesktopClose {
         let runtime = crate::wiring::runtime_owner::runtime();
         let status = runtime.recording_background();
         if status != RecordingBackground::Unknown {
-            self.finish(intent, status);
+            self.finish(intent, status, &runtime);
             return;
         }
 
@@ -202,17 +202,30 @@ impl DesktopClose {
             {
                 return;
             }
-            ui.run(|| self.finish(intent, status));
+            ui.run(|| self.finish(intent, status, &runtime));
         });
     }
 
-    fn finish(self, intent: CloseIntent, status: RecordingBackground) {
+    fn finish(
+        self,
+        intent: CloseIntent,
+        status: RecordingBackground,
+        runtime: &iptv_runtime::Runtime,
+    ) {
         let ui = self.ui;
-        if status == RecordingBackground::Unknown {
-            self.quit_immediately();
-        } else if status == RecordingBackground::NotNeeded {
-            quit(ui);
-        } else if intent == CloseIntent::Quit {
+        if status == RecordingBackground::Unknown
+            && runtime.request_recording_host_shutdown_if_idle()
+        {
+            self.exit_immediately();
+            return;
+        }
+        if status == RecordingBackground::NotNeeded
+            && let Some(stopped) = runtime.shutdown_recording_host_if_idle()
+        {
+            quit(ui, stopped);
+            return;
+        }
+        if intent == CloseIntent::Quit {
             // The question shows in the main window: out of compact first.
             crate::playback::pip::exit(ui, iptv_presentation::pip_window::Exit::BackToApp);
             quit_confirm::open(ui);
@@ -224,9 +237,13 @@ impl DesktopClose {
     }
 
     fn quit_immediately(self) {
+        crate::wiring::runtime_owner::runtime().request_recording_host_shutdown();
+        self.exit_immediately();
+    }
+
+    fn exit_immediately(self) {
         self.pending.with(|request| *request = None);
         QUITTING.with(|quitting| quitting.set(true));
-        crate::wiring::runtime_owner::runtime().request_recording_host_shutdown();
         close_after_shutdown(self.ui);
     }
 
@@ -291,7 +308,7 @@ pub(crate) fn stop_recordings_and_quit(ui: nsh_core::prelude::Owner) {
             }
             timer(std::time::Duration::from_millis(200)).await;
         }
-        quit(ui);
+        quit(ui, owner.shutdown_recording_host());
         // Still here (the recorder had not closed): the viewer may try again.
         QUITTING.with(|quitting| quitting.set(false));
     });
@@ -566,9 +583,9 @@ thread_local! {
     static LAST_MOVE: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
-/// Explicit quit preserves future recording intent but stops the native host.
-pub(crate) fn quit(owner: nsh_core::prelude::Owner) {
-    if crate::wiring::runtime_owner::runtime().shutdown_recording_host() {
+/// Allows quit after the recorder closes its connections.
+fn quit(owner: nsh_core::prelude::Owner, stopped: bool) {
+    if stopped {
         close_after_shutdown(owner);
     } else {
         crate::kit::toast::notify(tr(

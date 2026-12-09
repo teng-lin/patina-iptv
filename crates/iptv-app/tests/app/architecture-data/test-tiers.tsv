@@ -53,6 +53,7 @@ fake-store	stores/recordings.rs	tests::record_now_never_asks_for_a_window_the_re
 fake-store	stores/remote_editor.rs	tests::capture_save_replace_and_reset_flow
 fake-store	stores/remote_editor.rs	tests::override_conflicts_are_scoped_to_context_key_and_press
 fake-store	stores/settings_screen.rs	tests::clearing_watch_history_refreshes_on_success_and_reports_failure
+fake-store	stores/vod.rs	tests::blocking_details_refreshes_the_list_after_queued_progress_commits
 fake-store	stores/vod.rs	tests::failed_details_leave_the_visible_catalog_refreshed
 fake-store	stores/vod.rs	tests::failed_load_projects_typed_error_fact_and_retry_recovers
 fake-store	stores/vod.rs	tests::open_loads_catalog_persists_sort_and_enforces_parental_redaction

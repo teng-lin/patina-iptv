@@ -109,6 +109,10 @@ pub mod host {
         pub fn shutdown_recording_host(&self) -> bool {
             true
         }
+        /// This platform has no recording host to wait for.
+        pub fn shutdown_recording_host_if_idle(&self) -> Option<bool> {
+            Some(true)
+        }
         pub fn recording_background_needed(&self) -> bool {
             false
         }
@@ -122,6 +126,11 @@ impl Runtime {
     }
     /// This platform has no recorder to stop.
     pub fn request_recording_host_shutdown(&self) {}
+
+    /// No recording host needs to keep running on this platform.
+    pub fn request_recording_host_shutdown_if_idle(&self) -> bool {
+        true
+    }
 
     /// This platform never needs the recorder to keep running.
     pub fn recording_background(&self) -> crate::model::RecordingBackground {

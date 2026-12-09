@@ -1787,3 +1787,45 @@ fn an_unstarted_recorder_answers_the_background_query_immediately() {
         Poll::Ready(crate::model::RecordingBackground::NotNeeded)
     );
 }
+
+#[tokio::test]
+async fn idle_shutdown_rechecks_recording_intent_published_after_the_close_decision() {
+    use crate::model::RecordingBackground::NotNeeded;
+
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let request = seed(&owner, "https://example.test/generated.ts").await;
+    owner.start_recordings();
+    assert_eq!(owner.wait_for_recording_background().await, NotNeeded);
+
+    let id = owner.schedule_recording(request).await.unwrap();
+    let state = owner.recordings.shared();
+    assert!(!owner.request_recording_host_shutdown_if_idle());
+    assert_eq!(owner.shutdown_recording_host_if_idle(), None);
+    assert!(!state.execution().shutdown.is_canceled());
+    assert!(state.lock().jobs.iter().any(|job| job.id == id));
+    assert!(owner.shutdown_recording_host());
+    assert!(owner.drain_services());
+}
+
+#[test]
+fn an_active_reservation_prevents_idle_shutdown_before_it_claims_the_job() {
+    let state = State::default();
+    {
+        let mut execution = state.execution();
+        execution.started = true;
+        execution.generation = 1;
+    }
+    let id = JobId(1);
+    {
+        let mut data = state.lock();
+        let lease = data.lease(1);
+        data.active.insert(id, (lease, CancelToken::new()));
+    }
+
+    assert_eq!(state.request_idle_shutdown(), None);
+    assert!(!state.execution().shutdown.is_canceled());
+    state.lock().active.remove(&id);
+    assert_eq!(state.request_idle_shutdown(), Some(1));
+    assert!(state.execution().shutdown.is_canceled());
+}

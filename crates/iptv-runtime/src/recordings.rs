@@ -377,6 +377,8 @@ pub(crate) struct State {
     playback: Mutex<Option<(JobId, iptv_net::recording_file::RecordingFile)>>,
 }
 impl State {
+    const STOP_LIMIT: Duration = Duration::from_secs(15);
+
     #[cfg(feature = "test-support")]
     fn observe_operation(&self, job: JobId, phase: &'static str) {
         let mut history = self
@@ -471,7 +473,7 @@ impl State {
     }
 
     pub(crate) fn stop_with_diagnostics(&self) -> host::StopDiagnostics {
-        self.stop_with_limit_diagnostics(Duration::from_secs(15))
+        self.stop_with_limit_diagnostics(Self::STOP_LIMIT)
     }
 
     fn request_shutdown(&self) -> Option<u64> {
@@ -485,17 +487,34 @@ impl State {
         Some(execution.generation)
     }
 
-    fn stop_with_limit_diagnostics(&self, limit: Duration) -> host::StopDiagnostics {
-        let Some(generation) = self.request_shutdown() else {
+    fn request_idle_shutdown(&self) -> Option<u64> {
+        let generation = {
+            let execution = self.execution();
+            if !execution.started {
+                return Some(0);
+            }
             let data = self.lock();
-            return host::StopDiagnostics {
-                stopped: true,
-                canceled_generation: 0,
-                completed_generation: data.completed_run,
-                phase: data.shutdown_phase.as_str(),
-                active_captures: data.active.len(),
-            };
+            if !execution.shutdown.is_canceled()
+                && !data.stopped
+                && (!data.active.is_empty()
+                    || (data.ready && data.jobs.iter().any(|job| job.status.active())))
+            {
+                return None;
+            }
+            // A capture reserves its lease under the same mutex.
+            execution.shutdown.cancel();
+            execution.generation
         };
+        self.cancel_all_preparations();
+        self.job_list_ready.notify_waiters();
+        Some(generation)
+    }
+
+    fn stop_with_limit_diagnostics(&self, limit: Duration) -> host::StopDiagnostics {
+        self.wait_for_shutdown(self.request_shutdown().unwrap_or(0), limit)
+    }
+
+    fn wait_for_shutdown(&self, generation: u64, limit: Duration) -> host::StopDiagnostics {
         // A replacement may already be running when this waiter wakes. Wait
         // for the execution we canceled, rather than its successor's flag.
         match self
@@ -1578,6 +1597,9 @@ async fn run(services: Services, state: Arc<State>, shutdown: CancelToken) {
             let stop = CancelToken::new();
             let reserved = {
                 let mut data = state.lock();
+                if shutdown.is_canceled() {
+                    break;
+                }
                 if data.active.len() >= 4 || !data.recording_capacity(&job.request) {
                     false
                 } else {
