@@ -89,7 +89,8 @@ pub use guide_checks::GuideWork;
 pub(crate) mod state;
 pub use events::{RuntimeEvent, ScheduleCause};
 
-use iptv_core::guide::{Schedule, SyntheticSchedule};
+use iptv_core::guide::Schedule;
+use iptv_epg::GuideStore;
 use std::{cell::RefCell, rc::Rc};
 
 use iptv_guide::EpgSchedule;
@@ -193,7 +194,8 @@ impl Runtime {
         let guide_checks = guide_checks::GuideChecks::mirrored(store.guide_checks.clone());
         #[cfg(not(feature = "test-support"))]
         let guide_checks = guide_checks::GuideChecks::default();
-        let schedule = Rc::new(SyntheticSchedule);
+        // This placeholder has no listings, so it needs no host clock.
+        let schedule = Rc::new(EpgSchedule::new(Vec::new(), GuideStore::default(), 0));
         Self {
             cast: cast::State::default(),
             parental: RefCell::default(),

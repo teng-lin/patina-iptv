@@ -607,6 +607,8 @@ pub(super) fn start_library(owner: &std::rc::Rc<crate::Runtime>, recovering: boo
                 }
                 crate::picked_files::release_stale(&owner);
             }
+            #[cfg(feature = "test-support")]
+            crate::boundary_delay::wait_for_hold("startup_library", "present").await;
             match startup {
                 Ok((_, true, _)) => start_combined(&owner),
                 Ok((Some(stored), false, _)) => {

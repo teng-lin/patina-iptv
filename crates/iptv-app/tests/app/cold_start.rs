@@ -92,6 +92,48 @@ fn app() -> Headless {
 }
 
 #[test]
+fn startup_splash_waits_for_the_library_up_to_its_cap() {
+    let Some(_home) = isolated!() else { return };
+    let hold = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<iptv_app::App>())).unwrap();
+    app.wait_for("id:startup-splash").unwrap();
+
+    app.run_for(Duration::from_secs(2)).unwrap();
+    assert!(app.screen().matches("id:startup-splash").unwrap());
+    app.run_for(Duration::from_millis(3100)).unwrap();
+    assert!(!app.screen().matches("id:startup-splash").unwrap());
+    app.wait_outside("startup library presentation held", IMPORT, || {
+        hold.is_entered()
+    })
+    .unwrap();
+    assert!(!app.screen().matches("text:Channel 1").unwrap());
+
+    hold.release();
+    app.wait_for("id:wizard-welcome-add").unwrap();
+}
+
+#[test]
+fn the_first_run_screen_dismisses_the_splash_on_a_fixed_clock() {
+    let Some(_home) = isolated!() else { return };
+    let hold = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<iptv_app::App>())).unwrap();
+    app.wait_for("id:startup-splash").unwrap();
+    let clock = app.clock().now();
+    hold.release();
+    // The regular first wait advances app time until the splash is gone.
+    // Observe both UI states with that clock held still.
+    std::ops::DerefMut::deref_mut(&mut app)
+        .wait_until("first-run wizard with no splash", IMPORT, |screen| {
+            screen.matches("id:wizard-welcome-add") == Ok(true)
+                && screen.matches("id:startup-splash") == Ok(false)
+        })
+        .unwrap();
+    assert_eq!(app.clock().now(), clock);
+}
+
+#[test]
 fn the_last_channel_opens_once_before_the_guide() {
     let Some(home) = isolated!() else { return };
     cold_start(home, false);

@@ -515,6 +515,7 @@ pub(super) async fn show_combined(
     if let Some(lookup) = stored::description_lookup(owner, source) {
         schedule = schedule.with_description_lookup(lookup);
     }
+    let first_screen = held.is_some();
     schedule = match held {
         Some(h) => schedule.held_only(h.from, h.to).held_channels(h.keys),
         None => pages::paged(owner, schedule, source, now).await,
@@ -529,7 +530,12 @@ pub(super) async fn show_combined(
         return;
     }
     combined::store_part(owner, source, Rc::new(schedule));
-    rebuild_combined_ready(owner).await;
+    if rebuild_combined_ready(owner).await && first_screen {
+        let channels = owner.schedule().channel_count();
+        owner
+            .services()
+            .mark("first screen shown", format_args!("{channels} channels"));
+    }
     if can_resume && owner.imports.resume.with(Cell::get) {
         resume_combined(owner);
     }
@@ -578,6 +584,7 @@ pub(super) fn rebuild_combined(owner: &Rc<crate::Runtime>) {
 }
 
 pub(super) async fn rebuild_combined_ready(owner: &Rc<crate::Runtime>) -> bool {
+    let started = crate::time::Instant::now();
     let generation = owner.imports.generation.with(Cell::get);
     let revision = combined::invalidate_rebuild(owner);
     if !combined::active(owner) {
@@ -586,12 +593,14 @@ pub(super) async fn rebuild_combined_ready(owner: &Rc<crate::Runtime>) -> bool {
     let Ok(playlists) = library::playlists(owner) else {
         return false;
     };
-    let enabled = playlists
+    let enabled: Vec<_> = playlists
         .into_iter()
         .filter(|playlist| playlist.policy.enabled)
         .map(|playlist| (playlist.id, playlist.name))
         .collect();
+    let all_disabled = enabled.is_empty();
     let sources = combined::source_schedules(owner, enabled);
+    let ready = all_disabled || !sources.is_empty();
     let Some(install_favorites) = crate::favorites::prepare_combined(owner).await else {
         return false;
     };
@@ -599,7 +608,7 @@ pub(super) async fn rebuild_combined_ready(owner: &Rc<crate::Runtime>) -> bool {
         return false;
     }
     let collapsed = crate::library::collapsed(owner).await.unwrap_or_default();
-    commit_schedule(
+    let installed = commit_schedule(
         owner,
         ScheduleUpdate::Combined {
             generation,
@@ -608,7 +617,14 @@ pub(super) async fn rebuild_combined_ready(owner: &Rc<crate::Runtime>) -> bool {
             collapsed,
         },
         install_favorites,
-    ) == CommitOutcome::Installed
+    ) == CommitOutcome::Installed;
+    if installed && ready {
+        owner.emit(RuntimeEvent::SchedulePresented(vec![(
+            "combined",
+            started.elapsed(),
+        )]));
+    }
+    installed
 }
 
 pub(super) async fn replace_combined_organization(

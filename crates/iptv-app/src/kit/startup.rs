@@ -6,18 +6,18 @@
 //! later imports, guide checks and zaps stay quiet. `tools/perf-android.sh`
 //! reads them for its phase table.
 //!
-//! The phases, in the order a stored playlist's cold start reaches them:
+//! The phases can overlap. With combined playlists, guide reads may be
+//! marked by different sources.
 //! `rust root` (the app's root component runs), `settings loaded`,
 //! `fonts registered` (all three registered), `store opened` (the
 //! startup source read), `last channel resolved` (its stream known from
 //! the stored catalog), `channels read`, `first screen read` and `guide
 //! window read` (on the import thread; the window is read once `first
-//! screen shown`, the first screen's schedule on screen, which a combined
-//! guide of several playlists does not mark), `guide shown`
-//! (the schedule swapped in on the UI thread, at a cold start the first
-//! screen's), `guide frame` (the next display frame after it), `live input
-//! ready` (a shared live stream's first packets from the provider, with how
-//! long they took), `player opened` (the stream handed to the player),
+//! screen shown`, the first screen's schedule on screen), `guide shown`
+//! (the schedule swapped in on the UI thread), `splash hidden` (the startup
+//! overlay released), `guide frame` (the next animation frame callback
+//! after the guide swap), `live input ready` (a shared live stream's first
+//! packets from the provider, with how long they took), `player opened` (the stream handed to the player),
 //! `video size` (reported dimensions;
 //! the shared `size` event does not distinguish metadata from a renderer callback),
 //! and `video rendered` (a current-source native renderer submission where supported,
@@ -52,7 +52,7 @@ pub fn mark_with(phase: &'static str, detail: impl std::fmt::Display) {
 
 /// `data.rs` put a schedule on screen; `steps` say how long after it
 /// started each step had ended. Marks `guide shown`, and `guide frame` at
-/// the next display frame (the first one showing it).
+/// the next animation frame callback.
 pub fn shown(steps: &[(&str, Duration)]) {
     if marked("guide shown") {
         return;

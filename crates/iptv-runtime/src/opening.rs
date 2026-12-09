@@ -3,9 +3,8 @@
 //! order a viewer needs it.
 //!
 //! On the UI thread, as soon as the store is open ([`begin`], cold start
-//! only): the guide's shell replaces the synthetic guide (no channels, so
-//! nothing made up flashes and nothing is laid out twice), and the last
-//! channel starts from its stored row (`player/resume.rs`).
+//! only): the library installs the empty guide shell, and the last channel
+//! starts from its stored row (`player/resume.rs`).
 //!
 //! Through the store worker ([`send_stored`]): the channels with the first
 //! screen's programs ([`first_rows`] around the channel the guide opens
