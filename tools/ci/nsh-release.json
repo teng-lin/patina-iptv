@@ -1,0 +1,43 @@
+{
+  "repository": "longbridge/nsh",
+  "tag": "v0.9.0",
+  "commit": "24aaed6cad66d4456cbaae5145694dd9c1aafae0",
+  "assets": {
+    "cli": {
+      "linux-x86_64": {
+        "name": "nsh-linux-x86_64.tar.gz",
+        "sha256": "d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200",
+        "member": "nsh/bin/nsh"
+      },
+      "linux-arm64": {
+        "name": "nsh-linux-arm64.tar.gz",
+        "sha256": "5b9b3d87e7d710413bea63b3a50f16906da379d2f5180a9031a9e422ae5445a0",
+        "member": "nsh/bin/nsh"
+      },
+      "macos-arm64": {
+        "name": "nsh-macos-arm64.tar.gz",
+        "sha256": "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913",
+        "member": "nsh/bin/nsh"
+      },
+      "macos-x86_64": {
+        "name": "nsh-macos-x86_64.tar.gz",
+        "sha256": "e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061",
+        "member": "nsh/bin/nsh"
+      },
+      "windows-x86_64": {
+        "name": "nsh-windows-x86_64.zip",
+        "sha256": "2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4",
+        "member": "nsh/bin/nsh.exe"
+      },
+      "windows-arm64": {
+        "name": "nsh-windows-arm64.zip",
+        "sha256": "025877188f48efd30db658d8b7ade63eac1cab0fedcf0f59e8f6d5d62a228eb7",
+        "member": "nsh/bin/nsh.exe"
+      }
+    },
+    "android": {
+      "name": "nsh-android.tar.gz",
+      "sha256": "7ebe9a4e84ca30f1a9cd2e929b18b80d5037caab5a3ceab03142c523fa492b56"
+    }
+  }
+}

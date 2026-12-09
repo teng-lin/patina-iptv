@@ -45,7 +45,7 @@ ADVISORIES = ("Cargo.lock", "tools/ci/package.Cargo.lock", "deny.toml")
 NOTICES = ("about.toml", "deny.toml", "LICENSE", PYATV_NOTICE, "tools/ci/notices.hbs", "tools/ci/component-inventory.py",
            "tools/ci/crypto-native-notices.py", "tools/ci/check-notices.py", "tools/ci/notices.sh",
            "tools/ci/check-package-lock.py", "tools/ci/audit-runners.sh")
-ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", "hosts/android/**", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
+ANDROID_PACKAGE = (*NOTICES, *BUILD, "tools/ci/package.Cargo.lock", "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
                    "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**", "about.toml", "LICENSE",
                    "tools/sync-host.sh", "tools/ci/android-ndk-env.sh", "tools/ci/check-android*",
                    "tools/ci/sign-android.sh", "tools/ci/prepare-android.sh", "tools/ci/package-android.sh",
@@ -60,6 +60,7 @@ MACOS_PACKAGE = ("tools/package-macos.sh", "tools/bundle-macos.py", "tools/ci/*m
 PACKAGES = (*NOTICES, *LINUX_PACKAGE, *MACOS_PACKAGE, "nsh.rev", "crates/iptv-app/build.rs", "crates/iptv-app/nsh.json",
             "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**",
             "tools/ci/native-sources.py", "tools/ci/smoke-desktop.py", "tools/ci/nsh-tool-key.py",
+            "tools/ci/nsh-release.json", "tools/ci/nsh-release.py",
             "tools/ci/native_candidates.py", "tools/ci/setup-linux-packaging.sh",
             "tools/ci/unpack-signing-input.py", "tools/ci/version.py", "tools/mpv-runtime/**", "tools/mpv-runtime-unix/**")
 WINDOWS_RESOURCES = ("crates/iptv-app/windows.rc", "crates/iptv-app/icon.ico")
@@ -67,7 +68,7 @@ WINDOWS_PACKAGE = (*NOTICES, *WINDOWS_RESOURCES, "crates/iptv-app/build.rs", "ho
                     "tools/fetch-mpv-windows.ps1", "tools/ci/*windows*.ps1", "tools/ci/*windows*.py",
                     "tools/ci/windows-notices.py", "tools/ci/windows-installer.iss", "tools/ci/setup-inno.ps1",
                     "tools/ci/version.py", "tools/mpv-runtime/**", "crates/iptv-app/icon.png", "crates/iptv-app/fonts/**")
-SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", "hosts/android/**", "crates/iptv-app/**", "crates/iptv-runtime/**",
+SMOKE = (*BUILD, "tools/ci/package.Cargo.lock", "tools/ci/nsh-release.json", "tools/ci/nsh-release.py", "hosts/android/**", "crates/iptv-app/**", "crates/iptv-runtime/**",
          "crates/iptv-presentation/**",
          "crates/iptv-player-mpv/**", "crates/iptv-cast/**", "crates/iptv-net/**", "crates/iptv-nav/**", "tools/sync-host.sh",
          "tools/ci/android/**", "tools/ci/android-smoke.sh", "tools/ci/disposable-avd.py", "tools/ci/*hls-fixtures.py",

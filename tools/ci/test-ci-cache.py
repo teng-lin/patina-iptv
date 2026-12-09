@@ -199,7 +199,7 @@ class ToolCache(unittest.TestCase):
         candidate = (ROOT / ".github/workflows/unsigned-candidate.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/actions/desktop-cargo-cache", package)
         self.assertIn("uses: ./.github/actions/desktop-cargo-cache", candidate)
-        self.assertIn("workspaces: crates/iptv-app/.nsh/rust -> ../../../../target/desktop-cargo", cache)
+        self.assertIn("workspaces: crates/iptv-app/.nsh/rust-describe -> ../../../../target/desktop-cargo", cache)
         self.assertIn("lookup-only: 'true'", candidate)
         self.assertEqual(package.count("CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo"), 2)
         self.assertEqual(candidate.count("CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop-cargo"), 2)

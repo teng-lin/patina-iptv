@@ -88,7 +88,7 @@ jobs:
           add-rust-environment-hash-key: 'false'
           save-if: ${{ github.ref == 'refs/heads/master' }}
           cache-bin: 'false'
-          workspaces: crates/iptv-app/.nsh/rust -> ../../../../target
+          workspaces: crates/iptv-app/.nsh/rust-describe -> ../../../../target
       # A debug APK for x86_64 emulators whose wizard starts with the mock
       # server's playlist; debug assertions let it reach that private address.
       - name: Build the development APK
@@ -98,6 +98,9 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ env.PATINA_SMOKE_CODEGEN_UNITS }}
           CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: ${{ env.PATINA_SMOKE_DEBUG_ASSERTIONS }}
           CARGO_PROFILE_RELEASE_LTO: ${{ env.PATINA_SMOKE_LTO }}
+          CARGO_PROFILE_RUNNER_CODEGEN_UNITS: ${{ env.PATINA_SMOKE_CODEGEN_UNITS }}
+          CARGO_PROFILE_RUNNER_DEBUG_ASSERTIONS: ${{ env.PATINA_SMOKE_DEBUG_ASSERTIONS }}
+          CARGO_PROFILE_RUNNER_LTO: ${{ env.PATINA_SMOKE_LTO }}
           IPTV_VALIDATION_APP_ID: com.hantekllc.iptvrs.validation
           IPTV_RS_DEV_PLAYLIST: http://10.0.2.2:8089/iptv/playlist.m3u
           IPTV_CARGO_TIMINGS: '1'
@@ -105,6 +108,7 @@ jobs:
         run: |
           if [[ "$PATINA_SMOKE_RUST_PROFILE" == opt1-uncached ]]; then
             export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+            export CARGO_PROFILE_RUNNER_OPT_LEVEL=1
           fi
           echo "Android smoke Rust profile: $PATINA_SMOKE_RUST_PROFILE"
           bash tools/sync-host.sh

@@ -30,8 +30,12 @@ if command in {"build", "check", "test", "run", "metadata", "rustc", "clippy"}:
         manifest = Path(args[args.index("--manifest-path") + 1]).resolve()
     else:
         manifest = Path.cwd() / "Cargo.toml"
-    generated = root / "crates/iptv-app/.nsh/rust"
-    if manifest.is_relative_to(generated):
+    generated_roots = (
+        root / "crates/iptv-app/.nsh/rust",
+        root / "crates/iptv-app/.nsh/rust-describe",
+    )
+    generated = next((candidate for candidate in generated_roots if manifest.is_relative_to(candidate)), None)
+    if generated is not None:
         if command == "build" and os.environ.get("IPTV_CARGO_TIMINGS") == "1" and "--timings" not in args:
             args.insert(index + 1, "--timings")
         # Cargo itself rejects stale dependencies; never resolve updates here.

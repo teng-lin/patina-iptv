@@ -42,4 +42,4 @@ runs:
         save-if: ${{ github.ref == 'refs/heads/master' }}
         cache-on-failure: ${{ inputs.lookup-only != 'true' }}
         cache-bin: 'false'
-        workspaces: crates/iptv-app/.nsh/rust -> ../../../../target/desktop-cargo
+        workspaces: crates/iptv-app/.nsh/rust-describe -> ../../../../target/desktop-cargo

@@ -705,14 +705,29 @@ PY
       if [ "${IPTV_ALLOW_NSH_DRIFT:-0}" = 1 ]; then
         rm -f "$nsh_stamp"
       fi
-      echo "  [build] Building nsh-cli (--release --locked)"
-      if command -v rustup >/dev/null 2>&1; then
-        RUSTUP_TOOLCHAIN="$toolchain" cargo build --release --locked --manifest-path "$real_nsh/Cargo.toml" --target-dir "$nsh_target_dir" -p nsh-cli 9>&-
-      else
-        cargo build --release --locked --manifest-path "$real_nsh/Cargo.toml" --target-dir "$nsh_target_dir" -p nsh-cli 9>&-
+      fetched_release=false
+      if [ "${IPTV_ALLOW_NSH_DRIFT:-0}" != 1 ] && [ -f "$root/tools/ci/nsh-release.py" ]; then
+        fetch_rc=0
+        python3 -B "$root/tools/ci/nsh-release.py" fetch-cli "$nsh_bin" --nsh-revision "$actual_nsh_rev" 9>&- || fetch_rc=$?
+        if [ "$fetch_rc" -eq 0 ]; then
+          fetched_release=true
+          echo "  [ok] Downloaded pinned nsh-cli release for ${actual_nsh_rev:0:12}"
+        elif [ "$fetch_rc" -ne 1 ]; then
+          echo "error: pinned nsh-cli release verification failed (exit $fetch_rc)" >&2
+          exec 9>&-
+          exit "$fetch_rc"
+        fi
+      fi
+      if [ "$fetched_release" != true ]; then
+        echo "  [build] Building nsh-cli (--release --locked)"
+        if command -v rustup >/dev/null 2>&1; then
+          RUSTUP_TOOLCHAIN="$toolchain" cargo build --release --locked --manifest-path "$real_nsh/Cargo.toml" --target-dir "$nsh_target_dir" -p nsh-cli 9>&-
+        else
+          cargo build --release --locked --manifest-path "$real_nsh/Cargo.toml" --target-dir "$nsh_target_dir" -p nsh-cli 9>&-
+        fi
       fi
       if [ ! -x "$nsh_bin" ]; then
-        echo "error: expected nsh-cli binary at $nsh_bin after build" >&2
+        echo "error: expected nsh-cli binary at $nsh_bin" >&2
         exec 9>&-
         exit 1
       fi
@@ -721,7 +736,9 @@ PY
         printf '%s\n' "$desired_stamp" > "$tmp_stamp"
         mv "$tmp_stamp" "$nsh_stamp"
       fi
-      echo "  [ok] Built $nsh_bin"
+      if [ "$fetched_release" != true ]; then
+        echo "  [ok] Built $nsh_bin"
+      fi
     fi
     exec 9>&-
   fi

@@ -21,23 +21,33 @@ if [ "${1:-}" = "--release" ]; then
   abis=${ABIS:-arm64-v8a,armeabi-v7a}
   export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
   export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+  export CARGO_PROFILE_RUNNER_LTO=fat CARGO_PROFILE_RUNNER_CODEGEN_UNITS=1
+  export CARGO_PROFILE_RUNNER_OPT_LEVEL=s
 fi
 export CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-thin}
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}
+export CARGO_PROFILE_RUNNER_LTO=${CARGO_PROFILE_RUNNER_LTO:-$CARGO_PROFILE_RELEASE_LTO}
+export CARGO_PROFILE_RUNNER_CODEGEN_UNITS=${CARGO_PROFILE_RUNNER_CODEGEN_UNITS:-$CARGO_PROFILE_RELEASE_CODEGEN_UNITS}
 
 if [ "${1:-}" != "--no-build" ]; then
+  # Clear stale native runner outputs so we never copy from an older workspace.
+  rm -rf "$app/.nsh/rust-describe/android-rust-release" "$app/.nsh/rust/android-rust-release"
   # x86_64 for emulators; ARM64 and ARMv7 for TV boxes and tablets.
   (cd "$app" && "$nsh" package --target android --abi "$abis")
 fi
 
 # Newest APK nsh produced; a pattern with no match must not end the script (pipefail).
 shopt -s nullglob
-apks=("$app"/.nsh/out/*.apk "$app"/.nsh/rust/android/*.apk)
+apks=("$app"/.nsh/out/*.apk "$app"/.nsh/rust-describe/android/*.apk "$app"/.nsh/rust/android/*.apk)
 shopt -u nullglob
 [ ${#apks[@]} -gt 0 ] || { echo "no APK under $app/.nsh: build the crate first" >&2; exit 1; }
 # shellcheck disable=SC2012
 apk=$(ls -t "${apks[@]}" | head -1)
-lib="$app/.nsh/rust/android-rust-release/lib"
+if [ -d "$app/.nsh/rust-describe/android-rust-release/lib" ]; then
+  lib="$app/.nsh/rust-describe/android-rust-release/lib"
+else
+  lib="$app/.nsh/rust/android-rust-release/lib"
+fi
 [ -d "$lib" ] || { echo "no $lib: build the crate first" >&2; exit 1; }
 
 rm -rf "$out" && mkdir -p "$out/jniLibs" "$out/assets"

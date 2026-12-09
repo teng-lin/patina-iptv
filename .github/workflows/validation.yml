@@ -58,7 +58,7 @@ jobs:
       fuzz: ${{ steps.select.outputs.fuzz }}
       smoke: ${{ steps.select.outputs.smoke }}
       stress: ${{ steps.select.outputs.stress }}
-      linux-cli-ready: ${{ steps.cli.outputs.ready }}
+      linux-cli-ready: ${{ steps.upstream-cli.outputs.available == 'true' || steps.cli.outputs.ready == 'true' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -103,15 +103,22 @@ jobs:
         id: tool-pins
         continue-on-error: true
         run: python3 tools/ci/pins.py >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Check the pinned upstream Linux CLI release
         if: steps.tool-pins.outcome == 'success'
+        id: upstream-cli
+        continue-on-error: true
+        env:
+          NSH_REVISION: ${{ steps.tool-pins.outputs.nsh }}
+        run: python3 tools/ci/nsh-release.py check-cli --platform Linux-X64 --nsh-revision "$NSH_REVISION" --github-output
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        if: steps.tool-pins.outcome == 'success' && steps.upstream-cli.outputs.available != 'true'
         continue-on-error: true
         id: lookup-rust
         timeout-minutes: 2
         with:
           toolchain: ${{ steps.tool-pins.outputs.toolchain }}
       - name: Look up the immutable Linux CLI without downloading it
-        if: steps.lookup-rust.outcome == 'success'
+        if: steps.lookup-rust.outcome == 'success' && steps.upstream-cli.outputs.available != 'true'
         id: cli
         timeout-minutes: 1
         continue-on-error: true

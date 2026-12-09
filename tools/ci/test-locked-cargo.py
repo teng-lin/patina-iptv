@@ -38,6 +38,14 @@ with tempfile.TemporaryDirectory() as directory:
     (package / "Cargo.lock").unlink()
     command = [str(wrapper), "--color", "never", "--quiet", "check", "--offline", "--manifest-path=" + str(manifest)]
     subprocess.run(command, check=True)
+    # NSH v0.9+ also generates a separate rust-describe workspace under .nsh/.
+    describe = fixture / "crates/iptv-app/.nsh/rust-describe"
+    (describe / "src").mkdir(parents=True)
+    (describe / "src/lib.rs").write_text("")
+    describe_manifest = describe / "Cargo.toml"
+    describe_manifest.write_text('[package]\nname="runner-lock-check"\nversion="0.1.0"\nedition="2024"\n')
+    subprocess.run([str(wrapper), "--color", "never", "--quiet", "check", "--offline",
+                    "--manifest-path=" + str(describe_manifest)], check=True)
     manifest.write_text(manifest.read_text().replace('version="0.1.0"', 'version="0.2.0"'))
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode != 0 and "lock" in result.stderr.lower(), result.stderr

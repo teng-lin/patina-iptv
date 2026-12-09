@@ -3142,7 +3142,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iptv-app"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-cast"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "adts-reader",
  "dbus",
@@ -3228,14 +3228,14 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "iptv-epg"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-guide"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-import"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-library"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-epg",
  "iptv-providers",
@@ -3277,11 +3277,11 @@ dependencies = [
 
 [[package]]
 name = "iptv-nav"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "iptv-net"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "chrono",
  "cookie_store",
@@ -3301,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-player-mpv"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "dispatch2",
  "iptv-core",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-presentation"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3340,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-providers"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "percent-encoding",
@@ -3354,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-runtime"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "chrono",
  "futures-channel",
@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-search"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3396,21 +3396,21 @@ dependencies = [
 
 [[package]]
 name = "iptv-settings"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "iptv-sqlcipher-init"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "iptv-store-sqlite"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -3430,7 +3430,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-sync"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-web"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "futures-channel",
  "iptv-core",
@@ -4784,7 +4784,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "html5ever",
@@ -4798,6 +4798,8 @@ dependencies = [
  "ratex-parser",
  "ratex-types",
  "regex",
+ "regex-cursor",
+ "regex-syntax",
  "ropey",
  "rustc-hash 2.1.3",
  "serde",
@@ -4814,7 +4816,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -4854,7 +4856,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-dev"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -4866,7 +4868,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -4895,7 +4897,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-extra"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -4919,7 +4921,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-gpu"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "nsh-core",
  "serde_json",
@@ -4928,11 +4930,11 @@ dependencies = [
 
 [[package]]
 name = "nsh-i18n"
-version = "0.8.0"
+version = "0.9.0"
 
 [[package]]
 name = "nsh-ios-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4943,7 +4945,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-ios-host"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4954,7 +4956,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-js"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -4978,7 +4980,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-linux-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -4990,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-linux-host"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -5001,7 +5003,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macos-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -5014,7 +5016,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macos-host"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -5025,7 +5027,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -5037,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-package"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -5050,7 +5052,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-android"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "jni 0.21.1",
  "jni 0.22.4",
@@ -5071,7 +5073,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-apple"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "cc",
@@ -5095,7 +5097,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-ios"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -5124,7 +5126,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-linux"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "crossbeam-channel",
  "gtk4",
@@ -5146,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-macos"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -5176,7 +5178,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-web"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "brotli",
  "crc32c",
@@ -5202,7 +5204,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-windows"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "crossbeam-channel",
  "image",
@@ -5224,7 +5226,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-testing"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -5251,7 +5253,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-updater"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -5268,7 +5270,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-windows-app"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -5280,7 +5282,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-windows-host"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "log",
  "nsh-base",
@@ -6759,6 +6761,19 @@ dependencies = [
  "aho-corasick",
  "memchr",
  "regex-syntax",
+]
+
+[[package]]
+name = "regex-cursor"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0497c781d2f982ae8284d2932aee6a877e58a4541daa5e8fadc18cc75c23a61d"
+dependencies = [
+ "log",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+ "ropey",
 ]
 
 [[package]]
@@ -10164,12 +10179,12 @@ dependencies = [
 
 [[patch.unused]]
 name = "nsh-bundler"
-version = "0.8.0"
+version = "0.9.0"
 
 [[patch.unused]]
 name = "nsh-platform-tui"
-version = "0.8.0"
+version = "0.9.0"
 
 [[patch.unused]]
 name = "nsh-tui-host"
-version = "0.8.0"
+version = "0.9.0"

@@ -8,8 +8,14 @@ cargo metadata --locked --format-version 1 | python3 tools/ci/component-inventor
 cp LICENSE crates/iptv-app/fonts/OFL.txt crates/iptv-cast/NOTICE-pyatv.md target/notices/
 cp vendor/nsh-tv/LICENSE vendor/nsh-tv/README.md target/notices/nsh-tv/
 python3 tools/ci/crypto-native-notices.py target/notices/native-crypto
-if [ -f crates/iptv-app/.nsh/rust/Cargo.toml ]; then
-  bash tools/ci/audit-runners.sh
-  cargo about generate --fail --locked --config about.toml --manifest-path crates/iptv-app/.nsh/rust/Cargo.toml tools/ci/notices.hbs > target/notices/NSH-RUNNERS.html
-  cargo metadata --locked --manifest-path crates/iptv-app/.nsh/rust/Cargo.toml --format-version 1 | python3 tools/ci/component-inventory.py tools/ci/package.Cargo.lock > target/notices/runner-components.json
+runner_workspace=""
+if [ -f crates/iptv-app/.nsh/rust-describe/Cargo.toml ]; then
+  runner_workspace="crates/iptv-app/.nsh/rust-describe"
+elif [ -f crates/iptv-app/.nsh/rust/Cargo.toml ]; then
+  runner_workspace="crates/iptv-app/.nsh/rust"
+fi
+if [ -n "$runner_workspace" ]; then
+  bash tools/ci/audit-runners.sh "$runner_workspace"
+  cargo about generate --fail --locked --config about.toml --manifest-path "$runner_workspace/Cargo.toml" tools/ci/notices.hbs > target/notices/NSH-RUNNERS.html
+  cargo metadata --locked --manifest-path "$runner_workspace/Cargo.toml" --format-version 1 | python3 tools/ci/component-inventory.py tools/ci/package.Cargo.lock > target/notices/runner-components.json
 fi

@@ -1294,7 +1294,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1487,7 +1487,7 @@ checksum = "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a"
 dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1796,7 +1796,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2451,7 +2451,6 @@ dependencies = [
  "byteorder-lite",
  "color_quant",
  "gif",
- "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -2502,7 +2501,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20fd6de4ccfcc187e38bc21cfa543cb5a302cb86a8b114eb7f0bf0dc9f8ac00f"
 dependencies = [
  "io-lifetimes 3.0.1",
- "windows-sys 0.60.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2538,7 +2537,7 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iptv-app"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -2593,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-cast"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "adts-reader",
  "dbus",
@@ -2624,14 +2623,14 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "iptv-epg"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -2642,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-guide"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -2651,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-import"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "flate2",
  "iptv-core",
@@ -2665,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-library"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-epg",
  "iptv-providers",
@@ -2673,11 +2672,11 @@ dependencies = [
 
 [[package]]
 name = "iptv-nav"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "iptv-net"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "chrono",
  "cookie_store",
@@ -2697,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-player-mpv"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "dispatch2",
  "iptv-core",
@@ -2723,7 +2722,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-presentation"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -2736,7 +2735,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-providers"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "percent-encoding",
@@ -2750,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-runtime"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "chrono",
  "futures-channel",
@@ -2783,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-search"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -2792,21 +2791,21 @@ dependencies = [
 
 [[package]]
 name = "iptv-settings"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "iptv-sqlcipher-init"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "iptv-store-sqlite"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-core",
  "iptv-epg",
@@ -2826,7 +2825,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-sync"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -2847,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-web"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "futures-channel",
  "iptv-core",
@@ -3785,7 +3784,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "html5ever",
@@ -3803,7 +3802,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -3836,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -3853,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-extra"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3877,7 +3876,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -3889,7 +3888,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-android"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "jni 0.21.1",
  "libc",
@@ -3906,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-apple"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "cc",
@@ -3930,7 +3929,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-ios"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -3957,7 +3956,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-linux"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "crossbeam-channel",
  "gtk4",
@@ -3975,7 +3974,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-macos"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -4015,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-platform-windows"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "crossbeam-channel",
  "image",
@@ -4502,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "patina-tizen"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iptv-app",
  "nsh-core",
@@ -5225,7 +5224,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5293,7 +5292,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5445,7 +5444,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -6051,7 +6050,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6890,7 +6889,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -7345,7 +7344,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f3fd376f71958b862e7afb20cfe5a22830e1963462f3a17f49d82a6c1d1f42d"
 dependencies = [
  "bitflags 2.13.2",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

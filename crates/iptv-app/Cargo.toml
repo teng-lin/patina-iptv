@@ -84,8 +84,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
 # The logind and portal sleep inhibitors while recording (host/native/keep_awake.rs).
 dbus = "0.9"
-# Direct Cargo builds need SVG rendering for the desktop controls.
-nsh-platform-linux = { workspace = true, features = ["svg"] }
+# Direct Cargo builds need SVG and WebP rendering for desktop controls and artwork.
+nsh-platform-linux = { workspace = true, features = ["svg", "webp"] }
 tempfile = "3"
 keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 
@@ -125,8 +125,8 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 
 
 [target.'cfg(windows)'.dependencies]
-# The Windows app builds without NSH's defaults and needs SVG rendering for its icons.
-nsh-platform-windows = { workspace = true, features = ["svg"] }
+# The Windows app builds without NSH's defaults and needs SVG and WebP rendering for icons and artwork.
+nsh-platform-windows = { workspace = true, features = ["svg", "webp"] }
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 

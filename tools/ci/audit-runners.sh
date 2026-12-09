@@ -10,10 +10,18 @@ deny_checks=(check)
 if [ "${IPTV_DENY_ADVISORIES:-true}" = false ]; then
   deny_checks=(check bans licenses sources)
 fi
+runner_workspace=${1:-}
+if [ -z "$runner_workspace" ]; then
+  if [ -f crates/iptv-app/.nsh/rust-describe/Cargo.toml ]; then
+    runner_workspace="crates/iptv-app/.nsh/rust-describe"
+  else
+    runner_workspace="crates/iptv-app/.nsh/rust"
+  fi
+fi
 for pair in linux:x86_64-unknown-linux-gnu macos:aarch64-apple-darwin android:aarch64-linux-android ios:aarch64-apple-ios; do
   platform=${pair%%:*}
   triple=${pair#*:}
-  cargo deny --locked --exclude-dev --manifest-path "crates/iptv-app/.nsh/rust/rust-$platform/Cargo.toml" \
+  cargo deny --locked --exclude-dev --manifest-path "$runner_workspace/rust-$platform/Cargo.toml" \
     --target "$triple" --config deny.toml "${deny_checks[@]}"
 done
 # Windows has no generated runner: tools/build-windows.ps1 ships the app crate's

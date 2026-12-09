@@ -591,8 +591,10 @@ class Workflows(unittest.TestCase):
                     }), not cold and profile == 'pinned')
         build_step = build.split('name: Build the development APK', 1)
         self.assertEqual(workflow.count('CARGO_PROFILE_RELEASE_OPT_LEVEL'), 1)
+        self.assertEqual(workflow.count('CARGO_PROFILE_RUNNER_OPT_LEVEL'), 1)
         self.assertIn('if [[ "$PATINA_SMOKE_RUST_PROFILE" == opt1-uncached ]]; then\n'
                       '            export CARGO_PROFILE_RELEASE_OPT_LEVEL=1\n'
+                      '            export CARGO_PROFILE_RUNNER_OPT_LEVEL=1\n'
                       '          fi', build_step[1])
         self.assertIn('testDebugUnitTest lintDebug assembleDebug', build_step[1])
 

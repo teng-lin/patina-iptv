@@ -368,17 +368,31 @@ try {
                 if ($env:IPTV_ALLOW_NSH_DRIFT -eq '1' -and (Test-Path -LiteralPath $nshStamp)) {
                     Remove-Item -LiteralPath $nshStamp -Force
                 }
-                Write-Host '  [build] Building nsh-cli (--release --locked)'
-                $env:RUSTUP_TOOLCHAIN = $toolchain
-                & cargo build --release --locked --manifest-path "$nshDir/Cargo.toml" --target-dir $nshTargetDir -p nsh-cli
-                if ($LASTEXITCODE -ne 0) { throw 'nsh-cli build failed' }
+                $fetchedRelease = $false
+                if ($env:IPTV_ALLOW_NSH_DRIFT -ne '1' -and $pythonOk -and (Test-Path -LiteralPath "$PSScriptRoot/ci/nsh-release.py")) {
+                    $fetchProbe = Invoke-NativeProbe { python -B "$PSScriptRoot/ci/nsh-release.py" fetch-cli $nshExe --nsh-revision $actualRev }
+                    if ($fetchProbe.ExitCode -eq 0) {
+                        $fetchedRelease = $true
+                        Write-Host "  [ok] Downloaded pinned nsh-cli release for $($actualRev.Substring(0, 12))"
+                    } elseif ($fetchProbe.ExitCode -ne 1) {
+                        throw "Pinned nsh-cli release verification failed (exit $($fetchProbe.ExitCode)): $($fetchProbe.Output)"
+                    }
+                }
+                if (!$fetchedRelease) {
+                    Write-Host '  [build] Building nsh-cli (--release --locked)'
+                    $env:RUSTUP_TOOLCHAIN = $toolchain
+                    & cargo build --release --locked --manifest-path "$nshDir/Cargo.toml" --target-dir $nshTargetDir -p nsh-cli
+                    if ($LASTEXITCODE -ne 0) { throw 'nsh-cli build failed' }
+                }
                 if (!(Test-Path -LiteralPath $nshExe)) {
-                    throw "Expected nsh-cli binary at $nshExe after build."
+                    throw "Expected nsh-cli binary at $nshExe."
                 }
                 if ($env:IPTV_ALLOW_NSH_DRIFT -ne '1') {
                     Set-Content -LiteralPath $nshStamp -Value $desiredStamp -NoNewline
                 }
-                Write-Host "  [ok] Built $nshExe"
+                if (!$fetchedRelease) {
+                    Write-Host "  [ok] Built $nshExe"
+                }
             }
         }
     }

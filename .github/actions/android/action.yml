@@ -50,9 +50,18 @@ runs:
       with:
         cache: ${{ inputs.cache != '' && 'true' || 'false' }}
         prepared: ${{ inputs.prepared }}
+    - name: Fetch pinned NSH Android runtime release
+      id: upstream-runtime
+      if: inputs.cache != '' && github.workflow != 'Release'
+      shell: bash
+      env:
+        ABI: ${{ inputs.abi }}
+      run: |
+        root=$(cd ../nsh-patina && pwd)
+        python3 tools/ci/nsh-release.py fetch-android "$root/target/android/release" "$ABI" --github-output
     - name: Identify Android runtime inputs
       id: identity
-      if: inputs.cache != '' && github.workflow != 'Release'
+      if: steps.upstream-runtime.outputs.restored != 'true' && inputs.cache != '' && github.workflow != 'Release'
       shell: bash
       env:
         ABI: ${{ inputs.abi }}
@@ -64,7 +73,7 @@ runs:
         echo "abis=${ABI//,/-}" >> "$GITHUB_OUTPUT"
         echo "path=$root/target/android/release" >> "$GITHUB_OUTPUT"
     - name: Restore the immutable Android runtime releases
-      if: inputs.cache != '' && github.workflow != 'Release'
+      if: steps.upstream-runtime.outputs.restored != 'true' && inputs.cache != '' && github.workflow != 'Release'
       id: durable
       shell: bash
       env:
@@ -74,13 +83,13 @@ runs:
         ABI: ${{ inputs.abi }}
       run: python3 tools/ci/nsh-android-bundle.py fetch "$RUNTIME_PATH" "$ABI" "$RUNTIME_KEY"
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-      if: inputs.cache != '' && github.workflow != 'Release' && steps.durable.outputs.missing != '' && !(github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.stage-release == 'true')
+      if: steps.upstream-runtime.outputs.restored != 'true' && inputs.cache != '' && github.workflow != 'Release' && steps.durable.outputs.missing != '' && !(github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.stage-release == 'true')
       id: runtime
       with:
         path: ${{ steps.identity.outputs.path }}
         key: nsh-android-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.abis }}-${{ steps.identity.outputs.key }}
     - name: Build pinned Android runtime
-      if: steps.runtime.outputs.cache-hit != 'true' && (inputs.cache == '' || github.workflow == 'Release' || steps.durable.outputs.missing != '')
+      if: steps.upstream-runtime.outputs.restored != 'true' && steps.runtime.outputs.cache-hit != 'true' && (inputs.cache == '' || github.workflow == 'Release' || steps.durable.outputs.missing != '')
       shell: bash
       working-directory: ../nsh-patina
       env:
@@ -94,7 +103,7 @@ runs:
         cargo run --locked -p xtask -- android --release "${args[@]}"
     - name: Stage freshly built runtime files for trusted publication
       id: stage
-      if: inputs.stage-release == 'true' && inputs.cache != '' && github.workflow != 'Release' && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.durable.outputs.missing != ''
+      if: steps.upstream-runtime.outputs.restored != 'true' && inputs.stage-release == 'true' && inputs.cache != '' && github.workflow != 'Release' && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.durable.outputs.missing != ''
       continue-on-error: true
       shell: bash
       env:
@@ -149,7 +158,7 @@ runs:
         "$ARMV7_ID" "patina-nsh-android-armeabi-v7a-$NAME"
         "$X86_64_ID" "patina-nsh-android-x86_64-$NAME"
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.cache != '' && github.workflow != 'Release' && github.ref == 'refs/heads/master' && steps.durable.outputs.missing != '' && steps.runtime.outputs.cache-hit != 'true'
+      if: steps.upstream-runtime.outputs.restored != 'true' && inputs.cache != '' && github.workflow != 'Release' && github.ref == 'refs/heads/master' && steps.durable.outputs.missing != '' && steps.runtime.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.identity.outputs.path }}
         key: nsh-android-${{ runner.os }}-${{ runner.arch }}-${{ steps.identity.outputs.abis }}-${{ steps.identity.outputs.key }}
