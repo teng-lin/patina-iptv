@@ -544,6 +544,7 @@ directory stays playable.
 | `crates/iptv-sqlcipher-init` | Native SQLCipher initialization barrier |
 | `crates/iptv-web` | Browser adapters and Live TV web bridge for Samsung Tizen |
 | `crates/iptv-app` | NSH app: screens, theme, video layer (libmpv on desktop and iPad) |
+| `crates/iptv-test-headless` | Dev-only headless test wrapper shared by `iptv-app` unit and scenario tests |
 | `crates/iptv-tui` | Terminal host for synthetic-playlist inspection |
 | `vendor/nsh-tv` | Vendored Android TV raw key-event adapter for NSH |
 | `hosts/android` | Kotlin host with the Media3 player |

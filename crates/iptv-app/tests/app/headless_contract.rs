@@ -127,14 +127,35 @@ fn SinglePressApp() -> impl IntoElement {
     )
 }
 
+#[component]
+fn LongPressOnlyApp() -> impl IntoElement {
+    let triggered = signal(false);
+    view().child(
+        view()
+            .test_id("long-press-only")
+            .on_long_press(move || triggered.set(true))
+            .child(text(move || {
+                if triggered.get() {
+                    "Long pressed"
+                } else {
+                    "Hold me"
+                }
+            })),
+    )
+}
+
 #[test]
 fn settle_returns_while_worker_is_still_held() {
     let release = install_worker_gate();
     let mut app = Headless::start(EngineConfig::new(Root::of::<HeldWorkerApp>())).unwrap();
     app.wait_for("text:Initial").unwrap();
 
-    // `settle` does not wait for external/background work still held on a gate.
-    app.settle();
+    // `settle` returns `true` promptly without waiting for external/background
+    // work still held on a gate.
+    assert!(
+        app.settle(),
+        "settle() must complete without waiting on a held worker"
+    );
     assert!(app.shows("Initial"));
     assert!(!app.shows("Released"));
 
@@ -375,4 +396,20 @@ fn press_sends_tap_only_once() {
         1,
         "press() must dispatch the tap exactly once"
     );
+}
+
+#[test]
+fn long_press_on_long_press_only_target_dispatches_promptly() {
+    let mut app = Headless::start(EngineConfig::new(Root::of::<LongPressOnlyApp>())).unwrap();
+    app.wait_for("id:long-press-only").unwrap();
+
+    let started = Instant::now();
+    app.long_press("id:long-press-only").unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "long_press() on an on_long_press-only target must not stall for WAIT, took {:?}",
+        started.elapsed()
+    );
+    app.wait_for("text:Long pressed").unwrap();
+    assert!(app.shows("Long pressed"));
 }

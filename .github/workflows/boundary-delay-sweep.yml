@@ -179,6 +179,12 @@ jobs:
               run=true
               ops="store_results"
             fi
+          elif [[ "$SWEEP_FILTER" == lib::* ]]; then
+            if [ "$SLICE_NAME" = unit ]; then
+              run=true
+              ops="$SWEEP_OPERATION"
+              shard=""
+            fi
           elif [ "$SLICE_NAME" = seams ]; then
             run=true
             ops="$SWEEP_OPERATION"

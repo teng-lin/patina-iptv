@@ -1110,6 +1110,104 @@ class LibUnitSweep(unittest.TestCase):
             self.assertEqual(len(report["new_failures_at_60ms"]), 1)
             self.assertTrue(report["new_failures_at_60ms"][0]["timed_out"])
 
+    def test_lib_timeout_after_earlier_failure_still_fails_nightly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            known_file = tmp_path / "known.txt"
+            known_file.write_text(
+                "store_results lib::stores::fakes::known_case #727\n",
+                encoding="utf-8",
+            )
+            json_out = tmp_path / "report.json"
+
+            def fake_run(cmd, cwd=None, env=None, capture_output=True, text=True, timeout=None):
+                if "--exact" in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd, 101, stdout="test stores::fakes::known_case ... FAILED\n", stderr=""
+                    )
+                raise subprocess.TimeoutExpired(
+                    cmd=cmd,
+                    timeout=timeout or 1,
+                    output="test stores::fakes::known_case ... FAILED\n",
+                    stderr="later test hung\n",
+                )
+
+            with (
+                patch.object(sweep.subprocess, "run", side_effect=fake_run),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                rc = sweep.main([
+                    "--mode", "nightly",
+                    "--target-kind", "lib",
+                    "--operation", "store_results",
+                    "--delay-ms", "250",
+                    "--known-failures", str(known_file),
+                    "--log-dir", str(tmp_path / "logs"),
+                    "--json-out", str(json_out),
+                    "--skip-build",
+                ])
+
+            self.assertEqual(rc, 1)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertTrue(
+                any(item.get("timed_out") for item in report["new_failures_at_60ms"])
+            )
+
+    def test_lib_multi_delay_reruns_each_delay_independently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            known_file = tmp_path / "known.txt"
+            known_file.write_text("", encoding="utf-8")
+            reruns = []
+
+            def fake_run(cmd, cwd=None, env=None, capture_output=True, text=True, timeout=None):
+                delay = int(env[sweep.DELAY_MS_ENV])
+                if "--exact" in cmd:
+                    name = cmd[cmd.index("--") + 1]
+                    reruns.append((name, delay))
+                    if delay == 60:
+                        return subprocess.CompletedProcess(
+                            cmd, 0, stdout=f"test {name} ... ok\n", stderr=""
+                        )
+                    return subprocess.CompletedProcess(
+                        cmd, 101, stdout=f"test {name} ... FAILED\n", stderr=""
+                    )
+                return subprocess.CompletedProcess(
+                    cmd, 101, stdout="test stores::fakes::slow_race ... FAILED\n", stderr=""
+                )
+
+            with (
+                patch.object(sweep.subprocess, "run", side_effect=fake_run),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                rc = sweep.main([
+                    "--mode", "nightly",
+                    "--target-kind", "lib",
+                    "--operation", "store_results",
+                    "--delay-ms", "60,250",
+                    "--known-failures", str(known_file),
+                    "--log-dir", str(tmp_path / "logs"),
+                    "--skip-build",
+                ])
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(
+                reruns,
+                [("stores::fakes::slow_race", 60), ("stores::fakes::slow_race", 250)],
+            )
+
+    def test_lib_filter_routes_under_auto_target_kind(self):
+        targets = sweep.build_targets(
+            mode="nightly",
+            delays_ms=[250],
+            operations=("cast",),
+            filter_expr="lib::stores::fakes::example",
+            target_kind="auto",
+        )
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0].kind, "lib")
+        self.assertEqual(targets[0].filter_expr, "stores::fakes::example")
+
 
 if __name__ == "__main__":
     unittest.main()

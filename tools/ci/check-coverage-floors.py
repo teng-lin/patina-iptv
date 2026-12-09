@@ -31,7 +31,12 @@ FLOORS = {
     "nsh-tv": 90.0,
 }
 
-EXEMPTIONS = {}
+EXEMPTIONS = {
+    "iptv-test-headless": (
+        "Dev-only test harness crate with no test target of its own; "
+        "exercised by iptv-app unit and integration tests."
+    ),
+}
 
 
 def validate_inventory(root, floors=FLOORS, exemptions=EXEMPTIONS):

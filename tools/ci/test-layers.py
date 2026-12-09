@@ -32,6 +32,7 @@ LAYERS = {
     "iptv-tui": "host",
     "patina-tizen": "host",
     "iptv-import-fuzz": "fuzz",
+    "iptv-test-headless": "test",
 }
 ALLOWED = {
     "domain": {"domain"},
@@ -41,13 +42,21 @@ ALLOWED = {
     "view": {"domain", "adapters", "application", "presentation", "view"},
     "host": {"view", "domain", "adapters"},
     "fuzz": {"domain", "adapters"},
+    "test": {"application"},
 }
 # The old bridge shares iptv-web with the browser's adapters. Only the
 # bridge can use presentation, and only while its feature is enabled.
 BRIDGE_DEPENDENCIES = {"iptv-nav", "iptv-presentation"}
 # The native player draws through NSH. The views and entry points reach NSH
 # directly to assemble a platform host, and nsh-tv decodes its input.
-NSH_USERS = {"iptv-player-mpv", "iptv-app", "nsh-tv", "iptv-tui", "patina-tizen"}
+NSH_USERS = {
+    "iptv-player-mpv",
+    "iptv-app",
+    "nsh-tv",
+    "iptv-tui",
+    "patina-tizen",
+    "iptv-test-headless",
+}
 
 
 def metadata(manifest):
@@ -112,6 +121,8 @@ def allowed(package, dependency, blocked):
         return adapters_only(package, dependency, blocked)
     if name == "iptv-presentation":
         return user == "iptv-app"
+    if name == "iptv-test-headless":
+        return user == "iptv-app" and dependency.get("kind") == "dev"
     if name in LAYERS:
         return LAYERS[name] in ALLOWED[LAYERS[user]]
     if name.startswith("nsh-"):
@@ -185,6 +196,15 @@ class LayerBoundaries(unittest.TestCase):
         dependency = {"name": "iptv-nav", "rename": "remote_keys",
                       "optional": True, "kind": "dev", "target": "cfg(windows)"}
         self.assertFalse(allowed(runtime, dependency, set()))
+
+    def test_test_headless_is_dev_only_for_app_and_never_depends_on_app(self):
+        dev_dep = {"name": "iptv-test-headless", "rename": None, "optional": False, "kind": "dev"}
+        normal_dep = {**dev_dep, "kind": None}
+        self.assertTrue(allowed({"name": "iptv-app"}, dev_dep, set()))
+        self.assertFalse(allowed({"name": "iptv-app"}, normal_dep, set()))
+        self.assertFalse(allowed({"name": "iptv-runtime"}, dev_dep, set()))
+        app_dep = {"name": "iptv-app", "rename": None, "optional": False, "kind": None}
+        self.assertFalse(allowed({"name": "iptv-test-headless"}, app_dep, set()))
 
 
 if __name__ == "__main__":

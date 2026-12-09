@@ -218,6 +218,49 @@ impl Headless {
         }
     }
 
+    /// Waits with a manual clock held still until `selector` matches an enabled
+    /// long-press target. NSH's `long_press` accepts `LongPress`, `Press`, or
+    /// `Touch` handlers, so `on_long_press`-only controls (which return `None`
+    /// from `Screen::press_target`) are treated as ready once mounted and
+    /// enabled. Invalid or ambiguous selectors fail immediately; timeouts fall
+    /// through to NSH's own `long_press` error.
+    fn wait_for_long_press_target(&mut self, selector: &str) -> Result<(), String> {
+        let ready = |screen: &Screen| -> Result<bool, String> {
+            if screen.press_target(selector)?.is_some() {
+                return Ok(true);
+            }
+            if !screen.matches(selector)? {
+                return Ok(false);
+            }
+            screen.enabled(selector)
+        };
+        if ready(self.screen())? {
+            return Ok(());
+        }
+        let immediate_err = std::cell::RefCell::new(None::<String>);
+        let wait_res = self.with_paused_clock(|app| {
+            app.wait_until(
+                &format!("`{selector}` long-pressable"),
+                nsh_testing::WAIT,
+                |screen| match ready(screen) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        *immediate_err.borrow_mut() = Some(err);
+                        true
+                    }
+                },
+            )
+        });
+        if let Some(err) = immediate_err.into_inner() {
+            return Err(err);
+        }
+        match wait_res {
+            Ok(()) => Ok(()),
+            Err(err) if err.contains(" never happened in ") => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Waits with a manual clock held still until `selector` matches a visible
     /// view for `drag` / `drag_and_hold`. Invalid selectors fail immediately;
     /// timeouts fall through to NSH's own drag error.
@@ -264,7 +307,7 @@ impl Headless {
 
     pub fn long_press(&mut self, selector: &str) -> Result<(), String> {
         self.ready_for_input()?;
-        self.wait_for_press_target(selector)?;
+        self.wait_for_long_press_target(selector)?;
         self.inner.long_press(selector)
     }
 

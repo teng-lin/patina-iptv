@@ -29,12 +29,14 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+_ORIG_SUBPROCESS_RUN = subprocess.run
 APP_TEST_FEATURES = "iptv-runtime/test-support,iptv-app/test-support"
 DEFAULT_DELAY_MS = 250
 TRIAGE_DELAY_MS = 60
@@ -687,7 +689,10 @@ def build_targets(
     filter_is_lib = clean_filter.startswith(LIB_PREFIX)
     effective_kind = target_kind
     if effective_kind == "auto":
-        effective_kind = "all" if mode == "pr" else "app"
+        if filter_is_lib:
+            effective_kind = "lib"
+        else:
+            effective_kind = "all" if mode == "pr" else "app"
     include_app = effective_kind in ("app", "all") and not filter_is_lib
     include_lib = effective_kind in ("lib", "all") and (not clean_filter or filter_is_lib or effective_kind == "lib")
 
@@ -881,10 +886,16 @@ def classify_target_run(
         if target.kind == "lib":
             scenario_name = f"{LIB_PREFIX}{raw_scenario_name}"
             # Unit tests run in one process without IPTV_TEST_SCENARIO, so hits
-            # are unattributed at the process level (and belong to this test on
-            # solo `--exact` reruns).
-            scenario_hits = hits if target.exact else hits_by_scenario.get(raw_scenario_name, [])
-            exercised = target_exercised
+            # are unattributed during batch runs and only attributable to a
+            # specific test during solo `--exact` reruns. Keep batch hits at
+            # the target level so unexercised tests never trigger false
+            # known-failure passing warnings.
+            if target.exact:
+                scenario_hits = hits
+                exercised = target_exercised
+            else:
+                scenario_hits = hits_by_scenario.get(raw_scenario_name, [])
+                exercised = len(scenario_hits) > 0
         else:
             scenario_name = raw_scenario_name
             scenario_hits = hits_by_scenario.get(scenario_name, [])
@@ -937,7 +948,7 @@ def classify_target_run(
     elif returncode != 0 or failed > 0:
         target_status = "failed"
         target_label = "failed" if target_exercised else "failed (not exercised, 0 hits)"
-    elif not target_exercised or (passed_covered == 0 and not_exercised > 0):
+    elif not target_exercised or (target.kind != "lib" and passed_covered == 0 and not_exercised > 0):
         target_status = "not_exercised"
         target_label = "not exercised (0 hits)"
     else:
@@ -1027,7 +1038,7 @@ def triage_target_failures(
     triage_delay_ms: int = TRIAGE_DELAY_MS,
     dry_run: bool = False,
     runner: Callable[[SweepTarget, Path, Path, int | None, bool], dict] | None = None,
-    triage_cache: dict[tuple[str, str], dict] | None = None,
+    triage_cache: dict[tuple[str, str, int], dict] | None = None,
     lib_rerun_timeout_s: int = DEFAULT_LIB_RERUN_TIMEOUT_S,
 ) -> dict:
     """Re-run failed tests alone with `--exact`.
@@ -1043,13 +1054,14 @@ def triage_target_failures(
     delay_ms = int(target_result["delay_ms"])
     phase = target_result.get("phase")
     kind = target_result.get("kind", "app")
+    effective_rerun_delay = delay_ms if kind == "lib" else triage_delay_ms
     triage_log_root = log_root / "triage" / f"from-{delay_ms}ms"
 
     for scenario in target_result["scenarios"]:
         if scenario["status"] != "failed":
             continue
         scenario_name = scenario["scenario"]
-        cache_key = (operation, scenario_name)
+        cache_key = (operation, scenario_name, effective_rerun_delay)
         if triage_cache is not None and cache_key in triage_cache:
             scenario["triage"] = dict(triage_cache[cache_key])
             continue
@@ -1233,9 +1245,10 @@ def summarize_results(
                             "exercised": triage_exercised,
                         })
 
-        # If a target exited non-zero without reporting individual FAILED scenarios
-        # (e.g. process abort, timeout, or harness error), treat it as an unlisted failure.
-        if target["returncode"] != 0 and failed_scenarios_in_target == 0:
+        # Always record a target-level failure when a target timed out (even if
+        # earlier tests already printed FAILED), or when it exited non-zero
+        # without reporting any individual FAILED scenarios.
+        if target.get("timed_out") or (target["returncode"] != 0 and failed_scenarios_in_target == 0):
             label = f"lib:{target['filter'] or 'all'}" if target.get("kind") == "lib" else target["filter"]
             sentinel = f"<target:{label}>"
             key = (op, sentinel)
@@ -1397,14 +1410,17 @@ def render_markdown_summary(report: dict) -> str:
     if not_exercised_targets:
         lines.extend(["", "### Not exercised (0 delayed calls)", ""])
         for target in not_exercised_targets:
+            display_filter = (
+                f"lib::{target['filter']}" if target.get("kind") == "lib" else target["filter"]
+            )
             if target["status"] == "failed":
                 lines.append(
-                    f"- `{target['filter']}` (`{target['operation']}` @ {target['delay_ms']} ms): "
+                    f"- `{display_filter}` (`{target['operation']}` @ {target['delay_ms']} ms): "
                     "failed with **0 delayed calls** (not exercised; do not blame this operation)"
                 )
             else:
                 lines.append(
-                    f"- `{target['filter']}` (`{target['operation']}` @ {target['delay_ms']} ms): "
+                    f"- `{display_filter}` (`{target['operation']}` @ {target['delay_ms']} ms): "
                     "0 delayed calls recorded (reported as **not exercised**, never a covered pass)"
                 )
 
@@ -1455,6 +1471,50 @@ def _decode_output(data: bytes | str | None) -> str:
     return data
 
 
+def _run_with_process_group_timeout(
+    cmd: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout_s: int,
+) -> tuple[int, str, str, bool]:
+    """Run `cmd` in its own process group so a timeout kills child test binaries too."""
+    if os.name != "posix":
+        try:
+            proc = subprocess.run(
+                cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout_s
+            )
+            return proc.returncode, proc.stdout, proc.stderr, False
+        except subprocess.TimeoutExpired as exc:
+            return 124, _decode_output(exc.stdout), _decode_output(exc.stderr), True
+
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout_s)
+        return proc.returncode, stdout, stderr, False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = proc.communicate()
+        return 124, _decode_output(stdout), _decode_output(stderr), True
+
+
 def run_target(
     target: SweepTarget,
     log_root: Path,
@@ -1474,27 +1534,33 @@ def run_target(
     cmd = build_cargo_command(target, test_threads=test_threads)
     env = build_target_env(target, log_dir)
     started = time.monotonic()
-    run_kwargs: dict = {
-        "cwd": root,
-        "env": env,
-        "capture_output": True,
-        "text": True,
-    }
-    if target.timeout_s is not None:
-        run_kwargs["timeout"] = target.timeout_s
-    try:
-        proc = subprocess.run(cmd, **run_kwargs)
+    if target.timeout_s is not None and subprocess.run is _ORIG_SUBPROCESS_RUN:
+        returncode, stdout, stderr, timed_out = _run_with_process_group_timeout(
+            cmd, cwd=root, env=env, timeout_s=target.timeout_s
+        )
         duration = time.monotonic() - started
-        returncode = proc.returncode
-        stdout = proc.stdout
-        stderr = proc.stderr
-        timed_out = False
-    except subprocess.TimeoutExpired as exc:
-        duration = time.monotonic() - started
-        returncode = 124
-        stdout = _decode_output(exc.stdout)
-        stderr = _decode_output(exc.stderr)
-        timed_out = True
+    else:
+        run_kwargs: dict = {
+            "cwd": root,
+            "env": env,
+            "capture_output": True,
+            "text": True,
+        }
+        if target.timeout_s is not None:
+            run_kwargs["timeout"] = target.timeout_s
+        try:
+            proc = subprocess.run(cmd, **run_kwargs)
+            duration = time.monotonic() - started
+            returncode = proc.returncode
+            stdout = proc.stdout
+            stderr = proc.stderr
+            timed_out = False
+        except subprocess.TimeoutExpired as exc:
+            duration = time.monotonic() - started
+            returncode = 124
+            stdout = _decode_output(exc.stdout)
+            stderr = _decode_output(exc.stderr)
+            timed_out = True
     if returncode != 0:
         (log_dir / "stdout.log").write_text(stdout, encoding="utf-8")
         (log_dir / "stderr.log").write_text(stderr, encoding="utf-8")
@@ -1708,51 +1774,76 @@ def main(argv: list[str] | None = None) -> int:
                 out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         return 0
 
-    effective_kind = args.target_kind
-    if effective_kind == "auto":
-        effective_kind = "all" if args.mode == "pr" else "app"
-    filter_is_lib = args.filter.strip().startswith(LIB_PREFIX)
-    needs_app = effective_kind in ("app", "all") and not filter_is_lib
-    needs_lib = effective_kind in ("lib", "all") and (
-        not args.filter.strip() or filter_is_lib or effective_kind == "lib"
-    )
     if args.mode == "pr":
-        needs_lib = needs_lib and changed_files_affect_lib(changed_files)
+        targets = shard_targets(
+            build_targets(
+                mode=args.mode,
+                delays_ms=delays_ms,
+                operations=operations,
+                changed_files=changed_files,
+                filter_expr=args.filter,
+                phase=phase,
+                target_kind=args.target_kind,
+                lib_timeout_s=args.lib_timeout_s,
+            ),
+            shard,
+        )
+        needs_app = any(t.kind == "app" for t in targets)
+        needs_lib = any(t.kind == "lib" for t in targets)
+        if targets and not args.dry_run and not args.skip_build:
+            build_rc = prebuild_app_harness(include_app=needs_app, include_lib=needs_lib)
+            if build_rc != 0:
+                print(
+                    f"error: failed to build iptv-app test harness (exit {build_rc})",
+                    file=sys.stderr,
+                )
+                return 0 if args.report_only else build_rc
+    else:
+        filter_is_lib = args.filter.strip().startswith(LIB_PREFIX)
+        effective_kind = args.target_kind
+        if effective_kind == "auto":
+            effective_kind = "lib" if filter_is_lib else "app"
+        needs_app = effective_kind in ("app", "all") and not filter_is_lib
+        needs_lib = effective_kind in ("lib", "all") and (
+            not args.filter.strip() or filter_is_lib or effective_kind == "lib"
+        )
 
-    if not args.dry_run and not args.skip_build:
-        build_rc = prebuild_app_harness(include_app=needs_app, include_lib=needs_lib)
-        if build_rc != 0:
-            print(f"error: failed to build iptv-app test harness (exit {build_rc})", file=sys.stderr)
-            return 0 if args.report_only else build_rc
+        if not args.dry_run and not args.skip_build:
+            build_rc = prebuild_app_harness(include_app=needs_app, include_lib=needs_lib)
+            if build_rc != 0:
+                print(
+                    f"error: failed to build iptv-app test harness (exit {build_rc})",
+                    file=sys.stderr,
+                )
+                return 0 if args.report_only else build_rc
 
-    store_results_modules: tuple[str, ...] | None = None
-    if (
-        args.mode == "nightly"
-        and needs_app
-        and "store_results" in operations
-        and not args.filter.strip()
-        and not args.dry_run
-    ):
-        try:
-            store_results_modules = list_app_scenario_modules()
-        except RuntimeError as err:
-            print(f"error: {err}", file=sys.stderr)
-            return 0 if args.report_only else 2
+        store_results_modules: tuple[str, ...] | None = None
+        if (
+            needs_app
+            and "store_results" in operations
+            and not args.filter.strip()
+            and not args.dry_run
+        ):
+            try:
+                store_results_modules = list_app_scenario_modules()
+            except RuntimeError as err:
+                print(f"error: {err}", file=sys.stderr)
+                return 0 if args.report_only else 2
 
-    targets = shard_targets(
-        build_targets(
-            mode=args.mode,
-            delays_ms=delays_ms,
-            operations=operations,
-            changed_files=changed_files,
-            filter_expr=args.filter,
-            phase=phase,
-            store_results_modules=store_results_modules,
-            target_kind=args.target_kind,
-            lib_timeout_s=args.lib_timeout_s,
-        ),
-        shard,
-    )
+        targets = shard_targets(
+            build_targets(
+                mode=args.mode,
+                delays_ms=delays_ms,
+                operations=operations,
+                changed_files=changed_files,
+                filter_expr=args.filter,
+                phase=phase,
+                store_results_modules=store_results_modules,
+                target_kind=args.target_kind,
+                lib_timeout_s=args.lib_timeout_s,
+            ),
+            shard,
+        )
 
     if not targets:
         report = summarize_results(
@@ -1781,7 +1872,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         results = []
-        triage_cache: dict[tuple[str, str], dict] = {}
+        triage_cache: dict[tuple[str, str, int], dict] = {}
         for target in targets:
             result = run_target(
                 target,
