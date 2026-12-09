@@ -7,6 +7,7 @@
 //! Synthetic data only: a playlist picked from a file, channel one with a
 //! day of catch-up, its guide a local XMLTV file.
 
+use crate::AppHeadlessExt;
 use nsh_core::MountItem;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

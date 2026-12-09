@@ -2881,6 +2881,7 @@ dependencies = [
  "iptv-settings",
  "iptv-store-sqlite",
  "iptv-sync",
+ "iptv-test-headless",
  "iptv-web",
  "jni 0.21.1",
  "keyring",
@@ -3177,6 +3178,17 @@ dependencies = [
  "tokio",
  "zeroize",
  "zune-jpeg",
+]
+
+[[package]]
+name = "iptv-test-headless"
+version = "0.2.3-beta.3"
+dependencies = [
+ "iptv-runtime",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-extra",
+ "nsh-testing",
 ]
 
 [[package]]

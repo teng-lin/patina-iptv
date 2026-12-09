@@ -1,6 +1,7 @@
 //! Actual Settings -> HTTP discovery -> inline release notes, cancellation and retry.
 //! The only network endpoint is a generated loopback GitHub API fixture.
 use super::personalization::{self, step};
+use crate::AppHeadlessExt;
 use iptv_settings::{Settings, Value};
 use std::{
     io::{Read, Write},

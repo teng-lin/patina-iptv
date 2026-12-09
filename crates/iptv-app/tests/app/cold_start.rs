@@ -6,6 +6,7 @@
 //!
 //! Synthetic data only.
 
+use crate::AppHeadlessExt;
 use std::{
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},

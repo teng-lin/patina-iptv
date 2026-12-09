@@ -9,6 +9,7 @@
 //!
 //! Synthetic data only: a three-channel playlist "picked" from a file.
 
+use crate::AppHeadlessExt;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,

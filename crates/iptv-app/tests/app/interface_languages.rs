@@ -6,6 +6,7 @@
 //! catalog's text for that language, formatted by the core as the app
 //! formats it, so a reworded translation does not fail them and a message
 //! that stayed English does.
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use crate::personalization::{self, Fixture, step};
 use iptv_presentation::i18n::{self, Arg, Language};

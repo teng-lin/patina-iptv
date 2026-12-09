@@ -1,6 +1,7 @@
 //! Zapping away from a Stalker channel whose stream address is still being
 //! asked for cancels that request: the portal sees its connection close.
 //! Only generated catalogs and a local mock portal are used.
+use crate::AppHeadlessExt;
 use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},

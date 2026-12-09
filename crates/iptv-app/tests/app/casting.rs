@@ -1,4 +1,5 @@
 //! The actual picker and playback controls with a generated Cast receiver.
+use crate::AppHeadlessExt;
 use crate::{Headless, browse_fixture, personalization};
 use iptv_app::{CastHandoffWrite, CastPublication, take_cast_publications, take_handoff_writes};
 use iptv_core::{

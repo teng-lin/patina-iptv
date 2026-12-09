@@ -1,4 +1,5 @@
 //! Generated on-demand catalog drives browsing, episodes and persistent playback.
+use crate::AppHeadlessExt;
 use crate::{headless::Headless, personalization::step, support::Server};
 use iptv_providers::{
     HttpResponse, Secret,

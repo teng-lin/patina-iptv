@@ -1,4 +1,5 @@
 //! Existing UI preview/apply/verify/undo with actual durable results.
+use crate::AppHeadlessExt;
 use crate::support::{self, Server, T};
 use iptv_epg::FeedId;
 use iptv_providers::{

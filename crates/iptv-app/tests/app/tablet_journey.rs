@@ -14,6 +14,7 @@
 //! Synthetic data only: a generated playlist and XMLTV guide picked from
 //! files, and a generated on-demand catalog on a local mock server.
 
+use crate::AppHeadlessExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

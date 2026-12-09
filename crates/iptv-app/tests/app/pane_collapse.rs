@@ -8,6 +8,7 @@
 //! Synthetic data only: the personalization playlist, and a generated
 //! on-demand catalog on a local mock server.
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::headless::Headless;

@@ -34,7 +34,7 @@ use nsh_core::time::Clock;
 use nsh_core::{ImageData, Size, ViewKind, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
-pub(super) use crate::headless::{IMPORT, PROGRESS_FRAME};
+pub(super) use crate::headless::{AppHeadlessExt, IMPORT, PROGRESS_FRAME};
 
 pub(super) fn step(r: Result<(), String>) {
     r.unwrap_or_else(|e| panic!("{e}"));

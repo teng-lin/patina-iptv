@@ -9,6 +9,7 @@
 //! Synthetic data only: a playlist picked from a file and one by link,
 //! their guides XMLTV served by a local HTTP server (`cov_sources/`).
 
+use crate::AppHeadlessExt;
 use nsh_core::{Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 

@@ -12,6 +12,7 @@
 //! Codes playlist that is never refreshed (an M3U playlist alone offers no
 //! Movies or Shows).
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::personalization::step;

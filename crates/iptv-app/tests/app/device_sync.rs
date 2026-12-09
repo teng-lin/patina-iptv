@@ -4,6 +4,7 @@
 //!
 //! Synthetic data only: generated playlists.
 
+use crate::AppHeadlessExt;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 

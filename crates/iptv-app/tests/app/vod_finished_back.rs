@@ -1,6 +1,7 @@
 //! A movie that ends while the play bar is up: the bar's ‹ still takes a
 //! press on its center and goes back (#186). On a tablet on its side at
 //! the system text size the issue was seen with.
+use crate::AppHeadlessExt;
 use crate::{
     headless::Headless,
     personalization::step,

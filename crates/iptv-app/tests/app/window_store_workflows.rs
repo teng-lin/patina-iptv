@@ -1,5 +1,6 @@
 //! The real secondary window reads its own menu and shares playlist policy.
 
+use crate::AppHeadlessExt;
 use std::{path::Path, time::Duration};
 
 use iptv_providers::{

@@ -1,5 +1,6 @@
 //! A floating IME reports visibility changes with an inset height of zero.
 
+use crate::AppHeadlessExt;
 use crate::{Headless, personalization};
 use personalization::step;
 use std::time::Duration;

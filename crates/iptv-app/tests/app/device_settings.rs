@@ -14,6 +14,7 @@
 //!
 //! Synthetic data only: the personalization playlist (M3U).
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::{Headless, personalization};

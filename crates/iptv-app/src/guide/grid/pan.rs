@@ -433,14 +433,13 @@ mod tests {
         app.wait_for("id:timeline").unwrap();
         let delta = Point::new(px(-200.0), px(0.0));
 
-        app.drag_and_hold("id:timeline", delta, Default::default())
-            .unwrap();
+        app.drag_and_hold("id:timeline", delta).unwrap();
         assert!(app.screen().shows("Original window committed"));
         app.drop_held().unwrap();
         assert!(app.screen().shows("Later window committed"));
 
         app.press("text:Now").unwrap();
-        app.drag("id:timeline", delta, Default::default()).unwrap();
+        app.drag("id:timeline", delta).unwrap();
         assert!(app.screen().shows("Original window committed"));
         app.run_for(std::time::Duration::from_secs(3)).unwrap();
         assert!(app.screen().shows("Later window committed"));

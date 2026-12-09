@@ -2,6 +2,7 @@
 //! The backup keeps the guide's setup and local file, not its downloaded
 //! programs: the restored app downloads the guide again at its first start.
 use super::personalization::step;
+use crate::AppHeadlessExt;
 use crate::{accessibility_visibility::Exposure, headless::Headless};
 use iptv_providers::{
     SecretUrl,

@@ -98,28 +98,7 @@ impl Drop for Home {
     }
 }
 
-/// Parses a wait scale factor from an environment variable value or raw string.
-/// Returns 1 for missing, empty, invalid, non-positive, or overflow values.
-pub fn parse_wait_scale(raw: Option<&str>) -> u32 {
-    raw.and_then(|s| s.trim().parse::<u32>().ok())
-        .filter(|&v| v >= 1)
-        .unwrap_or(1)
-}
-
-/// Factor scaling scenario waits and timeouts (default 1).
-pub fn wait_scale() -> u32 {
-    let var = std::env::var("IPTV_TEST_WAIT_SCALE").ok();
-    parse_wait_scale(var.as_deref())
-}
-
-/// Scales duration `d` by [`wait_scale`].
-pub fn scaled_duration(d: std::time::Duration) -> std::time::Duration {
-    scale_duration_by(d, wait_scale())
-}
-
-fn scale_duration_by(d: std::time::Duration, factor: u32) -> std::time::Duration {
-    d.saturating_mul(factor)
-}
+pub use iptv_test_headless::{parse_wait_scale, scale_duration_by, scaled_duration, wait_scale};
 
 /// Native app storage under an isolated scenario's home.
 pub fn data_dir(home: &Path) -> PathBuf {

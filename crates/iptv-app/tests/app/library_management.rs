@@ -1,4 +1,5 @@
 //! Synthetic end-to-end editing; all storage is inside a temporary HOME.
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use iptv_providers::{
     SecretUrl,

@@ -72,9 +72,6 @@ pub use stores::backup::{Pickers, set_pickers_for_test};
 pub use test_support::pages::{mount_page_state, page_state_names};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use test_support::panic_guard;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use test_support::playback::{
     PlaybackContinuation, main_tune_requests, watch_playback_continuation,
 };

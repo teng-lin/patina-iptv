@@ -15,6 +15,7 @@
 //!
 //! Synthetic data only: the personalization fixture's three local channels.
 
+use crate::AppHeadlessExt;
 use crate::browse_fixture::bind_ok_to_info_card;
 use crate::headless::KeyPhase;
 use crate::personalization::{self, Fixture, step};

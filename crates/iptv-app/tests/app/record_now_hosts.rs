@@ -14,6 +14,7 @@
 //!
 //! Synthetic data only: one generated channel on a local capture server.
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::headless::Headless;

@@ -63,7 +63,7 @@ def validate_member_dependencies(packaged, members):
 # transitive feature-unified deps only pulled in by those unpackaged members
 # (`iptv-tui` -> `nsh-platform-tui` -> `nsh-base` enables `time/local-offset`).
 # (`iptv-web` is in the runner lock: the shell's browser build depends on it.)
-UNPACKAGED_MEMBERS = {"iptv-tui"}
+UNPACKAGED_MEMBERS = {"iptv-tui", "iptv-test-headless"}
 UNPACKAGED_FEATURE_DEPS = {"num_threads"}
 
 

@@ -13,6 +13,7 @@
 //! Synthetic data only: a generated five-channel playlist and XMLTV guide
 //! picked from files.
 
+use crate::AppHeadlessExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

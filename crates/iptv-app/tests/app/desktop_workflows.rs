@@ -9,6 +9,7 @@
 //! Synthetic data only: a generated 40-channel playlist, a generated
 //! on-demand catalog on a local mock server and generated recordings.
 
+use crate::AppHeadlessExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

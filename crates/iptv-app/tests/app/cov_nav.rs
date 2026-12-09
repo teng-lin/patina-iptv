@@ -13,6 +13,7 @@
 //! Synthetic data only: a four-channel playlist picked from a file, its
 //! guide a local XMLTV file around now.
 
+use crate::AppHeadlessExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;

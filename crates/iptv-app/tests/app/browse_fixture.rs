@@ -1,5 +1,6 @@
 //! Explicit browsing policy for older player journeys. Default delay/close
 //! behavior is exercised by the personalization integration tests.
+use crate::AppHeadlessExt;
 use iptv_settings::{KeyBinding, PressKind, Settings, Value};
 
 pub fn two_step_preview(home: &std::path::Path) {

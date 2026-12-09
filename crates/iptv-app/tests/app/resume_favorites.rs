@@ -6,6 +6,7 @@
 //! The list is decided once: the viewer's later choices and favorite
 //! edits are left alone, a hidden channel focuses nothing in its place,
 //! and a PIN-locked channel moves the guide only once its PIN admits it.
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use crate::isolated::Home;
 use iptv_providers::{

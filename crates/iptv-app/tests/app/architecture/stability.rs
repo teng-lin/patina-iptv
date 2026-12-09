@@ -957,10 +957,10 @@ fn shows_with_selector_calls(source: &str) -> Vec<String> {
     hits
 }
 
-/// Every app scenario must use `crate::headless::Headless` (never import or
-/// accept `nsh_testing::Headless` directly) so `IPTV_TEST_WAIT_SCALE`,
-/// late-pick handling, `shows` selector guards, and wait failure diagnostics
-/// are never bypassed.
+/// Every app scenario and unit test must use `iptv_test_headless::Headless`
+/// (never start or reference `nsh_testing::Headless` directly) so
+/// `IPTV_TEST_WAIT_SCALE`, late-pick handling, target-waiting presses, `shows`
+/// selector guards, panic capture, and wait diagnostics are never bypassed.
 #[test]
 fn app_tests_start_headless_through_wrapper() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/app");
@@ -969,19 +969,19 @@ fn app_tests_start_headless_through_wrapper() {
     files.sort();
     for file in files {
         let name = file_name(&root, &file);
-        if name == "headless.rs" || is_architecture_source(&name) {
+        if is_architecture_source(&name) {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap();
         let starts = direct_nsh_headless_starts(&source);
         assert_eq!(
             starts, 0,
-            "tests/app/{name} starts `nsh_testing::Headless` directly ({starts} call(s)); use `crate::headless::Headless`"
+            "tests/app/{name} starts `nsh_testing::Headless` directly ({starts} call(s)); use `crate::Headless` (`iptv_test_headless::Headless`)"
         );
         let uses = direct_nsh_headless_uses(&source);
         assert_eq!(
             uses, 0,
-            "tests/app/{name} references `nsh_testing::Headless` directly ({uses} reference(s)); use `crate::headless::Headless`"
+            "tests/app/{name} references `nsh_testing::Headless` directly ({uses} reference(s)); use `crate::Headless` (`iptv_test_headless::Headless`)"
         );
     }
 
@@ -991,14 +991,16 @@ fn app_tests_start_headless_through_wrapper() {
     src_files.sort();
     for file in src_files {
         let name = file_name(&src_root, &file);
-        if name == "test_support/headless.rs" {
-            continue;
-        }
         let source = std::fs::read_to_string(&file).unwrap();
-        let hits = direct_nsh_headless_starts(&source);
+        let starts = direct_nsh_headless_starts(&source);
         assert_eq!(
-            hits, 0,
-            "src/{name} starts `nsh_testing::Headless` directly ({hits} call(s)); use `crate::test_support::headless::Headless`"
+            starts, 0,
+            "src/{name} starts `nsh_testing::Headless` directly ({starts} call(s)); use `crate::test_support::headless::Headless` (`iptv_test_headless::Headless`)"
+        );
+        let uses = direct_nsh_headless_uses(&source);
+        assert_eq!(
+            uses, 0,
+            "src/{name} references `nsh_testing::Headless` directly ({uses} reference(s)); use `crate::test_support::headless::Headless` (`iptv_test_headless::Headless`)"
         );
     }
 }

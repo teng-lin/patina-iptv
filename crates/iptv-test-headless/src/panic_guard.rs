@@ -34,7 +34,7 @@ pub fn install_hook() {
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if !crate::recovering_worker_spawn(info.payload()) {
+            if !iptv_runtime::execution::recovering_worker_spawn(info.payload()) {
                 let id = std::thread::current().id();
                 let mut map = watched().lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(entries) = map.get_mut(&id) {

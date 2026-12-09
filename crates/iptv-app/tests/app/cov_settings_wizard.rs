@@ -9,6 +9,7 @@
 //! Synthetic data only: a local mock server (404s, an empty playlist, a
 //! request that never answers) and a playlist "picked" from a file.
 
+use crate::AppHeadlessExt;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, mpsc};

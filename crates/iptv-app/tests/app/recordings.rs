@@ -1,4 +1,5 @@
 //! Synthetic recording through the real shell: one workflow for keys and touch.
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use crate::personalization::step;
 use iptv_providers::{

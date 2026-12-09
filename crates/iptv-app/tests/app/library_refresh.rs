@@ -1,4 +1,5 @@
 //! Foreground refresh integration with synthetic local files; no network/provider data.
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use iptv_providers::{
     SecretUrl,

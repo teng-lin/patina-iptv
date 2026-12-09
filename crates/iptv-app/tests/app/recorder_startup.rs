@@ -4,6 +4,7 @@
 //! removes them too, runs nothing an earlier version scheduled and tells the
 //! viewer once. Registrations live in each scenario's temporary directory
 //! (`IPTV_RS_TEST_REGISTRATIONS`), never the real user's.
+use crate::AppHeadlessExt;
 use crate::{headless::Headless, personalization::step};
 use iptv_core::recording::{JobId, Request, Status};
 use iptv_providers::{

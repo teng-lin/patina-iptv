@@ -11,6 +11,7 @@
 //! Synthetic data only: a playlist picked from a file, guides served by a
 //! local HTTP server (`cov_sources/`).
 
+use crate::AppHeadlessExt;
 use nsh_core::{Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 

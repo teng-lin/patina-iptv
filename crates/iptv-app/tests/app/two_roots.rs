@@ -1,5 +1,6 @@
 //! Same-process app lifetimes. See two-roots-statics.md for the inventory.
 
+use crate::AppHeadlessExt;
 use std::{
     fs,
     sync::{Arc, Mutex},

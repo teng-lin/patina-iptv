@@ -1,4 +1,5 @@
 //! Synthetic credentials exercise the real PIN modal, remote input and gates.
+use crate::AppHeadlessExt;
 use crate::{
     headless::Headless,
     personalization::{self, step},

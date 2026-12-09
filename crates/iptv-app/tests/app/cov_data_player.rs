@@ -24,6 +24,7 @@
 //! Synthetic data only: a three-channel playlist "picked" from a file,
 //! channel one with three days of catch-up, its guide a local XMLTV file.
 
+use crate::AppHeadlessExt;
 use crate::browse_fixture;
 
 use std::collections::HashMap;

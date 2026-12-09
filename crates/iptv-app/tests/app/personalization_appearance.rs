@@ -1,3 +1,4 @@
+use crate::AppHeadlessExt;
 use crate::headless::Headless;
 use crate::personalization;
 use iptv_settings::Settings;

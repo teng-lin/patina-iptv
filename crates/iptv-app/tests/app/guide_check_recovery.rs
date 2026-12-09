@@ -30,6 +30,7 @@
 //! home or linked from a local mock server, its guide served by another;
 //! both can hold their replies back.
 
+use crate::AppHeadlessExt;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;

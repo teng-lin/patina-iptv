@@ -20,6 +20,7 @@ members = [
     "crates/iptv-library",
     "crates/iptv-runtime",
     "crates/iptv-sync",
+    "crates/iptv-test-headless",
     "crates/iptv-web",
     "vendor/nsh-tv",
 ]
@@ -49,6 +50,7 @@ iptv-settings = { path = "crates/iptv-settings" }
 iptv-epg = { path = "crates/iptv-epg" }
 iptv-guide = { path = "crates/iptv-guide" }
 iptv-search = { path = "crates/iptv-search" }
+iptv-test-headless = { path = "crates/iptv-test-headless" }
 # The pinned upstream NSH checkout at the commit in nsh.rev.
 nsh-core = { path = "../nsh-patina/crates/nsh-core" }
 nsh-extra = { path = "../nsh-patina/crates/nsh-extra", default-features = false }

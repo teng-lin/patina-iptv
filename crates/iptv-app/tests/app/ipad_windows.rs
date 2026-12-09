@@ -18,6 +18,7 @@
 //! Synthetic data only: the personalization playlist (M3U), and a
 //! generated on-demand catalog on a local mock server.
 
+use crate::AppHeadlessExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 

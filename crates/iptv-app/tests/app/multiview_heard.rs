@@ -17,6 +17,7 @@
 //! Synthetic data only: the generated desktop fixture of
 //! `desktop_workflows`.
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::desktop_workflows::{Observed, channel, show_controls, start};

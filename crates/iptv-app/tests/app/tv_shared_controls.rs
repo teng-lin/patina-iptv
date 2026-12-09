@@ -1,4 +1,5 @@
 //! Shared pointer/TV controls and guide preview retain one native player.
+use crate::AppHeadlessExt;
 use crate::browse_fixture::choose_fullscreen;
 use crate::personalization::{self, step};
 use iptv_settings::{Settings, Value};

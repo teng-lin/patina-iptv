@@ -1,4 +1,5 @@
 //! The actual guide context menu opens independent players without tuning main.
+use crate::AppHeadlessExt;
 use crate::personalization::step;
 use iptv_app::{PlaybackContinuation, watch_playback_continuation};
 use iptv_providers::{

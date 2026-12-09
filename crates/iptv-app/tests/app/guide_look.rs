@@ -11,6 +11,7 @@
 //! Synthetic data only: a playlist picked from a file, with a local XMLTV
 //! guide.
 
+use crate::AppHeadlessExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::headless::Headless;

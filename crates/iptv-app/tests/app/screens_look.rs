@@ -3,6 +3,7 @@
 //!
 //! Synthetic data only: a playlist picked from a file.
 
+use crate::AppHeadlessExt;
 use std::time::Duration;
 
 use crate::headless::Headless;

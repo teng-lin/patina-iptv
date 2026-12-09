@@ -1,4 +1,5 @@
 //! Retained playback through the rendered shell and its native player contract.
+use crate::AppHeadlessExt;
 use crate::{headless::Headless, personalization::step};
 use iptv_core::{
     on_demand::Progress,
