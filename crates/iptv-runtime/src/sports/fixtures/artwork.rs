@@ -585,7 +585,7 @@ impl ArtworkCache {
             return Err(FixtureError::Canceled);
         }
 
-        let (generation, receiver, work) = {
+        let (generation, mut waiter, work) = {
             let mut state = self.state.lock().map_err(|_| FixtureError::Canceled)?;
             if !state
                 .policy
@@ -604,13 +604,13 @@ impl ArtworkCache {
             }
             let (sender, receiver) = oneshot::channel();
             let generation = state.generation;
-            let work = if let Some(flight) = state.in_flight.get_mut(&asset) {
+            let (ticket, work) = if let Some(flight) = state.in_flight.get_mut(&asset) {
                 flight.waiters.retain(|waiter| !waiter.is_canceled());
                 if flight.waiters.len() == MAX_WAITERS {
                     return Err(FixtureError::Busy);
                 }
                 flight.waiters.push(sender);
-                None
+                (flight.ticket, None)
             } else {
                 if state.in_flight.len() == PARALLEL {
                     return Err(FixtureError::Busy);
@@ -626,23 +626,34 @@ impl ArtworkCache {
                         waiters: vec![sender],
                     },
                 );
-                Some(Work {
-                    asset,
-                    transport,
-                    now,
+                (
                     ticket,
-                    cancel,
-                    state: Arc::downgrade(&self.state),
-                })
+                    Some(Work {
+                        asset: asset.clone(),
+                        transport,
+                        now,
+                        ticket,
+                        cancel,
+                        state: Arc::downgrade(&self.state),
+                    }),
+                )
             };
-            (generation, receiver, work)
+            let waiter = Waiter {
+                receiver,
+                asset,
+                ticket,
+                state: &self.state,
+            };
+            (generation, waiter, work)
         };
 
         if let Some(work) = work {
             let owner = self.owner.clone();
             drop(self.owner.spawn(work.run(owner)));
         }
-        let result = receiver.await.unwrap_or(Err(FixtureError::Canceled));
+        let result = (&mut waiter.receiver)
+            .await
+            .unwrap_or(Err(FixtureError::Canceled));
         if self.owner.is_current()
             && self
                 .state
@@ -652,6 +663,41 @@ impl ArtworkCache {
             result
         } else {
             Err(FixtureError::Canceled)
+        }
+    }
+}
+
+struct Waiter<'a> {
+    receiver: oneshot::Receiver<Outcome>,
+    asset: Asset,
+    ticket: u64,
+    state: &'a Mutex<State>,
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        self.receiver.close();
+        let abandoned = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            let Some(flight) = state
+                .in_flight
+                .get_mut(&self.asset)
+                .filter(|flight| flight.ticket == self.ticket)
+            else {
+                return;
+            };
+            flight.waiters.retain(|waiter| !waiter.is_canceled());
+            if !flight.waiters.is_empty() {
+                return;
+            }
+            state.in_flight.remove(&self.asset)
+        };
+        if let Some(flight) = abandoned {
+            // The next row may reserve this slot immediately. The worker
+            // still owns its transport permit until cancellation is polled.
+            flight.cancel.cancel();
         }
     }
 }
@@ -1116,6 +1162,55 @@ mod tests {
             );
         });
         drop((first_reply, second_reply));
+    }
+
+    #[test]
+    fn a_new_row_can_load_after_the_last_waiter_leaves_an_active_flight() {
+        let (_directory, owner, executor) = runtime();
+        let (old_reply, old_held) = oneshot::channel();
+        let (kept_reply, kept_held) = oneshot::channel();
+        let (new_reply, new_held) = oneshot::channel();
+        let (cache, mut observe) = setup(
+            &owner,
+            vec![
+                Script::Held(old_held),
+                Script::Held(kept_held),
+                Script::Held(new_held),
+            ],
+        );
+        let old = candidate("leaving.png");
+        let kept = candidate("remaining.png");
+        let new = candidate("arriving.png");
+        executor.block_on(async {
+            let mut first = Box::pin(cache.fetch(PROVIDER, &old, "a", NOW));
+            let mut shared = Box::pin(cache.fetch(PROVIDER, &old, "a", NOW));
+            let mut second = pin!(cache.fetch(PROVIDER, &kept, "b", NOW));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(first.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(started(&mut observe).await.url, old.href);
+            assert!(shared.as_mut().poll(&mut cx).is_pending());
+            assert!(second.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(started(&mut observe).await.url, kept.href);
+
+            drop(first);
+            assert!(!old_reply.is_canceled());
+            assert_eq!(
+                cache.fetch(PROVIDER, &new, "c", NOW).await,
+                Err(FixtureError::Busy)
+            );
+            drop(shared);
+
+            let mut arriving = pin!(cache.fetch(PROVIDER, &new, "c", NOW));
+            assert_eq!(arriving.as_mut().poll(&mut cx), Poll::Pending);
+            assert_eq!(started(&mut observe).await.url, new.href);
+            assert!(old_reply.is_canceled());
+            assert!(!kept_reply.is_canceled());
+            new_reply.send(Response::good()).ok().unwrap();
+            assert!(arriving.await.unwrap().is_some());
+            kept_reply.send(Response::good()).ok().unwrap();
+            assert!(second.await.unwrap().is_some());
+            assert!(cache.cached(PROVIDER, &old, "a", NOW).is_none());
+        });
     }
 
     #[test]
