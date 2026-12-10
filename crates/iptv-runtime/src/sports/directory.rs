@@ -154,6 +154,10 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         })
 }
 
+pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
+    league_and_body(&iptv_search::fold(title), &iptv_search::fold(category)).is_some()
+}
+
 pub(super) fn parse(title: &str, category: &str, broadcast: Broadcast) -> Option<Listing> {
     let title = iptv_search::fold(title);
     let category = iptv_search::fold(category);

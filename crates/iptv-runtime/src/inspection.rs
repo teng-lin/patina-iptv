@@ -152,6 +152,7 @@ where
                     window,
                     now,
                     Some(subject),
+                    |_, _| true,
                 )? {
                     Ok(value) => value,
                     Err(error) => return Ok(Err(error)),

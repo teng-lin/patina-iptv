@@ -90,7 +90,12 @@ impl App {
         }
     }
 
-    fn publish(&mut self, listings: &[Listing<'_>], matched: [MatchKind; 2], observed: i64) {
+    fn publish(
+        &mut self,
+        listings: &[Listing<'_>],
+        matched: impl IntoIterator<Item = MatchKind>,
+        observed: i64,
+    ) {
         let mut stage = EpgStage::create_in_store(&self.store, self.directory.path()).unwrap();
         stage
             .begin_feed(FEED, 1, StoreOptions::default(), observed)
@@ -114,11 +119,16 @@ impl App {
                 .unwrap();
         }
         stage.finish_feed().unwrap();
+        let channels = self
+            .catalog
+            .channels
+            .iter()
+            .map(|channel| channel.id.as_str());
         let import = EpgImport {
-            bindings: ARENA
-                .iter()
+            bindings: channels
+                .clone()
                 .zip(matched)
-                .map(|(&channel, kind)| {
+                .map(|(channel, kind)| {
                     (
                         ChannelKey::new(channel),
                         EpgRef {
@@ -131,11 +141,10 @@ impl App {
                 .collect(),
             listed: vec![(
                 FEED,
-                ARENA
-                    .iter()
+                channels
                     .map(|name| ListedChannel {
-                        id: (*name).into(),
-                        name: Some((*name).into()),
+                        id: name.into(),
+                        name: Some(name.into()),
                     })
                     .collect(),
             )],
@@ -179,6 +188,54 @@ impl Drop for App {
     fn drop(&mut self) {
         assert!(self.owner.drain_services());
     }
+}
+
+#[test]
+fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
+    const CHANNELS: usize = 64;
+    const HALF_HOUR: i64 = HOUR / 2;
+    const PROGRAMS: i64 = 8 * 24 * 2;
+
+    let mut app = App::new();
+    let mut catalog = common::catalog(CHANNELS, 1, "generated");
+    let stations: Vec<_> = (0..CHANNELS)
+        .map(|number| format!("generated-{number:03}"))
+        .collect();
+    for (station, channel) in stations.iter().zip(&mut catalog.channels) {
+        channel.id = ContentId::from_stored(station);
+        channel.name = format!("Station {station}");
+        channel.epg_id = Some(station.clone());
+    }
+    common::replace(&mut app.store, app.source, &catalog);
+    app.catalog = catalog;
+    let last = stations.last().unwrap().as_str();
+    let listings: Vec<_> = stations
+        .iter()
+        .flat_map(|station| {
+            (0..PROGRAMS).map(move |slot| {
+                let start = NOW + slot * HALF_HOUR;
+                let title = if station == last && slot == 0 {
+                    FIRST
+                } else {
+                    NON_SPORT
+                };
+                (station.as_str(), start, Some(start + HALF_HOUR), title)
+            })
+        })
+        .collect();
+    app.publish(&listings, [MatchKind::TvgId; CHANNELS], NOW);
+
+    let snapshot = block_on(app.owner.query_sports(
+        Interval::new(NOW, NOW + PROGRAMS * HALF_HOUR).unwrap(),
+        NOW + 1,
+        InspectionControl::default(),
+    ))
+    .unwrap();
+    assert_eq!(snapshot.coverage, GuideCoverage::Complete);
+    assert_eq!(snapshot.events.len(), 1);
+    assert_eq!(snapshot.options.len(), 1);
+    assert_eq!(snapshot.options[0].option.channel.channel, last);
+    assert_eq!(snapshot.options[0].option.status, WatchStatus::Confirmed);
 }
 
 #[test]

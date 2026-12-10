@@ -10,7 +10,7 @@ use iptv_core::sports::{
     StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
 };
 use iptv_epg::Broadcast;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const MAX_DISCOVERY: usize = 2_000;
 
@@ -33,11 +33,7 @@ pub(super) fn project<E>(
         ..Default::default()
     };
     let mut events = BTreeMap::new();
-    let mut guided = BTreeSet::new();
     for airing in evidence.airings {
-        if !airing.title.trim().is_empty() {
-            guided.insert(airing.channel.clone());
-        }
         let Some(airing_interval) = Interval::new(airing.from, airing.to) else {
             continue;
         };
@@ -52,12 +48,9 @@ pub(super) fn project<E>(
         insert(&mut events, event);
         snapshot.options.push(option);
     }
-    for (channel, incarnation, source_name, name) in evidence.channels {
+    for (channel, incarnation, source_name, name) in evidence.unlisted_channels {
         // A channel label by itself can aid discovery when no listing is
         // published, but supplies no trustworthy date or broadcast window.
-        if guided.contains(&channel) {
-            continue;
-        }
         let Some(listing) =
             directory::parse(&name, "", Broadcast::Unknown).filter(|value| !value.teams.is_empty())
         else {

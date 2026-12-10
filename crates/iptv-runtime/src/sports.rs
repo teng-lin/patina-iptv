@@ -224,11 +224,16 @@ impl Runtime {
                     from: window.start(),
                     to: window.end(),
                 };
-                let evidence =
-                    match store.sports_evidence(&source_query(), window_bounds, now, None)? {
-                        Ok(evidence) => evidence,
-                        Err(error) => return Ok(Err(error)),
-                    };
+                let evidence = match store.sports_evidence(
+                    &source_query(),
+                    window_bounds,
+                    now,
+                    None,
+                    directory::is_sports_listing,
+                )? {
+                    Ok(evidence) => evidence,
+                    Err(error) => return Ok(Err(error)),
+                };
                 let mut snapshot = local::project(evidence, window, now, |dismissal| {
                     store.sports_dismissed(dismissal)
                 })?;

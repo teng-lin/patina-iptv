@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 const MAX_CHANNELS: usize = 12_000;
 const MAX_AIRINGS: usize = 18_000;
+const MAX_CHANNEL_PROGRAMS: usize = 4_096;
 const MAX_TITLE: usize = 512;
 /// One day lets a regular daily guide refresh replace evidence before it expires.
 pub const GUIDE_FRESH_SECONDS: i64 = 36 * 3_600;
@@ -32,6 +33,7 @@ impl Store {
         window: TimeWindow,
         now: i64,
         channel: Option<&ChannelRef>,
+        retain: impl Fn(&str, &str) -> bool,
     ) -> Result<SportsEvidence> {
         if !window.valid()
             || !query.text.is_empty()
@@ -50,7 +52,7 @@ impl Store {
             }
             let mut output = SportsEvidence {
                 airings: Vec::new(),
-                channels: Vec::new(),
+                unlisted_channels: Vec::new(),
                 complete: true,
                 stale: false,
                 follows: if channel.is_none() {
@@ -60,6 +62,7 @@ impl Store {
                 },
             };
             let mut channels_examined = 0;
+            let mut eligible = false;
             for source in ids {
                 let remaining = MAX_CHANNELS - channels_examined;
                 if remaining == 0 || output.airings.len() == MAX_AIRINGS {
@@ -83,6 +86,8 @@ impl Store {
                     feeds: BTreeMap::new(),
                     hard_blocks: store.guide_blocks(source)?,
                     output: &mut output,
+                    retain: &retain,
+                    eligible: &mut eligible,
                 };
                 let limited = selected.len() > remaining;
                 for selected in selected.into_iter().take(remaining) {
@@ -98,7 +103,7 @@ impl Store {
                     break;
                 }
             }
-            output.complete &= !output.channels.is_empty();
+            output.complete &= eligible;
             Ok(Ok(output))
         })
     }
@@ -256,6 +261,8 @@ struct Collect<'a> {
     source_name: String,
     feeds: BTreeMap<FeedId, FeedEvidence>,
     output: &'a mut SportsEvidence,
+    retain: &'a dyn Fn(&str, &str) -> bool,
+    eligible: &'a mut bool,
     hard_blocks: iptv_core::organization::Blocks,
 }
 
@@ -386,14 +393,10 @@ impl Collect<'_> {
         {
             return Ok(());
         }
-        self.output.channels.push((
-            selected.key.clone(),
-            self.incarnation.clone(),
-            self.source_name.clone(),
-            selected.name.clone(),
-        ));
+        *self.eligible = true;
         let Some(binding) = self.binding(&selected)? else {
             self.output.complete = false;
+            self.unlisted(selected);
             return Ok(());
         };
         let fresh = binding
@@ -404,7 +407,6 @@ impl Collect<'_> {
         let offset = self
             .store
             .channel_guide_offset_seconds(self.source, selected.key.content.as_str())?;
-        let limit = MAX_AIRINGS - self.output.airings.len();
         let mut statement = self.store.conn.prepare_cached(
             "SELECT p.start, p.stop, substr(p.title,1,?6), substr(p.category,1,?6),
                     p.flags, length(p.title)
@@ -417,14 +419,20 @@ impl Collect<'_> {
             selected.key.content.as_str(),
             self.window.from.saturating_sub(offset),
             self.window.to.saturating_sub(offset),
-            limit as i64 + 1,
+            MAX_CHANNEL_PROGRAMS as i64 + 1,
             MAX_TITLE as i64,
         ])?;
         let mut cursor = self.window.from;
-        while let Some(row) = rows.next()? {
-            if self.output.airings.len() == MAX_AIRINGS {
-                self.output.complete = false;
+        let mut listed = false;
+        // Inspect ordinary programs for continuous coverage. Only matching
+        // Sports candidates count against the shared retained-airing limit.
+        for position in 0..=MAX_CHANNEL_PROGRAMS {
+            let Some(row) = rows.next()? else {
                 break;
+            };
+            if position == MAX_CHANNEL_PROGRAMS || self.output.airings.len() == MAX_AIRINGS {
+                self.output.complete = false;
+                return Ok(());
             }
             let from = row.get::<_, i64>(0)?.saturating_add(offset);
             let to = row.get::<_, i64>(1)?.saturating_add(offset);
@@ -441,6 +449,10 @@ impl Collect<'_> {
                 && length <= MAX_TITLE as i64;
             cursor = cursor.max(to);
             if length > MAX_TITLE as i64 || to <= from {
+                continue;
+            }
+            listed |= !title.trim().is_empty();
+            if !(self.retain)(&title, &category) {
                 continue;
             }
             let candidate = &binding.candidate;
@@ -477,7 +489,19 @@ impl Collect<'_> {
             });
         }
         self.output.complete &= cursor >= self.window.to;
+        if !listed {
+            self.unlisted(selected);
+        }
         Ok(())
+    }
+
+    fn unlisted(&mut self, selected: SelectedChannel) {
+        self.output.unlisted_channels.push((
+            selected.key,
+            self.incarnation.clone(),
+            self.source_name.clone(),
+            selected.name,
+        ));
     }
 }
 

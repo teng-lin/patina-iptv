@@ -61,7 +61,8 @@ pub enum SportsPreference {
 #[derive(Debug)]
 pub struct SportsEvidence {
     pub airings: Vec<SportsAiring>,
-    pub channels: Vec<(ChannelRef, String, String, String)>,
+    /// Channels without a listing in the window, for unverified label-based discovery.
+    pub unlisted_channels: Vec<(ChannelRef, String, String, String)>,
     pub complete: bool,
     pub stale: bool,
     pub follows: Vec<SportsPreference>,
