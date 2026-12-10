@@ -126,6 +126,7 @@ pub(crate) struct Hooks {
     pub cancel_play: Rc<dyn Fn()>,
     pub open_search: Rc<dyn Fn()>,
     pub return_search: Rc<dyn Fn()>,
+    pub open_guide: Rc<dyn Fn()>,
     pub dismiss: Rc<dyn Fn(WatchOption) -> BoxFuture<bool>>,
     pub refresh_guide: Rc<dyn Fn()>,
     pub fixture_consent: Rc<dyn Fn(FixtureConsent)>,
@@ -150,6 +151,7 @@ impl Default for Hooks {
             cancel_play: Rc::new(|| {}),
             open_search: Rc::new(|| {}),
             return_search: Rc::new(|| {}),
+            open_guide: Rc::new(|| {}),
             dismiss: Rc::new(|_| Box::pin(async { false })),
             refresh_guide: Rc::new(|| {}),
             fixture_consent: Rc::new(|_| {}),
@@ -215,12 +217,16 @@ impl SportsStore {
     }
 
     pub(crate) fn close(self) {
+        self.leave();
+        self.hooks.with(|hooks| (hooks.return_search)());
+    }
+
+    fn leave(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         self.open.set(false);
         self.fixture_only.set(false);
         self.search_origin.set(false);
         self.panel.set(Pane::Grid);
-        self.hooks.with(|hooks| (hooks.return_search)());
     }
 
     pub(crate) fn is_open(self) -> bool {
@@ -746,7 +752,10 @@ impl SportsStore {
                     }
                 }));
             }
-            DetailsAction::Guide => self.close(),
+            DetailsAction::Guide => {
+                self.leave();
+                self.hooks.with(|hooks| (hooks.open_guide)());
+            }
             DetailsAction::AddPlaylist => self.control(SportsControl::AddPlaylist),
         }
     }

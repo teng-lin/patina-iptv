@@ -21,6 +21,12 @@ pub(crate) fn open(owner: Owner) {
     }
 }
 
+pub(crate) fn open_sports(owner: Owner) {
+    if let Some(store) = store(owner) {
+        store.open_sports();
+    }
+}
+
 pub(crate) fn refresh_sports(ui: Owner) {
     if let Some(store) = store(ui) {
         store.search_again();

@@ -112,3 +112,40 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
 }
+
+#[test]
+fn fixture_search_opens_the_same_game_and_restores_its_result() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+
+    step(app.press("id:sports-screen >> role:button[Search]"));
+    step(app.type_text("id:search-field", "Northport"));
+    step(app.run_for(Duration::from_millis(200)));
+    let result = "id:search-screen >> role:button[Northport – Lake City]";
+    step(app.wait_for(result));
+    assert!(!app.screen().matches("role:tab[/Programs/]").unwrap());
+    assert!(!app.screen().matches("text:/29–24/").unwrap());
+    step(app.press(result));
+    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
+
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:sports-details-title", Duration::from_secs(3)));
+    step(app.wait_for(result));
+    assert!(app.screen().accessibility_state(result).unwrap().selected);
+}

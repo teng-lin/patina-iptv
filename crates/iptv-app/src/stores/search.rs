@@ -43,6 +43,13 @@ pub(crate) struct SearchScreen {
     pub(crate) programs: ProgramSearch,
     /// Picking a channel for multiview (Search and add).
     pub(crate) pick: bool,
+    scope: SearchScope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchScope {
+    Library,
+    Sports,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,6 +390,9 @@ impl SearchStore {
         if !self.owner.is_live() {
             return;
         }
+        if self.sports_only() {
+            return;
+        }
         let version = untracked(|| (self.hooks().data_version)());
         let port = self.port();
         port.prepare_search_channels(version);
@@ -425,13 +435,19 @@ impl SearchStore {
         if !self.owner.is_live() {
             return;
         }
-        let favorites = untracked(|| (self.hooks().favorites)());
-        let past_without_replay = self
-            .screen
-            .with_untracked(|s| s.as_ref().is_some_and(|s| s.state.past_without_replay()));
-        let port = self.port();
-        let channels = port.search_channels(query, &favorites, LIMIT);
-        let programs = port.search_programs(query, &favorites, past_without_replay, LIMIT);
+        let (channels, programs) = if self.sports_only() {
+            (Vec::new(), Vec::new())
+        } else {
+            let favorites = untracked(|| (self.hooks().favorites)());
+            let past_without_replay = self
+                .screen
+                .with_untracked(|s| s.as_ref().is_some_and(|s| s.state.past_without_replay()));
+            let port = self.port();
+            (
+                port.search_channels(query, &favorites, LIMIT),
+                port.search_programs(query, &favorites, past_without_replay, LIMIT),
+            )
+        };
         let sports = if self.sports_offered() {
             (self.hooks().sports_matches)(query)
         } else {
@@ -473,6 +489,21 @@ impl SearchStore {
 
     /// Opens the search screen (or resumes a suspended one).
     pub(crate) fn open(&self) {
+        self.open_scoped(SearchScope::Library);
+    }
+
+    /// Sports-origin Search uses only normalized fixture results.
+    pub(crate) fn open_sports(&self) {
+        self.open_scoped(SearchScope::Sports);
+    }
+
+    fn open_scoped(&self, scope: SearchScope) {
+        if self
+            .screen
+            .with_untracked(|screen| screen.as_ref().is_some_and(|screen| screen.scope != scope))
+        {
+            self.close();
+        }
         let suspended = self
             .screen
             .with_untracked(|s| s.as_ref().map(|s| s.suspended));
@@ -485,11 +516,17 @@ impl SearchStore {
                 } else {
                     SearchHistory::default()
                 };
+                let state = SearchState::new(history);
                 self.screen.set(Some(SearchScreen {
-                    state: SearchState::new(history).with_filter(),
+                    state: if scope == SearchScope::Library {
+                        state.with_filter()
+                    } else {
+                        state
+                    },
                     suspended: None,
                     programs: ProgramSearch::Building,
                     pick: false,
+                    scope,
                 }));
                 self.prepare();
             }
@@ -513,6 +550,7 @@ impl SearchStore {
             suspended: None,
             programs: ProgramSearch::Building,
             pick: true,
+            scope: SearchScope::Library,
         }));
         self.prepare();
     }
@@ -537,6 +575,14 @@ impl SearchStore {
 
     pub(crate) fn picking(&self) -> bool {
         self.screen.with(|s| s.as_ref().is_some_and(|s| s.pick))
+    }
+
+    pub(crate) fn sports_only(&self) -> bool {
+        self.screen.with(|screen| {
+            screen
+                .as_ref()
+                .is_some_and(|screen| screen.scope == SearchScope::Sports)
+        })
     }
 
     /// Resumes a suspended search screen when playback leaves fullscreen.

@@ -320,7 +320,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             });
         }),
         cancel_play: Rc::new(move || cancel_playback(ui)),
-        open_search: Rc::new(move || crate::root::search::open(ui)),
+        open_search: Rc::new(move || crate::root::search::open_sports(ui)),
         return_search: Rc::new(move || {
             if exploring(ui) || crate::root::shared::library_catalog_shown_untracked(ui) {
                 crate::root::search::return_from_sports(ui);
@@ -328,6 +328,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 crate::root::search::close(ui);
             }
         }),
+        open_guide: Rc::new(move || crate::root::search::close(ui)),
         dismiss: Rc::new(move |option| {
             let runtime = Rc::clone(&dismiss_runtime);
             let choice = find_choice(index, &option);

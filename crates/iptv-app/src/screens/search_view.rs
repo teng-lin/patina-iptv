@@ -118,7 +118,9 @@ fn hint(store: SearchStore, kit: Kit) -> &'static str {
             (false, false) => tr("Tap the search field to edit, or choose Clear"),
         };
     }
-    if store.read_screen(|screen| screen.state.tab() == Tab::Sports) == Some(true) {
+    if store.sports_only()
+        || store.read_screen(|screen| screen.state.tab() == Tab::Sports) == Some(true)
+    {
         return tr("Open a fixture for game details and local watch options");
     }
     let idle = phase == Phase::Idle;
@@ -155,6 +157,13 @@ fn header(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
             .unwrap_or(false)
     };
     let compact = move || compact_header(size);
+    let query_label = move || {
+        if store.sports_only() {
+            tr("Team or league")
+        } else {
+            tr("Channel, number or program")
+        }
+    };
     view()
         .grid()
         .grid_template_columns(move || {
@@ -185,13 +194,13 @@ fn header(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 .col_start(move || if compact() { 1_i16 } else { 2 })
                 .col_end(move || if compact() { -1_i16 } else { 3 })
                 .min_w(px(0.0))
-                .label(move || tr("Channel, number or program"))
+                .label(query_label)
                 .value(move || {
                     store
                         .read_screen(|s| s.state.query().to_owned())
                         .unwrap_or_default()
                 })
-                .placeholder(move || tr("Channel, number or program"))
+                .placeholder(query_label)
                 .auto_focus(want_keyboard.get_untracked())
                 .auto_capitalize(AutoCapitalize::None)
                 .auto_correct(false)
@@ -406,8 +415,14 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
                         .flex_row()
                         .flex_wrap()
                         .gap(move || size.px(8.0))
-                        .child(tab_button(store, kit, touch, Tab::Channels, size))
-                        .child(tab_button(store, kit, touch, Tab::Programs, size))
+                        .child(when(
+                            move || !store.sports_only(),
+                            move || tab_button(store, kit, touch, Tab::Channels, size),
+                        ))
+                        .child(when(
+                            move || !store.sports_only(),
+                            move || tab_button(store, kit, touch, Tab::Programs, size),
+                        ))
                         .child(when(
                             move || store.sports_offered(),
                             move || tab_button(store, kit, touch, Tab::Sports, size),
