@@ -289,7 +289,16 @@ impl FixtureProvider for Espn {
             let mut conflicts = BTreeSet::new();
             let mut any_day = false;
             let mut failure = FixtureError::InvalidResponse;
+            let time_for_request = || {
+                Instant::now().duration_since(started) + self.client.config().request_timeout
+                    < DEADLINE
+            };
             for pair in days.chunks(MAX_CONCURRENT) {
+                if any_day && !time_for_request() {
+                    // Publish the days already observed if the next pair
+                    // could consume the rest of the owner lookup deadline.
+                    break;
+                }
                 let first = self.day(pair[0], epoch, &cancel);
                 let second = async {
                     let date = *pair.get(1)?;
@@ -333,10 +342,7 @@ impl FixtureProvider for Espn {
             if !records.is_empty() {
                 // Keep an optional directory lookup from consuming the time
                 // left to publish successfully observed games.
-                let teams = if Instant::now().duration_since(started)
-                    + self.client.config().request_timeout
-                    < DEADLINE
-                {
+                let teams = if time_for_request() {
                     self.teams(epoch, &cancel).await
                 } else {
                     self.state().teams.clone()
