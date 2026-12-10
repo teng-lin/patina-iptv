@@ -13,6 +13,7 @@ use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 const DAY: i64 = 86_400;
 const PREFIX: &str = "patina-sports-";
 
+#[derive(Clone)]
 struct Refresh(Rc<RefCell<Option<CancelToken>>>);
 
 fn window(now: i64) -> Option<Interval> {
