@@ -166,9 +166,15 @@ fn library_from_0_1_8(path: &Path) {
         [],
     )
     .unwrap();
-    // Undo schemas 28 and 29, which this build applied on creating the file.
+    // Restore the version 27 schema before the app runs the newer migrations.
     conn.execute_batch(
         "DELETE FROM schema_migrations WHERE version>=28;
+         DROP TABLE sports_fixture_approvals;
+         DROP TABLE sports_reminder_deliveries;
+         DROP TABLE sports_reminders;
+         DROP TABLE sports_guide_progress;
+         DROP TABLE sports_dismissals;
+         DROP TABLE sports_follows;
          DROP TABLE retired_recording_schedules;
          DROP TRIGGER source_uid_created;
          DROP INDEX sources_by_uid;
