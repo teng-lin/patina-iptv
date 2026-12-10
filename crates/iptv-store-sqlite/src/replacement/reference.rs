@@ -1,7 +1,6 @@
-//! Master's one-shot replacements, copied unchanged (apart from names and
-//! one helper's signature) from before they became jobs: the reference the
-//! jobs are compared with, so a test of the jobs does not compare new code
-//! with itself.
+//! One-shot replacement reference from before the replacements became jobs.
+//! It includes the current persisted data, independently of job code, so
+//! equivalence tests do not compare a replacement job with itself.
 #![allow(clippy::too_many_arguments)]
 
 use std::collections::{HashMap, HashSet};
@@ -407,7 +406,7 @@ impl Store {
         let known: HashSet<u32> = feeds.iter().map(|f| f.config.id.0).collect();
         // EPG channel -> row id, and per-feed counts.
         let mut channels: HashMap<(u32, &str), i64> = HashMap::new();
-        let mut per_feed: HashMap<u32, (u64, u64)> = HashMap::new();
+        let mut per_feed: HashMap<u32, (u64, u64, Option<i64>)> = HashMap::new();
         let mut ends_at: Option<i64> = None;
         // By key (`import.bindings` is sorted): deterministic row ids.
         for (key, epg) in &import.bindings {
@@ -438,6 +437,7 @@ impl Store {
                     let feed = per_feed.entry(epg.source.0).or_default();
                     feed.0 += 1;
                     feed.1 += n;
+                    feed.2 = feed.2.max(last);
                     channels.insert((epg.source.0, epg.epg_id.as_str()), id);
                     id
                 }
@@ -449,12 +449,24 @@ impl Store {
             .execute(params![source.0, key.as_str(), id, kind_slug(epg.kind)])?;
             counts.bindings += 1;
         }
-        for (feed, (channels, programs)) in per_feed {
+        for (feed, (channels, programs, horizon)) in per_feed {
             tx.execute(
                 "UPDATE epg_feeds SET channel_count = ?3, program_count = ?4
                  WHERE source_id = ?1 AND feed_id = ?2",
                 params![source.0, feed, channels as i64, programs as i64],
             )?;
+            if let Some(horizon) = horizon {
+                let origin_key = format!("inspection.feed.{}.{feed}", source.0);
+                tx.execute(
+                    "INSERT INTO sports_guide_progress (source_id,feed_id,incarnation,horizon,advanced_at)
+                     SELECT ?1,?2,value,?3,?4 FROM store_meta WHERE key=?5
+                     ON CONFLICT(source_id,feed_id) DO UPDATE SET incarnation=excluded.incarnation,
+                       horizon=excluded.horizon,advanced_at=excluded.advanced_at
+                     WHERE sports_guide_progress.incarnation<>excluded.incarnation
+                           OR sports_guide_progress.horizon<excluded.horizon",
+                    params![source.0, feed, horizon, now, origin_key],
+                )?;
+            }
         }
         tx.execute(
             "UPDATE epg_guides SET bound_channels = ?2, ends_at = ?3 WHERE source_id = ?1",
