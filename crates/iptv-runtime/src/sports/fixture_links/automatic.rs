@@ -30,7 +30,7 @@ pub(super) fn kickoff_matches(first: i64, second: i64) -> bool {
     first.abs_diff(second) <= KICKOFF_TOLERANCE
 }
 
-fn local_pair(event: &Event) -> Option<Pair> {
+pub(super) fn local_pair(event: &Event) -> Option<Pair> {
     let [first, second] = event.participants.as_slice() else {
         return None;
     };
@@ -43,7 +43,7 @@ fn sorted(mut keys: Pair) -> Pair {
     keys
 }
 
-fn canonical_teams(record: &fixtures::FixtureRecord) -> Option<Pair> {
+pub(super) fn canonical_teams(record: &fixtures::FixtureRecord) -> Option<Pair> {
     let [first, second] = record.event.participants.as_slice() else {
         return None;
     };
@@ -109,11 +109,9 @@ pub(super) fn approvals<'a>(
                 .or_default()
                 .insert(&record.event.key);
         }
-        if let Some(first) = timed.first()
-            && timed
-                .iter()
-                .all(|other| other.option.event == first.option.event)
-        {
+        // Providers can list the same kickoff a few minutes apart on verified
+        // channels. Each airing must still match exactly one fixture below.
+        if !timed.is_empty() {
             matching.push((record, canonical, timed));
         }
     }
@@ -158,7 +156,7 @@ pub(super) fn approvals<'a>(
 pub(super) fn name_hints<'a>(
     records: impl IntoIterator<Item = &'a fixtures::FixtureRecord>,
     options: &[SportsOption],
-) -> Vec<SportsOption> {
+) -> Vec<(EventKey, SportsOption)> {
     let mut by_pair = BTreeMap::<Pair, Vec<&Event>>::new();
     for record in records.into_iter().filter(|record| applies(record)) {
         if let Some(teams) = canonical_teams(record) {
@@ -185,7 +183,7 @@ pub(super) fn name_hints<'a>(
             let mut hint = choice.clone();
             hint.option.event = event.key.clone();
             hint.option.airing = event.interval?;
-            Some(hint)
+            Some((choice.option.event.clone(), hint))
         })
         .collect()
 }

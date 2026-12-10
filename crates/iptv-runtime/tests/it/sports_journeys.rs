@@ -696,6 +696,60 @@ fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
     );
 }
 
+#[test]
+fn duplicate_guide_listings_share_a_game_without_verifying_a_feed() {
+    let mut app = App::new();
+    let later_game = NOW + 3 * 24 * HOUR;
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + HOUR), FIRST),
+            (ARENA[1], NOW, None, FIRST),
+            (ARENA[0], NOW + 90 * 60, Some(NOW + 2 * HOUR), FIRST),
+            (ARENA[1], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
+            (ARENA[0], later_game, Some(later_game + HOUR), FIRST),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+
+    let now = NOW + 60;
+    let snapshot = block_on(app.owner.query_sports(
+        Interval::new(NOW, later_game + 2 * HOUR).unwrap(),
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap();
+    assert_eq!(snapshot.events.len(), 3, "keep the separate later listings");
+    assert_eq!(snapshot.search("Northport").len(), 3);
+    assert_eq!(snapshot.events[2].interval.unwrap().start(), later_game);
+    let game = &snapshot.events[0];
+    let choices: Vec<_> = snapshot
+        .options
+        .iter()
+        .filter(|choice| choice.option.event == game.key)
+        .collect();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0].option.status, WatchStatus::Confirmed);
+    let possible = choices
+        .iter()
+        .find(|choice| choice.option.channel.channel == ARENA[1])
+        .unwrap();
+    assert_eq!(possible.option.status, WatchStatus::Possible);
+    assert!(
+        block_on(app.owner.revalidate_sports(
+            (*possible).clone(),
+            now,
+            InspectionControl::default()
+        ))
+        .is_err()
+    );
+    let verified = choices
+        .iter()
+        .find(|choice| choice.option.channel.channel == ARENA[0])
+        .unwrap();
+    assert_eq!(verified.option.status, WatchStatus::Confirmed);
+}
+
 fn verify_partial_espn_fixture(
     league: &str,
     sport: &str,
@@ -760,20 +814,19 @@ fn verify_partial_espn_fixture(
     let remote_key = first.event.key.clone();
     let scope =
         FixtureWindow::new(league.clone(), Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
-    let publish_fixtures = |records| {
-        app.owner
-            .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-                records,
-                FixtureCoverage::Partial,
-            ))));
-        app.owner
-            .set_sports_fixture_consent(FixtureConsent::OptedIn);
-        app.owner.set_sports_fixtures_visible(true);
-        block_on(app.owner.refresh_sports_fixtures(scope.clone(), now)).unwrap();
+    let publish_fixtures = |owner: &Runtime, records| {
+        owner.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            records,
+            FixtureCoverage::Partial,
+        ))));
+        owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+        owner.set_sports_fixtures_visible(true);
+        block_on(owner.refresh_sports_fixtures(scope.clone(), now)).unwrap();
     };
-    publish_fixtures(vec![first.clone()]);
+    publish_fixtures(&app.owner, vec![first.clone()]);
     let joined = app.query(now);
     assert_eq!(joined.fixture_coverage, FixtureCoverage::Partial);
+    assert_eq!(joined.events.len(), 1);
     assert_eq!(joined.links.canonical(&remote_key), Some(&local_key));
     assert!(joined.fixture_event_keys().contains(&local_key));
     let game = joined
@@ -825,9 +878,54 @@ fn verify_partial_espn_fixture(
     assert_eq!(saved[0].review_revision, "auto-espn-v1");
     assert_eq!(saved[0].airing.event, local_key.0);
 
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), airing_title),
+            (ARENA[1], NOW + 60, None, airing_title),
+            (ARENA[1], NOW + HOUR, Some(NOW + 2 * HOUR), NON_SPORT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let with_possible = app.query(now);
+    assert_eq!(with_possible.events.len(), 1);
+    assert!(with_possible.options.iter().any(|choice| {
+        choice.option.event == local_key
+            && choice.option.channel.channel == ARENA[1]
+            && choice.option.status == WatchStatus::Possible
+            && choice.can_dismiss()
+    }));
+
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), airing_title),
+            (ARENA[1], NOW + 60, Some(NOW + 2 * HOUR + 60), airing_title),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let corroborated = app.query(now);
+    assert_eq!(corroborated.events.len(), 1);
+    let displayed = &corroborated.events[0].key;
+    assert_eq!(corroborated.links.canonical(&local_key), Some(displayed));
+    assert_eq!(corroborated.links.canonical(&remote_key), Some(displayed));
+    assert_eq!(corroborated.events[0].scores, Some([12, 7]));
+    assert_eq!(corroborated.options.len(), 2);
+    for choice in corroborated.options {
+        assert_eq!(&choice.option.event, displayed);
+        assert_eq!(choice.option.status, WatchStatus::Confirmed);
+        assert!(
+            block_on(
+                app.owner
+                    .revalidate_sports(choice, now, InspectionControl::default())
+            )
+            .is_ok()
+        );
+    }
+
     let second = fixture("generated-second", 180);
     let second_key = second.event.key.clone();
-    publish_fixtures(vec![first, second]);
+    publish_fixtures(&app.owner, vec![first, second]);
     let ambiguous = app.query(now);
     assert_eq!(ambiguous.links.canonical(&remote_key), Some(&remote_key));
     assert_eq!(ambiguous.links.canonical(&second_key), Some(&second_key));

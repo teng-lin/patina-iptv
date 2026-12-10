@@ -108,7 +108,7 @@ pub(super) fn project<E>(
     Ok(snapshot)
 }
 
-fn rank(option: &SportsOption) -> (&EventKey, u8, &str, i64, &str) {
+pub(super) fn rank(option: &SportsOption) -> (&EventKey, u8, &str, i64, &str) {
     let value = &option.option;
     let status = match value.status {
         WatchStatus::Confirmed => 0,

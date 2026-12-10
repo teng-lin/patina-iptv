@@ -3,9 +3,10 @@ use super::{SportsOption, SportsSnapshot, directory, fixtures};
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
 use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod automatic;
+mod display;
 
 /// An assessor explicitly links this approved fixture reference and participant mapping
 /// to an already corroborated airing. No name match alone creates this authority.
@@ -212,6 +213,7 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         .map(|(key, persisted_at)| EventRecord { key, persisted_at })
         .collect();
     let links = EventLinks::from_verified(&originals, &verified);
+    let fixture_index = display::fixture_index(&fixtures, &links);
     let mut events: BTreeMap<_, _> = std::mem::take(&mut snapshot.events)
         .into_iter()
         .map(|event| (event.key.clone(), event))
@@ -271,10 +273,10 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         else {
             continue;
         };
-        option.canonical = Some(canonical.clone());
-        option.option.event = canonical.clone();
+        option.display_under(canonical);
     }
-    for mut hint in hints {
+    let mut published_hints = BTreeSet::new();
+    for (original, mut hint) in hints {
         if let Some(canonical) = links.canonical(&hint.option.event) {
             hint.option.event = canonical.clone();
         }
@@ -283,10 +285,15 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         }) {
             snapshot.options.push(hint);
         }
+        published_hints.insert(original);
     }
+    // The scheduled game already carries these channel-name hints.
+    snapshot
+        .options
+        .retain(|choice| !published_hints.contains(&choice.option.event));
     for (key, event) in events {
         let selected = links.canonical(&key).unwrap_or(&key);
-        if selected != &key {
+        if selected != &key || published_hints.contains(&key) {
             continue;
         }
         snapshot
@@ -295,6 +302,10 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             .or_insert_with(|| directory::alias_words(&event.league, &event.participants));
         snapshot.events.push(event);
     }
+    display::collapse_duplicates(snapshot, &fixture_index);
+    snapshot
+        .options
+        .sort_by(|left, right| super::local::rank(left).cmp(&super::local::rank(right)));
     snapshot.links = links;
 }
 

@@ -208,6 +208,11 @@ impl SportsOption {
         &self.source_name
     }
 
+    fn display_under(&mut self, event: &EventKey) {
+        self.canonical = Some(event.clone());
+        self.option.event = event.clone();
+    }
+
     fn proof(&self) -> InspectionResult<&LocalProof> {
         let proof = self.proof.as_ref().ok_or(InspectionError::StaleEvidence)?;
         if self.option.event.0.as_str()
