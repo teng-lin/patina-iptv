@@ -7,6 +7,7 @@ use iptv_epg::Broadcast;
 
 pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
+const MATCH_SEPARATORS: &[&str] = &[" at ", " versus ", " vs ", " v "];
 
 /// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
 pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<Interval> {
@@ -118,6 +119,12 @@ pub(super) fn nba_team_from_name(name: &str) -> Option<Team> {
 
 pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     let folded = iptv_search::fold(name);
+    if !MATCH_SEPARATORS
+        .iter()
+        .any(|&separator| folded.contains(separator))
+    {
+        return None;
+    }
     let known_pair = |title, league| {
         parse(title, league, Broadcast::Unknown).filter(|listing| {
             listing.teams.len() == 2
@@ -187,7 +194,7 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         // A conflicting, explicitly named league cannot identify a game.
         if LEAGUES
             .iter()
-            .any(|other| other != league && other.aliases.contains(&category))
+            .any(|other| other.key != league.key && other.aliases.contains(&category))
         {
             return Some((OTHER, title));
         }
@@ -245,14 +252,12 @@ pub(super) fn parse(title: &str, category: &str, broadcast: Broadcast) -> Option
     };
     let body = body.strip_prefix("live ").unwrap_or(body);
     let body = body.strip_suffix(" live").unwrap_or(body);
-    let pair = [" at ", " versus ", " vs ", " v "]
-        .into_iter()
-        .find_map(|separator| {
-            let (left, right) = body.split_once(separator)?;
-            let away = team(league, left)?;
-            let home = team(league, right)?;
-            (away.key != home.key).then_some([away, home])
-        });
+    let pair = MATCH_SEPARATORS.iter().find_map(|&separator| {
+        let (left, right) = body.split_once(separator)?;
+        let away = team(league, left)?;
+        let home = team(league, right)?;
+        (away.key != home.key).then_some([away, home])
+    });
     let teams = pair.map_or_else(Vec::new, Vec::from);
     Some(Listing {
         league: LeagueKey(league.to_owned()),
@@ -263,6 +268,10 @@ pub(super) fn parse(title: &str, category: &str, broadcast: Broadcast) -> Option
         },
         teams,
     })
+}
+
+fn has_word(title: &str, words: &[&str]) -> bool {
+    title.split_whitespace().any(|word| words.contains(&word))
 }
 
 #[cfg(test)]
@@ -312,8 +321,4 @@ mod tests {
         assert_eq!(conflicting.league.0, OTHER);
         assert!(conflicting.teams.is_empty());
     }
-}
-
-fn has_word(title: &str, words: &[&str]) -> bool {
-    title.split_whitespace().any(|word| words.contains(&word))
 }
