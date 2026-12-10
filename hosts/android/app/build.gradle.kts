@@ -1,7 +1,7 @@
 import groovy.json.JsonSlurper
 
 plugins {
-    id("com.github.jk1.dependency-license-report") version "3.1.5"
+    id("com.github.jk1.dependency-license-report") version "3.1.6"
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
