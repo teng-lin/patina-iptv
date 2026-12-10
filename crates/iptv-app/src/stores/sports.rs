@@ -628,7 +628,7 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn jump_to_next(self, key: &EventKey) {
+    fn jump_to_next(self, key: &EventKey) {
         let events = self.group_events(&self.focus.get_untracked().group);
         if let Some(row) = sports::rows(&events)
             .into_iter()

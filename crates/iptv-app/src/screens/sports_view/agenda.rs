@@ -4,14 +4,14 @@ use iptv_core::sports::Event;
 use nsh_core::prelude::*;
 
 use super::{
-    Preview, control, control_label, display_title, empty, event_time, group_label, preview_card,
-    secondary,
+    Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
 };
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
 use crate::kit::i18n::tr;
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
+use crate::kit::sports_words::event_time;
 use crate::stores::sports::{OpenEventFrom, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
