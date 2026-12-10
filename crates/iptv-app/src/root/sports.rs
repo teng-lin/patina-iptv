@@ -203,7 +203,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         return None;
     }
     #[cfg(feature = "test-support")]
-    crate::test_support::sports_setup_fixture::install(&runtime);
+    let synthetic = crate::test_support::sports_setup_fixture::install(&runtime);
+    #[cfg(not(feature = "test-support"))]
+    let synthetic = false;
+    let espn_fixtures = !synthetic && runtime.configure_espn_sports();
     let watch_enabled = std::env::var_os("PATINA_SPORTS_WATCH").is_none_or(|value| value != "0");
     let index = signal(None::<Rc<SportsSnapshot>>);
     provide_context(SearchIndex(index));
@@ -222,6 +225,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
+        espn_fixtures,
         spawn: Rc::new(crate::wiring::tasks::spawn_in_app),
         play: Rc::new(move |option, action| {
             let rejected_key = option.event.clone();

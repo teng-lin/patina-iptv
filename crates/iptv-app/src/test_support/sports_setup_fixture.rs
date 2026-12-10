@@ -8,9 +8,9 @@ use iptv_core::sports::{
 use iptv_runtime::Runtime;
 use iptv_runtime::sports::fixtures::{FixtureCoverage, FixtureRecord, Role, SyntheticProvider};
 
-pub(crate) fn install(runtime: &Runtime) {
+pub(crate) fn install(runtime: &Runtime) -> bool {
     if std::env::var_os("PATINA_TEST_SPORTS_FIXTURES").is_none_or(|value| value != "1") {
-        return;
+        return false;
     }
     let now = crate::kit::clock::wall_unix();
     let teams = [
@@ -50,4 +50,5 @@ pub(crate) fn install(runtime: &Runtime) {
         vec![fixture],
         FixtureCoverage::Complete,
     ))));
+    true
 }

@@ -486,7 +486,13 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
         .bg(move || rgb(kit.with_theme(|theme| theme.background.panel)))
         .p(move || size.px(22.0))
         .gap(move || size.px(10.0))
-        .child(title(size, || tr("Enable sports fixture data?").to_owned()))
+        .child(title(size, move || {
+            if store.espn_fixtures() {
+                tr("Enable NBA fixture data from ESPN?").to_owned()
+            } else {
+                tr("Enable sports fixture data?").to_owned()
+            }
+        }))
         .child(secondary(size, || {
             tr("Sports schedules and scores use league and date queries.").to_owned()
         }))

@@ -121,6 +121,7 @@ pub(crate) enum OpenEventFrom {
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
 
 pub(crate) struct Hooks {
+    pub espn_fixtures: bool,
     pub spawn: Rc<dyn Fn(BoxFuture<()>)>,
     pub play: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub switch: Rc<dyn Fn(WatchOption)>,
@@ -146,6 +147,7 @@ pub(crate) struct Hooks {
 impl Default for Hooks {
     fn default() -> Self {
         Self {
+            espn_fixtures: false,
             spawn: Rc::new(|task| drop(spawn(task))),
             play: Rc::new(|_, _| {}),
             switch: Rc::new(|_| {}),
@@ -244,6 +246,10 @@ impl SportsStore {
 
     pub(crate) fn exploring(self) -> bool {
         self.fixture_only.get()
+    }
+
+    pub(crate) fn espn_fixtures(self) -> bool {
+        self.hooks.with(|hooks| hooks.espn_fixtures)
     }
 
     pub(crate) fn fixture_supported(self) -> bool {
