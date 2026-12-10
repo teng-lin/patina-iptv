@@ -1,7 +1,9 @@
 //! Optional fixture metadata, independent of lineup, transport and playback authority.
 mod artwork;
 mod cache;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "native")]
+mod espn;
+#[cfg(any(feature = "native", test, feature = "test-support"))]
 mod scoreboard;
 #[cfg(all(test, feature = "native"))]
 mod tests;
@@ -21,7 +23,7 @@ use std::time::Duration;
 
 const MAX_WINDOW: i64 = 14 * 86_400;
 const MAX_RECORDS: usize = 512;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(feature = "native", test, feature = "test-support"))]
 const MAX_BODY: usize = 1024 * 1024;
 
 /// The exact UTC range and canonical league to request.
@@ -182,6 +184,9 @@ pub trait FixtureProvider: Send + Sync {
         true
     }
 
+    /// Purges optional provider observations when the viewer disables the source.
+    fn clear_observations(&self) {}
+
     /// Fetches bounded schedule data for the specified sport/league and UTC window.
     fn fixtures(
         &self,
@@ -240,6 +245,25 @@ fn relevant(record: &FixtureRecord, window: &FixtureWindow) -> bool {
 }
 
 impl Runtime {
+    /// Installs the native ESPN NBA metadata source if none is configured.
+    /// The existing fixture consent controls whether it can make requests.
+    pub fn configure_espn_sports(&self) -> bool {
+        #[cfg(feature = "native")]
+        {
+            if self.sports_fixture_provider_supported() {
+                return true;
+            }
+            let services = self.services();
+            services.is_current()
+                && espn::Espn::new(services.ports().network.as_ref()).is_ok_and(|provider| {
+                    self.sports_fixtures.install(std::sync::Arc::new(provider));
+                    true
+                })
+        }
+        #[cfg(not(feature = "native"))]
+        false
+    }
+
     /// Reports whether this runtime has an approved fixture adapter installed.
     pub fn sports_fixture_provider_supported(&self) -> bool {
         self.services().is_current() && self.sports_fixtures.supported()

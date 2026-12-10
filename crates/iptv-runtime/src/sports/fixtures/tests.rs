@@ -404,6 +404,106 @@ fn mock_scoreboard_uses_bounded_public_identifiers_without_iptv_headers() {
 }
 
 #[test]
+fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut game = fixture("daily-game", NOW + 600, Some(0));
+    game["competitions"][0]["competitors"][1]["team"]["displayName"] = json!("Northport");
+    let scoreboard = json_board(vec![game], true);
+    let teams = json!({"sports": [{"leagues": [{"teams": [
+        {"team": {"id": "b", "displayName": "Generated Directory City", "abbreviation": "GDC"}},
+        {"team": {"id": "a", "displayName": "Northport", "abbreviation": "NP"}}
+    ]}]}]})
+    .to_string();
+    let address = server.local_addr().unwrap();
+    let (_directory, owner, executor) = runtime();
+    let adapter = super::espn::Espn::for_loopback(&crate::native::network::NativeNetwork, address);
+    allow(&owner, adapter);
+    assert!(
+        owner.configure_espn_sports(),
+        "existing synthetic setup wins"
+    );
+
+    let server = std::thread::spawn(move || {
+        let mut requests = std::collections::BTreeSet::new();
+        for _ in 0..4 {
+            let (mut peer, _) = server.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut lines = BufReader::new(&peer).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert!(requests.insert(request.clone()), "duplicate {request}");
+            for header in lines
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+            {
+                let header = header.to_ascii_lowercase();
+                assert!(!header.starts_with("authorization:"));
+                assert!(!header.starts_with("cookie:"));
+                assert!(!header.starts_with("referer:"));
+            }
+            let body = if request.contains("/teams?limit=40 ") {
+                teams.as_bytes()
+            } else {
+                scoreboard.as_slice()
+            };
+            write!(
+                peer,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            peer.write_all(body).unwrap();
+        }
+        requests
+    });
+
+    let first = executor
+        .block_on(owner.refresh_sports_fixtures(window(), NOW))
+        .unwrap();
+    assert_eq!(first.coverage, FixtureCoverage::Partial);
+    let record = &first.records[0];
+    assert_eq!(
+        record.event.participants[0].key,
+        TeamKey("nba:northport".into())
+    );
+    assert_eq!(
+        record.event.participants[1].key,
+        TeamKey("fixture:espn:basketball:nba:b".into())
+    );
+    assert_eq!(
+        record.event.participants[1].name,
+        "Generated Directory City"
+    );
+    assert_eq!(record.event.scores, Some([0, 3]));
+
+    let scope = FixtureWindow::new(
+        window().league().clone(),
+        Interval::new(NOW + 300, NOW + ONE_DAY - 300).unwrap(),
+    )
+    .unwrap();
+    let second = executor
+        .block_on(owner.refresh_sports_fixtures(scope, NOW + 1))
+        .unwrap();
+    assert_eq!(first.records, second.records);
+
+    let requests = server.join().unwrap();
+    for date in ["20261106", "20261107", "20261108"] {
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains(&format!("/scoreboard?dates={date}&limit=64 ")))
+        );
+    }
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/teams?limit=40 "))
+    );
+}
+
+#[test]
 fn backward_clock_forces_refresh_and_partial_history_has_a_retention_limit() {
     let (_directory, owner, executor) = runtime();
     let complete = parse_scoreboard(

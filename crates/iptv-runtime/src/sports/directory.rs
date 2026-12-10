@@ -85,19 +85,28 @@ fn team(league: &str, text: &str) -> Option<Team> {
     if league != NBA {
         return None;
     }
-    let value = teams().find(|entry| {
+    let mut matches = teams().filter(|entry| {
         text == iptv_search::fold(entry.name)
             || text.eq_ignore_ascii_case(entry.initials)
             || entry
                 .aliases
                 .split('|')
                 .any(|alias| !alias.is_empty() && text == alias)
-    })?;
+    });
+    let value = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
     Some(Team {
         key: TeamKey(format!("{NBA}:{}", value.key)),
         name: value.name.to_owned(),
         initials: value.initials.to_owned(),
     })
+}
+
+#[cfg(feature = "native")]
+pub(super) fn nba_team_from_name(name: &str) -> Option<Team> {
+    team(NBA, &iptv_search::fold(name))
 }
 
 pub(super) fn alias_words(league: &LeagueKey, participants: &[Team]) -> Vec<String> {

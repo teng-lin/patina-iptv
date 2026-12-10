@@ -1,30 +1,38 @@
-//! Development-only evaluator for generated scoreboard and team-directory responses.
+//! Bounded NBA scoreboard and team-directory normalization and transport.
+#[cfg(any(test, feature = "test-support"))]
+use super::FixtureProvider;
 use super::{
-    FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
-    LogoCandidate, MAX_BODY, MAX_RECORDS, Role, relevant,
+    FixtureBatch, FixtureCoverage, FixtureError, FixtureRecord, FixtureWindow, LogoCandidate,
+    MAX_BODY, MAX_RECORDS, Role, relevant,
 };
-use crate::network::{Client, NetFuture, Network, NetworkConfig};
+#[cfg(any(test, feature = "test-support"))]
+use crate::network::NetFuture;
+use crate::network::{Client, Network, NetworkConfig};
 use chrono::{DateTime, Days, Utc};
 use iptv_core::sports::{
     BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Team, TeamKey,
 };
 use iptv_import::{CancelToken, Fetch};
-use iptv_providers::{HttpRequest, content_url};
+use iptv_providers::{HttpRequest, HttpResponse, content_url};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-const PROVIDER: &str = "generated-scoreboard";
+#[cfg(any(test, feature = "test-support"))]
+const GENERATED_PROVIDER: &str = "generated-scoreboard";
 const SPORT: &str = "basketball";
-const LEAGUE: &str = "nba";
+pub(super) const LEAGUE: &str = "nba";
 const NOMINAL_GAME_SECONDS: i64 = 135 * 60;
+pub(super) const SITE_PATH: &str = "/apis/site/v2/sports/basketball/nba";
 
 /// A generated scoreboard reader. It cannot address a real fixture endpoint.
+#[cfg(any(test, feature = "test-support"))]
 pub struct ScoreboardMock {
     origin: String,
     client: Client,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl std::fmt::Debug for ScoreboardMock {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -33,6 +41,7 @@ impl std::fmt::Debug for ScoreboardMock {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl ScoreboardMock {
     /// Opens a dedicated, uncredentialed client to an explicitly local test server.
     pub fn new(network: &dyn Network, origin: &str) -> Result<Self, FixtureError> {
@@ -45,20 +54,7 @@ impl ScoreboardMock {
         {
             return Err(FixtureError::Unsupported);
         }
-        let config = NetworkConfig {
-            user_agent: "Patina-Fixture-Evaluation".into(),
-            request_timeout: Duration::from_secs(5),
-            read_timeout: Duration::from_secs(3),
-            max_redirects: 0,
-            max_streamed_bytes: MAX_BODY as u64,
-            max_buffered_bytes: MAX_BODY,
-            allow_files: false,
-            #[cfg(debug_assertions)]
-            allow_private_fixture: true,
-        };
-        let client = network
-            .client(&config)
-            .map_err(|_| FixtureError::Transport)?;
+        let client = fixture_client(network, "Patina-Fixture-Evaluation", true)?;
         Ok(Self {
             origin: origin.to_owned(),
             client,
@@ -66,6 +62,7 @@ impl ScoreboardMock {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for ScoreboardMock {
     fn supports(&self, league: &iptv_core::sports::LeagueKey) -> bool {
         league.0 == LEAGUE
@@ -83,38 +80,83 @@ impl FixtureProvider for ScoreboardMock {
             if window.league().0 != LEAGUE {
                 return Err(FixtureError::Unsupported);
             }
-            let from = DateTime::<Utc>::from_timestamp(window.interval().start(), 0)
-                .and_then(|time| time.date_naive().checked_sub_days(Days::new(1)))
-                .ok_or(FixtureError::InvalidResponse)?;
-            let to = DateTime::<Utc>::from_timestamp(window.interval().end().saturating_sub(1), 0)
-                .and_then(|time| time.date_naive().checked_add_days(Days::new(1)))
-                .ok_or(FixtureError::InvalidResponse)?;
-            let from = from.format("%Y%m%d");
-            let to = to.format("%Y%m%d");
-            let request = HttpRequest::get(format!(
-                "{}/apis/site/v2/sports/{SPORT}/{LEAGUE}/scoreboard?dates={from}-{to}&limit={MAX_RECORDS}",
-                self.origin
-            )).with_header("Accept", "application/json");
-            let response = self.client.fetch(request).await.map_err(|error| {
-                if error.kind == iptv_import::FetchErrorKind::TooLarge {
-                    FixtureError::LimitExceeded
-                } else {
-                    FixtureError::Transport
-                }
-            })?;
-            if cancel.is_canceled() {
-                return Err(FixtureError::Canceled);
-            }
-            match response.status {
-                200..=299 => parse_scoreboard(&response.body, &window),
-                401 | 403 => Err(FixtureError::Unsupported),
-                429 | 503 if response.retry_after().is_some() || response.status == 429 => {
-                    let seconds = retry_after(response.retry_after(), crate::time::now_unix());
-                    Err(FixtureError::RateLimited(Duration::from_secs(seconds)))
-                }
-                _ => Err(FixtureError::Transport),
-            }
+            let dates = date_bounds(&window)?;
+            let url = format!(
+                "{}{SITE_PATH}/scoreboard?dates={}-{}&limit={MAX_RECORDS}",
+                self.origin,
+                dates.0.format("%Y%m%d"),
+                dates.1.format("%Y%m%d"),
+            );
+            let body = successful(fetch(&self.client, url, &cancel).await?)?.body;
+            parse_scoreboard(&body, &window)
         })
+    }
+}
+
+pub(super) fn fixture_client(
+    network: &dyn Network,
+    user_agent: &str,
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))] local: bool,
+) -> Result<Client, FixtureError> {
+    let config = NetworkConfig {
+        user_agent: user_agent.into(),
+        request_timeout: Duration::from_secs(3),
+        read_timeout: Duration::from_secs(2),
+        max_redirects: 0,
+        max_streamed_bytes: MAX_BODY as u64,
+        max_buffered_bytes: MAX_BODY,
+        allow_files: false,
+        #[cfg(debug_assertions)]
+        allow_private_fixture: local,
+    };
+    network.client(&config).map_err(|_| FixtureError::Transport)
+}
+
+pub(super) fn date_bounds(
+    window: &FixtureWindow,
+) -> Result<(chrono::NaiveDate, chrono::NaiveDate), FixtureError> {
+    // The site groups schedules by U.S. date. Include neighboring dates to
+    // cover UTC offsets and games that started shortly before the window.
+    let from = DateTime::<Utc>::from_timestamp(window.interval().start(), 0)
+        .and_then(|time| time.date_naive().checked_sub_days(Days::new(1)))
+        .ok_or(FixtureError::InvalidResponse)?;
+    let to = DateTime::<Utc>::from_timestamp(window.interval().end().saturating_sub(1), 0)
+        .and_then(|time| time.date_naive().checked_add_days(Days::new(1)))
+        .ok_or(FixtureError::InvalidResponse)?;
+    Ok((from, to))
+}
+
+pub(super) async fn fetch(
+    client: &Client,
+    url: String,
+    cancel: &CancelToken,
+) -> Result<HttpResponse, FixtureError> {
+    if cancel.is_canceled() {
+        return Err(FixtureError::Canceled);
+    }
+    let request = HttpRequest::get(url).with_header("Accept", "application/json");
+    let response = client.fetch(request).await.map_err(|error| {
+        if error.kind == iptv_import::FetchErrorKind::TooLarge {
+            FixtureError::LimitExceeded
+        } else {
+            FixtureError::Transport
+        }
+    })?;
+    if cancel.is_canceled() {
+        return Err(FixtureError::Canceled);
+    }
+    Ok(response)
+}
+
+pub(super) fn successful(response: HttpResponse) -> Result<HttpResponse, FixtureError> {
+    match response.status {
+        200..=299 => Ok(response),
+        401 | 403 => Err(FixtureError::Unsupported),
+        429 | 503 if response.retry_after().is_some() || response.status == 429 => {
+            let seconds = retry_after(response.retry_after(), crate::time::now_unix());
+            Err(FixtureError::RateLimited(Duration::from_secs(seconds)))
+        }
+        _ => Err(FixtureError::Transport),
     }
 }
 
@@ -139,9 +181,19 @@ fn document(bytes: &[u8]) -> Result<Value, FixtureError> {
 /// Normalizes one generated NBA scoreboard without trusting envelope success or an empty list.
 /// Completeness requires an explicit test-server coverage witness; an undocumented upstream
 /// has no authority to assert that this response includes all schedule pages.
+#[cfg(any(test, feature = "test-support"))]
 pub fn parse_scoreboard(
     bytes: &[u8],
     window: &FixtureWindow,
+) -> Result<FixtureBatch, FixtureError> {
+    parse_scoreboard_for(bytes, window, GENERATED_PROVIDER, true)
+}
+
+pub(super) fn parse_scoreboard_for(
+    bytes: &[u8],
+    window: &FixtureWindow,
+    provider: &str,
+    trust_coverage_witness: bool,
 ) -> Result<FixtureBatch, FixtureError> {
     if window.league().0 != LEAGUE {
         return Err(FixtureError::Unsupported);
@@ -154,7 +206,7 @@ pub fn parse_scoreboard(
         return Err(FixtureError::LimitExceeded);
     }
     let mut unique = BTreeMap::new();
-    let mut complete = certified(&json["coverage"], window, rows.len());
+    let mut complete = trust_coverage_witness && certified(&json["coverage"], window, rows.len());
     let mut conflicts = BTreeSet::new();
     for row in rows {
         let Some(event_id) = identifier(&row["id"]) else {
@@ -170,7 +222,7 @@ pub fn parse_scoreboard(
             continue;
         }
         for value in competitions {
-            let Some(record) = normalize(event_id, row, value, window) else {
+            let Some(record) = normalize(event_id, row, value, window, provider) else {
                 complete = false;
                 continue;
             };
@@ -216,6 +268,7 @@ fn normalize(
     row: &Value,
     competition: &Value,
     scope: &FixtureWindow,
+    provider: &str,
 ) -> Option<FixtureRecord> {
     let competition_id = identifier(&competition["id"])?;
     let competitors = competition["competitors"].as_array()?;
@@ -233,7 +286,10 @@ fn normalize(
         let end = start.checked_add(NOMINAL_GAME_SECONDS)?;
         Some(Interval::new(start, end)?)
     };
-    let participants: Option<Vec<_>> = competitors.iter().map(participant).collect();
+    let participants: Option<Vec<_>> = competitors
+        .iter()
+        .map(|value| participant(value, provider))
+        .collect();
     let mut participants = participants?;
     if participants[0].team.key == participants[1].team.key {
         return None;
@@ -252,12 +308,12 @@ fn normalize(
         None
     };
     let reference = FixtureRef {
-        provider: PROVIDER.into(),
+        provider: provider.into(),
         sport: SPORT.into(),
         league: scope.league().0.clone(),
         event: format!("{id}:{competition_id}"),
     };
-    let key = EventKey(iptv_store_sqlite::inspection_digest([
+    let key = EventKey(crate::inspection::sports_observation_key([
         reference.provider.as_str(),
         reference.sport.as_str(),
         reference.league.as_str(),
@@ -343,7 +399,15 @@ pub struct ProviderTeam {
 }
 
 /// Normalizes a generated team directory, rejecting overlong and contradictory entries.
+#[cfg(any(test, feature = "test-support"))]
 pub fn parse_teams(bytes: &[u8]) -> Result<Vec<ProviderTeam>, FixtureError> {
+    parse_teams_for(bytes, GENERATED_PROVIDER)
+}
+
+pub(super) fn parse_teams_for(
+    bytes: &[u8],
+    provider: &str,
+) -> Result<Vec<ProviderTeam>, FixtureError> {
     let json = document(bytes)?;
     let rows = json["sports"][0]["leagues"][0]["teams"]
         .as_array()
@@ -353,7 +417,7 @@ pub fn parse_teams(bytes: &[u8]) -> Result<Vec<ProviderTeam>, FixtureError> {
     }
     let mut teams = BTreeMap::new();
     for row in rows {
-        let team = provider_team(&row["team"]).ok_or(FixtureError::InvalidResponse)?;
+        let team = provider_team(&row["team"], provider).ok_or(FixtureError::InvalidResponse)?;
         if let Some(previous) = teams.insert(team.team.key.clone(), team.clone())
             && previous != team
         {
@@ -370,8 +434,8 @@ struct Participant {
     score: Option<u16>,
 }
 
-fn participant(value: &Value) -> Option<Participant> {
-    let provider = provider_team(&value["team"])?;
+fn participant(value: &Value, provider: &str) -> Option<Participant> {
+    let provider = provider_team(&value["team"], provider)?;
     let score = value["score"]
         .as_u64()
         .and_then(|score| u16::try_from(score).ok())
@@ -389,10 +453,26 @@ fn participant(value: &Value) -> Option<Participant> {
     })
 }
 
-fn provider_team(value: &Value) -> Option<ProviderTeam> {
+fn provider_team(value: &Value, provider: &str) -> Option<ProviderTeam> {
     let id = identifier(&value["id"])?;
-    let name = label(&value["displayName"]).or_else(|| label(&value["shortDisplayName"]))?;
-    let key = TeamKey(format!("fixture:{PROVIDER}:{SPORT}:{LEAGUE}:{id}"));
+    let short = label(&value["shortDisplayName"]);
+    let name = label(&value["displayName"]).or(short)?;
+    #[cfg(feature = "native")]
+    let canonical = if provider == super::espn::PROVIDER {
+        use super::super::directory::nba_team_from_name;
+        match (nba_team_from_name(name), short.and_then(nba_team_from_name)) {
+            (Some(full), Some(alias)) if full.key != alias.key => None,
+            (full, alias) => full.or(alias),
+        }
+    } else {
+        None
+    };
+    #[cfg(not(feature = "native"))]
+    let canonical: Option<Team> = None;
+    let key = canonical
+        .as_ref()
+        .map(|team| team.key.clone())
+        .unwrap_or_else(|| TeamKey(format!("fixture:{provider}:{SPORT}:{LEAGUE}:{id}")));
     let marks = value["logos"]
         .as_array()
         .into_iter()
@@ -425,11 +505,11 @@ fn provider_team(value: &Value) -> Option<ProviderTeam> {
                 .collect()
         });
     Some(ProviderTeam {
-        team: Team {
+        team: canonical.unwrap_or(Team {
             key,
             name: name.to_owned(),
             initials,
-        },
+        }),
         logos,
     })
 }

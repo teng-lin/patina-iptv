@@ -23,8 +23,8 @@ const MAX_WAITERS: usize = 16;
 const SCHEDULE_TTL: i64 = 15 * 60;
 const LIVE_TTL: i64 = 60;
 const RETENTION: i64 = 7 * 86_400;
-const DEADLINE: Duration = Duration::from_secs(8);
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
+pub(super) const DEADLINE: Duration = Duration::from_secs(8);
+pub(super) const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 
 type Outcome = Result<FixtureSnapshot, FixtureError>;
 
@@ -81,6 +81,14 @@ enum Load {
 }
 
 impl Cache {
+    #[cfg(feature = "native")]
+    pub(super) fn install(&self, provider: Arc<dyn FixtureProvider>) {
+        let mut state = self.0.borrow_mut();
+        if state.provider.is_none() {
+            state.provider = Some(provider);
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn replace(&self, provider: Option<Arc<dyn FixtureProvider>>) {
         let flights = {
@@ -107,7 +115,7 @@ impl Cache {
     }
 
     pub(super) fn consent(&self, consent: FixtureConsent) {
-        let flights = {
+        let (flights, provider) = {
             let mut state = self.0.borrow_mut();
             state.consent = consent == FixtureConsent::OptedIn && state.provider.is_some();
             if state.consent {
@@ -116,9 +124,12 @@ impl Cache {
             state.cache.clear();
             state.blocked_until = 0;
             state.failures = 0;
-            std::mem::take(&mut state.current)
+            (std::mem::take(&mut state.current), state.provider.clone())
         };
         cancel_all(flights);
+        if let Some(provider) = provider {
+            provider.clear_observations();
+        }
     }
 
     pub(crate) fn visible(&self, visible: bool) {
