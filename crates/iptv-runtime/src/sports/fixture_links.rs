@@ -1,9 +1,7 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
-#[cfg(any(test, feature = "test-support"))]
-use iptv_core::sports::TeamKey;
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
-use iptv_core::sports::{EventStatus, FixtureRef, Team};
+use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::BTreeMap;
 
@@ -107,28 +105,25 @@ pub(super) fn project(
                 .iter()
                 .filter_map(|approval| {
                     let option = airings.get(&approval.airing)?;
-                    same_fixture(record, option, approval).then_some((*approval, *option))
+                    let mapping = verified_mapping(record, option, approval)?;
+                    Some((*approval, *option, mapping))
                 })
                 .collect();
-            let Some((_, first_option)) = corroborated.first() else {
+            let Some((_, _, first_mapping)) = corroborated.first() else {
                 continue;
             };
-            let Some(first) = first_option.proof.as_ref() else {
-                continue;
-            };
-            // Conflicting reviewed pairings need a new review rather than a
-            // merge based on the shared upstream ID.
-            if corroborated.iter().any(|(_, option)| {
-                option.proof.as_ref().is_none_or(|proof| {
-                    !same_teams(&first.event.participants, &proof.event.participants)
-                })
-            }) {
+            // Compare the actual team associations. Reviewed feeds can list the
+            // same teams in reverse order, but must agree on their identities.
+            if corroborated
+                .iter()
+                .any(|(_, _, mapping)| mapping != first_mapping)
+            {
                 continue;
             }
-            for (approval, option) in corroborated {
+            for (approval, option, mapping) in corroborated {
                 published_mappings.insert(
                     (record.identity.clone(), option.option.event.clone()),
-                    approval,
+                    mapping,
                 );
                 verified.push(VerifiedLink {
                     first: option.option.event.clone(),
@@ -158,10 +153,10 @@ pub(super) fn project(
             if canonical == &fixture_event.key {
                 continue;
             }
-            if let Some(approval) =
+            if let Some(mapping) =
                 published_mappings.get(&(record.identity.clone(), canonical.clone()))
             {
-                local.scores = scores_in_local_order(&record, approval);
+                local.scores = scores_in_display_order(&record, mapping, &local.participants);
                 snapshot.fixture_events.insert(canonical.clone());
                 snapshot
                     .search
@@ -201,45 +196,66 @@ pub(super) fn project(
     snapshot.links = links;
 }
 
-fn same_fixture(
+type TeamMapping<'a> = [(&'a TeamKey, &'a str); 2];
+
+fn verified_mapping<'a>(
     record: &fixtures::FixtureRecord,
-    option: &SportsOption,
-    approval: &SportsFixtureApproval,
-) -> bool {
-    let Some(proof) = option.proof().ok() else {
-        return false;
-    };
-    !matches!(
+    option: &'a SportsOption,
+    approval: &'a SportsFixtureApproval,
+) -> Option<TeamMapping<'a>> {
+    let proof = option.proof().ok()?;
+    if matches!(
         record.event.status,
         EventStatus::Canceled | EventStatus::Postponed
-    ) && record.event.league == proof.event.league
-        && record
-            .event
-            .interval
-            .is_some_and(|interval| interval.start() == proof.airing.start())
-        && matches!(record.event.participants.as_slice(), [first, second] if
-            (first.key.0 == approval.fixture_teams[0] && second.key.0 == approval.fixture_teams[1])
-            || (first.key.0 == approval.fixture_teams[1] && second.key.0 == approval.fixture_teams[0]))
-}
-
-fn same_teams(first: &[Team], second: &[Team]) -> bool {
-    matches!((first, second), ([a, b], [c, d])
-        if (a.key == c.key && b.key == d.key) || (a.key == d.key && b.key == c.key))
-}
-
-fn scores_in_local_order(
-    record: &fixtures::FixtureRecord,
-    approval: &SportsFixtureApproval,
-) -> Option<[u16; 2]> {
-    let [first, second] = record.event.scores?;
-    let [away, home] = record.event.participants.as_slice() else {
+    ) || record.event.league != proof.event.league
+        || record.event.interval?.start() != proof.airing.start()
+    {
+        return None;
+    }
+    let [first, second] = record.event.participants.as_slice() else {
         return None;
     };
-    if away.key.0 == approval.fixture_teams[0] && home.key.0 == approval.fixture_teams[1] {
-        Some([first, second])
-    } else if away.key.0 == approval.fixture_teams[1] && home.key.0 == approval.fixture_teams[0] {
-        Some([second, first])
-    } else {
-        None
+    let [approved_first, approved_second] = &approval.fixture_teams;
+    if !((first.key.0 == *approved_first && second.key.0 == *approved_second)
+        || (first.key.0 == *approved_second && second.key.0 == *approved_first))
+    {
+        return None;
     }
+    let [local_first, local_second] = proof.event.participants.as_slice() else {
+        return None;
+    };
+    let mut mapping = [
+        (&local_first.key, approved_first.as_str()),
+        (&local_second.key, approved_second.as_str()),
+    ];
+    mapping.sort_unstable();
+    Some(mapping)
 }
+
+fn scores_in_display_order(
+    record: &fixtures::FixtureRecord,
+    mapping: &TeamMapping<'_>,
+    displayed: &[Team],
+) -> Option<[u16; 2]> {
+    let [first_score, second_score] = record.event.scores?;
+    let [first, second] = record.event.participants.as_slice() else {
+        return None;
+    };
+    let [left, right] = displayed else {
+        return None;
+    };
+    let score = |team: &Team| {
+        let (_, fixture_team) = mapping.iter().find(|(key, _)| **key == team.key)?;
+        if *fixture_team == first.key.0 {
+            Some(first_score)
+        } else if *fixture_team == second.key.0 {
+            Some(second_score)
+        } else {
+            None
+        }
+    };
+    Some([score(left)?, score(right)?])
+}
+
+#[cfg(test)]
+mod tests;
