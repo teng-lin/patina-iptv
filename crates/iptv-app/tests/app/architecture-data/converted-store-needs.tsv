@@ -421,6 +421,7 @@ sports	Hooks::record	recordings
 sports	Hooks::refresh_guide	runtime
 sports	Hooks::reminder_delivery	runtime
 sports	Hooks::reminders	sports
+sports	Hooks::return_rail	guide
 sports	Hooks::return_search	search
 sports	Hooks::spawn	wiring
 sports	Hooks::switch	runtime

@@ -155,10 +155,11 @@ pub(crate) struct Hooks {
     pub cancel_play: Rc<dyn Fn()>,
     pub open_search: Rc<dyn Fn()>,
     pub return_search: Rc<dyn Fn()>,
+    pub return_rail: Rc<dyn Fn()>,
     pub open_guide: Rc<dyn Fn()>,
     pub dismiss: Rc<dyn Fn(WatchOption) -> BoxFuture<bool>>,
     pub refresh_guide: Rc<dyn Fn()>,
-    pub fixture_consent: Rc<dyn Fn(FixtureConsent)>,
+    pub fixture_consent: Rc<dyn Fn(FixtureConsent) -> bool>,
     pub add_playlist: Rc<dyn Fn()>,
     pub follow: Rc<dyn Fn(SportsFollow, FollowState) -> BoxFuture<Option<SportsFollows>>>,
 }
@@ -182,10 +183,11 @@ impl Default for Hooks {
             cancel_play: Rc::new(|| {}),
             open_search: Rc::new(|| {}),
             return_search: Rc::new(|| {}),
+            return_rail: Rc::new(|| {}),
             open_guide: Rc::new(|| {}),
             dismiss: Rc::new(|_| Box::pin(async { false })),
             refresh_guide: Rc::new(|| {}),
-            fixture_consent: Rc::new(|_| {}),
+            fixture_consent: Rc::new(|_| true),
             add_playlist: Rc::new(|| {}),
             follow: Rc::new(|_, _| Box::pin(async { None })),
         }
@@ -252,6 +254,18 @@ impl SportsStore {
         self.hooks.with(|hooks| (hooks.return_search)());
     }
 
+    fn exit_browse(self) {
+        if self.exploring() {
+            self.close();
+        } else {
+            let return_rail = self.hooks.with(|hooks| Rc::clone(&hooks.return_rail));
+            batch(|| {
+                self.leave();
+                return_rail();
+            });
+        }
+    }
+
     fn leave(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         self.open.set(false);
@@ -293,7 +307,22 @@ impl SportsStore {
 
     pub(crate) fn configure_fixtures(self, supported: bool, enabled: bool) {
         self.fixture_supported.set(supported);
-        self.fixture_enabled.set(enabled);
+        if self.fixture_enabled.get_untracked() == enabled {
+            return;
+        }
+        batch(|| {
+            self.fixture_enabled.set(enabled);
+            if !enabled {
+                // Never expose revoked fixture render data while the local query reloads.
+                let follows = self
+                    .snapshot
+                    .with_untracked(|snapshot| snapshot.follows.clone());
+                self.snapshot.set(Rc::new(Snapshot {
+                    follows,
+                    ..Snapshot::default()
+                }));
+            }
+        });
     }
 
     pub(crate) fn explore(self) {
@@ -307,16 +336,14 @@ impl SportsStore {
     }
 
     pub(crate) fn fixture_consent(self, consent: FixtureConsent) {
-        self.hooks.with(|hooks| (hooks.fixture_consent)(consent));
-        self.fixture_enabled.set(consent == FixtureConsent::OptedIn);
-        if consent == FixtureConsent::Disabled {
-            // Never expose revoked fixture render data while the offline query reloads.
-            let follows = self.snapshot().follows.clone();
-            self.snapshot.set(Rc::new(Snapshot {
-                follows,
-                ..Snapshot::default()
-            }));
+        let save = self.hooks.with(|hooks| hooks.fixture_consent.clone());
+        if !save(consent) {
+            return;
         }
+        self.configure_fixtures(
+            self.fixture_supported.get_untracked(),
+            consent == FixtureConsent::OptedIn,
+        );
         if consent == FixtureConsent::Disabled && self.exploring() {
             self.close();
         } else {
@@ -419,8 +446,10 @@ impl SportsStore {
         self.loading.set(false);
         self.failed.set(snapshot.is_none());
         if let Some(snapshot) = snapshot {
-            self.snapshot.set(Rc::new(snapshot));
-            self.reconcile();
+            batch(|| {
+                self.snapshot.set(Rc::new(snapshot));
+                self.reconcile();
+            });
         } else {
             // Keep the last schedule visible while its choices lose authority.
             self.snapshot.update(|current| {
@@ -548,8 +577,14 @@ impl SportsStore {
     }
 
     pub(crate) fn select_group(self, group: GroupKey) {
-        let mut focus = Focus::new(group, self.now.get_untracked());
-        focus.reconcile(&sports::rows(&self.group_events(&focus.group)));
+        let events = self.group_events(&group);
+        let anchor = group_anchor(&group, &events, self.now.get_untracked());
+        self.focus_group(group, &events, anchor);
+    }
+
+    fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64) {
+        let mut focus = Focus::new(group, anchor);
+        focus.reconcile(&sports::rows(events));
         self.focus.set(focus);
         self.panel.set(Pane::Grid);
     }
@@ -576,9 +611,19 @@ impl SportsStore {
             focus = Focus::new(GroupKey::Today, self.now.get_untracked());
         }
         let events = self.group_events(&focus.group);
+        let reveal = focus.event.is_none() && matches!(focus.group, GroupKey::League(_));
+        if reveal {
+            focus.anchor = group_anchor(&focus.group, &events, self.now.get_untracked());
+        }
         let snapshot = self.snapshot();
         focus.reconcile_with_links(&sports::rows(&events), &snapshot.links);
-        self.focus.set(focus);
+        batch(|| {
+            if reveal && focus.event.is_some() {
+                self.reset_pan
+                    .update(|generation| *generation = generation.wrapping_add(1));
+            }
+            self.focus.set(focus);
+        });
     }
 
     fn move_game(self, direction: Move) {
@@ -602,11 +647,13 @@ impl SportsStore {
                     self.show_details(event, false);
                 }
             }
-            SportsControl::Now => {
-                self.select_group(self.focus.get_untracked().group);
+            SportsControl::Now => batch(|| {
+                let group = self.focus.get_untracked().group;
+                let events = self.group_events(&group);
+                self.focus_group(group, &events, self.now.get_untracked());
                 self.reset_pan
                     .update(|reset| *reset = reset.wrapping_add(1));
-            }
+            }),
             SportsControl::Search => self.hooks.with(|hooks| (hooks.open_search)()),
             SportsControl::Scores => self.scores.update(|scores| {
                 *scores = match scores {
@@ -877,7 +924,7 @@ impl SportsStore {
         self.hooks.with(|hooks| (hooks.play)(option, intent));
     }
 
-    pub(crate) fn back(self, agenda: bool) {
+    pub(crate) fn back(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         let search_origin = self.search_origin.get_untracked();
         match self.pane() {
@@ -889,9 +936,7 @@ impl SportsStore {
                 self.panel.set(Pane::Grid);
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
-            Pane::Grid | Pane::Controls(_) if agenda || self.exploring() => self.close(),
-            Pane::Grid | Pane::Controls(_) => self.panel.set(Pane::Groups),
-            Pane::Groups => self.close(),
+            Pane::Grid | Pane::Controls(_) | Pane::Groups => self.exit_browse(),
             Pane::Details(..) | Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
             Pane::StartOver(option, _, true) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) if self.exploring() => self.close(),
@@ -899,10 +944,10 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn key(self, action: Action, agenda: bool) {
+    pub(crate) fn key(self, action: Action) {
         let pane = self.pane();
         match (action, &pane) {
-            (Action::Back, _) => return self.back(agenda),
+            (Action::Back, _) => return self.back(),
             (Action::OpenSearch, Pane::Grid | Pane::Groups | Pane::Controls(_)) => {
                 return self.control(SportsControl::Search);
             }
@@ -936,7 +981,7 @@ impl SportsStore {
                 Action::MoveRight | Action::Select | Action::ToggleGroups => {
                     self.panel.set(Pane::Grid)
                 }
-                Action::MoveLeft => self.close(),
+                Action::MoveLeft => self.exit_browse(),
                 _ => {}
             },
             Pane::Controls(selected) => {
@@ -971,7 +1016,7 @@ impl SportsStore {
                             self.details_action(action.clone());
                         }
                     }
-                    Action::ShowMenu => self.back(agenda),
+                    Action::ShowMenu => self.back(),
                     _ => {}
                 }
             }
@@ -995,12 +1040,25 @@ impl SportsStore {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::FixtureConsent(
                     neighbor(at, 2, action == Action::MoveRight),
                 )),
-                Action::Select if at == 0 => self.back(agenda),
+                Action::Select if at == 0 => self.back(),
                 Action::Select => self.fixture_consent(FixtureConsent::OptedIn),
                 _ => {}
             },
         }
     }
+}
+
+fn group_anchor(group: &GroupKey, events: &[Event], now: i64) -> i64 {
+    if !matches!(group, GroupKey::League(_)) {
+        return now;
+    }
+    events
+        .iter()
+        .filter_map(|event| event.interval)
+        .filter(|interval| interval.end() > now)
+        .map(|interval| now.max(interval.start()))
+        .min()
+        .unwrap_or(now)
 }
 
 fn follows_event(follows: &SportsFollows, event: &Event) -> bool {

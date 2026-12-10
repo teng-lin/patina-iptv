@@ -133,8 +133,10 @@ fn portrait_touch_opens_game_details_and_only_explicit_watch_starts_playback() {
 
     step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    step(app.wait_for(entry));
+    step(app.wait_for("id:navigation-rail >> role:tab[Sports]"));
     assert_eq!(crate::vod_library::player(app), surface);
+    step(app.press_key("enter"));
+    step(app.wait_for(game));
 }
 
 #[test]
@@ -242,7 +244,6 @@ fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
     step(app.back());
-    step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.run_for(DELAY));
     assert_eq!(iptv_app::main_tune_requests(), requests);
@@ -283,7 +284,6 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
     assert!(iptv_app::player_has_source(0));
     assert_eq!(iptv_app::player_opens(0), opens);
 
-    step(app.back());
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.wait_for("id:guide-header-details >> text:Generated live"));

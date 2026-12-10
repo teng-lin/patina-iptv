@@ -263,6 +263,8 @@ fn ruler(
         .child(
             view()
                 .w(move || size.px(TEAM_WIDTH))
+                .flex_shrink_0()
+                .overflow_hidden()
                 .justify_center()
                 .px(move || size.px(14.0))
                 .border_b(px(look::SEPARATOR_H))
@@ -451,6 +453,7 @@ fn team_row(
                 .w(move || size.px(TEAM_WIDTH))
                 .h(move || px(size.whole(ROW)))
                 .flex_shrink_0()
+                .overflow_hidden()
                 .px(move || size.px(8.0))
                 .gap(move || size.px(10.0))
                 .flex_row()
@@ -458,6 +461,9 @@ fn team_row(
                 .child(logo)
                 .child(
                     text(move || name.as_deref().unwrap_or_else(fallback).to_owned())
+                        .test_id("sports-team-name")
+                        .flex_1()
+                        .min_w(px(0.0))
                         .font_family(SANS)
                         .number_of_lines(1)
                         .text_overflow(nsh_core::EllipsizeMode::Tail)
@@ -465,24 +471,35 @@ fn team_row(
                         .text_color(rgb(BRIGHT_TEXT)),
                 ),
         )
-        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().children(
-            row.cells.into_iter().enumerate().map(move |(index, cell)| {
-                game(
-                    store,
-                    kit,
-                    touch,
-                    size,
-                    viewport,
-                    selected,
-                    row.key.clone(),
-                    index,
-                    cell,
-                )
-            }),
-        ))
+        .child(
+            view()
+                .test_id("sports-team-programs")
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .children(row.cells.into_iter().enumerate().map(move |(index, cell)| {
+                    game(
+                        store,
+                        kit,
+                        touch,
+                        size,
+                        viewport,
+                        selected,
+                        row.key.clone(),
+                        index,
+                        cell,
+                    )
+                })),
+        )
 }
 
-fn team_logo(store: SportsStore, kit: Kit, size: Scale, team: &TeamKey, initials: String) -> View {
+pub(super) fn team_logo(
+    store: SportsStore,
+    kit: Kit,
+    size: Scale,
+    team: &TeamKey,
+    initials: String,
+) -> View {
     let dark = computed(move || {
         let cell = kit.with_theme(|theme| theme.guide().cell);
         crate::theme::contrast(cell, 0xFFFFFF) > crate::theme::contrast(cell, 0)
@@ -490,6 +507,7 @@ fn team_logo(store: SportsStore, kit: Kit, size: Scale, team: &TeamKey, initials
     let logo = store.team_image(team.clone(), dark);
     let failed = signal(None);
     look::logo_well(size, || true)
+        .flex_shrink_0()
         .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
         .accessibility_elements_hidden(true)
         .child(dynamic(move || {
@@ -506,6 +524,8 @@ fn team_logo(store: SportsStore, kit: Kit, size: Scale, team: &TeamKey, initials
             } else {
                 text(initials.clone())
                     .test_id("sports-team-initials")
+                    .number_of_lines(1)
+                    .text_overflow(nsh_core::EllipsizeMode::Tail)
                     .font_family(SANS)
                     .font_weight(MEDIUM)
                     .text_size(move || size.text_px(RULER))
@@ -531,7 +551,7 @@ fn game(
     cell: Cell,
 ) -> View {
     let interval = cell.event.interval;
-    let geometry = memo_geometry(viewport, interval, index);
+    let geometry = memo_geometry(viewport, interval, index, size);
     let key = cell.event.key.clone();
     let event_selected =
         computed(move || row_selected.get() && store.focus().event.as_ref() == Some(&key));
@@ -566,12 +586,12 @@ fn game(
             ..Default::default()
         })
         .absolute()
-        .left(move || px(geometry.get().0 + size.of(look::CELL_GAP) / 2.0))
+        .left(move || px(geometry.get().0))
         .top(move || {
             px(size.whole(ROW) * lane as f32
                 + ((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor())
         })
-        .w(move || px((geometry.get().1 - size.of(look::CELL_GAP)).max(0.0)))
+        .w(move || px(geometry.get().1))
         .style_when(move || geometry.get().1 <= 0.0, |style| style.invisible())
         .accessibility_elements_hidden(move || geometry.get().1 <= 0.0)
         .bg(move || rgba(color.get().0))
@@ -600,11 +620,19 @@ fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     }
 }
 
-fn memo_geometry(viewport: Viewport, interval: Option<Interval>, index: usize) -> Memo<(f32, f32)> {
+fn memo_geometry(
+    viewport: Viewport,
+    interval: Option<Interval>,
+    index: usize,
+    size: Scale,
+) -> Memo<(f32, f32)> {
     computed(move || {
-        let w = viewport.width.get();
+        let width = viewport.width.get();
+        let gap = size.of(look::CELL_GAP);
         let Some(interval) = interval else {
-            return ((index % 3) as f32 * w / 3.0, w / 3.0);
+            let column = width / 3.0;
+            let left = (index % 3) as f32 * column;
+            return clip_cell(left, left + column, width, gap);
         };
         let (start, end) = viewport.projection.with(|timeline| {
             (
@@ -615,9 +643,21 @@ fn memo_geometry(viewport: Viewport, interval: Option<Interval>, index: usize) -
         let (Some(left), Some(right)) = (viewport.position(start), viewport.position(end)) else {
             return (0.0, 0.0);
         };
-        let left = left.max(0.0);
-        (left, (right.min(w) - left).max(0.0))
+        clip_cell(left, right, width, gap)
     })
+}
+
+/// Intersect a game with its row viewport before applying spacing, so the
+/// cell, text and touch target share the same bounds.
+fn clip_cell(left: f32, right: f32, width: f32, gap: f32) -> (f32, f32) {
+    let left = left.clamp(0.0, width);
+    let right = right.clamp(0.0, width);
+    let available = right - left - gap;
+    if available > 0.0 {
+        (left + gap / 2.0, available)
+    } else {
+        (left, 0.0)
+    }
 }
 
 fn drag(body: View, viewport: Viewport, touch: TouchHook) -> View {
@@ -679,4 +719,19 @@ fn trackball(viewport: Viewport, touch: TouchHook, body: View) -> impl IntoEleme
                 ),
         )
         .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clip_cell;
+
+    #[test]
+    fn sports_cells_fit_the_viewport_across_both_edges() {
+        assert_eq!(clip_cell(-50.0, 45.0, 100.0, 3.0), (1.5, 42.0));
+        assert_eq!(clip_cell(60.0, 200.0, 100.0, 3.0), (61.5, 37.0));
+        assert_eq!(clip_cell(-50.0, 200.0, 100.0, 3.0), (1.5, 97.0));
+        assert_eq!(clip_cell(-50.0, -5.0, 100.0, 3.0), (0.0, 0.0));
+        assert_eq!(clip_cell(110.0, 150.0, 100.0, 3.0), (100.0, 0.0));
+        assert_eq!(clip_cell(99.0, 120.0, 100.0, 3.0), (99.0, 0.0));
+    }
 }

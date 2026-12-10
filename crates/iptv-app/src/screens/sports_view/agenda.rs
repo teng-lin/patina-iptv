@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 use super::{
     Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
+    timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
@@ -38,7 +39,7 @@ pub(super) fn content(
                 .flex_row()
                 .gap(px(PREVIEW_MARGIN))
                 .items_center()
-                .child(preview_card(store, kit, touch, size, preview, true))
+                .child(preview_card(store, kit, touch, size, preview))
                 .child(when(
                     move || !layout().stacked(),
                     move || super::title(size, || tr("Sports").to_owned()),
@@ -145,6 +146,18 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let schedule_key = event.key.clone();
     let schedule_only = computed(move || store.schedule_only(&schedule_key));
     let label = event.clone();
+    let teams = matches!(event.participants.len(), 1 | 2).then(|| {
+        view()
+            .flex_row()
+            .flex_shrink_0()
+            .gap(move || size.px(4.0))
+            .children(event.participants.iter().map(|team| {
+                team_logo(store, kit, size, &team.key, team.initials.clone())
+                    .w(move || px(size.text_scaled(44.0)))
+                    .h(move || px(size.text_scaled(38.0)))
+                    .bg(move || rgb(kit.with_theme(|theme| theme.guide().row_cell)))
+            }))
+    });
     view().px(px(PREVIEW_MARGIN)).py(px(3.0)).child(
         view()
             .test_id("sports-agenda-event")
@@ -171,38 +184,46 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
             .focusable(true)
             .min_h(px(66.0))
             .p(move || size.px(12.0))
-            .gap(move || size.px(3.0))
+            .flex_row()
+            .items_center()
+            .gap(move || size.px(10.0))
             .rounded(px(RADIUS))
-            .justify_center()
             .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
             .on_press(move || {
                 touch.notify();
                 store.open_event(&event_key, OpenEventFrom::Agenda);
             })
+            .child(teams)
             .child(
-                text({
-                    let event = event.clone();
-                    move || display_title(store, &event)
-                })
-                .font_family(SANS)
-                .font_weight(MEDIUM)
-                .text_size(move || size.text_px(LIST_ITEM))
-                .text_color(move || {
-                    rgb(if selected.get() {
-                        kit.with_theme(|theme| theme.accent.light)
-                    } else {
-                        BRIGHT_TEXT
-                    })
-                })
-                .number_of_lines(2),
-            )
-            .child(secondary(size, move || event_time(&event, store.scores())))
-            .child(when(schedule_only, move || {
-                secondary(size, || {
-                    tr("Schedule only · No verified local channel").to_owned()
-                })
-                .test_id("sports-agenda-watch-state")
-                .accessible(false)
-            })),
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(move || size.px(3.0))
+                    .child(
+                        text({
+                            let event = event.clone();
+                            move || display_title(store, &event)
+                        })
+                        .font_family(SANS)
+                        .font_weight(MEDIUM)
+                        .text_size(move || size.text_px(LIST_ITEM))
+                        .text_color(move || {
+                            rgb(if selected.get() {
+                                kit.with_theme(|theme| theme.accent.light)
+                            } else {
+                                BRIGHT_TEXT
+                            })
+                        })
+                        .number_of_lines(2),
+                    )
+                    .child(secondary(size, move || event_time(&event, store.scores())))
+                    .child(when(schedule_only, move || {
+                        secondary(size, || {
+                            tr("Schedule only · No verified local channel").to_owned()
+                        })
+                        .test_id("sports-agenda-watch-state")
+                        .accessible(false)
+                    })),
+            ),
     )
 }

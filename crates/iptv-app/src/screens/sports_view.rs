@@ -136,7 +136,7 @@ fn header(
         .p(px(PREVIEW_MARGIN))
         .flex_row()
         .gap(move || size.px(COLUMN_GAP))
-        .child(preview_card(store, kit, touch, size, preview, false))
+        .child(preview_card(store, kit, touch, size, preview))
         .child(header_details(store, kit, touch, size))
 }
 
@@ -150,7 +150,6 @@ fn preview_card(
         impl Fn() -> bool + Copy + 'static,
         impl Fn() -> String + Copy + 'static,
     >,
-    agenda: bool,
 ) -> View {
     let Preview {
         layout,
@@ -196,7 +195,7 @@ fn preview_card(
                 || tr("Back"),
                 move || {
                     touch.notify();
-                    store.back(agenda);
+                    store.back();
                 },
             )
             .test_id("sports-corner-back")
@@ -548,7 +547,7 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                         touch,
                         || tr("Back").to_owned(),
                         || false,
-                        move || store.back(crate::kit::layout::sports_agenda()),
+                        move || store.back(),
                     )
                     .flex_shrink_0(),
                 ),
@@ -591,7 +590,7 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
                     touch,
                     || tr("Cancel").to_owned(),
                     move || at == 0,
-                    move || store.back(crate::kit::layout::sports_agenda()),
+                    move || store.back(),
                 ))
                 .child(control(
                     size,

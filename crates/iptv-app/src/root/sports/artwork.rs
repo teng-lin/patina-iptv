@@ -23,7 +23,11 @@ pub(super) struct Artwork {
 
 impl Artwork {
     pub(super) fn configured(runtime: Rc<Runtime>) -> Option<Rc<Self>> {
-        let revision = std::env::var("PATINA_SPORTS_ESPN_ARTWORK_POLICY").ok()?;
+        let revision = std::env::var("PATINA_SPORTS_ESPN_ARTWORK_POLICY")
+            .unwrap_or_else(|_| "espn-team-logos-v1".to_owned());
+        if revision == "0" {
+            return None;
+        }
         let policy = ArtworkPolicy::new("espn", &revision, &["https://a.espncdn.com"])?;
         Some(Rc::new(Self {
             runtime,

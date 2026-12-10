@@ -308,7 +308,7 @@ impl Focus {
                 Outcome::Moved
             }
             Pane::Groups => {
-                self.focus_rail(cols);
+                self.open_rail(cols);
                 Outcome::Moved
             }
             Pane::Rail => Outcome::Leave,
@@ -327,8 +327,15 @@ impl Focus {
     /// A touch's way to the rail (the groups column's ‹ on an iPad): the
     /// rail open on its home item, as Back from the groups.
     pub fn open_rail(&mut self, cols: &Columns) {
+        self.open_rail_at(cols, rail_home(cols.rail));
+    }
+
+    /// Returns to a rail destination without activating it.
+    pub fn open_rail_at(&mut self, cols: &Columns, item: RailItem) {
         self.hint = false;
-        self.focus_rail(cols);
+        self.pane = Pane::Rail;
+        self.rail = item;
+        self.retain_rail(cols.rail);
     }
 
     /// A keyboard's Tab: the groups column from the grid, the grid again
@@ -404,11 +411,6 @@ impl Focus {
         self.group = entry;
         self.go_to_top();
         Outcome::Preview
-    }
-
-    fn focus_rail(&mut self, cols: &Columns) {
-        self.pane = Pane::Rail;
-        self.rail = rail_home(cols.rail);
     }
 }
 

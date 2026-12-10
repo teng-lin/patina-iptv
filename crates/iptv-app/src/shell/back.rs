@@ -268,7 +268,7 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
             }
             _ if top == Some(Overlay::Sports) => {
                 if let Some(store) = crate::root::sports::store(ui) {
-                    store.back(crate::kit::layout::sports_agenda());
+                    store.back();
                 }
                 true
             }

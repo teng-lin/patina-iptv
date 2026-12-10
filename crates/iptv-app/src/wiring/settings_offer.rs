@@ -84,7 +84,11 @@ pub const COMMANDS: &[&str] = &[
 /// Not shown: the changed keys (`remote.key_overrides`), which the
 /// bindings editor's row sums up (`settings_view::command_value`); the
 /// value stays stored and in backups.
-const SUMMED_UP: &[&str] = &["remote.key_overrides"];
+const SUMMED_UP: &[&str] = &[
+    "remote.key_overrides",
+    // Sports offers its own fixture control on supported hosts.
+    keys::SPORTS_ESPN_FIXTURES.as_str(),
+];
 
 /// Whether `key` is set up with the keyboard or remote settings: the
 /// remote section, which also holds the keys that seek in replays.

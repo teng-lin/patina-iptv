@@ -629,8 +629,8 @@ pub fn open_groups(owner: Owner) {
 }
 
 /// Opens the rail with its names (an iPad's ‹ in the groups column).
-pub fn open_rail(ui: nsh_core::prelude::Owner) {
-    step(ui, FocusStep::OpenRail);
+pub fn open_rail(ui: nsh_core::prelude::Owner, destination: Option<RailItem>) {
+    step(ui, FocusStep::OpenRail(destination));
 }
 
 /// A tap on a groups column entry.

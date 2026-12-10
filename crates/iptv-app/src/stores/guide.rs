@@ -38,7 +38,7 @@ pub(crate) enum FocusStep {
     Navigate(Move),
     Ok,
     Back,
-    OpenRail,
+    OpenRail(Option<RailItem>),
     TapEntry(usize),
     PreviewList(usize),
     TapRail(usize),
@@ -481,8 +481,12 @@ impl GuideStore {
                     FocusStep::Navigate(mv) => f.navigate(mv, cols, view),
                     FocusStep::Ok => f.ok(cols, view),
                     FocusStep::Back => f.back(cols, view),
-                    FocusStep::OpenRail => {
-                        f.open_rail(cols);
+                    FocusStep::OpenRail(destination) => {
+                        if let Some(item) = destination {
+                            f.open_rail_at(cols, item);
+                        } else {
+                            f.open_rail(cols);
+                        }
                         Outcome::Moved
                     }
                     FocusStep::TapEntry(entry) => f.tap_entry(entry, cols),

@@ -146,7 +146,7 @@ fn portrait_details_scroll_with_back_in_view_and_keep_the_selected_game() {
 #[test]
 fn espn_is_named_at_the_native_fixture_consent_prompt() {
     fn here() {}
-    let Some(_home) = crate::isolated::run_with_env(
+    let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
         &[
             ("PATINA_SPORTS_HUB", "1"),
@@ -155,6 +155,16 @@ fn espn_is_named_at_the_native_fixture_consent_prompt() {
     ) else {
         return;
     };
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set("sports.espn_fixtures", iptv_settings::Value::Bool(false))
+        .unwrap();
+    std::fs::create_dir_all(home.data_dir()).unwrap();
+    std::fs::write(
+        home.data_dir().join("settings.json"),
+        settings.to_json_string(),
+    )
+    .unwrap();
     let config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
@@ -164,15 +174,19 @@ fn espn_is_named_at_the_native_fixture_consent_prompt() {
     step(app.wait_for("id:sports-fixture-consent >> text:Enable fixture data from ESPN?"));
     let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
     assert!(app.screen().accessibility_state(cancel).unwrap().selected);
+    step(app.press_key("home"));
+    step(app.press_key("/"));
+    assert!(app.screen().matches("id:sports-fixture-consent").unwrap());
+    assert!(!app.screen().matches("id:search-screen").unwrap());
     step(app.press(cancel));
     step(app.wait_for_gone("id:sports-fixture-consent", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
 }
 
 #[test]
-fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
+fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     fn here() {}
-    let Some(_home) = crate::isolated::run_with_env(
+    let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
         &[
             ("PATINA_SPORTS_HUB", "1"),
@@ -192,18 +206,6 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     crate::device_signals::report(&mut app, "phone", true, false);
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
-    let consent = "id:sports-fixture-consent";
-    step(app.wait_for(consent));
-    assert!(!app.screen().matches("text:Northport – Lake City").unwrap());
-    let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
-    assert!(app.screen().accessibility_state(cancel).unwrap().selected);
-    step(app.press_key("home"));
-    step(app.press_key("/"));
-    assert!(app.screen().matches(consent).unwrap());
-    assert!(!app.screen().matches("id:search-screen").unwrap());
-
-    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
-    step(app.wait_for_gone(consent, Duration::from_secs(3)));
     let nba = "id:sports-agenda-groups >> role:tab[NBA]";
     step(app.wait_for(nba));
     step(app.press(nba));
@@ -213,6 +215,7 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.press(game));
+    assert!(!app.screen().matches("id:sports-fixture-consent").unwrap());
     wait_text(&mut app, "sports-details-title", "Northport – Lake City");
     wait_text(&mut app, "sports-details-watch-state", schedule_only);
     assert!(
@@ -228,6 +231,22 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     step(app.wait_for("id:wizard-welcome-sports"));
     crate::device_signals::report(&mut app, "tablet", false, false);
     assert!(app.screen().matches("id:wizard-welcome-sports").unwrap());
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
+    let path = home.data_dir().join("settings.json");
+    step(
+        app.wait_outside("saved ESPN off preference", Duration::from_secs(3), || {
+            std::fs::read_to_string(&path).ok().is_some_and(|json| {
+                !iptv_settings::Settings::from_json(&json).unwrap().0.bool(
+                    iptv_settings::keys::SPORTS_ESPN_FIXTURES,
+                    &iptv_settings::Target::Global,
+                )
+            })
+        }),
+    );
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.wait_for("id:sports-fixture-consent >> role:button[Enable fixture data]"));
 }
 
 #[test]
@@ -248,7 +267,6 @@ fn fixture_only_setup_recovers_when_the_first_response_is_unavailable() {
     };
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
-    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
     step(app.wait_for("id:sports-empty >> text:Sports fixtures are unavailable"));
     step(app.wait_for("id:sports-screen >> role:button[Update fixtures]"));
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
@@ -274,7 +292,11 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     config.environment.os = Os::Linux;
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
-    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    step(app.press("id:sports-groups >> role:tab[NFL]"));
+    wait_text(&mut app, "sports-focused-event", "Ridgefield – High Plains");
+    step(app.wait_for("id:sports-timeline >> role:cell[/Ridgefield – High Plains/]"));
+    step(app.press("id:sports-groups >> role:tab[NBA]"));
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
 
     step(app.press("id:sports-screen >> role:button[Search]"));

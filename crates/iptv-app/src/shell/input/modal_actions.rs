@@ -12,7 +12,7 @@ pub(super) fn apply(ui: nsh_core::prelude::Owner, action: Action) -> bool {
         Some(Overlay::KeepPictureMode) => crate::root::rate_match::key(ui, action),
         Some(Overlay::Sports) => {
             if let Some(store) = crate::root::sports::store(ui) {
-                store.key(action, crate::kit::layout::sports_agenda());
+                store.key(action);
             }
         }
         Some(Overlay::Vod) => {

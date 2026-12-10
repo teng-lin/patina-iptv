@@ -67,10 +67,10 @@ impl FixtureWindow {
     }
 }
 
-/// Explicit permission for the installed, approved metadata source.
+/// The host's effective preference for the installed metadata source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FixtureConsent {
-    /// The viewer has opted into accessing the configured source.
+    /// Fetching through the configured source is enabled.
     OptedIn,
     /// The source must not fetch and cached observations must be cleared.
     Disabled,
@@ -348,12 +348,12 @@ impl Runtime {
         self.services().is_current() && self.sports_state().fixtures.supported()
     }
 
-    /// Whether the viewer has opted in to an available, approved source.
+    /// Whether access to an available fixture source is enabled.
     pub fn sports_fixtures_enabled(&self) -> bool {
         self.services().is_current() && self.sports_state().fixtures.enabled()
     }
 
-    /// Updates this owner's explicit opt-in. Disabling purges the owner-local cache.
+    /// Updates this owner's fixture preference. Disabling purges its cache.
     pub fn set_sports_fixture_consent(&self, consent: FixtureConsent) {
         if self.services().is_current() {
             let enabled = self.sports_state().fixtures.enabled();
