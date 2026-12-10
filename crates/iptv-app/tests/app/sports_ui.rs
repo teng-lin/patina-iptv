@@ -247,6 +247,8 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     step(app.press("id:wizard-welcome-sports"));
     let opt_in = "id:sports-fixture-consent >> role:button[Enable fixture data]";
     step(app.press(opt_in));
+    // The agenda actions can move when the fixture response changes the focus.
+    wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
     step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     let path = home.data_dir().join("settings.json");
