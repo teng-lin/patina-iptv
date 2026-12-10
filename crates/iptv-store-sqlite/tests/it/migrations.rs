@@ -17,7 +17,7 @@ use std::path::Path;
 use iptv_epg::{ChannelKey, GuideStore, MatchIndex, Overrides, PlaylistChannel, SourceBuilder};
 use iptv_import::EpgSourceConfig;
 use iptv_providers::SecretUrl;
-use iptv_providers::model::{ContentKind, SourceConfig, SourceKind};
+use iptv_providers::model::{ContentKind, EmbyAuth, SourceConfig, SourceKind};
 use iptv_providers::{ContentId, GroupId};
 use iptv_store_sqlite::migrate::schema_dump;
 use iptv_store_sqlite::{
@@ -1058,6 +1058,41 @@ const HISTORY: &[Version] = &[
             "data_v29.sql",
         ],
     },
+    Version {
+        version: 30,
+        data: &[
+            "data_v1.sql",
+            "data_v2.sql",
+            "data_v3.sql",
+            "data_v4.sql",
+            "data_v5.sql",
+            "data_v6.sql",
+            "data_v7.sql",
+            "data_v8.sql",
+            "data_v9.sql",
+            "data_v10.sql",
+            "data_v11.sql",
+            "data_v12.sql",
+            "data_v13.sql",
+            "data_v14.sql",
+            "data_v15.sql",
+            "data_v16.sql",
+            "data_v17.sql",
+            "data_v18.sql",
+            "data_v19.sql",
+            "data_v20.sql",
+            "data_v21.sql",
+            "data_v22.sql",
+            "data_v23.sql",
+            "data_v24.sql",
+            "data_v25.sql",
+            "data_v26.sql",
+            "data_v27.sql",
+            "data_v28.sql",
+            "data_v29.sql",
+            "data_v30.sql",
+        ],
+    },
 ];
 
 fn seed_sql(version: u32, name: &str) -> String {
@@ -1140,8 +1175,8 @@ fn id(s: &str) -> ContentId {
     ContentId::from_stored(s)
 }
 
-/// Data every version has (v1 provider data).
-fn check_provider_data(store: &Store) {
+/// Provider data from the original schema and the Emby source from v30.
+fn check_provider_data(store: &Store, version: u32) {
     let panel = store.source(SRC).unwrap().unwrap();
     match &panel.source.config {
         SourceConfig::Xtream(c) => {
@@ -1153,7 +1188,28 @@ fn check_provider_data(store: &Store) {
     }
     let list = store.source(SourceId(2)).unwrap().unwrap();
     assert_eq!(list.source.kind(), SourceKind::M3u);
-    assert_eq!(store.sources().unwrap().len(), 2);
+    assert_eq!(
+        store.sources().unwrap().len(),
+        if version >= 30 { 3 } else { 2 }
+    );
+    if version >= 30 {
+        let emby = store.source(SourceId(3)).unwrap().unwrap();
+        let SourceConfig::Emby(emby) = emby.source.config else {
+            panic!("missing generated Emby source");
+        };
+        assert_eq!(emby.username.expose(), "generated-viewer");
+        let EmbyAuth::Session {
+            user_id,
+            server_id,
+            token,
+        } = emby.auth
+        else {
+            panic!("missing generated Emby session");
+        };
+        assert_eq!(user_id, "generated-user-id");
+        assert_eq!(server_id, "generated-server");
+        assert_eq!(token.expose(), "synthetic-secret-emby-token");
+    }
 
     let status = store.import_status(SRC).unwrap();
     assert_eq!(status.last_success_at, Some(1_700_000_100));
@@ -1325,7 +1381,7 @@ fn every_historical_version_migrates_with_its_data() {
             "v{} migrated schema differs from fresh",
             v.version
         );
-        check_provider_data(&store);
+        check_provider_data(&store, v.version);
         if v.version >= 2 {
             check_overlays(&store, v.version);
         }
@@ -1341,7 +1397,7 @@ fn every_historical_version_migrates_with_its_data() {
 
         // Opening again (every app start) changes nothing.
         let again = Store::open(&path).unwrap();
-        check_provider_data(&again);
+        check_provider_data(&again, v.version);
         if v.version >= 2 {
             check_overlays(&again, v.version);
         }
@@ -1653,7 +1709,7 @@ fn first_guide_refresh_after_upgrading() {
             .load_epg(SRC, &EpgWindow::from(1_700_000_000, 1))
             .unwrap();
         assert_eq!(g.bound_count(), 1, "v{}: old bindings replaced", v.version);
-        check_provider_data(&store);
+        check_provider_data(&store, v.version);
         if v.version >= 2 {
             check_overlays(&store, v.version);
         }
@@ -1779,10 +1835,11 @@ fn playlist_settings_after_upgrading() {
         assert_eq!(store.active_source().unwrap(), Some(SRC));
         // The other source still has what it had.
         check_guide(&store, v.version);
+        let source_count = store.sources().unwrap().len();
         assert!(store.delete_source(SRC).unwrap());
         assert_eq!(store.active_source().unwrap(), None);
         assert!(store.guide_sources(SRC).is_err());
-        assert_eq!(store.sources().unwrap().len(), 1);
+        assert_eq!(store.sources().unwrap().len(), source_count - 1);
         assert!(store.source(SourceId(2)).unwrap().is_some());
     }
 }
