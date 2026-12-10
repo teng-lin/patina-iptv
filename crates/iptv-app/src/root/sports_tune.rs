@@ -111,16 +111,17 @@ pub(crate) fn cancel(ui: Owner) {
 }
 
 pub(crate) fn staged_on_main(ui: Owner) -> bool {
-    LiveTuneEpoch::of(ui).is_some_and(|epoch| {
-        ui.run(use_context::<Pending>).is_some_and(|pending| {
-            pending.0.try_with(|work| {
-                work.as_ref().is_some_and(|item| {
-                    epoch.is_current(item.ticket)
-                        && item.stage.is_some_and(|stage| stage.surface == 0)
-                })
-            }) == Some(true)
+    ui.is_live()
+        && LiveTuneEpoch::of(ui).is_some_and(|epoch| {
+            ui.run(use_context::<Pending>).is_some_and(|pending| {
+                pending.0.try_with(|work| {
+                    work.as_ref().is_some_and(|item| {
+                        epoch.is_current(item.ticket)
+                            && item.stage.is_some_and(|stage| stage.surface == 0)
+                    })
+                }) == Some(true)
+            })
         })
-    })
 }
 
 /// Retry the same selection through fresh airing, access and capacity checks.
