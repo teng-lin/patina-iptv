@@ -101,6 +101,10 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     assert!(!app.screen().matches("text:Northport – Lake City").unwrap());
     let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
     assert!(app.screen().accessibility_state(cancel).unwrap().selected);
+    step(app.press_key("home"));
+    step(app.press_key("/"));
+    assert!(app.screen().matches(consent).unwrap());
+    assert!(!app.screen().matches("id:search-screen").unwrap());
 
     step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
     step(app.wait_for_gone(consent, Duration::from_secs(3)));
@@ -148,4 +152,9 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     step(app.wait_for_gone("id:sports-details-title", Duration::from_secs(3)));
     step(app.wait_for(result));
     assert!(app.screen().accessibility_state(result).unwrap().selected);
+
+    step(app.set_viewport(Size::new(px(680.0), px(1000.0))));
+    step(app.wait_for_gone("id:search-screen", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-welcome-add"));
 }

@@ -114,8 +114,14 @@ pub(crate) const REMINDER_LEAD_MINUTES: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenEventFrom {
-    Search,
+    Search(SearchOrigin),
     Reminder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchOrigin {
+    Library,
+    Sports,
 }
 
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
@@ -192,7 +198,7 @@ pub(crate) struct SportsStore {
     fixture_only: Signal<bool>,
     fixture_supported: Signal<bool>,
     fixture_enabled: Signal<bool>,
-    search_origin: Signal<bool>,
+    search_origin: Signal<Option<SearchOrigin>>,
 }
 
 impl SportsStore {
@@ -216,7 +222,7 @@ impl SportsStore {
             fixture_only: signal(false),
             fixture_supported: signal(false),
             fixture_enabled: signal(false),
-            search_origin: signal(false),
+            search_origin: signal(None),
         }
     }
 
@@ -236,7 +242,7 @@ impl SportsStore {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         self.open.set(false);
         self.fixture_only.set(false);
-        self.search_origin.set(false);
+        self.search_origin.set(None);
         self.panel.set(Pane::Grid);
     }
 
@@ -464,7 +470,10 @@ impl SportsStore {
                 .any(|candidate| candidate.key == event.key)
         }) {
             self.focus.update(|focus| focus.select(&row, &event));
-            self.search_origin.set(source == OpenEventFrom::Search);
+            self.search_origin.set(match source {
+                OpenEventFrom::Search(origin) => Some(origin),
+                OpenEventFrom::Reminder => None,
+            });
             self.show_details(key.clone(), false);
             return true;
         }
@@ -771,8 +780,11 @@ impl SportsStore {
                 run(Box::pin(async move {
                     let dismissed = dismiss(option).await;
                     if self.open.try_get() == Some(true) {
-                        if matches!(self.pane(), Pane::Details(ref shown, _, _) if *shown == key) {
-                            self.show_details(key, !dismissed);
+                        if let Pane::Details(shown, _, _) = self.pane() {
+                            let snapshot = self.snapshot();
+                            if snapshot.canonical(&shown) == snapshot.canonical(&key) {
+                                self.show_details(shown, !dismissed);
+                            }
                         }
                         self.reload();
                     }
@@ -803,9 +815,13 @@ impl SportsStore {
 
     pub(crate) fn back(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
+        let search_origin = self.search_origin.get_untracked();
         match self.pane() {
-            Pane::Grid | Pane::Details(..) if self.search_origin.get_untracked() => {
-                self.search_origin.set(false);
+            Pane::Grid | Pane::Details(..) if search_origin == Some(SearchOrigin::Library) => {
+                self.close();
+            }
+            Pane::Grid | Pane::Details(..) if search_origin == Some(SearchOrigin::Sports) => {
+                self.search_origin.set(None);
                 self.panel.set(Pane::Grid);
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
@@ -820,13 +836,18 @@ impl SportsStore {
     }
 
     pub(crate) fn key(self, action: Action) {
-        match action {
-            Action::Back => return self.back(),
-            Action::OpenSearch => return self.control(SportsControl::Search),
-            Action::JumpToNow => return self.control(SportsControl::Now),
+        let pane = self.pane();
+        match (action, &pane) {
+            (Action::Back, _) => return self.back(),
+            (Action::OpenSearch, Pane::Grid | Pane::Groups | Pane::Controls(_)) => {
+                return self.control(SportsControl::Search);
+            }
+            (Action::JumpToNow, Pane::Grid | Pane::Groups | Pane::Controls(_)) => {
+                return self.control(SportsControl::Now);
+            }
             _ => {}
         }
-        match self.pane() {
+        match pane {
             Pane::Grid => match action {
                 Action::MoveLeft => self.move_game(Move::Left),
                 Action::MoveRight => self.move_game(Move::Right),

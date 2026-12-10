@@ -95,6 +95,38 @@ fn wait_open(app: &mut Headless, before: u64) {
 }
 
 #[test]
+fn library_search_returns_to_live_tv_after_opening_a_sports_result() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Search");
+    step(app.type_text("id:search-field", "Northport"));
+    step(app.run_for(DELAY));
+    let sports_tab = "id:search-screen >> role:tab[/Sports/]";
+    step(app.wait_for(sports_tab));
+    step(app.press(sports_tab));
+    let result = "id:search-screen >> role:button[Northport – Lake City]";
+    step(app.wait_for(result));
+    step(app.press(result));
+    wait_text(app, "sports-details-title", CURRENT_GAME);
+
+    step(app.press_key("escape"));
+    step(app.wait_for(result));
+    assert!(app.screen().accessibility_state(result).unwrap().selected);
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:search-screen", WAIT));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.wait_for("text:Generated live"));
+}
+
+#[test]
 fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(

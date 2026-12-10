@@ -17,8 +17,8 @@ use crate::root::sports_tune::{
     select_multiview,
 };
 use crate::stores::sports::{
-    Choice, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit, Snapshot,
-    SportsStore,
+    Choice, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit,
+    SearchOrigin, Snapshot, SportsStore,
 };
 
 #[derive(Clone, Copy)]
@@ -65,16 +65,17 @@ pub(crate) fn explore(ui: Owner) {
 }
 
 pub(crate) fn search_offered(ui: Owner) -> bool {
-    offered(ui) || exploring(ui)
+    offered(ui) || landscape() && exploring(ui)
 }
 
 pub(crate) fn visible(ui: Owner) -> bool {
     store(ui).is_some_and(|store| store.is_open())
+        && landscape()
         && crate::root::chrome::mode(ui) == crate::ViewMode::Guide
 }
 
 pub(crate) fn restore_preview(ui: Owner) -> bool {
-    if !store(ui).is_some_and(|store| store.is_open()) {
+    if !store(ui).is_some_and(|store| store.is_open()) || !landscape() {
         return false;
     }
     restore_preview_mode(ui);
@@ -97,13 +98,17 @@ pub(crate) fn open(ui: Owner) {
 }
 
 pub(crate) fn open_event(ui: Owner, event: &EventKey) -> bool {
-    if !search_offered(ui) {
+    let Some(store) = store(ui).filter(|store| search_offered(ui) && store.event(event).is_some())
+    else {
         return false;
-    }
-    if !exploring(ui) {
+    };
+    let origin = if store.is_open() {
+        SearchOrigin::Sports
+    } else {
         open(ui);
-    }
-    store(ui).is_some_and(|store| store.open_event(event, OpenEventFrom::Search))
+        SearchOrigin::Library
+    };
+    store.open_event(event, OpenEventFrom::Search(origin))
 }
 
 /// Opens the event supplied by the notification handler's current owner query.
@@ -385,6 +390,17 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         runtime.sports_fixtures_enabled(),
     );
     provide_context(store);
+    effect(move || {
+        if !landscape() {
+            untracked(|| {
+                if store.is_open() {
+                    store.close();
+                }
+                crate::root::search::close_sports_scope(ui);
+                crate::root::search::refresh_sports(ui);
+            });
+        }
+    });
 
     // The token must outlive disposal of UI-owned signals and handles.
     cleanup({
