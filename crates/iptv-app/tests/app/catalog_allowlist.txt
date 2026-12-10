@@ -428,3 +428,43 @@ iptv-runtime/src/model.rs	Sharing
 iptv-runtime/src/model.rs	StartingReceive
 iptv-runtime/src/model.rs	StartingShare
 iptv-runtime/src/model.rs	SyncRequest
+
+# Sports classifier inputs, protocol keys, and diagnostics. The Sports screen
+# uses cataloged availability and recovery labels. Team names are roster data.
+iptv-runtime/src/sports.rs	SportsAdmission
+iptv-runtime/src/sports/directory.rs	association football
+iptv-runtime/src/sports/directory.rs	college football
+iptv-runtime/src/sports/directory.rs	major league baseball
+iptv-runtime/src/sports/directory.rs	national basketball association
+iptv-runtime/src/sports/directory.rs	national football league
+iptv-runtime/src/sports/directory.rs	national hockey league
+iptv-runtime/src/sports/directory.rs	post game
+iptv-runtime/src/sports/directory.rs	pre game
+iptv-runtime/src/sports/directory.rs	sporting event
+iptv-runtime/src/sports/fixtures.rs	fixture request canceled
+iptv-runtime/src/sports/fixtures.rs	fixture request failed
+iptv-runtime/src/sports/fixtures.rs	fixture requests at capacity
+iptv-runtime/src/sports/fixtures.rs	fixture response exceeded its budget
+iptv-runtime/src/sports/fixtures.rs	fixture source rate limited
+iptv-runtime/src/sports/fixtures.rs	fixture source unavailable
+iptv-runtime/src/sports/fixtures.rs	invalid fixture response
+iptv-runtime/src/sports/fixtures/artwork.rs	Accept
+iptv-runtime/src/sports/fixtures/artwork.rs	ArtworkCache
+iptv-runtime/src/sports/fixtures/artwork.rs	Patina-Sports-Artwork
+iptv-runtime/src/sports/fixtures/artwork.rs	VettedArtwork
+iptv-runtime/src/sports/fixtures/scoreboard.rs	Accept
+iptv-runtime/src/sports/fixtures/scoreboard.rs	Patina-Fixture-Evaluation
+iptv-runtime/src/sports/fixtures/scoreboard.rs	ScoreboardMock
+iptv-runtime/src/sports/fixtures/scoreboard.rs	abbreviation
+iptv-runtime/src/sports/fixtures/scoreboard.rs	affiliate
+iptv-runtime/src/sports/fixtures/scoreboard.rs	displayName
+iptv-runtime/src/sports/fixtures/scoreboard.rs	lang
+iptv-runtime/src/sports/fixtures/scoreboard.rs	market
+iptv-runtime/src/sports/fixtures/scoreboard.rs	media
+iptv-runtime/src/sports/fixtures/scoreboard.rs	season
+iptv-runtime/src/sports/fixtures/scoreboard.rs	shortDisplayName
+iptv-runtime/src/sports/fixtures/scoreboard.rs	shortName
+iptv-runtime/src/sports/fixtures/scoreboard.rs	slug
+iptv-runtime/src/sports/fixtures/scoreboard.rs	type
+iptv-runtime/src/sports/local.rs	invalid local sports airing
+iptv-runtime/src/sports/reminders.rs	could not assign Sports reminder identity

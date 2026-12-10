@@ -1,6 +1,7 @@
 //! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
 use iptv_core::sports::{AiringKind, LeagueKey, Team, TeamKey};
 use iptv_epg::Broadcast;
+use std::sync::LazyLock;
 
 pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
@@ -19,65 +20,37 @@ struct Entry {
     key: &'static str,
     name: &'static str,
     initials: &'static str,
-    aliases: &'static [&'static str],
+    aliases: &'static str,
 }
 
+// Canonical names are sports directory data. Interface labels are translated separately.
+static NBA_TEAMS_V1: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    include_str!("nba-teams-v1.tsv")
+        .lines()
+        .filter(|row| !row.starts_with('#'))
+        .filter_map(|row| {
+            let mut fields = row.splitn(4, '\t');
+            Some(Entry {
+                key: fields.next()?,
+                name: fields.next()?,
+                initials: fields.next()?,
+                aliases: fields.next()?,
+            })
+        })
+        .collect()
+});
+
+#[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
-    ($key:literal, $name:literal, $initials:literal $(, $alias:literal)*) => {
-        Entry { key: $key, name: $name, initials: $initials, aliases: &[$($alias),*] }
+    ($key:literal, $name:literal, $initials:literal) => {
+        Entry {
+            key: $key,
+            name: $name,
+            initials: $initials,
+            aliases: "",
+        }
     };
 }
-
-const NBA_TEAMS_V1: &[Entry] = &[
-    team!("atl", "Atlanta Hawks", "ATL", "hawks"),
-    team!("bos", "Boston Celtics", "BOS", "celtics"),
-    team!("bkn", "Brooklyn Nets", "BKN", "nets"),
-    team!("cha", "Charlotte Hornets", "CHA", "hornets"),
-    team!("chi", "Chicago Bulls", "CHI", "bulls"),
-    team!("cle", "Cleveland Cavaliers", "CLE", "cavaliers", "cavs"),
-    team!("dal", "Dallas Mavericks", "DAL", "mavericks", "mavs"),
-    team!("den", "Denver Nuggets", "DEN", "nuggets"),
-    team!("det", "Detroit Pistons", "DET", "pistons"),
-    team!("gsw", "Golden State Warriors", "GSW", "warriors"),
-    team!("hou", "Houston Rockets", "HOU", "rockets"),
-    team!("ind", "Indiana Pacers", "IND", "pacers"),
-    team!(
-        "lac",
-        "Los Angeles Clippers",
-        "LAC",
-        "la clippers",
-        "clippers"
-    ),
-    team!("lal", "Los Angeles Lakers", "LAL", "la lakers", "lakers"),
-    team!("mem", "Memphis Grizzlies", "MEM", "grizzlies"),
-    team!("mia", "Miami Heat", "MIA", "heat"),
-    team!("mil", "Milwaukee Bucks", "MIL", "bucks"),
-    team!(
-        "min",
-        "Minnesota Timberwolves",
-        "MIN",
-        "timberwolves",
-        "wolves"
-    ),
-    team!("nop", "New Orleans Pelicans", "NOP", "pelicans"),
-    team!("nyk", "New York Knicks", "NYK", "knicks"),
-    team!("okc", "Oklahoma City Thunder", "OKC", "thunder"),
-    team!("orl", "Orlando Magic", "ORL", "magic"),
-    team!("phi", "Philadelphia 76ers", "PHI", "76ers", "sixers"),
-    team!("phx", "Phoenix Suns", "PHX", "suns"),
-    team!(
-        "por",
-        "Portland Trail Blazers",
-        "POR",
-        "trail blazers",
-        "blazers"
-    ),
-    team!("sac", "Sacramento Kings", "SAC", "kings"),
-    team!("sas", "San Antonio Spurs", "SAS", "spurs"),
-    team!("tor", "Toronto Raptors", "TOR", "raptors"),
-    team!("uta", "Utah Jazz", "UTA", "jazz"),
-    team!("was", "Washington Wizards", "WAS", "wizards"),
-];
 
 #[cfg(any(test, feature = "test-support"))]
 const SYNTHETIC_TEAMS: &[Entry] = &[
@@ -104,7 +77,10 @@ fn team(league: &str, text: &str) -> Option<Team> {
     let value = teams().find(|entry| {
         text == iptv_search::fold(entry.name)
             || text.eq_ignore_ascii_case(entry.initials)
-            || entry.aliases.contains(&text)
+            || entry
+                .aliases
+                .split('|')
+                .any(|alias| !alias.is_empty() && text == alias)
     })?;
     Some(Team {
         key: TeamKey(format!("{NBA}:{}", value.key)),
@@ -127,7 +103,7 @@ pub(super) fn alias_words(league: &LeagueKey, participants: &[Team]) -> Vec<Stri
             && let Some(key) = participant.key.0.strip_prefix("nba:")
             && let Some(entry) = teams().find(|entry| entry.key == key)
         {
-            for alias in entry.aliases {
+            for alias in entry.aliases.split('|').filter(|alias| !alias.is_empty()) {
                 words.extend(iptv_search::tokens(alias));
             }
         }
