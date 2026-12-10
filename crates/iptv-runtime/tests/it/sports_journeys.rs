@@ -266,7 +266,7 @@ fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
     app.publish(&listings, [MatchKind::TvgId; CHANNELS], NOW);
 
     let snapshot = block_on(app.owner.query_sports(
-        Interval::new(NOW, NOW + PROGRAMS * HALF_HOUR).unwrap(),
+        Interval::new(NOW + 1, NOW + PROGRAMS * HALF_HOUR).unwrap(),
         NOW + 1,
         InspectionControl::default(),
     ))
@@ -275,6 +275,7 @@ fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
     assert_eq!(snapshot.events.len(), 1);
     assert_eq!(snapshot.options.len(), 1);
     assert_eq!(snapshot.options[0].option.channel.channel, last);
+    assert_eq!(snapshot.options[0].option.airing.start(), NOW);
     assert_eq!(snapshot.options[0].option.status, WatchStatus::Confirmed);
 }
 

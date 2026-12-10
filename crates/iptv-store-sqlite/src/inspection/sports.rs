@@ -43,6 +43,17 @@ impl Store {
         {
             return Ok(Err(InspectionError::InvalidRequest));
         }
+        // Retained history before the window cannot affect these listings,
+        // except for the last programme that starts at or before its edge.
+        let program_query = format!(
+            "SELECT p.start, p.stop, substr(p.title,1,?6), substr(p.category,1,?6),
+                    p.flags, length(p.title)
+             FROM epg_bindings b JOIN epg_programs p ON p.channel_id=b.epg_channel_id
+             WHERE b.source_id=?1 AND b.channel_key=?4 AND p.stop>?2 AND p.start<?3
+               AND {}
+             ORDER BY p.start LIMIT ?5",
+            crate::epg_window::seek("b.epg_channel_id")
+        );
         self.read_snapshot(|store| {
             let mut ids = match scope(store, query)? {
                 Ok(value) => value,
@@ -91,6 +102,7 @@ impl Store {
                     hard_blocks: store.guide_blocks(source)?,
                     output: &mut output,
                     retain: &retain,
+                    program_query: &program_query,
                     eligible: &mut eligible,
                 };
                 let limited = selected.len() > remaining;
@@ -268,6 +280,7 @@ struct Collect<'a> {
     feeds: BTreeMap<FeedId, FeedEvidence>,
     output: &'a mut SportsEvidence,
     retain: &'a dyn Fn(&str, &str) -> bool,
+    program_query: &'a str,
     eligible: &'a mut bool,
     hard_blocks: iptv_core::organization::Blocks,
 }
@@ -413,18 +426,12 @@ impl Collect<'_> {
         let offset = self
             .store
             .channel_guide_offset_seconds(self.source, selected.key.content.as_str())?;
-        let mut statement = self.store.conn.prepare_cached(
-            "SELECT p.start, p.stop, substr(p.title,1,?6), substr(p.category,1,?6),
-                    p.flags, length(p.title)
-             FROM epg_bindings b JOIN epg_programs p ON p.channel_id=b.epg_channel_id
-             WHERE b.source_id=?1 AND b.channel_key=?2 AND p.stop>?3 AND p.start<?4
-             ORDER BY p.start LIMIT ?5",
-        )?;
+        let mut statement = self.store.conn.prepare_cached(self.program_query)?;
         let mut rows = statement.query(params![
             self.source.0,
-            selected.key.content.as_str(),
             self.window.from.saturating_sub(offset),
             self.window.to.saturating_sub(offset),
+            selected.key.content.as_str(),
             MAX_CHANNEL_PROGRAMS as i64 + 1,
             MAX_TITLE as i64,
         ])?;
