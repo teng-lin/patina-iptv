@@ -402,12 +402,16 @@ mocks: `tools/mock-xtream.py` (Xtream API), `tools/mock-live-cuts.py`
 ## Movies, series and parental controls
 
 **Movies** and **Shows** in the navigation rail open the on-demand catalog
-provided by Xtream Codes or Stalker sources. Filter by playlist/category, search
+provided by Xtream Codes, Stalker or Emby sources. Filter by playlist/category, search
 by title and choose a sort order. Details show available metadata, seasons and
 episodes; Continue watching restores saved progress. Episode playback can
 continue into the next season. Availability and metadata depend on the provider.
 M3U imports remain channel playlists; Patina does not guess a movie catalog
 from channel names or URL extensions.
+
+To connect Emby, select **Emby server** under **Add playlist** and enter the
+server address, username and password. Pick a movie or episode in **Movies**
+or **Shows** to play or resume it. Patina sends playback progress back to Emby.
 
 **Continue watching** and **Recently added**, below Live TV in the rail, list
 movies and series from every enabled playlist in one place; the app still

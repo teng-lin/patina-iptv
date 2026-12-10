@@ -46,6 +46,7 @@ pub(crate) fn source_id(config: &SourceConfig) -> String {
         ),
         SourceConfig::M3u(m) => format!("m3u\n{}", m.location.expose().trim()),
         SourceConfig::Stalker(_) => "stalker".to_owned(),
+        SourceConfig::Emby(x) => format!("emby\n{}\n{}", x.server_url, x.username.expose()),
     };
     fnv(&identity)
 }

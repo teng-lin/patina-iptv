@@ -14,6 +14,7 @@ pub enum SourceKind {
     M3u,
     Xtream,
     Stalker,
+    Emby,
 }
 
 impl SourceKind {
@@ -23,6 +24,7 @@ impl SourceKind {
             Self::M3u => "m3u",
             Self::Xtream => "xt",
             Self::Stalker => "st",
+            Self::Emby => "em",
         }
     }
 }
@@ -64,6 +66,7 @@ impl Source {
             SourceConfig::M3u(_) => SourceKind::M3u,
             SourceConfig::Xtream(_) => SourceKind::Xtream,
             SourceConfig::Stalker(_) => SourceKind::Stalker,
+            SourceConfig::Emby(_) => SourceKind::Emby,
         }
     }
 }
@@ -75,6 +78,7 @@ pub enum SourceConfig {
     M3u(M3uSourceConfig),
     Xtream(XtreamCredentials),
     Stalker(StalkerCredentials),
+    Emby(EmbyCredentials),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -115,6 +119,34 @@ pub struct StalkerCredentials {
     pub password: Option<Secret>,
 }
 
+/// The server address and authenticated account for a personal media source.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EmbyCredentials {
+    pub server_url: String,
+    pub username: Secret,
+    pub device_id: String,
+    pub auth: EmbyAuth,
+}
+
+impl fmt::Debug for EmbyCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EmbyCredentials").finish_non_exhaustive()
+    }
+}
+
+/// Passwords exist only while adding or editing a source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmbyAuth {
+    SignIn {
+        password: Secret,
+    },
+    Session {
+        user_id: String,
+        server_id: String,
+        token: Secret,
+    },
+}
+
 /// A category (Xtream/Stalker) or group-title (M3U).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
@@ -144,6 +176,8 @@ pub enum StreamLocator {
     },
     /// Resolve with the Stalker session: static `cmd` or `create_link`.
     Stalker { cmd: String, link: StalkerLinkFlags },
+    /// Negotiate a fresh media stream using the source session.
+    Emby { item_id: String },
 }
 
 /// The two Stalker row flags that decide whether `create_link` is needed.

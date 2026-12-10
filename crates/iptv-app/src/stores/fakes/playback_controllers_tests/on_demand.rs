@@ -46,6 +46,7 @@ fn sample_vod(title: &str) -> (Playing, PlaySource) {
             title: title.to_owned(),
             progress: Progress::default(),
             details: Details {
+                backdrop: None,
                 incarnation: "inc-1".to_owned(),
                 item: crate::stores::fakes::vod::card("m-1"),
                 episodes: vec![],
@@ -208,7 +209,7 @@ fn on_demand_observe_applies_resume_ms_once_and_flush_handles_disposed_owner() {
             assert_eq!(main.resume_ms.get_untracked(), Some(25_000));
 
             // flush(ended=false) while resume_ms is still pending must NOT clear resume_ms.
-            on_demand::flush(ui, fx.player, false);
+            on_demand::flush(ui, fx.player, on_demand::Flush::Checkpoint);
             assert_eq!(main.resume_ms.get_untracked(), Some(25_000));
 
             // Valid observe clears resume_ms BEFORE issuing seek_to(25_000).
@@ -222,13 +223,13 @@ fn on_demand_observe_applies_resume_ms_once_and_flush_handles_disposed_owner() {
 
             // flush(ended=true) clears pending resume_ms even before first tick.
             main.resume_ms.set(Some(12_000));
-            on_demand::flush(ui, fx.player, true);
+            on_demand::flush(ui, fx.player, on_demand::Flush::Ended);
             assert_eq!(main.resume_ms.get_untracked(), None);
 
             // Disposed owner: flush(ui, player, true) is a clean no-op.
             let p = fx.player;
             fx.dispose();
-            on_demand::flush(ui, p, true);
+            on_demand::flush(ui, p, on_demand::Flush::Ended);
         })
     });
 }

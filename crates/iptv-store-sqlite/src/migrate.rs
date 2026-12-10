@@ -173,10 +173,17 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "one_favorites_order",
         sql: include_str!("../migrations/0029_one_favorites_order.sql"),
     },
+    Migration {
+        version: 30,
+        name: "emby_source",
+        sql: include_str!("../migrations/0030_emby_source.sql"),
+    },
 ];
 
 /// The schema version this build writes.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
+
+const EMBY_SOURCE_MIGRATION: u32 = 30;
 
 const BOOKKEEPING: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY NOT NULL,
@@ -241,6 +248,19 @@ pub(crate) fn migrate_to(conn: &mut Connection, target: u32, now: i64) -> Result
     if found >= target {
         return Ok(found);
     }
+    if found < EMBY_SOURCE_MIGRATION && target >= EMBY_SOURCE_MIGRATION {
+        // Replacing the referenced sources table must not cascade deletes.
+        // Restore this connection's setting on success or failure.
+        let foreign_keys: bool = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+        conn.pragma_update(None, "foreign_keys", false)?;
+        let result = apply(conn, target, now, true);
+        conn.pragma_update(None, "foreign_keys", foreign_keys)?;
+        return result;
+    }
+    apply(conn, target, now, false)
+}
+
+fn apply(conn: &mut Connection, target: u32, now: i64, check_foreign_keys: bool) -> Result<u32> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(BOOKKEEPING)?;
     // Another connection may have migrated while we waited for the lock.
@@ -249,6 +269,11 @@ pub(crate) fn migrate_to(conn: &mut Connection, target: u32, now: i64) -> Result
         .iter()
         .filter(|m| m.version > current && m.version <= target)
     {
+        let before = if check_foreign_keys && migration.version == EMBY_SOURCE_MIGRATION {
+            Some(foreign_key_violations(&tx)?)
+        } else {
+            None
+        };
         let applied = tx.execute_batch(migration.sql).and_then(|()| {
             if migration.version == 27 {
                 neutral_m3u_labels(&tx)?;
@@ -262,11 +287,33 @@ pub(crate) fn migrate_to(conn: &mut Connection, target: u32, now: i64) -> Result
             version: migration.version,
             source,
         })?;
+        if let Some(before) = before
+            && foreign_key_violations(&tx)? != before
+        {
+            return Err(StoreError::SchemaCorrupt(
+                "source migration changed foreign key references".into(),
+            ));
+        }
     }
     let reached = current.max(target);
     tx.pragma_update(None, "user_version", reached)?;
     tx.commit()?;
     Ok(reached)
+}
+
+type ForeignKeyViolation = (String, Option<i64>, String, i64);
+
+// Preserve legacy orphan rows while detecting broken references introduced
+// by replacing the sources table.
+fn foreign_key_violations(conn: &Connection) -> rusqlite::Result<Vec<ForeignKeyViolation>> {
+    let mut query = conn.prepare("PRAGMA foreign_key_check")?;
+    let mut violations = query
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    violations.sort_unstable();
+    Ok(violations)
 }
 
 // Old imports did not retain title provenance. A title explicitly equal to

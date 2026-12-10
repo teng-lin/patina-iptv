@@ -23,6 +23,7 @@ pub(crate) fn source_kind_slug(kind: SourceKind) -> &'static str {
         SourceKind::M3u => "m3u",
         SourceKind::Xtream => "xtream",
         SourceKind::Stalker => "stalker",
+        SourceKind::Emby => "emby",
     }
 }
 
@@ -31,6 +32,7 @@ pub(crate) fn source_kind_from(slug: &str) -> Result<SourceKind> {
         "m3u" => SourceKind::M3u,
         "xtream" => SourceKind::Xtream,
         "stalker" => SourceKind::Stalker,
+        "emby" => SourceKind::Emby,
         _ => return Err(StoreError::InvalidData("sources.kind".into())),
     })
 }
@@ -89,6 +91,7 @@ pub(crate) fn stream_to_json(stream: &StreamLocator) -> String {
             stream_id,
             container_extension,
         } => json!({"t": "xtream", "stream_id": stream_id, "ext": container_extension}),
+        StreamLocator::Emby { item_id } => json!({"t": "emby", "item_id": item_id}),
         StreamLocator::Stalker { cmd, link } => json!({
             "t": "stalker",
             "cmd": cmd,
@@ -112,6 +115,9 @@ pub(crate) fn stream_from_json(text: &str) -> Result<StreamLocator> {
         Some("xtream") => StreamLocator::Xtream {
             stream_id: v.get("stream_id").and_then(Value::as_u64).ok_or_else(bad)?,
             container_extension: str_field("ext"),
+        },
+        Some("emby") => StreamLocator::Emby {
+            item_id: str_field("item_id").ok_or_else(bad)?,
         },
         Some("stalker") => StreamLocator::Stalker {
             cmd: str_field("cmd").ok_or_else(bad)?,

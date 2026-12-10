@@ -449,7 +449,9 @@ fn apply_step(ui: nsh_core::prelude::Owner, step: MultiviewStep) {
             crate::root::play_bar::hide(ui);
             crate::root::search::open_to_pick(ui);
         }
-        Outcome::Retry(surface) => crate::playback::player::retry_surface(ui, surface),
+        Outcome::Retry(surface) => {
+            crate::playback::player::retry_surface(ui, surface, Default::default())
+        }
         Outcome::FullScreen => {
             log::info!("iptv multiview: a tile full screen, the grid waits");
             if crate::root::chrome::keys_shown(ui) {

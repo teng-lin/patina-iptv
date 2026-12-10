@@ -34,6 +34,7 @@ pub fn kind(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::M3u => tr("M3U playlist"),
         SourceKind::Xtream => tr("Xtream Codes"),
+        SourceKind::Emby => tr("Emby server"),
         SourceKind::Stalker => tr("Stalker portal"),
     }
 }
@@ -90,7 +91,10 @@ pub fn summary(p: &Playlist) -> String {
         (true, false) => tr("Saved copy of a file"),
         (false, _) => kind(p.kind),
     };
-    let mut parts = vec![kind.to_owned(), channels(p.channels)];
+    let mut parts = vec![kind.to_owned()];
+    if p.kind != SourceKind::Emby {
+        parts.push(channels(p.channels));
+    }
     if !p.policy.enabled {
         parts.push(tr("Disabled").to_owned());
     }
@@ -105,14 +109,29 @@ pub(crate) fn status(
     now: i64,
     offset_minutes: impl Fn(i64) -> i32 + Copy,
 ) -> (String, bool) {
+    let source_failure = |kind| {
+        if p.kind == SourceKind::Emby
+            && matches!(
+                kind,
+                ImportErrorKind::AuthFailed | ImportErrorKind::AccountRejected
+            )
+        {
+            tr("Emby sign-in expired. Edit the source and enter your password again.")
+        } else {
+            stored_failure(kind)
+        }
+    };
     // A failure, and since when the channels still shown are.
     let failed = |failure: String| {
-        let kept = p.updated_at.map(|at| {
-            trf(
-                "showing the channels from {when}",
-                &[("when", (&when(at, now, offset_minutes)).into())],
-            )
-        });
+        let kept = p
+            .updated_at
+            .filter(|_| p.kind != SourceKind::Emby)
+            .map(|at| {
+                trf(
+                    "showing the channels from {when}",
+                    &[("when", (&when(at, now, offset_minutes)).into())],
+                )
+            });
         match kept {
             Some(kept) => format!("{failure} · {kept}"),
             None => failure,
@@ -133,7 +152,7 @@ pub(crate) fn status(
         // The store's kind is the more precise one, once recorded.
         Some(PlaylistActivity::Failed(f)) => {
             let why = match p.failed {
-                Some((kind, _)) if kind != ImportErrorKind::Other => stored_failure(kind),
+                Some((kind, _)) if kind != ImportErrorKind::Other => source_failure(kind),
                 _ => failure(f),
             };
             (
@@ -145,7 +164,7 @@ pub(crate) fn status(
             (Some((kind, _)), _) => (
                 failed(trf(
                     "Last refresh failed: {reason}",
-                    &[("reason", stored_failure(kind).into())],
+                    &[("reason", source_failure(kind).into())],
                 )),
                 true,
             ),
@@ -263,7 +282,7 @@ pub fn choose_file(linked: bool, can_link: bool) -> &'static str {
 pub fn details_title(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::M3u => tr("Playlist link"),
-        SourceKind::Xtream => tr("Server and login"),
+        SourceKind::Xtream | SourceKind::Emby => tr("Server and login"),
         SourceKind::Stalker => tr("Portal and MAC address"),
     }
 }

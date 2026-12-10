@@ -429,6 +429,7 @@ mod linux {
                 .unwrap();
             runtime.block_on(async {
                 let source = PlaySource {
+                    timeline_offset_ms: 0,
                     public_only: true,
                     allow_https_downgrade: false,
                     url: "https://stream.example.test/generated.ts".to_owned(),

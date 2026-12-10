@@ -13,6 +13,7 @@ pub struct Timeline {
     pub duration_ms: Option<u64>,
     pub seekable: bool,
     pub seek_id: u64,
+    pub observed: bool,
 }
 impl Timeline {
     /// Old observations queued before the latest seek cannot move the thumb back.
@@ -31,6 +32,7 @@ impl Timeline {
             .duration_ms
             .map_or(position_ms, |duration| position_ms.min(duration));
         self.seekable = seekable;
+        self.observed = true;
         true
     }
     pub fn seek_to(&mut self, ms: u64) -> Option<Seek> {

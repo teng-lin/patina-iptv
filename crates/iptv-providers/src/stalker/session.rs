@@ -551,10 +551,12 @@ impl StalkerSession {
                 Some(url) => Ok(Resolve::Play(url)),
                 None => self.create_link(cmd, vod, None).map(Resolve::CreateLink),
             },
-            StreamLocator::Xtream { .. } => Err(StalkerError::with_text(
-                StalkerErrorKind::Portal,
-                Some("not a Stalker stream".into()),
-            )),
+            StreamLocator::Xtream { .. } | StreamLocator::Emby { .. } => {
+                Err(StalkerError::with_text(
+                    StalkerErrorKind::Portal,
+                    Some("not a Stalker stream".into()),
+                ))
+            }
         }
     }
 }

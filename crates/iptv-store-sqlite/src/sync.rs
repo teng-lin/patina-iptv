@@ -656,6 +656,23 @@ fn validate_synced_source(src: &SyncedSource) -> bool {
                 && src.credentials.contains_key("username")
                 && src.credentials.contains_key("password")
         }
+        "emby" => {
+            let valid_api = obj
+                .get("server_url")
+                .and_then(|v| v.as_str())
+                .is_some_and(|url| iptv_providers::emby::Client::new(url, "").is_ok());
+            valid_api
+                && ["user_id", "server_id", "device_id"].iter().all(|name| {
+                    obj.get(*name)
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|id| !id.is_empty())
+                })
+                && ["username", "token"].iter().all(|name| {
+                    src.credentials
+                        .get(*name)
+                        .is_some_and(|value| !value.is_empty())
+                })
+        }
         "stalker" => {
             let portal_ok = obj
                 .get("portal_url")

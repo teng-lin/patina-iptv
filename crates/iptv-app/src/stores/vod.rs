@@ -39,6 +39,8 @@ pub(crate) enum VodMessage {
     DetailsUnavailable,
     PlaybackUnavailable,
     CapacityFull,
+    EmbySignIn,
+    EmbyUnreachable,
     ReadyForNext,
 }
 
@@ -49,6 +51,8 @@ impl VodMessage {
             Self::DetailsUnavailable => "vod.details_unavailable",
             Self::PlaybackUnavailable => "vod.playback_unavailable",
             Self::CapacityFull => "vod.capacity_full",
+            Self::EmbySignIn => "vod.emby_sign_in",
+            Self::EmbyUnreachable => "vod.emby_unreachable",
             Self::ReadyForNext => "vod.ready_for_next",
         }
     }
@@ -59,6 +63,8 @@ impl VodMessage {
             "vod.details_unavailable" => Some(Self::DetailsUnavailable),
             "vod.playback_unavailable" => Some(Self::PlaybackUnavailable),
             "vod.capacity_full" => Some(Self::CapacityFull),
+            "vod.emby_sign_in" => Some(Self::EmbySignIn),
+            "vod.emby_unreachable" => Some(Self::EmbyUnreachable),
             "vod.ready_for_next" => Some(Self::ReadyForNext),
             _ => None,
         }
@@ -123,6 +129,7 @@ pub(crate) struct VodCatalogView {
 pub(crate) struct VodHeroView {
     pub(crate) card: Option<Card>,
     pub(crate) seasons_count: Option<usize>,
+    pub(crate) backdrop: Option<(Key, String)>,
 }
 
 /// Details-screen and episode-list facts.
@@ -152,20 +159,24 @@ pub(crate) trait VodPort {
     fn reserve_viewing(&self, surface: usize, source: SourceId) -> bool;
     fn queued_progress(&self, query: &ListQuery) -> Option<BoxFuture<()>>;
     fn list(&self, query: ListQuery, await_progress: bool) -> BoxFuture<Result<ListPage, ()>>;
-    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>>;
+    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, VodMessage>>;
     fn vod_preview(
         &self,
         key: Key,
         cancel: iptv_import::CancelToken,
     ) -> BoxFuture<Result<Details, ()>>;
     fn vod_is_incarnation(&self, source: i64, incarnation: String) -> BoxFuture<Result<bool, ()>>;
-    fn vod_retry_details(&self, key: Key, incarnation: String) -> BoxFuture<Result<Details, ()>>;
+    fn vod_retry_details(
+        &self,
+        key: Key,
+        incarnation: String,
+    ) -> BoxFuture<Result<Details, VodMessage>>;
     fn vod_play(
         &self,
         details: Details,
         key: Key,
         restart: bool,
-    ) -> BoxFuture<Result<(Playing, PlaySource), ()>>;
+    ) -> BoxFuture<Result<(Playing, PlaySource), VodMessage>>;
     fn vod_target(&self, key: &Key) -> Target;
     fn refresh_playlist(&self, source: SourceId);
 }
@@ -390,19 +401,17 @@ impl VodStore {
                     .and_then(|key| s.cards.iter().find(|c| &c.key == key))
                     .cloned()
             };
-            let seasons_count = s
-                .details
-                .as_ref()
-                .or_else(|| {
-                    s.preview
-                        .as_ref()
-                        .filter(|d| s.focused.as_ref() == Some(&d.item.key))
-                })
-                .filter(|d| d.item.key.kind == Kind::Series)
-                .map(|d| d.seasons().len());
+            let metadata = s.details.as_ref().or_else(|| {
+                s.preview
+                    .as_ref()
+                    .filter(|d| s.focused.as_ref() == Some(&d.item.key))
+            });
             VodHeroView {
                 card,
-                seasons_count,
+                seasons_count: metadata
+                    .filter(|d| d.item.key.kind == Kind::Series)
+                    .map(|d| d.seasons().len()),
+                backdrop: metadata.and_then(|d| Some((d.item.key.clone(), d.backdrop.clone()?))),
             }
         })
     }
@@ -1173,7 +1182,7 @@ impl VodStore {
                             }
                             return;
                         }
-                        Err(()) => Err(()),
+                        Err(()) => Err(VodMessage::PlaybackUnavailable),
                     };
                     if !self.is_live() {
                         return;
@@ -1189,9 +1198,9 @@ impl VodStore {
                                 &incarnation,
                                 VodMessage::PlaybackUnavailable.tag(),
                             ),
-                            Err(()) => {
+                            Err(message) => {
                                 s.fail(
-                                    VodMessage::PlaybackUnavailable.tag(),
+                                    message.tag(),
                                     Operation::Play {
                                         item: item.clone(),
                                         key: key.clone(),
@@ -1253,10 +1262,7 @@ impl VodStore {
                 }
                 match result {
                     Ok(details) => s.show_details(details),
-                    Err(()) => s.fail(
-                        VodMessage::DetailsUnavailable.tag(),
-                        Operation::Details(key),
-                    ),
+                    Err(message) => s.fail(message.tag(), Operation::Details(key)),
                 }
             });
             if failed {
@@ -1388,9 +1394,9 @@ impl VodStore {
                         self.screen.update(|s| s.hand_to_player());
                     }
                 }
-                Err(()) => {
+                Err(message) => {
                     self.screen.update(|s| {
-                        s.fail(VodMessage::PlaybackUnavailable.tag(), failed);
+                        s.fail(message.tag(), failed);
                     });
                     not_played();
                 }

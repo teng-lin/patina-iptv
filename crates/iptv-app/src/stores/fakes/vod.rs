@@ -10,7 +10,10 @@ use iptv_core::vod::{
 use iptv_library::SourceId;
 use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 
-use crate::stores::{ports::BoxFuture, vod::VodPort};
+use crate::stores::{
+    ports::BoxFuture,
+    vod::{VodMessage, VodPort},
+};
 
 #[derive(Default)]
 pub(crate) struct FakeVodState {
@@ -110,7 +113,7 @@ impl VodPort for FakeVodPort {
             }
         })
     }
-    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>> {
+    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, VodMessage>> {
         let mut state = self.0.borrow_mut();
         let item = state.cards.iter().find(|card| card.key == key).cloned();
         let pending = state.details_reply.take();
@@ -119,12 +122,13 @@ impl VodPort for FakeVodPort {
                 let _ = pending.await;
             }
             item.map(|item| Details {
+                backdrop: None,
                 incarnation: "synthetic".into(),
                 item,
                 episodes: Vec::new(),
                 resume_episode: None,
             })
-            .ok_or(())
+            .ok_or(VodMessage::DetailsUnavailable)
         })
     }
     fn vod_preview(
@@ -132,7 +136,8 @@ impl VodPort for FakeVodPort {
         key: Key,
         _cancel: iptv_import::CancelToken,
     ) -> BoxFuture<Result<Details, ()>> {
-        self.vod_details(key)
+        let details = self.vod_details(key);
+        Box::pin(async move { details.await.map_err(|_| ()) })
     }
     fn vod_is_incarnation(
         &self,
@@ -141,16 +146,20 @@ impl VodPort for FakeVodPort {
     ) -> BoxFuture<Result<bool, ()>> {
         Box::pin(async { Ok(true) })
     }
-    fn vod_retry_details(&self, _key: Key, _incarnation: String) -> BoxFuture<Result<Details, ()>> {
-        Box::pin(async { Err(()) })
+    fn vod_retry_details(
+        &self,
+        _key: Key,
+        _incarnation: String,
+    ) -> BoxFuture<Result<Details, VodMessage>> {
+        Box::pin(async { Err(VodMessage::DetailsUnavailable) })
     }
     fn vod_play(
         &self,
         _details: Details,
         _key: Key,
         _restart: bool,
-    ) -> BoxFuture<Result<(Playing, PlaySource), ()>> {
-        Box::pin(async { Err(()) })
+    ) -> BoxFuture<Result<(Playing, PlaySource), VodMessage>> {
+        Box::pin(async { Err(VodMessage::PlaybackUnavailable) })
     }
     fn vod_target(&self, key: &Key) -> Target {
         Target::live(key.source, key.id.as_str())

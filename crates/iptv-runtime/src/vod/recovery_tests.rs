@@ -125,6 +125,7 @@ fn xtream_movie_and_episode_resolution_checks_public_accounts_and_keeps_lan_orig
             // Seed only metadata and the locator: no HTTP connection or playback
             // URL is cached, including for the public example.test account.
             let details = Details {
+                backdrop: None,
                 incarnation: store.source_incarnation(source).unwrap(),
                 item: store.vod_card(&parent).unwrap().unwrap(),
                 episodes: vec![],

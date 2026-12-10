@@ -307,9 +307,11 @@ impl NetClient {
         let method = match request.method {
             Method::Get => reqwest::Method::GET,
             Method::Post => reqwest::Method::POST,
+            Method::Delete => reqwest::Method::DELETE,
         };
         Ok(Prepared {
             public_only: request.public_only,
+            same_origin_only: request.same_origin_only,
             allow_https_downgrade: false,
             #[cfg(debug_assertions)]
             allow_private_fixture: self.config.allow_private_fixture,

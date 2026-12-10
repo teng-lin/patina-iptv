@@ -259,7 +259,7 @@ playlists	root/playlists.rs	summary#1	crate::time::wall_unix
 playlists	root/playlists.rs	summary#2	call crate::host::offset_minutes
 playlists	shell/app.rs	ready_app#1	skip-branch
 playlists	shell/app.rs	ready_app#6	skip-branch
-playlists	shell/app.rs	ready_app#8	skip-branch
+playlists	shell/app.rs	ready_app#9	skip-branch
 playlists	shell/back.rs	go_back#14	false
 playlists	shell/input/modal_actions.rs	apply#13	skip-branch
 playlists	shell/overlays.rs	Overlay::is_open#13	false
@@ -339,6 +339,7 @@ vod	root/vod.rs	open_shelf#1	skip-branch
 vod	root/vod.rs	return_from_player#1	false
 vod	root/vod.rs	returns_to#1	propagate-absence
 vod	root/vod.rs	where_watched#1	false
+vod	shell/app.rs	ready_app#7	skip-branch
 vod	shell/back.rs	go_back#6	false
 vod	shell/input/modal_actions.rs	apply#1	skip-branch
 vod	shell/overlays.rs	Overlay::is_open#5	false
@@ -346,7 +347,7 @@ window-set	shell/app.rs	guide_layer#1	panic
 wizard	root/wizard.rs	is_open_untracked#1	false
 wizard	root/wizard.rs	open_add#1	skip-branch
 wizard	root/wizard.rs	open_first_run#1	skip-branch
-wizard	shell/app.rs	ready_app#7	skip-branch
+wizard	shell/app.rs	ready_app#8	skip-branch
 wizard	shell/back.rs	bind_back#2	false
 wizard	shell/back.rs	go_back#5	false
 wizard	shell/input/guide_actions.rs	apply#1	skip-branch

@@ -197,6 +197,8 @@ pub struct Details {
     /// Opaque provider-source incarnation fences queued playback/progress after edits.
     pub incarnation: String,
     pub item: Card,
+    /// Artwork suited to the title details header.
+    pub backdrop: Option<String>,
     pub episodes: Vec<Episode>,
     /// The last episode watched, kept by content identity across app restarts.
     pub resume_episode: Option<Key>,

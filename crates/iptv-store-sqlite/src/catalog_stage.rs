@@ -50,6 +50,7 @@ pub struct CatalogStage {
     checkpoint: Option<[i64; 4]>,
     pub(crate) ready: bool,
     pub(crate) counts: CatalogCounts,
+    pub(crate) provider_progress_at: Option<i64>,
     pub(crate) on_demand_errors: sources::OnDemandErrors,
 }
 fn invalid(s: &str) -> StoreError {
@@ -152,7 +153,15 @@ impl CatalogStage {
         // search index are needed in the private stage.
         conn.execute_batch(include_str!("../migrations/0001_provider_data.sql"))?;
         conn.execute_batch(
-            "ALTER TABLE vod ADD COLUMN episode_numbers TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE vod ADD COLUMN episode_numbers TEXT NOT NULL DEFAULT '[]';
+             CREATE TABLE provider_progress (
+                 kind TEXT NOT NULL,
+                 content_id TEXT NOT NULL,
+                 position_ms INTEGER NOT NULL,
+                 duration_ms INTEGER,
+                 completed INTEGER NOT NULL,
+                 PRIMARY KEY(kind,content_id)
+             ) WITHOUT ROWID",
         )?;
         Ok(Self {
             path,
@@ -163,9 +172,15 @@ impl CatalogStage {
             checkpoint: None,
             ready: false,
             counts: CatalogCounts::default(),
+            provider_progress_at: None,
             on_demand_errors: Default::default(),
         })
     }
+    /// Fence server progress against newer local playback checkpoints.
+    pub fn set_provider_progress_time(&mut self, started_at: i64) {
+        self.provider_progress_at = Some(started_at);
+    }
+
     /// The movie and series lists this import could not download (kind
     /// only), recorded with its publication in the same transaction.
     pub fn set_on_demand_errors(
@@ -359,6 +374,28 @@ impl CatalogSink for CatalogStage {
         self.checkpoint = None;
         Ok(())
     }
+    fn provider_progress(
+        &mut self,
+        kind: iptv_core::vod::Kind,
+        id: &iptv_providers::ContentId,
+        progress: iptv_core::vod::Progress,
+    ) -> std::result::Result<(), SinkError> {
+        let cap = |ms: u64| ms.min(i64::MAX as u64) as i64;
+        self.db()
+            .execute(
+                "INSERT OR REPLACE INTO provider_progress VALUES (?1,?2,?3,?4,?5)",
+                rusqlite::params![
+                    kind.name(),
+                    id.as_str(),
+                    cap(progress.position_ms),
+                    progress.duration_ms.map(cap),
+                    progress.completed
+                ],
+            )
+            .map_err(|error| sink_error(error.into()))?;
+        Ok(())
+    }
+
     fn finish(&mut self) -> std::result::Result<(), SinkError> {
         self.complete().map_err(sink_error)
     }

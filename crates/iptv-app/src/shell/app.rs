@@ -291,7 +291,11 @@ fn ready_app(
             }),
             play_vod: std::rc::Rc::new(move |playing, source, full_screen| {
                 if ui.is_live() {
-                    crate::playback::on_demand::flush(ui, main_player, false);
+                    crate::playback::on_demand::flush(
+                        ui,
+                        main_player,
+                        crate::playback::on_demand::Flush::Checkpoint,
+                    );
                     player::play_vod(ui, playing, source, full_screen);
                 }
             }),
@@ -470,11 +474,16 @@ fn ready_app(
                     store.open_import();
                 }
             }),
-            on_playlist_added: std::rc::Rc::new(move || {
+            on_playlist_added: std::rc::Rc::new(move |browse| {
                 if let Some(playlists) = ui.run(WindowSet::lookup).main(|main| main.playlists) {
                     playlists.close();
                 }
                 crate::root::settings_screen::close(ui);
+                if let Some(kind) = browse
+                    && let Some(vod) = ui.run(WindowSet::lookup).main(|main| main.vod)
+                {
+                    vod.open(kind);
+                }
             }),
             ask_before_leaving: std::rc::Rc::new(move || {
                 crate::wiring::navigation::ask_before_leaving(ui)

@@ -34,6 +34,15 @@ pub use iptv_core::add_playlist::{
 };
 use std::fmt;
 
+/// The available library to open after adding an Emby source.
+pub fn emby_destination(counts: ImportCounts) -> Option<iptv_core::vod::Kind> {
+    if counts.movies > 0 {
+        Some(iptv_core::vod::Kind::Movie)
+    } else {
+        (counts.series > 0).then_some(iptv_core::vod::Kind::Series)
+    }
+}
+
 /// What the user is adding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum PlaylistKind {
@@ -41,15 +50,17 @@ pub enum PlaylistKind {
     M3uFile,
     Xtream,
     Stalker,
+    Emby,
 }
 
 impl PlaylistKind {
     /// Type-list order.
-    pub const ALL: [PlaylistKind; 4] = [
+    pub const ALL: [PlaylistKind; 5] = [
         PlaylistKind::M3uUrl,
         PlaylistKind::M3uFile,
         PlaylistKind::Xtream,
         PlaylistKind::Stalker,
+        PlaylistKind::Emby,
     ];
 
     /// The form's fields, in focus order.
@@ -59,6 +70,7 @@ impl PlaylistKind {
             PlaylistKind::M3uUrl => &[PlaylistUrl, Name, EpgUrl],
             PlaylistKind::M3uFile => &[PlaylistFile, Name, EpgUrl],
             PlaylistKind::Xtream => &[Server, Username, Password, Name, EpgUrl],
+            PlaylistKind::Emby => &[Server, Username, Password],
             PlaylistKind::Stalker => &[PortalUrl, Mac, Name, EpgUrl],
         }
     }
@@ -73,7 +85,7 @@ impl PlaylistKind {
         match self {
             PlaylistKind::M3uUrl => Field::PlaylistUrl,
             PlaylistKind::M3uFile => Field::PlaylistFile,
-            PlaylistKind::Xtream => Field::Server,
+            PlaylistKind::Xtream | PlaylistKind::Emby => Field::Server,
             PlaylistKind::Stalker => Field::PortalUrl,
         }
     }
@@ -82,7 +94,7 @@ impl PlaylistKind {
     /// M3U credentials live inside the URL.
     fn auth_field(self) -> Field {
         match self {
-            PlaylistKind::Xtream => Field::Username,
+            PlaylistKind::Xtream | PlaylistKind::Emby => Field::Username,
             PlaylistKind::Stalker => Field::Mac,
             other => other.source_field(),
         }
@@ -414,6 +426,7 @@ pub enum WizardExit {
     /// The playlist from import `id` is ready.
     Added {
         id: ImportId,
+        counts: ImportCounts,
     },
     Dismissed,
 }
@@ -617,10 +630,10 @@ impl Wizard {
                 }
                 _ => None,
             },
-            Step::Succeeded { id, .. } => match event {
+            Step::Succeeded { id, counts } => match event {
                 WizardEvent::Ok | WizardEvent::Back | WizardEvent::Tap(Target::Done) => {
                     self.step = Step::Closed;
-                    Some(WizardEffect::Close(WizardExit::Added { id }))
+                    Some(WizardEffect::Close(WizardExit::Added { id, counts }))
                 }
                 _ => None,
             },
@@ -888,6 +901,9 @@ impl Wizard {
             .fields()
             .iter()
             .filter_map(|f| {
+                if self.kind == PlaylistKind::Emby && *f == Field::Password {
+                    return None;
+                }
                 validate_field(*f, self.values.get(*f))
                     .err()
                     .map(|e| (*f, e))
@@ -933,6 +949,11 @@ impl Wizard {
                 username: SecretText::new(text(Field::Username)),
                 password: SecretText::new(self.values.get(Field::Password)),
             },
+            PlaylistKind::Emby => DraftSource::Emby {
+                server: UrlText::new(text(Field::Server)),
+                username: SecretText::new(text(Field::Username)),
+                password: SecretText::new(self.values.get(Field::Password)),
+            },
             PlaylistKind::Stalker => DraftSource::Stalker {
                 portal: UrlText::new(text(Field::PortalUrl)),
                 mac: SecretText::new(
@@ -942,8 +963,17 @@ impl Wizard {
         };
         PlaylistDraft {
             source,
-            name: optional(Field::Name),
-            epg_url: optional(Field::EpgUrl).map(UrlText::new),
+            name: self
+                .kind
+                .has_field(Field::Name)
+                .then(|| optional(Field::Name))
+                .flatten(),
+            epg_url: self
+                .kind
+                .has_field(Field::EpgUrl)
+                .then(|| optional(Field::EpgUrl))
+                .flatten()
+                .map(UrlText::new),
         }
     }
 
@@ -1036,7 +1066,7 @@ mod tests {
             PlaylistKind::M3uFile => {
                 w.handle(E::FilePicked(Some("/sdcard/Download/synthetic.m3u".into())));
             }
-            PlaylistKind::Xtream => {
+            PlaylistKind::Xtream | PlaylistKind::Emby => {
                 set(&mut w, Server, "http://panel.example.test:8080");
                 set(&mut w, Username, "synthetic-user");
                 set(&mut w, Password, "s3cret-pass");
@@ -1230,6 +1260,8 @@ mod tests {
         }
         assert_eq!(w.focus(), Some(Target::Back));
         w.handle(E::Up);
+        assert_eq!(w.focus(), Some(Target::Kind(PlaylistKind::Emby)));
+        w.handle(E::Up);
         assert_eq!(w.focus(), Some(Target::Kind(PlaylistKind::Stalker)));
         w.handle(E::Up);
         assert_eq!(w.focus(), Some(Target::Kind(PlaylistKind::Xtream)));
@@ -1241,7 +1273,7 @@ mod tests {
 
     #[test]
     fn each_type_opens_its_own_fields_on_the_first_one() {
-        let expected: [(PlaylistKind, &[Field]); 4] = [
+        let expected: [(PlaylistKind, &[Field]); 5] = [
             (PlaylistKind::M3uUrl, &[PlaylistUrl, Name, EpgUrl]),
             (PlaylistKind::M3uFile, &[PlaylistFile, Name, EpgUrl]),
             (
@@ -1249,6 +1281,7 @@ mod tests {
                 &[Server, Username, Password, Name, EpgUrl],
             ),
             (PlaylistKind::Stalker, &[PortalUrl, Mac, Name, EpgUrl]),
+            (PlaylistKind::Emby, &[Server, Username, Password]),
         ];
         for (kind, fields) in expected {
             assert_eq!(kind.fields(), fields);
@@ -1447,7 +1480,9 @@ mod tests {
             w.handle(E::Tap(Target::Kind(kind)));
             assert_eq!(submit(&mut w), None);
             for field in kind.fields() {
-                let expected = field.is_required().then_some(FieldError::Required);
+                let needs_password = kind != PlaylistKind::Emby || *field != Field::Password;
+                let expected =
+                    (field.is_required() && needs_password).then_some(FieldError::Required);
                 assert_eq!(w.error(*field), expected, "{kind:?} {field:?}");
             }
             assert_eq!(w.step(), Step::Form);
@@ -1733,7 +1768,7 @@ mod tests {
         assert_eq!(w.handle(E::Up), None);
         assert_eq!(
             w.handle(E::Ok),
-            Some(WizardEffect::Close(WizardExit::Added { id }))
+            Some(WizardEffect::Close(WizardExit::Added { id, counts }))
         );
         assert_eq!(w.step(), Step::Closed);
     }
@@ -1749,7 +1784,7 @@ mod tests {
         w.handle(E::Succeeded { id, counts });
         assert_eq!(
             w.handle(E::Back),
-            Some(WizardEffect::Close(WizardExit::Added { id }))
+            Some(WizardEffect::Close(WizardExit::Added { id, counts }))
         );
     }
 

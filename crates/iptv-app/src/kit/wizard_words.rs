@@ -12,6 +12,7 @@ pub fn kind_title(kind: PlaylistKind) -> &'static str {
         PlaylistKind::M3uFile => tr("Playlist file"),
         PlaylistKind::Xtream => tr("Xtream Codes login"),
         PlaylistKind::Stalker => tr("Stalker portal"),
+        PlaylistKind::Emby => tr("Emby server"),
     }
 }
 
@@ -20,6 +21,7 @@ pub fn kind_detail(kind: PlaylistKind) -> &'static str {
         PlaylistKind::M3uUrl => tr("An M3U or M3U8 address starting with http:// or https://"),
         PlaylistKind::M3uFile => tr("An M3U file saved on this device"),
         PlaylistKind::Xtream => tr("A server address with a username and password"),
+        PlaylistKind::Emby => tr("Movies and shows from your Emby server"),
         PlaylistKind::Stalker => tr("A portal address and the MAC address it knows this device by"),
     }
 }
@@ -36,6 +38,10 @@ pub fn label(field: Field) -> &'static str {
         Field::Name => tr("Name"),
         Field::EpgUrl => tr("Guide link"),
     }
+}
+
+pub(crate) fn emby_password_hint() -> &'static str {
+    tr("Leave empty if the account has no password")
 }
 
 /// Shown in an empty field and as the text entry's placeholder.
@@ -117,11 +123,19 @@ pub fn stage(progress: Option<ImportProgress>) -> String {
 }
 
 pub fn counts(c: iptv_presentation::wizard::ImportCounts) -> String {
-    let mut parts = vec![trf(
+    let channels = trf(
         "{channels, plural, one {# channel} other {# channels}} in \
          {groups, plural, one {# group} other {# groups}}",
         &[("channels", c.channels.into()), ("groups", c.groups.into())],
-    )];
+    );
+    std::iter::once(channels)
+        .chain(on_demand_counts(c))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub(crate) fn on_demand_counts(c: iptv_presentation::wizard::ImportCounts) -> Vec<String> {
+    let mut parts = Vec::new();
     if c.movies > 0 {
         parts.push(trf(
             "{count, plural, one {# film} other {# films}}",
@@ -134,7 +148,7 @@ pub fn counts(c: iptv_presentation::wizard::ImportCounts) -> String {
             &[("count", c.series.into())],
         ));
     }
-    parts.join(" · ")
+    parts
 }
 
 #[cfg(test)]

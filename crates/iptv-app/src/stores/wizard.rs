@@ -60,7 +60,7 @@ pub(crate) struct WizardHooks {
     pub(crate) restore_availability: Rc<dyn Fn() -> (bool, bool)>,
     pub(crate) request_restore: Rc<dyn Fn()>,
     pub(crate) request_sync: Rc<dyn Fn()>,
-    pub(crate) on_playlist_added: Rc<dyn Fn()>,
+    pub(crate) on_playlist_added: Rc<dyn Fn(Option<iptv_core::vod::Kind>)>,
     pub(crate) ask_before_leaving: Rc<dyn Fn() -> bool>,
 }
 
@@ -238,7 +238,7 @@ impl WizardStore {
             self.deps().cancel_import(id, false);
         }
         self.deps().parental_content_closed();
-        (self.hooks().on_playlist_added)();
+        (self.hooks().on_playlist_added)(None);
         self.open.set(None);
     }
 
@@ -395,8 +395,11 @@ impl WizardStore {
             WizardEffect::Close(exit) => {
                 self.deps().parental_content_closed();
                 log::info!("iptv wizard: closed ({exit:?})");
-                if let WizardExit::Added { .. } = exit {
-                    (self.hooks().on_playlist_added)();
+                if let WizardExit::Added { counts, .. } = exit {
+                    let browse = (self.kind() == Some(PlaylistKind::Emby))
+                        .then(|| iptv_presentation::wizard::emby_destination(counts))
+                        .flatten();
+                    (self.hooks().on_playlist_added)(browse);
                 }
                 self.open.set(None);
             }
@@ -727,7 +730,7 @@ mod tests {
                     s3.restore_requested.set(s3.restore_requested.get() + 1);
                 }),
                 request_sync: Rc::new(|| {}),
-                on_playlist_added: Rc::new(move || {
+                on_playlist_added: Rc::new(move |_| {
                     s4.playlist_added.set(s4.playlist_added.get() + 1);
                 }),
                 ask_before_leaving: Rc::new(move || {

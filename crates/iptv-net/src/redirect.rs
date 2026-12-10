@@ -19,6 +19,7 @@ use crate::error::from_reqwest;
 #[derive(Clone)]
 pub(crate) struct Prepared {
     pub public_only: bool,
+    pub same_origin_only: bool,
     /// Opt-in for media stream requests only; login/API callers leave this false.
     pub allow_https_downgrade: bool,
     #[cfg(debug_assertions)]
@@ -129,6 +130,9 @@ pub(crate) async fn execute(
                 "redirect to {} is not allowed",
                 origin(&next)
             )));
+        }
+        if p.same_origin_only && next.origin() != initial_origin {
+            return Err(redirect("cross-origin API redirect is not allowed".into()));
         }
         if next.origin() != initial_origin {
             p.public_only = true;

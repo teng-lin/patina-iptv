@@ -331,6 +331,24 @@ pub(super) fn hero(store: VodStore, touch: TouchHook, size: Scale) -> View {
         .gap(move || size.px(12.0))
         .test_id("vod-focused-metadata")
         .child(when(
+            move || store.hero().backdrop.is_some(),
+            move || {
+                view()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(
+                        image(crate::kit::content_image::vod_source(move || {
+                            store.hero().backdrop
+                        }))
+                        .absolute()
+                        .inset_0()
+                        .object_fit(ResizeMode::Cover),
+                    )
+                    .child(view().absolute().inset_0().bg(crate::tint(0, 172)))
+            },
+        ))
+        .child(when(
             move || !store.chrome().has_details,
             move || {
                 view()
@@ -417,8 +435,9 @@ fn poster(
                             card().is_some_and(|c| c.poster.as_ref().is_some_and(|p| !p.is_empty()))
                         },
                         move || {
-                            let source = crate::kit::content_image::source(move || {
-                                card().and_then(|c| c.poster).unwrap_or_default()
+                            let source = crate::kit::content_image::vod_source(move || {
+                                let card = card()?;
+                                Some((card.key, card.poster?))
                             });
                             image(source)
                                 .absolute()

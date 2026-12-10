@@ -295,12 +295,13 @@ impl Runtime {
             .inspection
             .drain_workers(deadline.saturating_duration_since(crate::time::Instant::now()));
         let cast_drained = self.drain_cast(deadline);
+        let vod_drained = self.drain_vod_sessions(deadline);
         // Detached local tasks can retain this Runtime after the root closes.
         // Retire services now, rather than waiting for its last Rc to drop.
         self.store.retire();
         self.inspection.clear();
         self.repairs.borrow_mut().clear();
-        drained && probes_drained && cast_drained
+        drained && probes_drained && cast_drained && vod_drained
     }
 
     pub fn bind_browser(&self, observe: impl Fn() -> BrowserState + 'static) {

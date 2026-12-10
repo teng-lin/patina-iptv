@@ -401,7 +401,11 @@ fn field_row(
             ui_kit::body(size, move || {
                 let value = shown_value(field, &state().0);
                 if value.is_empty() {
-                    words::placeholder(field).to_owned()
+                    if field == Field::Password && store.kind() == Some(PlaylistKind::Emby) {
+                        words::emby_password_hint().to_owned()
+                    } else {
+                        words::placeholder(field).to_owned()
+                    }
                 } else {
                     value
                 }
@@ -641,10 +645,17 @@ fn processing(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
 }
 
 fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
+    let emby = move || store.kind() == Some(PlaylistKind::Emby);
     let counts = move || {
         store
             .succeeded_counts()
-            .map(words::counts)
+            .map(|counts| {
+                if emby() {
+                    words::on_demand_counts(counts).join(" · ")
+                } else {
+                    words::counts(counts)
+                }
+            })
             .unwrap_or_default()
     };
     let size = Scale::new();
@@ -659,8 +670,20 @@ fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
             size,
             setup_view::intro(
                 size,
-                || tr("Playlist added"),
-                || tr("The guide now shows its channels."),
+                move || {
+                    if emby() {
+                        words::kind_title(PlaylistKind::Emby)
+                    } else {
+                        tr("Playlist added")
+                    }
+                },
+                move || {
+                    if emby() {
+                        words::kind_detail(PlaylistKind::Emby)
+                    } else {
+                        tr("The guide now shows its channels.")
+                    }
+                },
             ),
             view()
                 .gap(move || size.px(12.0))
@@ -671,7 +694,20 @@ fn succeeded(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                             kit,
                             touch,
                             size,
-                            || tr("Watch"),
+                            move || {
+                                if emby() {
+                                    match store
+                                        .succeeded_counts()
+                                        .and_then(iptv_presentation::wizard::emby_destination)
+                                    {
+                                        Some(iptv_core::vod::Kind::Movie) => tr("Movies"),
+                                        Some(iptv_core::vod::Kind::Series) => tr("Shows"),
+                                        _ => tr("Done"),
+                                    }
+                                } else {
+                                    tr("Watch")
+                                }
+                            },
                             move || focused(store, kit, done),
                             move || store.send(WizardEvent::Tap(done)),
                         )

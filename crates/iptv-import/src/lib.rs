@@ -34,6 +34,7 @@ mod cancel;
 mod catalog;
 mod catalog_sink;
 mod ctx;
+mod emby;
 mod epg;
 mod error;
 mod fetch;
@@ -115,6 +116,7 @@ async fn import_source_impl<'a, F: Fetch, P: ProgressSink>(
     ctx.check()?;
     let catalog = match config {
         SourceConfig::M3u(c) => m3u::import_m3u(&mut ctx, c).await,
+        SourceConfig::Emby(c) => emby::import(&mut ctx, c).await,
         SourceConfig::Xtream(c) => xtream::import_xtream(&mut ctx, c, options).await,
         SourceConfig::Stalker(c) => stalker::import_stalker(&mut ctx, c, options).await,
     }?;
@@ -145,7 +147,7 @@ pub(crate) fn validate_stream(
         StreamLocator::Stalker { cmd, link } => {
             iptv_providers::stalker::static_playback_url(cmd, *link)
         }
-        StreamLocator::Xtream { .. } => None,
+        StreamLocator::Xtream { .. } | StreamLocator::Emby { .. } => None,
     };
     if let Some(url) = url {
         iptv_providers::content_url::validate(&url).map_err(|_| {

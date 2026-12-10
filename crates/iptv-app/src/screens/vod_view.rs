@@ -18,6 +18,12 @@ mod empty;
 
 fn format_message(message: VodMessage) -> &'static str {
     match message {
+        VodMessage::EmbySignIn => {
+            tr("Emby sign-in expired. Edit the source and enter your password again.")
+        }
+        VodMessage::EmbyUnreachable => {
+            tr("Cannot reach the Emby server. Check the connection and try again.")
+        }
         VodMessage::LoadFailed => tr("On-demand library could not be loaded"),
         VodMessage::DetailsUnavailable => {
             tr("Details unavailable; refresh the playlist and try again")

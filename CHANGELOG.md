@@ -9,6 +9,8 @@ is below 1.0, a minor release may change behavior.
 
 ### Added
 
+- Add an Emby server from Add playlist to watch its movies and shows in Patina.
+  Resume positions and watched status sync with Emby.
 - Support for XZ-compressed XMLTV program guides and M3U playlists (`.xml.xz`,
   `.m3u.xz`), detected automatically from the file contents.
 

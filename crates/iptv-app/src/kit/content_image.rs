@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+use iptv_core::vod::Key;
 use iptv_import::Fetch;
 use iptv_runtime::network::{Client, Network};
 use std::sync::Arc;
@@ -150,32 +151,87 @@ async fn download(net: &Client, url: &str) -> Option<String> {
     let mut request = iptv_providers::HttpRequest::get(url);
     request.public_only = true;
     let response = net.fetch(request).await.ok()?;
-    if !response.is_success() || !acceptable_dimensions(&response.body) {
+    response
+        .is_success()
+        .then(|| encode(&response.body))
+        .flatten()
+}
+
+fn encode(bytes: &[u8]) -> Option<String> {
+    if !acceptable_dimensions(bytes) {
         return None;
     }
     // All native SVG paths use nsh_core::svg: its resolver resolves neither
     // external URLs/files nor embedded image hrefs. Data URIs preserve SVG.
     Some(format!(
         "data:image/octet-stream;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(response.body)
+        base64::engine::general_purpose::STANDARD.encode(bytes)
     ))
 }
 /// A recycled view changes its URL reactively; a late response must never
 /// overwrite the new channel's artwork. Queueing and network work are bounded.
 pub(crate) fn source(url: impl Fn() -> String + 'static) -> impl Fn() -> String {
+    image_source(move || (None, url()))
+}
+
+/// Resolve provider artwork in the context of the title's source.
+pub(crate) fn vod_source(
+    artwork: impl Fn() -> Option<(Key, String)> + 'static,
+) -> impl Fn() -> String {
+    image_source(move || {
+        artwork().map_or_else(
+            || (None, String::new()),
+            |(key, reference)| (Some(key), reference),
+        )
+    })
+}
+
+fn image_source(input: impl Fn() -> (Option<Key>, String) + 'static) -> impl Fn() -> String {
     let shown = signal(no_logo());
     let generation = signal(0u64);
+    let requested = stored(None);
     effect(move || {
-        let url = url();
+        let request = input();
+        if requested.with(|previous| previous.as_ref() == Some(&request)) {
+            return;
+        }
+        let (key, url) = request.clone();
+        requested.replace(Some(request));
         let current = generation.get_untracked().wrapping_add(1);
         generation.set(current);
-        let cached = cache().get(&url);
+        let remote_artwork = key.filter(|_| url.starts_with("emby-artwork:"));
+        let cached = if remote_artwork.is_none() {
+            cache().get(&url)
+        } else {
+            None
+        };
         if let Some(value) = cached {
             shown.set(value);
             return;
         }
         shown.set(no_logo());
-        if url.len() > 16 * 1024 || !(url.starts_with("http://") || url.starts_with("https://")) {
+        if url.len() > 16 * 1024 {
+            return;
+        }
+        if let Some(key) = remote_artwork {
+            drop(spawn(async move {
+                let Ok(_turn) = permits().acquire().await else {
+                    return;
+                };
+                if generation.get_untracked() != current {
+                    return;
+                }
+                let runtime = crate::wiring::runtime_owner::runtime();
+                if let Some(bytes) = runtime.vod_emby_artwork(key, url).await
+                    && generation.get_untracked() == current
+                    && let Some(value) = encode(&bytes)
+                {
+                    shown.set(value);
+                }
+            }));
+            return;
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
             return;
         }
         let (tx, rx) = oneshot::channel();

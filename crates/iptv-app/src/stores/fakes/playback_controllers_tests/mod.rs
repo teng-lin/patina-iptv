@@ -160,7 +160,7 @@ impl FixtureStores {
                     restore_availability: Rc::new(|| (false, false)),
                     request_restore: Rc::new(|| {}),
                     request_sync: Rc::new(|| {}),
-                    on_playlist_added: Rc::new(|| {}),
+                    on_playlist_added: Rc::new(|_| {}),
                     ask_before_leaving: Rc::new(|| false),
                 },
             );

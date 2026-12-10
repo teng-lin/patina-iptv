@@ -21,7 +21,10 @@ pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
         return false;
     }
     let mut command = None;
-    stream.timeline.update(|t| command = t.seek_to(ms));
+    let offset = vod_offset(native_player);
+    stream
+        .timeline
+        .update(|t| command = t.seek_to(ms.max(offset)));
     if let Some(command) = command {
         crate::playback::interruption::viewer_acted(ui);
         if stream.finished.get_untracked() {
@@ -35,9 +38,9 @@ pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
         stream.seek.set(Some(iptv_player_mpv::SeekProps {
             token: stream.token.get_untracked(),
             id: command.id,
-            ms: command.ms,
+            ms: command.ms.saturating_sub(offset),
         }));
-        flush(ui, native_player, false);
+        flush(ui, native_player, Flush::Checkpoint);
         true
     } else {
         false
@@ -70,10 +73,13 @@ pub fn observe(
     if surface != 0 || !stream.accepts_native(Some(token)) || !active(ui) {
         return;
     }
+    let offset = vod_offset(player);
+    let position = ms.saturating_add(offset);
+    let duration_ms = duration_ms.map(|ms| ms.saturating_add(offset));
     let mut accepted = false;
     stream
         .timeline
-        .update(|t| accepted = t.observe(seek_id, ms, duration_ms, seekable));
+        .update(|t| accepted = t.observe(seek_id, position, duration_ms, seekable));
     if !accepted {
         return;
     }
@@ -88,34 +94,53 @@ pub fn observe(
     }
     // A source which has not yet accepted its restored position must not erase it.
     if stream.resume_ms.get_untracked().is_none() {
-        flush(ui, player, false);
+        flush(ui, player, Flush::Checkpoint);
     }
 }
-pub(crate) fn flush(owner: Owner, player: crate::playback::player::Player, ended: bool) {
+/// When to take a final playback sample and release a server session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flush {
+    Checkpoint,
+    Ended,
+    Close,
+}
+
+pub(crate) fn flush(owner: Owner, player: crate::playback::player::Player, action: Flush) {
     let stream = player.main();
-    if !stream.accepts_native(None) {
-        return;
+    let ended = action == Flush::Ended || stream.finished.try_get().unwrap_or(false);
+    let sample =
+        if stream.accepts_native(None) && (ended || stream.resume_ms.get_untracked().is_none()) {
+            let timeline = stream.timeline.get_untracked();
+            let waiting_for_emby = !timeline.observed
+                && player.vod.with_untracked(|active| {
+                    active.as_ref().is_some_and(|(_, source)| {
+                        iptv_providers::emby::is_authenticated_stream(source)
+                    })
+                });
+            if ended {
+                stream.resume_ms.set(None);
+            }
+            (!waiting_for_emby).then(|| timeline.progress(ended))
+        } else {
+            None
+        };
+    if sample.is_some() || (action == Flush::Close && player.vod.try_get().is_some()) {
+        crate::root::vod::observe(owner, player, sample, ended, action == Flush::Close);
     }
-    let ended = ended || stream.finished.get_untracked();
-    if stream.resume_ms.get_untracked().is_some() {
-        if !ended {
-            return;
-        }
-        // A short unseekable stream may end before its first timeline tick.
-        stream.resume_ms.set(None);
-    }
-    let progress = stream.timeline.get_untracked().progress(ended);
-    crate::root::vod::observe(
-        owner,
-        player,
-        progress.position_ms,
-        progress.duration_ms,
-        ended,
-    );
-    if let Some((job, source)) = player.recorded.get_untracked() {
+    if let Some(progress) = sample
+        && let Some((job, source)) = player.recorded.get_untracked()
+    {
         // This method queues the write immediately; disposal cannot lose the last point.
         crate::wiring::runtime_owner::runtime().save_recording_progress(job.id, &source, progress);
     }
+}
+
+fn vod_offset(player: crate::playback::player::Player) -> u64 {
+    player.vod.with_untracked(|active| {
+        active
+            .as_ref()
+            .map_or(0, |(_, source)| source.timeline_offset_ms)
+    })
 }
 
 pub fn title(owner: Owner) -> Option<String> {

@@ -326,12 +326,12 @@ fn request_json(request: &HttpRequest, idle_ms: u64) -> String {
         .collect();
     serde_json::json!({
         "url": request.url,
-        "method": match request.method { Method::Get => "GET", Method::Post => "POST" },
+        "method": match request.method { Method::Get => "GET", Method::Post => "POST", Method::Delete => "DELETE" },
         "headers": headers,
         "body": request.body,
         "timeoutMs": request.timeout.map(|t| t.as_millis() as u64),
         "idleMs": idle_ms,
-        "redirect": if origin_bound(request) { "error" } else { "follow" },
+        "redirect": if request.same_origin_only || origin_bound(request) { "error" } else { "follow" },
     })
     .to_string()
 }

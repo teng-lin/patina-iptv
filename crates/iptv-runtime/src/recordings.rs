@@ -98,6 +98,7 @@ pub(crate) fn now() -> i64 {
 #[derive(Clone, PartialEq, Eq)]
 enum Account {
     Xtream(String, String),
+    Emby(String, String),
     Stalker(Vec<String>, String),
     // M3U cannot establish account equivalence. Conservatively share a budget.
     Unknown,
@@ -115,6 +116,12 @@ fn account(config: &SourceConfig) -> Account {
             endpoints.sort();
             Account::Stalker(endpoints, c.mac.expose().into())
         }
+        SourceConfig::Emby(c) => match &c.auth {
+            iptv_providers::model::EmbyAuth::Session {
+                server_id, user_id, ..
+            } => Account::Emby(server_id.clone(), user_id.clone()),
+            iptv_providers::model::EmbyAuth::SignIn { .. } => Account::Unknown,
+        },
         SourceConfig::M3u(_) => Account::Unknown,
     }
 }

@@ -126,7 +126,11 @@ pub(crate) fn hooks(ui: Owner, player: crate::playback::player::Player) -> Recor
         }),
         flush_on_demand: Rc::new(move || {
             if ui.is_live() {
-                crate::playback::on_demand::flush(ui, player, false);
+                crate::playback::on_demand::flush(
+                    ui,
+                    player,
+                    crate::playback::on_demand::Flush::Checkpoint,
+                );
             }
         }),
         play_recording: Rc::new(move |job, source, resume_ms| {

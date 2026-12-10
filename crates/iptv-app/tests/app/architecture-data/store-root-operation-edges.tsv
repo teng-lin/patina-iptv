@@ -1064,6 +1064,7 @@ shell/app.rs	stores::window::WindowSet.parental
 shell/app.rs	stores::window::WindowSet.player_windows
 shell/app.rs	stores::window::WindowSet.playlists
 shell/app.rs	stores::window::WindowSet.search
+shell/app.rs	stores::window::WindowSet.vod
 shell/app.rs	stores::window::WindowSet.wizard
 shell/app.rs	stores::wizard::WizardHooks
 shell/app.rs	stores::wizard::WizardStore
@@ -1344,6 +1345,7 @@ shell/ports/settings.rs	stores::settings_screen::SettingsPort
 shell/ports/updates.rs	stores::ports::BoxFuture
 shell/ports/updates.rs	stores::updates::UpdatesPort
 shell/ports/vod.rs	stores::ports::BoxFuture
+shell/ports/vod.rs	stores::vod::VodMessage
 shell/ports/vod.rs	stores::vod::VodPort
 shell/ports/wizard.rs	stores::ports::BoxFuture
 shell/ports/wizard.rs	stores::wizard::PickedPlaylistFile
