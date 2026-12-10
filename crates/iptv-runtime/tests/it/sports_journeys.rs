@@ -24,6 +24,7 @@ const FEED: FeedId = FeedId(1);
 const KEY: [u8; 32] = [0x65; 32];
 const ARENA: [&str; 2] = ["generated-1", "generated-2"];
 const FIRST: &str = "NBA: Northport vs Lake City";
+const NBA_BASKETBALL: &str = "NBA Basketball: Northport vs. Lake City";
 const NEXT: &str = "NBA: Northport vs Summit";
 const NON_SPORT: &str = "Generated Documentary";
 
@@ -118,7 +119,7 @@ impl App {
                         start,
                         stop,
                         title,
-                        broadcast: if title == FIRST || title == NEXT {
+                        broadcast: if [FIRST, NEXT, NBA_BASKETBALL].contains(&title) {
                             Broadcast::Live
                         } else {
                             Broadcast::Unknown
@@ -674,6 +675,143 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
         .is_none(),
         "a canceled preference must retire old taps"
     );
+}
+
+#[test]
+fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
+    use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team};
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+    };
+
+    let mut app = App::new();
+    app.catalog.channels[1].name = "NBA 7: Northport vs Lake City".to_owned();
+    common::replace(&mut app.store, app.source, &app.catalog);
+    app.publish(
+        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), NBA_BASKETBALL)],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = NOW + 360;
+    let prior = app.query(now);
+    let local_choice = prior
+        .options
+        .iter()
+        .find(|choice| choice.option.status == WatchStatus::Confirmed)
+        .unwrap();
+    let local_key = local_choice.option.event.clone();
+    let league = LeagueKey("nba".into());
+    let fixture = |id: &str, offset| FixtureRecord {
+        identity: FixtureRef {
+            provider: "espn".into(),
+            sport: "basketball".into(),
+            league: league.0.clone(),
+            event: id.into(),
+        },
+        event: Event {
+            key: EventKey(id.into()),
+            league: league.clone(),
+            participants: [("provider-away", "LC"), ("provider-home", "Northport")]
+                .map(|(key, name)| Team {
+                    key: TeamKey(key.into()),
+                    name: name.into(),
+                    initials: name.into(),
+                })
+                .into(),
+            interval: Interval::new(NOW + offset, NOW + 2 * HOUR + offset),
+            status: EventStatus::Live,
+            scores: Some([7, 12]),
+        },
+        roles: Vec::new(),
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: Vec::new(),
+        directory_logos: Vec::new(),
+    };
+    let first = fixture("generated-first", 120);
+    let remote_key = first.event.key.clone();
+    let scope =
+        FixtureWindow::new(league.clone(), Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
+    let publish_fixtures = |records| {
+        app.owner
+            .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                records,
+                FixtureCoverage::Partial,
+            ))));
+        app.owner
+            .set_sports_fixture_consent(FixtureConsent::OptedIn);
+        app.owner.set_sports_fixtures_visible(true);
+        block_on(app.owner.refresh_sports_fixtures(scope.clone(), now)).unwrap();
+    };
+    publish_fixtures(vec![first.clone()]);
+    let joined = app.query(now);
+    assert_eq!(joined.fixture_coverage, FixtureCoverage::Partial);
+    assert_eq!(joined.links.canonical(&remote_key), Some(&local_key));
+    assert!(joined.fixture_event_keys().contains(&local_key));
+    let game = joined
+        .events
+        .iter()
+        .find(|event| event.key == local_key)
+        .unwrap();
+    assert_eq!(game.scores, Some([12, 7]));
+    let confirmed = joined
+        .options
+        .iter()
+        .find(|choice| {
+            choice.option.event == local_key && choice.option.status == WatchStatus::Confirmed
+        })
+        .unwrap();
+    assert!(confirmed.can_dismiss());
+    assert_eq!(confirmed.option.airing.start(), NOW);
+    let approval = block_on(app.owner.revalidate_sports(
+        confirmed.clone(),
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap();
+    assert!(app.owner.sports_live_row(&approval, now).is_ok());
+    let hint = joined
+        .options
+        .iter()
+        .find(|choice| {
+            choice.option.event == local_key && choice.option.channel.channel == ARENA[1]
+        })
+        .unwrap();
+    assert_eq!(hint.option.status, WatchStatus::Possible);
+    assert!(!hint.can_dismiss());
+    assert!(!app.owner.sports_can_start_over(hint, now));
+    assert!(matches!(
+        block_on(
+            app.owner
+                .revalidate_sports(hint.clone(), now, InspectionControl::default())
+        ),
+        Err(InspectionError::StaleEvidence)
+    ));
+    let persisted = Store::open_encrypted(
+        app.directory.path().join("iptv.sqlite"),
+        &DatabaseKey::from_bytes(KEY),
+    )
+    .unwrap();
+    let saved = persisted.sports_fixture_approvals().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].review_revision, "auto-espn-v1");
+    assert_eq!(saved[0].airing.event, local_key.0);
+
+    let second = fixture("generated-second", 180);
+    let second_key = second.event.key.clone();
+    publish_fixtures(vec![first, second]);
+    let ambiguous = app.query(now);
+    assert_eq!(ambiguous.links.canonical(&remote_key), Some(&remote_key));
+    assert_eq!(ambiguous.links.canonical(&second_key), Some(&second_key));
+    assert!(
+        !ambiguous.options.iter().any(|choice| {
+            choice.option.event == remote_key || choice.option.event == second_key
+        })
+    );
+    assert!(ambiguous.options.iter().any(|choice| {
+        choice.option.event == local_key && choice.option.status == WatchStatus::Confirmed
+    }));
 }
 
 #[test]

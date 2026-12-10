@@ -9,7 +9,6 @@ use iptv_core::sports::{
     Access, AiringIdentity, AiringKind, Event, EventKey, EventStatus, Evidence, Interval,
     StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
 };
-use iptv_epg::Broadcast;
 use std::collections::BTreeMap;
 
 const MAX_DISCOVERY: usize = 2_000;
@@ -51,9 +50,7 @@ pub(super) fn project<E>(
     for (channel, incarnation, source_name, name) in evidence.unlisted_channels {
         // A channel label by itself can aid discovery when no listing is
         // published, but supplies no trustworthy date or broadcast window.
-        let Some(listing) =
-            directory::parse(&name, "", Broadcast::Unknown).filter(|value| !value.teams.is_empty())
-        else {
+        let Some(listing) = directory::channel_listing(&name) else {
             continue;
         };
         if snapshot.options.len() >= MAX_DISCOVERY {

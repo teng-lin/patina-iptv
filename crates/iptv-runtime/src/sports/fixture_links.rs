@@ -5,6 +5,8 @@ use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::BTreeMap;
 
+mod automatic;
+
 /// An assessor explicitly links this approved fixture reference and participant mapping
 /// to an already corroborated airing. No name match alone creates this authority.
 #[cfg(any(test, feature = "test-support"))]
@@ -47,16 +49,76 @@ impl FixtureLinkApproval {
     }
 }
 
+fn fresh_fixtures(fixtures: &fixtures::FixtureSnapshot) -> bool {
+    matches!(
+        fixtures.coverage,
+        fixtures::FixtureCoverage::Partial | fixtures::FixtureCoverage::Complete
+    )
+}
+
+fn automatic_candidates(
+    snapshot: &SportsSnapshot,
+    fixtures: &fixtures::FixtureSnapshot,
+    now: i64,
+) -> Vec<SportsFixtureApproval> {
+    if !fresh_fixtures(fixtures) {
+        return Vec::new();
+    }
+    let mut candidates = automatic::approvals(&fixtures.records, &snapshot.options, now);
+    candidates.retain(|candidate| {
+        !snapshot.fixture_approvals.iter().any(|reviewed| {
+            reviewed.review_revision != automatic::REVISION
+                && (reviewed.fixture == candidate.fixture
+                    || reviewed.airing.event == candidate.airing.event)
+        })
+    });
+    candidates
+}
+
+fn same_automatic_approval(left: &SportsFixtureApproval, right: &SportsFixtureApproval) -> bool {
+    left.fixture == right.fixture
+        && left.airing == right.airing
+        && left.fixture_teams == right.fixture_teams
+        && left.review_revision == right.review_revision
+}
+
+pub(super) fn pending_automatic_approvals(
+    snapshot: &SportsSnapshot,
+    fixtures: &fixtures::FixtureSnapshot,
+    now: i64,
+) -> Vec<SportsFixtureApproval> {
+    const APPROVAL_WRITE_LIMIT: usize = 256;
+    automatic_candidates(snapshot, fixtures, now)
+        .into_iter()
+        .filter(|candidate| {
+            !snapshot
+                .fixture_approvals
+                .iter()
+                .any(|saved| same_automatic_approval(saved, candidate))
+                && snapshot.options.iter().any(|option| {
+                    option.option.status == iptv_core::sports::WatchStatus::Confirmed
+                        && option
+                            .proof()
+                            .is_ok_and(|proof| proof.dismissal == candidate.airing)
+                })
+        })
+        .take(APPROVAL_WRITE_LIMIT)
+        .collect()
+}
+
 pub(super) fn project(
     snapshot: &mut SportsSnapshot,
     fixtures: fixtures::FixtureSnapshot,
     now: i64,
 ) {
     snapshot.fixture_coverage = fixtures.coverage;
-    let artwork_current = matches!(
-        fixtures.coverage,
-        fixtures::FixtureCoverage::Partial | fixtures::FixtureCoverage::Complete
-    );
+    let artwork_current = fresh_fixtures(&fixtures);
+    let candidates = automatic_candidates(snapshot, &fixtures, now);
+    let hints = if artwork_current {
+        automatic::name_hints(&fixtures.records, &snapshot.options)
+    } else {
+        Vec::new()
+    };
     let mut originals: BTreeMap<_, _> = snapshot
         .events
         .iter()
@@ -71,7 +133,7 @@ pub(super) fn project(
     let mut active = BTreeMap::<FixtureRef, Vec<&SportsFixtureApproval>>::new();
     let mut verified = Vec::new();
     let mut published_mappings = BTreeMap::new();
-    if fixtures.coverage == fixtures::FixtureCoverage::Complete {
+    if artwork_current {
         let airings: BTreeMap<&SportsDismissal, &SportsOption> = snapshot
             .options
             .iter()
@@ -81,7 +143,17 @@ pub(super) fn project(
                     .then_some((&proof.dismissal, option))
             })
             .collect();
-        for approval in &snapshot.fixture_approvals {
+        let reviewed = snapshot.fixture_approvals.iter().filter(|approval| {
+            approval.review_revision != automatic::REVISION
+                && (fixtures.coverage == fixtures::FixtureCoverage::Complete
+                    || approval.fixture.provider == "espn")
+        });
+        let auto = snapshot.fixture_approvals.iter().filter(|saved| {
+            candidates
+                .iter()
+                .any(|candidate| same_automatic_approval(saved, candidate))
+        });
+        for approval in reviewed.chain(auto) {
             let Some(local) = airings.get(&approval.airing) else {
                 continue;
             };
@@ -192,6 +264,16 @@ pub(super) fn project(
         option.canonical = Some(canonical.clone());
         option.option.event = canonical.clone();
     }
+    for mut hint in hints {
+        if let Some(canonical) = links.canonical(&hint.option.event) {
+            hint.option.event = canonical.clone();
+        }
+        if !snapshot.options.iter().any(|choice| {
+            choice.option.event == hint.option.event && choice.option.channel == hint.option.channel
+        }) {
+            snapshot.options.push(hint);
+        }
+    }
     for (key, event) in events {
         let selected = links.canonical(&key).unwrap_or(&key);
         if selected != &key {
@@ -262,11 +344,17 @@ fn verified_mapping<'a>(
     approval: &'a SportsFixtureApproval,
 ) -> Option<TeamMapping<'a>> {
     let proof = option.proof().ok()?;
+    let kickoff = record.event.interval?.start();
+    let aligned = if approval.review_revision == automatic::REVISION {
+        automatic::kickoff_matches(kickoff, proof.airing.start())
+    } else {
+        kickoff == proof.airing.start()
+    };
     if matches!(
         record.event.status,
         EventStatus::Canceled | EventStatus::Postponed
     ) || record.event.league != proof.event.league
-        || record.event.interval?.start() != proof.airing.start()
+        || !aligned
     {
         return None;
     }

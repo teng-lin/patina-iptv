@@ -17,7 +17,10 @@ pub(super) fn nominal_interval(league: &LeagueKey, kickoff: i64) -> Option<Inter
 }
 
 const LEAGUES: &[(&str, &[&str])] = &[
-    (NBA, &["nba", "national basketball association"]),
+    (
+        NBA,
+        &["nba basketball", "nba", "national basketball association"],
+    ),
     ("nfl", &["nfl", "national football league"]),
     ("mlb", &["mlb", "major league baseball"]),
     ("ncaaf", &["ncaaf", "college football"]),
@@ -100,9 +103,22 @@ fn team(league: &str, text: &str) -> Option<Team> {
     })
 }
 
-#[cfg(feature = "native")]
 pub(super) fn nba_team_from_name(name: &str) -> Option<Team> {
     team(NBA, &iptv_search::fold(name))
+}
+
+pub(super) fn channel_listing(name: &str) -> Option<Listing> {
+    let folded = iptv_search::fold(name);
+    let title = folded
+        .strip_prefix("nba ")
+        .and_then(|body| body.split_once(' '))
+        .filter(|(number, _)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map_or(folded.as_str(), |(_, names)| names);
+    parse(title, NBA, Broadcast::Unknown).filter(|listing| {
+        listing.teams.len() == 2 && !matches!(listing.kind, AiringKind::Replay | AiringKind::Studio)
+    })
 }
 
 pub(super) fn alias_words(league: &LeagueKey, participants: &[Team]) -> Vec<String> {

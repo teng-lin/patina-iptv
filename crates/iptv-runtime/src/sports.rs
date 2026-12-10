@@ -264,7 +264,11 @@ impl Runtime {
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<SportsSnapshot>> + use<> {
         let authorization = self.parental_snapshot();
+        let ledger_authorization = authorization.clone();
         let include_fixtures = self.sports_fixtures_enabled();
+        let ledger_control = control.clone();
+        let deadline =
+            crate::time::Instant::now() + control.timeout.min(crate::inspection::QUERY_DEADLINE);
         let guide = authorized_query(
             self,
             control,
@@ -315,17 +319,22 @@ impl Runtime {
             if !services.is_current() {
                 return Err(InspectionError::OwnerClosed);
             }
-            let fixture_data =
-                fixtures::FixtureWindow::new(LeagueKey(directory::NBA.to_owned()), window)
-                    .map(|scope| fixtures.get(&scope, now))
-                    .unwrap_or_default();
+            let fixture_scope =
+                fixtures::FixtureWindow::new(LeagueKey(directory::NBA.to_owned()), window);
+            let fixture_data = || {
+                fixture_scope
+                    .as_ref()
+                    .map(|scope| fixtures.get(scope, now))
+                    .unwrap_or_default()
+            };
+            let mut observed = fixture_data();
             let mut snapshot = match guide {
                 Ok(value) => value,
                 Err(
                     error @ (InspectionError::Storage
                     | InspectionError::Deadline
                     | InspectionError::Busy),
-                ) if fixture_data.coverage != fixtures::FixtureCoverage::Unsupported => {
+                ) if observed.coverage != fixtures::FixtureCoverage::Unsupported => {
                     // Public fixtures can still be shown without any local airing proof.
                     SportsSnapshot {
                         guide_read_error: Some(error),
@@ -335,7 +344,39 @@ impl Runtime {
                 Err(error) => return Err(error),
             };
             snapshot.window = Some(window);
-            fixture_links::project(&mut snapshot, fixture_data, now);
+            let approvals = fixture_links::pending_automatic_approvals(&snapshot, &observed, now);
+            if !approvals.is_empty() && crate::time::Instant::now() < deadline {
+                let canceled = ledger_control.cancel.clone();
+                let persisted = services.call(move |store| {
+                    if canceled.is_canceled() {
+                        return Ok(Vec::new());
+                    }
+                    store.upsert_automatic_sports_fixture_approvals(&approvals)?;
+                    store.sports_fixture_approvals()
+                });
+                match crate::inspection::guarded(&services, &ledger_control, deadline, async {
+                    persisted.await.map_err(|_| InspectionError::Storage)
+                })
+                .await
+                {
+                    Ok(saved) => snapshot.fixture_approvals = saved,
+                    Err(error @ (InspectionError::Canceled | InspectionError::OwnerClosed)) => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+                // Consent or observations can change during the owner write.
+                observed = fixture_data();
+                if !ledger_authorization.policy_current()
+                    || ledger_authorization
+                        .epoch
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        != ledger_authorization.at
+                {
+                    return Err(InspectionError::PermissionDenied);
+                }
+            }
+            fixture_links::project(&mut snapshot, observed, now);
             snapshot.events.sort_by(|a, b| {
                 (a.interval.is_none(), a.interval, &a.key).cmp(&(
                     b.interval.is_none(),
