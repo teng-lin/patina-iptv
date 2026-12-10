@@ -252,6 +252,7 @@ pub(crate) fn commit_sports_tile(ui: Owner, channel: usize, surface: usize) -> b
         if !crate::root::multiview::commit_sports_state(ui, state) {
             return false;
         }
+        crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
         crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
         crate::root::play_bar::hide(ui);
         crate::root::chrome::apply(

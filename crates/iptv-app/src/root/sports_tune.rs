@@ -56,6 +56,7 @@ struct PendingWork {
     ticket: u64,
     control: InspectionControl,
     stage: Option<Stage>,
+    displaced_main: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -91,22 +92,32 @@ pub(super) fn provide() {
 }
 
 pub(crate) fn cancel(ui: Owner) {
+    retire(ui, true);
+}
+
+fn retire(ui: Owner, restore: bool) -> Option<u64> {
     if !ui.is_live() {
-        return;
+        return None;
     }
-    let Some(pending) = ui.run(use_context::<Pending>) else {
-        return;
+    let pending = ui.run(use_context::<Pending>)?;
+    let work = pending.0.try_with(Option::take).flatten()?;
+    let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.is_current(work.ticket))?;
+    epoch.advance();
+    let owner = crate::wiring::runtime_owner::runtime();
+    owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
+    let displaced = if let Some(stage) = work.stage {
+        let released = owner.release_viewing_revision(stage.surface, stage.revision);
+        (released && stage.surface == 0).then_some(stage.prior_session)
+    } else {
+        work.displaced_main
     };
-    if let Some(ticket) = pending.0.try_with(Option::take).flatten()
-        && let Some(epoch) = LiveTuneEpoch::of(ui)
-        && epoch.is_current(ticket.ticket)
-    {
-        epoch.advance();
-        crate::wiring::runtime_owner::runtime()
-            .cancel_stream_resolution(StreamPurpose::SportsPreview);
-        if let Some(stage) = ticket.stage {
-            stage.abandon(ui, &crate::wiring::runtime_owner::runtime());
+    if restore {
+        if let Some(session) = displaced {
+            player::restore_after_sports_stage(ui, session);
         }
+        None
+    } else {
+        displaced
     }
 }
 
@@ -117,7 +128,8 @@ pub(crate) fn staged_on_main(ui: Owner) -> bool {
                 pending.0.try_with(|work| {
                     work.as_ref().is_some_and(|item| {
                         epoch.is_current(item.ticket)
-                            && item.stage.is_some_and(|stage| stage.surface == 0)
+                            && (item.displaced_main.is_some()
+                                || item.stage.is_some_and(|stage| stage.surface == 0))
                     })
                 }) == Some(true)
             })
@@ -136,7 +148,7 @@ pub(crate) fn retry(ui: Owner, surface: usize, choice: SportsOption, playback: P
     } else {
         Destination::ExistingTile(surface)
     };
-    choose(ui, choice, action, destination, move || {
+    choose(ui, choice, action, destination, true, move || {
         if let Some(store) = crate::root::sports::store(ui) {
             store.show_details(event, true);
             store.reload();
@@ -162,6 +174,7 @@ struct Request {
     choice: SportsOption,
     action: SportsPlaybackAction,
     destination: Destination,
+    reopen: bool,
     control: InspectionControl,
     rejected: Cell<Option<Box<dyn FnOnce()>>>,
 }
@@ -201,8 +214,12 @@ impl Request {
         if !self.current() {
             return;
         }
-        if let Some(stage) = pending.and_then(|work| work.stage) {
-            stage.abandon(self.ui, &self.owner);
+        if let Some(work) = pending {
+            if let Some(stage) = work.stage {
+                stage.abandon(self.ui, &self.owner);
+            } else if let Some(session) = work.displaced_main {
+                player::restore_after_sports_stage(self.ui, session);
+            }
         }
         if let Some(rejected) = self.rejected.take() {
             self.ui.run(rejected);
@@ -245,7 +262,7 @@ pub(crate) fn select(
     action: SportsPlaybackAction,
     rejected: impl FnOnce() + 'static,
 ) {
-    choose(ui, choice, action, Destination::Main, rejected);
+    choose(ui, choice, action, Destination::Main, false, rejected);
 }
 
 /// Whether this choice can be offered as another tile. Admission still
@@ -266,6 +283,7 @@ pub(crate) fn select_multiview(ui: Owner, choice: SportsOption, rejected: impl F
         choice,
         SportsPlaybackAction::WatchLive,
         Destination::NewTile,
+        false,
         rejected,
     );
 }
@@ -275,6 +293,7 @@ fn choose(
     choice: SportsOption,
     action: SportsPlaybackAction,
     destination: Destination,
+    force_reopen: bool,
     rejected: impl FnOnce() + 'static,
 ) {
     let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0) else {
@@ -283,7 +302,10 @@ fn choose(
     let Some(pending) = ui.run(use_context::<Pending>) else {
         return;
     };
-    cancel(ui);
+    // A succeeding choice replaces this surface's pending reservation.
+    // Reopening the old station now would race with that new admission.
+    let displaced_main = retire(ui, destination != Destination::Main);
+    let reopen = force_reopen || displaced_main.is_some();
     let ticket = epoch.advance();
     let owner = crate::wiring::runtime_owner::runtime();
     owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
@@ -293,6 +315,7 @@ fn choose(
             ticket,
             control: control.clone(),
             stage: None,
+            displaced_main,
         });
     });
     let request = Rc::new(Request {
@@ -304,6 +327,7 @@ fn choose(
         choice,
         action,
         destination,
+        reopen,
         control,
         rejected: Cell::new(Some(Box::new(rejected))),
     });
@@ -321,7 +345,7 @@ fn choose(
     // through the delay intended for opening a different stream.
     let likely_promotion =
         destination == Destination::Main && playing_action(ui, &request.choice) == Some(action);
-    if delay_ms == 0 || likely_promotion {
+    if delay_ms == 0 || reopen || likely_promotion {
         verify(request, None, Waits::default(), None);
     } else {
         ui.run(|| {
@@ -382,11 +406,7 @@ fn admit(
     };
     let ui = request.ui;
     let owner = &request.owner;
-    if untracked(|| crate::root::cast::is_busy(ui))
-        || owner.cast_target().is_some()
-        || crate::root::cast::local_blocked(ui)
-        || !player::allow_guide_channel(channel)
-    {
+    if !local_allowed(ui, owner, channel) {
         request.reject();
         return;
     }
@@ -408,6 +428,7 @@ fn admit(
         return;
     };
     if surface == 0
+        && !request.reopen
         && owner.parental_allowed(&target)
         && player::can_reuse_sports(ui, channel, playback, &authority, option)
     {
@@ -553,6 +574,13 @@ fn prompt(request: Rc<Request>, required: Target, mut waits: Waits, prepared: Op
     );
 }
 
+fn local_allowed(ui: Owner, owner: &Runtime, channel: usize) -> bool {
+    !untracked(|| crate::root::cast::is_busy(ui))
+        && owner.cast_target().is_none()
+        && !crate::root::cast::local_blocked(ui)
+        && player::allow_guide_channel(channel)
+}
+
 fn fullscreen(ui: Owner) {
     crate::root::chrome::apply(
         ui,
@@ -628,6 +656,7 @@ fn prepare(
         let ready = {
             let owner = &request.owner;
             stage.active(owner)
+                && local_allowed(ui, owner, selected.0)
                 && player::main_session(ui) == Some(stage.prior_session)
                 && request.selection(&admission) == Some(selected)
                 && request.destination.surface(ui, selected.0) == Some(stage.surface)

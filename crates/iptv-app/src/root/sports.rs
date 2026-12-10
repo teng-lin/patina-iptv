@@ -21,8 +21,6 @@ use crate::stores::sports::{
     SportsStore,
 };
 
-const HOURS: i64 = 3600;
-
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
 

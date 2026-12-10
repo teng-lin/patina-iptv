@@ -227,6 +227,49 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
 }
 
 #[test]
+fn a_new_sports_watch_replaces_pending_preparation_without_reopening_the_prior_channel() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, false);
+    let app = &mut fixture.app;
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    select(app);
+    wait_open(app, before);
+    let opens = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
+
+    open_rail_item(app, "Sports");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let preparation = iptv_app::hold_source_preparation();
+    select(app);
+    step(
+        app.wait_outside("the first Sports transport is preparing", WAIT, || {
+            preparation.wait_entered(Duration::ZERO)
+        }),
+    );
+
+    step(app.press_key("enter"));
+    drop(preparation);
+    step(app.run_for(DELAY));
+    step(
+        app.wait_outside("the succeeding Sports watch is admitted", WAIT, || {
+            iptv_app::main_tune_requests() > requests
+        }),
+    );
+    wait_open(app, opens);
+    assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+}
+
+#[test]
 fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
