@@ -76,7 +76,7 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
     let team = "Milltown City Mariners";
     wait_text(&mut app, "sports-team-name", team);
     let screen = app.screen();
-    assert!(!has_text(&screen, "sports-team-name", "Other sports"));
+    assert!(!has_text(screen, "sports-team-name", "Other sports"));
     let nodes = screen.layout_nodes();
     let name = nodes
         .iter()
