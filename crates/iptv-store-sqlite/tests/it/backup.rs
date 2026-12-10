@@ -548,6 +548,10 @@ http://streams.example.com/56789.ts\n\
         let db = Connection::open(path).unwrap();
         db.execute_batch(
             "DELETE FROM schema_migrations WHERE version>=27;
+             DROP TABLE sports_fixture_approvals;
+             DROP TABLE sports_reminder_deliveries;
+             DROP TABLE sports_reminders;
+             DROP TABLE sports_guide_progress;
              DROP TABLE sports_dismissals;
              DROP TABLE sports_follows;
              DROP TABLE retired_recording_schedules;
