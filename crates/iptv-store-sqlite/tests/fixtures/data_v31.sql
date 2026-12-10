@@ -1,5 +1,4 @@
--- A generated reminder and its first acknowledged kickoff.
-INSERT INTO sports_reminders (id, event_key, lead_seconds, revision, kickoff, ends_at)
-    VALUES ('0123456789abcdef0123456789abcdef', 'generated-fixture', 300, 1, 1800000600, 1800008700);
-INSERT INTO sports_reminder_deliveries (reminder_id, revision, kickoff)
-    VALUES ('0123456789abcdef0123456789abcdef', 1, 1800000600);
+-- Synthetic canonical Sports identities and an evidence-scoped correction.
+INSERT INTO sports_follows (kind, follow_key) VALUES ('league', 'nba'), ('team', 'nba:northport');
+INSERT INTO sports_dismissals (source_id, source_incarnation, event_key, channel_id, airing_revision)
+    VALUES (1, 'generated-incarnation', 'generated-game', 'xt:live:101', 'generated-airing');

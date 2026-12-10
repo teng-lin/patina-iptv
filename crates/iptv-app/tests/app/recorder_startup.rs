@@ -167,7 +167,23 @@ fn library_from_0_1_8(path: &Path) {
     )
     .unwrap();
     // Restore the version 27 schema before the app runs the newer migrations.
-    conn.execute_batch(
+    let legacy = rusqlite::Connection::open_in_memory().unwrap();
+    legacy
+        .execute_batch(include_str!(
+            "../../../iptv-store-sqlite/tests/fixtures/schema_v27.sql"
+        ))
+        .unwrap();
+    let ddl = |name: &str| -> String {
+        legacy
+            .query_row("SELECT sql FROM sqlite_master WHERE name=?1", [name], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let sources_ddl = ddl("sources");
+    let source_trigger_ddl = ddl("guide_source_created");
+    conn.pragma_update(None, "foreign_keys", false).unwrap();
+    conn.execute_batch(&format!(
         "DELETE FROM schema_migrations WHERE version>=28;
          DROP TABLE sports_fixture_approvals;
          DROP TABLE sports_reminder_deliveries;
@@ -176,12 +192,16 @@ fn library_from_0_1_8(path: &Path) {
          DROP TABLE sports_dismissals;
          DROP TABLE sports_follows;
          DROP TABLE retired_recording_schedules;
-         DROP TRIGGER source_uid_created;
-         DROP INDEX sources_by_uid;
          DROP INDEX favorites_by_rank;
-         ALTER TABLE sources DROP COLUMN uid;
+         CREATE TEMP TABLE saved_sources AS
+             SELECT id,kind,name,config,position,created_at,updated_at FROM sources;
+         DROP TABLE sources;
+         {sources_ddl};
+         INSERT INTO sources SELECT * FROM saved_sources;
+         DROP TABLE saved_sources;
+         {source_trigger_ddl};
          PRAGMA user_version=27;",
-    )
+    ))
     .unwrap();
 }
 

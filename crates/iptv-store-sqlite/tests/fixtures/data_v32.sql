@@ -1,6 +1,5 @@
--- Generated review provenance stays inactive until an exact current airing qualifies.
-INSERT INTO sports_fixture_approvals VALUES (
-    'generated-provider', 'basketball', 'nba', 'generated-fixture', 1,
-    'generated-incarnation', 'xt:live:101', 'generated-event', 'generated-revision',
-    'generated-team-a', 'generated-team-b', 'generated-review', 1800000700
-);
+-- A generated reminder and its first acknowledged kickoff.
+INSERT INTO sports_reminders (id, event_key, lead_seconds, revision, kickoff, ends_at)
+    VALUES ('0123456789abcdef0123456789abcdef', 'generated-fixture', 300, 1, 1800000600, 1800008700);
+INSERT INTO sports_reminder_deliveries (reminder_id, revision, kickoff)
+    VALUES ('0123456789abcdef0123456789abcdef', 1, 1800000600);

@@ -162,7 +162,7 @@ fn wizard_open_choose_kind_edit_submit_succeed_and_close() {
                 request_sync: Rc::new(|| {}),
                 sports_available: Rc::new(|| false),
                 explore_sports: Rc::new(|| {}),
-                on_playlist_added: Rc::new(move || {
+                on_playlist_added: Rc::new(move |_| {
                     s2.playlist_added.set(s2.playlist_added.get() + 1)
                 }),
                 ask_before_leaving: Rc::new(|| false),
@@ -248,7 +248,7 @@ fn wizard_import_failure_shows_failed_screen_without_playlist_added() {
                 request_sync: Rc::new(|| {}),
                 sports_available: Rc::new(|| false),
                 explore_sports: Rc::new(|| {}),
-                on_playlist_added: Rc::new(move || {
+                on_playlist_added: Rc::new(move |_| {
                     s.playlist_added.set(s.playlist_added.get() + 1)
                 }),
                 ask_before_leaving: Rc::new(|| false),

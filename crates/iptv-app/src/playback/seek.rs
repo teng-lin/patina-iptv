@@ -187,7 +187,7 @@ pub fn span(owner: Owner) -> Option<(i32, i32)> {
 /// pointer pauses.
 pub fn to(ui: nsh_core::prelude::Owner, target: i32, commit_now: bool) {
     if crate::playback::on_demand::active(ui) {
-        crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000);
+        crate::playback::on_demand::seek_to(ui, target.max(0) as u64 * 1000, commit_now);
         return;
     }
     crate::playback::interruption::viewer_acted(ui);

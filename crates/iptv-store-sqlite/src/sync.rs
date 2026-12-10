@@ -1,6 +1,6 @@
 //! Export and transactional merge of portable [`iptv_sync::SyncState`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use iptv_sync::{
     SYNC_SCHEMA_VERSION, SyncMergeSummary, SyncScope, SyncState, SyncedChannelOverlay,
@@ -420,10 +420,13 @@ fn export_sync_state_in(conn: &Connection, scope: SyncScope) -> Result<SyncState
             }
         }
 
+        // Emby synchronizes its own per-account progress. A peer only knows
+        // the source slot, which can be reused for a different Emby account.
         let mut stmt = conn.prepare(
-            "SELECT source_id, kind, content_id, parent_id, position_ms, duration_ms,
-                        completed, last_episode_id, updated_at
-                 FROM vod_progress",
+            "SELECT p.source_id, p.kind, p.content_id, p.parent_id, p.position_ms, p.duration_ms,
+                        p.completed, p.last_episode_id, p.updated_at
+                 FROM vod_progress p JOIN sources s ON s.id = p.source_id
+                 WHERE s.kind <> 'emby'",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -656,6 +659,23 @@ fn validate_synced_source(src: &SyncedSource) -> bool {
                 && src.credentials.contains_key("username")
                 && src.credentials.contains_key("password")
         }
+        "emby" => {
+            let valid_api = obj
+                .get("server_url")
+                .and_then(|v| v.as_str())
+                .is_some_and(|url| iptv_providers::emby::Client::new(url, "").is_ok());
+            valid_api
+                && ["user_id", "server_id", "device_id"].iter().all(|name| {
+                    obj.get(*name)
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|id| !id.is_empty())
+                })
+                && ["username", "token"].iter().all(|name| {
+                    src.credentials
+                        .get(*name)
+                        .is_some_and(|value| !value.is_empty())
+                })
+        }
         "stalker" => {
             let portal_ok = obj
                 .get("portal_url")
@@ -691,6 +711,14 @@ fn apply_sources(
                 let identity_changed = old_kind != src.kind
                     || old_config != src.config
                     || old_credentials != src.credentials;
+                if old_kind == "emby" || src.kind == "emby" {
+                    crate::sources::reset_emby_progress(
+                        tx,
+                        SourceId(existing_id),
+                        (&old_kind, &serde_json::from_str(&old_config)?),
+                        (&src.kind, &serde_json::from_str(&src.config)?),
+                    )?;
+                }
                 tx.execute(
                     "UPDATE sources SET kind = ?1, name = ?2, config = ?3, updated_at = ?4
                      WHERE id = ?5",
@@ -1151,6 +1179,13 @@ fn apply_vod_progress(
     entries: &[SyncedVodProgress],
     id_by_uid: &HashMap<String, i64>,
 ) -> Result<bool> {
+    if entries.is_empty() {
+        return Ok(false);
+    }
+    let emby_sources = tx
+        .prepare("SELECT id FROM sources WHERE kind = 'emby'")?
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
     let mut changed = false;
     for entry in entries.iter().take(MAX_SYNC_ITEMS) {
         if entry.content_id.is_empty()
@@ -1161,6 +1196,9 @@ fn apply_vod_progress(
         let Some(&source_id) = id_by_uid.get(&entry.source_uid) else {
             continue;
         };
+        if emby_sources.contains(&source_id) {
+            continue;
+        }
         let updated_at = entry.updated_at.max(0);
         let position_ms = entry.position_ms.max(0);
         let duration_ms = entry.duration_ms.map(|d| d.max(0));
@@ -1469,6 +1507,78 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn emby_progress_stays_with_its_account_across_peer_sync() {
+        use iptv_core::vod::{Key, Kind, Progress};
+
+        let mut store = Store::open_in_memory().unwrap();
+        let mut incoming = SyncState::empty();
+        incoming.sources.push(SyncedSource {
+            uid: "generated-emby".into(),
+            kind: "emby".into(),
+            name: "Generated Cinema".into(),
+            config: r#"{"server_url":"http://127.0.0.1:8096","server_id":"generated-server","user_id":"generated-first","device_id":"generated-device"}"#.into(),
+            position: 0,
+            created_at: 100,
+            updated_at: 100,
+            epg_url: None,
+            epg_url_updated_at: None,
+            credentials: BTreeMap::from([
+                ("username".into(), "generated-viewer".into()),
+                ("token".into(), "generated-token".into()),
+            ]),
+        });
+        let source = store
+            .apply_sync_state(&incoming, SyncScope::ALL)
+            .unwrap()
+            .added_source_ids[0];
+        let key = Key {
+            source: source.0,
+            kind: Kind::Movie,
+            id: "generated-movie".into(),
+        };
+        let progress = Progress::observed(15_000, Some(60_000), false);
+        store.save_vod_progress(&key, None, progress).unwrap();
+        assert!(
+            store
+                .export_sync_state(SyncScope::ALL)
+                .unwrap()
+                .vod_progress
+                .is_empty()
+        );
+
+        incoming.sources[0].config = incoming.sources[0]
+            .config
+            .replace("generated-first", "generated-second");
+        incoming.sources[0].updated_at = 200;
+        incoming.vod_progress.push(SyncedVodProgress {
+            source_uid: "generated-emby".into(),
+            kind: "movie".into(),
+            content_id: key.id.clone(),
+            parent_id: None,
+            position_ms: 15_000,
+            duration_ms: Some(60_000),
+            completed: false,
+            last_episode_id: None,
+            updated_at: i64::MAX,
+        });
+        store.apply_sync_state(&incoming, SyncScope::ALL).unwrap();
+        assert_eq!(store.vod_progress(&key).unwrap(), Progress::default());
+        store.save_vod_progress(&key, None, progress).unwrap();
+        incoming.vod_progress[0].position_ms = 20_000;
+        store
+            .apply_sync_state(
+                &incoming,
+                SyncScope {
+                    playlists: false,
+                    favorites_and_organization: false,
+                    watch_history: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(store.vod_progress(&key).unwrap(), progress);
     }
 
     #[test]

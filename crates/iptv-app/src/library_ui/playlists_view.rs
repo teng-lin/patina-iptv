@@ -550,7 +550,19 @@ fn edit_sheet(
             masked = p == details::Param::Password;
             (
                 words::param(p),
-                words::param_placeholder(p, prefilled),
+                if masked
+                    && store
+                        .read_screen(|screen| {
+                            screen.details().is_some_and(|form| {
+                                form.kind() == iptv_providers::model::SourceKind::Emby
+                            })
+                        })
+                        .unwrap_or(false)
+                {
+                    crate::kit::wizard_words::emby_password_hint()
+                } else {
+                    words::param_placeholder(p, prefilled)
+                },
                 p.is_link(),
             )
         }

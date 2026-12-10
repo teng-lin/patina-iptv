@@ -1743,7 +1743,7 @@ pub(crate) fn command(text: &str) {
                         json!({ "kind": "xtream", "server": x.server_url, "username": x.username.expose(), "password": x.password.expose() })
                     }
                     SourceConfig::M3u(m) => json!({ "kind": "m3u", "url": m.location.expose() }),
-                    SourceConfig::Stalker(_) => Value::Null,
+                    SourceConfig::Stalker(_) | SourceConfig::Emby(_) => Value::Null,
                 };
                 command(&json!({ "cmd": "source", "source": source }).to_string());
             }

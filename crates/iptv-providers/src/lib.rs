@@ -28,6 +28,7 @@
 //! (converted to whole days, rounded up).
 
 mod b64;
+pub mod emby;
 pub mod error;
 pub mod http;
 pub mod id;

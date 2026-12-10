@@ -541,12 +541,25 @@ http://streams.example.com/56789.ts\n\
         .unwrap();
     store.snapshot_to(&backup).unwrap();
     drop(store);
-    // This data-only migration leaves schema 26 unchanged, so removing its
-    // ledger entry and reversing the later schema changes reconstructs a
-    // pre-correction store and snapshot.
+    // Reconstruct a pre-correction store and snapshot with the original
+    // sources constraint and the later schema objects removed.
+    let legacy = Connection::open_in_memory().unwrap();
+    legacy
+        .execute_batch(include_str!("../fixtures/schema_v26.sql"))
+        .unwrap();
+    let legacy_ddl = |name: &str| -> String {
+        legacy
+            .query_row("SELECT sql FROM sqlite_master WHERE name=?1", [name], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let sources_ddl = legacy_ddl("sources");
+    let source_trigger_ddl = legacy_ddl("guide_source_created");
     for path in [&live, &backup] {
         let db = Connection::open(path).unwrap();
-        db.execute_batch(
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        db.execute_batch(&format!(
             "DELETE FROM schema_migrations WHERE version>=27;
              DROP TABLE sports_fixture_approvals;
              DROP TABLE sports_reminder_deliveries;
@@ -555,11 +568,15 @@ http://streams.example.com/56789.ts\n\
              DROP TABLE sports_dismissals;
              DROP TABLE sports_follows;
              DROP TABLE retired_recording_schedules;
-             DROP TRIGGER source_uid_created;
-             DROP INDEX sources_by_uid;
              DROP INDEX favorites_by_rank;
-             ALTER TABLE sources DROP COLUMN uid;",
-        )
+             CREATE TEMP TABLE saved_sources AS
+                 SELECT id,kind,name,config,position,created_at,updated_at FROM sources;
+             DROP TABLE sources;
+             {sources_ddl};
+             INSERT INTO sources SELECT * FROM saved_sources;
+             DROP TABLE saved_sources;
+             {source_trigger_ddl};",
+        ))
         .unwrap();
         db.pragma_update(None, "user_version", 26).unwrap();
     }

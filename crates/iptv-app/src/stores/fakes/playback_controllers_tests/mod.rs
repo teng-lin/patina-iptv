@@ -162,7 +162,7 @@ impl FixtureStores {
                     request_sync: Rc::new(|| {}),
                     sports_available: Rc::new(|| false),
                     explore_sports: Rc::new(|| {}),
-                    on_playlist_added: Rc::new(|| {}),
+                    on_playlist_added: Rc::new(|_| {}),
                     ask_before_leaving: Rc::new(|| false),
                 },
             );

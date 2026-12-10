@@ -90,7 +90,7 @@ fn configured_provider_url(
                 && normalize_server_url(&config.server_url)
                     .is_ok_and(|origin| same_http_origin(&origin, &source.url))
         }
-        SourceConfig::Stalker(_) => false,
+        SourceConfig::Stalker(_) | SourceConfig::Emby(_) => false,
     }
 }
 pub struct Destination {

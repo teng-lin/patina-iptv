@@ -18,6 +18,7 @@ use crate::error::ProviderError;
 pub enum Method {
     Get,
     Post,
+    Delete,
 }
 
 /// Request headers another origin may receive unchanged: content
@@ -47,6 +48,8 @@ pub struct HttpRequest {
     pub timeout: Option<std::time::Duration>,
     /// Content-supplied destinations require public hosts and DNS answers.
     pub public_only: bool,
+    /// Keep credentials in the request body on the configured origin.
+    pub same_origin_only: bool,
     /// A source/guide path the user explicitly selected.
     pub picked_file: bool,
     /// Let the XMLTV parser count and decode gzip equally for HTTP and .gz files.
@@ -81,6 +84,7 @@ impl HttpRequest {
             body: None,
             timeout: None,
             public_only: false,
+            same_origin_only: false,
             picked_file: false,
             preserve_gzip: false,
             redact: Vec::new(),

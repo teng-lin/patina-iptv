@@ -29,7 +29,9 @@ impl Param {
     pub fn of(kind: SourceKind) -> &'static [Param] {
         match kind {
             SourceKind::M3u => &[Param::Link],
-            SourceKind::Xtream => &[Param::Server, Param::Username, Param::Password],
+            SourceKind::Xtream | SourceKind::Emby => {
+                &[Param::Server, Param::Username, Param::Password]
+            }
             SourceKind::Stalker => &[Param::Portal, Param::Mac],
         }
     }
@@ -111,6 +113,14 @@ impl Form {
     pub fn value(&self, p: Param) -> String {
         match (&self.edited.config, p) {
             (SourceConfig::M3u(c), Param::Link) => c.location.expose().to_owned(),
+            (SourceConfig::Emby(c), Param::Server) => c.server_url.clone(),
+            (SourceConfig::Emby(c), Param::Username) => c.username.expose().to_owned(),
+            (SourceConfig::Emby(c), Param::Password) => match &c.auth {
+                iptv_providers::model::EmbyAuth::SignIn { password } => {
+                    password.expose().to_owned()
+                }
+                iptv_providers::model::EmbyAuth::Session { .. } => String::new(),
+            },
             (SourceConfig::Xtream(c), Param::Server) => c.server_url.clone(),
             (SourceConfig::Xtream(c), Param::Username) => c.username.expose().to_owned(),
             (SourceConfig::Xtream(c), Param::Password) => c.password.expose().to_owned(),
@@ -139,7 +149,12 @@ impl Form {
     /// the copy. An error leaves the copy as it was.
     pub fn set(&mut self, p: Param, text: &str) -> Result<(), FieldError> {
         self.error = None;
-        let checked = validate_field(p.field(), text).and_then(|()| {
+        let validation = if self.kind() == SourceKind::Emby && p == Param::Password {
+            Ok(())
+        } else {
+            validate_field(p.field(), text)
+        };
+        let checked = validation.and_then(|()| {
             let text = if p == Param::Password {
                 text.to_owned()
             } else {
@@ -148,6 +163,19 @@ impl Form {
             let mac = || normalize_mac(&text).and_then(|m| MacAddress::parse(&m));
             match (&mut self.edited.config, p) {
                 (SourceConfig::M3u(c), Param::Link) => c.location = SecretUrl::new(text),
+                (SourceConfig::Emby(c), Param::Server) if c.server_url != text => {
+                    c.server_url = text;
+                    require_emby_sign_in(c);
+                }
+                (SourceConfig::Emby(c), Param::Username) if c.username.expose() != text => {
+                    c.username = Secret::new(text);
+                    require_emby_sign_in(c);
+                }
+                (SourceConfig::Emby(c), Param::Password) => {
+                    c.auth = iptv_providers::model::EmbyAuth::SignIn {
+                        password: Secret::new(text),
+                    };
+                }
                 (SourceConfig::Xtream(c), Param::Server) => c.server_url = with_scheme(&text),
                 (SourceConfig::Xtream(c), Param::Username) => c.username = Secret::new(text),
                 (SourceConfig::Xtream(c), Param::Password) => c.password = Secret::new(text),
@@ -163,6 +191,17 @@ impl Form {
             self.error = Some((p, e));
         }
         checked
+    }
+}
+
+fn require_emby_sign_in(credentials: &mut iptv_providers::model::EmbyCredentials) {
+    if matches!(
+        credentials.auth,
+        iptv_providers::model::EmbyAuth::Session { .. }
+    ) {
+        credentials.auth = iptv_providers::model::EmbyAuth::SignIn {
+            password: Secret::default(),
+        };
     }
 }
 

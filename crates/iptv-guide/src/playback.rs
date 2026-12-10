@@ -328,6 +328,7 @@ impl StalkerLink {
         channel_headers: &[(String, String)],
     ) -> PlaySource {
         PlaySource {
+            timeline_offset_ms: 0,
             public_only: session.stream_must_be_public(&url),
             allow_https_downgrade: false,
             headers: session.playback_headers(&url),
@@ -394,6 +395,7 @@ fn source(context: Option<&PlaybackContext>, url: String, channel: &Channel) -> 
         _ => true,
     };
     PlaySource {
+        timeline_offset_ms: 0,
         url,
         headers,
         public_only,
@@ -419,6 +421,7 @@ fn live(context: Option<&PlaybackContext>, channel: &Channel, clock: Clock) -> R
             )),
             _ => Resolution::Unavailable(Unavailable::NeedsAccount),
         },
+        StreamLocator::Emby { .. } => Resolution::Unavailable(Unavailable::NeedsAccount),
         StreamLocator::Stalker { cmd, link } => match (static_playback_url(cmd, *link), inner) {
             (Some(url), _) => Resolution::Play(source(context, url, channel)),
             (None, Some(Inner::Stalker { session })) => {
@@ -474,7 +477,9 @@ fn catch_up(
             Resolution::Play(source(context, url, channel))
         }
         (StreamLocator::Xtream { .. }, _) => Resolution::Unavailable(Unavailable::NeedsAccount),
-        (StreamLocator::Stalker { .. }, _) => no(CatchupError::Unsupported),
+        (StreamLocator::Stalker { .. } | StreamLocator::Emby { .. }, _) => {
+            no(CatchupError::Unsupported)
+        }
         (StreamLocator::Url { .. }, _) => {
             let mut req = CatchupRequest::new(archive.start, archive.end, clock.now);
             req.local_offset_secs = clock.local_offset_secs;

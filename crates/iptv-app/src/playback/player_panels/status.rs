@@ -79,36 +79,50 @@ fn status_of(store: PanelsStore) -> Status {
             retrying,
             account_limit,
             startup_channel,
-        } => Status::Failed {
-            title: trf(
-                "Can't play {name}",
-                &[(
-                    "name",
-                    (hooks.on_demand_title)()
-                        .or(startup_channel)
-                        .unwrap_or_else(|| (hooks.channel_name)(channel.unwrap_or(0)))
-                        .as_str()
-                        .into(),
-                )],
-            ),
-            message: failure_message(&kind, catch_up, account_limit),
-            detail: match (attempts, retrying) {
-                (_, true) => trf(
-                    "{detail} · still trying",
-                    &[("detail", detail_text(&detail).as_str().into())],
+        } => {
+            let emby_message = match detail.as_str() {
+                "Emby sign-in expired. Edit the source and enter your password again." => Some(tr(
+                    "Emby sign-in expired. Edit the source and enter your password again.",
+                )),
+                "Cannot reach the Emby server. Check the connection and try again." => Some(tr(
+                    "Cannot reach the Emby server. Check the connection and try again.",
+                )),
+                _ => None,
+            };
+            Status::Failed {
+                title: trf(
+                    "Can't play {name}",
+                    &[(
+                        "name",
+                        (hooks.on_demand_title)()
+                            .or(startup_channel)
+                            .unwrap_or_else(|| (hooks.channel_name)(channel.unwrap_or(0)))
+                            .as_str()
+                            .into(),
+                    )],
                 ),
-                (0, false) => detail_text(&detail),
-                (n, false) => trf(
-                    "{count, plural, one {{detail} · tried # time} \
+                message: emby_message
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| failure_message(&kind, catch_up, account_limit)),
+                detail: match (attempts, retrying) {
+                    _ if emby_message.is_some() => String::new(),
+                    (_, true) => trf(
+                        "{detail} · still trying",
+                        &[("detail", detail_text(&detail).as_str().into())],
+                    ),
+                    (0, false) => detail_text(&detail),
+                    (n, false) => trf(
+                        "{count, plural, one {{detail} · tried # time} \
                      other {{detail} · tried # times}}",
-                    &[
-                        ("detail", detail_text(&detail).as_str().into()),
-                        ("count", n.into()),
-                    ],
-                ),
-            },
-            allow_downgrade: kind == iptv_core::playback::ErrorKind::HttpsDowngrade,
-        },
+                        &[
+                            ("detail", detail_text(&detail).as_str().into()),
+                            ("count", n.into()),
+                        ],
+                    ),
+                },
+                allow_downgrade: kind == iptv_core::playback::ErrorKind::HttpsDowngrade,
+            }
+        }
     }
 }
 

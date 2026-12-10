@@ -385,15 +385,16 @@ CREATE TABLE source_settings (
     updated_at INTEGER NOT NULL
 );
 -- table sources
-CREATE TABLE sources (
+CREATE TABLE "sources" (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('m3u', 'xtream', 'stalker')),
+    kind TEXT NOT NULL CHECK (kind IN ('m3u', 'xtream', 'stalker', 'emby')),
     name TEXT NOT NULL,
     config TEXT NOT NULL,
     position INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-, uid TEXT);
+    updated_at INTEGER NOT NULL,
+    uid TEXT
+);
 -- table sports_dismissals
 CREATE TABLE sports_dismissals (
     source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
@@ -417,22 +418,6 @@ CREATE TABLE sports_guide_progress (
     horizon INTEGER NOT NULL,
     advanced_at INTEGER NOT NULL,
     PRIMARY KEY (source_id, feed_id)
-) WITHOUT ROWID;
--- table sports_reminder_deliveries
-CREATE TABLE sports_reminder_deliveries (
-    reminder_id TEXT NOT NULL REFERENCES sports_reminders (id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL,
-    kickoff INTEGER NOT NULL,
-    PRIMARY KEY (reminder_id, revision, kickoff)
-) WITHOUT ROWID;
--- table sports_reminders
-CREATE TABLE sports_reminders (
-    id TEXT PRIMARY KEY NOT NULL,
-    event_key TEXT NOT NULL UNIQUE,
-    lead_seconds INTEGER NOT NULL CHECK (lead_seconds BETWEEN 0 AND 86400),
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    kickoff INTEGER NOT NULL,
-    ends_at INTEGER NOT NULL CHECK (ends_at > kickoff)
 ) WITHOUT ROWID;
 -- table store_meta
 CREATE TABLE store_meta (

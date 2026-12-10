@@ -818,6 +818,7 @@ playlists	shell	Overlay::Playlists.accessibility_covered	stay	read-fact	traced	s
 playlists	shell	back::ask_before_leaving	stay	root-workflow	disputed	shell/app.rs:305–486; stores/epg_sources.rs:126–138; stores/custom_groups.rs:605–618	The Playlists hooks directly invoke named operations on captured Backup, Wizard, CustomGroups, EPG Sources and Organization handles. This downstream operation belongs to another feature and is absent from Playlists wiring. Correct attribution without budget credit. Trace Back while Playlists is active and then while its add Wizard is active to locate the ask-before-leaving hook.
 playlists	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Resolve the explicit fixture-only Sports entry from playlist setup.
 playlists	sports	fixture_explore_offered	W	read-fact	source-traced	shell/app.rs:473	Offer fixture exploration from the active setup only when the Sports provider is supported.
+playlists	vod	open	stay	reaction	traced	shell/app.rs:477	The add-source wizard can open Movies or Shows after it was launched from playlist management.
 playlists	wizard	is_open	stay	read-fact	traced	shell/app.rs:443	Wizard visibility is an independent value.
 playlists	wizard	open_add	stay	command	traced	shell/app.rs:444	Delegated add-playlist wizard command.
 rate_match	chrome	exit_deadline	stay	read-fact	source-anchor	root/rate_match.rs:132	Keep the foreign value, with the current tracked or untracked access.
@@ -1262,6 +1263,7 @@ shell	updates	overlay_open	stay	command	proposal		Retain this named dependency o
 shell	vod	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	vod	is_open	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 shell	vod	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	vod	open	stay	reaction	traced	shell/app.rs:477	The shell routes the completed Emby wizard to the catalog selected by the import counts.
 shell	vod	return_from_player	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	vod	source_vods	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
 shell	vod	where_watched	stay	root-workflow	proposal		Keep the named cross-owner workflow and its operation order.
@@ -1402,3 +1404,4 @@ wizard	shell	back::ask_before_leaving	stay	root-workflow	traced	shell/app.rs:426
 wizard	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Open the gated discovery and consent flow from setup.
 wizard	sports	exploring	W	read-fact	source-traced	shell/app.rs:1218	Keep the setup view behind Sports and restore it on Back.
 wizard	sports	fixture_explore_offered	W	read-fact	source-traced	shell/app.rs:473	Offer fixture-only exploration only when Sports is available in this window.
+wizard	vod	open	stay	reaction	traced	shell/app.rs:477	The completion action opens Movies or Shows when the new Emby source contains titles.

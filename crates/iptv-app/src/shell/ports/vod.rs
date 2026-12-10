@@ -9,11 +9,19 @@ use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::vod::{Details, Key, Playing, Sort};
 use iptv_runtime::Runtime;
-use iptv_runtime::model::SourceId;
+use iptv_runtime::model::{EMBY_SIGN_IN, EMBY_UNREACHABLE, SourceId};
 use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 
 use crate::stores::ports::BoxFuture;
-use crate::stores::vod::VodPort;
+use crate::stores::vod::{VodMessage, VodPort};
+
+fn message(error: &iptv_runtime::Error, fallback: VodMessage) -> VodMessage {
+    match error.unavailable_reason() {
+        Some(EMBY_SIGN_IN) => VodMessage::EmbySignIn,
+        Some(EMBY_UNREACHABLE) => VodMessage::EmbyUnreachable,
+        _ => fallback,
+    }
+}
 
 pub(crate) struct LiveVodPort {
     runtime: Rc<Runtime>,
@@ -114,9 +122,14 @@ impl VodPort for LiveVodPort {
         })
     }
 
-    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, ()>> {
+    fn vod_details(&self, key: Key) -> BoxFuture<Result<Details, VodMessage>> {
         let runtime = Rc::clone(&self.runtime);
-        Box::pin(async move { runtime.vod_details(key).await.map_err(|_| ()) })
+        Box::pin(async move {
+            runtime
+                .vod_details(key)
+                .await
+                .map_err(|error| message(&error, VodMessage::DetailsUnavailable))
+        })
     }
 
     fn vod_preview(
@@ -138,13 +151,17 @@ impl VodPort for LiveVodPort {
         })
     }
 
-    fn vod_retry_details(&self, key: Key, incarnation: String) -> BoxFuture<Result<Details, ()>> {
+    fn vod_retry_details(
+        &self,
+        key: Key,
+        incarnation: String,
+    ) -> BoxFuture<Result<Details, VodMessage>> {
         let runtime = Rc::clone(&self.runtime);
         Box::pin(async move {
             runtime
                 .vod_retry_details(key, incarnation)
                 .await
-                .map_err(|_| ())
+                .map_err(|error| message(&error, VodMessage::DetailsUnavailable))
         })
     }
 
@@ -153,13 +170,13 @@ impl VodPort for LiveVodPort {
         details: Details,
         key: Key,
         restart: bool,
-    ) -> BoxFuture<Result<(Playing, PlaySource), ()>> {
+    ) -> BoxFuture<Result<(Playing, PlaySource), VodMessage>> {
         let runtime = Rc::clone(&self.runtime);
         Box::pin(async move {
             runtime
                 .vod_play(details, key, restart)
                 .await
-                .map_err(|_| ())
+                .map_err(|error| message(&error, VodMessage::PlaybackUnavailable))
         })
     }
 

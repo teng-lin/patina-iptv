@@ -87,6 +87,12 @@ pub enum DraftSource {
         username: SecretText,
         password: SecretText,
     },
+    /// An Emby LAN address or full URL.
+    Emby {
+        server: UrlText,
+        username: SecretText,
+        password: SecretText,
+    },
     /// `portal` as typed; a missing scheme means `https`.
     Stalker {
         portal: UrlText,

@@ -385,39 +385,16 @@ CREATE TABLE source_settings (
     updated_at INTEGER NOT NULL
 );
 -- table sources
-CREATE TABLE sources (
+CREATE TABLE "sources" (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('m3u', 'xtream', 'stalker')),
+    kind TEXT NOT NULL CHECK (kind IN ('m3u', 'xtream', 'stalker', 'emby')),
     name TEXT NOT NULL,
     config TEXT NOT NULL,
     position INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-, uid TEXT);
--- table sports_dismissals
-CREATE TABLE sports_dismissals (
-    source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
-    source_incarnation TEXT NOT NULL,
-    event_key TEXT NOT NULL,
-    channel_id TEXT NOT NULL,
-    airing_revision TEXT NOT NULL,
-    PRIMARY KEY (source_id, source_incarnation, event_key, channel_id, airing_revision)
-) WITHOUT ROWID;
--- table sports_follows
-CREATE TABLE sports_follows (
-    kind TEXT NOT NULL CHECK (kind IN ('league', 'team')),
-    follow_key TEXT NOT NULL CHECK (length(follow_key) BETWEEN 1 AND 160),
-    PRIMARY KEY (kind, follow_key)
-) WITHOUT ROWID;
--- table sports_guide_progress
-CREATE TABLE sports_guide_progress (
-    source_id INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
-    feed_id INTEGER NOT NULL,
-    incarnation TEXT NOT NULL,
-    horizon INTEGER NOT NULL,
-    advanced_at INTEGER NOT NULL,
-    PRIMARY KEY (source_id, feed_id)
-) WITHOUT ROWID;
+    updated_at INTEGER NOT NULL,
+    uid TEXT
+);
 -- table store_meta
 CREATE TABLE store_meta (
     key TEXT PRIMARY KEY NOT NULL,

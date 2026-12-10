@@ -70,6 +70,10 @@ pub enum SourceMeta {
         /// The panel's XMLTV export (carries credentials).
         xmltv_url: SecretUrl,
     },
+    Emby {
+        credentials: iptv_providers::model::EmbyCredentials,
+        server_name: Option<String>,
+    },
     Stalker {
         /// Authorized session: endpoint, mode, token and profile, needed for
         /// `create_link` and the watchdog. `Debug` is redacted.
@@ -193,7 +197,7 @@ impl Catalog {
                 FeedId(first_id),
                 xmltv_url.clone(),
             )]),
-            SourceMeta::Stalker { .. } => Ok(Vec::new()),
+            SourceMeta::Stalker { .. } | SourceMeta::Emby { .. } => Ok(Vec::new()),
         }
     }
 
@@ -207,7 +211,7 @@ impl Catalog {
                 .map(|url| SecretUrl::new(url.clone()))
                 .collect(),
             SourceMeta::Xtream { xmltv_url, .. } => vec![xmltv_url.clone()],
-            SourceMeta::Stalker { .. } => Vec::new(),
+            SourceMeta::Stalker { .. } | SourceMeta::Emby { .. } => Vec::new(),
         }
     }
 

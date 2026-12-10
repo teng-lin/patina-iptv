@@ -429,7 +429,7 @@ pub fn set_user_agent(owner: &Rc<crate::Runtime>, id: SourceId, user_agent: Opti
     match &mut source.config {
         SourceConfig::M3u(c) => c.user_agent = user_agent,
         SourceConfig::Xtream(c) => c.user_agent = user_agent,
-        SourceConfig::Stalker(_) => return,
+        SourceConfig::Stalker(_) | SourceConfig::Emby(_) => return,
     }
     try_details(owner, id, source);
 }

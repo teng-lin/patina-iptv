@@ -657,7 +657,14 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
         };
         #[cfg(test)]
         let rows = matches!(self.input, Input::Rows { .. });
+        let provider_progress_at = match &self.input {
+            Input::Stage { stage, .. } => stage.provider_progress_at,
+            _ => None,
+        };
         let conn = &self.store().conn;
+        if let Some(started_at) = provider_progress_at {
+            merge_provider_progress(conn, source, started_at)?;
+        }
         sources::record_import_success(conn, source, &counts, on_demand, now)?;
         #[cfg(test)]
         if rows {
@@ -680,6 +687,34 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
             guides: self.guides.take(),
         })
     }
+}
+
+fn merge_provider_progress(
+    conn: &rusqlite::Connection,
+    source: SourceId,
+    started_at: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO main.vod_progress
+            (source_id,kind,content_id,position_ms,duration_ms,completed,updated_at)
+         SELECT ?1,kind,content_id,position_ms,duration_ms,completed,?2
+         FROM catalog_import.provider_progress WHERE position_ms>0 OR completed OR EXISTS (
+            SELECT 1 FROM main.vod_progress p WHERE p.source_id=?1
+            AND p.kind=provider_progress.kind AND p.content_id=provider_progress.content_id
+         )
+         ON CONFLICT(source_id,kind,content_id) DO UPDATE SET
+            position_ms=CASE WHEN vod_progress.last_episode_id IS NULL
+                THEN excluded.position_ms ELSE vod_progress.position_ms END,
+            duration_ms=CASE WHEN vod_progress.last_episode_id IS NULL
+                THEN excluded.duration_ms ELSE vod_progress.duration_ms END,
+            completed=excluded.completed,updated_at=excluded.updated_at
+         WHERE vod_progress.updated_at < ?2 AND (
+            (vod_progress.last_episode_id IS NULL AND vod_progress.position_ms != excluded.position_ms)
+            OR vod_progress.completed != excluded.completed
+         )",
+        rusqlite::params![source.0, started_at],
+    )?;
+    Ok(())
 }
 
 impl<S: BorrowMut<Store>> Drop for CatalogReplacement<'_, S> {

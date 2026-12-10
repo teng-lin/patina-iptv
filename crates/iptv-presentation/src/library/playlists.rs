@@ -395,7 +395,7 @@ impl Screen {
             return acts;
         }
         let mut acts = Vec::new();
-        if row.policy.enabled {
+        if row.policy.enabled && row.kind != SourceKind::Emby {
             acts.push(Act::Show);
             if self.rows.iter().filter(|r| r.policy.enabled).count() > 1 {
                 acts.push(Act::AllPlaylists);
@@ -412,21 +412,24 @@ impl Screen {
             acts.push(Act::Hide);
         }
         acts.extend([Act::RefreshInterval, Act::RefreshOnStart]);
-        if row.kind != SourceKind::M3u {
+        if matches!(row.kind, SourceKind::Xtream | SourceKind::Stalker) {
             acts.push(Act::OnDemand);
         }
-        acts.extend([Act::Channels, Act::Groups]);
+        if row.kind != SourceKind::Emby {
+            acts.extend([Act::Channels, Act::Groups]);
+        }
         // A file has no link to change: its file is picked again instead.
         if !row.from_file {
             acts.push(Act::Details);
         } else if !saved_copy && choose_file {
             acts.push(Act::ChooseFile);
         }
-        if row.kind != SourceKind::Stalker {
+        if matches!(row.kind, SourceKind::M3u | SourceKind::Xtream) {
             acts.push(Act::UserAgent);
         }
-        acts.push(Act::Guides);
-        acts.push(Act::CustomGroups);
+        if row.kind != SourceKind::Emby {
+            acts.extend([Act::Guides, Act::CustomGroups]);
+        }
         acts.push(Act::Delete);
         acts
     }
@@ -742,7 +745,13 @@ impl Screen {
         let text = editing.text.trim();
         let effect = match editing.kind {
             // Left empty when it started empty: the value stays.
-            EditKind::Param(_) if text.is_empty() && !editing.prefilled => None,
+            EditKind::Param(p)
+                if text.is_empty()
+                    && !editing.prefilled
+                    && !(p == Param::Password && row.kind == SourceKind::Emby) =>
+            {
+                None
+            }
             EditKind::Param(p) => {
                 if let Some(form) = &mut self.details {
                     // An error stays in the form, beside the detail.

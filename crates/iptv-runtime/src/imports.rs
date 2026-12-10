@@ -710,10 +710,19 @@ impl CatalogPipeline<'_> {
             self.schedule_stored_guide(has_stored_guide);
             return Err(failure);
         }
+        let mut config = job.source.config.clone();
+        if let iptv_providers::model::SourceConfig::Emby(emby) = &mut config
+            && emby.device_id.is_empty()
+        {
+            let mut id = [0; 16];
+            (services.ports().entropy)(&mut id)
+                .map_err(|_| ImportFailure::new(FailureKind::Storage))?;
+            emby.device_id = id.iter().map(|byte| format!("{byte:02x}")).collect();
+        }
         let mut progress = Forward(tx);
         let mut catalog = match import_source_into(
             net,
-            &job.source.config,
+            &config,
             options,
             &mut progress,
             cancel,
@@ -736,7 +745,7 @@ impl CatalogPipeline<'_> {
                 return Err(wizard_map::failure_of(&error));
             }
         };
-        if catalog.is_empty() {
+        if catalog.is_empty() && !matches!(catalog.source, iptv_import::SourceMeta::Emby { .. }) {
             if !job.edit {
                 record_failure(services, job.stored, ImportErrorKind::Other, publication);
             }
@@ -881,7 +890,7 @@ impl CatalogPipeline<'_> {
     async fn save_catalog(
         &self,
         catalog: &Catalog,
-        stage: CatalogStage,
+        mut stage: CatalogStage,
         mut plan: GuidePlan,
     ) -> Result<SavedImport, ImportFailure> {
         let Self {
@@ -917,9 +926,25 @@ impl CatalogPipeline<'_> {
         } else {
             None
         };
+        let mut job = job.clone();
+        if let iptv_import::SourceMeta::Emby {
+            credentials,
+            server_name,
+        } = &catalog.source
+        {
+            stage.set_provider_progress_time(now);
+            if job.stored.is_none() || job.edit {
+                job.source.config = iptv_providers::model::SourceConfig::Emby(credentials.clone());
+            }
+            if job.stored.is_none()
+                && let Some(name) = server_name
+            {
+                job.source.name = name.clone();
+            }
+        }
         let saved = save_published(
             services,
-            job,
+            &job,
             catalog,
             &plan.sources,
             stage,

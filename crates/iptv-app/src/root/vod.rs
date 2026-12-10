@@ -84,17 +84,27 @@ pub(crate) fn where_watched(ui: nsh_core::prelude::Owner, series: &Key) -> Watch
 pub(crate) fn observe(
     owner: Owner,
     native: crate::playback::player::Player,
-    position_ms: u64,
-    duration_ms: Option<u64>,
+    sample: Option<iptv_core::on_demand::Progress>,
     ended: bool,
+    closing: bool,
 ) {
     let mut write = None;
     let mut finished = None;
     let mut series_complete = None;
+    let mut session = None;
     native.vod.update(|value| {
-        let Some((p, _)) = value else { return };
-        let progress =
-            Progress::observed(position_ms, duration_ms.or(p.progress.duration_ms), ended);
+        let Some((p, source)) = value else { return };
+        let sample = sample.map(|progress| {
+            Progress::observed(
+                progress.position_ms,
+                progress.duration_ms.or(p.progress.duration_ms),
+                ended,
+            )
+        });
+        if iptv_providers::emby::is_authenticated_stream(source) {
+            session = Some((source.clone(), sample.unwrap_or(p.progress)));
+        }
+        let Some(progress) = sample else { return };
         if ended
             || progress.completed != p.progress.completed
             || p.last_saved_ms
@@ -132,24 +142,30 @@ pub(crate) fn observe(
             finished = Some(p.clone());
         }
     });
-    if let Some((key, parent, progress, incarnation)) = write {
-        crate::wiring::runtime_owner::runtime().queue_vod_progress(
-            key,
-            parent,
-            progress,
-            incarnation,
-        );
-    }
-    if let Some((parent, incarnation)) = series_complete {
-        crate::wiring::runtime_owner::runtime().queue_vod_progress(
-            parent,
-            None,
-            Progress {
-                completed: true,
-                ..Default::default()
-            },
-            incarnation,
-        );
+    if session.is_some() || write.is_some() || series_complete.is_some() {
+        let runtime = crate::wiring::runtime_owner::runtime();
+        if let Some((source, position)) = session {
+            if sample.is_some() {
+                runtime.observe_vod_session(&source, position);
+            }
+            if closing || ended {
+                runtime.stop_vod_session(&source, position, ended);
+            }
+        }
+        if let Some((key, parent, progress, incarnation)) = write {
+            runtime.queue_vod_progress(key, parent, progress, incarnation);
+        }
+        if let Some((parent, incarnation)) = series_complete {
+            runtime.queue_vod_progress(
+                parent,
+                None,
+                Progress {
+                    completed: true,
+                    ..Default::default()
+                },
+                incarnation,
+            );
+        }
     }
     if let Some(p) = finished
         && let Some((next_key, next_season)) = p
@@ -221,7 +237,7 @@ fn source_vod(
     SourceVod {
         source: p.id.0,
         eligible: p.kind != SourceKind::M3u,
-        imports_enabled: imports,
+        imports_enabled: imports || p.kind == SourceKind::Emby,
         importing: matches!(activity, Some(Activity::Running(_) | Activity::Checking(_))),
         failed: match (stored, session) {
             (Some(ImportErrorKind::Other) | None, Some(now)) => Some(now),

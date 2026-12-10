@@ -1528,6 +1528,7 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     };
     let source_observation = track_source.then_some(root_request);
     let prepared = Prepared {
+        same_origin_only: false,
         public_only: session.policy.public_only || target.origin() != session.root.origin(),
         allow_https_downgrade: session.policy.allow_https_downgrade,
         #[cfg(debug_assertions)]

@@ -17,6 +17,8 @@ pub struct PlaySource {
     /// Opt-in to follow HTTPS-to-HTTP redirects on media streams.
     pub allow_https_downgrade: bool,
     pub url: String,
+    /// The title position where a server-trimmed on-demand stream starts.
+    pub timeline_offset_ms: u64,
     pub headers: Vec<(String, String)>,
 }
 
@@ -48,6 +50,7 @@ impl PlaySource {
             public_only: true,
             allow_https_downgrade: false,
             url: url.into(),
+            timeline_offset_ms: 0,
             headers: Vec::new(),
         }
     }

@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use iptv_providers::model::{
-    M3uSourceConfig, MacAddress, Source, SourceConfig, SourceKind, StalkerCredentials,
-    XtreamCredentials,
+    EmbyAuth, EmbyCredentials, M3uSourceConfig, MacAddress, Source, SourceConfig, SourceKind,
+    StalkerCredentials, XtreamCredentials,
 };
 use iptv_providers::{Secret, SecretUrl};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -57,7 +57,7 @@ pub struct ImportStatus {
 pub use iptv_library::ImportErrorKind;
 
 /// Splits a source into (non-secret config JSON, secret fields).
-fn split(config: &SourceConfig) -> (Value, Vec<(&'static str, String)>) {
+fn split(config: &SourceConfig) -> Result<(Value, Vec<(&'static str, String)>)> {
     let mut secrets = Vec::new();
     let mut put = |name: &'static str, value: Option<&Secret>| {
         if let Some(v) = value {
@@ -78,6 +78,21 @@ fn split(config: &SourceConfig) -> (Value, Vec<(&'static str, String)>) {
             put("password", Some(&c.password));
             json!({"server_url": c.server_url, "user_agent": c.user_agent})
         }
+        SourceConfig::Emby(c) => {
+            let EmbyAuth::Session {
+                user_id,
+                server_id,
+                token,
+            } = &c.auth
+            else {
+                return Err(StoreError::InvalidData(
+                    "Emby source requires a session".into(),
+                ));
+            };
+            put("username", Some(&c.username));
+            put("token", Some(token));
+            json!({"server_url": c.server_url, "user_id": user_id, "server_id": server_id, "device_id": c.device_id})
+        }
         SourceConfig::Stalker(c) => {
             put("mac", Some(&Secret::new(c.mac.expose())));
             put("serial", c.serial.as_ref());
@@ -90,7 +105,7 @@ fn split(config: &SourceConfig) -> (Value, Vec<(&'static str, String)>) {
             json!({"portal_url": c.portal_url})
         }
     };
-    (json, secrets)
+    Ok((json, secrets))
 }
 
 fn join(
@@ -116,6 +131,16 @@ fn join(
             password: required(take("password"), "password")?,
             user_agent: text("user_agent"),
         }),
+        SourceKind::Emby => SourceConfig::Emby(EmbyCredentials {
+            server_url: text("server_url").unwrap_or_default(),
+            username: required(take("username"), "username")?,
+            device_id: text("device_id").unwrap_or_default(),
+            auth: EmbyAuth::Session {
+                user_id: text("user_id").unwrap_or_default(),
+                server_id: text("server_id").unwrap_or_default(),
+                token: required(take("token"), "token")?,
+            },
+        }),
         SourceKind::Stalker => SourceConfig::Stalker(StalkerCredentials {
             portal_url: text("portal_url").unwrap_or_default(),
             mac: MacAddress::from_stored(required(take("mac"), "mac")?.expose()),
@@ -131,7 +156,7 @@ fn join(
 }
 
 fn write_credentials(conn: &Connection, id: SourceId, config: &SourceConfig) -> Result<Value> {
-    let (json, secrets) = split(config);
+    let (json, secrets) = split(config)?;
     conn.execute(
         "DELETE FROM source_credentials WHERE source_id = ?1",
         [id.0],
@@ -143,6 +168,25 @@ fn write_credentials(conn: &Connection, id: SourceId, config: &SourceConfig) -> 
         stmt.execute(params![id.0, name, value])?;
     }
     Ok(json)
+}
+
+pub(crate) fn reset_emby_progress(
+    conn: &Connection,
+    id: SourceId,
+    previous: (&str, &Value),
+    next: (&str, &Value),
+) -> Result<()> {
+    let (old_kind, old_config) = previous;
+    let (kind, config) = next;
+    if (old_kind == "emby" || kind == "emby")
+        && (old_kind != kind
+            || old_config["server_id"] != config["server_id"]
+            || old_config["user_id"] != config["user_id"])
+    {
+        // Emby item IDs can be shared by every account on the same server.
+        conn.execute("DELETE FROM vod_progress WHERE source_id=?1", [id.0])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn ensure_source(conn: &Connection, id: SourceId) -> Result<()> {
@@ -193,7 +237,7 @@ pub(crate) fn update_source_in(
     now: i64,
 ) -> Result<()> {
     ensure_source(conn, id)?;
-    let (desired_config, desired_secrets) = split(&source.config);
+    let (desired_config, desired_secrets) = split(&source.config)?;
     let (old_kind, old_config): (String, String) =
         conn.query_row("SELECT kind,config FROM sources WHERE id=?1", [id.0], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -212,9 +256,10 @@ pub(crate) fn update_source_in(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
-    let identity_changed = old_kind != source_kind_slug(source.kind())
-        || old_config != desired_config
-        || old_secrets != desired_secrets;
+    let kind = source_kind_slug(source.kind());
+    let identity_changed =
+        old_kind != kind || old_config != desired_config || old_secrets != desired_secrets;
+    reset_emby_progress(conn, id, (&old_kind, &old_config), (kind, &desired_config))?;
     let config = write_credentials(conn, id, &source.config)?;
     conn.execute(
         "UPDATE sources SET kind = ?2, name = ?3, config = ?4, updated_at = ?5 WHERE id = ?1",

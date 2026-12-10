@@ -53,6 +53,7 @@ async fn dropping_a_pending_handoff_outside_the_runtime_retires_its_receiver_and
         ready: Some(Ready {
             connection,
             source: PlaySource {
+                timeline_offset_ms: 0,
                 public_only: false,
                 allow_https_downgrade: false,
                 url: "http://127.0.0.1:9/generated.m3u8".into(),

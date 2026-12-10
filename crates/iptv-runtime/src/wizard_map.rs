@@ -9,7 +9,8 @@ use iptv_core::add_playlist::{
 };
 use iptv_import::{FailureKind as Kind, ImportError, ParseProblem, Phase, Progress, Step};
 use iptv_providers::model::{
-    M3uSourceConfig, MacAddress, Source, SourceConfig, StalkerCredentials, XtreamCredentials,
+    EmbyAuth, EmbyCredentials, M3uSourceConfig, MacAddress, Source, SourceConfig,
+    StalkerCredentials, XtreamCredentials,
 };
 use iptv_providers::{Secret, SecretUrl};
 
@@ -39,6 +40,18 @@ pub fn source_from_draft(
             username: Secret::new(username.expose()),
             password: Secret::new(password.expose()),
             user_agent: None,
+        }),
+        DraftSource::Emby {
+            server,
+            username,
+            password,
+        } => SourceConfig::Emby(EmbyCredentials {
+            server_url: server.expose().to_owned(),
+            username: Secret::new(username.expose()),
+            device_id: String::new(),
+            auth: EmbyAuth::SignIn {
+                password: Secret::new(password.expose()),
+            },
         }),
         DraftSource::Stalker { portal, mac } => SourceConfig::Stalker(StalkerCredentials {
             portal_url: with_scheme(portal.expose()),
@@ -86,7 +99,9 @@ fn default_name(source: &DraftSource, fallback_name: &str) -> String {
     };
     let name = match source {
         DraftSource::M3uUrl { url } => host(url.expose()),
-        DraftSource::Xtream { server, .. } => host(server.expose()),
+        DraftSource::Xtream { server, .. } | DraftSource::Emby { server, .. } => {
+            host(server.expose())
+        }
         DraftSource::Stalker { portal, .. } => host(portal.expose()),
         DraftSource::M3uFile { path, .. } => path
             .rsplit(['/', '\\'])

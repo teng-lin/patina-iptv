@@ -42,7 +42,7 @@ pub(crate) fn build_multiview_store(owner: Owner) -> MultiviewStore {
             })
         }),
         retry_surface: Rc::new(move |surface| {
-            crate::playback::player::retry_surface(owner, surface)
+            crate::playback::player::retry_surface(owner, surface, Default::default(), None)
         }),
         play_bar_hover: Rc::new(move |over| crate::root::play_bar::hover(owner, over)),
         chrome_shows: Rc::new(move || crate::playback::multiview::chrome_shows(owner)),

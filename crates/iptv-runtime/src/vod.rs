@@ -1,4 +1,5 @@
 //! On-demand catalog and playback. Credentials and ephemeral provider links stay here.
+mod emby;
 #[cfg(all(test, feature = "native"))]
 mod recovery_tests;
 use crate::model::{VodListPage as ListPage, VodListQuery as ListQuery};
@@ -13,6 +14,7 @@ use iptv_core::{
 use iptv_import::CancelToken;
 use iptv_library::SourceId;
 use iptv_providers::{
+    emby::StreamPreference,
     model::{SourceConfig, StreamLocator},
     xtream::XtreamClient,
 };
@@ -66,6 +68,7 @@ pub(crate) struct State {
     /// newer read, a closed shelf or a closed application cancels it.
     discovery: Mutex<Option<CancelToken>>,
     progress_writes: Mutex<ProgressWrites>,
+    emby_sessions: emby::Sessions,
     #[cfg(test)]
     playback_completion: Mutex<Option<PlaybackCompletion>>,
 }
@@ -516,7 +519,98 @@ impl Runtime {
                 let mut episodes = Vec::new();
                 let mut entries = Vec::new();
                 let mut movie_locator = locator.map(|(_, l)| l);
+                let mut remote_progress = false;
+                let mut latest_remote_episode = None;
+                let mut pending_episodes = Vec::new();
+                let mut episode_read_started = None;
+                let mut backdrop = None;
+                let emby_read_started = crate::time::Instant::now();
                 match &config {
+                    SourceConfig::Emby(credentials) => {
+                        let account = emby::Account::new(credentials)?;
+                        let id = match &movie_locator {
+                            Some(StreamLocator::Emby { item_id }) => item_id,
+                            _ => provider.as_ref().ok_or_else(unavailable)?,
+                        };
+                        let recent =
+                            state
+                                .emby_sessions
+                                .recent(&key2, &incarnation, emby_read_started);
+                        let metadata = account.item(&client, id, &cancel).await?;
+                        backdrop = metadata.backdrop();
+                        item.progress = state
+                            .emby_sessions
+                            .recent(&key2, &incarnation, emby_read_started)
+                            .or(recent)
+                            .or_else(|| metadata.progress())
+                            .unwrap_or_default();
+                        item.poster = metadata.poster().or(item.poster);
+                        item.duration_secs = metadata.duration_secs().or(item.duration_secs);
+                        item.plot = metadata.overview.or(item.plot);
+                        remote_progress = true;
+                        if key2.kind == Kind::Series && retain_playback {
+                            let since = crate::time::Instant::now();
+                            episode_read_started = Some(since);
+                            pending_episodes = state.emby_sessions.recent_episodes(
+                                key2.source,
+                                &incarnation,
+                                since,
+                            );
+                            let mut seen = std::collections::HashSet::new();
+                            for row in account.episodes(&client, id, &cancel).await? {
+                                let progress = row.progress().unwrap_or_default();
+                                let last_played = row.last_played();
+                                let Some(episode) = row.episode() else {
+                                    continue;
+                                };
+                                if !seen.insert(episode.id.clone()) {
+                                    continue;
+                                }
+                                let key = Key {
+                                    source: key2.source,
+                                    kind: Kind::Episode,
+                                    id: format!("{}:{}", key2.id, episode.id.as_str()),
+                                };
+                                if let Some(last_played) = last_played
+                                    && latest_remote_episode
+                                        .as_ref()
+                                        .is_none_or(|(latest, _)| last_played > *latest)
+                                {
+                                    latest_remote_episode = Some((last_played, key.clone()));
+                                }
+                                let progress = state
+                                    .emby_sessions
+                                    .recent(&key, &incarnation, since)
+                                    .or_else(|| {
+                                        pending_episodes
+                                            .iter()
+                                            .find(|(pending, _)| *pending == key)
+                                            .map(|(_, progress)| *progress)
+                                    })
+                                    .unwrap_or(progress);
+                                entries.push((
+                                    key.clone(),
+                                    Entry {
+                                        incarnation: incarnation.clone(),
+                                        config: config.clone(),
+                                        locator: episode.stream,
+                                        parent: Some(key2.clone()),
+                                        episode: None,
+                                    },
+                                ));
+                                episodes.push(Episode {
+                                    key,
+                                    season: episode.season,
+                                    number: episode.number,
+                                    title: episode.title,
+                                    plot: episode.plot,
+                                    duration_secs: episode.duration_secs,
+                                    progress,
+                                });
+                            }
+                            episodes.sort_by_key(|episode| (episode.season, episode.number));
+                        }
+                    }
                     SourceConfig::Xtream(credentials) => {
                         let xt = XtreamClient::from_credentials(credentials)
                             .map_err(|_| unavailable())?;
@@ -705,18 +799,49 @@ url,
                 }
                 let keys: Vec<_> = episodes.iter().map(|e| e.key.clone()).collect();
                 let resume_key = key2.clone();
-                let (progress, resume_episode) = if retain_playback {
+                let (progress, mut resume_episode) = if retain_playback {
                     work.read(move |s| {
-                        let progress = keys
-                            .iter()
-                            .map(|k| s.vod_progress(k))
-                            .collect::<iptv_store_sqlite::Result<Vec<_>>>()?;
+                        let progress = if remote_progress {
+                            Vec::new()
+                        } else {
+                            keys.iter()
+                                .map(|k| s.vod_progress(k))
+                                .collect::<iptv_store_sqlite::Result<Vec<_>>>()?
+                        };
                         Ok((progress, s.vod_resume_episode(&resume_key)?))
                     })
                     .await?
                 } else {
                     (Vec::new(), None)
                 };
+                if let Some(since) = episode_read_started {
+                    for episode in &mut episodes {
+                        if let Some(progress) =
+                            state
+                                .emby_sessions
+                                .recent(&episode.key, &incarnation, since)
+                        {
+                            episode.progress = progress;
+                        }
+                    }
+                    resume_episode = state
+                        .emby_sessions
+                        .recent_episodes(key2.source, &incarnation, since)
+                        .into_iter()
+                        .chain(pending_episodes)
+                        .find(|(key, _)| episodes.iter().any(|episode| episode.key == *key))
+                        .map(|(key, _)| key)
+                        .or_else(|| latest_remote_episode.map(|(_, key)| key))
+                        .or_else(|| {
+                            resume_episode.filter(|key| episodes.iter().any(|e| e.key == *key))
+                        })
+                        .or_else(|| {
+                            episodes
+                                .iter()
+                                .find(|e| e.progress.unfinished())
+                                .map(|e| e.key.clone())
+                        });
+                }
                 for (e, p) in episodes.iter_mut().zip(progress) {
                     e.progress = p;
                 }
@@ -732,6 +857,7 @@ url,
                 }
                 Ok::<_, Error>(Details {
                     item,
+                    backdrop,
                     episodes,
                     resume_episode,
                     incarnation,
@@ -762,9 +888,31 @@ url,
     }
     pub async fn vod_play(
         &self,
+        details: Details,
+        key: Key,
+        restart: bool,
+    ) -> Result<(Playing, PlaySource), Error> {
+        self.prepare_vod(details, key, restart, None).await
+    }
+
+    /// Resolve a replacement stream at the native title position.
+    pub async fn vod_reopen(
+        &self,
+        details: Details,
+        key: Key,
+        position: u64,
+        preference: StreamPreference,
+    ) -> Result<(Playing, PlaySource), Error> {
+        self.prepare_vod(details, key, false, Some((position, preference)))
+            .await
+    }
+
+    async fn prepare_vod(
+        &self,
         mut details: Details,
         key: Key,
         restart: bool,
+        reopen: Option<(u64, StreamPreference)>,
     ) -> Result<(Playing, PlaySource), Error> {
         let entry = self
             .vod
@@ -820,7 +968,7 @@ url,
             || details.item.name.clone(),
             |e| format!("{} · {}", details.item.name, e.title),
         );
-        let playing = Playing {
+        let mut playing = Playing {
             key: key.clone(),
             parent: entry.parent.clone(),
             title,
@@ -841,8 +989,9 @@ url,
         let expected_config = entry.config.clone();
         let expected_incarnation = entry.incarnation.clone();
         let allow_https_downgrade = self.allows_https_downgrade();
-        let source = services
+        let (source, remote) = services
             .spawn(async move {
+                let mut remote = None;
                 let mut source = match (&entry.config, &entry.locator) {
                     (_, StreamLocator::Url { url, headers, .. }) => {
                         PlaySource::new(url).with_headers(headers)
@@ -863,6 +1012,40 @@ url,
                         .ok_or_else(unavailable)?;
                         let mut source = PlaySource::new(url);
                         source.public_only = xt.stream_must_be_public(&source.url);
+                        source
+                    }
+                    (SourceConfig::Emby(credentials), StreamLocator::Emby { item_id }) => {
+                        let net = work.network_client().map_err(|_| unavailable())?;
+                        let account = emby::Account::new(credentials)?;
+                        let emby_read_started = crate::time::Instant::now();
+                        let recent =
+                            state
+                                .emby_sessions
+                                .recent(&key, &entry.incarnation, emby_read_started);
+                        let item = account.item(&net, item_id, &CancelToken::new()).await?;
+                        let saved = state
+                            .emby_sessions
+                            .recent(&key, &entry.incarnation, emby_read_started)
+                            .or(recent)
+                            .or_else(|| item.progress())
+                            .unwrap_or_default();
+                        let (position, preference) = reopen.unwrap_or_else(|| {
+                            (
+                                if restart { 0 } else { saved.resume_ms() },
+                                StreamPreference::PreferDirect,
+                            )
+                        });
+                        let (source, reporter) = account
+                            .playback(&net, item_id, position, preference)
+                            .await?;
+                        remote = Some((
+                            Progress {
+                                position_ms: position,
+                                completed: !restart && reopen.is_none() && saved.completed,
+                                ..saved
+                            },
+                            reporter,
+                        ));
                         source
                     }
                     (SourceConfig::Stalker(c), StreamLocator::Stalker { cmd, .. }) => {
@@ -922,7 +1105,7 @@ url,
                     "User-Agent",
                     &crate::settings::network_config(&work.settings()).user_agent,
                 );
-                Ok::<_, Error>(source)
+                Ok::<_, Error>((source, remote))
             })
             .await
             .map_err(|_| unavailable())??;
@@ -967,9 +1150,39 @@ url,
         {
             return Err(unavailable());
         }
+        if let Some((progress, reporter)) = remote {
+            playing.progress = progress;
+            self.vod.emby_sessions.reserve(
+                &services,
+                &source,
+                playing.key.clone(),
+                playing.details.incarnation.clone(),
+                reporter,
+            );
+        }
         self.vod_update_session(playing_source);
         Ok((playing, source))
     }
+    /// Submit a native VOD checkpoint to its server session, when present.
+    pub fn observe_vod_session(&self, source: &PlaySource, progress: Progress) {
+        self.vod
+            .emby_sessions
+            .observe(&self.services(), source, progress);
+    }
+
+    /// End the server session with the final native checkpoint.
+    pub fn stop_vod_session(&self, source: &PlaySource, progress: Progress, ended: bool) {
+        if iptv_providers::emby::is_authenticated_stream(source) {
+            self.vod
+                .emby_sessions
+                .stop(&self.services(), source, progress, ended);
+        }
+    }
+
+    pub(crate) fn drain_vod_sessions(&self, deadline: crate::time::Instant) -> bool {
+        self.vod.emby_sessions.drain(&self.services(), deadline)
+    }
+
     pub fn queue_vod_progress(
         &self,
         key: Key,
