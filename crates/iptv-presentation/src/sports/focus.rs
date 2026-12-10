@@ -72,6 +72,11 @@ impl Focus {
         let focused_row = rows.iter().find(|row| Some(&row.key) == preferred_row);
         let retained = focused_row
             .and_then(|row| event_in_rows(std::slice::from_ref(row), selected))
+            .or_else(|| {
+                let (original_row, _) = self.original.as_ref()?;
+                let row = rows.iter().find(|row| &row.key == original_row)?;
+                event_in_rows(std::slice::from_ref(row), selected)
+            })
             .or_else(|| event_in_rows(rows, selected));
         if let Some((row, event)) = retained {
             if let Some(interval) = event.interval
@@ -232,8 +237,15 @@ mod tests {
             fixture("generated-game-b", Interval::new(400, 500)),
             fixture("generated-game-c", None),
         ];
+        let opponent = TeamKey("synthetic-opponent".into());
+        events[0].participants.push(Team {
+            key: opponent.clone(),
+            name: "Synthetic Opponent".into(),
+            initials: "SO".into(),
+        });
         let mut focus = Focus::new(GroupKey::Today, 140);
-        focus.reconcile(&rows(&events));
+        assert!(focus.step(&rows(&events), Move::Down));
+        assert_eq!(focus.row, Some(RowKey::Team(opponent.clone())));
         assert_eq!(focus.event.as_ref(), Some(&events[0].key));
 
         events[0].interval = None;
@@ -245,10 +257,7 @@ mod tests {
         events[0].interval = Interval::new(300, 400);
         focus.reconcile(&rows(&events));
         assert_eq!(focus.event.as_ref(), Some(&events[0].key));
-        assert_eq!(
-            focus.row,
-            Some(RowKey::Team(events[0].participants[0].key.clone()))
-        );
+        assert_eq!(focus.row, Some(RowKey::Team(opponent)));
         assert_eq!(focus.anchor, 300);
     }
 
