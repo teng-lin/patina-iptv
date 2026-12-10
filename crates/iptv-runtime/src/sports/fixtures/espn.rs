@@ -9,6 +9,7 @@ use super::{
     MAX_RECORDS, espn_league, relevant,
 };
 use crate::network::{Client, NetFuture, Network};
+use crate::store_service::Services;
 use crate::time::Instant;
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use iptv_core::sports::leagues::{EspnLeague, EventShape, LEAGUES, League};
@@ -38,6 +39,7 @@ type ScoreboardDay = (&'static str, NaiveDate);
 
 pub(super) struct Espn {
     client: Client,
+    services: Services,
     requests: Semaphore,
     state: Mutex<State>,
     #[cfg(test)]
@@ -66,14 +68,15 @@ struct CachedDay {
 }
 
 impl Espn {
-    pub(super) fn new(network: &dyn Network) -> Result<Self, FixtureError> {
+    pub(super) fn new(network: &dyn Network, services: Services) -> Result<Self, FixtureError> {
         let client = fixture_client(network, "Patina-Sports", false)?;
-        Ok(Self::with_client(client))
+        Ok(Self::with_client(client, services))
     }
 
-    fn with_client(client: Client) -> Self {
+    fn with_client(client: Client, services: Services) -> Self {
         Self {
             client,
+            services,
             requests: Semaphore::new(MAX_CONCURRENT),
             state: Mutex::new(State::default()),
             #[cfg(test)]
@@ -82,10 +85,14 @@ impl Espn {
     }
 
     #[cfg(test)]
-    pub(super) fn for_loopback(network: &dyn Network, address: std::net::SocketAddr) -> Self {
+    pub(super) fn for_loopback(
+        network: &dyn Network,
+        services: Services,
+        address: std::net::SocketAddr,
+    ) -> Self {
         assert!(address.ip().is_loopback());
         let client = fixture_client(network, "Patina-Fixture-Evaluation", true).unwrap();
-        let mut source = Self::with_client(client);
+        let mut source = Self::with_client(client, services);
         source.loopback = Some(format!("http://{address}"));
         source
     }
@@ -335,7 +342,7 @@ impl FixtureProvider for Espn {
             let endpoint = configured.espn.as_ref().ok_or(FixtureError::Unsupported)?;
             // Leave time for the owner to accept observed records before its
             // hard deadline, even if another league holds the HTTP permits.
-            let cutoff = tokio::time::Instant::now() + DEADLINE - Duration::from_millis(250);
+            let cutoff = Instant::now() + DEADLINE - Duration::from_millis(250);
             let epoch = self.state().epoch;
             let (from, to) = date_bounds(&window)?;
             let mut days: Vec<_> = (0..MAX_DAYS as u64)
@@ -359,7 +366,7 @@ impl FixtureProvider for Espn {
             let mut any_day = false;
             let mut failure = FixtureError::InvalidResponse;
             let time_for_request =
-                || tokio::time::Instant::now() + self.client.config().request_timeout < cutoff;
+                || Instant::now() + self.client.config().request_timeout < cutoff;
             for pair in days.chunks(MAX_CONCURRENT) {
                 if any_day && !time_for_request() {
                     // Publish the days already observed if the next pair
@@ -367,10 +374,8 @@ impl FixtureProvider for Espn {
                     break;
                 }
                 let day = |date| {
-                    tokio::time::timeout_at(
-                        cutoff,
-                        self.day(configured, endpoint, date, epoch, &cancel),
-                    )
+                    self.services
+                        .timeout_at(cutoff, self.day(configured, endpoint, date, epoch, &cancel))
                 };
                 let first = day(pair[0]);
                 let second = async {
@@ -416,12 +421,10 @@ impl FixtureProvider for Espn {
                 // Keep an optional directory lookup from consuming the time
                 // left to publish successfully observed games.
                 let teams = if time_for_request() {
-                    tokio::time::timeout_at(
-                        cutoff,
-                        self.teams(configured, endpoint, epoch, &cancel),
-                    )
-                    .await
-                    .unwrap_or_else(|_| self.state().team_directory(configured.key))
+                    self.services
+                        .timeout_at(cutoff, self.teams(configured, endpoint, epoch, &cancel))
+                        .await
+                        .unwrap_or_else(|_| self.state().team_directory(configured.key))
                 } else {
                     self.state().team_directory(configured.key)
                 };

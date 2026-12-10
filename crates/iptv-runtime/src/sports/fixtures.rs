@@ -334,7 +334,7 @@ impl Runtime {
             }
             // The native shell configures its source before the owner starts
             // accepting work. Consent and the service epoch still gate I/O.
-            espn::Espn::new(self.network().as_ref()).is_ok_and(|provider| {
+            espn::Espn::new(self.network().as_ref(), self.services()).is_ok_and(|provider| {
                 fixtures.install(std::sync::Arc::new(provider));
                 true
             })

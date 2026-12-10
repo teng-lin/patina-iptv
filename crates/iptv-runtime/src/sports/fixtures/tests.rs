@@ -607,7 +607,11 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         ("world-cup", "soccer/fifa.world", ""),
     ];
     let (_directory, owner, _executor) = runtime();
-    let adapter = super::espn::Espn::for_loopback(&crate::native::network::NativeNetwork, address);
+    let adapter = super::espn::Espn::for_loopback(
+        &crate::native::network::NativeNetwork,
+        owner.services(),
+        address,
+    );
     allow(&owner, adapter);
     assert!(
         owner.configure_espn_sports(),
