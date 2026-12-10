@@ -4,9 +4,11 @@ use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::{
     Event, EventKey, Interval, WatchStatus,
+    identity::EventLinks,
     reminders::{Alarm, Delivery, Reminder, ReminderKey},
 };
 use iptv_import::CancelToken;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::future::{Future, poll_fn};
@@ -15,6 +17,9 @@ use std::rc::{Rc, Weak};
 use std::task::Poll;
 use std::time::Duration;
 
+const LOOKUP_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_LOOKUP_RETRIES: usize = 2;
+
 #[derive(Default)]
 pub(crate) struct State(RefCell<Option<ActivePlan>>);
 
@@ -22,6 +27,7 @@ struct ActivePlan {
     cancel: CancelToken,
     window: Interval,
     events: Vec<(EventKey, Interval)>,
+    redirects: Vec<(EventKey, EventKey)>,
 }
 
 impl State {
@@ -32,17 +38,25 @@ impl State {
         }
     }
 
-    fn publish(&self, window: Interval, events: &[Event]) -> Option<CancelToken> {
+    fn publish(
+        &self,
+        window: Interval,
+        events: &[Event],
+        links: &EventLinks,
+    ) -> Option<CancelToken> {
         let mut schedule: Vec<_> = events
             .iter()
             .filter_map(|event| event.interval.map(|interval| (event.key.clone(), interval)))
             .collect();
         schedule.sort_unstable();
+        let redirects: Vec<_> = links
+            .redirects()
+            .map(|(original, canonical)| (original.clone(), canonical.clone()))
+            .collect();
         let mut active = self.0.borrow_mut();
-        if active
-            .as_ref()
-            .is_some_and(|plan| plan.window == window && plan.events == schedule)
-        {
+        if active.as_ref().is_some_and(|plan| {
+            plan.window == window && plan.events == schedule && plan.redirects == redirects
+        }) {
             return None;
         }
         let cancel = CancelToken::new();
@@ -50,6 +64,7 @@ impl State {
             cancel: cancel.clone(),
             window,
             events: schedule,
+            redirects,
         });
         drop(active);
         if let Some(old) = old {
@@ -142,9 +157,13 @@ impl Runtime {
             })
             .cloned()
             .collect();
-        let Some(cancel) = self.sports_reminders.publish(window, &current) else {
+        let Some(cancel) = self
+            .sports_reminders
+            .publish(window, &current, &snapshot.links)
+        else {
             return;
         };
+        let links = snapshot.links.clone();
         let schedule = self.list_sports_reminders();
         let owner = Rc::downgrade(self);
         self.spawn(async move {
@@ -156,8 +175,9 @@ impl Runtime {
             let mut alarms: Vec<_> = preferences
                 .iter()
                 .filter_map(|reminder| {
-                    let event = *by_event.get(&reminder.event)?;
-                    reminder.alarm(event, now, delivery)
+                    let key = links.canonical(&reminder.event).unwrap_or(&reminder.event);
+                    let event = *by_event.get(key)?;
+                    reminder.alarm(&as_original(event, &reminder.event), now, delivery)
                 })
                 .collect();
             alarms.sort_unstable_by(|a, b| (a.due_at, &a.key).cmp(&(b.due_at, &b.key)));
@@ -187,11 +207,21 @@ impl Runtime {
             let Some(saved) = saved.map_err(|_| InspectionError::Storage)? else {
                 return Ok(None);
             };
-            Ok(snapshot
+            let key = snapshot
+                .links
+                .canonical(&alarm.event)
+                .unwrap_or(&alarm.event);
+            let event = snapshot
                 .events
                 .iter()
-                .find_map(|event| alarm.tap(&saved, event))
-                .cloned())
+                .find(|event| &event.key == key)
+                .filter(|event| {
+                    alarm
+                        .tap(&saved, &as_original(event, &alarm.event))
+                        .is_some()
+                })
+                .cloned();
+            Ok(event)
         }
     }
 }
@@ -211,10 +241,23 @@ fn available_events(snapshot: &SportsSnapshot) -> BTreeSet<&EventKey> {
 }
 
 fn current_event<'a>(snapshot: &'a SportsSnapshot, key: &EventKey) -> Option<&'a Event> {
+    let key = snapshot.links.canonical(key).unwrap_or(key);
     available_events(snapshot)
         .contains(key)
         .then(|| snapshot.events.iter().find(|event| &event.key == key))
         .flatten()
+}
+
+// Portable alarms verify the original durable key. The verified redirect
+// supplies current event facts without rewriting the preference or receipt.
+fn as_original<'a>(event: &'a Event, original: &EventKey) -> Cow<'a, Event> {
+    if event.key == *original {
+        Cow::Borrowed(event)
+    } else {
+        let mut event = event.clone();
+        event.key = original.clone();
+        Cow::Owned(event)
+    }
 }
 
 async fn run_alarms(
@@ -226,12 +269,22 @@ async fn run_alarms(
 ) {
     let started = crate::time::Instant::now();
     let initial = now;
+    let elapsed_now = || {
+        let elapsed = i64::try_from(
+            crate::time::Instant::now()
+                .duration_since(started)
+                .as_secs(),
+        )
+        .unwrap_or(i64::MAX);
+        initial.saturating_add(elapsed)
+    };
     for alarm in alarms {
         let Some(active) = owner.upgrade().filter(|active| {
             !cancel.is_canceled() && active.sports_reminder_delivery() == alarm.delivery
         }) else {
             return;
         };
+        now = now.max(elapsed_now());
         let seconds = alarm.due_at.saturating_sub(now).max(0) as u64;
         let delay = (seconds > 0).then(|| active.delay(Duration::from_secs(seconds)));
         drop(active);
@@ -240,26 +293,34 @@ async fn run_alarms(
         {
             return;
         }
-        let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
-            return;
-        };
-        let elapsed = i64::try_from(
-            crate::time::Instant::now()
-                .duration_since(started)
-                .as_secs(),
-        )
-        .unwrap_or(i64::MAX);
-        now = alarm.due_at.max(initial.saturating_add(elapsed));
-        let read = active.query_sports(
-            window,
-            now,
-            InspectionControl {
-                cancel: cancel.clone(),
-                ..InspectionControl::default()
+        let lookup = retry_lookup(
+            async || {
+                let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
+                    return Err(InspectionError::Canceled);
+                };
+                let read = active.query_sports(
+                    window,
+                    alarm.due_at.max(elapsed_now()),
+                    InspectionControl {
+                        cancel: cancel.clone(),
+                        ..InspectionControl::default()
+                    },
+                );
+                drop(active);
+                read.await
             },
-        );
-        drop(active);
-        let Ok(snapshot) = read.await else {
+            async || {
+                let Some(active) = owner.upgrade() else {
+                    return false;
+                };
+                let delay = active.delay(LOOKUP_RETRY_DELAY);
+                drop(active);
+                wait(&cancel, delay).await
+            },
+        )
+        .await;
+        now = alarm.due_at.max(elapsed_now());
+        let Some(snapshot) = lookup else {
             continue;
         };
         let Some(current) = current_event(&snapshot, &alarm.event) else {
@@ -271,7 +332,7 @@ async fn run_alarms(
         let delivery = active.sports_reminder_delivery();
         let services = active.services();
         let pending = alarm.clone();
-        let current = current.clone();
+        let current = as_original(current, &alarm.event).into_owned();
         let accepting = cancel.clone();
         let claim = services.call(move |store| {
             if accepting.is_canceled() {
@@ -297,6 +358,24 @@ async fn run_alarms(
     }
 }
 
+async fn retry_lookup<T>(
+    mut lookup: impl AsyncFnMut() -> InspectionResult<T>,
+    mut backoff: impl AsyncFnMut() -> bool,
+) -> Option<T> {
+    for _ in 0..MAX_LOOKUP_RETRIES {
+        match lookup().await {
+            Ok(value) => return Some(value),
+            Err(InspectionError::Busy | InspectionError::Deadline) => {
+                if !backoff().await {
+                    return None;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    lookup().await.ok()
+}
+
 async fn wait(cancel: &CancelToken, delay: impl Future<Output = ()>) -> bool {
     let mut canceled = pin!(cancel.canceled());
     let mut delay = pin!(delay);
@@ -308,4 +387,56 @@ async fn wait(cancel: &CancelToken, delay: impl Future<Output = ()>) -> bool {
         }
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    #[test]
+    fn due_lookup_retries_only_transient_errors_while_the_owner_is_current() {
+        fn check(
+            results: impl IntoIterator<Item = InspectionResult<u8>>,
+            current: bool,
+            expected: Option<u8>,
+            expected_delays: usize,
+        ) {
+            let mut results = results.into_iter();
+            let delays = Cell::new(0);
+            let retry = retry_lookup(
+                async || results.next().expect("lookup exceeded its retry budget"),
+                async || {
+                    delays.set(delays.get() + 1);
+                    current
+                },
+            );
+            assert_eq!(
+                pin!(retry).poll(&mut Context::from_waker(Waker::noop())),
+                Poll::Ready(expected)
+            );
+            assert_eq!(delays.get(), expected_delays);
+            assert!(results.next().is_none(), "one lookup was skipped");
+        }
+
+        check(
+            [
+                Err(InspectionError::Busy),
+                Err(InspectionError::Deadline),
+                Ok(7),
+            ],
+            true,
+            Some(7),
+            2,
+        );
+        check([Err(InspectionError::OwnerClosed)], true, None, 0);
+        check([Err(InspectionError::Busy)], false, None, 1);
+        check(
+            std::array::from_fn::<_, 3, _>(|_| Err(InspectionError::Busy)),
+            true,
+            None,
+            2,
+        );
+    }
 }

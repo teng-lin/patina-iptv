@@ -673,17 +673,22 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
         FixtureConsent, FixtureCoverage, FixtureLinkApproval, FixtureRecord, FixtureWindow, Role,
         SyntheticProvider,
     };
+    use iptv_runtime::{LocalTask, RuntimeEvent};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
 
     let mut app = App::new();
+    let kickoff = NOW + HOUR;
     app.publish(
         &[
-            (ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST),
+            (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
             (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
         ],
         [MatchKind::TvgId; 2],
         NOW,
     );
-    let now = NOW + 1;
+    let now = kickoff - 60;
+    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
     let local = app.query(now);
     let choice = local.options[0].clone();
     let local_key = choice.option.event.clone();
@@ -716,7 +721,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
                 },
             ]
             .into(),
-            interval: Interval::new(NOW, NOW + 2 * HOUR),
+            interval: Interval::new(kickoff, NOW + 2 * HOUR),
             status: EventStatus::Live,
             scores: Some([3, 0]),
         },
@@ -753,6 +758,20 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
         "the names and time alone cannot join records"
     );
     assert_eq!(separate.links.canonical(&remote_key), Some(&remote_key));
+    let reminder = block_on(app.owner.upsert_sports_reminder(remote_key.clone(), 120)).unwrap();
+    let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
+    let enqueue = tasks.clone();
+    app.owner.bind_tasks(
+        move |task| enqueue.borrow_mut().push_back(task),
+        |_| panic!("the generated alarm is already due"),
+    );
+    let delivered: Rc<RefCell<Vec<_>>> = Default::default();
+    let seen = delivered.clone();
+    app.owner.bind(move |event| {
+        if let RuntimeEvent::SportsReminderDue(alarm) = event {
+            seen.borrow_mut().push(alarm);
+        }
+    });
 
     let reviewed = FixtureLinkApproval::new(
         identity,
@@ -773,6 +792,41 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     );
     assert_eq!(joined.search("overseas")[0].key, local_key);
     assert_eq!(joined.search("lake city")[0].key, local_key);
+
+    let mut older_publication = joined.clone();
+    older_publication.events[0].interval = Interval::new(kickoff - 1, NOW + 2 * HOUR);
+    app.owner.schedule_sports_reminders(&older_publication, now);
+    let timer = tasks.borrow_mut().pop_front().unwrap();
+    block_on(timer);
+    assert!(
+        delivered.borrow().is_empty(),
+        "the redirect cannot authorize an obsolete kickoff"
+    );
+
+    app.owner.schedule_sports_reminders(&joined, now);
+    let timer = tasks.borrow_mut().pop_front().unwrap();
+    block_on(timer);
+    let delivered = delivered.borrow();
+    assert_eq!(
+        delivered.len(),
+        1,
+        "a persisted original reminder survives a verified redirect"
+    );
+    let alarm = delivered[0].clone();
+    assert_eq!(alarm.key, reminder.key);
+    assert_eq!(alarm.event, remote_key);
+    assert_eq!(alarm.kickoff, kickoff);
+    let tap = |alarm| {
+        block_on(app.owner.resolve_sports_reminder_tap(
+            alarm,
+            window,
+            now,
+            InspectionControl::default(),
+        ))
+        .unwrap()
+        .map(|event| event.key)
+    };
+    assert_eq!(tap(alarm.clone()), Some(local_key.clone()));
     block_on(app.owner.dismiss_sports_option(&joined.options[0])).unwrap();
     let dismissed = app.query(now);
     assert_eq!(dismissed.links.canonical(&remote_key), Some(&local_key));
@@ -794,6 +848,11 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     let offline = app.query(now);
     assert_eq!(offline.events.len(), 1);
     assert_eq!(offline.links.canonical(&remote_key), None);
+    assert_eq!(
+        tap(alarm.clone()),
+        None,
+        "inactive provider data cannot retain tap authority"
+    );
     assert_eq!(offline.options[0].option.status, WatchStatus::Restricted);
     app.owner
         .set_sports_fixture_consent(FixtureConsent::OptedIn);
@@ -813,6 +872,13 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
     assert_eq!(split.options[0].option.event, local_key);
     assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
     assert_eq!(split.search("overseas")[0].key, remote_key);
+    assert_eq!(
+        tap(alarm),
+        Some(remote_key.clone()),
+        "the original event is reachable when its link is revoked"
+    );
+    let saved = block_on(app.owner.list_sports_reminders()).unwrap();
+    assert_eq!(saved, vec![reminder]);
 }
 
 #[test]

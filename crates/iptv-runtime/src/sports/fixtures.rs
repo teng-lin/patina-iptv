@@ -253,7 +253,11 @@ impl Runtime {
     /// Updates this owner's explicit opt-in. Disabling purges the owner-local cache.
     pub fn set_sports_fixture_consent(&self, consent: FixtureConsent) {
         if self.services().is_current() {
+            let enabled = self.sports_fixtures.enabled();
             self.sports_fixtures.consent(consent);
+            if enabled && consent == FixtureConsent::Disabled {
+                self.sports_reminders.retire();
+            }
         }
     }
 
@@ -289,6 +293,9 @@ impl Runtime {
     ) -> impl std::future::Future<Output = Result<(), crate::Error>> + use<> {
         let services = self.services();
         let supported = self.sports_fixtures_enabled();
+        if supported {
+            self.sports_reminders.retire();
+        }
         async move {
             if !supported {
                 return Err(crate::Error::unavailable(
@@ -308,6 +315,7 @@ impl Runtime {
         &self,
         provider: Option<std::sync::Arc<dyn FixtureProvider>>,
     ) {
+        self.sports_reminders.retire();
         self.sports_fixtures.replace(provider);
     }
 }
