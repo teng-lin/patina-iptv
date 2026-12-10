@@ -305,6 +305,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         Duration::from_secs(60),
         move || !baseline.lock().unwrap().is_empty(),
     ));
+    let tune_requests = iptv_app::main_tune_requests();
     nothing_activated(&app, &tuned, &db, "start");
     // Row 10's place measures the channels' scroll.
     const ANCHOR: usize = 10;
@@ -321,6 +322,11 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         Point::new(px(-420.0), px(8.0)),
     ));
     step(app.run_for(SETTLE));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        tune_requests,
+        "horizontal drag dispatched no tune"
+    );
     nothing_activated(&app, &tuned, &db, "horizontal drag");
     step(app.wait_for("text:Now"));
     let at_now_max = at_now.iter().copied().max();
@@ -347,9 +353,14 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
 
     // Back at now on the same channel: the canceled preview stays
     // canceled (the pan never left the channel).
-    step(app.press("text:Now"));
-    step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
+    step(app.press("role:button[Now]"));
+    step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
     step(app.run_for(SETTLE));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        tune_requests,
+        "the Now button dispatched no tune after the first pan"
+    );
     nothing_activated(&app, &tuned, &db, "panned back to now");
 
     // At the list's top a drag down scrolls nothing (a platform's scroll
@@ -522,8 +533,15 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
     step(app.press_key("left"));
     step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "keys after a pan");
-    step(app.press("text:Now"));
-    step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
+    step(app.press("role:button[Now]"));
+    step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
+    step(app.run_for(SETTLE));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        tune_requests,
+        "the Now button dispatched no tune after keys released the pan anchor"
+    );
+    nothing_activated(&app, &tuned, &db, "back to now after keys");
 
     // Under the threshold a drag is still a tap, an 8 dp sideways wobble
     // included: it chooses the live program. A pan right after it,

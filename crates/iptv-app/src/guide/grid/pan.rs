@@ -326,8 +326,8 @@ impl Pan {
         self.settle();
     }
 
-    /// Straight to now's window (the Now button): the focused channel's
-    /// live program, as Home.
+    /// The Now button recenters the window on the focused channel's live
+    /// program and keeps preview autoplay canceled.
     pub(crate) fn to_now(self) {
         self.touch.notify();
         self.fling.with(|g| *g += 1);
@@ -335,6 +335,8 @@ impl Pan {
         // A click acts on the list on screen, not on a step still owed.
         (self.store.hooks().forgo_preview)();
         self.store.command(GuideCommand::JumpToNow);
+        // The live cell can restore a browse target lost during the pan.
+        (self.store.hooks().browse_dragged)();
     }
 }
 
