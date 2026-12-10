@@ -88,7 +88,7 @@ pub fn observe(
         // stream: it started from the beginning and cannot apply the old resume.
         stream.resume_ms.set(None);
         if seekable && resume > 0 {
-            seek_to(ui, resume);
+            seek_to(ui, resume.saturating_add(offset));
             return;
         }
     }

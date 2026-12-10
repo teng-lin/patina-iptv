@@ -918,6 +918,25 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
     }
 }
 
+fn vod_reopen_position(
+    finished: bool,
+    pending_seek: Option<u64>,
+    timeline: iptv_presentation::on_demand::Timeline,
+    source: &PlaySource,
+    checkpoint_ms: u64,
+) -> u64 {
+    if finished {
+        0
+    } else if let Some(seek) = pending_seek {
+        seek.saturating_add(source.timeline_offset_ms)
+    } else if !timeline.observed && iptv_providers::emby::is_authenticated_stream(source) {
+        // A replacement stream may be requested before the first native sample.
+        checkpoint_ms
+    } else {
+        timeline.position_ms
+    }
+}
+
 /// Resolves what `surface` plays and hands the stream to its player.
 fn open(
     ui: Owner,
@@ -936,16 +955,15 @@ fn open(
     iptv_runtime::Runtime::bind_source_preparation_session(surface, session);
     stream.publication.update(|publication| publication.clear());
     if surface == 0
-        && let Some((playing, _)) = native_player.vod.get_untracked()
+        && let Some((playing, source)) = native_player.vod.get_untracked()
     {
-        let position = if stream.finished.get_untracked() {
-            0
-        } else {
-            stream
-                .resume_ms
-                .get_untracked()
-                .unwrap_or_else(|| stream.timeline.get_untracked().position_ms)
-        };
+        let position = vod_reopen_position(
+            stream.finished.get_untracked(),
+            stream.resume_ms.get_untracked(),
+            stream.timeline.get_untracked(),
+            &source,
+            playing.progress.position_ms,
+        );
         let key = playing.key.clone();
         crate::wiring::tasks::spawn_in_app(async move {
             let owner = crate::wiring::runtime_owner::runtime();
@@ -1917,6 +1935,39 @@ pub fn source_ready(ui: nsh_core::prelude::Owner, refresh: bool) {
         );
         crate::root::panels::show_playing(ui);
     });
+}
+
+#[cfg(test)]
+mod vod_recovery_tests {
+    use super::*;
+    use iptv_presentation::on_demand::Timeline;
+
+    #[test]
+    fn emby_retry_keeps_the_title_position_before_the_first_native_sample() {
+        let mut source = PlaySource::new("http://127.0.0.1/generated.m3u8");
+        source.set_header("X-Emby-Token", "generated-token");
+        source.timeline_offset_ms = 60_000;
+        let checkpoint_ms = 63_000;
+        let mut timeline = Timeline::default();
+        assert_eq!(
+            vod_reopen_position(false, None, timeline, &source, checkpoint_ms),
+            checkpoint_ms
+        );
+        assert_eq!(
+            vod_reopen_position(false, Some(1000), timeline, &source, checkpoint_ms),
+            61_000
+        );
+
+        assert!(timeline.observe(0, 65_000, Some(120_000), true));
+        assert_eq!(
+            vod_reopen_position(false, None, timeline, &source, checkpoint_ms),
+            65_000
+        );
+        assert_eq!(
+            vod_reopen_position(true, None, timeline, &source, checkpoint_ms),
+            0
+        );
+    }
 }
 
 #[cfg(test)]
