@@ -316,7 +316,11 @@ fn find_choice(
 
 fn now_unix() -> i64 {
     let schedule = crate::wiring::runtime_owner::schedule();
-    iptv_core::guide::unix_of(&*schedule, crate::kit::clock::now_minute_in(&*schedule))
+    if schedule.follows_wall_clock() {
+        crate::kit::clock::wall_unix()
+    } else {
+        iptv_core::guide::unix_of(&*schedule, crate::kit::clock::now_minute_in(&*schedule))
+    }
 }
 
 /// Local-day boundaries are evaluated at the boundary's own UTC offset so

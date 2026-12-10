@@ -13,13 +13,14 @@ use crate::{
     browse_fixture::open_rail_item,
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
+    sports_ui::{has_text, wait_text},
     support::Server,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
 const DELAY: Duration = Duration::from_millis(250);
-const CURRENT_GAME: &str = "id:sports-focused-event >> text:Northport – Lake City";
-const OTHER_GAME: &str = "id:sports-focused-event >> text:Northport – Summit";
+const CURRENT_GAME: &str = "Northport – Lake City";
+const OTHER_GAME: &str = "Northport – Summit";
 
 fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
     let guide = home.path().join("sports.xml");
@@ -28,7 +29,11 @@ fn launch(home: Home, server: &Server, archive: bool) -> Fixture {
         iptv_app::generated_sports_guide(crate::support::now()),
     )
     .unwrap();
-    let catchup = if archive { " catchup=\"shift\" catchup-days=\"2\"" } else { "" };
+    let catchup = if archive {
+        " catchup=\"shift\" catchup-days=\"2\""
+    } else {
+        ""
+    };
     let playlist = format!(
         "#EXTM3U\n\
          #EXTINF:-1 tvg-id=\"a\" group-title=\"Generated\",Local A\n{}\n\
@@ -110,28 +115,28 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     let requests = iptv_app::main_tune_requests();
 
     open_rail_item(app, "Sports");
-    step(app.wait_for_within(CURRENT_GAME, WAIT));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("down"));
     step(app.press_key("right"));
-    step(app.wait_for(OTHER_GAME));
+    wait_text(app, "sports-focused-event", OTHER_GAME);
     step(app.run_for(DELAY));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), ordinary);
     step(app.press_key("left"));
-    step(app.wait_for(CURRENT_GAME));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
 
     select(app);
     wait_open(app, ordinary);
     let sports = iptv_app::player_opens(0);
     assert_eq!(iptv_app::main_tune_requests(), requests + 1);
-    assert!(app.screen().matches(CURRENT_GAME).unwrap());
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
     assert_eq!(crate::vod_library::player(app), surface);
 
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     assert_eq!(iptv_app::player_opens(0), sports);
     step(app.back());
-    step(app.wait_for(CURRENT_GAME));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), sports);
     assert_eq!(crate::vod_library::player(app), surface);
 }
@@ -156,7 +161,7 @@ fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     let requests = iptv_app::main_tune_requests();
 
     open_rail_item(app, "Sports");
-    step(app.wait_for_within(CURRENT_GAME, WAIT));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
     step(app.back());
     step(app.back());
@@ -173,7 +178,9 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
         &[("PATINA_SPORTS_HUB", "1")],
-    ) else { return };
+    ) else {
+        return;
+    };
     let server = streams();
     let mut fixture = launch(home, &server, false);
     let app = &mut fixture.app;
@@ -185,13 +192,16 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
     let requests = iptv_app::main_tune_requests();
 
     open_rail_item(app, "Sports");
-    step(app.wait_for_within(CURRENT_GAME, WAIT));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
     let preparation = iptv_app::hold_source_preparation();
-    let finished = iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
+    let finished =
+        iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
     select(app);
-    step(app.wait_outside("the Sports selection is preparing its transport", WAIT, || {
-        preparation.wait_entered(Duration::ZERO)
-    }));
+    step(app.wait_outside(
+        "the Sports selection is preparing its transport",
+        WAIT,
+        || preparation.wait_entered(Duration::ZERO),
+    ));
     assert!(iptv_app::player_has_source(0));
     assert_eq!(iptv_app::player_opens(0), opens);
 
@@ -200,11 +210,17 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.wait_for("id:guide-header-details >> text:Generated live"));
     drop(preparation);
-    step(app.wait_outside("the canceled Sports preparation completed", WAIT, || {
-        finished.load(std::sync::atomic::Ordering::Acquire)
-    }));
+    step(
+        app.wait_outside("the canceled Sports preparation completed", WAIT, || {
+            finished.load(std::sync::atomic::Ordering::Acquire)
+        }),
+    );
     assert_eq!(iptv_app::main_tune_requests(), requests);
-    assert!(app.screen().matches("id:guide-header-details >> text:Generated live").unwrap());
+    assert!(
+        app.screen()
+            .matches("id:guide-header-details >> text:Generated live")
+            .unwrap()
+    );
 }
 
 #[test]
@@ -213,21 +229,23 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
     let Some(home) = crate::isolated::run_with_env(
         std::any::type_name_of_val(&here),
         &[("PATINA_SPORTS_HUB", "1")],
-    ) else { return };
+    ) else {
+        return;
+    };
     let server = streams();
     let mut fixture = launch(home, &server, true);
     let app = &mut fixture.app;
     let opens = iptv_app::player_opens(0);
     let requests = iptv_app::main_tune_requests();
     open_rail_item(app, "Sports");
-    step(app.wait_for_within(CURRENT_GAME, WAIT));
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
     step(app.wait_for("id:sports-start-over"));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.back());
     step(app.wait_for_gone("id:sports-start-over", WAIT));
-    assert!(app.screen().matches(CURRENT_GAME).unwrap());
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
 }
 
 fn streams() -> Server {
