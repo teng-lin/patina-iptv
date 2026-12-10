@@ -555,13 +555,13 @@ impl EpgSchedule {
         };
         let from_stored = self.stored_epg_time(channel, from);
         let to_stored = self.stored_epg_time(channel, to);
-        let at = self.probe(
-            channel,
-            Program {
-                start: self.minute(from),
-                end: self.minute(to),
-            },
-        );
+        // Probe where the exact airing intersects the published store. This
+        // guarantees that channel_store checks the held channel without paging.
+        let held_from = self.held.map_or(UnixTime::MIN, |(from, _)| from);
+        let at = from_stored.max(self.pages.loaded_from()).max(held_from);
+        if at >= to_stored {
+            return false;
+        }
         self.channel_store(Some(key), at, |store| {
             store.program_at(key, at).is_some_and(|program| {
                 program.start() == from_stored

@@ -3,9 +3,12 @@
 use iptv_core::guide::Listing;
 
 use iptv_core::guide::{Program, Schedule};
-use iptv_epg::{ChannelKey, DAY, GuideStore};
+use iptv_epg::{
+    ChannelKey, DAY, EpgRef, FeedId, GuideStore, MatchKind, ProgramData, SourceBuilder,
+    StoreOptions,
+};
 
-use super::pages::{MAX_PAGES, PageRequest};
+use super::pages::{MAX_PAGES, PageRequest, PagedWindow};
 use super::{EpgSchedule, GuideChannel};
 
 use crate::test_support::pages::{
@@ -21,6 +24,81 @@ fn the_recent_window_needs_no_page() {
     }
     assert!(requests.borrow().is_empty());
     assert_eq!(s.loaded_from(), Some(NOW - DAY));
+}
+
+#[test]
+fn exact_airing_probe_uses_published_seconds_across_the_window_edge() {
+    let mut builder = SourceBuilder::new(FeedId(1), 0, StoreOptions::default(), NOW);
+    let airings = [
+        (NOW - 20, NOW + 20, "Generated boundary game"),
+        (NOW + 100, NOW + 160, "Generated afternoon game"),
+    ];
+    for (start, stop, title) in airings {
+        builder.push_data(
+            "station",
+            &ProgramData {
+                start,
+                stop: Some(stop),
+                title,
+                ..ProgramData::default()
+            },
+        );
+    }
+    let key = ChannelKey::new("generated-channel");
+    let mut store = GuideStore::new();
+    store.replace_source(builder.finish());
+    store.set_matches(
+        [(
+            key.clone(),
+            vec![EpgRef {
+                source: FeedId(1),
+                epg_id: "station".into(),
+                kind: MatchKind::TvgId,
+            }],
+        )]
+        .into(),
+    );
+    let schedule = EpgSchedule::new(
+        vec![(
+            "Generated guide".into(),
+            vec![GuideChannel {
+                key,
+                name: "Generated channel".into(),
+                number: 1,
+                catchup_days: 2,
+            }],
+        )],
+        store,
+        NOW,
+    )
+    .with_pages(
+        PagedWindow {
+            loaded_from: NOW,
+            oldest: NOW - DAY,
+        },
+        Default::default(),
+        |_| panic!("airing confirmation must not load an older page"),
+    );
+    for (start, stop, title) in airings {
+        assert!(schedule.has_airing(0, start, stop, title));
+        assert!(!schedule.has_airing(0, start, stop - 1, title));
+    }
+    assert!(!schedule.has_airing(0, NOW - 3600, NOW - 1800, "Generated old game"));
+}
+
+#[test]
+fn a_lazy_page_cannot_verify_an_airing_even_if_it_is_already_loaded() {
+    let (schedule, requests) = paged(NOW - 7 * DAY);
+    let time = NOW - 2 * DAY;
+    let start = FIRST + (time - FIRST) / LEN * LEN;
+    let title = title_at(start);
+    assert!(!schedule.has_airing(0, start, start + LEN, &title));
+    assert!(requests.borrow().is_empty());
+
+    assert!(!schedule.ensure_loaded(time));
+    deliver(&schedule, &requests);
+    assert!(schedule.ensure_loaded(time));
+    assert!(!schedule.has_airing(0, start, start + LEN, &title));
 }
 
 #[test]
