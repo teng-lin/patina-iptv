@@ -8,7 +8,7 @@
 
 use crate::AppHeadlessExt;
 use std::{
-    sync::Mutex,
+    sync::{Mutex, atomic::Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -89,6 +89,194 @@ fn app() -> Headless {
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     };
     Headless::start(config).unwrap()
+}
+
+#[test]
+fn startup_splash_waits_for_the_library_up_to_its_cap() {
+    let Some(_home) = isolated!() else { return };
+    let hold = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<iptv_app::App>())).unwrap();
+    app.wait_for("id:startup-splash").unwrap();
+
+    app.run_for(Duration::from_secs(2)).unwrap();
+    assert!(app.screen().matches("id:startup-splash").unwrap());
+    app.run_for(Duration::from_millis(3100)).unwrap();
+    assert!(!app.screen().matches("id:startup-splash").unwrap());
+    app.wait_outside("startup library presentation held", IMPORT, || {
+        hold.is_entered()
+    })
+    .unwrap();
+    assert!(!app.screen().matches("text:Channel 1").unwrap());
+
+    hold.release();
+    app.wait_for("id:wizard-welcome-add").unwrap();
+}
+
+#[test]
+fn the_first_run_screen_dismisses_the_splash_on_a_fixed_clock() {
+    let Some(_home) = isolated!() else { return };
+    let hold = iptv_runtime::boundary_delay::hold_next("startup_library", "present");
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<iptv_app::App>())).unwrap();
+    app.wait_for("id:startup-splash").unwrap();
+    let clock = app.clock().now();
+    hold.release();
+    // Bypass the app harness's startup wait to keep app time fixed.
+    std::ops::DerefMut::deref_mut(&mut app)
+        .wait_until("first-run wizard with no splash", IMPORT, |screen| {
+            screen.matches("id:wizard-welcome-add") == Ok(true)
+                && screen.matches("id:startup-splash") == Ok(false)
+        })
+        .unwrap();
+    assert_eq!(app.clock().now(), clock);
+}
+
+fn seed_combined_resume(home: &crate::isolated::Home) {
+    let directory = home.data_dir();
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
+    let alpha = crate::combined_playlists::seed(&mut store, home.path(), "Alpha");
+    let beta = crate::combined_playlists::seed(&mut store, home.path(), "Beta");
+    store
+        .set_source_policy(
+            alpha,
+            iptv_store_sqlite::SourcePolicy {
+                enabled: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.set_all_playlists(true).unwrap();
+    let channel = store
+        .load_channels(beta, &ChannelQuery::default())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "Only Beta")
+        .unwrap();
+    store
+        .set_combined_last_channel(&format!(
+            "source:{}:{}",
+            beta.0,
+            channel.channel.id.as_str()
+        ))
+        .unwrap();
+}
+
+#[test]
+fn all_playlists_opens_the_player_before_the_guide_and_back_cancels_resume() {
+    let Some(home) = isolated!() else { return };
+    seed_combined_resume(&home);
+    let guide = iptv_runtime::boundary_delay::hold_next("stored_opening", "first_screen");
+    let live_done =
+        iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
+    let opens = iptv_app::player_opens(0);
+    let mut config = EngineConfig::new(Root::of::<HeldEarlyApp>());
+    config.environment.idiom = nsh_core::platform::Idiom::Tv;
+    let mut app = Headless::start_controlled(config).unwrap();
+    let clock = app.clock().now();
+    std::ops::DerefMut::deref_mut(&mut app)
+        .wait_until(
+            "fullscreen startup player",
+            crate::isolated::scaled_duration(IMPORT),
+            |screen| {
+                screen.shows("Only Beta · Loading…")
+                    && screen.matches("id:startup-splash") == Ok(false)
+            },
+        )
+        .unwrap();
+    assert_eq!(app.clock().now(), clock);
+    let preparation = PREPARATION.lock().unwrap().take().unwrap();
+    app.wait_outside("playback and guide work are held", IMPORT, || {
+        preparation.wait_entered(Duration::ZERO) && guide.is_entered()
+    })
+    .unwrap();
+    app.back().unwrap();
+    app.wait_for_gone("text:Only Beta · Loading…", IMPORT)
+        .unwrap();
+    guide.release();
+    app.wait_for("id:guide-row >> label:Only Beta").unwrap();
+    preparation.release();
+    app.wait_outside("canceled preparation has finished", IMPORT, || {
+        live_done.load(Ordering::Acquire)
+    })
+    .unwrap();
+    assert_eq!(iptv_app::player_opens(0), opens);
+    assert!(
+        app.screen()
+            .matches("id:guide-row >> label:Only Beta")
+            .unwrap()
+    );
+}
+
+#[test]
+fn the_startup_player_can_retry_before_the_guide_is_available() {
+    let Some(home) = isolated!() else { return };
+    seed_combined_resume(&home);
+    let guide = iptv_runtime::boundary_delay::hold_next("stored_opening", "first_screen");
+    let opens = iptv_app::player_opens(0);
+    let mut config = EngineConfig::new(Root::of::<iptv_app::App>());
+    config.environment.idiom = nsh_core::platform::Idiom::Tv;
+    let mut app = Headless::start_controlled(config).unwrap();
+    app.wait_outside("first source opened with the guide held", IMPORT, || {
+        guide.is_entered() && iptv_app::player_opens(0) == opens + 1
+    })
+    .unwrap();
+    crate::cov_data_player::send(&mut app, "state", serde_json::json!({ "state": "ready" }));
+    crate::cov_data_player::send(
+        &mut app,
+        "error",
+        serde_json::json!({ "code": "ERROR_CODE_PARSING_MANIFEST_MALFORMED" }),
+    );
+    app.wait_for("text:Can't play Only Beta").unwrap();
+    app.press_key("enter").unwrap();
+    app.wait_outside("retry opened the saved channel", IMPORT, || {
+        iptv_app::player_opens(0) == opens + 2
+    })
+    .unwrap();
+    guide.release();
+    app.wait_for("id:player-banner >> text:/Only Beta/")
+        .unwrap();
+    assert_eq!(iptv_app::player_opens(0), opens + 2);
+}
+
+#[test]
+fn saved_channels_show_even_with_no_cached_programs_and_the_full_window_held() {
+    let Some(home) = isolated!() else { return };
+    let directory = home.data_dir();
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut store = crate::isolated::open_database(directory.join("iptv.sqlite")).unwrap();
+    crate::combined_playlists::seed(&mut store, home.path(), "Alpha");
+    drop(store);
+    let mut settings = iptv_settings::Settings::new();
+    settings
+        .set(
+            "general.resume_last_channel",
+            iptv_settings::Value::Bool(false),
+        )
+        .unwrap();
+    std::fs::write(directory.join("settings.json"), settings.to_json_string()).unwrap();
+
+    let window = iptv_runtime::boundary_delay::hold_next("stored_opening", "guide_window");
+    let mut app =
+        Headless::start_controlled(EngineConfig::new(Root::of::<iptv_app::App>())).unwrap();
+    let clock = app.clock().now();
+    std::ops::DerefMut::deref_mut(&mut app)
+        .wait_until(
+            "saved guide without the splash",
+            crate::isolated::scaled_duration(IMPORT),
+            |screen| {
+                screen.matches("id:guide-row >> label:Only Alpha") == Ok(true)
+                    && screen.matches("id:startup-splash") == Ok(false)
+            },
+        )
+        .unwrap();
+    assert_eq!(app.clock().now(), clock);
+    app.wait_outside("the full guide read is held", IMPORT, || {
+        window.is_entered()
+    })
+    .unwrap();
+    assert!(!iptv_app::player_has_source(0));
 }
 
 #[test]

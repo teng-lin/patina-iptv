@@ -18,6 +18,8 @@ fn empty_library_startup_finishes_on_its_accepting_owner_without_a_ui() {
         })))
     };
     let first = make("first");
+    assert_eq!(first.schedule().channel_count(), 0);
+    assert_eq!(first.schedule().group_count(), 0);
     let tasks = Rc::new(RefCell::new(Vec::<LocalTask>::new()));
     let queue = tasks.clone();
     first.bind_tasks(

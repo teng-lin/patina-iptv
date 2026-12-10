@@ -285,6 +285,7 @@ fn TimerHost() -> impl IntoElement {
             dir.path().to_path_buf(),
             |_| Ok(iptv_runtime::model::DatabaseKey::from_bytes([0x56; 32])),
         )));
+        runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
         runtime.start_services();
         let refreshed = runtime.parental_refresh().await;
         *lock(&TIMER_DIR) = Some(dir);

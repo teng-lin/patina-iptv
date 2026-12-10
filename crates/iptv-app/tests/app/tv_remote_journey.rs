@@ -1967,6 +1967,9 @@ fn group_steps_keep_up_with_the_keys() {
 #[test]
 fn guide_group_steps_keep_up_with_the_keys() {
     let Some(home) = tv_isolated!() else { return };
+    // Exercise the key repeat on the cached guide while the startup refresh
+    // is held. Publishing a new catalog would also rebuild the group rows.
+    let opening = iptv_runtime::boundary_delay::hold_next("stored_opening", "guide_window");
     const GROUPS: usize = 40;
     let playlist = large_playlist(GROUPS, 300);
     let (mut fixture, lifetime, _) = tv_with(
@@ -1981,6 +1984,11 @@ fn guide_group_steps_keep_up_with_the_keys() {
         },
     );
     let app = &mut fixture.app;
+    step(
+        app.wait_outside("startup guide window held", Duration::from_secs(5), || {
+            opening.is_entered()
+        }),
+    );
     hold(app, RemoteKey::Left, 600, true);
     step(app.wait_for("id:guide-groups >> text:Favorites"));
     // Down to the generated groups, resting on each.

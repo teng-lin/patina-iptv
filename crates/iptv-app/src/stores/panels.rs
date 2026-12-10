@@ -60,13 +60,17 @@ pub(crate) enum PanelCommand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MainHealthFact {
     Hidden,
-    Waiting(Waiting),
+    Waiting {
+        reason: Waiting,
+        startup_channel: Option<String>,
+    },
     Failed {
         kind: ErrorKind,
         detail: String,
         attempts: u32,
         retrying: bool,
         account_limit: Option<u32>,
+        startup_channel: Option<String>,
     },
     Over,
 }

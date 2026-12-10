@@ -89,7 +89,8 @@ pub use guide_checks::GuideWork;
 pub(crate) mod state;
 pub use events::{RuntimeEvent, ScheduleCause};
 
-use iptv_core::guide::{Schedule, SyntheticSchedule};
+use iptv_core::guide::Schedule;
+use iptv_epg::GuideStore;
 use std::{cell::RefCell, rc::Rc};
 
 use iptv_guide::EpgSchedule;
@@ -193,7 +194,8 @@ impl Runtime {
         let guide_checks = guide_checks::GuideChecks::mirrored(store.guide_checks.clone());
         #[cfg(not(feature = "test-support"))]
         let guide_checks = guide_checks::GuideChecks::default();
-        let schedule = Rc::new(SyntheticSchedule);
+        // This placeholder has no listings, so it needs no host clock.
+        let schedule = Rc::new(EpgSchedule::new(Vec::new(), GuideStore::default(), 0));
         Self {
             cast: cast::State::default(),
             parental: RefCell::default(),
@@ -378,6 +380,13 @@ impl Runtime {
 
     pub fn schedule(&self) -> Rc<dyn Schedule> {
         self.catalog.schedule()
+    }
+
+    /// Install a generated fixture and index its channels for favorites.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_schedule(&self, schedule: Rc<dyn Schedule>) {
+        favorites::rebuild_index(self, &*schedule);
+        self.set_schedule(schedule);
     }
 
     pub(crate) fn set_schedule(&self, schedule: Rc<dyn Schedule>) -> Rc<dyn Schedule> {
@@ -664,9 +673,12 @@ mod tests {
     }
 
     #[test]
-    fn independent_runtimes_index_their_synthetic_schedules_without_a_sink() {
+    fn independent_runtimes_index_their_schedules_without_a_sink() {
         let first = Rc::new(Runtime::default());
         let second = Runtime::default();
+        for runtime in [&*first, &second] {
+            runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
+        }
         let first_catalog = first.schedule();
         let second_catalog = second.schedule();
         let key = first_catalog.channel_key(0).unwrap();

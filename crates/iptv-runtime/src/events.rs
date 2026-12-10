@@ -14,12 +14,17 @@ pub enum ScheduleCause {
 }
 
 pub enum RuntimeEvent {
-    ResumeChannel(usize, Option<String>),
+    ResumeChannel {
+        channel: usize,
+        group: Option<String>,
+        name: String,
+    },
     SchedulePresented(Vec<(&'static str, std::time::Duration)>),
     CatalogChanged,
     EarlyResume {
         source: Box<super::model::StoredSource>,
-        done: futures_channel::oneshot::Sender<()>,
+        combined: Option<super::model::LastWatched>,
+        done: futures_channel::oneshot::Sender<bool>,
     },
     Message(String),
     SettingsSaveFailed(SaveFailure),
@@ -55,7 +60,6 @@ pub enum RuntimeEvent {
         error: super::Error,
     },
     Notify(&'static str),
-    ResumeFullscreen,
     GuideChanged,
     LibraryChanged,
     SettingsChanged,

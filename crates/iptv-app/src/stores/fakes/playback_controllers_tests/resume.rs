@@ -62,7 +62,7 @@ fn resume_early_returns_false_immediately_when_already_playing() {
 
         // When a channel is already playing, resume::early short-circuits synchronously
         // to false without touching playback state or entering fullscreen.
-        let mut fut = Box::pin(resume::early(ui, &stored));
+        let mut fut = Box::pin(resume::early(ui, &stored, None));
         let poll = fut.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         assert_eq!(poll, Poll::Ready(false));
         assert!(!resume::playing(ui));
@@ -99,7 +99,7 @@ fn resume_early_resolves_seeded_last_channel_and_enters_fullscreen() {
             });
             trace.borrow_mut().clear();
 
-            let started = resume::early(ui, &env.stored).await;
+            let started = resume::early(ui, &env.stored, None).await;
             assert!(
                 started,
                 "expected resume::early to start seeded Beta channel"
@@ -130,7 +130,7 @@ fn resume_early_resolves_seeded_last_channel_and_enters_fullscreen() {
             }));
 
             // Second call returns false because resume flag was cleared.
-            assert!(!resume::early(ui, &env.stored).await);
+            assert!(!resume::early(ui, &env.stored, None).await);
 
             fx.dispose();
         })
@@ -145,7 +145,7 @@ fn resume_adopt_batches_key_history_playing_and_early_clear_then_shows_banner() 
                 .save_last_channel(Some(env.source_id), &env.beta_key);
             let fx = FixtureStores::new(Rc::clone(&env.runtime));
             let ui = fx.owner;
-            assert!(resume::early(ui, &env.stored).await);
+            assert!(resume::early(ui, &env.stored, None).await);
             assert!(resume::playing(ui));
             assert_eq!(root::chrome::mode_untracked(ui), ViewMode::Fullscreen);
 
@@ -191,7 +191,7 @@ fn resume_adopt_missing_channel_clears_early_stops_and_returns_to_browse() {
                 .save_last_channel(Some(env.source_id), &env.beta_key);
             let fx = FixtureStores::new(Rc::clone(&env.runtime));
             let ui = fx.owner;
-            assert!(resume::early(ui, &env.stored).await);
+            assert!(resume::early(ui, &env.stored, None).await);
             assert!(resume::playing(ui));
             assert_eq!(root::chrome::mode_untracked(ui), ViewMode::Fullscreen);
 

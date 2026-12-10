@@ -146,17 +146,17 @@ pub fn App() -> impl IntoElement {
             outcome.set(Some(rx.await.unwrap_or(stopped)));
         }));
     }
-    // Keep startup branding above the app while its library and player start.
-    // Removing this sibling overlay never remounts or hides a player surface.
-    let minimum_elapsed = signal(false);
-    let _splash_timer = set_timeout(Duration::from_millis(1500), move || {
-        minimum_elapsed.set(true);
+    // Keep the splash over the persistent player until the initial screen is ready.
+    let startup_pending = signal(true);
+    let _splash_timer = set_timeout(Duration::from_secs(5), move || {
+        startup_pending.set(false);
     });
-    let splash = move || match outcome.get() {
-        None => true,
-        Some(Ok(())) => !minimum_elapsed.get(),
-        Some(Err(_)) => false,
-    };
+    let splash = move || startup_pending.get() && !matches!(outcome.get(), Some(Err(_)));
+    effect(move || {
+        if !splash() {
+            startup::mark("splash hidden");
+        }
+    });
     let main_ui = signal(None::<nsh_core::prelude::Owner>);
     let main_window = nsh_core::element::desktop::window()
         .id("main")
@@ -176,6 +176,7 @@ pub fn App() -> impl IntoElement {
                                     .flex_1()
                                     .items_center()
                                     .justify_center()
+                                    .child(text(i18n::tr("Loading…")))
                                     .into_element(),
                                 Some(Err(message)) => view()
                                     .flex_1()
@@ -185,7 +186,9 @@ pub fn App() -> impl IntoElement {
                                     .child(text(i18n::tr(message)))
                                     .child(text(i18n::tr("Close Patina and try opening it again.")))
                                     .into_element(),
-                                Some(Ok(())) => ready_app(input, main_ui).into_element(),
+                                Some(Ok(())) => {
+                                    ready_app(input, main_ui, startup_pending).into_element()
+                                }
                             })
                         })),
                 )
@@ -214,6 +217,7 @@ pub fn App() -> impl IntoElement {
 fn ready_app(
     input: Stored<Option<input::InputScope>>,
     main_ui: Signal<Option<nsh_core::prelude::Owner>>,
+    startup_pending: Signal<bool>,
 ) -> impl IntoElement {
     let diagnostics = host::diagnostics::activate_storage(&data::data_dir());
     settings::load();
@@ -741,6 +745,8 @@ fn ready_app(
             log::info!("iptv panels hidden: left full screen");
             crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
             search.on_left_fullscreen();
+        } else if startup_pending.get_untracked() && main_player.startup_channel().is_some() {
+            startup_pending.set(false);
         }
     });
     effect(move || {
@@ -761,7 +767,7 @@ fn ready_app(
     input.replace(Some(input::bind(ui)));
     #[cfg(feature = "test-support")]
     performance_probe::bind(ui);
-    runtime_wiring::start(ui, diagnostics);
+    runtime_wiring::start(ui, diagnostics, startup_pending);
     guide_clock::start(ui);
     updates.bind();
     player::bind(ui);
@@ -1462,7 +1468,7 @@ mod window_test {
     struct SecondaryConstructionProbe(Rc<dyn Fn(Owner)>);
 
     pub(crate) fn install_main_for_window_test() {
-        let _ = ready_app(stored(None), signal(None));
+        let _ = ready_app(stored(None), signal(None), signal(false));
     }
 
     pub(crate) fn install_secondary_for_window_test(

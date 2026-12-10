@@ -87,7 +87,7 @@ impl ShutdownState {
 
 /// Startup: browse enabled playlists together when there is more than one,
 /// otherwise refresh the active source or open the wizard.
-pub(crate) fn start(ui: Owner, diagnostics: StorageGuard) {
+pub(crate) fn start(ui: Owner, diagnostics: StorageGuard, startup_pending: Signal<bool>) {
     // Dedicated root owner for detached UI tasks so explicit shutdown can close
     // the ingress gate before cancelling tasks (e.g. a pending backup's `Busy`).
     let (tasks_owner, ()) = create_root(|| {});
@@ -101,7 +101,9 @@ pub(crate) fn start(ui: Owner, diagnostics: StorageGuard) {
             if !gate.is_open() {
                 return;
             }
-            crate::wiring::runtime_events::apply(ui, event);
+            if crate::wiring::runtime_events::apply(ui, event) && startup_pending.get_untracked() {
+                startup_pending.set(false);
+            }
         });
     }
     runtime().start_services();

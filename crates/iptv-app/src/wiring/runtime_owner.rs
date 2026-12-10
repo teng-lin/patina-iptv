@@ -96,7 +96,14 @@ pub(crate) fn in_runtime(
     })
 }
 
-/// The guide data in use (synthetic until a playlist is imported).
+/// Keeps a test host's runtime available to callbacks after setup returns.
+#[cfg(test)]
+pub(crate) fn bind_test_runtime(owner: Rc<Runtime>) {
+    let previous = RUNTIME.replace(Some(owner));
+    nsh_core::prelude::cleanup(move || RUNTIME.set(previous));
+}
+
+/// The guide data in use, empty until the library installs a schedule.
 pub fn schedule() -> Rc<dyn Schedule> {
     runtime().schedule()
 }

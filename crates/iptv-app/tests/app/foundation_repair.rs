@@ -270,9 +270,6 @@ fn repair_journey(home: crate::isolated::Home, protected: bool) {
             }
         }
     });
-    // Initial catalog load renders behind the startup splash on a fixed clock;
-    // the first input step below still advances through the 1.5 s splash timer
-    // via `Headless::ready_for_input`.
     t.wait("text:/Synthetic Viewer/", 10);
     if protected {
         t.app.open_guide_groups().unwrap();

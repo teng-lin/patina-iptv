@@ -28,9 +28,9 @@ mod tests {
     #[test]
     fn live_port_serializes_the_runtime_channel_identity() {
         let directory = tempfile::tempdir().unwrap();
-        let port = LivePickerPort(Rc::new(crate::wiring::runtime_owner::new_runtime(
-            directory.path().to_owned(),
-        )));
+        let runtime = crate::wiring::runtime_owner::new_runtime(directory.path().to_owned());
+        runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
+        let port = LivePickerPort(Rc::new(runtime));
         assert_eq!(port.channel_identity_json("missing-fixture-key"), None);
         assert_eq!(
             port.channel_identity_json("synthetic:1").as_deref(),

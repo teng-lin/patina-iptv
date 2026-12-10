@@ -11,7 +11,6 @@ use nsh_core::prelude::*;
 use super::*;
 use crate::ViewMode;
 use crate::root::guide::{GuideCommand, GuideStore};
-use crate::root::player::PlayerCommand;
 use crate::stores::chrome::ChromeStore;
 use crate::stores::panels::{PanelsPort, PanelsStore, noop_test_hooks};
 use crate::stores::shared::{SharedCommand, SharedStore};
@@ -24,6 +23,7 @@ fn with_runtime_fixture(test: impl FnOnce(Rc<iptv_runtime::Runtime>)) {
         directory.path().to_path_buf(),
         |_| Ok(iptv_runtime::model::DatabaseKey::from_bytes([0x44; 32])),
     )));
+    runtime.set_test_schedule(Rc::new(iptv_core::guide::SyntheticSchedule));
     with_runtime(Rc::clone(&runtime), || test(runtime));
 }
 
@@ -210,6 +210,7 @@ fn fullscreen_resume_enters_fullscreen_before_showing_the_playback_banner() {
                 crate::stores::chrome::ChromeHooks::default(),
             );
             let (player, _) = crate::root::player::build_player_store();
+            let guide = crate::root::guide::build_guide_store(owner);
             let modes = Rc::new(RefCell::new(Vec::new()));
             let panels = PanelsStore::new(
                 ObservePanelClock {
@@ -221,16 +222,19 @@ fn fullscreen_resume_enters_fullscreen_before_showing_the_playback_banner() {
             FixtureStores::default()
                 .with(chrome)
                 .with(player)
+                .with(guide)
                 .with(panels)
                 .provide();
 
-            let browsing = chrome.mode_untracked();
-            apply(owner, RuntimeEvent::ResumeFullscreen);
-            assert_eq!(chrome.mode_untracked(), browsing);
             assert!(modes.borrow().is_empty());
-
-            crate::root::player::command(owner, PlayerCommand::SetPlaying(Some(1)));
-            apply(owner, RuntimeEvent::ResumeFullscreen);
+            apply(
+                owner,
+                RuntimeEvent::ResumeChannel {
+                    channel: 1,
+                    group: None,
+                    name: "Generated Channel".into(),
+                },
+            );
 
             assert_eq!(*modes.borrow(), [ViewMode::Fullscreen]);
             assert_eq!(panels.shown_untracked(), Shown::Banner);
@@ -275,7 +279,14 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
             }
         });
 
-        apply(owner, RuntimeEvent::ResumeChannel(1, None));
+        apply(
+            owner,
+            RuntimeEvent::ResumeChannel {
+                channel: 1,
+                group: None,
+                name: "Generated Channel 1".into(),
+            },
+        );
         let focus_updates = focused_playback.borrow().len();
         assert!(focus_updates > 0);
         assert!(
@@ -286,7 +297,14 @@ fn resume_channel_changes_guide_focus_only_after_playback_starts() {
         );
         assert_eq!(crate::root::player::playing_untracked(owner), Some(1));
 
-        apply(owner, RuntimeEvent::ResumeChannel(0, None));
+        apply(
+            owner,
+            RuntimeEvent::ResumeChannel {
+                channel: 0,
+                group: None,
+                name: "Generated Channel 0".into(),
+            },
+        );
         assert_eq!(focused_playback.borrow().len(), focus_updates);
         assert_eq!(crate::root::player::playing_untracked(owner), Some(1));
         assert_eq!(guide.list_rc().channel(guide.focus_channel()), Some(1));

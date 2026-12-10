@@ -111,6 +111,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                 let demand = crate::playback::on_demand::active(owner);
                 let now = crate::root::shared::now_ms(owner);
                 crate::root::player::try_player(owner).map_or(MainHealthFact::Hidden, |p| {
+                    let startup_channel = p.channel_before_guide();
                     p.main().health.with(|h| match (h.phase(), h.failure()) {
                         (Phase::Idle, _) if catch_up || demand => MainHealthFact::Over,
                         (_, Some(f)) => MainHealthFact::Failed {
@@ -119,10 +120,14 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                             attempts: f.attempts,
                             retrying: f.retrying,
                             account_limit: crate::playback::multiview::account_limit(),
+                            startup_channel,
                         },
-                        _ => h
-                            .indicator(now)
-                            .map_or(MainHealthFact::Hidden, MainHealthFact::Waiting),
+                        _ => h.indicator(now).map_or(MainHealthFact::Hidden, |reason| {
+                            MainHealthFact::Waiting {
+                                reason,
+                                startup_channel,
+                            }
+                        }),
                     })
                 })
             }),

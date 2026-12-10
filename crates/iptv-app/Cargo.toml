@@ -101,6 +101,8 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std",
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue", "NSNotification", "NSOperation", "NSObject", "block2"] }
 
 [dev-dependencies]
+# Unit tests install their catalog explicitly in a fixture runtime.
+iptv-runtime = { workspace = true, features = ["test-support"] }
 # Syntax-only architecture inventory. This feature set is used by the test harness.
 syn = { version = "2", default-features = false, features = ["clone-impls", "full", "parsing", "visit"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

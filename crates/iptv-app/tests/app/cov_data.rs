@@ -589,7 +589,8 @@ fn stored_playlists_switch_refresh_and_go() {
     drop(app);
 
     // A cold start: the last channel, kept in the file older builds used,
-    // is not stored yet; the startup refresh brings it and it plays.
+    // is not stored yet. The cached guide can clear the splash before the
+    // startup refresh publishes the new channel and resumes it.
     std::fs::write(&guide_a, guide("Alpha", &["a1", "a9"])).unwrap();
     let nine = alpha(&[("a1", "Alpha One"), ("a9", "Alpha Nine")]);
     replace_copy(&data, &first_copy, &nine).unwrap();
@@ -601,7 +602,7 @@ fn stored_playlists_switch_refresh_and_go() {
     std::fs::write(data.join("last_channel"), key).unwrap();
     let mut app = start();
     on_pick(&mut app);
-    step(app.wait_for_within("id:player-banner >> text:/Alpha Nine$/", IMPORT));
+    step(app.wait_for_import("id:player-banner >> text:/Alpha Nine$/"));
     step(app.wait_outside(
         "Alpha Nine authorized and loaded",
         Duration::from_secs(5),

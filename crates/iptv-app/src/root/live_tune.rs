@@ -261,26 +261,52 @@ fn reservation_source(channel: usize) -> Option<(SourceId, String)> {
         })
 }
 
-/// Runs `start` once live `channel` may play: at once, or after its PIN
-/// (never when the PIN is canceled). `start` still plays through
+/// Runs `start` for a pending startup resume, at once or after its PIN.
+/// `start` still plays through
 /// [`admit_and_reserve_for_play`], which then admits it.
 pub(crate) fn admitted(
     ui: nsh_core::prelude::Owner,
+    player: crate::playback::player::Player,
     channel: usize,
-    start: impl FnOnce() + 'static,
+    name: String,
+    start: impl FnOnce(usize, String) + 'static,
 ) {
     let Some(parental) = ui.run(WindowSet::lookup).parental() else {
-        start();
+        start(channel, name);
         return;
     };
+    let owner = crate::wiring::runtime_owner::runtime();
     match live_target(ui, channel) {
-        Some(target) if !crate::wiring::runtime_owner::runtime().parental_allowed(&target) => {
+        Some(target) if !owner.parental_allowed(&target) => {
             let tune_epoch = LiveTuneEpoch::of(ui);
             let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
-            let still_current = move || tune_epoch.is_none_or(|epoch| epoch.is_current(ticket));
-            parental.request_if(target, still_current, start);
+            let current = owner.clone();
+            // A refresh changes the generation even when the browser stays
+            // on the same playlist. Keep the PIN tied to what is being browsed.
+            let browser = move || {
+                (
+                    current.shown_source(),
+                    crate::wiring::data::combined::active(&current),
+                )
+            };
+            let at_prompt = browser();
+            let still_current = move || {
+                ui.is_live()
+                    && player.resume_pending()
+                    && browser() == at_prompt
+                    && tune_epoch.is_none_or(|epoch| epoch.is_current(ticket))
+            };
+            let Some(key) = owner.schedule().channel_key(channel) else {
+                return;
+            };
+            parental.request_if(target, still_current, move || {
+                let schedule = owner.schedule();
+                if let Some(channel) = schedule.find_channel(&key) {
+                    start(channel, schedule.channel_name(channel));
+                }
+            });
         }
-        _ => start(),
+        _ => start(channel, name),
     }
 }
 
@@ -486,6 +512,11 @@ pub(crate) fn enforce(ui: nsh_core::prelude::Owner) {
         if !owner.parental_allowed(&target) {
             crate::playback::player::stop(ui);
         }
+    }
+    if let Some(early) = crate::playback::player::resume::source(ui)
+        && !owner.parental_allowed(&Target::live(early.source_id, &early.key))
+    {
+        crate::playback::player::stop_surface(ui, 0);
     }
     for surface in 0..crate::playback::player::SURFACES {
         if let Some((channel, _)) = crate::playback::player::target(ui, surface)
