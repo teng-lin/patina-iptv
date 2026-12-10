@@ -380,6 +380,7 @@ impl SportsStore {
                     current.fixture_status = FixtureCoverage::Stale;
                 }
                 for choice in &mut current.options {
+                    choice.start_over = false;
                     if choice.option.status == WatchStatus::Confirmed {
                         choice.option.status = WatchStatus::Stale;
                     }
@@ -736,12 +737,17 @@ impl SportsStore {
                     .with(|hooks| (Rc::clone(&hooks.spawn), Rc::clone(&hooks.follow)));
                 run(Box::pin(async move {
                     let result = save(follow, state).await;
-                    self.follow_pending.set(false);
-                    if let Some(follows) = result {
-                        self.snapshot
-                            .update(|snapshot| Rc::make_mut(snapshot).follows = follows);
-                        self.reconcile();
-                    }
+                    batch(|| {
+                        if self.follow_pending.try_set(false)
+                            && let Some(follows) = result
+                        {
+                            self.follow_revision
+                                .update(|revision| *revision = revision.wrapping_add(1));
+                            self.snapshot
+                                .update(|snapshot| Rc::make_mut(snapshot).follows = follows);
+                            self.reconcile();
+                        }
+                    });
                 }));
             }
             DetailsAction::Multiview(option) => {
