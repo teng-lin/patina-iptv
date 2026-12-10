@@ -1,18 +1,21 @@
 //! Native Sports navigation, admission and player publication on a local lineup.
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value};
 use iptv_store_sqlite::GuideSource;
-use nsh_core::{Size, platform::Idiom, prelude::px};
+use nsh_core::{MountItem, Size, platform::Idiom, prelude::px};
 use serde_json::json;
 
 use crate::{
     Headless,
     browse_fixture::open_rail_item,
     isolated::{Home, open_database},
-    personalization::{Fixture, launch_playlist, step},
+    personalization::{Fixture, launch_playlist, loaded_stream, step},
     sports_ui::{has_text, wait_text},
     support::Server,
 };
@@ -353,11 +356,31 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
     let server = streams();
     let mut fixture = launch(home, &server, false);
     let app = &mut fixture.app;
+    let surface = crate::vod_library::player(app);
+    let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+    let observed = opened.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let MountItem::ComponentProps { id, props } = item
+                && *id == surface
+            {
+                for (name, value) in props {
+                    if name.as_ref() == "source"
+                        && let Some(source) = value.as_ref().map(crate::support::upstream_source)
+                        && let Some(url) = source["url"].as_str()
+                    {
+                        observed.lock().unwrap().push(url.to_owned());
+                    }
+                }
+            }
+        }
+    });
+    let prior_url = server.url("/a.m3u8");
     let initial = iptv_app::player_opens(0);
     step(app.press_key("right"));
     select(app);
     wait_open(app, initial);
-    let ordinary = iptv_app::player_opens(0);
+    loaded_stream(app, &opened, &prior_url);
     let requests = iptv_app::main_tune_requests();
 
     open_rail_item(app, "Sports");
@@ -389,8 +412,20 @@ fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
         }),
     );
     assert_eq!(iptv_app::main_tune_requests(), requests);
-    assert_eq!(iptv_app::player_opens(0), ordinary);
-    assert!(iptv_app::player_has_source(0));
+    // Releasing the staged reservation can reauthorize the previous channel
+    // if its generated transport has ended. The rejected game must never
+    // reach the native player even when the previous channel needs a reopen.
+    step(
+        app.wait_outside("the previous channel has a source", WAIT, || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    let publications = opened.lock().unwrap();
+    assert!(!publications.is_empty());
+    assert!(
+        publications.iter().all(|url| url == &prior_url),
+        "only the original channel may be published after the guide change: {publications:?}"
+    );
 }
 
 #[test]
