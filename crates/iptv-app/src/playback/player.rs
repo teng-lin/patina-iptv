@@ -32,6 +32,7 @@ use iptv_presentation::playback_health::Health;
 use iptv_presentation::playback_health::Retry;
 use iptv_presentation::player_info::StreamFormat as Format;
 use iptv_presentation::tracks::Choice;
+use iptv_providers::emby::StreamPreference;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
@@ -195,6 +196,8 @@ pub struct Stream {
     pub timeline: Signal<iptv_presentation::on_demand::Timeline>,
     pub seek: Signal<Option<iptv_player_mpv::SeekProps>>,
     pub resume_ms: Signal<Option<u64>>,
+    /// A title-relative seek awaiting the replacement stream's first position.
+    pub(crate) reopen_seek: Signal<Option<(u64, iptv_providers::emby::StreamPreference)>>,
     pub finished: Signal<bool>,
     /// A retry that came due while the app was away ([`recover::resume`]).
     parked: Signal<Option<Retry>>,
@@ -250,6 +253,7 @@ impl Stream {
             timeline: signal(Default::default()),
             seek: signal(None),
             resume_ms: signal(None),
+            reopen_seek: signal(None),
             finished: signal(false),
             parked: signal(None),
             viewing_owner: stored(std::cell::RefCell::new(None)),
@@ -365,6 +369,7 @@ impl Player {
     }
 
     fn manual_tune(self) {
+        self.main().reopen_seek.set(None);
         self.resume.set(Resume::Finished);
         self.early.set(None);
         self.finish_startup();
@@ -952,6 +957,7 @@ fn close(owner: Owner, player: Player, surface: usize) {
     stream.timeline.set(Default::default());
     stream.seek.set(None);
     stream.resume_ms.set(None);
+    stream.reopen_seek.set(None);
     if stream.size.with_untracked(Option::is_some) {
         stream.size.set(None);
     }
@@ -1012,7 +1018,7 @@ fn open(
     ui: Owner,
     surface: usize,
     session: u64,
-    preference: iptv_providers::emby::StreamPreference,
+    preference: StreamPreference,
     seek_position: Option<u64>,
 ) {
     let Some(native_player) = crate::root::player::try_player(ui) else {
@@ -1028,13 +1034,24 @@ fn open(
     if surface == 0
         && let Some((playing, source)) = native_player.vod.get_untracked()
     {
-        let position = seek_position.unwrap_or_else(|| {
-            vod_reopen_position(
-                stream.finished.get_untracked(),
-                stream.resume_ms.get_untracked(),
-                stream.timeline.get_untracked(),
-                &source,
-                playing.progress.position_ms,
+        if let Some(position) = seek_position.or_else(|| {
+            // A decoder fallback may arrive before the replacement reports a position.
+            let (position, existing_preference) = stream.reopen_seek.get_untracked()?;
+            (preference == StreamPreference::Transcode && existing_preference != preference)
+                .then_some(position)
+        }) {
+            stream.reopen_seek.set(Some((position, preference)));
+        }
+        let (position, preference) = stream.reopen_seek.get_untracked().unwrap_or_else(|| {
+            (
+                vod_reopen_position(
+                    stream.finished.get_untracked(),
+                    stream.resume_ms.get_untracked(),
+                    stream.timeline.get_untracked(),
+                    &source,
+                    playing.progress.position_ms,
+                ),
+                preference,
             )
         });
         let key = playing.key.clone();

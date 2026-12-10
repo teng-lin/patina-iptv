@@ -12,7 +12,7 @@ pub fn seekable(owner: Owner) -> bool {
     active(owner) && published && seekable
 }
 
-pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
+pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64, commit: bool) -> bool {
     let Some(native_player) = crate::root::player::try_player(ui) else {
         return false;
     };
@@ -29,6 +29,10 @@ pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
         });
     let timeline = stream.timeline.get_untracked();
     if timeline.seekable && (ms < offset || ended_emby) {
+        // Keep the current timeline available until a drag commits its final target.
+        if !commit {
+            return false;
+        }
         crate::playback::interruption::viewer_acted(ui);
         let preference = if offset > 0 {
             iptv_providers::emby::StreamPreference::Transcode
@@ -71,6 +75,7 @@ pub fn step(ui: nsh_core::prelude::Owner, seconds: i32) -> bool {
     seek_to(
         ui,
         position.saturating_add_signed(i64::from(seconds) * 1000),
+        true,
     )
 }
 pub fn observe(
@@ -99,12 +104,13 @@ pub fn observe(
     if !accepted {
         return;
     }
+    stream.reopen_seek.set(None);
     if let Some(resume) = stream.resume_ms.get_untracked() {
         // A current native timeline is authoritative even for an unseekable
         // stream: it started from the beginning and cannot apply the old resume.
         stream.resume_ms.set(None);
         if seekable && resume > 0 {
-            seek_to(ui, resume.saturating_add(offset));
+            seek_to(ui, resume.saturating_add(offset), true);
             return;
         }
     }

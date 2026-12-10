@@ -60,14 +60,18 @@ fn sample_vod(title: &str) -> (Playing, PlaySource) {
 }
 
 async fn wait_native_published(owner: Owner, stream: crate::playback::player::Stream) {
-    if stream.accepts_native(None) {
+    wait_for_stream(owner, move || stream.native_published()).await;
+}
+
+async fn wait_for_stream(owner: Owner, ready: impl Fn() -> bool + Copy + 'static) {
+    if untracked(ready) {
         return;
     }
     let waker_slot: Rc<RefCell<Option<Waker>>> = Rc::new(RefCell::new(None));
     let waker_for_effect = Rc::clone(&waker_slot);
     owner.run(move || {
         effect(move || {
-            if stream.native_published()
+            if ready()
                 && let Some(w) = waker_for_effect.borrow_mut().take()
             {
                 w.wake();
@@ -75,7 +79,7 @@ async fn wait_native_published(owner: Owner, stream: crate::playback::player::St
         });
     });
     std::future::poll_fn(move |cx| {
-        if stream.accepts_native(None) {
+        if untracked(ready) {
             Poll::Ready(())
         } else {
             *waker_slot.borrow_mut() = Some(cx.waker().clone());
@@ -158,6 +162,54 @@ fn emby_eof_before_the_first_sample_completes_the_title() {
 }
 
 #[test]
+fn an_emby_scrub_reopens_at_the_release_position_and_keeps_it_for_retry() {
+    run_headless_async(|rt| {
+        Box::pin(async move {
+            use iptv_providers::emby::StreamPreference;
+
+            let fx = FixtureStores::new(rt);
+            let ui = fx.owner;
+            let stream = fx.player.main();
+            let (job, recording) = sample_job("Generated recording");
+            player::play_recording(ui, job, recording);
+            wait_native_published(ui, stream).await;
+            fx.player.recorded.set(None);
+            let (movie, mut source) = sample_vod("Generated movie");
+            source.set_header("X-Emby-Token", "generated-token");
+            source.timeline_offset_ms = 60_000;
+            fx.player.vod.set(Some((movie, source)));
+            let token = stream.token.get_untracked();
+            on_demand::observe(ui, 0, token, 0, 5_000, Some(120_000), true);
+
+            crate::playback::seek::to(ui, 55, false);
+            assert!(on_demand::seekable(ui));
+            assert_eq!(stream.reopen_seek.get_untracked(), None);
+            crate::playback::seek::to(ui, 10, true);
+            let target = Some((10_000, StreamPreference::Transcode));
+            assert_eq!(stream.reopen_seek.get_untracked(), target);
+            assert!(!on_demand::seekable(ui));
+
+            // The generated movie has no catalog entry, so both negotiations fail.
+            wait_for_stream(ui, move || stream.health.with(|h| h.failure().is_some())).await;
+            assert_eq!(stream.reopen_seek.get_untracked(), target);
+            player::retry(ui);
+            assert!(stream.health.with_untracked(|h| h.failure().is_none()));
+            wait_for_stream(ui, move || stream.health.with(|h| h.failure().is_some())).await;
+            assert_eq!(stream.reopen_seek.get_untracked(), target);
+
+            stream
+                .reopen_seek
+                .set(Some((10_000, StreamPreference::PreferDirect)));
+            player::retry_surface(ui, 0, StreamPreference::Transcode, None);
+            assert_eq!(stream.reopen_seek.get_untracked(), target);
+            player::stop(ui);
+            assert_eq!(stream.reopen_seek.get_untracked(), None);
+            fx.dispose();
+        })
+    });
+}
+
+#[test]
 fn on_demand_seek_to_clears_finished_and_vod_ended_before_setting_seek() {
     run_headless_async(|rt| {
         Box::pin(async move {
@@ -166,7 +218,7 @@ fn on_demand_seek_to_clears_finished_and_vod_ended_before_setting_seek() {
             let main = fx.player.main();
 
             // Not active -> seek_to returns false.
-            assert!(!on_demand::seek_to(ui, 5_000));
+            assert!(!on_demand::seek_to(ui, 5_000, true));
 
             // Publish a recording so stream.accepts_native(None) is true, plus a VOD entry with ended=true.
             let (job, src) = sample_job("Recorded Seek");
@@ -195,7 +247,7 @@ fn on_demand_seek_to_clears_finished_and_vod_ended_before_setting_seek() {
             // 2. player.vod.update(|p| p.ended = false)
             // 3. main.seek.set(Some(SeekProps { token, ms: 45_000, .. }))
             // 4. flush -> root::vod::observe updates player.vod progress
-            assert!(on_demand::seek_to(ui, 45_000));
+            assert!(on_demand::seek_to(ui, 45_000, true));
 
             assert_eq!(
                 *trace.borrow(),
