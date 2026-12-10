@@ -74,7 +74,7 @@ pub(crate) fn round_button(
     round_icon(side, slop, bg, fg, icons::src(icon), label, on_press)
 }
 
-fn round_icon(
+pub(crate) fn round_icon(
     side: impl Fn() -> f32 + Copy + 'static,
     slop: impl Fn() -> f32 + 'static,
     bg: impl Fn() -> Rgba + 'static,

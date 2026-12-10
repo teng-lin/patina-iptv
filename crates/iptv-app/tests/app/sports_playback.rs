@@ -5,7 +5,7 @@ use std::time::Duration;
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value};
 use iptv_store_sqlite::GuideSource;
-use nsh_core::platform::Idiom;
+use nsh_core::{Size, platform::Idiom, prelude::px};
 use serde_json::json;
 
 use crate::{
@@ -92,6 +92,46 @@ fn wait_open(app: &mut Headless, before: u64) {
         }),
     );
     crate::cov_data_player::send(app, "state", json!({ "state": "ready" }));
+}
+
+#[test]
+fn portrait_touch_opens_game_details_and_only_explicit_watch_starts_playback() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, false);
+    let app = &mut fixture.app;
+    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
+    let surface = crate::vod_library::player(app);
+    let requests = iptv_app::main_tune_requests();
+    let before = iptv_app::player_opens(0);
+    let entry = "id:guide-sports-entry";
+    step(app.wait_for(entry));
+    step(app.press(entry));
+    let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
+    step(app.wait_for(game));
+    step(app.press(game));
+    wait_text(app, "sports-details-title", CURRENT_GAME);
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+
+    let watch = "id:sports-details >> role:button[Watch on Local feed 1]";
+    step(app.wait_for(watch));
+    step(app.press(watch));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    assert_eq!(iptv_app::main_tune_requests(), requests + 1);
+    assert!(app.screen().accessibility_state(game).unwrap().selected);
+    assert_eq!(crate::vod_library::player(app), surface);
+
+    step(app.press("id:sports-corner-back"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.wait_for(entry));
+    assert_eq!(crate::vod_library::player(app), surface);
 }
 
 #[test]

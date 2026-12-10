@@ -557,6 +557,23 @@ impl SportsStore {
         false
     }
 
+    pub(crate) fn open_event_details(self, key: &EventKey) {
+        let focus = self.focus.get_untracked();
+        let events = self.group_events(&focus.group);
+        let rows = sports::rows(&events);
+        let mut containing = rows
+            .iter()
+            .filter(|row| row.events.iter().any(|event| &event.key == key));
+        let preferred = containing
+            .clone()
+            .find(|row| focus.row.as_ref() == Some(&row.key));
+        if let Some(row) = preferred.or_else(|| containing.next())
+            && self.focus_event(&row.key, key)
+        {
+            self.show_details(key.clone(), false);
+        }
+    }
+
     fn reconcile(self) {
         let mut focus = self.focus.get_untracked();
         if !self.groups().contains(&focus.group) {
@@ -883,6 +900,16 @@ impl SportsStore {
             Pane::StartOver(option, _, true) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) if self.exploring() => self.close(),
             Pane::FixtureConsent(_) => self.panel.set(Pane::Grid),
+        }
+    }
+
+    pub(crate) fn back_from_agenda(self) {
+        if self.search_origin.get_untracked().is_none()
+            && matches!(self.pane(), Pane::Grid | Pane::Groups | Pane::Controls(_))
+        {
+            self.close();
+        } else {
+            self.back();
         }
     }
 

@@ -17,6 +17,7 @@ fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
+        open_sports: Rc::new(move || crate::root::sports::open(owner)),
         guide_header: Rc::new(guide_header_now),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
         overlay_alpha_setting: Rc::new(move || {

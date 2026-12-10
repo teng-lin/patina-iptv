@@ -137,6 +137,7 @@ pub(crate) enum GuideCommand {
 pub(crate) struct GuideHooks {
     pub(crate) rail_items: Rc<dyn Fn() -> Vec<RailItem>>,
     pub(crate) tap_rail: Rc<dyn Fn(usize)>,
+    pub(crate) open_sports: Rc<dyn Fn()>,
     pub(crate) guide_header: Rc<dyn Fn() -> crate::kit::layout::GuideHeader>,
     pub(crate) surface_bg: Rc<dyn Fn(u32) -> Rgba>,
     pub(crate) overlay_alpha_setting: Rc<dyn Fn() -> u8>,
@@ -210,6 +211,7 @@ impl Default for GuideHooks {
         Self {
             rail_items: Rc::new(Vec::new),
             tap_rail: Rc::new(|_| {}),
+            open_sports: Rc::new(|| {}),
             guide_header: Rc::new(|| crate::kit::layout::GuideHeader::of(960.0, 540.0, 1.0, 1.0)),
             surface_bg: Rc::new(rgb),
             overlay_alpha_setting: Rc::new(|| 0xFF),

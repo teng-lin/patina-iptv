@@ -1,5 +1,6 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
+mod agenda;
 mod timeline;
 
 use iptv_core::sports::{Event, WatchOption};
@@ -26,6 +27,7 @@ use crate::tint;
 const GROUP_WIDTH: f32 = 234.0;
 const WHITE: u32 = 0xFFFFFF;
 
+#[derive(Clone)]
 pub(crate) struct Preview<L, P, N> {
     pub layout: L,
     pub playing: P,
@@ -69,29 +71,52 @@ pub(crate) fn layer(
                         PointerEvents::Auto
                     }
                 })
-                .child(header(store, kit, touch, size, preview))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .flex_row()
-                        .bg(move || rgb(kit.with_theme(|theme| theme.background.window)))
-                        .child(groups(store, kit, touch, size))
-                        .child(
-                            view().flex_1().min_w(px(0.0)).child(
-                                when(
-                                    move || !store.group_events(&store.focus().group).is_empty(),
-                                    move || timeline::grid(store, kit, touch, size),
-                                )
-                                .otherwise(move || empty(store, size)),
-                            ),
-                        ),
-                ),
+                .child({
+                    let landscape = preview.clone();
+                    when(crate::kit::layout::sports_agenda, move || {
+                        agenda::content(store, kit, touch, size, preview.clone())
+                    })
+                    .otherwise(move || wide_content(store, kit, touch, size, landscape.clone()))
+                }),
         )
         .child(when(
             move || modal.get(),
             move || dialog(store, kit, touch, size),
         ))
+}
+
+fn wide_content(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+) -> View {
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(header(store, kit, touch, size, preview))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex_row()
+                .bg(move || rgb(kit.with_theme(|theme| theme.background.window)))
+                .child(groups(store, kit, touch, size))
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        when(
+                            move || !store.group_events(&store.focus().group).is_empty(),
+                            move || timeline::grid(store, kit, touch, size),
+                        )
+                        .otherwise(move || empty(store, size)),
+                    ),
+                ),
+        )
 }
 
 fn header(
@@ -105,6 +130,28 @@ fn header(
         impl Fn() -> String + Copy + 'static,
     >,
 ) -> View {
+    let layout = preview.layout;
+    view()
+        .h(move || px(layout().height))
+        .p(px(PREVIEW_MARGIN))
+        .flex_row()
+        .gap(move || size.px(COLUMN_GAP))
+        .child(preview_card(store, kit, touch, size, preview, false))
+        .child(header_details(store, kit, touch, size))
+}
+
+fn preview_card(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    preview: Preview<
+        impl Fn() -> GuideHeader + Copy + 'static,
+        impl Fn() -> bool + Copy + 'static,
+        impl Fn() -> String + Copy + 'static,
+    >,
+    agenda: bool,
+) -> View {
     let Preview {
         layout,
         playing,
@@ -113,179 +160,176 @@ fn header(
     } = preview;
     let idle = move || !playing();
     let fixture_art = fixture.is_some();
+    view()
+        .test_id("sports-preview")
+        .w(move || px(layout().preview.0))
+        .h(move || px(layout().preview.1))
+        .overflow_hidden()
+        .rounded(px(10.0))
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .bg(move || {
+            if idle() {
+                rgb(kit.with_theme(|t| t.guide().cell))
+            } else {
+                rgba(0)
+            }
+        })
+        .child(fixture.map(|src| {
+            image(src)
+                .absolute()
+                .inset_0()
+                .w_full()
+                .h_full()
+                .object_fit(ResizeMode::Cover)
+                .accessible(false)
+        }))
+        .child(when(idle, move || {
+            secondary(size, || tr("Nothing playing").to_owned())
+        }))
+        .child(
+            round_back(
+                TOUCH,
+                0.0,
+                move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
+                || tr("Back"),
+                move || {
+                    touch.notify();
+                    if agenda {
+                        store.back_from_agenda();
+                    } else {
+                        store.back();
+                    }
+                },
+            )
+            .test_id("sports-corner-back")
+            .focusable(true)
+            .absolute()
+            .left(px(20.0 - PREVIEW_MARGIN))
+            .top(px(16.0 - PREVIEW_MARGIN)),
+        )
+        .child(when(playing, move || {
+            view()
+                .absolute()
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .px(move || size.px(10.0))
+                .py(move || size.px(4.0))
+                .bg(tint(0, 170))
+                .child(
+                    secondary(size, move || {
+                        if store.scores() == Scores::Hidden && !fixture_art {
+                            tr("Current preview").to_owned()
+                        } else {
+                            label()
+                        }
+                    })
+                    .number_of_lines(1),
+                )
+        }))
+}
+
+fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let focused = computed(move || store.focus().event.and_then(|key| store.event(&key)));
     view()
-        .h(move || px(layout().height))
-        .p(px(PREVIEW_MARGIN))
-        .flex_row()
-        .gap(move || size.px(COLUMN_GAP))
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(move || size.px(6.0))
         .child(
-            view()
-                .test_id("sports-preview")
-                .w(move || px(layout().preview.0))
-                .h(move || px(layout().preview.1))
-                .overflow_hidden()
-                .rounded(px(10.0))
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .bg(move || {
-                    if idle() {
-                        rgb(kit.with_theme(|t| t.guide().cell))
-                    } else {
-                        rgba(0)
-                    }
-                })
-                .child(fixture.map(|src| {
-                    image(src)
-                        .absolute()
-                        .inset_0()
-                        .w_full()
-                        .h_full()
-                        .object_fit(ResizeMode::Cover)
-                        .accessible(false)
-                }))
-                .child(when(idle, move || {
-                    secondary(size, || tr("Nothing playing").to_owned())
-                }))
-                .child(
-                    round_back(
-                        TOUCH,
-                        0.0,
-                        move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
-                        || tr("Back"),
-                        move || {
-                            touch.notify();
-                            store.back();
-                        },
+            text(move || {
+                focused.with(|event| {
+                    event.as_ref().map_or_else(
+                        || tr("Sports").to_owned(),
+                        |event| league_name(&event.league).to_owned(),
                     )
-                    .test_id("sports-corner-back")
-                    .focusable(true)
-                    .absolute()
-                    .left(px(20.0 - PREVIEW_MARGIN))
-                    .top(px(16.0 - PREVIEW_MARGIN)),
-                )
-                .child(when(playing, move || {
-                    view()
-                        .absolute()
-                        .bottom(px(0.0))
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .px(move || size.px(10.0))
-                        .py(move || size.px(4.0))
-                        .bg(tint(0, 170))
-                        .child(
-                            secondary(size, move || {
-                                if store.scores() == Scores::Hidden && !fixture_art {
-                                    tr("Current preview").to_owned()
-                                } else {
-                                    label()
-                                }
-                            })
-                            .number_of_lines(1),
-                        )
-                })),
+                })
+            })
+            .font_family(SANS)
+            .text_size(move || size.text_px(HEADER_TIMES))
+            .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light))),
         )
         .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap(move || size.px(6.0))
-                .child(
-                    text(move || {
-                        focused.with(|event| {
-                            event.as_ref().map_or_else(
-                                || tr("Sports").to_owned(),
-                                |event| league_name(&event.league).to_owned(),
-                            )
-                        })
-                    })
-                    .font_family(SANS)
-                    .text_size(move || size.text_px(HEADER_TIMES))
-                    .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light))),
-                )
-                .child(
-                    title(size, move || {
-                        focused.with(|event| {
-                            event.as_ref().map_or_else(
-                                || group_label(&store.focus().group),
-                                |event| display_title(store, event),
-                            )
-                        })
-                    })
-                    .test_id("sports-focused-event"),
-                )
-                .child(
-                    secondary(size, move || {
-                        focused.with(|event| {
-                            event
-                                .as_ref()
-                                .map_or_else(String::new, |event| event_time(event, store.scores()))
-                        })
-                    })
-                    .test_id("sports-event-time"),
-                )
-                .child(
-                    secondary(size, move || {
-                        focused.with(|event| {
-                            event.as_ref().map_or_else(String::new, |event| {
-                                if store.schedule_only(&event.key) {
-                                    return tr("Schedule only · No verified local channel")
-                                        .to_owned();
-                                }
-                                let choices = store.choices(&event.key);
-                                choices.first().map_or_else(
-                                    || tr("No verified local channel").to_owned(),
-                                    |choice| {
-                                        format!(
-                                            "{} · {}",
-                                            channel_name(store, &choice.option),
-                                            watch_label(choice.option.status)
-                                        )
-                                    },
+            title(size, move || {
+                focused.with(|event| {
+                    event.as_ref().map_or_else(
+                        || group_label(&store.focus().group),
+                        |event| display_title(store, event),
+                    )
+                })
+            })
+            .test_id("sports-focused-event"),
+        )
+        .child(
+            secondary(size, move || {
+                focused.with(|event| {
+                    event
+                        .as_ref()
+                        .map_or_else(String::new, |event| event_time(event, store.scores()))
+                })
+            })
+            .test_id("sports-event-time"),
+        )
+        .child(
+            secondary(size, move || {
+                focused.with(|event| {
+                    event.as_ref().map_or_else(String::new, |event| {
+                        if store.schedule_only(&event.key) {
+                            return tr("Schedule only · No verified local channel").to_owned();
+                        }
+                        let choices = store.choices(&event.key);
+                        choices.first().map_or_else(
+                            || tr("No verified local channel").to_owned(),
+                            |choice| {
+                                format!(
+                                    "{} · {}",
+                                    channel_name(store, &choice.option),
+                                    watch_label(choice.option.status)
                                 )
-                            })
-                        })
+                            },
+                        )
                     })
-                    .test_id("sports-watch-state"),
-                )
-                .child(when(
-                    move || {
-                        store.fixture_enabled()
-                            && matches!(
-                                store.snapshot().fixture_status,
-                                FixtureCoverage::Stale | FixtureCoverage::Partial
-                            )
-                    },
-                    move || {
-                        secondary(size, || {
-                            tr("Fixture coverage is incomplete or out of date").to_owned()
-                        })
-                    },
-                ))
-                .child(
+                })
+            })
+            .test_id("sports-watch-state"),
+        )
+        .child(when(
+            move || {
+                store.fixture_enabled()
+                    && matches!(
+                        store.snapshot().fixture_status,
+                        FixtureCoverage::Stale | FixtureCoverage::Partial
+                    )
+            },
+            move || {
+                secondary(size, || {
+                    tr("Fixture coverage is incomplete or out of date").to_owned()
+                })
+            },
+        ))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(move || size.px(6.0))
+                .child(dynamic(move || {
                     view()
                         .flex_row()
                         .flex_wrap()
                         .gap(move || size.px(6.0))
-                        .child(dynamic(move || {
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(move || size.px(6.0))
-                                .children(store.controls().into_iter().map(move |action| {
-                                    let label_action = action.clone();
-                                    let selected = action.clone();
-                                    control(
-                                        size,
-                                        touch,
-                                        move || control_label(&label_action, store),
-                                        move || store.pane() == Pane::Controls(selected.clone()),
-                                        move || store.control(action.clone()),
-                                    )
-                                }))
-                        })),
-                ),
+                        .children(store.controls().into_iter().map(move |action| {
+                            let label_action = action.clone();
+                            let selected = action.clone();
+                            control(
+                                size,
+                                touch,
+                                move || control_label(&label_action, store),
+                                move || store.pane() == Pane::Controls(selected.clone()),
+                                move || store.control(action.clone()),
+                            )
+                        }))
+                })),
         )
 }
 
@@ -409,7 +453,13 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 .map_or_else(String::new, |event| event_time(event, store.scores()));
             let mut content = view()
                 .test_id("sports-details")
-                .w(percentage(0.65))
+                .w(move || {
+                    percentage(if crate::kit::layout::sports_agenda() {
+                        0.94
+                    } else {
+                        0.65
+                    })
+                })
                 .max_w(px(760.0))
                 .max_h(percentage(0.85))
                 .rounded(px(RADIUS))
@@ -433,36 +483,39 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                     let actions = store.details_actions(&key);
                     let at = details_index(&actions, selected.as_ref());
                     content = content.child(
-                        scroll().child(
-                            view()
-                                .gap(move || size.px(6.0))
-                                .children(choices.into_iter().map(move |choice| {
-                                    secondary(size, move || {
-                                        format!(
-                                            "{} · {} · {}",
-                                            channel_name(store, &choice.option),
-                                            if store.scores() == Scores::Visible {
-                                                choice.source.as_str()
-                                            } else {
-                                                tr("Playlist")
-                                            },
-                                            watch_label(choice.option.status),
-                                        )
-                                    })
-                                }))
-                                .children(actions.into_iter().enumerate().map(
-                                    |(index, action)| {
-                                        let name = details_label(store, &key, &action);
-                                        control(
-                                            size,
-                                            touch,
-                                            move || name.clone(),
-                                            move || index == at,
-                                            move || store.details_action(action.clone()),
-                                        )
-                                    },
-                                )),
-                        ),
+                        scroll()
+                            .test_id("sports-details-actions")
+                            .min_h(px(0.0))
+                            .child(
+                                view()
+                                    .gap(move || size.px(6.0))
+                                    .children(choices.into_iter().map(move |choice| {
+                                        secondary(size, move || {
+                                            format!(
+                                                "{} · {} · {}",
+                                                channel_name(store, &choice.option),
+                                                if store.scores() == Scores::Visible {
+                                                    choice.source.as_str()
+                                                } else {
+                                                    tr("Playlist")
+                                                },
+                                                watch_label(choice.option.status),
+                                            )
+                                        })
+                                    }))
+                                    .children(actions.into_iter().enumerate().map(
+                                        |(index, action)| {
+                                            let name = details_label(store, &key, &action);
+                                            control(
+                                                size,
+                                                touch,
+                                                move || name.clone(),
+                                                move || index == at,
+                                                move || store.details_action(action.clone()),
+                                            )
+                                        },
+                                    )),
+                            ),
                     );
                 }
                 Pane::StartOver(option, at, _) => {
@@ -491,20 +544,31 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 }
                 _ => {}
             }
-            Some(content.child(control(
-                size,
-                touch,
-                || tr("Back").to_owned(),
-                || false,
-                move || store.back(),
-            )))
+            Some(
+                content.child(
+                    control(
+                        size,
+                        touch,
+                        || tr("Back").to_owned(),
+                        || false,
+                        move || store.back(),
+                    )
+                    .flex_shrink_0(),
+                ),
+            )
         }))
 }
 
 fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, at: usize) -> View {
     view()
         .test_id("sports-fixture-consent")
-        .w(percentage(0.68))
+        .w(move || {
+            percentage(if crate::kit::layout::sports_agenda() {
+                0.94
+            } else {
+                0.68
+            })
+        })
         .max_w(px(760.0))
         .rounded(px(RADIUS))
         .bg(move || rgb(kit.with_theme(|theme| theme.background.panel)))
@@ -552,7 +616,14 @@ fn control(
     let selected = focused.clone();
     let mark = computed(move || Mark::of(focused(), true));
     view()
-        .min_h(move || size.px(40.0))
+        .min_h(move || {
+            let height = size.px(40.0);
+            if crate::kit::layout::sports_agenda() {
+                height.max(px(TOUCH))
+            } else {
+                height
+            }
+        })
         .px(move || size.px(12.0))
         .py(move || size.px(4.0))
         .justify_center()

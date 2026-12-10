@@ -146,15 +146,12 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
         return;
     };
     let config = EngineConfig {
-        viewport: Size::new(px(1280.0), px(720.0)),
+        viewport: Size::new(px(390.0), px(760.0)),
         ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.wait_for("id:wizard-welcome-add"));
-    assert!(!app.screen().matches("id:wizard-welcome-sports").unwrap());
-    crate::device_signals::report(&mut app, "tablet", false, false);
-    assert!(!app.screen().matches("id:wizard-welcome-sports").unwrap());
-    crate::device_signals::report(&mut app, "tv", false, true);
+    crate::device_signals::report(&mut app, "phone", true, false);
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
     let consent = "id:sports-fixture-consent";
@@ -169,25 +166,30 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
 
     step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
     step(app.wait_for_gone(consent, Duration::from_secs(3)));
-    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    let nba = "id:sports-agenda-groups >> role:tab[NBA]";
+    step(app.wait_for(nba));
+    step(app.press(nba));
+    assert!(app.screen().accessibility_state(nba).unwrap().selected);
     let schedule_only = "Schedule only · No verified local channel";
-    wait_text(&mut app, "sports-watch-state", schedule_only);
+    wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
-    step(app.press("id:sports-screen >> role:button[Game details]"));
+    let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
+    step(app.press(game));
+    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
     wait_text(&mut app, "sports-details-watch-state", schedule_only);
     assert!(
         !app.screen()
             .matches("id:sports-details >> label:/^Watch /")
             .unwrap()
     );
-    step(app.press_key("escape"));
+    step(app.press("id:sports-details >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
 
     step(app.press("id:sports-preview >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
     crate::device_signals::report(&mut app, "tablet", false, false);
-    step(app.wait_for_gone("id:wizard-welcome-sports", Duration::from_secs(3)));
+    assert!(app.screen().matches("id:wizard-welcome-sports").unwrap());
 }
 
 #[test]
@@ -251,7 +253,13 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     assert!(app.screen().accessibility_state(result).unwrap().selected);
 
     step(app.set_viewport(Size::new(px(680.0), px(1000.0))));
+    assert!(app.screen().accessibility_state(result).unwrap().selected);
+    step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:search-screen", Duration::from_secs(3)));
+    let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
+    step(app.wait_for(game));
+    assert!(app.screen().accessibility_state(game).unwrap().selected);
+    step(app.press("id:sports-preview >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-add"));
 }

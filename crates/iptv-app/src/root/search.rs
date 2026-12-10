@@ -55,12 +55,6 @@ pub(crate) fn close(owner: Owner) {
     }
 }
 
-pub(crate) fn close_sports_scope(owner: Owner) {
-    if let Some(store) = store(owner).filter(SearchStore::sports_only) {
-        store.close();
-    }
-}
-
 pub(crate) fn clear_history(owner: Owner) {
     if let Some(s) = store(owner) {
         s.clear_history();
