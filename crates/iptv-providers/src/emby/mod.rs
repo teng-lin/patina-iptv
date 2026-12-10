@@ -102,8 +102,10 @@ impl Client {
     }
 
     fn request(&self, url: Url, token: Option<&Secret>) -> HttpRequest {
-        let mut request =
-            HttpRequest::get(url.as_str()).with_header("X-Emby-Authorization", &self.authorization);
+        let mut request = HttpRequest::get(url.as_str())
+            .with_header("X-Emby-Authorization", &self.authorization)
+            // Some Emby servers send raw deflate instead of zlib-wrapped HTTP deflate.
+            .with_header("Accept-Encoding", "gzip");
         request.same_origin_only = true;
         if let Some(token) = token {
             request = request.with_header(TOKEN_HEADER, token.expose());

@@ -60,6 +60,7 @@ impl Server {
                 let path = &request[1];
                 let (route, query) = path.split_once('?').unwrap_or((path, ""));
                 let mut token = false;
+                let mut accepts_deflate = false;
                 let mut length = 0;
                 loop {
                     line.clear();
@@ -69,6 +70,9 @@ impl Server {
                     if let Some((key, value)) = line.split_once(':') {
                         if key.eq_ignore_ascii_case("x-emby-token") {
                             token = value.trim() == "generated-token";
+                        }
+                        if key.eq_ignore_ascii_case("accept-encoding") {
+                            accepts_deflate = value.split(',').any(|name| name.trim() == "deflate");
                         }
                         if key.eq_ignore_ascii_case("content-length") {
                             length = value.trim().parse().unwrap();
@@ -218,7 +222,20 @@ impl Server {
                 } else {
                     answer.to_string()
                 };
-                write!(stream, "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                let mut encoding_header = "";
+                let mut body = body.into_bytes();
+                if accepts_deflate && status == 200 && route == "/emby/Users/AuthenticateByName" {
+                    // Reproduce Emby's raw deflate with a single final stored block.
+                    let length = u16::try_from(body.len()).unwrap();
+                    let mut raw = vec![0x01];
+                    raw.extend(length.to_le_bytes());
+                    raw.extend((!length).to_le_bytes());
+                    raw.append(&mut body);
+                    body = raw;
+                    encoding_header = "Content-Encoding: deflate\r\n";
+                }
+                write!(stream, "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\n{encoding_header}Connection: close\r\n\r\n", body.len()).unwrap();
+                stream.write_all(&body).unwrap();
             }
         });
         Self {
