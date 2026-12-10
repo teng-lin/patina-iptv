@@ -286,9 +286,10 @@ impl Runtime {
                     .unwrap_or_default();
             let mut snapshot = match guide {
                 Ok(value) => value,
-                Err(InspectionError::Storage)
-                    if fixture_data.coverage != fixtures::FixtureCoverage::Unsupported =>
-                {
+                Err(
+                    InspectionError::Storage | InspectionError::Deadline | InspectionError::Busy,
+                ) if fixture_data.coverage != fixtures::FixtureCoverage::Unsupported => {
+                    // Public fixtures can still be shown without any local airing proof.
                     SportsSnapshot::default()
                 }
                 Err(error) => return Err(error),

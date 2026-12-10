@@ -214,6 +214,54 @@ fn block_on_ui<T>(future: impl Future<Output = T>) -> T {
 }
 
 #[test]
+fn fixtures_remain_visible_when_the_local_guide_times_out() {
+    use crate::inspection::{InspectionControl, InspectionError};
+    use crate::sports::GuideCoverage;
+
+    let (_directory, owner, executor) = runtime();
+    let scope = window();
+    let batch = parse_scoreboard(
+        &json_board(vec![fixture("generated-game", NOW + 60, Some(0))], true),
+        &scope,
+    )
+    .unwrap();
+    let event = batch.records[0].event.key.clone();
+    allow(
+        &owner,
+        SyntheticProvider::new(batch.records, batch.coverage),
+    );
+    executor
+        .block_on(owner.refresh_sports_fixtures(scope.clone(), NOW))
+        .unwrap();
+
+    let read = |cancel| {
+        executor.block_on(owner.query_sports(
+            scope.interval(),
+            NOW,
+            InspectionControl {
+                timeout: Duration::ZERO,
+                cancel,
+            },
+        ))
+    };
+    let snapshot = read(CancelToken::new()).unwrap();
+    assert_eq!(snapshot.coverage, GuideCoverage::Unknown);
+    assert_eq!(snapshot.fixture_coverage, FixtureCoverage::Complete);
+    assert_eq!(snapshot.events.len(), 1);
+    assert_eq!(snapshot.events[0].key, event);
+    assert!(snapshot.options.is_empty());
+
+    let canceled = CancelToken::new();
+    canceled.cancel();
+    assert_eq!(read(canceled).unwrap_err(), InspectionError::Canceled);
+    owner.set_sports_fixture_consent(FixtureConsent::Disabled);
+    assert_eq!(
+        read(CancelToken::new()).unwrap_err(),
+        InspectionError::Deadline
+    );
+}
+
+#[test]
 fn partial_and_failed_refresh_keep_last_good_fixtures_then_complete_absence_replaces() {
     let (_directory, owner, executor) = runtime();
     let generated = parse_scoreboard(
