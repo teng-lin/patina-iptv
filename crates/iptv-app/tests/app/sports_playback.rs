@@ -120,7 +120,7 @@ fn library_search_returns_to_live_tv_after_opening_a_sports_result() {
     step(app.press_key("escape"));
     step(app.wait_for(result));
     assert!(app.screen().accessibility_state(result).unwrap().selected);
-    step(app.press_key("escape"));
+    step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:search-screen", WAIT));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.wait_for("text:Generated live"));
