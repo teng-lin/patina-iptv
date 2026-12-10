@@ -1503,6 +1503,13 @@ fn select_generated_airplay(
                     && (wait_for_approval || !iptv_app::cast_busy())
             }),
     );
+    if !wait_for_approval {
+        // Busy clears before the chooser's dismissal reaches the screen.
+        step(fixture.app.wait_for_gone(
+            "id:chooser-panel >> text:Cast to TV",
+            Duration::from_secs(10),
+        ));
+    }
     (fixture, fake)
 }
 
