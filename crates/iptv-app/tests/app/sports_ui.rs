@@ -157,7 +157,10 @@ fn espn_is_named_at_the_native_fixture_consent_prompt() {
     };
     let mut settings = iptv_settings::Settings::new();
     settings
-        .set("sports.espn_fixtures", iptv_settings::Value::Bool(false))
+        .set(
+            iptv_settings::keys::SPORTS_ESPN_FIXTURES.as_str(),
+            iptv_settings::Value::Bool(false),
+        )
         .unwrap();
     std::fs::create_dir_all(home.data_dir()).unwrap();
     std::fs::write(
@@ -231,7 +234,18 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     step(app.wait_for("id:wizard-welcome-sports"));
     crate::device_signals::report(&mut app, "tablet", false, false);
     assert!(app.screen().matches("id:wizard-welcome-sports").unwrap());
+    let blocked = home.data_dir().join("settings.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
     step(app.press("id:wizard-welcome-sports"));
+    step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
+    step(
+        app.wait_for("text:Settings could not be saved. Check storage permissions and try again."),
+    );
+    std::fs::remove_dir(&blocked).unwrap();
+    step(app.press("id:wizard-welcome-sports"));
+    let opt_in = "id:sports-fixture-consent >> role:button[Enable fixture data]";
+    step(app.press(opt_in));
     step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     let path = home.data_dir().join("settings.json");
@@ -246,7 +260,7 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
         }),
     );
     step(app.press("id:wizard-welcome-sports"));
-    step(app.wait_for("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    step(app.wait_for(opt_in));
 }
 
 #[test]

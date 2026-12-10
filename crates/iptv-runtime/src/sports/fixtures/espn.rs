@@ -322,7 +322,9 @@ impl FixtureProvider for Espn {
         Box::pin(async move {
             let configured = espn_league(&window.league().0).ok_or(FixtureError::Unsupported)?;
             let endpoint = configured.espn.as_ref().ok_or(FixtureError::Unsupported)?;
-            let started = Instant::now();
+            // Leave time for the owner to accept observed records before its
+            // hard deadline, even if another league holds the HTTP permits.
+            let cutoff = tokio::time::Instant::now() + DEADLINE - Duration::from_millis(250);
             let epoch = self.state().epoch;
             let (from, to) = date_bounds(&window)?;
             let mut days: Vec<_> = (0..MAX_DAYS as u64)
@@ -345,24 +347,28 @@ impl FixtureProvider for Espn {
             let mut conflicts = BTreeSet::new();
             let mut any_day = false;
             let mut failure = FixtureError::InvalidResponse;
-            let time_for_request = || {
-                Instant::now().duration_since(started) + self.client.config().request_timeout
-                    < DEADLINE
-            };
+            let time_for_request =
+                || tokio::time::Instant::now() + self.client.config().request_timeout < cutoff;
             for pair in days.chunks(MAX_CONCURRENT) {
                 if any_day && !time_for_request() {
                     // Publish the days already observed if the next pair
                     // could consume the rest of the owner lookup deadline.
                     break;
                 }
-                let first = self.day(configured, endpoint, pair[0], epoch, &cancel);
+                let day = |date| {
+                    tokio::time::timeout_at(
+                        cutoff,
+                        self.day(configured, endpoint, date, epoch, &cancel),
+                    )
+                };
+                let first = day(pair[0]);
                 let second = async {
                     let date = *pair.get(1)?;
-                    Some(self.day(configured, endpoint, date, epoch, &cancel).await)
+                    Some(day(date).await)
                 };
                 let (first, second) = tokio::join!(first, second);
                 for result in [Some(first), second].into_iter().flatten() {
-                    let observed = match result {
+                    let observed = match result.unwrap_or(Err(FixtureError::Transport)) {
                         Ok(observed) => observed,
                         Err(
                             error @ (FixtureError::RateLimited(_)
@@ -399,7 +405,12 @@ impl FixtureProvider for Espn {
                 // Keep an optional directory lookup from consuming the time
                 // left to publish successfully observed games.
                 let teams = if time_for_request() {
-                    self.teams(configured, endpoint, epoch, &cancel).await
+                    tokio::time::timeout_at(
+                        cutoff,
+                        self.teams(configured, endpoint, epoch, &cancel),
+                    )
+                    .await
+                    .unwrap_or_else(|_| self.state().team_directory(configured.key))
                 } else {
                     self.state().team_directory(configured.key)
                 };

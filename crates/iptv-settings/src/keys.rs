@@ -62,7 +62,7 @@ pub const USER_AGENT: TextKey = TextKey("general.user_agent");
 
 // EPG refresh (iptv-import refresh policy).
 pub const EPG_UPDATE: EnumKey = EnumKey("epg.update");
-pub const SPORTS_ESPN_FIXTURES: BoolKey = BoolKey("sports.espn_fixtures");
+pub const SPORTS_ESPN_FIXTURES: BoolKey = BoolKey("guide.espn_fixtures");
 
 // Startup and leaving.
 pub const RESUME_LAST_CHANNEL: BoolKey = BoolKey("general.resume_last_channel");

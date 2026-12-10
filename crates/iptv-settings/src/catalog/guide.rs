@@ -182,7 +182,7 @@ pub static APPEARANCE: &[Setting] = &[
 pub static GUIDE: &[Setting] = &[
     guide(
         "content",
-        "sports.espn_fixtures",
+        "guide.espn_fixtures",
         boolean(true),
         key("Sports schedules and scores use league and date queries."),
     ),

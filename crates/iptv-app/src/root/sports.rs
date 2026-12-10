@@ -27,6 +27,9 @@ use crate::stores::sports::{
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
 
+#[derive(Clone, Copy)]
+struct FixtureOff(Stored<bool>);
+
 pub(crate) fn store(ui: Owner) -> Option<SportsStore> {
     ui.run(use_context::<SportsStore>)
 }
@@ -51,7 +54,7 @@ pub(crate) fn explore(ui: Owner) {
         && let Some(store) = store(ui)
     {
         let runtime = crate::wiring::runtime_owner::runtime();
-        sync_fixture_preference(store, &runtime);
+        sync_fixture_preference(store, &runtime, ui.run(use_context::<FixtureOff>));
         restore_preview_mode(ui);
         store.explore();
     }
@@ -80,15 +83,21 @@ pub(crate) fn open(ui: Owner) {
     {
         crate::guide::lists::forgo_preview(ui);
         let runtime = crate::wiring::runtime_owner::runtime();
-        sync_fixture_preference(store, &runtime);
+        sync_fixture_preference(store, &runtime, ui.run(use_context::<FixtureOff>));
         restore_preview_mode(ui);
         store.show();
     }
 }
 
-fn sync_fixture_preference(store: SportsStore, runtime: &iptv_runtime::Runtime) -> bool {
+fn sync_fixture_preference(
+    store: SportsStore,
+    runtime: &iptv_runtime::Runtime,
+    session_off: Option<FixtureOff>,
+) -> bool {
     let supported = runtime.sports_fixture_provider_supported();
-    let enabled = supported && runtime.setting_flag(SPORTS_ESPN_FIXTURES);
+    let enabled = supported
+        && !session_off.is_some_and(|off| off.0.with(|off| *off))
+        && runtime.setting_flag(SPORTS_ESPN_FIXTURES);
     let consent = if enabled {
         FixtureConsent::OptedIn
     } else {
@@ -228,6 +237,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let watch_enabled = std::env::var_os("PATINA_SPORTS_WATCH").is_none_or(|value| value != "0");
     let index = signal(None::<Rc<SportsSnapshot>>);
     provide_context(SearchIndex(index));
+    let fixture_off = FixtureOff(stored(false));
+    provide_context(fixture_off);
     let refresh_search = move || crate::root::search::refresh_sports(ui);
     let clear_fixture_search = move || {
         index.set(None);
@@ -386,20 +397,26 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }),
         fixture_consent: Rc::new(move |consent| {
-            if fixture_runtime
-                .set_setting(
-                    SPORTS_ESPN_FIXTURES.as_str(),
-                    Value::Bool(consent == FixtureConsent::OptedIn),
-                )
-                .is_err()
+            let enabled = consent == FixtureConsent::OptedIn;
+            if let Err(error) =
+                fixture_runtime.set_setting(SPORTS_ESPN_FIXTURES.as_str(), Value::Bool(enabled))
             {
-                crate::kit::toast::notify(crate::kit::settings_words::save_failure(
-                    iptv_runtime::model::SaveFailure::NotPublished,
-                ));
-                return false;
+                let message = if matches!(error, iptv_runtime::model::SaveError::ParentalLocked) {
+                    crate::kit::i18n::tr("Unlock parental controls before changing settings")
+                } else {
+                    crate::kit::settings_words::save_failure(
+                        iptv_runtime::model::SaveFailure::NotPublished,
+                    )
+                };
+                crate::kit::toast::notify(message);
+                if enabled {
+                    return false;
+                }
             }
+            // An explicit off takes effect even if this profile cannot save it.
+            fixture_off.0.with(|off| *off = !enabled);
             if let Some(store) = owner.with(|value| *value)
-                && sync_fixture_preference(store, &fixture_runtime)
+                && sync_fixture_preference(store, &fixture_runtime, Some(fixture_off))
             {
                 clear_fixture_search();
             }
@@ -428,7 +445,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         move || {
             crate::root::shared::settings_version(ui);
             untracked(|| {
-                if sync_fixture_preference(store, &runtime) {
+                if sync_fixture_preference(store, &runtime, Some(fixture_off)) {
                     clear_fixture_search();
                 }
             });
@@ -541,58 +558,73 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 cancel: token.clone(),
                 ..InspectionControl::default()
             };
-            let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>| {
+            let publish = |result: iptv_runtime::inspection::InspectionResult<SportsSnapshot>,
+                           pending_fixtures: bool| {
                 if token.is_canceled() || !ui.is_live() {
                     return;
                 }
                 ui.run(|| {
-                    match result {
-                        Ok(mut snapshot) => {
-                            if snapshot.guide_read_failed()
-                                || follow_revision != store.follow_revision()
-                            {
-                                snapshot.follows = store.snapshot().follows.clone();
+                    batch(|| {
+                        match result {
+                            Ok(mut snapshot) => {
+                                if snapshot.guide_read_failed()
+                                    || follow_revision != store.follow_revision()
+                                {
+                                    snapshot.follows = store.snapshot().follows.clone();
+                                }
+                                if reminders.with(|prefs| !prefs.is_empty()) {
+                                    runtime.schedule_sports_reminders(&snapshot, now);
+                                }
+                                publish_snapshot(
+                                    store,
+                                    index,
+                                    &runtime,
+                                    snapshot,
+                                    window,
+                                    now,
+                                    watch_enabled,
+                                );
                             }
-                            if reminders.with(|prefs| !prefs.is_empty()) {
-                                runtime.schedule_sports_reminders(&snapshot, now);
+                            Err(_) => {
+                                index.set(None);
+                                store.publish(None);
                             }
-                            publish_snapshot(
-                                store,
-                                index,
-                                &runtime,
-                                snapshot,
-                                window,
-                                now,
-                                watch_enabled,
-                            );
                         }
-                        Err(_) => {
-                            index.set(None);
-                            store.publish(None);
+                        if pending_fixtures && store.exploring() {
+                            store.querying();
                         }
-                    }
-                    refresh_search();
+                        refresh_search();
+                    })
                 });
             };
 
             // Publish local and cached discovery first. The request below is
             // optional, and cache policy handles coalescing and freshness.
-            publish(runtime.query_sports(window, now, control()).await);
-            if !fetch_fixtures || token.is_canceled() || !ui.is_live() {
+            let windows = if fetch_fixtures {
+                runtime.sports_fixture_windows(window)
+            } else {
+                Vec::new()
+            };
+            let mut remaining = windows.len();
+            publish(
+                runtime.query_sports(window, now, control()).await,
+                remaining > 0,
+            );
+            if token.is_canceled() || !ui.is_live() {
                 return;
-            }
-            let windows = runtime.sports_fixture_windows(window);
-            if !windows.is_empty() && store.exploring() {
-                ui.run(|| store.querying());
             }
             let mut refreshes = stream::iter(windows)
                 .map(|fixture_window| runtime.refresh_sports_fixtures(fixture_window, now))
                 .buffer_unordered(2);
             while refreshes.next().await.is_some() {
+                remaining -= 1;
                 if token.is_canceled() || !ui.is_live() {
                     break;
                 }
-                publish(runtime.query_sports(window, now, control()).await);
+                publish(
+                    runtime.query_sports(window, now, control()).await,
+                    remaining > 0,
+                );
             }
         });
     });
