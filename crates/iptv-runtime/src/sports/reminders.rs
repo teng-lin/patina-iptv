@@ -117,7 +117,7 @@ impl Runtime {
         let key = (services.ports().entropy)(&mut bytes)
             .map(|()| ReminderKey(bytes.iter().map(|byte| format!("{byte:02x}")).collect()))
             .map_err(|_| Error::unavailable("could not assign Sports reminder identity"));
-        self.sports_reminders.retire();
+        self.sports_state().reminders.retire();
         let pending = key.map(|key| {
             services.call(move |store| store.upsert_sports_reminder(&key, &event, lead_seconds))
         });
@@ -129,7 +129,7 @@ impl Runtime {
         &self,
         key: ReminderKey,
     ) -> impl Future<Output = Result<(), Error>> + use<> {
-        self.sports_reminders.retire();
+        self.sports_state().reminders.retire();
         let write = self
             .services()
             .call(move |store| store.cancel_sports_reminder(&key));
@@ -138,7 +138,7 @@ impl Runtime {
 
     /// Retires the running foreground timer when the host is backgrounded or closed.
     pub fn quiesce_sports_reminders(&self) {
-        self.sports_reminders.retire();
+        self.sports_state().reminders.retire();
     }
 
     /// Reconciles foreground alarms against an accepted Sports publication.
@@ -147,7 +147,7 @@ impl Runtime {
     pub fn schedule_sports_reminders(self: &Rc<Self>, snapshot: &SportsSnapshot, now: i64) {
         let delivery = self.sports_reminder_delivery();
         let (Some(window), Delivery::Foreground) = (snapshot.window, delivery) else {
-            self.sports_reminders.retire();
+            self.sports_state().reminders.retire();
             return;
         };
         let available = available_events(snapshot);
@@ -166,7 +166,8 @@ impl Runtime {
             .cloned()
             .collect();
         let Some(cancel) = self
-            .sports_reminders
+            .sports_state()
+            .reminders
             .publish(window, &current, &snapshot.links)
         else {
             return;
@@ -177,7 +178,7 @@ impl Runtime {
         self.spawn(async move {
             let Ok(preferences) = schedule.await else {
                 if let Some(active) = owner.upgrade() {
-                    active.sports_reminders.retire_failed(&cancel);
+                    active.sports_state().reminders.retire_failed(&cancel);
                 }
                 return;
             };

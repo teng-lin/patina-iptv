@@ -51,6 +51,7 @@ lib	catalog	catalog	lib.rs::emit	1
 lib	catalog	catalog	lib.rs::schedule	1
 lib	catalog	catalog	lib.rs::set_schedule	1
 lib	catalog	catalog	lib.rs::show_turn	1
+lib	catalog	catalog	lib.rs::sports_state	1
 lib	guide_repair	repairs	lib.rs::drain_services	1
 lib	import_state	imports	lib.rs::drain_services	1
 lib	import_state	imports	lib.rs::drop	3
@@ -75,10 +76,6 @@ lib	organization	organization	lib.rs::begin_organization_edit	1
 lib	organization	organization	lib.rs::organization_edit_current	1
 lib	recordings	recordings	lib.rs::drop	1
 lib	recordings	recordings	lib.rs::unbind_recordings	1
-lib	sports	sports_fixtures	lib.rs::drain_services	1
-lib	sports	sports_fixtures	lib.rs::drop	1
-lib	sports	sports_reminders	lib.rs::drain_services	1
-lib	sports	sports_reminders	lib.rs::drop	1
 lib	store_service	store	lib.rs::browser	1
 lib	store_service	store	lib.rs::data_dir	1
 lib	store_service	store	lib.rs::drain_services	3

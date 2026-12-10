@@ -1,7 +1,6 @@
 //! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
 use iptv_core::sports::{AiringKind, Interval, LeagueKey, Team, TeamKey};
 use iptv_epg::Broadcast;
-use std::sync::LazyLock;
 
 pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
@@ -35,21 +34,7 @@ struct Entry {
 }
 
 // Canonical names are sports directory data. Interface labels are translated separately.
-static NBA_TEAMS_V1: LazyLock<Vec<Entry>> = LazyLock::new(|| {
-    include_str!("nba-teams-v1.tsv")
-        .lines()
-        .filter(|row| !row.starts_with('#'))
-        .filter_map(|row| {
-            let mut fields = row.splitn(4, '\t');
-            Some(Entry {
-                key: fields.next()?,
-                name: fields.next()?,
-                initials: fields.next()?,
-                aliases: fields.next()?,
-            })
-        })
-        .collect()
-});
+const NBA_TEAMS_V1: &str = include_str!("nba-teams-v1.tsv");
 
 #[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
@@ -74,10 +59,21 @@ const SYNTHETIC_TEAMS: &[Entry] = &[
     team!("summit", "Summit", "SU"),
 ];
 
-fn teams() -> impl Iterator<Item = &'static Entry> {
-    let teams = NBA_TEAMS_V1.iter();
+fn teams() -> impl Iterator<Item = Entry> {
+    let teams = NBA_TEAMS_V1
+        .lines()
+        .filter(|row| !row.starts_with('#'))
+        .filter_map(|row| {
+            let mut fields = row.splitn(4, '\t');
+            Some(Entry {
+                key: fields.next()?,
+                name: fields.next()?,
+                initials: fields.next()?,
+                aliases: fields.next()?,
+            })
+        });
     #[cfg(any(test, feature = "test-support"))]
-    let teams = teams.chain(SYNTHETIC_TEAMS);
+    let teams = teams.chain(SYNTHETIC_TEAMS.iter().copied());
     teams
 }
 

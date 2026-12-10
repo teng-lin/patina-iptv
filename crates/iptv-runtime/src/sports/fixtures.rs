@@ -256,7 +256,9 @@ impl Runtime {
             let services = self.services();
             services.is_current()
                 && espn::Espn::new(services.ports().network.as_ref()).is_ok_and(|provider| {
-                    self.sports_fixtures.install(std::sync::Arc::new(provider));
+                    self.sports_state()
+                        .fixtures
+                        .install(std::sync::Arc::new(provider));
                     true
                 })
         }
@@ -266,21 +268,21 @@ impl Runtime {
 
     /// Reports whether this runtime has an approved fixture adapter installed.
     pub fn sports_fixture_provider_supported(&self) -> bool {
-        self.services().is_current() && self.sports_fixtures.supported()
+        self.services().is_current() && self.sports_state().fixtures.supported()
     }
 
     /// Whether the viewer has opted in to an available, approved source.
     pub fn sports_fixtures_enabled(&self) -> bool {
-        self.services().is_current() && self.sports_fixtures.enabled()
+        self.services().is_current() && self.sports_state().fixtures.enabled()
     }
 
     /// Updates this owner's explicit opt-in. Disabling purges the owner-local cache.
     pub fn set_sports_fixture_consent(&self, consent: FixtureConsent) {
         if self.services().is_current() {
-            let enabled = self.sports_fixtures.enabled();
-            self.sports_fixtures.consent(consent);
+            let enabled = self.sports_state().fixtures.enabled();
+            self.sports_state().fixtures.consent(consent);
             if enabled && consent == FixtureConsent::Disabled {
-                self.sports_reminders.retire();
+                self.sports_state().reminders.retire();
             }
         }
     }
@@ -288,7 +290,7 @@ impl Runtime {
     /// Returns cached sports metadata, without making a network request.
     pub fn cached_sports_fixtures(&self, window: &FixtureWindow, now: i64) -> FixtureSnapshot {
         if self.services().is_current() {
-            self.sports_fixtures.get(window, now)
+            self.sports_state().fixtures.get(window, now)
         } else {
             FixtureSnapshot::default()
         }
@@ -301,12 +303,14 @@ impl Runtime {
         window: FixtureWindow,
         now: i64,
     ) -> impl std::future::Future<Output = Result<FixtureSnapshot, FixtureError>> + use<> {
-        self.sports_fixtures.refresh(window, now, self.services())
+        self.sports_state()
+            .fixtures
+            .refresh(window, now, self.services())
     }
 
     /// Drop pending refreshes when Sports is no longer visible or the host backgrounds.
     pub fn set_sports_fixtures_visible(&self, visible: bool) {
-        self.sports_fixtures.visible(visible);
+        self.sports_state().fixtures.visible(visible);
     }
 
     /// Saves explicit reviewed mappings for a generated source.
@@ -318,7 +322,7 @@ impl Runtime {
         let services = self.services();
         let supported = self.sports_fixtures_enabled();
         if supported {
-            self.sports_reminders.retire();
+            self.sports_state().reminders.retire();
         }
         async move {
             if !supported {
@@ -339,7 +343,7 @@ impl Runtime {
         &self,
         provider: Option<std::sync::Arc<dyn FixtureProvider>>,
     ) {
-        self.sports_reminders.retire();
-        self.sports_fixtures.replace(provider);
+        self.sports_state().reminders.retire();
+        self.sports_state().fixtures.replace(provider);
     }
 }

@@ -32,6 +32,7 @@ pub(super) struct State {
     limits: Slot<RefCell<ProviderLimits>>,
     shows: RefCell<HashMap<SourceId, ShowWaiter>>,
     page_waiters: Slot<PageWaiters>,
+    sports: crate::sports::State,
 }
 
 impl State {
@@ -52,7 +53,12 @@ impl State {
             limits: Slot::default(),
             shows: RefCell::default(),
             page_waiters: Slot::default(),
+            sports: crate::sports::State::default(),
         }
+    }
+
+    pub(super) fn sports(&self) -> &crate::sports::State {
+        &self.sports
     }
 
     pub(super) fn account_streams(&self) -> Option<u32> {

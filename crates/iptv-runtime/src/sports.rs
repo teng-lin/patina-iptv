@@ -24,6 +24,21 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// The catalog owner's Sports fixtures, exact-airing decisions and reminder timers.
+#[derive(Default)]
+pub(super) struct State {
+    fixtures: fixtures::Cache,
+    dismissals: fence::State,
+    reminders: reminders::State,
+}
+
+impl State {
+    pub(super) fn quiesce(&self) {
+        self.fixtures.visible(false);
+        self.reminders.retire();
+    }
+}
+
 /// Whether eligible local-channel listings establish coverage in the viewed interval.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GuideCoverage {
@@ -259,7 +274,7 @@ impl Runtime {
             },
         );
         let services = self.services();
-        let fixtures = self.sports_fixtures.clone();
+        let fixtures = self.sports_state().fixtures.clone();
         async move {
             let guide = guide.await;
             if !services.is_current() {
@@ -318,7 +333,7 @@ impl Runtime {
                 return Err(InspectionError::OwnerClosed);
             }
             let dismissal = proof.dismissal.clone();
-            let write = self.sports_dismissals.begin_write(&dismissal);
+            let write = self.sports_state().dismissals.begin_write(&dismissal);
             Ok(services.call(move |store| {
                 let _write = write;
                 store.dismiss_sports_airing(&dismissal)
@@ -397,7 +412,8 @@ impl Runtime {
                 return Err(InspectionError::StaleEvidence);
             }
             let fence = self
-                .sports_dismissals
+                .sports_state()
+                .dismissals
                 .admit(&proof.dismissal)
                 .ok_or(InspectionError::StaleEvidence)?;
             Ok((proof.clone(), fence))

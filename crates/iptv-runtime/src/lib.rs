@@ -177,9 +177,6 @@ pub struct Runtime {
     settings: settings::State,
     backup: backup::State,
     search: search::State,
-    sports_fixtures: sports::fixtures::Cache,
-    sports_dismissals: sports::fence::State,
-    sports_reminders: sports::reminders::State,
     organization: organization::State,
     catalog: catalog::State,
     imports: import_state::State,
@@ -211,9 +208,6 @@ impl Runtime {
             settings: settings::State::default(),
             backup: backup::State::default(),
             search: search::State::default(),
-            sports_fixtures: sports::fixtures::Cache::default(),
-            sports_dismissals: sports::fence::State::default(),
-            sports_reminders: sports::reminders::State::default(),
             organization: organization::State::new(favorites::State::with_catalog(&*schedule)),
             catalog: catalog::State::new(schedule),
             imports: import_state::State::new(guide_checks),
@@ -223,6 +217,10 @@ impl Runtime {
 }
 
 impl Runtime {
+    fn sports_state(&self) -> &sports::State {
+        self.catalog.sports()
+    }
+
     /// Private storage captured when this owner was constructed.
     pub fn data_dir(&self) -> &std::path::Path {
         self.store.directory()
@@ -292,8 +290,7 @@ impl Runtime {
         // A Recently added sort still running must not hold the analysis
         // lane's teardown barrier.
         self.vod.cancel_discovery();
-        self.sports_fixtures.visible(false);
-        self.sports_reminders.retire();
+        self.sports_state().quiesce();
         self.lifecycle.shutdown_requested().set(true);
         self.close_cast();
         let drained = self
@@ -404,8 +401,7 @@ impl Runtime {
 
 impl Drop for Runtime {
     fn drop(&mut self) {
-        self.sports_fixtures.visible(false);
-        self.sports_reminders.retire();
+        self.sports_state().quiesce();
         // An abandoned reply can leave its discovery query on the analysis lane.
         // Cancel it before fallback draining waits for that lane's barrier.
         self.vod.cancel_discovery();
