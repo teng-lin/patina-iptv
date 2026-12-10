@@ -452,6 +452,7 @@ iptv-runtime/src/sports/fixtures/artwork.rs	Accept
 iptv-runtime/src/sports/fixtures/artwork.rs	ArtworkCache
 iptv-runtime/src/sports/fixtures/artwork.rs	Patina-Sports-Artwork
 iptv-runtime/src/sports/fixtures/artwork.rs	VettedArtwork
+iptv-runtime/src/sports/fixtures/espn.rs	Patina-Sports
 iptv-runtime/src/sports/fixtures/scoreboard.rs	Accept
 iptv-runtime/src/sports/fixtures/scoreboard.rs	Patina-Fixture-Evaluation
 iptv-runtime/src/sports/fixtures/scoreboard.rs	ScoreboardMock

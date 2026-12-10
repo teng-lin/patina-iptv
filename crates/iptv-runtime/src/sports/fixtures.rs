@@ -250,17 +250,16 @@ impl Runtime {
     pub fn configure_espn_sports(&self) -> bool {
         #[cfg(feature = "native")]
         {
-            if self.sports_fixture_provider_supported() {
+            let fixtures = &self.sports_state().fixtures;
+            if fixtures.supported() {
                 return true;
             }
-            let services = self.services();
-            services.is_current()
-                && espn::Espn::new(services.ports().network.as_ref()).is_ok_and(|provider| {
-                    self.sports_state()
-                        .fixtures
-                        .install(std::sync::Arc::new(provider));
-                    true
-                })
+            // The native shell configures its source before the owner starts
+            // accepting work. Consent and the service epoch still gate I/O.
+            espn::Espn::new(self.network().as_ref()).is_ok_and(|provider| {
+                fixtures.install(std::sync::Arc::new(provider));
+                true
+            })
         }
         #[cfg(not(feature = "native"))]
         false
