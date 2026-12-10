@@ -206,14 +206,30 @@ pub(super) struct Reporter {
 
 impl Reporter {
     async fn report(&self, event: PlaybackEvent, position: u64) -> bool {
-        let mut request = self
-            .api
-            .check_in(&self.token, &self.check_in, event, position);
+        self.send(
+            self.api
+                .check_in(&self.token, &self.check_in, event, position),
+            event == PlaybackEvent::Stopped,
+        )
+        .await
+    }
+
+    async fn send(&self, mut request: HttpRequest, terminal: bool) -> bool {
         request.timeout = Some(CHECK_IN_TIMEOUT);
-        self.network
-            .fetch(request)
-            .await
-            .is_ok_and(|response| response.is_success())
+        for delay_ms in [0, 250, 500] {
+            if delay_ms > 0 {
+                self.network.sleep(Duration::from_millis(delay_ms)).await;
+            }
+            match self.network.fetch(request.clone()).await {
+                Ok(response) if response.is_success() => return true,
+                Ok(response) if !terminal || !matches!(response.status, 429 | 500..=599) => {
+                    return false;
+                }
+                Err(_) if !terminal => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     async fn run(self, mut samples: watch::Receiver<Sample>, start: u64, synced: Arc<AtomicBool>) {
@@ -228,14 +244,12 @@ impl Reporter {
             let saved = self.report(event, sample.position).await;
             if sample.stopped {
                 let marked = if sample.ended {
-                    let mut request = self
-                        .api
-                        .mark_played(&self.user, &self.token, &self.check_in);
-                    request.timeout = Some(CHECK_IN_TIMEOUT);
-                    self.network
-                        .fetch(request)
-                        .await
-                        .is_ok_and(|response| response.is_success())
+                    self.send(
+                        self.api
+                            .mark_played(&self.user, &self.token, &self.check_in),
+                        true,
+                    )
+                    .await
                 } else {
                     true
                 };
@@ -288,6 +302,13 @@ struct Checkpoint {
     title: Identity,
     progress: Progress,
     synced: Arc<AtomicBool>,
+    updated_at: crate::time::Instant,
+}
+
+impl Checkpoint {
+    fn visible_since(&self, since: crate::time::Instant) -> bool {
+        self.updated_at >= since || !self.synced.load(Ordering::Acquire)
+    }
 }
 
 struct Active {
@@ -318,14 +339,14 @@ impl SessionState {
 
     fn stop(&mut self, mut active: Active, progress: Progress, ended: bool) {
         active.checkpoint.progress = progress;
+        active.checkpoint.updated_at = crate::time::Instant::now();
         active.samples.send_replace(Sample {
             position: progress.position_ms,
             stopped: true,
             ended,
         });
-        self.stopping.retain(|item| {
-            item.title != active.checkpoint.title && !item.synced.load(Ordering::Acquire)
-        });
+        self.stopping
+            .retain(|item| item.title != active.checkpoint.title);
         self.stopping.push_back(active.checkpoint);
         if self.stopping.len() > 16 {
             self.stopping.pop_front();
@@ -365,7 +386,12 @@ impl Sessions {
 
     /// A server read can race a check-in. While the local sample is newer,
     /// prefer it for this exact title and account incarnation.
-    pub fn recent(&self, key: &Key, incarnation: &str) -> Option<Progress> {
+    pub fn recent(
+        &self,
+        key: &Key,
+        incarnation: &str,
+        since: crate::time::Instant,
+    ) -> Option<Progress> {
         let state = self.lock();
         let matches = |item: &Checkpoint| item.title.0 == *key && item.title.1 == incarnation;
         state
@@ -377,12 +403,17 @@ impl Sessions {
                 state
                     .stopping
                     .iter()
-                    .find(|item| matches(item) && !item.synced.load(Ordering::Acquire))
+                    .find(|item| matches(item) && item.visible_since(since))
             })
             .map(|item| item.progress)
     }
 
-    pub fn recent_episodes(&self, source: i64, incarnation: &str) -> Vec<(Key, Progress)> {
+    pub fn recent_episodes(
+        &self,
+        source: i64,
+        incarnation: &str,
+        since: crate::time::Instant,
+    ) -> Vec<(Key, Progress)> {
         let state = self.lock();
         state
             .active
@@ -393,7 +424,7 @@ impl Sessions {
                 item.title.0.source == source
                     && item.title.0.kind == iptv_core::vod::Kind::Episode
                     && item.title.1 == incarnation
-                    && !item.synced.load(Ordering::Acquire)
+                    && item.visible_since(since)
             })
             .map(|item| (item.title.0.clone(), item.progress))
             .collect()
@@ -406,6 +437,7 @@ impl Sessions {
             && active.url == source.url
         {
             active.checkpoint.progress = progress;
+            active.checkpoint.updated_at = crate::time::Instant::now();
             let previous = active.samples.borrow().position;
             if position.abs_diff(previous) >= 5_000 {
                 active.samples.send_replace(Sample {
@@ -444,6 +476,7 @@ impl Sessions {
                 title,
                 progress,
                 synced: synced.clone(),
+                updated_at: crate::time::Instant::now(),
             },
         });
         state.schedule(services, reporter.run(changes, position, synced));

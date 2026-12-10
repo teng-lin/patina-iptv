@@ -170,6 +170,25 @@ fn write_credentials(conn: &Connection, id: SourceId, config: &SourceConfig) -> 
     Ok(json)
 }
 
+pub(crate) fn reset_emby_progress(
+    conn: &Connection,
+    id: SourceId,
+    previous: (&str, &Value),
+    next: (&str, &Value),
+) -> Result<()> {
+    let (old_kind, old_config) = previous;
+    let (kind, config) = next;
+    if (old_kind == "emby" || kind == "emby")
+        && (old_kind != kind
+            || old_config["server_id"] != config["server_id"]
+            || old_config["user_id"] != config["user_id"])
+    {
+        // Emby item IDs can be shared by every account on the same server.
+        conn.execute("DELETE FROM vod_progress WHERE source_id=?1", [id.0])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_source(conn: &Connection, id: SourceId) -> Result<()> {
     let found: Option<i64> = conn
         .query_row("SELECT 1 FROM sources WHERE id = ?1", [id.0], |r| r.get(0))
@@ -240,14 +259,7 @@ pub(crate) fn update_source_in(
     let kind = source_kind_slug(source.kind());
     let identity_changed =
         old_kind != kind || old_config != desired_config || old_secrets != desired_secrets;
-    let emby_account_changed = (old_kind == "emby" || kind == "emby")
-        && (old_kind != kind
-            || old_config["server_id"] != desired_config["server_id"]
-            || old_config["user_id"] != desired_config["user_id"]);
-    if emby_account_changed {
-        // Emby item ids can be shared by every account on the same server.
-        conn.execute("DELETE FROM vod_progress WHERE source_id=?1", [id.0])?;
-    }
+    reset_emby_progress(conn, id, (&old_kind, &old_config), (kind, &desired_config))?;
     let config = write_credentials(conn, id, &source.config)?;
     conn.execute(
         "UPDATE sources SET kind = ?2, name = ?3, config = ?4, updated_at = ?5 WHERE id = ?1",

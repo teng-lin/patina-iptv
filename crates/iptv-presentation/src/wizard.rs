@@ -997,7 +997,7 @@ impl Wizard {
                 None
             }
             WizardEvent::Succeeded { id, counts } if id == running => {
-                if counts.is_empty() {
+                if counts.is_empty() && self.kind != PlaylistKind::Emby {
                     self.fail(ImportFailure::new(FailureKind::EmptyPlaylist));
                 } else {
                     self.step = Step::Succeeded { id, counts };
@@ -1812,6 +1812,16 @@ mod tests {
         assert_eq!(w.step(), Step::Form);
         assert_eq!(w.failure(), Some(ImportFailure::new(EmptyPlaylist)));
         assert_eq!(w.focus(), Some(Target::Field(PlaylistUrl)));
+    }
+
+    #[test]
+    fn an_empty_emby_library_can_be_added() {
+        let mut w = filled(PlaylistKind::Emby);
+        let (id, _) = submit(&mut w).unwrap();
+        let counts = ImportCounts::default();
+        w.handle(E::Succeeded { id, counts });
+        assert_eq!(w.step(), Step::Succeeded { id, counts });
+        assert_eq!(w.failure(), None);
     }
 
     #[test]

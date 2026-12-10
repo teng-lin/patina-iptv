@@ -21,7 +21,7 @@ pub struct SyncScope {
     pub playlists: bool,
     /// Favorites, channel overlays, and custom groups.
     pub favorites_and_organization: bool,
-    /// Live channel watch history, watch time, and VOD resume progress.
+    /// Live channel watch history, watch time, and VOD progress for sources without server-side sync.
     pub watch_history: bool,
 }
 
@@ -166,7 +166,7 @@ pub struct SyncedLock {
 pub struct SyncedSource {
     /// Stable 128-bit hex UID (`sources.uid`).
     pub uid: String,
-    /// `'m3u'`, `'xtream'`, or `'stalker'`.
+    /// `'m3u'`, `'xtream'`, `'stalker'`, or `'emby'`.
     pub kind: String,
     pub name: String,
     /// Non-secret JSON configuration (`sources.config`).

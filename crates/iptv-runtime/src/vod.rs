@@ -522,7 +522,9 @@ impl Runtime {
                 let mut remote_progress = false;
                 let mut latest_remote_episode = None;
                 let mut pending_episodes = Vec::new();
+                let mut episode_read_started = None;
                 let mut backdrop = None;
+                let emby_read_started = crate::time::Instant::now();
                 match &config {
                     SourceConfig::Emby(credentials) => {
                         let account = emby::Account::new(credentials)?;
@@ -530,12 +532,15 @@ impl Runtime {
                             Some(StreamLocator::Emby { item_id }) => item_id,
                             _ => provider.as_ref().ok_or_else(unavailable)?,
                         };
-                        let recent = state.emby_sessions.recent(&key2, &incarnation);
+                        let recent =
+                            state
+                                .emby_sessions
+                                .recent(&key2, &incarnation, emby_read_started);
                         let metadata = account.item(&client, id, &cancel).await?;
                         backdrop = metadata.backdrop();
                         item.progress = state
                             .emby_sessions
-                            .recent(&key2, &incarnation)
+                            .recent(&key2, &incarnation, emby_read_started)
                             .or(recent)
                             .or_else(|| metadata.progress())
                             .unwrap_or_default();
@@ -544,9 +549,13 @@ impl Runtime {
                         item.plot = metadata.overview.or(item.plot);
                         remote_progress = true;
                         if key2.kind == Kind::Series && retain_playback {
-                            pending_episodes = state
-                                .emby_sessions
-                                .recent_episodes(key2.source, &incarnation);
+                            let since = crate::time::Instant::now();
+                            episode_read_started = Some(since);
+                            pending_episodes = state.emby_sessions.recent_episodes(
+                                key2.source,
+                                &incarnation,
+                                since,
+                            );
                             let mut seen = std::collections::HashSet::new();
                             for row in account.episodes(&client, id, &cancel).await? {
                                 let progress = row.progress().unwrap_or_default();
@@ -571,7 +580,7 @@ impl Runtime {
                                 }
                                 let progress = state
                                     .emby_sessions
-                                    .recent(&key, &incarnation)
+                                    .recent(&key, &incarnation, since)
                                     .or_else(|| {
                                         pending_episodes
                                             .iter()
@@ -805,10 +814,19 @@ url,
                 } else {
                     (Vec::new(), None)
                 };
-                if remote_progress {
+                if let Some(since) = episode_read_started {
+                    for episode in &mut episodes {
+                        if let Some(progress) =
+                            state
+                                .emby_sessions
+                                .recent(&episode.key, &incarnation, since)
+                        {
+                            episode.progress = progress;
+                        }
+                    }
                     resume_episode = state
                         .emby_sessions
-                        .recent_episodes(key2.source, &incarnation)
+                        .recent_episodes(key2.source, &incarnation, since)
                         .into_iter()
                         .chain(pending_episodes)
                         .find(|(key, _)| episodes.iter().any(|episode| episode.key == *key))
@@ -999,11 +1017,15 @@ url,
                     (SourceConfig::Emby(credentials), StreamLocator::Emby { item_id }) => {
                         let net = work.network_client().map_err(|_| unavailable())?;
                         let account = emby::Account::new(credentials)?;
-                        let recent = state.emby_sessions.recent(&key, &entry.incarnation);
+                        let emby_read_started = crate::time::Instant::now();
+                        let recent =
+                            state
+                                .emby_sessions
+                                .recent(&key, &entry.incarnation, emby_read_started);
                         let item = account.item(&net, item_id, &CancelToken::new()).await?;
                         let saved = state
                             .emby_sessions
-                            .recent(&key, &entry.incarnation)
+                            .recent(&key, &entry.incarnation, emby_read_started)
                             .or(recent)
                             .or_else(|| item.progress())
                             .unwrap_or_default();

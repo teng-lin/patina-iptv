@@ -579,7 +579,7 @@ fn start(ui: &nsh_core::prelude::Owner, channel: usize, group: TuneGroup) {
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpListVersion);
         }
     }
-    open(ui, 0, session, Default::default());
+    open(ui, 0, session, Default::default(), None);
 }
 
 /// An explicit Play or Pause is idempotent on every host. The play bar uses
@@ -598,7 +598,7 @@ pub(crate) fn set_paused(ui: nsh_core::prelude::Owner, paused: bool) {
         && player.main().accepts_native(None)
     {
         crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(false));
-        retry_surface(ui, 0, Default::default());
+        retry_surface(ui, 0, Default::default(), None);
     } else if crate::root::player::paused_untracked(ui) != paused {
         crate::root::player::command(ui, crate::root::player::PlayerCommand::SetPaused(paused));
         crate::playback::on_demand::flush(
@@ -758,7 +758,7 @@ fn start_surface_admitted(ui: nsh_core::prelude::Owner, surface: usize, channel:
         .key
         .set(crate::wiring::runtime_owner::schedule().channel_key(channel));
     log::info!("iptv player {surface}: starting");
-    open(ui, surface, session, Default::default());
+    open(ui, surface, session, Default::default(), None);
     true
 }
 
@@ -984,7 +984,7 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         }
         #[cfg(feature = "test-support")]
         let _prep_hint = iptv_runtime::Runtime::source_preparation_hint(surface, "reauthorize");
-        open(ui, surface, session, Default::default());
+        open(ui, surface, session, Default::default(), None);
     }
 }
 
@@ -1013,6 +1013,7 @@ fn open(
     surface: usize,
     session: u64,
     preference: iptv_providers::emby::StreamPreference,
+    seek_position: Option<u64>,
 ) {
     let Some(native_player) = crate::root::player::try_player(ui) else {
         return;
@@ -1027,13 +1028,15 @@ fn open(
     if surface == 0
         && let Some((playing, source)) = native_player.vod.get_untracked()
     {
-        let position = vod_reopen_position(
-            stream.finished.get_untracked(),
-            stream.resume_ms.get_untracked(),
-            stream.timeline.get_untracked(),
-            &source,
-            playing.progress.position_ms,
-        );
+        let position = seek_position.unwrap_or_else(|| {
+            vod_reopen_position(
+                stream.finished.get_untracked(),
+                stream.resume_ms.get_untracked(),
+                stream.timeline.get_untracked(),
+                &source,
+                playing.progress.position_ms,
+            )
+        });
         let key = playing.key.clone();
         crate::wiring::tasks::spawn_in_app(async move {
             let owner = crate::wiring::runtime_owner::runtime();
@@ -1355,7 +1358,7 @@ impl ArchivePageRequest {
                     stream.channel.set(Some(channel));
                 }
             });
-            open(ui, surface, session, Default::default());
+            open(ui, surface, session, Default::default(), None);
         } else {
             fail(
                 ui,

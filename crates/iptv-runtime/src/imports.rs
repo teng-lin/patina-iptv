@@ -933,7 +933,9 @@ impl CatalogPipeline<'_> {
         } = &catalog.source
         {
             stage.set_provider_progress_time(now);
-            job.source.config = iptv_providers::model::SourceConfig::Emby(credentials.clone());
+            if job.stored.is_none() || job.edit {
+                job.source.config = iptv_providers::model::SourceConfig::Emby(credentials.clone());
+            }
             if job.stored.is_none()
                 && let Some(name) = server_name
             {

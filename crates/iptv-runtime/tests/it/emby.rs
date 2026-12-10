@@ -37,6 +37,7 @@ impl Server {
             let mut position = 420_000_000;
             let mut watched = false;
             let mut sign_ins = 0;
+            let mut fail_one_stop = true;
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 stream
@@ -169,7 +170,11 @@ impl Server {
                             }),
                         ),
                         "/emby/Items/episode-1/PlaybackInfo" => {
-                            assert_eq!(body["StartTimeTicks"], 600_000_000);
+                            match body["StartTimeTicks"].as_u64() {
+                                Some(600_000_000) => assert_eq!(body["EnableDirectPlay"], true),
+                                Some(100_000_000) => assert_eq!(body["EnableDirectPlay"], false),
+                                other => panic!("unexpected playback offset: {other:?}"),
+                            }
                             assert_eq!(
                                 body["DeviceProfile"]["TranscodingProfiles"][0]["Protocol"],
                                 "hls"
@@ -182,6 +187,10 @@ impl Server {
                                     }]
                                 }),
                             )
+                        }
+                        "/emby/Sessions/Playing/Stopped" if fail_one_stop => {
+                            fail_one_stop = false;
+                            (503, Value::Null)
                         }
                         _ if route.starts_with("/emby/Sessions/Playing") => {
                             let ticks = body["PositionTicks"].as_u64().unwrap();
@@ -362,7 +371,7 @@ async fn emby_import_play_resume_watch_and_reauthenticate() {
         assert_eq!(details.seasons(), [0]);
         let episode = details.preferred_episode().unwrap().key.clone();
         assert!(episode.id.ends_with(":episode-1"));
-        let (_, hls) = owner.vod_play(details, episode, false).await.unwrap();
+        let (_, hls) = owner.vod_play(details.clone(), episode.clone(), false).await.unwrap();
         assert!(hls.url.contains("master.m3u8"));
         assert!(!hls.url.contains("generated-token"));
         assert_eq!(hls.timeline_offset_ms, 60_000);
@@ -370,6 +379,13 @@ async fn emby_import_play_resume_watch_and_reauthenticate() {
         server.check_in("Sessions/Playing", 600_000_000).await;
         owner.stop_vod_session(&hls, iptv_core::vod::Progress { position_ms: 61_000, ..Default::default() }, false);
         server.check_in("Sessions/Playing/Stopped", 610_000_000).await;
+        server.check_in("Videos/ActiveEncodings", 0).await;
+        let (playing, replacement) = owner.vod_reopen(
+            details, episode, 10_000, iptv_providers::emby::StreamPreference::Transcode,
+        ).await.unwrap();
+        assert_eq!(replacement.timeline_offset_ms, 10_000);
+        assert_eq!(playing.progress.position_ms, 10_000);
+        owner.stop_vod_session(&replacement, playing.progress, false);
         server.check_in("Videos/ActiveEncodings", 0).await;
 
         server.expired.store(true, Ordering::SeqCst);

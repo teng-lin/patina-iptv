@@ -87,7 +87,7 @@ fn run_retry(ui: Owner, stream: Stream, surface: usize, retry: Retry) {
         // while a shared input still held by a recording or another surface
         // stays alive and is re-attached.
         begin_recovery(surface);
-        open(ui, surface, retry.session, Default::default());
+        open(ui, surface, retry.session, Default::default(), None);
     }
 }
 
@@ -218,7 +218,7 @@ pub fn on_error(ui: nsh_core::prelude::Owner, surface: usize, code: &str, http: 
             iptv_providers::emby::StreamPreference::after_format_error(source)
         })
     {
-        retry_surface(ui, surface, preference);
+        retry_surface(ui, surface, preference, None);
         return;
     }
     let session = stream.health.with_untracked(|h| h.session());
@@ -249,7 +249,7 @@ pub fn surface_failed(owner: Owner, surface: usize) -> bool {
 /// The viewer's "Try again": at once, with the backoff reset.
 pub fn retry(ui: nsh_core::prelude::Owner) {
     if let Some(surface) = crate::root::player::surface(ui) {
-        retry_surface(ui, surface, Default::default());
+        retry_surface(ui, surface, Default::default(), None);
     }
 }
 
@@ -258,6 +258,7 @@ pub fn retry_surface(
     ui: nsh_core::prelude::Owner,
     surface: usize,
     preference: iptv_providers::emby::StreamPreference,
+    seek_position: Option<u64>,
 ) {
     if target(ui, surface).is_none()
         && !(surface == 0
@@ -290,7 +291,7 @@ pub fn retry_surface(
         .health
         .update(|health| session = health.retry_now(now));
     begin_recovery(surface);
-    open(ui, surface, session, preference);
+    open(ui, surface, session, preference, seek_position);
 }
 
 #[cfg(test)]

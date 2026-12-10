@@ -20,11 +20,27 @@ pub fn seek_to(ui: nsh_core::prelude::Owner, ms: u64) -> bool {
     if !active(ui) || !stream.accepts_native(None) {
         return false;
     }
-    let mut command = None;
     let offset = vod_offset(native_player);
-    stream
-        .timeline
-        .update(|t| command = t.seek_to(ms.max(offset)));
+    let ended_emby = stream.finished.get_untracked()
+        && native_player.vod.with_untracked(|playing| {
+            playing
+                .as_ref()
+                .is_some_and(|(_, source)| iptv_providers::emby::is_authenticated_stream(source))
+        });
+    let timeline = stream.timeline.get_untracked();
+    if timeline.seekable && (ms < offset || ended_emby) {
+        crate::playback::interruption::viewer_acted(ui);
+        let preference = if offset > 0 {
+            iptv_providers::emby::StreamPreference::Transcode
+        } else {
+            Default::default()
+        };
+        let position = timeline.duration_ms.map_or(ms, |duration| ms.min(duration));
+        crate::playback::player::retry_surface(ui, 0, preference, Some(position));
+        return true;
+    }
+    let mut command = None;
+    stream.timeline.update(|t| command = t.seek_to(ms));
     if let Some(command) = command {
         crate::playback::interruption::viewer_acted(ui);
         if stream.finished.get_untracked() {
@@ -111,16 +127,27 @@ pub(crate) fn flush(owner: Owner, player: crate::playback::player::Player, actio
     let sample =
         if stream.accepts_native(None) && (ended || stream.resume_ms.get_untracked().is_none()) {
             let timeline = stream.timeline.get_untracked();
-            let waiting_for_emby = !timeline.observed
-                && player.vod.with_untracked(|active| {
-                    active.as_ref().is_some_and(|(_, source)| {
+            let unobserved_emby = (!timeline.observed)
+                .then(|| {
+                    player.vod.with_untracked(|active| {
+                        let (playing, source) = active.as_ref()?;
                         iptv_providers::emby::is_authenticated_stream(source)
+                            .then_some(playing.progress)
                     })
-                });
+                })
+                .flatten();
             if ended {
                 stream.resume_ms.set(None);
             }
-            (!waiting_for_emby).then(|| timeline.progress(ended))
+            match unobserved_emby {
+                Some(progress) if ended => Some(iptv_core::on_demand::Progress::observed(
+                    progress.duration_ms.unwrap_or(progress.position_ms),
+                    progress.duration_ms,
+                    true,
+                )),
+                Some(_) => None,
+                None => Some(timeline.progress(ended)),
+            }
         } else {
             None
         };

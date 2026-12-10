@@ -131,6 +131,33 @@ fn on_demand_active_seekable_and_title_track_reactive_signals() {
 }
 
 #[test]
+fn emby_eof_before_the_first_sample_completes_the_title() {
+    run_headless_async(|rt| {
+        Box::pin(async move {
+            let fx = FixtureStores::new(rt);
+            let (job, recorded) = sample_job("Generated recording");
+            player::play_recording(fx.owner, job, recorded);
+            let main = fx.player.main();
+            wait_native_published(fx.owner, main).await;
+            fx.player.recorded.set(None);
+            let (mut movie, mut source) = sample_vod("Generated movie");
+            source.set_header("X-Emby-Token", "generated-token");
+            movie.progress.position_ms = 58_000;
+            movie.progress.duration_ms = Some(64_000);
+            fx.player.vod.set(Some((movie, source)));
+            assert!(!main.timeline.get_untracked().observed);
+
+            on_demand::flush(fx.owner, fx.player, on_demand::Flush::Ended);
+
+            let (movie, _) = fx.player.vod.get_untracked().unwrap();
+            assert!(movie.ended && movie.progress.completed);
+            assert_eq!(movie.progress.position_ms, 64_000);
+            fx.dispose();
+        })
+    });
+}
+
+#[test]
 fn on_demand_seek_to_clears_finished_and_vod_ended_before_setting_seek() {
     run_headless_async(|rt| {
         Box::pin(async move {
