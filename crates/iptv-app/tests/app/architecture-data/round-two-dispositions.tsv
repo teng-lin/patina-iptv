@@ -1277,6 +1277,7 @@ shell	wizard	open_add	stay	command	proposal		Keep the named action on the owner 
 shell	wizard	refresh_sports_availability	W	reaction	source-traced	shell/app.rs:729	Refresh the setup action when the native device form or window shape changes.
 shell	wizard	set_pickers	stay	command	proposal		Keep the named action on the owner that carries it out.
 sports	chrome	touched	W	command	source-traced	shell/app.rs:729	Keep Sports pointer activity under the window’s existing input mode.
+sports	guide	lists::open_rail	W	command	source-traced	root/sports.rs:365	Restore the Sports destination in the guide rail on top-level Back.
 sports	guide	panels::guide_header_for	W	read-fact	source-traced	shell/app.rs:1089	Use the regular guide ruler and preview geometry for Sports.
 sports	navigation	guide_sources	W	root-workflow	source-traced	root/sports.rs:345	Offer the existing guide source repair flow when a local refresh is unavailable.
 sports	playback	player::restore_after_sports_stage	W	root-workflow	source-traced	root/sports_tune.rs:116	Restore the prior game or channel only when an explicit Sports cancellation displaced its transport.
@@ -1288,6 +1289,7 @@ sports	runtime	Hooks::dismiss	W	command	source-traced	root/sports.rs:332	Store W
 sports	runtime	Hooks::edit_reminder::Add	W	command	source-traced	root/sports.rs:332	Save a reminder with the selected game window and enforce the active limit.
 sports	runtime	Hooks::edit_reminder::Cancel	W	command	source-traced	root/sports.rs:336	Cancel the saved Sports reminder through the profile owner.
 sports	runtime	Hooks::espn_fixtures	W	read-fact	source-traced	root/sports.rs:214	Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
+sports	runtime	Hooks::fixture_consent	W	command	source-traced	root/sports.rs:388	Save the viewer’s shared preference for schedules and team logos.
 sports	runtime	Hooks::follow	W	command	source-traced	root/sports.rs:368	Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	Hooks::reminder_delivery	W	read-fact	source-traced	root/sports.rs:295	Show reminder actions only when notification delivery is available.
 sports	runtime	Hooks::team_image	W	read-fact	source-traced	root/sports.rs:246	Reserve the current team’s image slot for bytes accepted by the owner artwork cache.
@@ -1295,10 +1297,10 @@ sports	runtime	schedule	W	read-fact	source-traced	root/sports.rs:591	Use the cur
 sports	search	close	W	root-workflow	source-traced	root/sports.rs:328	Close the Search overlay when there is no Sports return route.
 sports	search	on_left_sports	W	reaction	source-traced	root/sports.rs:326	Restore the originating Search surface after leaving a selected fixture.
 sports	search	open_sports	W	root-workflow	source-traced	root/sports.rs:323	Open Search with the score-safe Sports category selected.
-sports	search	search_again	W	reaction	source-traced	root/sports.rs:355	Refresh live search results when the Sports snapshot changes.
 sports	shared	data_version	W	reaction	source-traced	root/sports.rs:435	Reload Sports discovery when the owner publishes new lineup data.
 sports	shared	library_catalog_shown_untracked	W	read-fact	source-traced	root/sports.rs:325	Choose a valid return route based on the current lineup.
 sports	shared	library_shown_untracked	W	read-fact	source-traced	root/sports.rs:347	Open guide repair for the current playlist.
+sports	shared	settings_version	W	reaction	source-traced	root/sports.rs:428	Apply the saved fixture preference and any settings rollback to Sports.
 sports	shell	Overlay::Sports.accessibility_covered	W	read-fact	source-traced	shell/app.rs:1098	Hide Sports accessibility elements when another overlay covers them.
 sports	sports_tune	Hooks::play::Live	W	root-workflow	source-traced	root/sports.rs:240	Resolve explicit Live selection through current airing admission.
 sports	sports_tune	Hooks::play::StartOver	W	root-workflow	source-traced	root/sports.rs:241	Resolve explicit Start from beginning through current archive entitlement.

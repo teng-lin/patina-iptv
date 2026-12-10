@@ -1277,6 +1277,7 @@ shell	wizard	open_add	method
 shell	wizard	refresh_sports_availability	method
 shell	wizard	set_pickers	method
 sports	chrome	touched	argument
+sports	guide	lists::open_rail	callback
 sports	guide	panels::guide_header_for	argument
 sports	navigation	guide_sources	closure-body
 sports	playback	player::restore_after_sports_stage	callback
@@ -1288,6 +1289,7 @@ sports	runtime	Hooks::dismiss	callback
 sports	runtime	Hooks::edit_reminder::Add	enum-variant
 sports	runtime	Hooks::edit_reminder::Cancel	enum-variant
 sports	runtime	Hooks::espn_fixtures	callback
+sports	runtime	Hooks::fixture_consent	callback
 sports	runtime	Hooks::follow	callback
 sports	runtime	Hooks::reminder_delivery	callback
 sports	runtime	Hooks::team_image	callback
@@ -1295,10 +1297,10 @@ sports	runtime	schedule	callback
 sports	search	close	callback
 sports	search	on_left_sports	closure-body
 sports	search	open_sports	callback
-sports	search	search_again	callback
 sports	shared	data_version	trigger
 sports	shared	library_catalog_shown_untracked	closure-body
 sports	shared	library_shown_untracked	closure-body
+sports	shared	settings_version	trigger
 sports	shell	Overlay::Sports.accessibility_covered	argument
 sports	sports_tune	Hooks::play::Live	enum-variant
 sports	sports_tune	Hooks::play::StartOver	enum-variant

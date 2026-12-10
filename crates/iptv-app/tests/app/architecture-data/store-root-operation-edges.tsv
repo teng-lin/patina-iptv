@@ -945,6 +945,7 @@ root/sports.rs	root::shared::data_version
 root/sports.rs	root::shared::library_catalog_shown
 root/sports.rs	root::shared::library_catalog_shown_untracked
 root/sports.rs	root::shared::library_shown_untracked
+root/sports.rs	root::shared::settings_version
 root/sports.rs	root::sports_tune::SportsPlaybackAction
 root/sports.rs	root::sports_tune::can_add_to_multiview
 root/sports.rs	root::sports_tune::cancel
