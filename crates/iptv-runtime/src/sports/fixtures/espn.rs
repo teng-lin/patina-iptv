@@ -10,7 +10,7 @@ use super::{
 };
 use crate::network::{Client, NetFuture, Network};
 use crate::time::Instant;
-use chrono::{Days, NaiveDate};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use iptv_core::sports::{EventStatus, FixtureRef, Interval, LeagueKey, TeamKey};
 use iptv_import::CancelToken;
 use std::collections::{BTreeMap, BTreeSet};
@@ -279,12 +279,22 @@ impl FixtureProvider for Espn {
             let started = Instant::now();
             let epoch = self.state().epoch;
             let (from, to) = date_bounds(&window)?;
-            let days: Vec<_> = (0..MAX_DAYS as u64)
+            let mut days: Vec<_> = (0..MAX_DAYS as u64)
                 .map_while(|offset| {
                     from.checked_add_days(Days::new(offset))
                         .filter(|date| *date <= to)
                 })
                 .collect();
+            let priority = DateTime::<Utc>::from_timestamp(crate::time::now_unix(), 0)
+                .map_or(from, |now| now.date_naive().clamp(from, to));
+            days.sort_by_key(|date| {
+                (
+                    date.signed_duration_since(priority)
+                        .num_days()
+                        .unsigned_abs(),
+                    *date < priority,
+                )
+            });
             let mut records = BTreeMap::<FixtureRef, FixtureRecord>::new();
             let mut conflicts = BTreeSet::new();
             let mut any_day = false;
