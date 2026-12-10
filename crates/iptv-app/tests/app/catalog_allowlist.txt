@@ -466,5 +466,4 @@ iptv-runtime/src/sports/fixtures/scoreboard.rs	shortDisplayName
 iptv-runtime/src/sports/fixtures/scoreboard.rs	shortName
 iptv-runtime/src/sports/fixtures/scoreboard.rs	slug
 iptv-runtime/src/sports/fixtures/scoreboard.rs	type
-iptv-runtime/src/sports/local.rs	invalid local sports airing
 iptv-runtime/src/sports/reminders.rs	could not assign Sports reminder identity
