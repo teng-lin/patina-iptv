@@ -1,16 +1,16 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
 use iptv_core::sports::{Event, EventKey, Interval};
-use iptv_presentation::sports::{RowKey, Timeline, rows};
+use iptv_presentation::sports::{Coverage, GroupKey, RowKey, Timeline, rows};
 use nsh_core::prelude::*;
 
-use super::{event_time, sport_title};
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CHANNEL, MEDIUM, RULER, SANS};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::Scale;
+use crate::kit::sports_words::{event_time, sport_title};
 use crate::stores::sports::{Pane, SportsStore};
 use crate::theme::BRIGHT_TEXT;
 
@@ -141,14 +141,11 @@ pub(super) fn grid(
     let group = computed(move || store.focus().group);
     let events = computed(move || group.with(|group| store.group_events(group)));
     let projection = computed(move || {
-        events.with(|events| {
-            Timeline::new(
-                store.window(),
-                store.now(),
-                store.snapshot().fixture_coverage,
-                events,
-            )
-        })
+        let coverage = match group.get() {
+            GroupKey::League(league) if league.0 == "nba" => store.snapshot().fixture_coverage,
+            _ => Coverage::Unverified,
+        };
+        events.with(|events| Timeline::new(store.window(), store.now(), coverage, events))
     });
     let rows = computed(move || events.with(|events| TeamRow::build(events)));
     let viewport = Viewport::new(projection);
@@ -249,7 +246,7 @@ fn ruler(
                     text(move || {
                         let shown = viewport.left_instant();
                         let date = crate::kit::clock::date_only(shown);
-                        if crate::wiring::settings::font_factor() > 1.0 {
+                        if size.text_factor_unit() > size.get() {
                             date
                         } else {
                             format!("{}  {}", date, crate::kit::clock::time_only(store.now()))
@@ -268,7 +265,7 @@ fn ruler(
                 .overflow_hidden()
                 .on_layout(move |b: &Bounds<Points>| viewport.width.set(b.size.width.0))
                 .child(dynamic(move || {
-                    let step = if crate::wiring::settings::font_factor() > 1.0 {
+                    let step = if size.text_factor_unit() > size.get() {
                         TICK_STEP * 2
                     } else {
                         TICK_STEP

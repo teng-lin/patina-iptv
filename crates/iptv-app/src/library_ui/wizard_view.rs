@@ -27,11 +27,12 @@ pub(crate) fn layer(
     kit: Kit,
     touch: TouchHook,
     covered: impl Fn() -> bool + Copy + 'static,
+    away_in_sports: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let screen = computed(move || store.screen());
     let editing = computed(move || store.is_editing());
     when(
-        move || screen.get().is_some(),
+        move || screen.get().is_some() && !away_in_sports(),
         move || {
             view()
                 .absolute()
@@ -205,7 +206,24 @@ fn empty(store: WizardStore, kit: Kit, touch: TouchHook) -> View {
                 Some(Icon::BackToApp),
             )
             .test_id("wizard-welcome-restore")
-        }));
+        }))
+        .child(when(
+            move || store.can_explore_sports(),
+            move || {
+                choice(
+                    store,
+                    kit,
+                    touch,
+                    size,
+                    scrolling,
+                    Target::ExploreSports,
+                    || tr("Explore Sports"),
+                    || tr("Browse fixtures before adding a playlist"),
+                    None,
+                )
+                .test_id("wizard-welcome-sports")
+            },
+        ));
     setup_view::frame_kit(
         kit,
         size,

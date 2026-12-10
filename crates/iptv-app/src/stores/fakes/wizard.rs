@@ -160,6 +160,8 @@ fn wizard_open_choose_kind_edit_submit_succeed_and_close() {
                     s1.restore_requested.set(s1.restore_requested.get() + 1)
                 }),
                 request_sync: Rc::new(|| {}),
+                sports_available: Rc::new(|| false),
+                explore_sports: Rc::new(|| {}),
                 on_playlist_added: Rc::new(move || {
                     s2.playlist_added.set(s2.playlist_added.get() + 1)
                 }),
@@ -244,6 +246,8 @@ fn wizard_import_failure_shows_failed_screen_without_playlist_added() {
                 restore_availability: Rc::new(|| (false, false)),
                 request_restore: Rc::new(|| {}),
                 request_sync: Rc::new(|| {}),
+                sports_available: Rc::new(|| false),
+                explore_sports: Rc::new(|| {}),
                 on_playlist_added: Rc::new(move || {
                     s.playlist_added.set(s.playlist_added.get() + 1)
                 }),

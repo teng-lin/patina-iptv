@@ -76,3 +76,39 @@ fn hidden_scores_offer_start_over_before_preview() {
     step(app.wait_for_gone("id:sports-start-over", Duration::from_secs(3)));
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
 }
+
+#[test]
+fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for("id:wizard-welcome-sports"));
+    step(app.press("id:wizard-welcome-sports"));
+    let consent = "id:sports-fixture-consent";
+    step(app.wait_for(consent));
+    assert!(!app.screen().matches("text:Northport – Lake City").unwrap());
+    let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
+    assert!(app.screen().accessibility_state(cancel).unwrap().selected);
+
+    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    step(app.wait_for_gone(consent, Duration::from_secs(3)));
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    wait_text(&mut app, "sports-watch-state", "No verified local channel");
+    step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
+
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-welcome-sports"));
+}

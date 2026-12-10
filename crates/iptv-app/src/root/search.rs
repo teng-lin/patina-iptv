@@ -119,7 +119,7 @@ pub(crate) fn hooks(ui: nsh_core::prelude::Owner) -> SearchHooks {
             );
             crate::root::panels::show_playing(ui);
         }),
-        sports_offered: Rc::new(move || crate::root::sports::offered(ui)),
+        sports_offered: Rc::new(move || crate::root::sports::search_offered(ui)),
         sports_matches: Rc::new(move |query| crate::root::sports::search_matches(ui, query)),
         open_sports_event: Rc::new(move |event| crate::root::sports::open_event(ui, event)),
         open_description: Rc::new(move |origin| {

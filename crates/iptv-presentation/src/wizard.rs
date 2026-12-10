@@ -281,6 +281,8 @@ pub enum Target {
     AddPlaylist,
     SyncDevice,
     RestoreBackup,
+    /// Opens optional fixture browsing during first-run setup.
+    ExploreSports,
     SourceType,
     Kind(PlaylistKind),
     Field(Field),
@@ -388,6 +390,8 @@ pub enum WizardEffect {
     SyncDevice,
     /// Open a backup picker while leaving welcome mounted underneath.
     RestoreBackup,
+    /// Leave setup state mounted while entering separately opted-in Sports.
+    ExploreSports,
     /// Open text entry for `field`, prefilled with [`Wizard::value`];
     /// answer with [`WizardEvent::SetField`].
     EditField {
@@ -432,6 +436,7 @@ pub struct Wizard {
     values: FormValues,
     restore_available: bool,
     sync_available: bool,
+    sports_available: bool,
     /// Whether this device can pick a playlist file (#561); without a
     /// document picker the type list offers no file.
     files_available: bool,
@@ -483,6 +488,17 @@ impl Wizard {
         }
     }
 
+    /// Adds the setup entry when a separately approved fixture source is available.
+    pub fn with_sports(mut self, available: bool) -> Self {
+        self.sports_available = available;
+        self
+    }
+
+    /// Whether setup can open the independent Sports fixture browser.
+    pub fn can_explore_sports(&self) -> bool {
+        self.sports_available
+    }
+
     /// The device gained or lost its document picker. Without one a
     /// chosen file type gives way to the link it would be shared as.
     pub fn set_files(&mut self, available: bool) {
@@ -532,6 +548,7 @@ impl Wizard {
             values: FormValues::default(),
             restore_available: false,
             sync_available: false,
+            sports_available: false,
             files_available: true,
             welcome_focus: Target::AddPlaylist,
             optional_expanded: false,
@@ -645,6 +662,9 @@ impl Wizard {
         if self.restore_available {
             targets.push(Target::RestoreBackup);
         }
+        if self.sports_available {
+            targets.push(Target::ExploreSports);
+        }
         targets
     }
 
@@ -689,6 +709,10 @@ impl Wizard {
             Target::RestoreBackup if self.restore_available => {
                 self.welcome_focus = target;
                 Some(WizardEffect::RestoreBackup)
+            }
+            Target::ExploreSports if self.sports_available => {
+                self.welcome_focus = target;
+                Some(WizardEffect::ExploreSports)
             }
             _ => None,
         }

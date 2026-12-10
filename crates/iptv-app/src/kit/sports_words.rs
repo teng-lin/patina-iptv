@@ -1,0 +1,74 @@
+//! Score-safe wording shared by Sports, Search and notifications.
+
+use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus};
+use iptv_presentation::sports::{Scores, event_title};
+
+use crate::kit::i18n::tr;
+
+pub(crate) fn sport_title(event: &Event) -> String {
+    let title = event_title(event);
+    if title.is_empty() {
+        tr("Sports airing").to_owned()
+    } else {
+        title
+    }
+}
+
+pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
+    let status = match event.status {
+        EventStatus::Scheduled => tr("Upcoming"),
+        EventStatus::Live => tr("Live"),
+        EventStatus::Final => tr("Final"),
+        EventStatus::Postponed => tr("Postponed"),
+        EventStatus::Canceled => tr("Canceled"),
+        EventStatus::Unknown => tr("Time to be announced"),
+    };
+    let when = event.interval.map_or_else(
+        || tr("Time to be announced").to_owned(),
+        |range| {
+            let kickoff = range.start();
+            let offset = crate::kit::clock::offset_minutes(kickoff);
+            let magnitude = offset.unsigned_abs();
+            let sign = if offset < 0 { '−' } else { '+' };
+            let zone = "UTC";
+            let zone = format!("{zone}{sign}{:02}:{:02}", magnitude / 60, magnitude % 60);
+            format!(
+                "{} · {} ({zone})",
+                crate::kit::clock::date_only(kickoff),
+                crate::kit::clock::time_only(kickoff)
+            )
+        },
+    );
+    let score = scores
+        .for_event(event)
+        .map_or_else(String::new, |[first, second]| {
+            format!(" · {first}–{second}")
+        });
+    if event.interval.is_none() && event.status == EventStatus::Unknown {
+        when
+    } else {
+        format!("{status} · {when}{score}")
+    }
+}
+
+pub(crate) fn watch_label(status: WatchStatus) -> &'static str {
+    match status {
+        WatchStatus::Confirmed => tr("On your channels"),
+        WatchStatus::Possible => tr("Possible feed"),
+        WatchStatus::Stale => tr("Airing needs verification"),
+        WatchStatus::Restricted => tr("Restricted"),
+    }
+}
+
+pub(crate) fn league_name(league: &LeagueKey) -> &str {
+    match league.0.as_str() {
+        "nba" => "NBA",
+        "nfl" => "NFL",
+        "mlb" => "MLB",
+        "ncaaf" => "NCAAF",
+        "nhl" => "NHL",
+        "soccer" => tr("Soccer"),
+        "other" => tr("Other sports"),
+        name => name,
+    }
+}

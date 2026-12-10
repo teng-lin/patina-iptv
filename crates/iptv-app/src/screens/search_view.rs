@@ -463,7 +463,7 @@ fn result_row(
     let mark = move || mark(kit, focused());
     let line1 = move || match item() {
         Some((ResultId::Sports(_), _)) => sports()
-            .map(|hit| super::sports_view::sport_title(&hit.event))
+            .map(|hit| crate::kit::sports_words::sport_title(&hit.event))
             .unwrap_or_default(),
         Some((ResultId::Channel(id), _)) => store
             .channel_row_info(&id)
@@ -477,8 +477,8 @@ fn result_row(
             .map(|hit| {
                 format!(
                     "{} · {}",
-                    crate::stores::sports::league_name(&hit.event.league),
-                    super::sports_view::event_time(
+                    crate::kit::sports_words::league_name(&hit.event.league),
+                    crate::kit::sports_words::event_time(
                         &hit.event,
                         iptv_presentation::sports::Scores::Hidden
                     )
@@ -500,7 +500,7 @@ fn result_row(
             hit.watch
                 .map_or_else(
                     || tr("No verified local channel"),
-                    super::sports_view::watch_label,
+                    crate::kit::sports_words::watch_label,
                 )
                 .to_owned()
         }),
