@@ -96,6 +96,16 @@ impl App {
         matched: impl IntoIterator<Item = MatchKind>,
         observed: i64,
     ) {
+        self.publish_with_other_guide(listings, matched, observed, None);
+    }
+
+    fn publish_with_other_guide(
+        &mut self,
+        listings: &[Listing<'_>],
+        matched: impl IntoIterator<Item = MatchKind>,
+        observed: i64,
+        other_stations: Option<&[&str]>,
+    ) {
         let mut stage = EpgStage::create_in_store(&self.store, self.directory.path()).unwrap();
         stage
             .begin_feed(FEED, 1, StoreOptions::default(), observed)
@@ -124,7 +134,7 @@ impl App {
             .channels
             .iter()
             .map(|channel| channel.id.as_str());
-        let import = EpgImport {
+        let mut import = EpgImport {
             bindings: channels
                 .clone()
                 .zip(matched)
@@ -157,11 +167,41 @@ impl App {
             last_modified: None,
             bytes: 1024,
         };
+        let mut metas = vec![meta];
+        if let Some(stations) = other_stations {
+            let other = GuideSource {
+                feed: FeedId(2),
+                url: SecretUrl::new("https://generated.invalid/other-guide.xml"),
+                ..feed()
+            };
+            self.store
+                .set_guide_sources(self.source, &[feed(), other.clone()])
+                .unwrap();
+            stage
+                .begin_feed(other.feed, 0, StoreOptions::default(), observed)
+                .unwrap();
+            stage.finish_feed().unwrap();
+            import.listed.push((
+                other.feed,
+                stations
+                    .iter()
+                    .map(|&id| ListedChannel {
+                        id: id.into(),
+                        name: None,
+                    })
+                    .collect(),
+            ));
+            metas.push(EpgFeedMeta {
+                config: EpgSourceConfig::new(other.feed, other.url),
+                ..metas[0].clone()
+            });
+        }
         self.store
-            .replace_epg(self.source, &mut stage, &import, &[meta], 0)
+            .replace_epg(self.source, &mut stage, &import, &metas, 0)
             .unwrap();
+        let results: Vec<_> = metas.iter().map(|meta| (meta.config.id, None)).collect();
         self.store
-            .record_epg_feed_results(self.source, &[(FEED, None)])
+            .record_epg_feed_results(self.source, &results)
             .unwrap();
         let epg = self
             .store
@@ -368,6 +408,36 @@ fn renaming_a_timeshifted_station_preserves_its_display_name_and_abstention() {
         ),
         Err(InspectionError::StaleEvidence)
     ));
+}
+
+#[test]
+fn an_unrelated_guide_namespace_does_not_need_bound_programs_to_rule_out_a_conflict() {
+    let mut app = App::new();
+    let listings = [
+        (ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST),
+        (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+    ];
+    let match_kinds = [MatchKind::TvgId; 2];
+
+    app.publish_with_other_guide(&listings, match_kinds, NOW, Some(&["generated-unrelated"]));
+    assert_eq!(
+        app.query(NOW + 1).options[0].option.status,
+        WatchStatus::Confirmed
+    );
+
+    app.publish_with_other_guide(&listings, match_kinds, NOW, Some(&[ARENA[0]]));
+    assert_eq!(
+        app.query(NOW + 1).options[0].option.status,
+        WatchStatus::Possible,
+        "the same station ID in an enabled feed is an ambiguous binding"
+    );
+
+    app.publish(&listings, match_kinds, NOW);
+    assert_eq!(
+        app.query(NOW + 1).options[0].option.status,
+        WatchStatus::Possible,
+        "an enabled feed with no accepted namespace cannot rule out a collision"
+    );
 }
 
 #[test]

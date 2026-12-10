@@ -321,13 +321,14 @@ impl Collect<'_> {
             self.output.stale = true;
             return Ok(None);
         };
+        // Alternate feeds only need an accepted, fresh station namespace here.
+        // A feed with no matching playlist stations may have no bound programs.
         let mut station = self.store.conn.prepare_cached(
             "SELECT o.epg_mode, o.epg_mode='xmltv' AND o.epg_source=?3 AND o.epg_channel=?4,
                     o.epg_channel=?4 AND (NULLIF(o.epg_source,'') IS NULL OR o.epg_source=?3),
                     c.epg_id=?4 AND NOT EXISTS (
                         SELECT 1 FROM guide_sources g
                         LEFT JOIN epg_feed_results r ON r.source_id=g.source_id AND r.feed_id=g.feed_id
-                        LEFT JOIN sports_guide_progress p ON p.source_id=g.source_id AND p.feed_id=g.feed_id
                         LEFT JOIN epg_feeds f ON f.source_id=g.source_id AND f.feed_id=g.feed_id
                         LEFT JOIN guide_feed_incarnations i ON i.source_id=g.source_id AND i.feed_id=g.feed_id
                         LEFT JOIN store_meta m ON m.key='inspection.feed.' || g.source_id || '.' || g.feed_id
@@ -336,7 +337,6 @@ impl Collect<'_> {
                             OR f.feed_id IS NULL OR f.url<>g.url OR f.shift_minutes<>g.shift_minutes
                             OR m.value IS NULL OR m.value IS NOT i.incarnation
                             OR f.fetched_at<=?5 OR f.fetched_at>?6
-                            OR p.incarnation IS NOT i.incarnation OR p.advanced_at<=?5 OR p.advanced_at>?6
                             OR EXISTS (
                                 SELECT 1 FROM epg_feed_channels listed WHERE listed.source_id=g.source_id
                                   AND listed.feed_id=g.feed_id AND listed.epg_channel=?4
