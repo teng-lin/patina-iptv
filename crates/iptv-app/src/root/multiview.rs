@@ -138,7 +138,7 @@ pub(crate) fn commit_sports_state(owner: Owner, state: State) -> bool {
     let Some(store) = store(owner) else {
         return false;
     };
-    store.commit_sports_state(state);
+    store.command(MultiviewCommand::CommitSports(state));
     true
 }
 
