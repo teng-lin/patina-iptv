@@ -30,7 +30,7 @@ const NON_SPORT: &str = "Generated Documentary";
 type Listing<'a> = (&'a str, i64, Option<i64>, &'a str);
 
 struct App {
-    owner: Runtime,
+    owner: Rc<Runtime>,
     store: Store,
     source: SourceId,
     catalog: common::Catalog,
@@ -74,9 +74,11 @@ impl App {
         }
         common::replace(&mut store, source, &catalog);
         store.set_guide_sources(source, &[feed()]).unwrap();
-        let owner = Runtime::new(Ports::new(directory.path().into(), |_| {
+        let mut ports = Ports::new(directory.path().into(), |_| {
             Ok(DatabaseKey::from_bytes(KEY))
-        }));
+        });
+        ports.sports_reminder_delivery = iptv_core::sports::reminders::Delivery::Foreground;
+        let owner = Rc::new(Runtime::new(ports));
         owner.bind_tasks(drop, |_| Box::pin(std::future::pending()));
         owner.start_services();
         Self {
@@ -406,5 +408,87 @@ fn complete_eligible_empty_is_distinct_from_an_all_blocked_lineup() {
     assert!(
         block_on(result).is_ok(),
         "Sports hard-block filtering is narrower than generic inspection"
+    );
+}
+
+#[test]
+fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_never_tune() {
+    use iptv_core::sports::reminders::Delivery;
+    use iptv_runtime::{LocalTask, RuntimeEvent};
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    let mut app = App::new();
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + HOUR), NON_SPORT),
+            (ARENA[0], NOW + HOUR, Some(NOW + 2 * HOUR), FIRST),
+            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = NOW + HOUR - 60;
+    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
+    let snapshot = app.query(now);
+    let event = snapshot.search("lake")[0];
+    let task_queue: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
+    let enqueue = task_queue.clone();
+    app.owner.bind_tasks(
+        move |task| enqueue.borrow_mut().push_back(task),
+        |_| panic!("the generated alarm is already due"),
+    );
+    let deliveries: Rc<RefCell<Vec<_>>> = Default::default();
+    let seen = deliveries.clone();
+    app.owner.bind(move |event| {
+        if let RuntimeEvent::SportsReminderDue(alarm) = event {
+            seen.borrow_mut().push(alarm);
+        }
+    });
+    assert_eq!(app.owner.sports_reminder_delivery(), Delivery::Foreground);
+    let original = block_on(app.owner.upsert_sports_reminder(event.key.clone(), 120)).unwrap();
+    let edited = block_on(app.owner.upsert_sports_reminder(event.key.clone(), 180)).unwrap();
+    assert_eq!(original.key, edited.key);
+    assert_eq!(edited.revision, original.revision + 1);
+    assert_eq!(
+        block_on(app.owner.list_sports_reminders()).unwrap(),
+        vec![edited.clone()]
+    );
+    let original_schedule = app.owner.schedule();
+
+    app.owner.schedule_sports_reminders(&snapshot, now);
+    let timer = task_queue.borrow_mut().pop_front().unwrap();
+    block_on(timer);
+    let alarm = deliveries.borrow()[0].clone();
+    assert_eq!(alarm.revision, edited.revision);
+    assert_eq!(alarm.event, event.key);
+    assert_eq!(alarm.kickoff, NOW + HOUR);
+    app.owner.quiesce_sports_reminders();
+    app.owner.schedule_sports_reminders(&snapshot, now);
+    let next_timer = task_queue.borrow_mut().pop_front().unwrap();
+    block_on(next_timer);
+    assert_eq!(deliveries.borrow().len(), 1);
+
+    let from_tap = block_on(app.owner.resolve_sports_reminder_tap(
+        alarm.clone(),
+        window,
+        now,
+        InspectionControl::default(),
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(from_tap.key, event.key);
+    assert!(Rc::ptr_eq(&original_schedule, &app.owner.schedule()));
+    block_on(app.owner.cancel_sports_reminder(edited.key)).unwrap();
+    assert!(
+        block_on(app.owner.resolve_sports_reminder_tap(
+            alarm,
+            window,
+            now,
+            InspectionControl::default(),
+        ))
+        .unwrap()
+        .is_none(),
+        "a canceled preference must retire old taps"
     );
 }

@@ -108,6 +108,7 @@ mod search;
 mod search_history;
 mod source_settings;
 mod sources;
+mod sports_reminders;
 mod sync;
 mod vod;
 

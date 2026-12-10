@@ -179,6 +179,7 @@ pub struct Runtime {
     search: search::State,
     sports_fixtures: sports::fixtures::Cache,
     sports_dismissals: sports::fence::State,
+    sports_reminders: sports::reminders::State,
     organization: organization::State,
     catalog: catalog::State,
     imports: import_state::State,
@@ -212,6 +213,7 @@ impl Runtime {
             search: search::State::default(),
             sports_fixtures: sports::fixtures::Cache::default(),
             sports_dismissals: sports::fence::State::default(),
+            sports_reminders: sports::reminders::State::default(),
             organization: organization::State::new(favorites::State::with_catalog(&*schedule)),
             catalog: catalog::State::new(schedule),
             imports: import_state::State::new(guide_checks),
@@ -291,6 +293,7 @@ impl Runtime {
         // lane's teardown barrier.
         self.vod.cancel_discovery();
         self.sports_fixtures.visible(false);
+        self.sports_reminders.retire();
         self.lifecycle.shutdown_requested().set(true);
         self.close_cast();
         let drained = self

@@ -61,6 +61,8 @@ pub enum RuntimeEvent {
     },
     Notify(&'static str),
     GuideChanged,
+    /// A current kickoff reminder claimed by this foreground owner.
+    SportsReminderDue(iptv_core::sports::reminders::Alarm),
     LibraryChanged,
     SettingsChanged,
     SyncUpdated(crate::model::SyncStatus),
