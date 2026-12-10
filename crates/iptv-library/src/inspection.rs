@@ -59,12 +59,25 @@ pub enum SportsPreference {
     Team(String),
 }
 
+/// An eligible local lineup entry for Sports discovery.
+#[derive(Debug)]
+pub struct SportsChannel {
+    pub key: ChannelRef,
+    pub source_incarnation: String,
+    pub source_name: String,
+    pub name: String,
+    pub station_name: Option<String>,
+    pub epg_id: Option<String>,
+    pub epg_name: Option<String>,
+    /// The read found no guide listing for this channel in the requested window.
+    pub unlisted: bool,
+}
+
 /// A coherent bounded read. A partial or truncated read cannot prove absence.
 #[derive(Debug)]
 pub struct SportsEvidence {
     pub airings: Vec<SportsAiring>,
-    /// Channels without a listing in the window, for unverified label-based discovery.
-    pub unlisted_channels: Vec<(ChannelRef, String, String, String)>,
+    pub channels: Vec<SportsChannel>,
     pub complete: bool,
     pub stale: bool,
     pub follows: Vec<SportsPreference>,

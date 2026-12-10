@@ -6,6 +6,7 @@ use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod automatic;
+pub(super) mod broadcasters;
 mod display;
 
 /// An assessor explicitly links this approved fixture reference and participant mapping

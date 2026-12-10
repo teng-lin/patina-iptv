@@ -13,6 +13,7 @@ use crate::inspection::{
     SportsDismissal, SportsPreference, TimeWindow, authorized_query, recheck_sports_airing,
 };
 use crate::{Error, Runtime};
+use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
@@ -287,6 +288,18 @@ impl Runtime {
         let ledger_control = control.clone();
         let deadline =
             crate::time::Instant::now() + control.timeout.min(crate::inspection::QUERY_DEADLINE);
+        let fixtures = self.sports_state().fixtures.clone();
+        let fixture_data = move || {
+            fixtures::Observations::collect(fixtures.windows(window).into_iter().map(|scope| {
+                let snapshot = fixtures.get(&scope, now);
+                (scope.league().clone(), snapshot)
+            }))
+        };
+        let broadcasts = if include_fixtures {
+            broadcasters::games(&fixture_data(), now)
+        } else {
+            Vec::new()
+        };
         let guide = authorized_query(
             self,
             control,
@@ -306,18 +319,26 @@ impl Runtime {
                     Ok(evidence) => evidence,
                     Err(error) => return Ok(Err(error)),
                 };
-                let mut snapshot = local::project(evidence, window, now, |dismissal| {
-                    store.sports_dismissed(dismissal)
-                })?;
+                let (mut snapshot, channels) =
+                    local::project(evidence, window, now, |dismissal| {
+                        store.sports_dismissed(dismissal)
+                    })?;
+                let hints = broadcasters::collect(broadcasts, &channels, &snapshot.options);
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
-                Ok(Ok(snapshot))
+                Ok(Ok((snapshot, hints)))
             },
-            |snapshot| {
+            |(snapshot, hints)| {
                 let mut channels: Vec<ChannelRef> = snapshot
                     .options
                     .iter()
+                    .chain(
+                        hints
+                            .iter()
+                            .flat_map(|group| &group.options)
+                            .map(|option| &option.choice),
+                    )
                     .map(|choice| ChannelRef {
                         source: SourceId(choice.option.channel.source),
                         content: iptv_providers::ContentId::from_stored(
@@ -331,20 +352,13 @@ impl Runtime {
             },
         );
         let services = self.services();
-        let fixtures = self.sports_state().fixtures.clone();
         async move {
             let guide = guide.await;
             if !services.is_current() {
                 return Err(InspectionError::OwnerClosed);
             }
-            let fixture_data = || {
-                fixtures::Observations::collect(fixtures.windows(window).into_iter().map(|scope| {
-                    let data = fixtures.get(&scope, now);
-                    (scope.league().clone(), data)
-                }))
-            };
             let mut observed = fixture_data();
-            let mut snapshot = match guide {
+            let (mut snapshot, hints) = match guide {
                 Ok(value) => value,
                 Err(
                     error @ (InspectionError::Storage
@@ -352,10 +366,13 @@ impl Runtime {
                     | InspectionError::Busy),
                 ) if observed.summary() != fixtures::FixtureCoverage::Unsupported => {
                     // Public fixtures can still be shown without any local airing proof.
-                    SportsSnapshot {
-                        guide_read_error: Some(error),
-                        ..SportsSnapshot::default()
-                    }
+                    (
+                        SportsSnapshot {
+                            guide_read_error: Some(error),
+                            ..SportsSnapshot::default()
+                        },
+                        Vec::new(),
+                    )
                 }
                 Err(error) => return Err(error),
             };
@@ -392,7 +409,9 @@ impl Runtime {
                     return Err(InspectionError::PermissionDenied);
                 }
             }
+            let broadcast_hints = broadcasters::current(hints, &observed, now);
             fixture_links::project(&mut snapshot, observed, now);
+            broadcasters::attach(&mut snapshot, broadcast_hints);
             snapshot.events.sort_by(|a, b| {
                 (a.interval.is_none(), a.interval, &a.key).cmp(&(
                     b.interval.is_none(),

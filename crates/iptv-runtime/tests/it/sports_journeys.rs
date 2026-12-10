@@ -697,6 +697,220 @@ fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
 }
 
 #[test]
+fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
+    use iptv_core::sports::{
+        BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team,
+    };
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+    };
+
+    let mut app = App::new();
+    let stations = [
+        (ARENA[0], "Generated First Run", None),
+        ("affiliate-hd", "US | Generated North English HD", None),
+        ("affiliate-sd", "US | Generated North English SD", None),
+        (
+            "affiliate-other-language",
+            "US | Generated North Español HD",
+            None,
+        ),
+        (
+            "affiliate-other-region",
+            "US | Generated South English HD",
+            None,
+        ),
+        ("spanish", "Generated Mundo Español HD", None),
+        ("other-audio", "Generated Mundo English HD", None),
+        (
+            "dual-es",
+            "Generated Dual HD",
+            Some("Generated Dual Español"),
+        ),
+        (
+            "dual-en",
+            "Generated Dual HD",
+            Some("Generated Dual English"),
+        ),
+        (
+            "empty-event-slot",
+            "Generated Mundo Event 7",
+            Some("Generated Mundo Español"),
+        ),
+        ("home", "Generated Cast Home HD", None),
+        ("away", "Generated Cast Away HD", None),
+        ("conflicting-game", "Generated Conflict HD", None),
+        ("conflicting-copy", "Generated Conflict SD", None),
+        ("verified-copy", "Generated First Run UHD", None),
+        (
+            "local-market",
+            "Generated Channel 11",
+            Some("US | Generated Local"),
+        ),
+        ("other-market", "CA | Generated Local", None),
+        (
+            "named-event-slot",
+            "Sports | NBA 8: Northport vs Lake City",
+            None,
+        ),
+        (
+            "hidden",
+            "Generated Hidden Feed",
+            Some("Generated Mundo Español"),
+        ),
+        (
+            "blocked",
+            "Generated Blocked Feed",
+            Some("Generated Mundo Español"),
+        ),
+    ];
+    app.catalog = common::catalog(stations.len(), 1, "generated");
+    for (channel, (id, name, epg_name)) in app.catalog.channels.iter_mut().zip(stations) {
+        channel.id = ContentId::from_stored(id);
+        channel.name = name.into();
+        channel.epg_id = Some(id.into());
+        channel.epg_name = epg_name.map(str::to_owned);
+    }
+    common::replace(&mut app.store, app.source, &app.catalog);
+    app.store
+        .set_hidden(app.source, &ContentId::from_stored("hidden"), true)
+        .unwrap();
+    app.store
+        .set_guide_block(app.source, BlockKind::Channel, "blocked", true)
+        .unwrap();
+
+    let kickoff = NOW + 15 * 60;
+    app.publish(
+        &[
+            (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
+            ("affiliate-hd", NOW, Some(kickoff), NON_SPORT),
+            ("named-event-slot", NOW, Some(kickoff), NON_SPORT),
+            ("conflicting-game", kickoff, Some(NOW + 2 * HOUR), NEXT),
+        ],
+        std::iter::repeat_n(MatchKind::TvgId, stations.len()),
+        NOW,
+    );
+    let league = LeagueKey("nba".into());
+    let key = EventKey("generated-broadcast-game".into());
+    let record = FixtureRecord {
+        identity: FixtureRef {
+            provider: "espn".into(),
+            sport: "basketball".into(),
+            league: league.0.clone(),
+            event: key.0.clone(),
+        },
+        event: Event {
+            key: key.clone(),
+            league: league.clone(),
+            participants: [("northport", "Northport"), ("lake-city", "Lake City")]
+                .map(|(id, name)| Team {
+                    key: TeamKey(format!("nba:{id}")),
+                    name: name.into(),
+                    initials: String::new(),
+                })
+                .into(),
+            interval: Interval::new(kickoff, NOW + 2 * HOUR),
+            status: EventStatus::Live,
+            scores: None,
+        },
+        event_label: None,
+        roles: Vec::new(),
+        season: None,
+        edition: None,
+        broadcasts: [
+            (
+                "Generated Arena Network",
+                Some("Generated North"),
+                "en",
+                "Home",
+            ),
+            ("Generated Mundo", None, "es", "National"),
+            ("Generated Dual", None, "en", "National"),
+            ("Generated Dual", None, "es", "National"),
+            ("Generated Cast", None, "en", "Home"),
+            ("Generated Conflict", None, "en", "National"),
+            ("Generated First Run", None, "en", "National"),
+            ("Generated Local", None, "en", "United States"),
+        ]
+        .map(|(network, affiliate, language, region)| BroadcastOffer {
+            network: network.into(),
+            affiliate: affiliate.map(str::to_owned),
+            language: Some(language.into()),
+            region: Some(region.into()),
+        })
+        .into(),
+        logos: Vec::new(),
+        directory_logos: Vec::new(),
+    };
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            vec![record],
+            FixtureCoverage::Partial,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    let scope = FixtureWindow::new(league, Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
+    let now = kickoff + 1;
+    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+
+    let snapshot = app.query(now);
+    let event = snapshot.links.canonical(&key).unwrap();
+    let choices: Vec<_> = snapshot
+        .options
+        .iter()
+        .filter(|choice| &choice.option.event == event)
+        .collect();
+    assert_eq!(choices[0].option.status, WatchStatus::Confirmed);
+    assert_eq!(choices[0].option.channel.channel, ARENA[0]);
+    let suggested: std::collections::BTreeSet<_> = choices[1..]
+        .iter()
+        .map(|choice| choice.option.channel.channel.as_str())
+        .collect();
+    assert_eq!(
+        suggested,
+        std::collections::BTreeSet::from([
+            "affiliate-hd",
+            "dual-en",
+            "dual-es",
+            "home",
+            "local-market",
+            "named-event-slot",
+            "spanish",
+        ])
+    );
+    assert_eq!(suggested.len(), choices.len() - 1);
+    for choice in &choices[1..] {
+        assert_eq!(choice.option.status, WatchStatus::Possible);
+        assert!(!choice.can_dismiss());
+        assert!(matches!(
+            block_on(app.owner.revalidate_sports(
+                (*choice).clone(),
+                now,
+                InspectionControl::default()
+            )),
+            Err(InspectionError::StaleEvidence)
+        ));
+    }
+    let persisted = Store::open_encrypted(
+        app.directory.path().join("iptv.sqlite"),
+        &DatabaseKey::from_bytes(KEY),
+    )
+    .unwrap();
+    let approvals = persisted.sports_fixture_approvals().unwrap();
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].airing.channel.content.as_str(), ARENA[0]);
+
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::Disabled);
+    let without_fixtures = app.query(now);
+    assert!(without_fixtures.options.iter().all(|choice| {
+        choice.option.channel.channel != "affiliate-hd"
+            && choice.option.channel.channel != "named-event-slot"
+    }));
+}
+
+#[test]
 fn duplicate_guide_listings_share_a_game_without_verifying_a_feed() {
     let mut app = App::new();
     let later_game = NOW + 3 * 24 * HOUR;

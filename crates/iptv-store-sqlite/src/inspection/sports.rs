@@ -5,7 +5,7 @@ use crate::{Store, StoreError};
 use iptv_epg::FeedId;
 use iptv_library::SourceId;
 use iptv_library::inspection::{
-    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsDismissal,
+    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel, SportsDismissal,
     SportsEvidence, SportsPreference, TimeWindow,
 };
 use iptv_providers::ContentId;
@@ -24,6 +24,8 @@ struct SelectedChannel {
     key: ChannelRef,
     name: String,
     station_name: Option<String>,
+    epg_id: Option<String>,
+    epg_name: Option<String>,
 }
 
 impl Store {
@@ -67,7 +69,7 @@ impl Store {
             }
             let mut output = SportsEvidence {
                 airings: Vec::new(),
-                unlisted_channels: Vec::new(),
+                channels: Vec::new(),
                 complete: true,
                 stale: false,
                 follows: if channel.is_none() {
@@ -147,7 +149,9 @@ impl Store {
         };
         let mut statement = self.conn.prepare_cached(&format!(
             "SELECT ch.id, substr(COALESCE(o.custom_name, ch.name), 1, 512),
-                    CASE WHEN length(ch.name)<=512 THEN ch.name END
+                    CASE WHEN length(ch.name)<=512 THEN ch.name END,
+                    CASE WHEN length(ch.epg_id)<=512 THEN ch.epg_id END,
+                    CASE WHEN length(ch.epg_name)<=512 THEN ch.epg_name END
              FROM channels ch LEFT JOIN channel_overlays o
                   ON o.source_id=ch.source_id AND o.channel_id=ch.id
              WHERE ch.source_id=?1 AND {requested}
@@ -162,6 +166,8 @@ impl Store {
                 },
                 name: row.get(1)?,
                 station_name: row.get(2)?,
+                epg_id: row.get(3)?,
+                epg_name: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -413,10 +419,24 @@ impl Collect<'_> {
             return Ok(());
         }
         *self.eligible = true;
-        let Some(binding) = self.binding(&selected)? else {
+        let unlisted = self.collect_airings(&selected)?;
+        self.output.channels.push(SportsChannel {
+            key: selected.key,
+            source_incarnation: self.incarnation.clone(),
+            source_name: self.source_name.clone(),
+            name: selected.name,
+            station_name: selected.station_name,
+            epg_id: selected.epg_id,
+            epg_name: selected.epg_name,
+            unlisted,
+        });
+        Ok(())
+    }
+
+    fn collect_airings(&mut self, selected: &SelectedChannel) -> crate::Result<bool> {
+        let Some(binding) = self.binding(selected)? else {
             self.output.complete = false;
-            self.unlisted(selected);
-            return Ok(());
+            return Ok(true);
         };
         let fresh = binding
             .fresh_until
@@ -445,7 +465,7 @@ impl Collect<'_> {
             };
             if position == MAX_CHANNEL_PROGRAMS || self.output.airings.len() == MAX_AIRINGS {
                 self.output.complete = false;
-                return Ok(());
+                return Ok(false);
             }
             let from = row.get::<_, i64>(0)?.saturating_add(offset);
             let to = row.get::<_, i64>(1)?.saturating_add(offset);
@@ -508,19 +528,7 @@ impl Collect<'_> {
             });
         }
         self.output.complete &= cursor >= self.window.to;
-        if !listed {
-            self.unlisted(selected);
-        }
-        Ok(())
-    }
-
-    fn unlisted(&mut self, selected: SelectedChannel) {
-        self.output.unlisted_channels.push((
-            selected.key,
-            self.incarnation.clone(),
-            self.source_name.clone(),
-            selected.name,
-        ));
+        Ok(!listed)
     }
 }
 

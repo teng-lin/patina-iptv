@@ -153,6 +153,14 @@ pub(super) fn approvals<'a>(
         .collect()
 }
 
+pub(super) fn channel_pair(name: &str) -> Option<Pair> {
+    let listing = directory::channel_listing(name)?;
+    let [first, second] = listing.teams.as_slice() else {
+        return None;
+    };
+    Some(sorted([first.key.clone(), second.key.clone()]))
+}
+
 pub(super) fn name_hints<'a>(
     records: impl IntoIterator<Item = &'a fixtures::FixtureRecord>,
     options: &[SportsOption],
@@ -170,14 +178,8 @@ pub(super) fn name_hints<'a>(
         .iter()
         .filter(|choice| choice.option.status == WatchStatus::Possible && !choice.can_dismiss())
         .filter_map(|choice| {
-            let listing = directory::channel_listing(&choice.option.name)?;
-            let [first, second] = listing.teams.as_slice() else {
-                return None;
-            };
-            let [event] = by_pair
-                .get(&sorted([first.key.clone(), second.key.clone()]))?
-                .as_slice()
-            else {
+            let pair = channel_pair(&choice.option.name)?;
+            let [event] = by_pair.get(&pair)?.as_slice() else {
                 return None;
             };
             let mut hint = choice.clone();

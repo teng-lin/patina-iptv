@@ -106,6 +106,29 @@ pub(super) fn team_from_name(league: &str, name: &str) -> Option<Team> {
     team(league, &iptv_search::fold(name))
 }
 
+fn without_slot_number(body: &str) -> &str {
+    body.split_once(' ')
+        .filter(|(number, _)| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .map_or(body, |(_, names)| names)
+}
+
+/// Exact team names printed on a named event slot, including leagues without local aliases.
+pub(super) fn slot_team_names(label: &str) -> Option<[String; 2]> {
+    let title = iptv_search::fold(label);
+    let body = title_league(&title).map_or(title.as_str(), |(_, body)| without_slot_number(body));
+    let (left, right) = MATCH_SEPARATORS
+        .iter()
+        .find_map(|separator| body.split_once(separator))?;
+    let mut names = [left.trim().to_owned(), right.trim().to_owned()];
+    if names[0].is_empty() || names[1].is_empty() || names[0] == names[1] {
+        return None;
+    }
+    names.sort_unstable();
+    Some(names)
+}
+
 pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     let folded = iptv_search::fold(name);
     if !MATCH_SEPARATORS
@@ -124,13 +147,7 @@ pub(super) fn channel_listing(name: &str) -> Option<Listing> {
         if !league.supports_exact_team_identity() {
             return None;
         }
-        let title = body
-            .split_once(' ')
-            .filter(|(number, _)| {
-                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-            })
-            .map_or(body, |(_, names)| names);
-        return known_pair(title, league.key);
+        return known_pair(without_slot_number(body), league.key);
     }
     let mut matches = LEAGUES
         .iter()

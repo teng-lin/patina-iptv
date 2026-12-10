@@ -51,9 +51,10 @@ fn a_specific_sports_channel_is_scoped_to_its_source_with_a_broad_query() {
         .unwrap()
         .unwrap();
     let channels: Vec<_> = evidence
-        .unlisted_channels
+        .channels
         .iter()
-        .map(|(channel, ..)| channel)
+        .filter(|channel| channel.unlisted)
+        .map(|channel| &channel.key)
         .collect();
     assert_eq!(channels, [&subject]);
 }

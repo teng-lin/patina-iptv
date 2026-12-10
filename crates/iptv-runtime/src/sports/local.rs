@@ -1,8 +1,8 @@
 //! Converts one accepted guide snapshot into local Sports events and exact choices.
 use super::{GuideCoverage, LocalProof, SportsOption, SportsSnapshot, directory};
 use crate::inspection::{
-    InspectionError, InspectionResult, SportsAiring, SportsDismissal, SportsEvidence,
-    sports_observation_key,
+    InspectionError, InspectionResult, SportsAiring, SportsChannel, SportsDismissal,
+    SportsEvidence, sports_observation_key,
 };
 use iptv_core::live::Identity;
 use iptv_core::sports::{
@@ -18,7 +18,7 @@ pub(super) fn project<E>(
     window: Interval,
     now: i64,
     mut dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
-) -> Result<SportsSnapshot, E> {
+) -> Result<(SportsSnapshot, Vec<SportsChannel>), E> {
     let coverage = if evidence.complete {
         GuideCoverage::Complete
     } else if evidence.stale {
@@ -47,10 +47,10 @@ pub(super) fn project<E>(
         insert(&mut events, event);
         snapshot.options.push(option);
     }
-    for (channel, incarnation, source_name, name) in evidence.unlisted_channels {
+    for channel in evidence.channels.iter().filter(|channel| channel.unlisted) {
         // A channel label by itself can aid discovery when no listing is
         // published, but supplies no trustworthy date or broadcast window.
-        let Some(listing) = directory::channel_listing(&name) else {
+        let Some(listing) = directory::channel_listing(&channel.name) else {
             continue;
         };
         if snapshot.options.len() >= MAX_DISCOVERY {
@@ -59,9 +59,9 @@ pub(super) fn project<E>(
         }
         let key = EventKey(sports_observation_key([
             "slot-v1",
-            channel.content.as_str(),
-            &incarnation,
-            &name,
+            channel.key.content.as_str(),
+            &channel.source_incarnation,
+            &channel.name,
         ]));
         let event = Event {
             key: key.clone(),
@@ -71,23 +71,7 @@ pub(super) fn project<E>(
             status: EventStatus::Unknown,
             scores: None,
         };
-        snapshot.options.push(SportsOption {
-            option: WatchOption {
-                event: key,
-                channel: Identity {
-                    source: channel.source.0,
-                    incarnation,
-                    channel: channel.content.to_string(),
-                },
-                airing: window,
-                revision: String::new(),
-                name,
-                status: WatchStatus::Possible,
-            },
-            source_name,
-            canonical: None,
-            proof: None,
-        });
+        snapshot.options.push(channel_hint(channel, key, window));
         insert(&mut events, event);
     }
     snapshot.events = events.into_values().collect();
@@ -105,7 +89,31 @@ pub(super) fn project<E>(
             )
         })
         .collect();
-    Ok(snapshot)
+    Ok((snapshot, evidence.channels))
+}
+
+pub(super) fn channel_hint(
+    channel: &SportsChannel,
+    event: EventKey,
+    airing: Interval,
+) -> SportsOption {
+    SportsOption {
+        option: WatchOption {
+            event,
+            channel: Identity {
+                source: channel.key.source.0,
+                incarnation: channel.source_incarnation.clone(),
+                channel: channel.key.content.as_str().to_owned(),
+            },
+            airing,
+            revision: String::new(),
+            name: channel.name.to_owned(),
+            status: WatchStatus::Possible,
+        },
+        source_name: channel.source_name.clone(),
+        canonical: None,
+        proof: None,
+    }
 }
 
 pub(super) fn rank(option: &SportsOption) -> (&EventKey, u8, &str, i64, &str) {
