@@ -131,7 +131,7 @@ pub(crate) fn restore_after_sports_stage(ui: Owner, previous: u64) {
     if !stream.is_current(previous) {
         return;
     }
-    if airing::attempt(stream, previous).is_some() {
+    if airing::attempt(ui, stream, previous).is_some() {
         recover::retry_surface(ui, 0);
     } else {
         reauthorize(ui, 0, source_allowed(ui, player, 0));
@@ -1093,7 +1093,7 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         );
         return;
     }
-    if let Some(attempt) = airing::attempt(stream, stream.health.get_untracked().session()) {
+    if let Some(attempt) = airing::attempt(ui, stream, stream.health.get_untracked().session()) {
         if surface != 0 || !crate::root::sports_tune::staged_on_main(ui) {
             crate::root::sports_tune::retry(ui, surface, attempt.choice, attempt.playback);
         }

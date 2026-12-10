@@ -143,7 +143,7 @@ pub(crate) fn retry(ui: Owner, surface: usize, choice: SportsOption, playback: P
     });
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     let schedule = crate::wiring::runtime_owner::schedule();
     if !schedule.follows_wall_clock() {
         iptv_core::guide::unix_of(&*schedule, crate::kit::clock::now_minute_in(&*schedule))
@@ -411,7 +411,7 @@ fn admit(
         && player::can_reuse_sports(ui, channel, playback, &authority, option)
     {
         let already_previewed = player::sports_event_playing(ui, option) == Some(playback);
-        player::mark_sports_event(ui, request.choice.clone(), playback);
+        player::mark_sports_event(ui, request.choice.clone(), playback, already_previewed);
         request.finish();
         if already_previewed {
             fullscreen(ui);

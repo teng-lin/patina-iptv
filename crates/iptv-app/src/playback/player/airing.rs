@@ -1,6 +1,6 @@
 //! Binds an admitted Sports selection to the player publication that used it.
 
-use iptv_core::{playback::PlaySource, sports::WatchOption};
+use iptv_core::{parental::Target, playback::PlaySource, sports::WatchOption};
 use iptv_guide::playback::{Resolution, ResolutionAuthority};
 use iptv_presentation::playback_health::Phase;
 use iptv_runtime::sports::SportsOption;
@@ -27,11 +27,16 @@ impl OpenIdentity {
 pub(super) struct SportsAttempt {
     pub(super) choice: SportsOption,
     pub(super) playback: Playback,
+    promoted: bool,
 }
 
 impl SportsAttempt {
     pub(super) fn new(choice: SportsOption, playback: Playback) -> Self {
-        Self { choice, playback }
+        Self {
+            choice,
+            playback,
+            promoted: false,
+        }
     }
 }
 
@@ -66,13 +71,26 @@ impl AiringPlayback {
     }
 }
 
-pub(super) fn attempt(stream: Stream, session: u64) -> Option<SportsAttempt> {
+pub(super) fn attempt(ui: Owner, stream: Stream, session: u64) -> Option<SportsAttempt> {
     stream.airing.with(|state| {
-        state
-            .event
-            .as_ref()
-            .filter(|_| state.session == session)
-            .cloned()
+        let event = state.event.as_ref().filter(|_| state.session == session)?;
+        let ordinary = event.promoted
+            && event.playback == Playback::Live
+            && event.choice.option.airing.end() <= crate::root::sports_tune::now()
+            && matches!(target(ui, 0), Some((_, Playback::Live)))
+            && state.identity.as_ref().is_some_and(|open| {
+                let owner = crate::wiring::runtime_owner::runtime();
+                let schedule = owner.schedule();
+                target(ui, 0)
+                    .and_then(|(channel, _)| super::resolution_authority(&*schedule, channel))
+                    .as_ref()
+                    == Some(&open.authority)
+                    && owner.parental_allowed(&Target::live(
+                        event.choice.option.channel.source,
+                        &event.choice.option.channel.channel,
+                    ))
+            });
+        (!ordinary).then(|| event.clone())
     })
 }
 
@@ -100,13 +118,20 @@ pub(crate) fn sports_event_playing(ui: Owner, option: &WatchOption) -> Option<Pl
     })
 }
 
-pub(crate) fn mark_sports_event(ui: Owner, choice: SportsOption, playback: Playback) {
+pub(crate) fn mark_sports_event(
+    ui: Owner,
+    choice: SportsOption,
+    playback: Playback,
+    promoted: bool,
+) {
     if let Some(player) = crate::root::player::try_player(ui) {
         let stream = player.main();
         if let Some(session) = ready_session(stream) {
             stream.airing.with(|state| {
                 if state.session == session {
-                    state.set_event(SportsAttempt::new(choice, playback));
+                    let mut attempt = SportsAttempt::new(choice, playback);
+                    attempt.promoted = promoted;
+                    state.set_event(attempt);
                 }
             });
         }
