@@ -119,6 +119,11 @@ pub struct SportsSnapshot {
 }
 
 impl SportsSnapshot {
+    /// Canonical event keys with an observed fixture record in the accepted window.
+    pub fn fixture_event_keys(&self) -> &BTreeSet<EventKey> {
+        &self.fixture_events
+    }
+
     /// Whether the local guide read failed while independent fixtures remained available.
     pub fn guide_read_failed(&self) -> bool {
         self.guide_read_error.is_some()
@@ -180,6 +185,11 @@ pub struct SportsOption {
 }
 
 impl SportsOption {
+    /// Whether the choice has scoped local evidence that can be dismissed.
+    pub fn can_dismiss(&self) -> bool {
+        self.proof.is_some()
+    }
+
     /// The lineup carrying the proposed airing.
     pub fn source_name(&self) -> &str {
         &self.source_name
