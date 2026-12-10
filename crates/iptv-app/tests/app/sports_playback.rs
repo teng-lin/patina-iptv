@@ -227,6 +227,58 @@ fn pending_transport_never_changes_the_playing_channel_before_publication() {
 }
 
 #[test]
+fn a_committed_guide_change_rejects_a_prepared_sports_stream() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, false);
+    let app = &mut fixture.app;
+    let initial = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    select(app);
+    wait_open(app, initial);
+    let ordinary = iptv_app::player_opens(0);
+    let requests = iptv_app::main_tune_requests();
+
+    open_rail_item(app, "Sports");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let preparation = iptv_app::hold_source_preparation();
+    let finished =
+        iptv_app::watch_playback_continuation(0, iptv_app::PlaybackContinuation::LivePreparation);
+    select(app);
+    step(
+        app.wait_outside("Sports starts preparing the selected stream", WAIT, || {
+            preparation.wait_entered(Duration::ZERO)
+        }),
+    );
+
+    // Model a refresh that has committed to the store while the published
+    // guide still shows the original airing. Let relay preparation complete
+    // without updating the app's cached schedule or the focused event.
+    assert!(
+        open_database(&fixture.path)
+            .unwrap()
+            .delete_epg(fixture.source)
+            .unwrap()
+    );
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+    drop(preparation);
+    step(
+        app.wait_outside("the Sports preparation resolved", WAIT, || {
+            finished.load(std::sync::atomic::Ordering::Acquire)
+        }),
+    );
+    assert_eq!(iptv_app::main_tune_requests(), requests);
+    assert_eq!(iptv_app::player_opens(0), ordinary);
+    assert!(iptv_app::player_has_source(0));
+}
+
+#[test]
 fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
