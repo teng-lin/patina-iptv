@@ -155,6 +155,7 @@ pub(crate) fn start(ui: Owner, diagnostics: StorageGuard, startup_pending: Signa
             crate::host::diagnostics::flush();
         }
     });
+    crate::wiring::runtime_events::sports_reminders::bind(ui);
     crate::wiring::data::stored::bind(ui);
     crate::root::search::load_saved_history(ui);
     let owner = runtime();

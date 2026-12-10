@@ -135,6 +135,9 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     assert_eq!(iptv_app::player_opens(0), sports);
+    // Back dismisses the standard playing panel before returning to browse.
+    step(app.back());
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     assert_eq!(iptv_app::player_opens(0), sports);

@@ -1,4 +1,6 @@
 //! The shell's single application-event entry point.
+
+pub(crate) mod sports_reminders;
 use crate::playback::player::TuneGroup;
 use iptv_core::guide::Schedule;
 use iptv_runtime::{RuntimeEvent, ScheduleCause};
@@ -157,6 +159,7 @@ pub(crate) fn apply(ui: nsh_core::prelude::Owner, event: RuntimeEvent) -> bool {
             crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpSettings)
         }
         RuntimeEvent::SyncUpdated(_) => {}
+        RuntimeEvent::SportsReminderDue(alarm) => sports_reminders::due(ui, alarm),
     }
     presents_screen
 }
