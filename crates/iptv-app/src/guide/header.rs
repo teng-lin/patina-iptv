@@ -479,7 +479,7 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
                 .child(when(
                     move || {
                         crate::kit::layout::sports_agenda()
-                            && store.focus().layout_pane() == Pane::Guide
+                            && store.focus().layout_pane() != Pane::Rail
                             && (store.hooks().rail_items)().contains(&RailItem::Sports)
                     },
                     move || sports_shortcut(store, kit, touch),
@@ -534,7 +534,7 @@ fn corner_back_left(inset: f32, preview_w: f32) -> f32 {
 /// Back and Left walk, the guide to its groups, the groups to the rail
 /// with its names (Search, Settings).
 fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
-    let groups = move || store.focus().layout_pane() == Pane::Guide;
+    let groups = move || store.focus().layout_pane() != Pane::Rail;
     view()
         .test_id("guide-corner-back")
         .absolute()

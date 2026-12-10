@@ -228,10 +228,12 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     ) else {
         return;
     };
-    let config = EngineConfig {
+    let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     };
+    config.environment.idiom = Idiom::Desktop;
+    config.environment.os = Os::Linux;
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
     step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));

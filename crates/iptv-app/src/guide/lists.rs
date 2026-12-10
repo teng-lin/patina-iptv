@@ -690,7 +690,7 @@ fn follow(ui: nsh_core::prelude::Owner, outcome: Outcome) {
     }
 }
 
-fn open(ui: nsh_core::prelude::Owner, item: RailItem) {
+pub(crate) fn open(ui: nsh_core::prelude::Owner, item: RailItem) {
     match item {
         RailItem::Search => crate::root::search::open(ui),
         RailItem::Sports => crate::root::sports::open(ui),
