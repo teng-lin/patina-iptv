@@ -133,7 +133,15 @@ fn portrait_touch_opens_game_details_and_only_explicit_watch_starts_playback() {
 
     step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    step(app.wait_for("id:navigation-rail >> role:tab[Sports]"));
+    let sports = "id:navigation-rail >> role:tab[Sports]";
+    step(app.wait_for(sports));
+    assert!(app.screen().accessibility_state(sports).unwrap().selected);
+    assert!(
+        !app.screen()
+            .accessibility_state("id:navigation-rail >> role:tab[Live TV]")
+            .unwrap()
+            .selected
+    );
     assert_eq!(crate::vod_library::player(app), surface);
     step(app.press_key("enter"));
     step(app.wait_for(game));

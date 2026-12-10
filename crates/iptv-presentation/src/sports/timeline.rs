@@ -6,6 +6,7 @@ const MINIMUM_GAP_SECONDS: i64 = 90 * 60;
 const BREAK_SECONDS: i64 = 5 * 60;
 /// Keep a live fixture's current area and next ruler caption clear.
 const LIVE_BUFFER_SECONDS: i64 = 15 * 60;
+const NOW_BUFFER_SECONDS: i64 = 30 * 60;
 
 /// Evidence for empty time in the currently selected group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub enum Coverage {
     /// Local-only, stale, partial or unsupported fixture coverage.
     #[default]
     Unverified,
+    /// Compress space between listed games for browsing only.
+    ListedGames,
     /// Verified fresh and complete coverage of all fixtures in this interval.
     FreshComplete(Interval),
 }
@@ -43,21 +46,21 @@ impl Timeline {
             window,
             breaks: Vec::new(),
         };
-        let Coverage::FreshComplete(complete) = coverage else {
+        if coverage == Coverage::Unverified {
             return projection;
-        };
+        }
 
         let fixtures = events
             .iter()
             .filter(|event| event.status != EventStatus::Canceled || event.interval.is_some());
-        let Some(mut occupied) = fixtures
-            .clone()
-            .map(|event| event.interval)
-            .collect::<Option<Vec<_>>>()
-        else {
-            // A fixture with no time could occupy any unverified gap.
-            return projection;
-        };
+        let mut occupied = Vec::new();
+        for event in fixtures.clone() {
+            if let Some(interval) = event.interval {
+                occupied.push(interval);
+            } else if matches!(coverage, Coverage::FreshComplete(_)) {
+                return projection;
+            }
+        }
 
         let live_overrun = fixtures
             .filter(|event| event.status == EventStatus::Live)
@@ -73,12 +76,23 @@ impl Timeline {
         occupied.sort_unstable();
         let mut previous_end = window.start();
         for interval in occupied {
-            if let Some(gap) = Interval::new(previous_end, interval.start())
-                && previous_end > window.start()
+            let gap_start = match coverage {
+                Coverage::ListedGames if previous_end <= now && now < interval.start() => {
+                    now.saturating_add(NOW_BUFFER_SECONDS).max(previous_end)
+                }
+                _ => previous_end,
+            };
+            if let Some(gap) = Interval::new(gap_start, interval.start())
+                && gap_start > window.start()
                 && gap.duration() >= MINIMUM_GAP_SECONDS
-                && complete.start() <= gap.start()
-                && gap.end() <= complete.end()
-                && !gap.contains(now)
+                && match coverage {
+                    Coverage::FreshComplete(complete) => {
+                        complete.start() <= gap.start()
+                            && gap.end() <= complete.end()
+                            && !gap.contains(now)
+                    }
+                    _ => true,
+                }
                 && !protected
                     .iter()
                     .chain(&live_overrun)
@@ -164,6 +178,44 @@ mod tests {
             status,
             scores: None,
         }
+    }
+
+    #[test]
+    fn listed_games_keep_now_and_compact_gaps_across_the_group() {
+        let hour = 3_600;
+        let now = hour;
+        let start = 3 * 24 * hour;
+        let window = Interval::new(0, start + 24 * hour).unwrap();
+        let events = [
+            fixture("generated-game-a", start, EventStatus::Scheduled),
+            fixture("generated-game-b", start + 45 * 60, EventStatus::Scheduled),
+            fixture(
+                "generated-game-c",
+                start + 24 * hour - 100,
+                EventStatus::Scheduled,
+            ),
+        ];
+        let timeline = Timeline::new(window, now, Coverage::ListedGames, &events);
+        let breaks = timeline.breaks().collect::<Vec<_>>();
+        assert_eq!(breaks.len(), 2);
+        assert_eq!(
+            breaks[0],
+            Interval::new(now + NOW_BUFFER_SECONDS, start).unwrap()
+        );
+        assert_eq!(breaks[1].start(), start + 45 * 60 + 100);
+        assert_eq!(timeline.offset(now), Some(now));
+        assert_eq!(
+            timeline.offset(start),
+            Some(now + NOW_BUFFER_SECONDS + BREAK_SECONDS)
+        );
+        assert_eq!(
+            timeline.offset(start + 45 * 60),
+            timeline.offset(start).map(|at| at + 45 * 60)
+        );
+        assert_eq!(
+            timeline.instant(timeline.offset(start).unwrap()),
+            Some(start)
+        );
     }
 
     #[test]

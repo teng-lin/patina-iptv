@@ -132,7 +132,7 @@ fn header(
 ) -> View {
     let layout = preview.layout;
     view()
-        .h(move || px(layout().height))
+        .min_h(move || px(layout().height))
         .p(px(PREVIEW_MARGIN))
         .flex_row()
         .gap(move || size.px(COLUMN_GAP))
@@ -291,11 +291,7 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         )
         .child(when(
             move || {
-                store.fixture_enabled()
-                    && matches!(
-                        store.snapshot().fixture_status,
-                        FixtureCoverage::Stale | FixtureCoverage::Partial
-                    )
+                store.fixture_enabled() && store.snapshot().fixture_status == FixtureCoverage::Stale
             },
             move || {
                 secondary(size, || {
@@ -303,29 +299,26 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                 })
             },
         ))
-        .child(
+        .child(dynamic(move || {
             view()
+                .w_full()
+                .min_w(px(0.0))
                 .flex_row()
                 .flex_wrap()
                 .gap(move || size.px(6.0))
-                .child(dynamic(move || {
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(move || size.px(6.0))
-                        .children(store.controls().into_iter().map(move |action| {
-                            let label_action = action.clone();
-                            let selected = action.clone();
-                            control(
-                                size,
-                                touch,
-                                move || control_label(&label_action, store),
-                                move || store.pane() == Pane::Controls(selected.clone()),
-                                move || store.control(action.clone()),
-                            )
-                        }))
-                })),
-        )
+                .children(store.controls().into_iter().map(move |action| {
+                    let label_action = action.clone();
+                    let selected = action.clone();
+                    control(
+                        size,
+                        touch,
+                        move || control_label(&label_action, store),
+                        move || store.pane() == Pane::Controls(selected.clone()),
+                        move || store.control(action.clone()),
+                    )
+                    .max_w(percentage(1.0))
+                }))
+        }))
 }
 
 fn groups(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
@@ -638,6 +631,8 @@ fn control(
         })
         .child(
             text(label)
+                .number_of_lines(1)
+                .text_overflow(nsh_core::EllipsizeMode::Tail)
                 .font_family(SANS)
                 .text_size(move || size.text_px(LIST_ITEM))
                 .text_color(move || mark.get().text()),

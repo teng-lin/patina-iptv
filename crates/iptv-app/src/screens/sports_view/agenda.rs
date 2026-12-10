@@ -29,6 +29,24 @@ pub(super) fn content(
 ) -> View {
     let layout = preview.layout;
     let events = computed(move || store.group_events(&store.focus().group));
+    let list_ref = element_ref();
+    let last_pan = stored(store.pan_reset().0);
+    effect(move || {
+        let (generation, _) = store.pan_reset();
+        if last_pan.with(|last| std::mem::replace(last, generation)) == generation {
+            return;
+        }
+        untracked(|| {
+            let selected = store.focus().event;
+            if let Some(index) = events.with(|events| {
+                events
+                    .iter()
+                    .position(|event| Some(&event.key) == selected.as_ref())
+            }) {
+                list_ref.scroll_to_index(index as u32, percentage(0.0), px(0.0), false);
+            }
+        });
+    });
     view()
         .test_id("sports-agenda")
         .flex_1()
@@ -73,6 +91,7 @@ pub(super) fn content(
                             },
                         )
                         .test_id("sports-agenda-events")
+                        .element_ref(&list_ref)
                         .estimated_item_size(move || px((76.0 * size.get()).max(72.0)))
                         .flex_1()
                     }),

@@ -218,7 +218,7 @@ pub(crate) struct SportsStore {
     refresh: Signal<u64>,
     follow_pending: Signal<bool>,
     follow_revision: Signal<u64>,
-    reset_pan: Signal<u64>,
+    reset_pan: Signal<(u64, Option<i64>)>,
     fixture_only: Signal<bool>,
     fixture_supported: Signal<bool>,
     fixture_enabled: Signal<bool>,
@@ -242,7 +242,7 @@ impl SportsStore {
             refresh: signal(0),
             follow_pending: signal(false),
             follow_revision: signal(0),
-            reset_pan: signal(0),
+            reset_pan: signal((0, None)),
             fixture_only: signal(false),
             fixture_supported: signal(false),
             fixture_enabled: signal(false),
@@ -366,14 +366,17 @@ impl SportsStore {
         if focus.event.is_none() {
             controls[0] = SportsControl::Refresh;
         }
-        if focus.group == GroupKey::Following
-            && let Some(event) = self
-                .group_events(&GroupKey::Following)
-                .into_iter()
-                .filter(|event| is_upcoming(event, self.now()))
-                .min_by_key(|event| event.interval.map(Interval::start))
+        if let Some(event) = self
+            .group_events(&focus.group)
+            .into_iter()
+            .filter(|event| is_upcoming(event, self.now()))
+            .min_by_key(|event| event.interval.map(Interval::start))
         {
-            controls.insert(0, SportsControl::Next(event.key));
+            if focus.group == GroupKey::Following {
+                controls.insert(0, SportsControl::Next(event.key));
+            } else {
+                controls.push(SportsControl::Next(event.key));
+            }
         }
         if self.fixture_supported() {
             controls.push(SportsControl::Fixtures);
@@ -418,8 +421,15 @@ impl SportsStore {
         self.reconcile();
     }
 
-    pub(crate) fn pan_reset(self) -> u64 {
+    pub(crate) fn pan_reset(self) -> (u64, Option<i64>) {
         self.reset_pan.get()
+    }
+
+    fn request_pan(self, instant: Option<i64>) {
+        self.reset_pan.update(|(generation, prior)| {
+            *generation = generation.wrapping_add(1);
+            *prior = instant;
+        });
     }
 
     pub(crate) fn window(self) -> Interval {
@@ -630,8 +640,7 @@ impl SportsStore {
         focus.reconcile_with_links(&sports::rows(&events), &snapshot.links);
         batch(|| {
             if reveal && focus.event.is_some() {
-                self.reset_pan
-                    .update(|generation| *generation = generation.wrapping_add(1));
+                self.request_pan(None);
             }
             self.focus.set(focus);
         });
@@ -662,8 +671,7 @@ impl SportsStore {
                 let group = self.focus.get_untracked().group;
                 let events = self.group_events(&group);
                 self.focus_group(group, &events, self.now.get_untracked());
-                self.reset_pan
-                    .update(|reset| *reset = reset.wrapping_add(1));
+                self.request_pan(None);
             }),
             SportsControl::Search => self.hooks.with(|hooks| (hooks.open_search)()),
             SportsControl::Scores => self.scores.update(|scores| {
@@ -693,8 +701,11 @@ impl SportsStore {
             .find(|row| row.events.iter().any(|event| &event.key == key))
             && let Some(event) = self.event(key)
         {
-            self.focus.update(|focus| focus.select(&row, &event));
-            self.panel.set(Pane::Grid);
+            batch(|| {
+                self.focus.update(|focus| focus.select(&row, &event));
+                self.request_pan(event.interval.map(Interval::start));
+                self.panel.set(Pane::Grid);
+            });
         }
     }
 

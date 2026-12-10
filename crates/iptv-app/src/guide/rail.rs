@@ -75,6 +75,11 @@ pub(crate) fn icon(item: RailItem) -> ImageSrc {
     crate::kit::ui_kit::icons::rail(item)
 }
 
+pub(super) fn sports_focused(store: GuideStore) -> bool {
+    let focus = store.focus();
+    focus.pane == Pane::Rail && focus.rail == RailItem::Sports
+}
+
 fn item_view(
     store: GuideStore,
     kit: Kit,
@@ -88,7 +93,7 @@ fn item_view(
     let focused = move || {
         let focus = store.focus();
         open()
-            && kit.keys_shown()
+            && (kit.keys_shown() || item == RailItem::Sports)
             && index().is_some()
             && focus.pane == Pane::Rail
             && focus.rail == item
@@ -96,7 +101,7 @@ fn item_view(
     let color = move || {
         if focused() {
             rgb(FOCUSED_TEXT)
-        } else if item == RailItem::Tv {
+        } else if item == RailItem::Tv && !sports_focused(store) {
             rgb(kit.with_theme(|t| t.accent.light))
         } else {
             tint(WHITE, TEXT_SECONDARY_ALPHA)
@@ -106,7 +111,11 @@ fn item_view(
         .role(AccessibilityRole::Tab)
         .accessibility_elements_hidden(move || index().is_none())
         .accessibility_state(move || AccessibilityState {
-            selected: item == RailItem::Tv,
+            selected: if sports_focused(store) {
+                item == RailItem::Sports
+            } else {
+                item == RailItem::Tv
+            },
             ..Default::default()
         })
         .h(move || {

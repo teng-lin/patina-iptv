@@ -77,6 +77,10 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
     wait_text(&mut app, "sports-team-name", team);
     let screen = app.screen();
     assert!(!has_text(screen, "sports-team-name", "Other sports"));
+    assert!(!has_text(screen, "sports-team-name", "Summit"));
+    assert!(screen.matches("id:sports-time-gap").unwrap());
+    let next = "role:button[Next game · East Bay – Milltown City Mariners]";
+    assert!(screen.matches(next).unwrap());
     let nodes = screen.layout_nodes();
     let name = nodes
         .iter()
@@ -96,6 +100,18 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         .bounds;
     assert!(name.size.width >= px(175.0));
     assert!(name.origin.x + name.size.width <= programs.origin.x);
+    step(app.press_key("down"));
+    wait_text(&mut app, "sports-focused-event", "Bayview – Red Valley");
+    step(app.press_key("down"));
+    wait_text(&mut app, "sports-focused-event", "Northport – Summit");
+    wait_text(&mut app, "sports-team-name", "Summit");
+    step(app.press(next));
+    wait_text(
+        &mut app,
+        "sports-focused-event",
+        "East Bay – Milltown City Mariners",
+    );
+    wait_text(&mut app, "sports-team-name", "Milltown City Mariners");
 }
 
 #[test]

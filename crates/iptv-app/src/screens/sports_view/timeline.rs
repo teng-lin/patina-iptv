@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use iptv_core::sports::{Event, EventKey, Interval, TeamKey, WatchStatus};
-use iptv_presentation::sports::{Coverage, GroupKey, RowKey, Scores, Timeline, rows};
+use iptv_presentation::sports::{Coverage, RowKey, Scores, Timeline, rows};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
@@ -127,6 +127,19 @@ impl Viewport {
         Some(offset * self.scale() - self.offset.get())
     }
 
+    fn timed_cell(self, interval: Interval, width: f32, gap: f32) -> (f32, f32) {
+        let (start, end) = self.projection.with(|timeline| {
+            (
+                interval.start().max(timeline.window().start()),
+                interval.end().min(timeline.window().end()),
+            )
+        });
+        let (Some(left), Some(right)) = (self.position(start), self.position(end)) else {
+            return (0.0, 0.0);
+        };
+        clip_cell(left, right, width, gap)
+    }
+
     fn move_to(self, offset: f32) {
         let limit = self.projection.with(|timeline| timeline.duration()) as f32 * self.scale()
             - self.width.get();
@@ -177,38 +190,73 @@ pub(super) fn grid(
         events
     });
     let projection = computed(move || {
-        let coverage = match group.get() {
-            GroupKey::League(league)
-                if store.snapshot().complete_fixture_leagues.contains(&league) =>
-            {
-                Coverage::FreshComplete(store.window())
-            }
-            _ => Coverage::Unverified,
-        };
-        events.with(|events| Timeline::new(store.window(), store.now(), coverage, events))
+        events.with(|events| {
+            Timeline::new(store.window(), store.now(), Coverage::ListedGames, events)
+        })
     });
-    let rows = computed(move || events.with(|events| TeamRow::build(events)));
     let viewport = Viewport::new(projection, size);
+    let rows = computed(move || {
+        let width = viewport.width.get();
+        let gap = size.of(look::CELL_GAP);
+        events.with(|events| {
+            let visible = events
+                .iter()
+                .filter(|event| {
+                    event.interval.map_or(width / 3.0 > gap, |interval| {
+                        viewport.timed_cell(interval, width, gap).1 > 0.0
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            TeamRow::build(&visible)
+        })
+    });
     let list_ref = element_ref();
     let previous = stored(None);
     effect(move || {
         let focus = store.focus();
-        let position = projection.with(|projection| projection.offset(focus.anchor));
+        // Vertical traversal preserves the preferred time in the store. Reveal
+        // the selected game itself when its team plays at a different time.
+        let anchor = events.with(|events| {
+            events
+                .iter()
+                .find(|event| Some(&event.key) == focus.event.as_ref())
+                .and_then(|event| event.interval)
+                .filter(|interval| !interval.contains(focus.anchor))
+                .map_or(focus.anchor, Interval::start)
+        });
+        let position = projection.with(|projection| projection.offset(anchor));
         let w = viewport.width.get();
         if w <= 0.0 {
             return;
         }
-        let at = (focus.group.clone(), store.pan_reset());
-        let group_changed = previous.with(|last| last.replace(at.clone()).as_ref() != Some(&at));
+        let (generation, target) = store.pan_reset();
+        let at = (focus.group.clone(), generation);
+        let (group_changed, reset) = previous.with(|last| {
+            last.replace(at).map_or((true, false), |(group, prior)| {
+                (group != focus.group, prior != generation)
+            })
+        });
         untracked(|| {
-            let anchor = position.or_else(|| projection.with(|p| p.offset(store.now())));
+            let now = projection.with(|p| p.offset(store.now()));
+            let anchor = if group_changed {
+                now.or(position)
+            } else if reset {
+                let target = target.and_then(|at| projection.with(|p| p.offset(at)));
+                target.or(now).or(position)
+            } else {
+                position.or(now)
+            };
             if let Some(anchor) = anchor {
                 let screen = anchor as f32 * viewport.scale() - viewport.offset.get_untracked();
-                if group_changed || (kit.keys_shown() && !(0.0..(0.83 * w)).contains(&screen)) {
-                    viewport.move_to(anchor as f32 * viewport.scale() - w * 0.3);
+                if group_changed
+                    || reset
+                    || (kit.keys_shown() && !(0.0..(0.83 * w)).contains(&screen))
+                {
+                    viewport.move_to(anchor as f32 * viewport.scale() - w * 0.12);
                 }
             }
-            if kit.keys_shown()
+            if (kit.keys_shown() || (reset && target.is_some()))
                 && let Some(row) = rows.with(|rows| {
                     rows.iter()
                         .position(|row| Some(&row.key) == focus.row.as_ref())
@@ -289,10 +337,11 @@ fn ruler(
                     text(move || {
                         let shown = viewport.left_instant();
                         let date = crate::kit::clock::date_only(shown);
+                        let time = crate::kit::clock::time_only(store.now());
                         if size.text_factor_unit() > size.get() {
-                            date
+                            format!("{} · {time}", tr("Now"))
                         } else {
-                            format!("{}  {}", date, crate::kit::clock::time_only(store.now()))
+                            format!("{} · {time}   ·   {date}", tr("Now"))
                         }
                     })
                     .font_family(SANS)
@@ -317,7 +366,7 @@ fn ruler(
                     let inset = size.of(look::TICK_INSET);
                     let width = viewport.width.get();
                     let start = viewport.left_instant();
-                    let (segments, ticks) = viewport.projection.with(|projection| {
+                    let (segments, ticks, breaks) = viewport.projection.with(|projection| {
                         ruler_parts(projection, start, viewport.offset.get(), width, scale, step)
                     });
                     view()
@@ -331,14 +380,34 @@ fn ruler(
                                 .h(px(look::SEPARATOR_H))
                                 .bg(separator)
                         }))
+                        .children(breaks.into_iter().map(move |x| {
+                            view()
+                                .test_id("sports-time-gap")
+                                .absolute()
+                                .role(AccessibilityRole::Text)
+                                .label(|| tr("Schedule gap"))
+                                .left(px(x - 3.0))
+                                .bottom(px(look::SEPARATOR_H))
+                                .flex_row()
+                                .gap(px(2.0))
+                                .pointer_events(PointerEvents::None)
+                                .children((0..2).map(move |_| {
+                                    view()
+                                        .w(px(2.0))
+                                        .h(move || size.px(8.0))
+                                        .bg(move || rgb(kit.with_theme(|t| t.guide().ruler_date)))
+                                }))
+                        }))
                         .children(ticks.into_iter().map(move |tick| {
                             look::ruler_tick(size, move || {
                                 let time = crate::kit::clock::time_only(tick.instant);
                                 if tick.date {
-                                    format!(
-                                        "{} · {time}",
-                                        crate::kit::clock::date_only(tick.instant)
-                                    )
+                                    let date = crate::kit::clock::date_only(tick.instant);
+                                    if size.text_factor_unit() > size.get() {
+                                        format!("{time} · {date}")
+                                    } else {
+                                        format!("{date} · {time}")
+                                    }
                                 } else {
                                     time
                                 }
@@ -346,7 +415,8 @@ fn ruler(
                             .absolute()
                             .left(px(tick.x + inset))
                             .top(move || size.px(8.0))
-                            .w(px((tick.width - inset).max(0.0)))
+                            .w(px((tick.width.min(width - tick.x) - inset).max(0.0)))
+                            .text_overflow(nsh_core::EllipsizeMode::Tail)
                         }))
                 }))
                 .child(
@@ -371,6 +441,8 @@ struct Tick {
     date: bool,
 }
 
+type RulerParts = (Vec<(f32, f32)>, Vec<Tick>, Vec<f32>);
+
 fn ruler_parts(
     projection: &Timeline,
     first: i64,
@@ -378,11 +450,12 @@ fn ruler_parts(
     width: f32,
     scale: f32,
     step: i64,
-) -> (Vec<(f32, f32)>, Vec<Tick>) {
+) -> RulerParts {
     let mut segments = Vec::new();
     let mut ticks = Vec::new();
+    let mut breaks = Vec::new();
     if width <= 0.0 || scale <= 0.0 {
-        return (segments, ticks);
+        return (segments, ticks, breaks);
     }
     let x = |at| projection.offset(at).unwrap_or(0) as f32 * scale - offset;
     let window = projection.window();
@@ -434,10 +507,14 @@ fn ruler_parts(
             }
         }
         if let Some(resume) = resume {
+            let midpoint = (right + x(resume)) / 2.0;
+            if (0.0..width).contains(&midpoint) {
+                breaks.push(midpoint);
+            }
             prior = resume;
         }
     }
-    (segments, ticks)
+    (segments, ticks, breaks)
 }
 
 fn team_row(
@@ -650,16 +727,7 @@ fn memo_geometry(
             let left = (index % 3) as f32 * column;
             return clip_cell(left, left + column, width, gap);
         };
-        let (start, end) = viewport.projection.with(|timeline| {
-            (
-                interval.start().max(timeline.window().start()),
-                interval.end().min(timeline.window().end()),
-            )
-        });
-        let (Some(left), Some(right)) = (viewport.position(start), viewport.position(end)) else {
-            return (0.0, 0.0);
-        };
-        clip_cell(left, right, width, gap)
+        viewport.timed_cell(interval, width, gap)
     })
 }
 
