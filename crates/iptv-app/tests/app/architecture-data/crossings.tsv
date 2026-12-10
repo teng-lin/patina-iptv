@@ -1270,6 +1270,7 @@ shell	wizard	is_open	method
 shell	wizard	is_open_untracked	method
 shell	wizard	key	method
 shell	wizard	open_add	method
+shell	wizard	refresh_sports_availability	method
 shell	wizard	set_pickers	method
 sports	chrome	touched	argument
 sports	guide	panels::guide_header_for	argument

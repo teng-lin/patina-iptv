@@ -1270,6 +1270,7 @@ shell	wizard	is_open	stay	read-fact	proposal		Keep the independent supplied inpu
 shell	wizard	is_open_untracked	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 shell	wizard	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	wizard	open_add	stay	command	proposal		Keep the named action on the owner that carries it out.
+shell	wizard	refresh_sports_availability	W	reaction	source-traced	shell/app.rs:729	Refresh the setup action when the native device form or window shape changes.
 shell	wizard	set_pickers	stay	command	proposal		Keep the named action on the owner that carries it out.
 sports	chrome	touched	W	command	source-traced	shell/app.rs:729	Keep Sports pointer activity under the window’s existing input mode.
 sports	guide	panels::guide_header_for	W	read-fact	source-traced	shell/app.rs:1089	Use the regular guide ruler and preview geometry for Sports.

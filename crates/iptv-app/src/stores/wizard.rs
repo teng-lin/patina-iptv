@@ -259,11 +259,14 @@ impl WizardStore {
         });
     }
 
-    pub(crate) fn set_sports_available(&self, available: bool) {
-        self.open.update(|open| {
-            if let Some(open) = open {
-                open.wizard.set_sports(available);
-            }
+    pub(crate) fn refresh_sports_availability(&self) {
+        let available = (self.hooks().sports_available)();
+        untracked(|| {
+            self.open.update(|open| {
+                if let Some(open) = open {
+                    open.wizard.set_sports(available);
+                }
+            });
         });
     }
 
