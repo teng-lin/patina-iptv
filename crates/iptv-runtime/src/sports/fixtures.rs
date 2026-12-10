@@ -1,10 +1,12 @@
 //! Optional fixture metadata, independent of lineup, transport and playback authority.
+mod artwork;
 mod cache;
 #[cfg(any(test, feature = "test-support"))]
 mod scoreboard;
 #[cfg(all(test, feature = "native"))]
 mod tests;
 
+pub use artwork::{ArtworkCache, ArtworkPolicy, ArtworkProbe, ArtworkVisibility, VettedArtwork};
 pub(crate) use cache::Cache;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
