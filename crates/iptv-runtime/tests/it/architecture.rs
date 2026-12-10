@@ -31,6 +31,7 @@ const DEPENDENCIES: &[&str] = &[
     "libc",
     "log",
     "pbkdf2", // Native PIN/recovery verification; hashing stays off the UI thread.
+    "serde",  // Versioned public fixture schedules in the owner-local cache.
     "serde_json",
     "sha2",
     "subtle", // Constant-time verifier comparison.
