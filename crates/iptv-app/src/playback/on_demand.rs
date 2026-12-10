@@ -124,7 +124,7 @@ pub(crate) fn flush(owner: Owner, player: crate::playback::player::Player, actio
         } else {
             None
         };
-    if sample.is_some() || (action == Flush::Close && player.vod.try_get().is_some()) {
+    if sample.is_some() || (action == Flush::Close && player.vod.try_get().flatten().is_some()) {
         crate::root::vod::observe(owner, player, sample, ended, action == Flush::Close);
     }
     if let Some(progress) = sample
