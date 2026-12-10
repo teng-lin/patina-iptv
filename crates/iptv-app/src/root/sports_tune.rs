@@ -12,7 +12,7 @@ use iptv_runtime::{
     sports::{SportsAdmission, SportsOption},
 };
 use nsh_core::prelude::{
-    Owner, Stored, provide_context, set_timeout, stored, untracked, use_context,
+    Owner, Stored, batch, provide_context, set_timeout, stored, untracked, use_context,
 };
 
 use crate::{
@@ -603,8 +603,24 @@ fn prepare(
             stage.abandon(request.ui, &request.owner);
             return;
         }
+        let Ok(source) = source else {
+            request.reject();
+            return;
+        };
+        let admission = request
+            .owner
+            .revalidate_sports(request.choice.clone(), now(), request.control.clone())
+            .await;
+        if !request.current() {
+            stage.abandon(request.ui, &request.owner);
+            return;
+        }
+        let Ok(admission) = admission else {
+            request.reject();
+            return;
+        };
         let ui = request.ui;
-        let ready = source.ok().filter(|_| {
+        let ready = {
             let owner = &request.owner;
             stage.active(owner)
                 && player::main_session(ui) == Some(stage.prior_session)
@@ -612,11 +628,11 @@ fn prepare(
                 && request.destination.surface(ui, selected.0) == Some(stage.surface)
                 && Runtime::playback_authority(&*owner.schedule(), selected.0).as_ref()
                     == Some(&prepared.authority)
-        });
-        let Some(source) = ready else {
+        };
+        if !ready {
             request.reject();
             return;
-        };
+        }
         let target = Target::live(source_id.0, &channel_key);
         if !request.owner.parental_allowed(&target)
             && grant.is_none_or(|grant| {
@@ -632,34 +648,41 @@ fn prepare(
             input,
             authority: prepared.authority,
         };
-        if request.destination == Destination::NewTile
-            && !ui.run(|| {
-                crate::playback::multiview::commit_sports_tile(ui, selected.0, stage.surface)
+        let committed = ui.run(|| {
+            batch(|| {
+                if request.destination == Destination::NewTile
+                    && !crate::playback::multiview::commit_sports_tile(
+                        ui,
+                        selected.0,
+                        stage.surface,
+                    )
+                {
+                    return false;
+                }
+                if stage.surface == 0 {
+                    let old = crate::root::player::playing_untracked(ui)
+                        .and_then(|row| live_target(ui, row));
+                    if let Some(old) = old.as_ref().filter(|old| *old != &target) {
+                        request.owner.parental_content_left(old);
+                    }
+                    if live && !request.owner.parental_is_blocked(&target) {
+                        request.owner.parental_unblocked_channel_played();
+                    }
+                }
+                request.finish();
+                #[cfg(feature = "test-support")]
+                crate::test_support::playback::record_tune_request(stage.surface);
+                if stage.surface == 0 {
+                    player::start_sports_admitted(ui, selected.0, selected.1, prepared);
+                } else {
+                    player::start_sports_tile(ui, stage.surface, selected.0, prepared);
+                }
+                true
             })
-        {
-            request.reject();
-            return;
-        }
-        if stage.surface == 0 {
-            let old =
-                crate::root::player::playing_untracked(ui).and_then(|row| live_target(ui, row));
-            if let Some(old) = old.as_ref().filter(|old| *old != &target) {
-                request.owner.parental_content_left(old);
-            }
-            if live && !request.owner.parental_is_blocked(&target) {
-                request.owner.parental_unblocked_channel_played();
-            }
-        }
-        request.finish();
-        #[cfg(feature = "test-support")]
-        crate::test_support::playback::record_tune_request(stage.surface);
-        ui.run(|| {
-            if stage.surface == 0 {
-                player::start_sports_admitted(ui, selected.0, selected.1, prepared);
-            } else {
-                player::start_sports_tile(ui, stage.surface, selected.0, prepared);
-            }
         });
+        if !committed {
+            request.reject();
+        }
     };
     #[cfg(feature = "test-support")]
     let continuation = crate::test_support::playback::acknowledge(
