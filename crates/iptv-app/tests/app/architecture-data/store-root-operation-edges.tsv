@@ -349,6 +349,7 @@ playback/player.rs	root::sports_tune::retry
 playback/player.rs	root::sports_tune::staged_on_main
 playback/player.rs	root::wizard::is_open_untracked
 playback/player/airing.rs	root::player::try_player
+playback/player/airing.rs	root::sports_tune::now
 playback/player/recover.rs	root::player::PlayerCommand
 playback/player/recover.rs	root::player::command
 playback/player/recover.rs	root::player::playback_untracked

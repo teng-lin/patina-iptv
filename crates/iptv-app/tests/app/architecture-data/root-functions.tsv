@@ -434,6 +434,7 @@ root/sports.rs	store	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
 root/sports_tune.rs	can_add_to_multiview	forwarder	-
 root/sports_tune.rs	cancel	builder-or-workflow	-
+root/sports_tune.rs	now	feature-operation	-
 root/sports_tune.rs	playing_action	builder-or-workflow	-
 root/sports_tune.rs	provide	builder-or-workflow	-
 root/sports_tune.rs	retry	builder-or-workflow	-
