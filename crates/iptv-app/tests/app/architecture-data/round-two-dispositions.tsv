@@ -216,9 +216,11 @@ guide	shared	library_shown	stay	read-fact	source-anchor	root/guide.rs:57	Keep th
 guide	shared	library_version	stay	read-fact	source-anchor	root/guide.rs:55	Keep the foreign value, with the current tracked or untracked access.
 guide	shared	list_version	stay	reaction	source-anchor	root/shared.rs:44; root/guide.rs:16–134	Keep the existing reaction and its tracked/untracked boundary.
 guide	shared	now_ms	stay	own-port-read	source-anchor	root/guide.rs:51	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
-guide	shell	GuideHooks::is_tui_mode	stay	read-fact	disputed	root/guide.rs:133	This is a host::is_tui_mode value supplied at construction, not a shell fact. Record the host identity once and keep the app-owned page free of platform queries. Trace Guide's hook evaluation to the host's TUI flag and identify the platform value sampled when the view requests it.
-guide	shell	GuideHooks::video_under_page	stay	read-fact	disputed	root/guide.rs:37	This is a host::video_under_page value supplied at construction, not a shell fact. Record the host identity once and keep the app-owned page free of platform queries. Trace Guide's video-under-page hook to the host adapter and record whether the host value is sampled during construction or during layout.
+guide	shell	GuideHooks::is_tui_mode	stay	read-fact	source-traced	root/guide.rs:133,host.rs:169,guide/grid.rs:269	Guide hooks sample the host’s TUI flag at construction. The grid reads the captured Boolean when choosing its desktop sticky-cell wrapper.
+guide	shell	GuideHooks::video_under_page	stay	read-fact	source-traced	root/guide.rs:37,host.rs:88,guide/panels.rs:67	Guide hooks sample the host’s browser-package flag at construction. The preview layout reads the captured Boolean when keeping the video plane visible.
 guide	shell	app::guide_chrome_pointer_events	stay	read-fact	source-anchor	root/guide.rs:25	Keep the foreign value, with the current tracked or untracked access.
+guide	sports	offered	W	read-fact	source-traced	guide/lists.rs:86	Offer the rail item only on the opted-in supported main guide.
+guide	sports	open	W	root-workflow	source-traced	guide/lists.rs:696	Open the Sports guide from the ordinary rail with the existing preview intact.
 guide	vod	open	stay	command	source-anchor	stores/vod.rs:278; root/guide.rs:16–134	Keep the named request so its owning feature performs the action.
 guide	vod	open_shelf	stay	command	source-anchor	stores/vod.rs:707; root/guide.rs:16–134	Keep the named request so its owning feature performs the action.
 guide_assign	chrome	touched	stay	command	source-anchor	shell/app.rs:588	Keep the named request so its owning feature performs the action.
@@ -436,6 +438,7 @@ parental	playback	player::start_surface_with_grant	stay	read-fact	source-anchor	
 parental	player	surface	stay	read-fact	source-anchor	shell/app.rs:135	Keep the foreign value, with the current tracked or untracked access.
 parental	runtime	schedule	stay	own-port-read	wiring-range	shell/app.rs:196–212	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
 parental	shared	ParentalHooks::on_settings_changed	B2	reaction	traced	shell/app.rs:208–210,777–779; wiring/settings_wiring.rs:20–22	Both call settings refresh, which applies SharedCommand::BumpSettings. Check the corresponding runtime event before replacing the callback. Keep today’s order.
+parental	sports_tune	verify	W	root-workflow	source-traced	root/sports_tune.rs:546	Resume the selected airing after the PIN request without converting it into a channel-only tune.
 pip	playback	PipHooks::listen_choice	stay	read-fact	traced	root/pip.rs:27; wiring/listen.rs:20-24	caller holds only its window
 pip	playback	PipHooks::listen_heard	stay	read-fact	traced	root/pip.rs:28; wiring/listen.rs:28-31	caller holds only its window
 pip	playback	PipHooks::listen_select	stay	root-workflow	traced	root/pip.rs:30; wiring/listen.rs:43–65	caller holds only its window
@@ -503,6 +506,7 @@ play_bar	shell	overlays::overlay_open	stay	read-fact	source-anchor	root/play_bar
 play_bar	vod	returns_to	stay	read-fact	source-anchor	root/play_bar.rs:62	Keep the foreign value, with the current tracked or untracked access.
 playback	cast	airplay_picker	stay	root-workflow	proposal		caller holds only its window
 playback	cast	clear_interruption	stay	command	source-traced		Clear cast recovery when explicitly stopping the player.
+playback	cast	is_busy	W	read-fact	source-traced	playback/multiview.rs:272	Keep a Sports tile addition outside an active remote handoff.
 playback	cast	is_remote	stay	read-fact	traced	playback/player_keys.rs:195; stores/cast.rs:321	caller holds only its window
 playback	cast	local_blocked	stay	command	proposal		caller holds only its window
 playback	cast	paused	stay	read-fact	source-traced		Use the cast-aware pause state to render the current transport action.
@@ -593,6 +597,7 @@ playback	multiview	audible_surface	stay	command	proposal		caller holds only its 
 playback	multiview	begin_pick	stay	command	proposal		The multiview store owns and cancels deferred picks.
 playback	multiview	command::MultiviewCommand::CancelPick	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::Clear	stay	command	proposal		caller holds only its window
+playback	multiview	command::MultiviewCommand::CommitSports	W	command	source-traced	root/multiview.rs:141	Publish the admitted tile through the multiview state command without starting a second stream for existing tiles.
 playback	multiview	command::MultiviewCommand::DismissHint	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::Open	stay	command	proposal		caller holds only its window
 playback	multiview	command::MultiviewCommand::Resume	stay	command	proposal		caller holds only its window
@@ -744,6 +749,9 @@ playback	shell	input::window	stay	command	proposal		caller holds only its window
 playback	shell	keymap::media_toggle_override	stay	read-fact	traced	playback/player_keys.rs:162; shell/keymap.rs:56	caller holds only its window
 playback	shell	overlays::overlay_open	stay	command	proposal		caller holds only its window
 playback	shell	overlays::top_overlay	stay	command	proposal		caller holds only its window
+playback	sports	visible	W	read-fact	source-traced	playback/browse_playback.rs:14	Suppress ordinary Guide Autoplay while focus moves across Sports games.
+playback	sports_tune	retry	W	root-workflow	source-traced	playback/player/recover.rs:4	Retry an event-scoped tune through its airing authority.
+playback	sports_tune	staged_on_main	W	read-fact	source-traced	playback/player/recover.rs:92	Keep ordinary player work out of the staged Sports handover until the event admission finishes.
 playback	vod	observe	stay	root-workflow	proposal		caller holds only its window
 playback	wizard	is_open_untracked	stay	read-fact	proposal		caller holds only its window
 player	media	delay_ms	stay	read-fact	traced	root/player.rs:59–63	caller holds only its window
@@ -808,6 +816,7 @@ playlists	shared	library_version	stay	reaction	source-traced	shell/app.rs:488–
 playlists	shared	settings_version	stay	reaction	source-traced	shell/app.rs:488–492	The settings subscription wakes reload independently of the published library values.
 playlists	shell	Overlay::Playlists.accessibility_covered	stay	read-fact	traced	shell/app.rs:1076	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 playlists	shell	back::ask_before_leaving	stay	root-workflow	disputed	shell/app.rs:305–486; stores/epg_sources.rs:126–138; stores/custom_groups.rs:605–618	The Playlists hooks directly invoke named operations on captured Backup, Wizard, CustomGroups, EPG Sources and Organization handles. This downstream operation belongs to another feature and is absent from Playlists wiring. Correct attribution without budget credit. Trace Back while Playlists is active and then while its add Wizard is active to locate the ask-before-leaving hook.
+playlists	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Resolve the explicit fixture-only Sports entry from playlist setup.
 playlists	wizard	is_open	stay	read-fact	traced	shell/app.rs:443	Wizard visibility is an independent value.
 playlists	wizard	open_add	stay	command	traced	shell/app.rs:444	Delegated add-playlist wizard command.
 rate_match	chrome	exit_deadline	stay	read-fact	source-anchor	root/rate_match.rs:132	Keep the foreign value, with the current tracked or untracked access.
@@ -856,6 +865,9 @@ search	shared	SearchHooks::show_history	B2	own-port-read	disputed	root/search.rs
 search	shared	data_version	stay	read-fact	source-anchor	root/search.rs:76	Keep the foreign value, with the current tracked or untracked access.
 search	shared	favorites	stay	read-fact	source-anchor	root/search.rs:80	Keep the foreign value, with the current tracked or untracked access.
 search	shell	Overlay::Search.accessibility_covered	stay	read-fact	traced	shell/app.rs:1023	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
+search	sports	SearchHooks::sports_matches	W	read-fact	source-traced	root/search.rs:129	Search the same canonical fixtures as the guide.
+search	sports	open_event	W	command	source-traced	root/search.rs:130	Navigate to the selected fixture under the same window owner.
+search	sports	search_offered	W	read-fact	source-traced	root/search.rs:128	Hide the Sports filter when the destination is unavailable.
 settings	backup	export	stay	command	source-anchor	root/settings_screen.rs:44	Keep the named request so its owning feature performs the action.
 settings	backup	pickers	stay	read-fact	source-anchor	root/settings_screen.rs:47	Keep the foreign value, with the current tracked or untracked access.
 settings	backup	probe_pickers	stay	command	source-anchor	root/settings_screen.rs:43	Keep the named request so its owning feature performs the action.
@@ -1009,6 +1021,7 @@ shell	guide	missing_favorites::open_from_empty	stay	command	proposal		Keep the n
 shell	guide	panels::backdrop	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	guide	panels::group_column	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	guide	panels::groups_width	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+shell	guide	panels::guide_header_for	W	read-fact	source-traced	shell/app.rs:1089	Reuse the Live TV preview geometry in the Sports destination.
 shell	guide	rail::column	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	guide	visible_rows	W	command	proposal	root/guide.rs	Use the typed window's store while preserving this operation and its closed-window result.
 shell	guide	visible_rows_untracked	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
@@ -1227,6 +1240,14 @@ shell	shared	now_ms	stay	command	proposal		Retain this named dependency on the c
 shell	shared	settings_version	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	shared	share_from	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	shared	theme	W	command	proposal	root/shared.rs	Use the typed window's store while preserving this operation and its closed-window result.
+shell	sports	back	W	command	source-traced	shell/back.rs:190	Send Back from the active Sports overlay to its owner.
+shell	sports	explore	W	command	source-traced	shell/app.rs:475	Enter the fixture consent flow from setup.
+shell	sports	exploring	W	read-fact	source-traced	shell/app.rs:1218	Keep setup preserved while fixture discovery owns the window.
+shell	sports	install	W	root-workflow	source-traced	shell/app.rs:728	Install one Sports navigation owner for the main window and its runtime.
+shell	sports	key	W	command	source-traced	shell/input/modal_actions.rs:15	Route native remote actions to the active Sports pane.
+shell	sports	restore_preview	W	root-workflow	source-traced	shell/back.rs:327	Restore Sports in the main preview after leaving the selected game’s fullscreen view.
+shell	sports	store	W	read-fact	source-traced	shell/app.rs:1080	Read the main-window Sports owner to mount its view.
+shell	sports	visible	W	read-fact	source-traced	shell/overlays.rs:99	Track which navigation layer currently owns Sports input.
 shell	updates	back	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	updates	bind	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	updates	dismiss_notice	stay	command	proposal		Keep the named action on the owner that carries it out.
@@ -1250,6 +1271,32 @@ shell	wizard	is_open_untracked	stay	read-fact	traced	shell/app.rs	A first import
 shell	wizard	key	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 shell	wizard	open_add	stay	command	proposal		Keep the named action on the owner that carries it out.
 shell	wizard	set_pickers	stay	command	proposal		Keep the named action on the owner that carries it out.
+sports	chrome	touched	W	command	source-traced	shell/app.rs:729	Keep Sports pointer activity under the window’s existing input mode.
+sports	guide	panels::guide_header_for	W	read-fact	source-traced	shell/app.rs:1089	Use the regular guide ruler and preview geometry for Sports.
+sports	navigation	guide_sources	W	root-workflow	source-traced	root/sports.rs:345	Offer the existing guide source repair flow when a local refresh is unavailable.
+sports	player	can_return	W	read-fact	source-traced	shell/app.rs:1090	Render the existing preview only when the player has active playback.
+sports	player	playing	W	read-fact	source-traced	shell/app.rs:1092	Project the current preview channel without changing what is playing.
+sports	recordings	record_sports	W	root-workflow	source-traced	root/sports.rs:291	Record through the existing capture owner after checking the verified Sports airing.
+sports	recordings	sports_recordable	W	read-fact	source-traced	root/sports.rs:287	Expose Record only when the selected channel and current airing qualify.
+sports	runtime	Hooks::dismiss	W	command	source-traced	root/sports.rs:332	Store Wrong game against the original scoped airing.
+sports	runtime	Hooks::follow	W	command	source-traced	root/sports.rs:368	Persist a canonical league or team follow on the owner writer lane.
+sports	runtime	Hooks::reminder_delivery	W	read-fact	source-traced	root/sports.rs:295	Show reminder actions only when notification delivery is available.
+sports	runtime	schedule	W	read-fact	source-traced	root/sports.rs:591	Use the current runtime guide epoch for the Sports viewport and airing check.
+sports	search	close	W	root-workflow	source-traced	root/sports.rs:328	Close the Search overlay when there is no Sports return route.
+sports	search	on_left_sports	W	reaction	source-traced	root/sports.rs:326	Restore the originating Search surface after leaving a selected fixture.
+sports	search	open_sports	W	root-workflow	source-traced	root/sports.rs:323	Open Search with the score-safe Sports category selected.
+sports	search	search_again	W	reaction	source-traced	root/sports.rs:355	Refresh live search results when the Sports snapshot changes.
+sports	shared	data_version	W	reaction	source-traced	root/sports.rs:435	Reload Sports discovery when the owner publishes new lineup data.
+sports	shared	library_catalog_shown_untracked	W	read-fact	source-traced	root/sports.rs:325	Choose a valid return route based on the current lineup.
+sports	shared	library_shown_untracked	W	read-fact	source-traced	root/sports.rs:347	Open guide repair for the current playlist.
+sports	shell	Overlay::Sports.accessibility_covered	W	read-fact	source-traced	shell/app.rs:1098	Hide Sports accessibility elements when another overlay covers them.
+sports	sports_tune	Hooks::play::Live	W	root-workflow	source-traced	root/sports.rs:240	Resolve explicit Live selection through current airing admission.
+sports	sports_tune	Hooks::play::StartOver	W	root-workflow	source-traced	root/sports.rs:241	Resolve explicit Start from beginning through current archive entitlement.
+sports	sports_tune	cancel	W	command	source-traced	root/sports.rs:322	Retire the event’s pending tune when the viewer cancels or leaves.
+sports	sports_tune	choose	W	root-workflow	source-traced	root/sports.rs:275	Admit the selected live game on a free secondary surface while preserving the main player.
+sports	sports_tune	playing_action	W	read-fact	source-traced	root/sports.rs:260	Read the current event and session before offering full-screen promotion.
+sports	wiring	Hooks::spawn	W	root-workflow	source-traced	root/sports.rs:221	Run the view’s asynchronous effects under the owning application task scope.
+sports	wizard	send	W	command	source-traced	root/sports.rs:363	Open the normal playlist setup step from fixture-only Sports.
 updates	chrome	back_controls	stay	read-fact	source-anchor	root/updates.rs:65	Keep the foreign value, with the current tracked or untracked access.
 updates	chrome	touched	stay	command	source-anchor	root/chrome.rs:178; root/updates.rs:54–84	Keep the named request so its owning feature performs the action.
 updates	guide	UpdatesHooks::format_timestamp	stay	own-port-read	source-anchor	root/updates.rs:75	Keep the service read in the baseline. A port migration is a reroute and requires proof that its tracking and sampling stay the same.
@@ -1322,10 +1369,12 @@ wiring	search	load_saved_history	stay	command	proposal		Retain this named depend
 wiring	shared	apply::SharedCommand::BumpSettings	stay	command	proposal		Keep the named action on the owner that carries it out.
 wiring	shared	apply::SharedCommand::SetTheme	stay	command	proposal		Keep the named action on the owner that carries it out.
 wiring	shared	data_version	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+wiring	shared	library_catalog_shown	W	read-fact	source-traced	wiring/runtime_events/sports_reminders.rs:42	Reconcile reminder delivery only against a published catalog.
 wiring	shared	library_shown_untracked	stay	read-fact	proposal		Keep the independent supplied input and its current tracking.
 wiring	shared	library_version	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 wiring	shared	settings_version	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
 wiring	shell	input::synthetic_enter	stay	command	proposal		Retain this named dependency on the current owner pending consumer review.
+wiring	sports	open_reminder	W	root-workflow	source-traced	wiring/runtime_events/sports_reminders.rs:182	Resolve a notification tap to the current canonical fixture in the Sports window.
 wizard	backup	offered	stay	read-fact	traced	shell/app.rs:414–416,665–668; stores/backup.rs:218–246,255–268; stores/wizard.rs:230–237	Traced for one of two independent availability values. The Android picker report pushes the same facts, so the push and pull count once under ruling 5.
 wizard	backup	picks_files	stay	read-fact	traced	shell/app.rs:414–416,665–668; stores/backup.rs:218–246,255–268; stores/wizard.rs:230–237	Traced for one of two independent availability values. The Android picker report pushes the same facts, so the push and pull count once under ruling 5.
 wizard	backup	request_restore	stay	command	traced	shell/app.rs:417–419	Restore is a named command, distinct from the two availability values.
@@ -1343,3 +1392,6 @@ wizard	shared	library_all	stay	read-fact	traced	shell/app.rs	A first import stay
 wizard	shared	library_shown	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 wizard	shell	Overlay::Wizard.accessibility_covered	stay	read-fact	traced	shell/app.rs:1110	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 wizard	shell	back::ask_before_leaving	stay	root-workflow	traced	shell/app.rs:426–428	Uses the same shell policy as other exit routes.
+wizard	sports	WizardHooks::sports_available	W	read-fact	source-traced	shell/app.rs:472	Offer fixture-only exploration only with configured Sports support.
+wizard	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Open the gated discovery and consent flow from setup.
+wizard	sports	exploring	W	read-fact	source-traced	shell/app.rs:1218	Keep the setup view behind Sports and restore it on Back.

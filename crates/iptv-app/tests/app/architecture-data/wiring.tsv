@@ -26,13 +26,16 @@ callback	root/play_bar.rs	open_more	3
 callback	root/player.rs	build_hooks	13
 callback	root/playlists.rs	summary	1
 callback	root/recordings.rs	hooks	11
+callback	root/recordings.rs	record_sports	1
 callback	root/recordings.rs	subscribe	1
-callback	root/search.rs	hooks	10
+callback	root/search.rs	hooks	13
 callback	root/settings_screen.rs	build_settings_store	20
+callback	root/sports.rs	install	20
+callback	root/sports_tune.rs	prompt	2
 callback	root/updates.rs	hooks	7
 callback	shell/app.rs	install_secondary_window_stores	3
-callback	shell/app.rs	ready_app	48
-callback	shell/app.rs	ui_layers	30
+callback	shell/app.rs	ready_app	50
+callback	shell/app.rs	ui_layers	32
 effect	root/channels_list.rs	build_channels_list_store	2
 effect	root/menu.rs	bind	1
 effect	root/multiview.rs	bind_picker	4
@@ -40,6 +43,7 @@ effect	root/panels.rs	bind_offered	1
 effect	root/play_bar.rs	bind	4
 effect	root/rate_match.rs	bind	6
 effect	root/settings_screen.rs	build_settings_store	2
+effect	root/sports.rs	install	3
 effect	shell/app.rs	App	1
 effect	shell/app.rs	guide_layer	2
 effect	shell/app.rs	install_secondary_window_stores	3
@@ -47,6 +51,8 @@ effect	shell/app.rs	ready_app	12
 registration	root/live_tune.rs	LiveTuneEpoch::provide	1
 registration	root/player.rs	build_player_store	1
 registration	root/player.rs	build_secondary_player_store	1
+registration	root/sports.rs	install	3
+registration	root/sports_tune.rs	provide	1
 registration	shell/app.rs	App	1
 registration	shell/app.rs	ready_app	6
 registration	shell/app.rs	ui_layers	1

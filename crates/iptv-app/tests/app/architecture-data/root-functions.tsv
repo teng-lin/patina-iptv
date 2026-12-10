@@ -15,7 +15,7 @@ root/cast.rs	change	entry-point	The root workflow is invoked with a live or reti
 root/cast.rs	close_pairing	entry-point	-
 root/cast.rs	destination_selected	entry-point	The root workflow is invoked with a live or retired window Owner. Retain its centrally defined absence answer.
 root/cast.rs	hooks	builder-or-workflow	-
-root/cast.rs	is_busy	forwarder	-
+root/cast.rs	is_busy	feature-operation	-
 root/cast.rs	is_remote	feature-operation	-
 root/cast.rs	local_blocked	feature-operation	-
 root/cast.rs	open	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
@@ -118,6 +118,7 @@ root/guide.rs	focus_pane	entry-point	-
 root/guide.rs	focus_preview	feature-operation	-
 root/guide.rs	focus_untracked	builder-or-workflow	-
 root/guide.rs	groups_width	entry-point	Organization is mounted for both windows and its edits/settings hooks can outlive a surface callback.
+root/guide.rs	guide_header_now	forwarder	-
 root/guide.rs	header_now	forwarder	-
 root/guide.rs	list_channel	feature-operation	-
 root/guide.rs	list_channel_untracked	feature-operation	-
@@ -139,7 +140,7 @@ root/live_tune.rs	LiveTuneEpoch::advance	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::is_current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::new	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::of	builder-or-workflow	-
-root/live_tune.rs	LiveTuneEpoch::provide	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::provide	forwarder	-
 root/live_tune.rs	admit_and_reserve_for_play	builder-or-workflow	-
 root/live_tune.rs	admitted	builder-or-workflow	-
 root/live_tune.rs	bind	feature-operation	-
@@ -196,6 +197,7 @@ root/multiview.rs	begin_pick	feature-operation	-
 root/multiview.rs	bind_picker	builder-or-workflow	-
 root/multiview.rs	build_multiview_store	builder-or-workflow	-
 root/multiview.rs	command	feature-operation	-
+root/multiview.rs	commit_sports_state	feature-operation	-
 root/multiview.rs	detour	feature-operation	-
 root/multiview.rs	is_open	feature-operation	-
 root/multiview.rs	layout_for	feature-operation	-
@@ -362,8 +364,10 @@ root/recordings.rs	open	entry-point	-
 root/recordings.rs	perform_channel_action	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	record_details	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	record_origin	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
+root/recordings.rs	record_sports	builder-or-workflow	-
 root/recordings.rs	recording_active	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/recordings.rs	remember	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
+root/recordings.rs	sports_recordable	builder-or-workflow	-
 root/recordings.rs	subscribe	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/recordings.rs	toggle_current	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/remote_editor.rs	build_remote_editor_store	builder-or-workflow	-
@@ -376,9 +380,12 @@ root/search.rs	is_open	entry-point	-
 root/search.rs	key	entry-point	-
 root/search.rs	load_saved_history	feature-operation	-
 root/search.rs	open	entry-point	-
+root/search.rs	open_sports	forwarder	-
 root/search.rs	open_to_pick	feature-operation	-
 root/search.rs	picking	feature-operation	-
 root/search.rs	refresh_saved_history	feature-operation	-
+root/search.rs	refresh_sports	forwarder	-
+root/search.rs	return_from_sports	forwarder	-
 root/settings_screen.rs	back	entry-point	-
 root/settings_screen.rs	build_settings_store	builder-or-workflow	-
 root/settings_screen.rs	close	entry-point	Both-window organization hooks and the main wizard callback use this; the wizard can complete asynchronously.
@@ -412,6 +419,27 @@ root/shared.rs	settings_version	entry-point	-
 root/shared.rs	share_from	builder-or-workflow	-
 root/shared.rs	theme_facts	builder-or-workflow	-
 root/shared.rs	with_favorites	builder-or-workflow	-
+root/sports.rs	explore	builder-or-workflow	-
+root/sports.rs	exploring	entry-point	-
+root/sports.rs	fixture_explore_offered	forwarder	-
+root/sports.rs	install	builder-or-workflow	-
+root/sports.rs	offered	builder-or-workflow	-
+root/sports.rs	open	builder-or-workflow	-
+root/sports.rs	open_event	builder-or-workflow	-
+root/sports.rs	open_reminder	builder-or-workflow	-
+root/sports.rs	restore_preview	builder-or-workflow	-
+root/sports.rs	search_matches	forwarder	-
+root/sports.rs	search_offered	builder-or-workflow	-
+root/sports.rs	store	builder-or-workflow	-
+root/sports.rs	visible	builder-or-workflow	-
+root/sports_tune.rs	can_add_to_multiview	forwarder	-
+root/sports_tune.rs	cancel	builder-or-workflow	-
+root/sports_tune.rs	playing_action	builder-or-workflow	-
+root/sports_tune.rs	provide	builder-or-workflow	-
+root/sports_tune.rs	retry	builder-or-workflow	-
+root/sports_tune.rs	select	forwarder	-
+root/sports_tune.rs	select_multiview	forwarder	-
+root/sports_tune.rs	staged_on_main	feature-operation	-
 root/updates.rs	back	entry-point	-
 root/updates.rs	dismiss_notice	entry-point	-
 root/updates.rs	hooks	builder-or-workflow	-

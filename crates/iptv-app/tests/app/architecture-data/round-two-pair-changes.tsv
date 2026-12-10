@@ -41,26 +41,78 @@ event::ResumeFullscreen	player	B2	keep	playing_untracked	Use a named projection 
 event::ScheduleChanged	wiring	B2	keep	schedule_changed	Use a named projection without changing the existing ordering, batching or entry point.
 guide	runtime	B2	keep	schedule	Same ambient runtime schedule through catalog and the want_page callback. Keep one producer per ruling 8. A guide port would be a reroute.
 guide	shared	B2	keep	GuideHooks::in_archive	Root passes crate::in_archive. The helper first checks end <= now, then looks up catch-up days in runtime schedule. Legacy shared label is unsupported. Keep the same lazy check.
+guide	sports	W	add	offered	guide/lists.rs:86 Offer the rail item only on the opted-in supported main guide.
+guide	sports	W	add	open	guide/lists.rs:696 Open the Sports guide from the ordinary rail with the existing preview intact.
 multiview	runtime	B2	keep	schedule	Resolve the directly supplied runtime schedule callback. Preserve its read route until port wiring is reviewed.
 panels	runtime	B2	keep	schedule	Resolve the directly supplied runtime schedule callback. Preserve its read route until port wiring is reviewed.
 parental	shared	B2	keep	ParentalHooks::on_settings_changed	Both call settings refresh, which applies SharedCommand::BumpSettings. Check the corresponding runtime event before replacing the callback. Keep today’s order.
+parental	sports_tune	W	add	verify	root/sports_tune.rs:546 Resume the selected airing after the PIN request without converting it into a channel-only tune.
 play_bar	chooser	B1	remove	activate::target_window	The same origin-window argument goes to playback instead of chooser. Zero credit.
 play_bar	playback	B1	add	activate::target_window	Move the origin WindowRef into the More session. Zero credit for the two previous argument routes.
 play_bar	playback	B1	add	picker::is_for	Playback evaluates which hosted chooser the play bar is toggling.
 play_bar	runtime	B2	keep	schedule	Resolve the directly supplied runtime schedule callback. Preserve its read route until port wiring is reviewed.
+playback	cast	W	add	is_busy	playback/multiview.rs:272 Keep a Sports tile addition outside an active remote handoff.
 playback	chooser	B1	add	open_presented	Replace the old open_more route with the neutral hosted entry in playback. Eight reverse operations remain distinct.
+playback	multiview	W	add	command::MultiviewCommand::CommitSports	root/multiview.rs:141 Publish the admitted tile through the multiview state command without starting a second stream for existing tiles.
 playback	play_bar	B1	add	activate	The selected More control and its originating window use the existing activation workflow.
 playback	play_bar	B1	add	label	The More row label retains its tracked playback reads.
 playback	play_bar	B1	add	overflow	The open More session runs the existing play bar layout for the measured width.
 playback	shared	B1	add	apply::SharedCommand::ApplyPictureToAll	Transfer the picture command from chooser to playback at zero net credit.
 playback	shared	B1	add	apply::SharedCommand::SetChannelPicture	Transfer the picture command from chooser to playback at zero net credit.
 playback	shared	B1	add	picture_for_channel_untracked	Transfer the untracked, channel-specific picture read to playback at zero net credit.
+playback	sports	W	add	visible	playback/browse_playback.rs:14 Suppress ordinary Guide Autoplay while focus moves across Sports games.
+playback	sports_tune	W	add	retry	playback/player/recover.rs:4 Retry an event-scoped tune through its airing authority.
+playback	sports_tune	W	add	staged_on_main	playback/player/recover.rs:92 Keep ordinary player work out of the staged Sports handover until the event admission finishes.
+playlists	sports	W	add	explore	shell/app.rs:475 Resolve the explicit fixture-only Sports entry from playlist setup.
 recordings	guide	B2	keep	RecordingsHooks::now_minute	The helper uses the current schedule and wall/session clocks, rather than GuideStore focus. Route to the store clock/own runtime port and preserve untracked evaluation.
 search	guide	B2	keep	SearchHooks::now_minute	The helper uses the current schedule and wall/session clocks, rather than GuideStore focus. Route to the store clock/own runtime port and preserve untracked evaluation.
 search	playback	B2	keep	multiview::list_closed	This callback is part of the plan’s named multiview search/channel-picker workflow. Preserve the window owner and the exact order of pick versus close.
 search	playback	B2	keep	multiview::picked	This callback is part of the plan’s named multiview search/channel-picker workflow. Preserve the window owner and the exact order of pick versus close.
 search	shared	B2	keep	SearchHooks::show_history	This callback reads history visibility from settings. Persisted search history is handled by SearchPort separately, so the legacy shared label does not cover this read.
+search	sports	W	add	SearchHooks::sports_matches	root/search.rs:129 Search the same canonical fixtures as the guide.
+search	sports	W	add	open_event	root/search.rs:130 Navigate to the selected fixture under the same window owner.
+search	sports	W	add	search_offered	root/search.rs:128 Hide the Sports filter when the destination is unavailable.
 shell	chooser	B1	remove	sync_tracks	The shell no longer pushes live tracks. The open playback picker reads them from its Stream.
+shell	guide	W	add	panels::guide_header_for	shell/app.rs:1089 Reuse the Live TV preview geometry in the Sports destination.
 shell	playback	B1	add	picker::Picker::new	Both windows bind their own stream, facts, and media to the playback picker.
 shell	playback	B1	remove	Stream::tracks	The shell builds the picker from the window handles. Playback performs the transient track reads.
+shell	sports	W	add	back	shell/back.rs:190 Send Back from the active Sports overlay to its owner.
+shell	sports	W	add	explore	shell/app.rs:475 Enter the fixture consent flow from setup.
+shell	sports	W	add	exploring	shell/app.rs:1218 Keep setup preserved while fixture discovery owns the window.
+shell	sports	W	add	install	shell/app.rs:728 Install one Sports navigation owner for the main window and its runtime.
+shell	sports	W	add	key	shell/input/modal_actions.rs:15 Route native remote actions to the active Sports pane.
+shell	sports	W	add	restore_preview	shell/back.rs:327 Restore Sports in the main preview after leaving the selected game’s fullscreen view.
+shell	sports	W	add	store	shell/app.rs:1080 Read the main-window Sports owner to mount its view.
+shell	sports	W	add	visible	shell/overlays.rs:99 Track which navigation layer currently owns Sports input.
+sports	chrome	W	add	touched	shell/app.rs:729 Keep Sports pointer activity under the window’s existing input mode.
+sports	guide	W	add	panels::guide_header_for	shell/app.rs:1089 Use the regular guide ruler and preview geometry for Sports.
+sports	navigation	W	add	guide_sources	root/sports.rs:345 Offer the existing guide source repair flow when a local refresh is unavailable.
+sports	player	W	add	can_return	shell/app.rs:1090 Render the existing preview only when the player has active playback.
+sports	player	W	add	playing	shell/app.rs:1092 Project the current preview channel without changing what is playing.
+sports	recordings	W	add	record_sports	root/sports.rs:291 Record through the existing capture owner after checking the verified Sports airing.
+sports	recordings	W	add	sports_recordable	root/sports.rs:287 Expose Record only when the selected channel and current airing qualify.
+sports	runtime	W	add	Hooks::dismiss	root/sports.rs:332 Store Wrong game against the original scoped airing.
+sports	runtime	W	add	Hooks::follow	root/sports.rs:368 Persist a canonical league or team follow on the owner writer lane.
+sports	runtime	W	add	Hooks::reminder_delivery	root/sports.rs:295 Show reminder actions only when notification delivery is available.
+sports	runtime	W	add	schedule	root/sports.rs:591 Use the current runtime guide epoch for the Sports viewport and airing check.
+sports	search	W	add	close	root/sports.rs:328 Close the Search overlay when there is no Sports return route.
+sports	search	W	add	on_left_sports	root/sports.rs:326 Restore the originating Search surface after leaving a selected fixture.
+sports	search	W	add	open_sports	root/sports.rs:323 Open Search with the score-safe Sports category selected.
+sports	search	W	add	search_again	root/sports.rs:355 Refresh live search results when the Sports snapshot changes.
+sports	shared	W	add	data_version	root/sports.rs:435 Reload Sports discovery when the owner publishes new lineup data.
+sports	shared	W	add	library_catalog_shown_untracked	root/sports.rs:325 Choose a valid return route based on the current lineup.
+sports	shared	W	add	library_shown_untracked	root/sports.rs:347 Open guide repair for the current playlist.
+sports	shell	W	add	Overlay::Sports.accessibility_covered	shell/app.rs:1098 Hide Sports accessibility elements when another overlay covers them.
+sports	sports_tune	W	add	Hooks::play::Live	root/sports.rs:240 Resolve explicit Live selection through current airing admission.
+sports	sports_tune	W	add	Hooks::play::StartOver	root/sports.rs:241 Resolve explicit Start from beginning through current archive entitlement.
+sports	sports_tune	W	add	cancel	root/sports.rs:322 Retire the event’s pending tune when the viewer cancels or leaves.
+sports	sports_tune	W	add	choose	root/sports.rs:275 Admit the selected live game on a free secondary surface while preserving the main player.
+sports	sports_tune	W	add	playing_action	root/sports.rs:260 Read the current event and session before offering full-screen promotion.
+sports	wiring	W	add	Hooks::spawn	root/sports.rs:221 Run the view’s asynchronous effects under the owning application task scope.
+sports	wizard	W	add	send	root/sports.rs:363 Open the normal playlist setup step from fixture-only Sports.
 vod	shared	B2	keep	VodHooks::source_vods	The workflow reads the runtime playlist catalog, settings and two shared facts. The shared label alone does not cover the runtime and settings feeds. A port move is a reroute.
+wiring	shared	W	add	library_catalog_shown	wiring/runtime_events/sports_reminders.rs:42 Reconcile reminder delivery only against a published catalog.
+wiring	sports	W	add	open_reminder	wiring/runtime_events/sports_reminders.rs:182 Resolve a notification tap to the current canonical fixture in the Sports window.
+wizard	sports	W	add	WizardHooks::sports_available	shell/app.rs:472 Offer fixture-only exploration only with configured Sports support.
+wizard	sports	W	add	explore	shell/app.rs:475 Open the gated discovery and consent flow from setup.
+wizard	sports	W	add	exploring	shell/app.rs:1218 Keep the setup view behind Sports and restore it on Back.

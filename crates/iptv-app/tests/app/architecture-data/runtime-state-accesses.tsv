@@ -75,6 +75,10 @@ lib	organization	organization	lib.rs::begin_organization_edit	1
 lib	organization	organization	lib.rs::organization_edit_current	1
 lib	recordings	recordings	lib.rs::drop	1
 lib	recordings	recordings	lib.rs::unbind_recordings	1
+lib	sports	sports_fixtures	lib.rs::drain_services	1
+lib	sports	sports_fixtures	lib.rs::drop	1
+lib	sports	sports_reminders	lib.rs::drain_services	1
+lib	sports	sports_reminders	lib.rs::drop	1
 lib	store_service	store	lib.rs::browser	1
 lib	store_service	store	lib.rs::data_dir	1
 lib	store_service	store	lib.rs::drain_services	3
@@ -151,6 +155,11 @@ recordings_unavailable	recordings	recordings	recordings_unavailable.rs::live_vie
 recordings_unavailable	recordings	recordings	recordings_unavailable.rs::reserve_viewing	1
 search	catalog	catalog	search.rs::resolve_search_channel	1
 search	catalog	catalog	search.rs::search_channel_identity	2
+sports	catalog	catalog	sports.rs::revalidate_sports	1
+sports	catalog	catalog	sports.rs::sports_approved_row	1
+sports	catalog	catalog	sports.rs::sports_schedule_row	1
+sports	store_service	store	sports.rs::revalidate_sports	1
+sports	store_service	store	sports.rs::sports_approved_row	1
 stored	catalog	catalog	stored.rs::note_shown	1
 stored	catalog	catalog	stored.rs::shown	1
 stored	catalog	catalog	stored.rs::shown_sources	1

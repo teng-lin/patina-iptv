@@ -113,6 +113,10 @@ Overlay::Settings	shell/back.rs	1
 Overlay::Settings	shell/input.rs	1
 Overlay::Settings	shell/input/modal_actions.rs	3
 Overlay::Settings	shell/overlays.rs	2
+Overlay::Sports	shell/app.rs	1
+Overlay::Sports	shell/back.rs	1
+Overlay::Sports	shell/input/modal_actions.rs	3
+Overlay::Sports	shell/overlays.rs	2
 Overlay::StoreStartupFailure	root/chrome.rs	1
 Overlay::StoreStartupFailure	shell/back.rs	4
 Overlay::StoreStartupFailure	shell/input/modal_actions.rs	3
@@ -152,5 +156,6 @@ screens::recordings_view	shell/app.rs	1
 screens::search_view	playback/player_windows.rs	1
 screens::search_view	shell/app.rs	1
 screens::settings_view	shell/app.rs	1
+screens::sports_view	shell/app.rs	1
 screens::updates_view	shell/app.rs	1
 screens::vod_view	shell/app.rs	1
