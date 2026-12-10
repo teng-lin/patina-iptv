@@ -817,6 +817,7 @@ playlists	shared	settings_version	trigger
 playlists	shell	Overlay::Playlists.accessibility_covered	argument
 playlists	shell	back::ask_before_leaving	closure-body
 playlists	sports	explore	closure-body
+playlists	sports	fixture_explore_offered	closure-body
 playlists	wizard	is_open	closure-body
 playlists	wizard	open_add	closure-body
 rate_match	chrome	exit_deadline	effect
@@ -1243,6 +1244,7 @@ shell	shared	theme	method
 shell	sports	back	method
 shell	sports	explore	workflow
 shell	sports	exploring	method
+shell	sports	fixture_explore_offered	method
 shell	sports	install	workflow
 shell	sports	key	method
 shell	sports	restore_preview	workflow
@@ -1397,6 +1399,6 @@ wizard	shared	library_all	trigger
 wizard	shared	library_shown	trigger
 wizard	shell	Overlay::Wizard.accessibility_covered	argument
 wizard	shell	back::ask_before_leaving	callback
-wizard	sports	WizardHooks::sports_available	callback
 wizard	sports	explore	callback
 wizard	sports	exploring	argument
+wizard	sports	fixture_explore_offered	callback

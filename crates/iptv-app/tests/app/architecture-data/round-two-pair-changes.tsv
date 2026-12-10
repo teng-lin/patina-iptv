@@ -64,6 +64,7 @@ playback	sports	W	add	visible	playback/browse_playback.rs:14 Suppress ordinary G
 playback	sports_tune	W	add	retry	playback/player/recover.rs:4 Retry an event-scoped tune through its airing authority.
 playback	sports_tune	W	add	staged_on_main	playback/player/recover.rs:92 Keep ordinary player work out of the staged Sports handover until the event admission finishes.
 playlists	sports	W	add	explore	shell/app.rs:475 Resolve the explicit fixture-only Sports entry from playlist setup.
+playlists	sports	W	add	fixture_explore_offered	shell/app.rs:473 Read support for the portrait setup shortcut.
 recordings	guide	B2	keep	RecordingsHooks::now_minute	The helper uses the current schedule and wall/session clocks, rather than GuideStore focus. Route to the store clock/own runtime port and preserve untracked evaluation.
 search	guide	B2	keep	SearchHooks::now_minute	The helper uses the current schedule and wall/session clocks, rather than GuideStore focus. Route to the store clock/own runtime port and preserve untracked evaluation.
 search	playback	B2	keep	multiview::list_closed	This callback is part of the plan’s named multiview search/channel-picker workflow. Preserve the window owner and the exact order of pick versus close.
@@ -79,6 +80,7 @@ shell	playback	B1	remove	Stream::tracks	The shell builds the picker from the win
 shell	sports	W	add	back	shell/back.rs:190 Send Back from the active Sports overlay to its owner.
 shell	sports	W	add	explore	shell/app.rs:475 Enter the fixture consent flow from setup.
 shell	sports	W	add	exploring	shell/app.rs:1218 Keep setup preserved while fixture discovery owns the window.
+shell	sports	W	add	fixture_explore_offered	shell/app.rs:473 Wire fixture exploration through the current Sports owner.
 shell	sports	W	add	install	shell/app.rs:728 Install one Sports navigation owner for the main window and its runtime.
 shell	sports	W	add	key	shell/input/modal_actions.rs:15 Route native remote actions to the active Sports pane.
 shell	sports	W	add	restore_preview	shell/back.rs:327 Restore Sports in the main preview after leaving the selected game’s fullscreen view.
@@ -117,6 +119,6 @@ sports	wizard	W	add	send	root/sports.rs:363 Open the normal playlist setup step 
 vod	shared	B2	keep	VodHooks::source_vods	The workflow reads the runtime playlist catalog, settings and two shared facts. The shared label alone does not cover the runtime and settings feeds. A port move is a reroute.
 wiring	shared	W	add	library_catalog_shown	wiring/runtime_events/sports_reminders.rs:42 Reconcile reminder delivery only against a published catalog.
 wiring	sports	W	add	open_reminder	wiring/runtime_events/sports_reminders.rs:182 Resolve a notification tap to the current canonical fixture in the Sports window.
-wizard	sports	W	add	WizardHooks::sports_available	shell/app.rs:472 Offer fixture-only exploration only with configured Sports support.
 wizard	sports	W	add	explore	shell/app.rs:475 Open the gated discovery and consent flow from setup.
 wizard	sports	W	add	exploring	shell/app.rs:1218 Keep the setup view behind Sports and restore it on Back.
+wizard	sports	W	add	fixture_explore_offered	shell/app.rs:473 Offer fixture-only exploration only with configured Sports support.

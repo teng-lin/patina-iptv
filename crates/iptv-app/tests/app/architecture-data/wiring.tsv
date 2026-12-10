@@ -4,7 +4,7 @@ callback	root/channels_list.rs	build_channels_list_store	16
 callback	root/chooser.rs	build_chooser_store	7
 callback	root/chrome.rs	build_chrome_store	5
 callback	root/favorites_editor.rs	build_favorites_editor_store	2
-callback	root/guide.rs	hooks	66
+callback	root/guide.rs	hooks	67
 callback	root/live_tune.rs	admitted	1
 callback	root/live_tune.rs	enforce	1
 callback	root/live_tune.rs	prompt_for_tune	2
@@ -43,7 +43,7 @@ effect	root/panels.rs	bind_offered	1
 effect	root/play_bar.rs	bind	4
 effect	root/rate_match.rs	bind	6
 effect	root/settings_screen.rs	build_settings_store	2
-effect	root/sports.rs	install	5
+effect	root/sports.rs	install	4
 effect	root/sports/artwork.rs	Artwork::source	1
 effect	shell/app.rs	App	1
 effect	shell/app.rs	guide_layer	2

@@ -817,6 +817,7 @@ playlists	shared	settings_version	stay	reaction	source-traced	shell/app.rs:488�
 playlists	shell	Overlay::Playlists.accessibility_covered	stay	read-fact	traced	shell/app.rs:1076	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 playlists	shell	back::ask_before_leaving	stay	root-workflow	disputed	shell/app.rs:305–486; stores/epg_sources.rs:126–138; stores/custom_groups.rs:605–618	The Playlists hooks directly invoke named operations on captured Backup, Wizard, CustomGroups, EPG Sources and Organization handles. This downstream operation belongs to another feature and is absent from Playlists wiring. Correct attribution without budget credit. Trace Back while Playlists is active and then while its add Wizard is active to locate the ask-before-leaving hook.
 playlists	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Resolve the explicit fixture-only Sports entry from playlist setup.
+playlists	sports	fixture_explore_offered	W	read-fact	source-traced	shell/app.rs:473	Offer fixture exploration from the active setup only when the Sports provider is supported.
 playlists	wizard	is_open	stay	read-fact	traced	shell/app.rs:443	Wizard visibility is an independent value.
 playlists	wizard	open_add	stay	command	traced	shell/app.rs:444	Delegated add-playlist wizard command.
 rate_match	chrome	exit_deadline	stay	read-fact	source-anchor	root/rate_match.rs:132	Keep the foreign value, with the current tracked or untracked access.
@@ -1243,6 +1244,7 @@ shell	shared	theme	W	command	proposal	root/shared.rs	Use the typed window's stor
 shell	sports	back	W	command	source-traced	shell/back.rs:190	Send Back from the active Sports overlay to its owner.
 shell	sports	explore	W	command	source-traced	shell/app.rs:475	Enter the fixture consent flow from setup.
 shell	sports	exploring	W	read-fact	source-traced	shell/app.rs:1218	Keep setup preserved while fixture discovery owns the window.
+shell	sports	fixture_explore_offered	W	read-fact	source-traced	shell/app.rs:473	Read opt-in capability when wiring the setup entry without taking ownership of Sports.
 shell	sports	install	W	root-workflow	source-traced	shell/app.rs:728	Install one Sports navigation owner for the main window and its runtime.
 shell	sports	key	W	command	source-traced	shell/input/modal_actions.rs:15	Route native remote actions to the active Sports pane.
 shell	sports	restore_preview	W	root-workflow	source-traced	shell/back.rs:327	Restore Sports in the main preview after leaving the selected game’s fullscreen view.
@@ -1397,6 +1399,6 @@ wizard	shared	library_all	stay	read-fact	traced	shell/app.rs	A first import stay
 wizard	shared	library_shown	stay	read-fact	traced	shell/app.rs	A first import stays on screen until the library has channels or has failed; the root effect reads this to decide.
 wizard	shell	Overlay::Wizard.accessibility_covered	stay	read-fact	traced	shell/app.rs:1110	Page visibility reads the independently supplied shell stacking predicate. The shared Kit discharges no additional need under ruling 7.
 wizard	shell	back::ask_before_leaving	stay	root-workflow	traced	shell/app.rs:426–428	Uses the same shell policy as other exit routes.
-wizard	sports	WizardHooks::sports_available	W	read-fact	source-traced	shell/app.rs:472	Offer fixture-only exploration only with configured Sports support.
 wizard	sports	explore	W	root-workflow	source-traced	shell/app.rs:475	Open the gated discovery and consent flow from setup.
 wizard	sports	exploring	W	read-fact	source-traced	shell/app.rs:1218	Keep the setup view behind Sports and restore it on Back.
+wizard	sports	fixture_explore_offered	W	read-fact	source-traced	shell/app.rs:473	Offer fixture-only exploration only when Sports is available in this window.

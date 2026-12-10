@@ -936,7 +936,6 @@ root/sports.rs	root::player::surface
 root/sports.rs	root::recordings::record_sports
 root/sports.rs	root::recordings::sports_recordable
 root/sports.rs	root::search::close
-root/sports.rs	root::search::close_sports_scope
 root/sports.rs	root::search::is_open
 root/sports.rs	root::search::open_sports
 root/sports.rs	root::search::picking
@@ -1030,6 +1029,9 @@ screens/sports_view.rs	stores::sports::SportsControl
 screens/sports_view.rs	stores::sports::SportsFollow
 screens/sports_view.rs	stores::sports::SportsStore
 screens/sports_view.rs	stores::sports::details_index
+screens/sports_view/agenda.rs	stores::sports::OpenEventFrom
+screens/sports_view/agenda.rs	stores::sports::SportsControl
+screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/timeline.rs	stores::sports::Pane
 screens/sports_view/timeline.rs	stores::sports::SportsStore
 screens/updates_view.rs	stores::updates::PendingPrompt

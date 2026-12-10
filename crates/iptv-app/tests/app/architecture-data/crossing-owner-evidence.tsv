@@ -68,4 +68,3 @@ updates	guide	UpdatesHooks::format_timestamp	UpdatesHooks::format_timestamp
 updates	shell	UpdatesHooks::no_other_overlay_open	UpdatesHooks::no_other_overlay_open
 vod	playback	VodHooks::where_watched	VodHooks::where_watched
 vod	shared	VodHooks::source_vods	VodHooks::source_vods
-wizard	sports	WizardHooks::sports_available	WizardHooks::sports_available

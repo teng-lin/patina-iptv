@@ -107,6 +107,7 @@ guide	GuideHooks::open_groups	guide
 guide	GuideHooks::open_menu	shell
 guide	GuideHooks::open_menu_at	shell
 guide	GuideHooks::open_rail	guide
+guide	GuideHooks::open_sports	guide
 guide	GuideHooks::open_timeline_context	shell
 guide	GuideHooks::overlay_alpha_setting	settings
 guide	GuideHooks::player_rect	playback
