@@ -87,11 +87,13 @@ shell	sports	W	add	visible	shell/overlays.rs:99 Track which navigation layer cur
 sports	chrome	W	add	touched	shell/app.rs:729 Keep Sports pointer activity under the window’s existing input mode.
 sports	guide	W	add	panels::guide_header_for	shell/app.rs:1089 Use the regular guide ruler and preview geometry for Sports.
 sports	navigation	W	add	guide_sources	root/sports.rs:345 Offer the existing guide source repair flow when a local refresh is unavailable.
+sports	playback	W	add	player::restore_after_sports_stage	root/sports_tune.rs:116 Restore the prior game or channel only when an explicit Sports cancellation displaced its transport.
 sports	player	W	add	can_return	shell/app.rs:1090 Render the existing preview only when the player has active playback.
 sports	player	W	add	playing	shell/app.rs:1092 Project the current preview channel without changing what is playing.
 sports	recordings	W	add	record_sports	root/sports.rs:291 Record through the existing capture owner after checking the verified Sports airing.
 sports	recordings	W	add	sports_recordable	root/sports.rs:287 Expose Record only when the selected channel and current airing qualify.
 sports	runtime	W	add	Hooks::dismiss	root/sports.rs:332 Store Wrong game against the original scoped airing.
+sports	runtime	W	add	Hooks::espn_fixtures	root/sports.rs:214 Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
 sports	runtime	W	add	Hooks::follow	root/sports.rs:368 Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	W	add	Hooks::reminder_delivery	root/sports.rs:295 Show reminder actions only when notification delivery is available.
 sports	runtime	W	add	schedule	root/sports.rs:591 Use the current runtime guide epoch for the Sports viewport and airing check.
@@ -105,7 +107,6 @@ sports	shared	W	add	library_shown_untracked	root/sports.rs:347 Open guide repair
 sports	shell	W	add	Overlay::Sports.accessibility_covered	shell/app.rs:1098 Hide Sports accessibility elements when another overlay covers them.
 sports	sports_tune	W	add	Hooks::play::Live	root/sports.rs:240 Resolve explicit Live selection through current airing admission.
 sports	sports_tune	W	add	Hooks::play::StartOver	root/sports.rs:241 Resolve explicit Start from beginning through current archive entitlement.
-sports	sports_tune	W	add	cancel	root/sports.rs:322 Retire the event’s pending tune when the viewer cancels or leaves.
 sports	sports_tune	W	add	choose	root/sports.rs:275 Admit the selected live game on a free secondary surface while preserving the main player.
 sports	sports_tune	W	add	playing_action	root/sports.rs:260 Read the current event and session before offering full-screen promotion.
 sports	wiring	W	add	Hooks::spawn	root/sports.rs:221 Run the view’s asynchronous effects under the owning application task scope.

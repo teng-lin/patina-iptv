@@ -936,6 +936,7 @@ root/sports.rs	root::player::surface
 root/sports.rs	root::recordings::record_sports
 root/sports.rs	root::recordings::sports_recordable
 root/sports.rs	root::search::close
+root/sports.rs	root::search::close_sports_scope
 root/sports.rs	root::search::is_open
 root/sports.rs	root::search::open_sports
 root/sports.rs	root::search::picking
@@ -957,6 +958,7 @@ root/sports.rs	stores::sports::OpenEventFrom
 root/sports.rs	stores::sports::PlaybackIntent
 root/sports.rs	stores::sports::REMINDER_LEAD_MINUTES
 root/sports.rs	stores::sports::ReminderEdit
+root/sports.rs	stores::sports::SearchOrigin
 root/sports.rs	stores::sports::Snapshot
 root/sports.rs	stores::sports::SportsStore
 root/sports.rs	stores::window::WindowSet

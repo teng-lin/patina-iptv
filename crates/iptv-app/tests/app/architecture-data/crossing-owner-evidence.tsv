@@ -59,6 +59,7 @@ search	shared	SearchHooks::show_history	SearchHooks::show_history
 search	sports	SearchHooks::sports_matches	SearchHooks::sports_matches
 settings	guide	SettingsHooks::format_timestamp	SettingsHooks::format_timestamp
 sports	runtime	Hooks::dismiss	Hooks::dismiss
+sports	runtime	Hooks::espn_fixtures	Hooks::espn_fixtures
 sports	runtime	Hooks::follow	Hooks::follow
 sports	runtime	Hooks::reminder_delivery	Hooks::reminder_delivery
 sports	wiring	Hooks::spawn	Hooks::spawn

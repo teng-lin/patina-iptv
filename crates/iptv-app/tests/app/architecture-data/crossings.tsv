@@ -1274,11 +1274,13 @@ shell	wizard	set_pickers	method
 sports	chrome	touched	argument
 sports	guide	panels::guide_header_for	argument
 sports	navigation	guide_sources	closure-body
+sports	playback	player::restore_after_sports_stage	callback
 sports	player	can_return	argument
 sports	player	playing	argument
 sports	recordings	record_sports	callback
 sports	recordings	sports_recordable	callback
 sports	runtime	Hooks::dismiss	callback
+sports	runtime	Hooks::espn_fixtures	callback
 sports	runtime	Hooks::follow	callback
 sports	runtime	Hooks::reminder_delivery	callback
 sports	runtime	schedule	callback
@@ -1292,7 +1294,6 @@ sports	shared	library_shown_untracked	closure-body
 sports	shell	Overlay::Sports.accessibility_covered	argument
 sports	sports_tune	Hooks::play::Live	enum-variant
 sports	sports_tune	Hooks::play::StartOver	enum-variant
-sports	sports_tune	cancel	callback
 sports	sports_tune	choose	callback
 sports	sports_tune	playing_action	callback
 sports	wiring	Hooks::spawn	callback

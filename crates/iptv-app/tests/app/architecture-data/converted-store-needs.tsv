@@ -408,6 +408,7 @@ sports	Hooks::cancel_play	sports_tune
 sports	Hooks::dismiss	runtime
 sports	Hooks::edit_reminder::Add	sports
 sports	Hooks::edit_reminder::Cancel	sports
+sports	Hooks::espn_fixtures	runtime
 sports	Hooks::fixture_consent	runtime
 sports	Hooks::follow	runtime
 sports	Hooks::open_guide	search

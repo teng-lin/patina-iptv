@@ -375,6 +375,7 @@ root/remote_editor.rs	open	entry-point	Settings::run may resume from a delayed P
 root/search.rs	apply	entry-point	-
 root/search.rs	clear_history	entry-point	Settings::run may resume through the PIN gate, even though the caller is a Main-only SettingsStore.
 root/search.rs	close	feature-operation	-
+root/search.rs	close_sports_scope	builder-or-workflow	-
 root/search.rs	hooks	builder-or-workflow	-
 root/search.rs	is_open	entry-point	-
 root/search.rs	key	entry-point	-
@@ -433,7 +434,7 @@ root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
 root/sports_tune.rs	can_add_to_multiview	forwarder	-
-root/sports_tune.rs	cancel	builder-or-workflow	-
+root/sports_tune.rs	cancel	forwarder	-
 root/sports_tune.rs	now	feature-operation	-
 root/sports_tune.rs	playing_action	builder-or-workflow	-
 root/sports_tune.rs	provide	builder-or-workflow	-

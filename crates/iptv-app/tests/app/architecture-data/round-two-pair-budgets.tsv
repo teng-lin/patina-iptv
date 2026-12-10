@@ -260,7 +260,7 @@ playback	search	4	3	4	3
 playback	settings	0	3	0	3
 playback	shared	10	0	13	0
 playback	shell	22	41	22	41
-playback	sports	0	0	1	0
+playback	sports	0	0	1	1
 playback	sports_tune	0	0	2	0
 playback	updates	0	1	0	1
 playback	vod	1	6	1	6
@@ -290,7 +290,7 @@ remote_editor	settings	0	1	0	1
 remote_editor	shared	1	0	1	0
 remote_editor	shell	1	7	1	7
 runtime	shell	0	1	0	1
-runtime	sports	0	0	0	4
+runtime	sports	0	0	0	5
 runtime	wiring	0	1	0	1
 search	settings	0	1	0	1
 search	shared	3	0	3	0
@@ -311,7 +311,7 @@ shell	updates	8	4	8	4
 shell	vod	6	1	6	1
 shell	wiring	0	1	0	1
 shell	wizard	6	2	6	2
-sports	sports_tune	0	0	5	0
+sports	sports_tune	0	0	4	0
 sports	wiring	0	0	1	1
 sports	wizard	0	0	1	3
 vod	wizard	1	0	1	0

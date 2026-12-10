@@ -336,7 +336,6 @@ sports	root/sports.rs	exploring#1	false
 sports	root/sports.rs	fixture_explore_offered#1	false
 sports	root/sports.rs	offered#1	false
 sports	root/sports.rs	open#1	skip-branch
-sports	root/sports.rs	open_event#1	false
 sports	root/sports.rs	open_reminder#1	return
 sports	root/sports.rs	restore_preview#1	false
 sports	root/sports.rs	visible#1	false

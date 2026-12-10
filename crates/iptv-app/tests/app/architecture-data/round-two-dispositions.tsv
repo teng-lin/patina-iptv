@@ -1274,11 +1274,13 @@ shell	wizard	set_pickers	stay	command	proposal		Keep the named action on the own
 sports	chrome	touched	W	command	source-traced	shell/app.rs:729	Keep Sports pointer activity under the window’s existing input mode.
 sports	guide	panels::guide_header_for	W	read-fact	source-traced	shell/app.rs:1089	Use the regular guide ruler and preview geometry for Sports.
 sports	navigation	guide_sources	W	root-workflow	source-traced	root/sports.rs:345	Offer the existing guide source repair flow when a local refresh is unavailable.
+sports	playback	player::restore_after_sports_stage	W	root-workflow	source-traced	root/sports_tune.rs:116	Restore the prior game or channel only when an explicit Sports cancellation displaced its transport.
 sports	player	can_return	W	read-fact	source-traced	shell/app.rs:1090	Render the existing preview only when the player has active playback.
 sports	player	playing	W	read-fact	source-traced	shell/app.rs:1092	Project the current preview channel without changing what is playing.
 sports	recordings	record_sports	W	root-workflow	source-traced	root/sports.rs:291	Record through the existing capture owner after checking the verified Sports airing.
 sports	recordings	sports_recordable	W	read-fact	source-traced	root/sports.rs:287	Expose Record only when the selected channel and current airing qualify.
 sports	runtime	Hooks::dismiss	W	command	source-traced	root/sports.rs:332	Store Wrong game against the original scoped airing.
+sports	runtime	Hooks::espn_fixtures	W	read-fact	source-traced	root/sports.rs:214	Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
 sports	runtime	Hooks::follow	W	command	source-traced	root/sports.rs:368	Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	Hooks::reminder_delivery	W	read-fact	source-traced	root/sports.rs:295	Show reminder actions only when notification delivery is available.
 sports	runtime	schedule	W	read-fact	source-traced	root/sports.rs:591	Use the current runtime guide epoch for the Sports viewport and airing check.
@@ -1292,7 +1294,6 @@ sports	shared	library_shown_untracked	W	read-fact	source-traced	root/sports.rs:3
 sports	shell	Overlay::Sports.accessibility_covered	W	read-fact	source-traced	shell/app.rs:1098	Hide Sports accessibility elements when another overlay covers them.
 sports	sports_tune	Hooks::play::Live	W	root-workflow	source-traced	root/sports.rs:240	Resolve explicit Live selection through current airing admission.
 sports	sports_tune	Hooks::play::StartOver	W	root-workflow	source-traced	root/sports.rs:241	Resolve explicit Start from beginning through current archive entitlement.
-sports	sports_tune	cancel	W	command	source-traced	root/sports.rs:322	Retire the event’s pending tune when the viewer cancels or leaves.
 sports	sports_tune	choose	W	root-workflow	source-traced	root/sports.rs:275	Admit the selected live game on a free secondary surface while preserving the main player.
 sports	sports_tune	playing_action	W	read-fact	source-traced	root/sports.rs:260	Read the current event and session before offering full-screen promotion.
 sports	wiring	Hooks::spawn	W	root-workflow	source-traced	root/sports.rs:221	Run the view’s asynchronous effects under the owning application task scope.
