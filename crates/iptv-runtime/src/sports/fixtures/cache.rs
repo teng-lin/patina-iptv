@@ -364,16 +364,18 @@ impl Lease {
         let Some(flight) = self.take(&mut state) else {
             return Err(FixtureError::Canceled);
         };
-        let result = if services.is_current() && !self.cancel.is_canceled() {
+        let result = if services.is_current() && !state.denied && !self.cancel.is_canceled() {
             loaded.and_then(|batch| state.publish(&self.window, batch, now))
         } else {
             Err(FixtureError::Canceled)
         };
+        let mut denied_flights = BTreeMap::new();
         if let Err(error) = &result
             && *error != FixtureError::Canceled
         {
             if *error == FixtureError::Unsupported {
                 state.denied = true;
+                denied_flights = std::mem::take(&mut state.current);
                 for entry in state.cache.values_mut() {
                     entry.degraded = true;
                 }
@@ -391,6 +393,7 @@ impl Lease {
             state.blocked_until = state.blocked_until.max(now.saturating_add(wait));
         }
         drop(state);
+        cancel_all(denied_flights);
         for subscriber in flight.waiters {
             let _ = subscriber.send(result.clone());
         }

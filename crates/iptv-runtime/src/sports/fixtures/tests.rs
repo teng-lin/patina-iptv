@@ -379,3 +379,73 @@ fn conflicting_upstream_id_outside_requested_range_cannot_certify_coverage() {
     assert_eq!(batch.coverage, FixtureCoverage::Partial);
     assert!(batch.records.is_empty());
 }
+
+struct TwoWindowDenial {
+    denied: FixtureWindow,
+    late: Mutex<Option<futures_channel::oneshot::Receiver<FixtureBatch>>>,
+}
+
+impl FixtureProvider for TwoWindowDenial {
+    fn fixtures(
+        &self,
+        window: FixtureWindow,
+        _: CancelToken,
+    ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
+        if window == self.denied {
+            return Box::pin(async { Err(FixtureError::Unsupported) });
+        }
+        let late = self.late.lock().unwrap().take().unwrap();
+        Box::pin(async move { late.await.map_err(|_| FixtureError::Canceled) })
+    }
+}
+
+#[test]
+fn provider_denial_retires_other_windows_and_prevents_late_publication() {
+    use futures_channel::oneshot;
+
+    let (_directory, owner, executor) = runtime();
+    let initial = window();
+    let late = FixtureWindow::new(
+        initial.league().clone(),
+        Interval::new(NOW + ONE_DAY, NOW + 2 * ONE_DAY).unwrap(),
+    )
+    .unwrap();
+    let (reply, receive) = oneshot::channel();
+    allow(
+        &owner,
+        TwoWindowDenial {
+            denied: initial.clone(),
+            late: Mutex::new(Some(receive)),
+        },
+    );
+    let mut first = pin!(owner.refresh_sports_fixtures(late.clone(), NOW));
+    let mut joined = pin!(owner.refresh_sports_fixtures(late.clone(), NOW));
+    let mut cx = Context::from_waker(Waker::noop());
+    {
+        let _enter = executor.enter();
+        assert!(first.as_mut().poll(&mut cx).is_pending());
+        assert!(joined.as_mut().poll(&mut cx).is_pending());
+    }
+    assert_eq!(
+        executor.block_on(owner.refresh_sports_fixtures(initial, NOW)),
+        Err(FixtureError::Unsupported),
+    );
+    reply
+        .send(FixtureBatch {
+            records: Vec::new(),
+            coverage: FixtureCoverage::Complete,
+        })
+        .unwrap();
+    assert_eq!(
+        first.as_mut().poll(&mut cx),
+        Poll::Ready(Err(FixtureError::Canceled))
+    );
+    assert_eq!(
+        joined.as_mut().poll(&mut cx),
+        Poll::Ready(Err(FixtureError::Canceled))
+    );
+    assert_eq!(
+        owner.cached_sports_fixtures(&late, NOW).coverage,
+        FixtureCoverage::Unsupported
+    );
+}
