@@ -111,6 +111,8 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
         &[
             ("PATINA_SPORTS_HUB", "1"),
             ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+            ("IPTV_TEST_DEVICE_SIGNALS", "1"),
+            ("IPTV_TEST_PLATFORM", "android"),
         ],
     ) else {
         return;
@@ -120,6 +122,11 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
         ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
     };
     let mut app = Headless::start_controlled(config).unwrap();
+    step(app.wait_for("id:wizard-welcome-add"));
+    assert!(!app.screen().matches("id:wizard-welcome-sports").unwrap());
+    crate::device_signals::report(&mut app, "tablet", false, false);
+    assert!(!app.screen().matches("id:wizard-welcome-sports").unwrap());
+    crate::device_signals::report(&mut app, "tv", false, true);
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
     let consent = "id:sports-fixture-consent";
@@ -141,6 +148,8 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
+    crate::device_signals::report(&mut app, "tablet", false, false);
+    step(app.wait_for_gone("id:wizard-welcome-sports", Duration::from_secs(3)));
 }
 
 #[test]

@@ -490,8 +490,16 @@ impl Wizard {
 
     /// Adds the setup entry when a separately approved fixture source is available.
     pub fn with_sports(mut self, available: bool) -> Self {
-        self.sports_available = available;
+        self.set_sports(available);
         self
+    }
+
+    /// Updates the setup entry when the host's Sports availability changes.
+    pub fn set_sports(&mut self, available: bool) {
+        self.sports_available = available;
+        if !available && self.welcome_focus == Target::ExploreSports {
+            self.welcome_focus = Target::AddPlaylist;
+        }
     }
 
     /// Whether setup can open the independent Sports fixture browser.

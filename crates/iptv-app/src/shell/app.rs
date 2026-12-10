@@ -725,7 +725,12 @@ fn ready_app(
     WindowSet::Main(Rc::clone(&stores)).provide(ui);
     crate::root::menu::bind(ui, menu);
     LiveTuneEpoch::new(0).provide();
-    crate::root::sports::install(ui, Rc::clone(&rt));
+    if crate::root::sports::install(ui, Rc::clone(&rt)).is_some() {
+        effect(move || {
+            let available = crate::root::sports::fixture_explore_offered(ui);
+            untracked(|| wizard.set_sports_available(available));
+        });
+    }
     let touch = TouchHook::new(move || crate::root::chrome::touched(ui));
     let playback_diagnostics = settings_wiring::bind(ui);
     browse_playback::bind(ui);

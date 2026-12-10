@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use iptv_core::capabilities::FormFactor;
+use iptv_core::capabilities::{FormFactor, Platform};
 use iptv_core::sports::reminders::Reminder;
 use iptv_core::sports::{EventKey, Interval, LeagueKey, WatchOption, WatchStatus};
 use iptv_import::CancelToken;
@@ -32,17 +32,21 @@ pub(crate) fn offered(ui: Owner) -> bool {
     store(ui).is_some()
         && crate::root::player::surface(ui) == Some(0)
         && crate::root::shared::library_catalog_shown(ui)
-        && landscape()
+        && supported_window()
 }
 
-fn landscape() -> bool {
+fn supported_window() -> bool {
+    let host = crate::wiring::device::host();
+    if host.platform == Platform::Android && host.form_factor != FormFactor::Tv {
+        return false;
+    }
     let size = crate::kit::viewport::size();
     size.width.0 >= size.height.0
 }
 
 pub(crate) fn fixture_explore_offered(ui: Owner) -> bool {
-    landscape()
-        && store(ui).is_some()
+    store(ui).is_some()
+        && supported_window()
         && crate::wiring::runtime_owner::runtime().sports_fixture_provider_supported()
 }
 
@@ -65,17 +69,17 @@ pub(crate) fn explore(ui: Owner) {
 }
 
 pub(crate) fn search_offered(ui: Owner) -> bool {
-    offered(ui) || landscape() && exploring(ui)
+    offered(ui) || exploring(ui) && supported_window()
 }
 
 pub(crate) fn visible(ui: Owner) -> bool {
     store(ui).is_some_and(|store| store.is_open())
-        && landscape()
+        && supported_window()
         && crate::root::chrome::mode(ui) == crate::ViewMode::Guide
 }
 
 pub(crate) fn restore_preview(ui: Owner) -> bool {
-    if !store(ui).is_some_and(|store| store.is_open()) || !landscape() {
+    if !store(ui).is_some_and(|store| store.is_open()) || !supported_window() {
         return false;
     }
     restore_preview_mode(ui);
@@ -195,14 +199,15 @@ fn restore_preview_mode(ui: Owner) {
 }
 
 fn enabled() -> bool {
-    let host = crate::wiring::device::host();
     (cfg!(feature = "sports-hub")
         || std::env::var_os("PATINA_SPORTS_HUB").is_some_and(|value| value == "1"))
         && !crate::host::is_tui_mode()
-        && (crate::host::DESKTOP || crate::host::ANDROID && host.form_factor == FormFactor::Tv)
+        && (crate::host::DESKTOP || crate::host::ANDROID)
 }
 
 /// Installs owner-bound Sports state only on an opted-in main window.
+/// Android's form is reported after the root mounts, so the destination's
+/// availability follows the current device report.
 pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<SportsStore> {
     if !enabled() {
         return None;
@@ -391,7 +396,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     );
     provide_context(store);
     effect(move || {
-        if !landscape() {
+        if !supported_window() {
             untracked(|| {
                 if store.is_open() {
                     store.close();

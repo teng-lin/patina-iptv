@@ -259,6 +259,14 @@ impl WizardStore {
         });
     }
 
+    pub(crate) fn set_sports_available(&self, available: bool) {
+        self.open.update(|open| {
+            if let Some(open) = open {
+                open.wizard.set_sports(available);
+            }
+        });
+    }
+
     /// Feeds `event` to the wizard and performs what it asks for.
     pub(crate) fn send(&self, event: WizardEvent) {
         if !self.owner.is_live() {
