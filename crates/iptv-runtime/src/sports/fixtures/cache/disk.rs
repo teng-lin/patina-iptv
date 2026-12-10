@@ -1,0 +1,191 @@
+//! One bounded, owner-local schedule file per ESPN league.
+use super::{Cache, CachedRecord, Entry, FixtureCoverage, FixtureWindow, RETENTION, Services};
+use crate::sports::fixtures::{MAX_RECORDS, espn_league, relevant};
+use iptv_core::sports::{Interval, LeagueKey, leagues::LEAGUES};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const VERSION: u8 = 1;
+const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) enabled: bool,
+    generation: u64,
+    purged: bool,
+    attempted: BTreeMap<LeagueKey, Interval>,
+    writing: BTreeMap<LeagueKey, u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Schedule {
+    version: u8,
+    interval: Interval,
+    fetched_at: i64,
+    records: Vec<CachedRecord>,
+}
+
+fn path(services: &Services, league: &str) -> Option<PathBuf> {
+    espn_league(league)?;
+    services.ports().file_storage.then(|| {
+        services
+            .directory()
+            .join(format!("sports-espn-{league}.json"))
+    })
+}
+
+impl State {
+    pub(super) fn revoke(&mut self, services: &Services) {
+        self.generation = self.generation.wrapping_add(1);
+        self.attempted.clear();
+        self.writing.clear();
+        if self.purged {
+            return;
+        }
+        self.purged = true;
+        for league in LEAGUES {
+            if let Some(path) = path(services, league.key) {
+                drop(services.files().remove(path));
+            }
+        }
+    }
+}
+
+impl Cache {
+    pub(in crate::sports) async fn restore(
+        &self,
+        windows: &[FixtureWindow],
+        now: i64,
+        services: &Services,
+    ) {
+        let (generation, reads) = {
+            let mut state = self.0.borrow_mut();
+            if !state.consent || !state.visible || !state.disk.enabled || !services.is_current() {
+                return;
+            }
+            let reads = windows
+                .iter()
+                .filter_map(|window| {
+                    if state.cache.contains_key(window)
+                        || state.disk.attempted.get(window.league()) == Some(&window.interval())
+                    {
+                        return None;
+                    }
+                    let path = path(services, &window.league().0)?;
+                    state
+                        .disk
+                        .attempted
+                        .insert(window.league().clone(), window.interval());
+                    Some((window.clone(), path))
+                })
+                .collect::<Vec<_>>();
+            (state.disk.generation, reads)
+        };
+        if reads.is_empty() {
+            return;
+        }
+        let reader = services.clone();
+        let Ok(entries) = services
+            .spawn_blocking(move || {
+                reads
+                    .into_iter()
+                    .filter_map(|(window, path)| {
+                        let bytes = reader.files().read(&path)?;
+                        let entry = Schedule::decode(&bytes, &window, now)?;
+                        Some((window, entry))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+        else {
+            return;
+        };
+        let mut state = self.0.borrow_mut();
+        if !services.is_current() || !state.consent || state.disk.generation != generation {
+            return;
+        }
+        for (window, entry) in entries {
+            if !state.cache.contains_key(&window) {
+                state.insert(window, entry);
+            }
+        }
+    }
+}
+
+impl super::Lease {
+    pub(super) async fn save(&self, services: &Services) {
+        let Some(path) = path(services, &self.window.league().0) else {
+            return;
+        };
+        let (generation, schedule) = {
+            let mut state = self.cache.borrow_mut();
+            if !state.disk.enabled || !state.consent {
+                return;
+            }
+            let Some(entry) = state.cache.get(&self.window) else {
+                return;
+            };
+            let schedule = Schedule {
+                version: VERSION,
+                interval: self.window.interval(),
+                fetched_at: entry.fetched_at,
+                records: entry.records.values().cloned().collect(),
+            };
+            state
+                .disk
+                .writing
+                .insert(self.window.league().clone(), self.ticket);
+            (state.disk.generation, schedule)
+        };
+        let Ok(Ok(bytes)) = services
+            .spawn_blocking(move || serde_json::to_vec(&schedule))
+            .await
+        else {
+            return;
+        };
+        let mut state = self.cache.borrow_mut();
+        if bytes.len() <= MAX_BYTES
+            && services.is_current()
+            && state.consent
+            && state.disk.generation == generation
+            && state.disk.writing.get(self.window.league()) == Some(&self.ticket)
+        {
+            state.disk.purged = false;
+            drop(services.files().write(path, bytes));
+        }
+    }
+}
+
+impl Schedule {
+    fn decode(bytes: &[u8], window: &FixtureWindow, now: i64) -> Option<Entry> {
+        if bytes.len() > MAX_BYTES {
+            return None;
+        }
+        let data: Self = serde_json::from_slice(bytes).ok()?;
+        if data.version != VERSION
+            || data.records.len() > MAX_RECORDS
+            || !(0..RETENTION).contains(&now.saturating_sub(data.fetched_at))
+            || !data.interval.overlaps(window.interval())
+        {
+            return None;
+        }
+        let mut records = BTreeMap::new();
+        for cached in data.records {
+            let identity = &cached.record.identity;
+            if identity.provider == "espn"
+                && cached.observed_at <= data.fetched_at
+                && (0..RETENTION).contains(&now.saturating_sub(cached.observed_at))
+                && relevant(&cached.record, window)
+            {
+                records.insert(identity.clone(), cached);
+            }
+        }
+        Some(Entry {
+            records,
+            coverage: FixtureCoverage::Partial,
+            fetched_at: data.fetched_at,
+            degraded: data.interval != window.interval(),
+        })
+    }
+}

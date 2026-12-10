@@ -10,6 +10,8 @@
 [untranslated]
 
 [not-shown]
+# Deserialization error for invalid cached fixture intervals.
+iptv-core/src/sports.rs	invalid time interval
 iptv-core/src/sports/leagues.rs	association football
 iptv-core/src/sports/leagues.rs	atp tennis
 iptv-core/src/sports/leagues.rs	atp tour

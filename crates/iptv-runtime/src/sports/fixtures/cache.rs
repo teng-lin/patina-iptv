@@ -1,4 +1,6 @@
 //! Owner-local fixture cache, cancellation and one fetch per scope.
+#[cfg(feature = "native")]
+mod disk;
 use super::{
     FixtureBatch, FixtureConsent, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord,
     FixtureSnapshot, FixtureWindow, MAX_RECORDS, relevant,
@@ -22,7 +24,7 @@ const MAX_IN_FLIGHT: usize = 2;
 const MAX_WAITERS: usize = 16;
 const SCHEDULE_TTL: i64 = 15 * 60;
 const LIVE_TTL: i64 = 60;
-const RETENTION: i64 = 7 * 86_400;
+const RETENTION: i64 = 14 * 86_400;
 pub(super) const DEADLINE: Duration = Duration::from_secs(8);
 pub(super) const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 
@@ -42,6 +44,8 @@ struct State {
     blocked_until: i64,
     failures: u8,
     cache: BTreeMap<FixtureWindow, Entry>,
+    #[cfg(feature = "native")]
+    disk: disk::State,
     current: BTreeMap<FixtureWindow, Flight>,
 }
 
@@ -53,6 +57,7 @@ struct Entry {
 }
 
 #[derive(Clone)]
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
 struct CachedRecord {
     record: FixtureRecord,
     observed_at: i64,
@@ -103,6 +108,7 @@ impl Cache {
         let mut state = self.0.borrow_mut();
         if state.provider.is_none() {
             state.provider = Some(provider);
+            state.disk.enabled = true;
         }
     }
 
@@ -111,6 +117,10 @@ impl Cache {
         let flights = {
             let mut state = self.0.borrow_mut();
             state.cache.clear();
+            #[cfg(feature = "native")]
+            {
+                state.disk = disk::State::default();
+            }
             state.blocked_until = 0;
             state.failures = 0;
             state.visible = false;
@@ -131,12 +141,16 @@ impl Cache {
         state.consent && !state.denied && state.provider.is_some()
     }
 
-    pub(super) fn consent(&self, consent: FixtureConsent) {
+    pub(super) fn consent(&self, consent: FixtureConsent, _services: &Services) {
         let (flights, provider) = {
             let mut state = self.0.borrow_mut();
             state.consent = consent == FixtureConsent::OptedIn && state.provider.is_some();
             if state.consent {
                 return;
+            }
+            #[cfg(feature = "native")]
+            if state.disk.enabled {
+                state.disk.revoke(_services);
             }
             state.cache.clear();
             state.blocked_until = 0;
@@ -251,7 +265,12 @@ impl Cache {
                         })
                         .await
                         .unwrap_or(Err(FixtureError::Transport));
-                    lease.finish(&services, result, now)
+                    let outcome = lease.finish(&services, result, now);
+                    #[cfg(feature = "native")]
+                    if outcome.is_ok() {
+                        lease.save(&services).await;
+                    }
+                    outcome
                 }
             }
         }
@@ -352,17 +371,7 @@ impl State {
                 }
             }
         }
-        if !self.cache.contains_key(window)
-            && self.cache.len() == MAX_CACHED_WINDOWS
-            && let Some(key) = self
-                .cache
-                .iter()
-                .min_by_key(|(_, value)| value.fetched_at)
-                .map(|(key, _)| key.clone())
-        {
-            self.cache.remove(&key);
-        }
-        self.cache.insert(
+        self.insert(
             window.clone(),
             Entry {
                 records,
@@ -373,6 +382,20 @@ impl State {
         );
         self.failures = 0;
         Ok(self.snapshot(window, now))
+    }
+
+    fn insert(&mut self, window: FixtureWindow, entry: Entry) {
+        if !self.cache.contains_key(&window)
+            && self.cache.len() == MAX_CACHED_WINDOWS
+            && let Some(key) = self
+                .cache
+                .iter()
+                .min_by_key(|(_, value)| value.fetched_at)
+                .map(|(key, _)| key.clone())
+        {
+            self.cache.remove(&key);
+        }
+        self.cache.insert(window, entry);
     }
 }
 

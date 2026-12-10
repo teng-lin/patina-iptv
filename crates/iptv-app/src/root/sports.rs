@@ -655,6 +655,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             } else {
                 Vec::new()
             };
+            runtime.restore_sports_fixtures(&windows, now).await;
+            if token.is_canceled() || !ui.is_live() {
+                return;
+            }
             let mut remaining = windows.len();
             publish(
                 runtime.query_sports(window, now, control()).await,

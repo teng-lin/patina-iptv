@@ -18,6 +18,7 @@ native = ["dep:iptv-net", "iptv-sync/native", "dep:getrandom", "tokio/fs", "toki
 test-support = ["iptv-net?/test-support"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 iptv-core.workspace = true
 iptv-library.workspace = true
 iptv-guide.workspace = true

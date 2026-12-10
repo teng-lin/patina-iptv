@@ -11,19 +11,25 @@ pub use evidence::{
 };
 
 /// Patina's identity for one fixture, stable across verified corrections.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct EventKey(pub String);
 
 /// Canonical identity for a league, independent of fixture provider.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct LeagueKey(pub String);
 
 /// Canonical identity for a team, independent of the viewer's lineup.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct TeamKey(pub String);
 
 /// A team's display data and its stable canonical key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Team {
     /// Canonical identity used for grouping, focus and preferences.
     pub key: TeamKey,
@@ -34,10 +40,27 @@ pub struct Team {
 }
 
 /// A valid, non-empty half-open interval of Unix seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "(i64, i64)", into = "(i64, i64)")]
 pub struct Interval {
     start: i64,
     end: i64,
+}
+
+impl TryFrom<(i64, i64)> for Interval {
+    type Error = &'static str;
+
+    fn try_from((start, end): (i64, i64)) -> Result<Self, Self::Error> {
+        Self::new(start, end).ok_or("invalid time interval")
+    }
+}
+
+impl From<Interval> for (i64, i64) {
+    fn from(interval: Interval) -> Self {
+        (interval.start, interval.end)
+    }
 }
 
 impl Interval {
@@ -73,7 +96,7 @@ impl Interval {
 }
 
 /// Normalized coarse game status across sports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EventStatus {
     /// Expected to start as scheduled.
     Scheduled,
@@ -90,7 +113,7 @@ pub enum EventStatus {
 }
 
 /// Discovered sports fixture, regardless of whether a local feed carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Event {
     /// Stable fixture identity.
     pub key: EventKey,
@@ -107,7 +130,9 @@ pub struct Event {
 }
 
 /// Provider-local event identity, including sport and league namespaces.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct FixtureRef {
     /// Configured provider identity.
     pub provider: String,
@@ -120,7 +145,7 @@ pub struct FixtureRef {
 }
 
 /// Scheduled broadcaster information that may help locate a local airing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BroadcastOffer {
     /// Network or service brand.
     pub network: String,

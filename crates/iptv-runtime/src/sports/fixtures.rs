@@ -77,7 +77,7 @@ pub enum FixtureConsent {
 }
 
 /// What this response can establish about the selected window.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FixtureCoverage {
     /// No approved provider for the window and owner.
     #[default]
@@ -93,7 +93,7 @@ pub enum FixtureCoverage {
 }
 
 /// Which participant a fixture source marked home or away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Role {
     /// Source identifies the host team.
     Home,
@@ -104,7 +104,7 @@ pub enum Role {
 }
 
 /// A discovered logo reference. The host needs independent rights and transport policy to use it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogoCandidate {
     /// Identity of the team with this suggested mark.
     pub team: TeamKey,
@@ -115,7 +115,7 @@ pub struct LogoCandidate {
 }
 
 /// One source-scoped observation. No lineup or credentials enter these records.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FixtureRecord {
     /// Upstream identity within a provider, sport and league.
     pub identity: FixtureRef,
@@ -357,7 +357,9 @@ impl Runtime {
     pub fn set_sports_fixture_consent(&self, consent: FixtureConsent) {
         if self.services().is_current() {
             let enabled = self.sports_state().fixtures.enabled();
-            self.sports_state().fixtures.consent(consent);
+            self.sports_state()
+                .fixtures
+                .consent(consent, &self.services());
             if enabled && consent == FixtureConsent::Disabled {
                 self.sports_state().reminders.retire();
             }
@@ -380,6 +382,17 @@ impl Runtime {
         } else {
             Vec::new()
         }
+    }
+
+    /// Restores retained public fixture data before a Sports query.
+    pub async fn restore_sports_fixtures(&self, windows: &[FixtureWindow], now: i64) {
+        #[cfg(feature = "native")]
+        self.sports_state()
+            .fixtures
+            .restore(windows, now, &self.services())
+            .await;
+        #[cfg(not(feature = "native"))]
+        let _ = (windows, now);
     }
 
     /// Refreshes this exact fixture window through its owner-approved configured source.

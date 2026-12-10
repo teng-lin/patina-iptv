@@ -606,13 +606,15 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         ("champions-league", "soccer/uefa.champions", ""),
         ("world-cup", "soccer/fifa.world", ""),
     ];
-    let (_directory, owner, _executor) = runtime();
+    let (directory, owner, _executor) = runtime();
     let adapter = super::espn::Espn::for_loopback(
         &crate::native::network::NativeNetwork,
         owner.services(),
         address,
     );
-    allow(&owner, adapter);
+    owner.sports_state().fixtures.install(Arc::new(adapter));
+    owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+    owner.set_sports_fixtures_visible(true);
     assert!(
         owner.configure_espn_sports(),
         "existing synthetic setup wins"
@@ -686,7 +688,7 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
     assert_eq!(record.directory_logos[0].variant.as_deref(), Some("dark"));
 
     let nfl = FixtureWindow::new(LeagueKey("nfl".into()), window().interval()).unwrap();
-    let other = block_on_ui(owner.refresh_sports_fixtures(nfl, NOW)).unwrap();
+    let other = block_on_ui(owner.refresh_sports_fixtures(nfl.clone(), NOW)).unwrap();
     assert_eq!(other.coverage, FixtureCoverage::Partial);
     let football = &other.records[0];
     assert_eq!(football.identity.sport, "football");
@@ -718,8 +720,41 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         Interval::new(NOW + 300, NOW + ONE_DAY - 300).unwrap(),
     )
     .unwrap();
-    let second = block_on_ui(owner.refresh_sports_fixtures(scope, NOW + 1)).unwrap();
+    let second = block_on_ui(owner.refresh_sports_fixtures(scope.clone(), NOW + 1)).unwrap();
     assert_eq!(first.records, second.records);
+
+    assert!(owner.flush_files(Duration::from_secs(3)));
+    drop(owner);
+    let restarted = Runtime::new(Ports::new(directory.path().into(), |_| {
+        Ok(DatabaseKey::from_bytes([0x36; 32]))
+    }));
+    restarted.start_services();
+    let adapter = super::espn::Espn::for_loopback(
+        &crate::native::network::NativeNetwork,
+        restarted.services(),
+        address,
+    );
+    restarted.sports_state().fixtures.install(Arc::new(adapter));
+    restarted.set_sports_fixture_consent(FixtureConsent::OptedIn);
+    restarted.set_sports_fixtures_visible(true);
+    let scopes = [scope.clone(), window(), nfl];
+    block_on_ui(restarted.restore_sports_fixtures(&scopes, NOW + 2));
+    let cached = restarted.cached_sports_fixtures(&scope, NOW + 2);
+    assert_eq!(cached.coverage, FixtureCoverage::Partial);
+    assert_eq!(cached.records, first.records);
+    let reused = block_on_ui(restarted.refresh_sports_fixtures(scope.clone(), NOW + 2)).unwrap();
+    assert_eq!(reused, cached);
+    let overlapping = restarted.cached_sports_fixtures(&window(), NOW + 2);
+    assert_eq!(overlapping.coverage, FixtureCoverage::Stale);
+    assert_eq!(
+        overlapping.records[0].directory_logos,
+        record.directory_logos
+    );
+    assert!(overlapping.records[0].event.scores.is_none());
+    restarted.set_sports_fixture_consent(FixtureConsent::Disabled);
+    assert!(restarted.flush_files(Duration::from_secs(3)));
+    assert!(!directory.path().join("sports-espn-nba.json").exists());
+    assert!(!directory.path().join("sports-espn-nfl.json").exists());
 
     let requests = server.join().unwrap();
     for (_, path, group) in leagues {
@@ -759,7 +794,7 @@ fn backward_clock_forces_refresh_and_partial_history_has_a_retention_limit() {
     let refresh = |now| executor.block_on(owner.refresh_sports_fixtures(window(), now));
     assert_eq!(refresh(NOW).unwrap().records.len(), 1);
     assert_eq!(refresh(NOW - 1).unwrap().observed_at, Some(NOW - 1));
-    let after_retention = NOW + 7 * ONE_DAY;
+    let after_retention = NOW + 14 * ONE_DAY;
     let updated = refresh(after_retention).unwrap();
     assert_eq!(updated.coverage, FixtureCoverage::Partial);
     assert!(updated.records.is_empty());
