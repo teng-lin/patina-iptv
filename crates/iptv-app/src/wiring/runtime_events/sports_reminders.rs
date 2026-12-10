@@ -167,8 +167,12 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
     };
     // An earlier notification can be opened after its kickoff was corrected.
     // The non-reused reminder key identifies the saved fixture, not a channel.
+    let current_key = snapshot
+        .links
+        .canonical(&saved.event)
+        .unwrap_or(&saved.event);
     let available = snapshot.events.iter().any(|event| {
-        event.key == saved.event && event.status != iptv_core::sports::EventStatus::Canceled
+        &event.key == current_key && event.status != iptv_core::sports::EventStatus::Canceled
     });
     if available
         && ui.is_live()

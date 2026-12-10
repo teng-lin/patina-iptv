@@ -666,7 +666,7 @@ impl SportsStore {
                 .hooks
                 .with(|hooks| (hooks.reminders)())
                 .into_iter()
-                .find(|reminder| &reminder.event == key)
+                .find(|reminder| snapshot.canonical(&reminder.event) == key)
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Cancel(reminder.key)));
             } else if is_upcoming(&event, now)
