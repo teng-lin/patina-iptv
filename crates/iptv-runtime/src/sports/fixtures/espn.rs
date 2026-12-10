@@ -24,7 +24,8 @@ pub(super) const PROVIDER: &str = "espn";
 const MAX_CONCURRENT: usize = 2;
 const MAX_DAILY_RECORDS: usize = 64;
 const MAX_DAYS: usize = 20;
-const MAX_CACHED_DAYS: usize = 40;
+// An eight-day browsing window spans at most eleven UTC dates after padding.
+const EXPANDED_LEAGUE_CACHED_DAYS: usize = 12;
 const TEAMS_LIMIT: usize = 40;
 const TEAMS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const TEAMS_RETRY: Duration = Duration::from_secs(15 * 60);
@@ -47,7 +48,7 @@ pub(super) struct Espn {
 struct State {
     epoch: u64,
     blocked_until: Option<Instant>,
-    cached: BTreeMap<ScoreboardDay, CachedDay>,
+    cached: BTreeMap<&'static str, BTreeMap<NaiveDate, CachedDay>>,
     loading: BTreeMap<ScoreboardDay, Arc<AsyncMutex<()>>>,
     teams: BTreeMap<&'static str, DirectoryEntry>,
 }
@@ -155,7 +156,10 @@ impl Espn {
             let state = self.state();
             state.check(epoch, cancel)?;
             let now = Instant::now();
-            if let Some(entry) = state.cached.get(&key)
+            if let Some(entry) = state
+                .cached
+                .get(league.key)
+                .and_then(|days| days.get(&date))
                 && now.duration_since(entry.observed) < entry.ttl
             {
                 return Ok(entry.records.clone());
@@ -171,15 +175,7 @@ impl Espn {
             .and_then(|interval| FixtureWindow::new(LeagueKey(league.key.to_owned()), interval))
             .ok_or(FixtureError::InvalidResponse)?;
         let body = self
-            .json(
-                endpoint,
-                format!(
-                    "/scoreboard?dates={}&limit={MAX_DAILY_RECORDS}",
-                    date.format("%Y%m%d")
-                ),
-                epoch,
-                cancel,
-            )
+            .json(endpoint, scoreboard_path(endpoint, date), epoch, cancel)
             .await?;
         let batch = parse_scoreboard_for(&body, &window, PROVIDER, false)?;
         if batch.records.len() > MAX_DAILY_RECORDS {
@@ -197,7 +193,8 @@ impl Espn {
         let mut state = self.state();
         state.check_epoch(epoch, cancel)?;
         state.cache(
-            key,
+            league,
+            date,
             CachedDay {
                 records: records.clone(),
                 observed: Instant::now(),
@@ -254,6 +251,18 @@ impl Espn {
     }
 }
 
+fn scoreboard_path(endpoint: &EspnLeague, date: NaiveDate) -> String {
+    let mut path = format!(
+        "/scoreboard?dates={}&limit={MAX_DAILY_RECORDS}",
+        date.format("%Y%m%d")
+    );
+    if let Some(group) = endpoint.scoreboard_group {
+        use std::fmt::Write as _;
+        write!(path, "&groups={group}").expect("writing to a String");
+    }
+    path
+}
+
 impl State {
     fn check_epoch(&self, epoch: u64, cancel: &CancelToken) -> Result<(), FixtureError> {
         if self.epoch != epoch || cancel.is_canceled() {
@@ -278,18 +287,20 @@ impl State {
             .unwrap_or_default()
     }
 
-    fn cache(&mut self, key: ScoreboardDay, entry: CachedDay) {
-        if self.cached.len() == MAX_CACHED_DAYS
-            && !self.cached.contains_key(&key)
-            && let Some(oldest) = self
-                .cached
-                .iter()
-                .min_by_key(|(_, day)| day.observed)
-                .map(|(day, _)| *day)
+    fn cache(&mut self, league: &'static League, date: NaiveDate, entry: CachedDay) {
+        let days = self.cached.entry(league.key).or_default();
+        let limit = if league.supports_exact_team_identity() {
+            MAX_DAYS
+        } else {
+            EXPANDED_LEAGUE_CACHED_DAYS
+        };
+        if days.len() == limit
+            && !days.contains_key(&date)
+            && let Some((&oldest, _)) = days.iter().min_by_key(|(_, day)| day.observed)
         {
-            self.cached.remove(&oldest);
+            days.remove(&oldest);
         }
-        self.cached.insert(key, entry);
+        days.insert(date, entry);
     }
 }
 
@@ -429,5 +440,49 @@ impl FixtureProvider for Espn {
                 coverage: FixtureCoverage::Partial,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_league_retains_its_own_bounded_day_history() {
+        let mut state = State::default();
+        let first = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+        let now = Instant::now();
+        for league in LEAGUES
+            .iter()
+            .filter(|league| espn_league(league.key).is_some())
+        {
+            for offset in 0..MAX_DAYS as u64 {
+                let date = first.checked_add_days(Days::new(offset)).unwrap();
+                state.cache(
+                    league,
+                    date,
+                    CachedDay {
+                        records: Arc::from([]),
+                        observed: now + Duration::from_secs(offset),
+                        ttl: SCHEDULE_TTL,
+                    },
+                );
+            }
+        }
+        for league in ["nba", "nfl"] {
+            assert!(state.cached[league].contains_key(&first));
+            assert_eq!(state.cached[league].len(), MAX_DAYS);
+        }
+        for league in [
+            "mlb",
+            "ncaaf",
+            "nhl",
+            "premier-league",
+            "champions-league",
+            "world-cup",
+        ] {
+            assert!(!state.cached[league].contains_key(&first));
+            assert_eq!(state.cached[league].len(), EXPANDED_LEAGUE_CACHED_DAYS);
+        }
     }
 }

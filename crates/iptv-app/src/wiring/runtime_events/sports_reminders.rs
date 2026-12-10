@@ -28,8 +28,9 @@ pub(crate) fn bind(ui: Owner) {
     let slot: Rc<RefCell<Option<CancelToken>>> = Rc::default();
     provide_context(Refresh(Rc::clone(&slot)));
     let retired = Rc::clone(&owner);
+    let cleanup_slot = Rc::clone(&slot);
     cleanup(move || {
-        if let Some(cancel) = slot.borrow_mut().take() {
+        if let Some(cancel) = cleanup_slot.borrow_mut().take() {
             cancel.cancel();
         }
         retired.quiesce_sports_reminders();
@@ -38,9 +39,12 @@ pub(crate) fn bind(ui: Owner) {
         let _ = crate::root::shared::data_version(ui);
         let visible = lifecycle() != Lifecycle::Background;
         let ready = crate::root::shared::library_catalog_shown(ui);
-        if visible && ready {
+        if visible && ready && crate::host::sports_enabled(&owner.settings()) {
             refresh(ui);
         } else {
+            if let Some(cancel) = slot.borrow_mut().take() {
+                cancel.cancel();
+            }
             owner.quiesce_sports_reminders();
         }
     });
@@ -63,6 +67,16 @@ pub(crate) fn refresh(ui: Owner) {
         return;
     };
     let owner = crate::wiring::runtime_owner::runtime();
+    if !crate::host::sports_enabled(&owner.settings()) {
+        if let Some(cancel) = slot.borrow_mut().take() {
+            cancel.cancel();
+        }
+        owner.quiesce_sports_reminders();
+        return;
+    }
+    if ui.run(lifecycle) == Lifecycle::Background {
+        return;
+    }
     let now = crate::kit::clock::wall_unix();
     let Some(window) = window(now) else {
         return;
@@ -82,7 +96,11 @@ pub(crate) fn refresh(ui: Owner) {
         let Ok(snapshot) = owner.query_sports(window, now, control).await else {
             return;
         };
-        if !cancel.is_canceled() && ui.is_live() && ui.run(lifecycle) != Lifecycle::Background {
+        if !cancel.is_canceled()
+            && ui.is_live()
+            && crate::host::sports_enabled(&owner.settings())
+            && ui.run(lifecycle) != Lifecycle::Background
+        {
             owner.schedule_sports_reminders(&snapshot, now);
         }
     });
@@ -114,6 +132,9 @@ pub(crate) fn close(key: &ReminderKey) {
 /// this alarm exactly once and verified that this firing is still due.
 pub(super) fn due(ui: Owner, alarm: Alarm) {
     let owner = crate::wiring::runtime_owner::runtime();
+    if !crate::host::sports_enabled(&owner.settings()) {
+        return;
+    }
     let now = crate::kit::clock::wall_unix();
     let Some(window) = window(now) else {
         return;
@@ -126,6 +147,7 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
             return;
         };
         if !ui.is_live()
+            || !crate::host::sports_enabled(&owner.settings())
             || ui.run(lifecycle) == Lifecycle::Background
             || event.interval.map(Interval::start) != Some(alarm.kickoff)
         {
@@ -138,8 +160,12 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
             title
         };
         let kickoff = crate::kit::clock::label(alarm.kickoff, now);
-        let notification = Notification::new(notification_id(&alarm.key), &title, &kickoff);
-        if !show_notification(notification).await && ui.is_live() {
+        let id = notification_id(&alarm.key);
+        let notification = Notification::new(&id, &title, &kickoff);
+        let shown = show_notification(notification).await;
+        if !crate::host::sports_enabled(&owner.settings()) {
+            close_notification(id);
+        } else if !shown && ui.is_live() {
             ui.run(|| crate::kit::toast::notify_on(0, &format!("{title} · {kickoff}")));
         }
     });
@@ -147,6 +173,9 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
 
 async fn open_saved(ui: Owner, key: ReminderKey) {
     let owner = crate::wiring::runtime_owner::runtime();
+    if !crate::host::sports_enabled(&owner.settings()) {
+        return;
+    }
     let now = crate::kit::clock::wall_unix();
     let Some(window) = window(now) else {
         return;
@@ -181,6 +210,7 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
                 .any(|item| item.key == key && item.event == saved.event)
         })
         && ui.is_live()
+        && crate::host::sports_enabled(&owner.settings())
     {
         ui.run(|| crate::root::sports::open_reminder(ui, snapshot, &saved.event));
     }

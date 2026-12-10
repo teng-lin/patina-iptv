@@ -596,6 +596,16 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
     ]}]}]})
     .to_string();
     let address = server.local_addr().unwrap();
+    let leagues = [
+        ("nba", "basketball/nba", ""),
+        ("nfl", "football/nfl", ""),
+        ("mlb", "baseball/mlb", ""),
+        ("ncaaf", "football/college-football", "&groups=80"),
+        ("nhl", "hockey/nhl", ""),
+        ("premier-league", "soccer/eng.1", ""),
+        ("champions-league", "soccer/uefa.champions", ""),
+        ("world-cup", "soccer/fifa.world", ""),
+    ];
     let (_directory, owner, _executor) = runtime();
     let adapter = super::espn::Espn::for_loopback(&crate::native::network::NativeNetwork, address);
     allow(&owner, adapter);
@@ -603,19 +613,16 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         owner.configure_espn_sports(),
         "existing synthetic setup wins"
     );
-    let enabled: BTreeSet<_> = owner
+    let enabled: Vec<_> = owner
         .sports_fixture_windows(window().interval())
         .into_iter()
         .map(|scope| scope.league().0.clone())
         .collect();
-    assert_eq!(
-        enabled,
-        BTreeSet::from(["nba".to_owned(), "nfl".to_owned()])
-    );
+    assert_eq!(enabled, leagues.map(|(key, _, _)| key.to_owned()));
 
     let server = std::thread::spawn(move || {
         let mut requests = std::collections::BTreeSet::new();
-        for _ in 0..8 {
+        for _ in 0..4 * leagues.len() {
             let (mut peer, _) = server.accept().unwrap();
             peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut lines = BufReader::new(&peer).lines();
@@ -688,6 +695,20 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
             .ends_with("/high-plains.png")
     );
 
+    for &(league, _, _) in &leagues[2..] {
+        let league = LeagueKey(league.to_owned());
+        let scope = FixtureWindow::new(league.clone(), window().interval()).unwrap();
+        let expanded = block_on_ui(owner.refresh_sports_fixtures(scope, NOW)).unwrap();
+        assert_eq!(expanded.coverage, FixtureCoverage::Partial);
+        assert_eq!(expanded.records.len(), 1);
+        let event = &expanded.records[0].event;
+        assert_eq!(event.league, league);
+        assert_ne!(event.key, record.event.key);
+        assert!(event.participants.iter().all(|team| {
+            team.key.0.starts_with("fixture:espn:") && team.key.0.contains(&league.0)
+        }));
+    }
+
     let scope = FixtureWindow::new(
         window().league().clone(),
         Interval::new(NOW + 300, NOW + ONE_DAY - 300).unwrap(),
@@ -697,10 +718,12 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
     assert_eq!(first.records, second.records);
 
     let requests = server.join().unwrap();
-    for path in ["basketball/nba", "football/nfl"] {
+    for (_, path, group) in leagues {
         for date in ["20261106", "20261107", "20261108"] {
             assert!(requests.iter().any(|request| {
-                request.contains(&format!("/sports/{path}/scoreboard?dates={date}&limit=64 "))
+                request.contains(&format!(
+                    "/sports/{path}/scoreboard?dates={date}&limit=64{group} "
+                ))
             }));
         }
         assert!(

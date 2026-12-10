@@ -24,6 +24,8 @@ pub struct EspnLeague {
     pub league: &'static str,
     /// Enables schedule discovery for this endpoint after viewer consent.
     pub discovery_enabled: bool,
+    /// Optional competition group in the scoreboard query.
+    pub scoreboard_group: Option<u16>,
 }
 
 /// Stable league metadata. Display surfaces translate league names separately.
@@ -61,6 +63,7 @@ const fn espn(
         sport,
         league,
         discovery_enabled,
+        scoreboard_group: None,
     })
 }
 
@@ -89,16 +92,26 @@ pub const LEAGUES: &[League] = &[
         name: key("MLB"),
         aliases: &["mlb", "major league baseball"],
         team_aliases: None,
-        espn: espn("baseball", "mlb", false),
+        espn: espn("baseball", "mlb", true),
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
     },
     League {
         key: "ncaaf",
         name: key("College football"),
-        aliases: &["ncaaf", "college football"],
+        aliases: &[
+            "ncaa college football",
+            "ncaa football",
+            "ncaaf",
+            "college football",
+        ],
         team_aliases: None,
-        espn: espn("football", "college-football", false),
+        espn: Some(EspnLeague {
+            sport: "football",
+            league: "college-football",
+            discovery_enabled: true,
+            scoreboard_group: Some(80),
+        }),
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
     },
@@ -107,8 +120,26 @@ pub const LEAGUES: &[League] = &[
         name: key("NHL"),
         aliases: &["nhl", "national hockey league"],
         team_aliases: None,
-        espn: espn("hockey", "nhl", false),
+        espn: espn("hockey", "nhl", true),
         typical_minutes: 150,
+        shape: EventShape::TeamMatch,
+    },
+    League {
+        key: "premier-league",
+        name: key("Premier League"),
+        aliases: &["english premier league", "premier league", "epl"],
+        team_aliases: None,
+        espn: espn("soccer", "eng.1", true),
+        typical_minutes: 120,
+        shape: EventShape::TeamMatch,
+    },
+    League {
+        key: "champions-league",
+        name: key("UEFA Champions League"),
+        aliases: &["uefa champions league"],
+        team_aliases: None,
+        espn: espn("soccer", "uefa.champions", true),
+        typical_minutes: 120,
         shape: EventShape::TeamMatch,
     },
     League {
@@ -116,7 +147,7 @@ pub const LEAGUES: &[League] = &[
         name: key("FIFA World Cup"),
         aliases: &["fifa world cup"],
         team_aliases: None,
-        espn: espn("soccer", "fifa.world", false),
+        espn: espn("soccer", "fifa.world", true),
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
     },

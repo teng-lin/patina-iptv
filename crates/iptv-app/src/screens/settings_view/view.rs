@@ -167,6 +167,7 @@ fn pages(store: SettingsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
         .estimated_item_size(list_rows::pitch(size, ROW))
         .element_ref(&list)
         .w(move || size.px(PAGES_W))
+        .max_w(percentage(0.42))
 }
 
 fn rows_list(

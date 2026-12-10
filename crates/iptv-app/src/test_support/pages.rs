@@ -49,6 +49,7 @@ enum State {
     SportsLogos,
     SportsLargeText,
     SettingsGeneral,
+    SettingsSports,
     SettingsFontSize,
     SettingsClearHistory,
     SyncImport,
@@ -56,7 +57,7 @@ enum State {
 }
 
 /// Every page state by name, in the order [`page_state_names`] lists them.
-const STATES: [(&str, State); 14] = [
+const STATES: [(&str, State); 15] = [
     ("vod-empty", State::VodEmpty),
     ("vod-loaded", State::VodLoaded),
     ("vod-error", State::VodError),
@@ -67,6 +68,7 @@ const STATES: [(&str, State); 14] = [
     ("sports-guide-logos", State::SportsLogos),
     ("sports-guide-large-text", State::SportsLargeText),
     ("settings-general", State::SettingsGeneral),
+    ("settings-sports", State::SettingsSports),
     ("settings-font-size", State::SettingsFontSize),
     ("settings-clear-history", State::SettingsClearHistory),
     ("sync-import", State::SyncImport),
@@ -167,7 +169,10 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                     sports_page::mount(kit, touch, matches!(state, State::SportsLogos))
                         .into_element()
                 }
-                State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
+                State::SettingsGeneral
+                | State::SettingsSports
+                | State::SettingsFontSize
+                | State::SettingsClearHistory => {
                     mount_settings(state, settings, tasks, kit, touch).into_element()
                 }
                 State::SyncImport | State::SyncShare => {
@@ -282,6 +287,14 @@ fn mount_settings(
     );
     store.open();
     match state {
+        State::SettingsSports => {
+            let sports = store
+                .shown_pages()
+                .iter()
+                .position(|page| *page == "sports")
+                .expect("the fixture offers Sports");
+            store.tap_page(sports);
+        }
         State::SettingsFontSize => {
             let appearance = store
                 .shown_pages()

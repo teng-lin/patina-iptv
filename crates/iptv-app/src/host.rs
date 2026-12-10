@@ -30,6 +30,23 @@ pub(crate) use web::*;
 
 use iptv_core::capabilities::{Host, Platform};
 
+pub(crate) fn sports_supported() -> bool {
+    !is_tui_mode() && (DESKTOP || ANDROID || IPAD)
+}
+
+pub(crate) fn sports_enabled(settings: &iptv_settings::Settings) -> bool {
+    use iptv_settings::{Target, Value, keys::SPORTS_ENABLED};
+
+    sports_supported()
+        && match settings.stored(SPORTS_ENABLED.as_str(), &Target::Global) {
+            Some(Value::Bool(enabled)) => *enabled,
+            _ => {
+                cfg!(feature = "sports-hub")
+                    || std::env::var_os("PATINA_SPORTS_HUB").is_some_and(|enabled| enabled == "1")
+            }
+        }
+}
+
 /// The firewall CLI detected on Linux desktops for AirPlay setup hints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LinuxFirewall {

@@ -42,6 +42,7 @@ pub fn page(key: &str) -> &'static str {
         "parental" => tr("Parental control"),
         "other" => tr("Other"),
         "advanced" => tr("Advanced"),
+        "sports" => tr("Sports"),
         "about" => tr("About"),
         _ => "",
     }
@@ -74,6 +75,7 @@ pub fn section(section: Section) -> &'static str {
         Section::Parental => tr("Parental control"),
         Section::Remote => tr("Remote control"),
         Section::Vod => tr("Movies and series"),
+        Section::Sports => tr("Sports"),
         Section::About => tr("About"),
     }
 }
@@ -162,6 +164,8 @@ pub fn label(key: &str) -> &'static str {
         "general.check_updates" => tr("Check for updates"),
         "general.about" => tr("About this app"),
         "about.privacy_policy" => tr("Privacy policy"),
+        "sports.enabled" => tr("Sports Hub"),
+        "guide.espn_fixtures" => tr("Enable fixture data"),
         "playlists.include_live" => tr("Live channels"),
         "playlists.include_vod" => tr("Movies and series"),
         "playlists.max_connections" => tr("Streams at once"),

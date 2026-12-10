@@ -447,6 +447,8 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
         ("vod.card_style", choice(&c::CARD_STYLE, "poster"), GL, ""),
         ("vod.sort", choice(&c::VOD_SORT, "name"), PL, ""),
         ("vod.autoplay_next_episode", boolean(true), GL, ""),
+        // Sports.
+        ("sports.enabled", boolean(false), GL, ""),
     ]
 }
 

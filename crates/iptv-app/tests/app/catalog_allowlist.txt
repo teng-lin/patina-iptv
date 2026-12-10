@@ -14,6 +14,7 @@ iptv-core/src/sports/leagues.rs	association football
 iptv-core/src/sports/leagues.rs	atp tennis
 iptv-core/src/sports/leagues.rs	atp tour
 iptv-core/src/sports/leagues.rs	college football
+iptv-core/src/sports/leagues.rs	english premier league
 iptv-core/src/sports/leagues.rs	fifa world cup
 iptv-core/src/sports/leagues.rs	formula 1
 iptv-core/src/sports/leagues.rs	formula one
@@ -22,10 +23,14 @@ iptv-core/src/sports/leagues.rs	national basketball association
 iptv-core/src/sports/leagues.rs	national football league
 iptv-core/src/sports/leagues.rs	national hockey league
 iptv-core/src/sports/leagues.rs	nba basketball
+iptv-core/src/sports/leagues.rs	ncaa college football
+iptv-core/src/sports/leagues.rs	ncaa football
 iptv-core/src/sports/leagues.rs	nfl football
 iptv-core/src/sports/leagues.rs	olympic games
 iptv-core/src/sports/leagues.rs	pga golf
 iptv-core/src/sports/leagues.rs	pga tour
+iptv-core/src/sports/leagues.rs	premier league
+iptv-core/src/sports/leagues.rs	uefa champions league
 iptv-core/src/sports/leagues.rs	wta tennis
 iptv-core/src/sports/leagues.rs	wta tour
 # Internal runtime classifier/debug labels and fixed diagnostics. Startup UI

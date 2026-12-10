@@ -1,5 +1,5 @@
 //! History, search, recordings and reminders, parental controls, remote
-//! and VOD.
+//! VOD, and Sports.
 //!
 //! Default provenance markers as in `general.rs`. The parental PIN itself
 //! is a secret, not a setting: it lives in the platform's secret store.
@@ -319,6 +319,14 @@ pub static VOD: &[Setting] = &[
         key("Continue with the next episode when one ends."),
     ),
 ];
+
+pub static SPORTS: &[Setting] = &[Setting::new(
+    Section::Sports,
+    "",
+    crate::keys::SPORTS_ENABLED.as_str(),
+    boolean(false),
+    key("Show Sports. ESPN schedules and team logos are on by default."),
+)];
 
 #[cfg(test)]
 mod tests {

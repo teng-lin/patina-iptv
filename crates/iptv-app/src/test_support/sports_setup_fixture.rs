@@ -37,8 +37,18 @@ pub(crate) fn install(runtime: &Runtime) {
         now + 12 * 3600,
         EventStatus::Scheduled,
     );
+    let college = fixture(
+        "football",
+        "ncaaf",
+        [
+            ("Copper State", "CS", "copper-state"),
+            ("Pine Tech", "PT", "pine-tech"),
+        ],
+        now + 25 * 3600,
+        EventStatus::Scheduled,
+    );
     runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-        vec![basketball, football],
+        vec![basketball, football, college],
         FixtureCoverage::Complete,
     ))));
 }

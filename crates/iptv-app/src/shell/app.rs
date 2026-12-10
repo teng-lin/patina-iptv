@@ -1087,28 +1087,30 @@ fn ui_layers(
             }
         })
         .child(guide_layer(ui))
-        .child(crate::root::sports::store(ui).map(|store| {
-            when(
-                move || crate::root::sports::visible(ui),
-                move || {
-                    crate::screens::sports_view::layer(
-                        store,
-                        kit,
-                        touch,
-                        crate::screens::sports_view::Preview {
-                            layout: crate::root::guide::guide_header_now,
-                            playing: move || crate::root::player::can_return(ui),
-                            label: move || {
-                                crate::root::player::playing(ui)
-                                    .map(crate::channel_name)
-                                    .unwrap_or_default()
+        .child(dynamic(move || {
+            crate::root::sports::store(ui).map(|store| {
+                when(
+                    move || crate::root::sports::visible(ui),
+                    move || {
+                        crate::screens::sports_view::layer(
+                            store,
+                            kit,
+                            touch,
+                            crate::screens::sports_view::Preview {
+                                layout: crate::root::guide::guide_header_now,
+                                playing: move || crate::root::player::can_return(ui),
+                                label: move || {
+                                    crate::root::player::playing(ui)
+                                        .map(crate::channel_name)
+                                        .unwrap_or_default()
+                                },
+                                fixture: None,
                             },
-                            fixture: None,
-                        },
-                        move || Overlay::Sports.accessibility_covered(ui),
-                    )
-                },
-            )
+                            move || Overlay::Sports.accessibility_covered(ui),
+                        )
+                    },
+                )
+            })
         }))
         .child(
             // Made again when live video turns into a replay or back: only

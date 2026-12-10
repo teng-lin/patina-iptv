@@ -55,6 +55,7 @@ pub const WIRED: &[&str] = &[
     "catchup.timebar_step",
     "search.show_history",
     "playback.afr",
+    keys::SPORTS_ENABLED.as_str(),
 ];
 
 /// The commands the app runs (`settings_view::run`).
@@ -236,6 +237,9 @@ fn by_device(device: Device, key: &str) -> Option<Offer> {
 /// (Android), and picture in picture on leaving only on an Android phone
 /// or tablet whose host reported the window (`pip::offers_on_leave`): never on a TV.
 pub fn offer(device: Device, key: &str) -> Offer {
+    if key == keys::SPORTS_ENABLED.as_str() && !crate::host::sports_supported() {
+        return Offer::Hidden;
+    }
     // Commands belong to each playlist’s Guide data screen.
     if matches!(key, "epg.add_source" | "epg.update_now" | "epg.clear") {
         return Offer::Hidden;
@@ -470,6 +474,15 @@ mod tests {
         for device in devices() {
             let offer = |key| offer(device, key);
             assert_eq!(offer("epg.update"), Offer::Active);
+            assert_eq!(
+                offer(keys::SPORTS_ENABLED.as_str()),
+                if crate::host::sports_supported() {
+                    Offer::Active
+                } else {
+                    Offer::Hidden
+                }
+            );
+            assert_eq!(offer(keys::SPORTS_ESPN_FIXTURES.as_str()), Offer::Hidden);
             // Retired from Settings (#469): launch checks run by default.
             assert_eq!(offer("general.app_update_frequency"), Offer::Hidden);
             // Retired by #282.

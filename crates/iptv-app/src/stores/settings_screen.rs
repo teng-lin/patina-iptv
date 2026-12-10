@@ -89,6 +89,10 @@ pub(crate) const PAGES: &[Page] = &[
         parts: &[Part::Advanced],
     },
     Page {
+        key: "sports",
+        parts: &[Part::Section(Section::Sports)],
+    },
+    Page {
         key: "about",
         parts: &[
             Part::Keys(&["general.about"]),
