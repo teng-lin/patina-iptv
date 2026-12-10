@@ -16,7 +16,8 @@ use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsStore};
 use crate::theme::BRIGHT_TEXT;
 
-const TEAM_WIDTH: f32 = 198.0;
+const TEAM_WIDTH: f32 = 310.0;
+const MAX_TEAM_WIDTH_FRACTION: f32 = 0.48;
 const MINUTE: i64 = 60;
 const VIEW_SECONDS: f32 = 4.0 * 60.0 * 60.0;
 const TICK_STEP: i64 = 30 * MINUTE;
@@ -92,14 +93,28 @@ struct Viewport {
     projection: Memo<Timeline>,
     width: Signal<f32>,
     offset: Signal<f32>,
+    grid_width: Signal<f32>,
+    team_width: Memo<Points>,
 }
 
 impl Viewport {
-    fn new(projection: Memo<Timeline>) -> Self {
+    fn new(projection: Memo<Timeline>, size: Scale) -> Self {
+        let grid_width = signal(0.0_f32);
+        let team_width = computed(move || {
+            let desired = size.text_scaled(TEAM_WIDTH);
+            let available = grid_width.get();
+            if available > 0.0 {
+                px(desired.min(available * MAX_TEAM_WIDTH_FRACTION))
+            } else {
+                px(desired)
+            }
+        });
         Self {
             projection,
             width: signal(0.0),
             offset: signal(0.0),
+            grid_width,
+            team_width,
         }
     }
 
@@ -173,7 +188,7 @@ pub(super) fn grid(
         events.with(|events| Timeline::new(store.window(), store.now(), coverage, events))
     });
     let rows = computed(move || events.with(|events| TeamRow::build(events)));
-    let viewport = Viewport::new(projection);
+    let viewport = Viewport::new(projection, size);
     let list_ref = element_ref();
     let previous = stored(None);
     effect(move || {
@@ -221,6 +236,7 @@ pub(super) fn grid(
         .test_id("sports-timeline")
         .flex_1()
         .min_h(px(0.0))
+        .on_layout(move |bounds: &Bounds<Points>| viewport.grid_width.set(bounds.size.width.0))
         .role(AccessibilityRole::Grid)
         .label(move || super::group_label(&group.get()))
         .child(ruler(store, kit, size, viewport, now_x))
@@ -230,7 +246,7 @@ pub(super) fn grid(
                     .absolute()
                     .top(px(0.0))
                     .bottom(px(0.0))
-                    .left(move || size.px(TEAM_WIDTH))
+                    .left(move || viewport.team_width.get())
                     .right(px(0.0))
                     .overflow_hidden()
                     .pointer_events(PointerEvents::None)
@@ -262,7 +278,7 @@ fn ruler(
         .h(move || px(size.whole(look::RULER_H) + look::SEPARATOR_H))
         .child(
             view()
-                .w(move || size.px(TEAM_WIDTH))
+                .w(move || viewport.team_width.get())
                 .flex_shrink_0()
                 .overflow_hidden()
                 .justify_center()
@@ -450,7 +466,7 @@ fn team_row(
         .flex_row()
         .child(
             view()
-                .w(move || size.px(TEAM_WIDTH))
+                .w(move || viewport.team_width.get())
                 .h(move || px(size.whole(ROW)))
                 .flex_shrink_0()
                 .overflow_hidden()

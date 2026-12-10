@@ -55,7 +55,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement
         (
             "east-milltown",
             ("East Bay", "EB"),
-            ("Milltown", "MT"),
+            ("Milltown City Mariners", "MT"),
             NOW + 7 * HOUR / 2,
             EventStatus::Scheduled,
             "Arena 4",
@@ -103,6 +103,16 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement
             start_over: status == EventStatus::Live,
             dismissible: true,
         });
+    }
+    if logos {
+        snapshot.events.extend((0..2).map(|index| Event {
+            key: EventKey(format!("unmatched-{index}")),
+            league: league.clone(),
+            participants: Vec::new(),
+            interval: Some(interval(NOW, NOW + HOUR)),
+            scores: None,
+            status: EventStatus::Live,
+        }));
     }
     store.publish(Some(snapshot));
     store.show();

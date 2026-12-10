@@ -70,6 +70,35 @@ fn team_rows_render_logos_and_keep_initials_for_missing_artwork() {
 }
 
 #[test]
+fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open_state(Idiom::Desktop, "sports-guide-logos");
+    let team = "Milltown City Mariners";
+    wait_text(&mut app, "sports-team-name", team);
+    let screen = app.screen();
+    assert!(!has_text(&screen, "sports-team-name", "Other sports"));
+    let nodes = screen.layout_nodes();
+    let name = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some("sports-team-name")
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text == team)
+        })
+        .unwrap()
+        .bounds;
+    let programs = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some("sports-team-programs"))
+        .unwrap()
+        .bounds;
+    assert!(name.size.width >= px(175.0));
+    assert!(name.origin.x + name.size.width <= programs.origin.x);
+}
+
+#[test]
 fn remote_skips_certified_gap_and_returns_to_the_same_game() {
     let Some(_home) = isolated!() else { return };
     let mut app = open(Idiom::Tv);

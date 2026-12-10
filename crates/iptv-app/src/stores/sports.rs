@@ -67,6 +67,14 @@ impl Snapshot {
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
         self.links.canonical(original).unwrap_or(original)
     }
+
+    fn guide_events(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter().filter(|event| {
+            // A generic guide listing without participants is not a matchup.
+            // Schedule sources can still supply real events without teams.
+            !event.participants.is_empty() || self.fixture_events.contains(&event.key)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +488,7 @@ impl SportsStore {
 
     pub(crate) fn groups(self) -> Vec<GroupKey> {
         let snapshot = self.snapshot();
-        let mut keys: BTreeSet<_> = snapshot.events.iter().map(|e| e.league.clone()).collect();
+        let mut keys: BTreeSet<_> = snapshot.guide_events().map(|e| e.league.clone()).collect();
         keys.extend(snapshot.follows.leagues.iter().cloned());
         if self.fixture_enabled() {
             keys.extend(snapshot.fixture_leagues.iter().cloned());
@@ -494,8 +502,7 @@ impl SportsStore {
         let snapshot = self.snapshot();
         let today = self.today.get();
         snapshot
-            .events
-            .iter()
+            .guide_events()
             .filter(|event| match group {
                 GroupKey::Today => event
                     .interval
@@ -534,16 +541,19 @@ impl SportsStore {
             return false;
         };
         self.show();
-        if self.focus.with(|focus| {
-            !self
-                .group_events(&focus.group)
+        let mut events = self.group_events(&self.focus().group);
+        if !events.iter().any(|candidate| candidate.key == event.key) {
+            let league = GroupKey::League(event.league.clone());
+            let league_events = self.group_events(&league);
+            if league_events
                 .iter()
                 .any(|candidate| candidate.key == event.key)
-        }) {
-            self.select_group(GroupKey::League(event.league.clone()));
+            {
+                self.select_group(league);
+                events = league_events;
+            }
         }
         let focus = self.focus();
-        let events = self.group_events(&focus.group);
         let mut containing = sports::rows(&events).into_iter().filter(|row| {
             row.events
                 .iter()
@@ -560,15 +570,16 @@ impl SportsStore {
             if focus.event.as_ref() != Some(&event.key) || focus.row.as_ref() != Some(&row.key) {
                 self.focus.update(|focus| focus.select(&row, &event));
             }
-            match source {
-                OpenEventFrom::Search(origin) => self.search_origin.set(Some(origin)),
-                OpenEventFrom::Reminder => self.search_origin.set(None),
-                OpenEventFrom::Agenda => {}
-            }
-            self.show_details(key.clone(), false);
-            return true;
+        } else if source == OpenEventFrom::Agenda {
+            return false;
         }
-        false
+        match source {
+            OpenEventFrom::Search(origin) => self.search_origin.set(Some(origin)),
+            OpenEventFrom::Reminder => self.search_origin.set(None),
+            OpenEventFrom::Agenda => {}
+        }
+        self.show_details(key.clone(), false);
+        true
     }
 
     pub(crate) fn restore_focus(self, origin: Focus) {
