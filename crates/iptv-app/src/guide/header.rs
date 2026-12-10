@@ -534,7 +534,7 @@ fn corner_back_left(inset: f32, preview_w: f32) -> f32 {
 /// Back and Left walk, the guide to its groups, the groups to the rail
 /// with its names (Search, Settings).
 fn corner_back(store: GuideStore, kit: Kit, touch: TouchHook) -> impl IntoElement {
-    let groups = move || store.focus().layout_pane() != Pane::Rail;
+    let groups = move || store.focus().layout_pane() == Pane::Guide;
     view()
         .test_id("guide-corner-back")
         .absolute()
