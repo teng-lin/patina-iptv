@@ -218,7 +218,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
-        spawn: Rc::new(|task| crate::wiring::tasks::spawn_in_app(task)),
+        spawn: Rc::new(crate::wiring::tasks::spawn_in_app),
         play: Rc::new(move |option, action| {
             let rejected_key = option.event.clone();
             let origin = owner.with(|store| store.map(SportsStore::focus));

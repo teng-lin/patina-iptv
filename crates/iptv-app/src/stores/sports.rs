@@ -109,11 +109,13 @@ pub(crate) enum OpenEventFrom {
     Reminder,
 }
 
+type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
+
 pub(crate) struct Hooks {
     pub spawn: Rc<dyn Fn(BoxFuture<()>)>,
     pub play: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub switch: Rc<dyn Fn(WatchOption)>,
-    pub playing: Rc<dyn Fn(&WatchOption) -> Option<PlaybackIntent>>,
+    pub playing: Rc<PlayingGame>,
     pub can_multiview: Rc<dyn Fn(&WatchOption) -> bool>,
     pub add_multiview: Rc<dyn Fn(WatchOption)>,
     pub can_record: Rc<dyn Fn(&WatchOption) -> bool>,
