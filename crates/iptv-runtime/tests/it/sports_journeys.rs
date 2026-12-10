@@ -25,6 +25,7 @@ const KEY: [u8; 32] = [0x65; 32];
 const ARENA: [&str; 2] = ["generated-1", "generated-2"];
 const FIRST: &str = "NBA: Northport vs Lake City";
 const NBA_BASKETBALL: &str = "NBA Basketball: Northport vs. Lake City";
+const NFL_FOOTBALL: &str = "NFL Football: Ridgefield vs. High Plains";
 const NEXT: &str = "NBA: Northport vs Summit";
 const NON_SPORT: &str = "Generated Documentary";
 
@@ -119,7 +120,7 @@ impl App {
                         start,
                         stop,
                         title,
-                        broadcast: if [FIRST, NEXT, NBA_BASKETBALL].contains(&title) {
+                        broadcast: if [FIRST, NEXT, NBA_BASKETBALL, NFL_FOOTBALL].contains(&title) {
                             Broadcast::Live
                         } else {
                             Broadcast::Unknown
@@ -679,16 +680,39 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
 
 #[test]
 fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
+    verify_partial_espn_fixture(
+        "nba",
+        "basketball",
+        NBA_BASKETBALL,
+        "NBA 7: Northport vs Lake City",
+        ["LC", "Northport"],
+    );
+    verify_partial_espn_fixture(
+        "nfl",
+        "football",
+        NFL_FOOTBALL,
+        "NFL 7: Ridgefield vs High Plains",
+        ["HP", "Ridgefield"],
+    );
+}
+
+fn verify_partial_espn_fixture(
+    league: &str,
+    sport: &str,
+    airing_title: &str,
+    channel_label: &str,
+    aliases: [&str; 2],
+) {
     use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team};
     use iptv_runtime::sports::fixtures::{
         FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
     };
 
     let mut app = App::new();
-    app.catalog.channels[1].name = "NBA 7: Northport vs Lake City".to_owned();
+    app.catalog.channels[1].name = channel_label.to_owned();
     common::replace(&mut app.store, app.source, &app.catalog);
     app.publish(
-        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), NBA_BASKETBALL)],
+        &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), airing_title)],
         [MatchKind::TvgId; 2],
         NOW,
     );
@@ -700,24 +724,26 @@ fn partial_espn_games_keep_exact_local_watch_and_name_only_hints_separate() {
         .find(|choice| choice.option.status == WatchStatus::Confirmed)
         .unwrap();
     let local_key = local_choice.option.event.clone();
-    let league = LeagueKey("nba".into());
+    let league = LeagueKey(league.into());
     let fixture = |id: &str, offset| FixtureRecord {
         identity: FixtureRef {
             provider: "espn".into(),
-            sport: "basketball".into(),
+            sport: sport.into(),
             league: league.0.clone(),
             event: id.into(),
         },
         event: Event {
             key: EventKey(id.into()),
             league: league.clone(),
-            participants: [("provider-away", "LC"), ("provider-home", "Northport")]
+            participants: ["provider-away", "provider-home"]
+                .into_iter()
+                .zip(aliases)
                 .map(|(key, name)| Team {
                     key: TeamKey(key.into()),
                     name: name.into(),
                     initials: name.into(),
                 })
-                .into(),
+                .collect(),
             interval: Interval::new(NOW + offset, NOW + 2 * HOUR + offset),
             status: EventStatus::Live,
             scores: Some([7, 12]),

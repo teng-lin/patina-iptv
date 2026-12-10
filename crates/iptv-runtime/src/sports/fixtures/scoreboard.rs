@@ -309,10 +309,10 @@ fn normalize(
         }
         (Vec::from(participants), None)
     } else {
-        let name = label(&row["name"])
-            .or_else(|| label(&row["shortName"]))
-            .or_else(|| label(&competition["name"]))?;
-        (Vec::new(), Some(name.to_owned()))
+        (
+            Vec::new(),
+            Some(non_team_label(row, competition, namespace.league.shape)?),
+        )
     };
     participants.sort_by(|first, second| {
         role_order(first.role)
@@ -372,6 +372,36 @@ fn normalize(
         logos,
         directory_logos: Vec::new(),
     })
+}
+
+fn non_team_label(row: &Value, competition: &Value, shape: EventShape) -> Option<String> {
+    if let Some(name) = label(&competition["name"]).or_else(|| label(&competition["shortName"])) {
+        return Some(name.to_owned());
+    }
+    if shape == EventShape::Draw
+        && let Some(entries) = competition["competitors"].as_array()
+    {
+        let athlete = |entry: &Value| {
+            label(&entry["athlete"]["displayName"])
+                .or_else(|| label(&entry["athlete"]["shortName"]))
+                .map(str::to_owned)
+        };
+        let matchup = match entries.as_slice() {
+            [entry] => athlete(entry),
+            [first, second] => athlete(first)
+                .zip(athlete(second))
+                .map(|(first, second)| format!("{first} vs {second}")),
+            _ => None,
+        };
+        if let Some(matchup) = matchup
+            && matchup.len() <= 160
+        {
+            return Some(matchup);
+        }
+    }
+    label(&row["name"])
+        .or_else(|| label(&row["shortName"]))
+        .map(str::to_owned)
 }
 
 fn broadcasts(competition: &Value) -> Vec<BroadcastOffer> {

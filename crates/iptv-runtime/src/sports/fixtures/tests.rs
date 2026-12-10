@@ -159,6 +159,81 @@ fn a_live_fixture_that_crosses_the_window_start_survives_discovery_and_cache() {
     assert_eq!(cached.records, batch.records);
 }
 
+#[test]
+fn non_team_observations_keep_titles_and_do_not_expand_other_leagues_coverage() {
+    use crate::sports::{SportsSnapshot, fixture_links};
+
+    let bounds = window().interval();
+    let pga = FixtureWindow::new(LeagueKey("pga".into()), bounds).unwrap();
+    let atp = FixtureWindow::new(LeagueKey("atp".into()), bounds).unwrap();
+    let nfl = FixtureWindow::new(LeagueKey("nfl".into()), bounds).unwrap();
+    let tournament = json!({
+        "id": "generated-tournament",
+        "name": "Generated Invitational",
+        "date": iso(NOW + 600),
+        "status": {"type": {"state": "pre"}}
+    });
+    let draw = json!({
+        "id": "generated-draw",
+        "date": iso(NOW + 300),
+        "name": "Generated Tournament Draw",
+        "competitions": [{
+            "id": "generated-draw-match",
+            "competitors": [
+                {"athlete": {"displayName": "Generated Player A"}},
+                {"athlete": {"displayName": "Generated Player B"}}
+            ]
+        }]
+    });
+    let tournament_data = parse_scoreboard(&json_board(vec![tournament], true), &pga).unwrap();
+    let draw_data = parse_scoreboard(&json_board(vec![draw], false), &atp).unwrap();
+    assert_eq!(tournament_data.coverage, FixtureCoverage::Complete);
+    assert_eq!(draw_data.coverage, FixtureCoverage::Partial);
+    for game in tournament_data.records.iter().chain(&draw_data.records) {
+        assert!(game.event.participants.is_empty());
+        assert!(game.event.scores.is_none());
+    }
+
+    let as_window = |scope: FixtureWindow, data: FixtureBatch| {
+        (
+            scope.league().clone(),
+            FixtureSnapshot {
+                records: data.records,
+                coverage: data.coverage,
+                observed_at: Some(NOW),
+            },
+        )
+    };
+    let mut snapshot = SportsSnapshot::default();
+    fixture_links::project(
+        &mut snapshot,
+        Observations::collect([
+            as_window(pga.clone(), tournament_data),
+            as_window(atp, draw_data),
+            (nfl.league().clone(), FixtureSnapshot::default()),
+        ]),
+        NOW,
+    );
+    assert_eq!(snapshot.fixture_coverage, FixtureCoverage::Partial);
+    assert_eq!(
+        snapshot.complete_fixture_leagues(),
+        &BTreeSet::from([pga.league().clone()])
+    );
+    let tournament = snapshot.search("Invitational")[0];
+    assert_eq!(
+        snapshot.fixture_event_label(&tournament.key),
+        Some("Generated Invitational")
+    );
+    let matchup = snapshot.search("Player B")[0];
+    assert_eq!(
+        snapshot.fixture_event_label(&matchup.key),
+        Some("Generated Player A vs Generated Player B")
+    );
+    assert!(snapshot.reminder_event_keys().contains(&tournament.key));
+    assert!(!snapshot.reminder_event_keys().contains(&matchup.key));
+    assert!(snapshot.options.is_empty());
+}
+
 struct Script(Arc<Mutex<VecDeque<Result<FixtureBatch, FixtureError>>>>);
 impl FixtureProvider for Script {
     fn fixtures(
@@ -490,7 +565,7 @@ fn mock_scoreboard_uses_bounded_public_identifiers_without_iptv_headers() {
 }
 
 #[test]
-fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
+fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
@@ -503,11 +578,21 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
     game["date"] = json!(kickoff);
     game["competitions"][0]["date"] = json!(kickoff);
     game["competitions"][0]["competitors"][1]["team"]["displayName"] = json!("Northport");
+    let mut football = game.clone();
+    football["competitions"][0]["competitors"][0]["team"]["displayName"] = json!("High Plains");
+    football["competitions"][0]["competitors"][1]["team"]["displayName"] = json!("Ridgefield");
     let scoreboard = json_board(vec![game], true);
+    let football_scoreboard = json_board(vec![football], true);
     let teams = json!({"sports": [{"leagues": [{"teams": [
         {"team": {"id": "b", "displayName": "Generated Directory City", "abbreviation": "GDC",
             "logos": [{"href": "https://art.synthetic.invalid/b-directory.png", "rel": ["dark"]}]}},
         {"team": {"id": "a", "displayName": "Northport", "abbreviation": "NP"}}
+    ]}]}]})
+    .to_string();
+    let football_teams = json!({"sports": [{"leagues": [{"teams": [
+        {"team": {"id": "b", "displayName": "High Plains", "abbreviation": "HP",
+            "logo": "https://art.synthetic.invalid/high-plains.png"}},
+        {"team": {"id": "a", "displayName": "Ridgefield", "abbreviation": "RF"}}
     ]}]}]})
     .to_string();
     let address = server.local_addr().unwrap();
@@ -518,10 +603,19 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
         owner.configure_espn_sports(),
         "existing synthetic setup wins"
     );
+    let enabled: BTreeSet<_> = owner
+        .sports_fixture_windows(window().interval())
+        .into_iter()
+        .map(|scope| scope.league().0.clone())
+        .collect();
+    assert_eq!(
+        enabled,
+        BTreeSet::from(["nba".to_owned(), "nfl".to_owned()])
+    );
 
     let server = std::thread::spawn(move || {
         let mut requests = std::collections::BTreeSet::new();
-        for _ in 0..4 {
+        for _ in 0..8 {
             let (mut peer, _) = server.accept().unwrap();
             peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut lines = BufReader::new(&peer).lines();
@@ -536,10 +630,14 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
                 assert!(!header.starts_with("cookie:"));
                 assert!(!header.starts_with("referer:"));
             }
-            let body = if request.contains("/teams?limit=40 ") {
-                teams.as_bytes()
-            } else {
-                scoreboard.as_slice()
+            let body = match (
+                request.contains("/sports/football/nfl/"),
+                request.contains("/teams?limit=40 "),
+            ) {
+                (true, true) => football_teams.as_bytes(),
+                (true, false) => football_scoreboard.as_slice(),
+                (false, true) => teams.as_bytes(),
+                (false, false) => scoreboard.as_slice(),
             };
             write!(
                 peer,
@@ -576,6 +674,20 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
     assert!(record.directory_logos[0].href.ends_with("/b-directory.png"));
     assert_eq!(record.directory_logos[0].variant.as_deref(), Some("dark"));
 
+    let nfl = FixtureWindow::new(LeagueKey("nfl".into()), window().interval()).unwrap();
+    let other = block_on_ui(owner.refresh_sports_fixtures(nfl, NOW)).unwrap();
+    assert_eq!(other.coverage, FixtureCoverage::Partial);
+    let football = &other.records[0];
+    assert_eq!(football.identity.sport, "football");
+    assert_ne!(football.event.key, record.event.key);
+    assert_eq!(football.event.participants[0].key.0, "nfl:ridgefield");
+    assert_eq!(football.event.participants[1].key.0, "nfl:high-plains");
+    assert!(
+        football.directory_logos[0]
+            .href
+            .ends_with("/high-plains.png")
+    );
+
     let scope = FixtureWindow::new(
         window().league().clone(),
         Interval::new(NOW + 300, NOW + ONE_DAY - 300).unwrap(),
@@ -585,18 +697,18 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
     assert_eq!(first.records, second.records);
 
     let requests = server.join().unwrap();
-    for date in ["20261106", "20261107", "20261108"] {
+    for path in ["basketball/nba", "football/nfl"] {
+        for date in ["20261106", "20261107", "20261108"] {
+            assert!(requests.iter().any(|request| {
+                request.contains(&format!("/sports/{path}/scoreboard?dates={date}&limit=64 "))
+            }));
+        }
         assert!(
             requests
                 .iter()
-                .any(|request| request.contains(&format!("/scoreboard?dates={date}&limit=64 ")))
+                .any(|request| request.contains(&format!("/sports/{path}/teams?limit=40 ")))
         );
     }
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("/teams?limit=40 "))
-    );
 }
 
 #[test]
