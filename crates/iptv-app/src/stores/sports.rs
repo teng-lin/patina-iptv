@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, LeagueKey, WatchOption, WatchStatus,
 };
@@ -55,17 +56,19 @@ pub(crate) enum PlaybackIntent {
     StartOver,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Control {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SportsControl {
     Details,
     Now,
     Search,
     Scores,
     Fixtures,
     AddPlaylist,
+    Refresh,
+    Next(EventKey),
 }
 
-impl Control {
+impl SportsControl {
     const ALL: [Self; 4] = [Self::Details, Self::Now, Self::Search, Self::Scores];
 }
 
@@ -73,7 +76,7 @@ impl Control {
 pub(crate) enum Pane {
     Grid,
     Groups,
-    Controls(usize),
+    Controls(SportsControl),
     Details(EventKey, Option<DetailsAction>, bool),
     StartOver(WatchOption, usize, bool),
     FixtureConsent(usize),
@@ -85,8 +88,24 @@ pub(crate) enum DetailsAction {
     Switch(WatchOption),
     Follow(SportsFollow, FollowState),
     Dismiss(WatchOption),
+    Multiview(WatchOption),
+    Reminder(ReminderEdit),
     AddPlaylist,
     Guide,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReminderEdit {
+    Add(EventKey),
+    Cancel(ReminderKey),
+}
+
+pub(crate) const REMINDER_LEAD_MINUTES: u32 = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenEventFrom {
+    Search,
+    Reminder,
 }
 
 pub(crate) struct Hooks {
@@ -94,6 +113,11 @@ pub(crate) struct Hooks {
     pub play: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub switch: Rc<dyn Fn(WatchOption)>,
     pub playing: Rc<dyn Fn(&WatchOption) -> Option<PlaybackIntent>>,
+    pub can_multiview: Rc<dyn Fn(&WatchOption) -> bool>,
+    pub add_multiview: Rc<dyn Fn(WatchOption)>,
+    pub reminders: Rc<dyn Fn() -> Vec<Reminder>>,
+    pub reminder_delivery: Rc<dyn Fn() -> Delivery>,
+    pub edit_reminder: Rc<dyn Fn(ReminderEdit)>,
     pub cancel_play: Rc<dyn Fn()>,
     pub open_search: Rc<dyn Fn()>,
     pub return_search: Rc<dyn Fn()>,
@@ -111,6 +135,11 @@ impl Default for Hooks {
             play: Rc::new(|_, _| {}),
             switch: Rc::new(|_| {}),
             playing: Rc::new(|_| None),
+            can_multiview: Rc::new(|_| false),
+            add_multiview: Rc::new(|_| {}),
+            reminders: Rc::new(Vec::new),
+            reminder_delivery: Rc::new(|| Delivery::Unavailable),
+            edit_reminder: Rc::new(|_| {}),
             cancel_play: Rc::new(|| {}),
             open_search: Rc::new(|| {}),
             return_search: Rc::new(|| {}),
@@ -143,6 +172,7 @@ pub(crate) struct SportsStore {
     fixture_only: Signal<bool>,
     fixture_supported: Signal<bool>,
     fixture_enabled: Signal<bool>,
+    search_origin: Signal<bool>,
 }
 
 impl SportsStore {
@@ -166,6 +196,7 @@ impl SportsStore {
             fixture_only: signal(false),
             fixture_supported: signal(false),
             fixture_enabled: signal(false),
+            search_origin: signal(false),
         }
     }
 
@@ -180,6 +211,7 @@ impl SportsStore {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         self.open.set(false);
         self.fixture_only.set(false);
+        self.search_origin.set(false);
         self.panel.set(Pane::Grid);
         self.hooks.with(|hooks| (hooks.return_search)());
     }
@@ -234,13 +266,26 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn controls(self) -> Vec<Control> {
-        let mut controls = Control::ALL.to_vec();
+    pub(crate) fn controls(self) -> Vec<SportsControl> {
+        let focus = self.focus();
+        let mut controls = SportsControl::ALL.to_vec();
+        if focus.event.is_none() {
+            controls[0] = SportsControl::Refresh;
+        }
+        if focus.group == GroupKey::Following
+            && let Some(event) = self
+                .group_events(&GroupKey::Following)
+                .into_iter()
+                .filter(|event| is_upcoming(event, self.now()))
+                .min_by_key(|event| event.interval.map(Interval::start))
+        {
+            controls.insert(0, SportsControl::Next(event.key));
+        }
         if self.fixture_supported() {
-            controls.push(Control::Fixtures);
+            controls.push(SportsControl::Fixtures);
         }
         if self.exploring() {
-            controls.push(Control::AddPlaylist);
+            controls.push(SportsControl::AddPlaylist);
         }
         controls
     }
@@ -369,7 +414,7 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn open_event(self, key: &EventKey) -> bool {
+    pub(crate) fn open_event(self, key: &EventKey, source: OpenEventFrom) -> bool {
         let Some(event) = self.event(key) else {
             return false;
         };
@@ -389,6 +434,7 @@ impl SportsStore {
             && let Some(event) = self.event(key)
         {
             self.focus.update(|focus| focus.select(&row, &event));
+            self.search_origin.set(source == OpenEventFrom::Search);
             self.show_details(key.clone(), false);
             return true;
         }
@@ -438,39 +484,44 @@ impl SportsStore {
         if focus.step(&sports::rows(&events), direction) {
             self.focus.set(focus);
         } else if direction == Move::Up {
-            self.panel.set(Pane::Controls(0));
+            if let Some(control) = self.controls().into_iter().next() {
+                self.panel.set(Pane::Controls(control));
+            }
         } else if direction == Move::Left {
             self.panel.set(Pane::Groups);
         }
     }
 
-    pub(crate) fn control(self, control: Control) {
+    pub(crate) fn control(self, control: SportsControl) {
         match control {
-            Control::Details => {
+            SportsControl::Details => {
                 if let Some(event) = self.focus.get_untracked().event {
                     self.show_details(event, false);
                 }
             }
-            Control::Now => {
+            SportsControl::Now => {
                 self.select_group(self.focus.get_untracked().group);
                 self.reset_pan
                     .update(|reset| *reset = reset.wrapping_add(1));
             }
-            Control::Search => self.hooks.with(|hooks| (hooks.open_search)()),
-            Control::Scores => self.scores.update(|scores| {
+            SportsControl::Search => self.hooks.with(|hooks| (hooks.open_search)()),
+            SportsControl::Scores => self.scores.update(|scores| {
                 *scores = match scores {
                     Scores::Hidden => Scores::Visible,
                     Scores::Visible => Scores::Hidden,
                 };
             }),
-            Control::Fixtures if self.fixture_enabled() => {
+            SportsControl::Fixtures if self.fixture_enabled() => {
                 self.fixture_consent(FixtureConsent::Disabled)
             }
-            Control::Fixtures => self.panel.set(Pane::FixtureConsent(0)),
-            Control::AddPlaylist => {
+            SportsControl::Fixtures => self.panel.set(Pane::FixtureConsent(0)),
+            SportsControl::AddPlaylist => {
                 self.close();
                 self.hooks.with(|hooks| (hooks.add_playlist)());
             }
+            SportsControl::Refresh if self.exploring() => self.reload(),
+            SportsControl::Refresh => self.refresh_guide(),
+            SportsControl::Next(key) => self.jump_to_next(&key),
         }
     }
 
@@ -552,10 +603,40 @@ impl SportsStore {
                 }
             })
             .collect();
+        actions.extend(
+            self.choices(key)
+                .into_iter()
+                .filter(|choice| {
+                    choice.in_schedule
+                        && choice.option.confirms_live(key, now)
+                        && (!choice.start_over || self.scores() == Scores::Visible)
+                        && self
+                            .hooks
+                            .with(|hooks| (hooks.can_multiview)(&choice.option))
+                })
+                .map(|choice| DetailsAction::Multiview(choice.option)),
+        );
         if let Some(event) = self.event(key) {
-            for team in event.participants {
+            for team in &event.participants {
                 let state = toggle_follow(snapshot.follows.teams.contains(&team.key));
-                actions.push(DetailsAction::Follow(SportsFollow::Team(team.key), state));
+                actions.push(DetailsAction::Follow(
+                    SportsFollow::Team(team.key.clone()),
+                    state,
+                ));
+            }
+            if let Some(reminder) = self
+                .hooks
+                .with(|hooks| (hooks.reminders)())
+                .into_iter()
+                .find(|reminder| &reminder.event == key)
+            {
+                actions.push(DetailsAction::Reminder(ReminderEdit::Cancel(reminder.key)));
+            } else if is_upcoming(&event, now)
+                && self.hooks.with(|hooks| (hooks.reminder_delivery)()) != Delivery::Unavailable
+            {
+                actions.push(DetailsAction::Reminder(ReminderEdit::Add(
+                    event.key.clone(),
+                )));
             }
             // Unidentified feed listings can be browsed but have no durable league target.
             if event.league.0 != "other" {
@@ -626,6 +707,11 @@ impl SportsStore {
                     }
                 }));
             }
+            DetailsAction::Multiview(option) => {
+                self.panel.set(Pane::Grid);
+                self.hooks.with(|hooks| (hooks.add_multiview)(option));
+            }
+            DetailsAction::Reminder(edit) => self.hooks.with(|hooks| (hooks.edit_reminder)(edit)),
             DetailsAction::Dismiss(option) => {
                 self.hooks.with(|hooks| (hooks.cancel_play)());
                 let key = option.event.clone();
@@ -643,7 +729,7 @@ impl SportsStore {
                 }));
             }
             DetailsAction::Guide => self.close(),
-            DetailsAction::AddPlaylist => self.control(Control::AddPlaylist),
+            DetailsAction::AddPlaylist => self.control(SportsControl::AddPlaylist),
         }
     }
 
@@ -665,6 +751,11 @@ impl SportsStore {
     pub(crate) fn back(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         match self.pane() {
+            Pane::Grid | Pane::Details(..) if self.search_origin.get_untracked() => {
+                self.search_origin.set(false);
+                self.panel.set(Pane::Grid);
+                self.hooks.with(|hooks| (hooks.return_search)());
+            }
             Pane::Grid | Pane::Controls(_) if self.exploring() => self.close(),
             Pane::Grid | Pane::Controls(_) => self.panel.set(Pane::Groups),
             Pane::Groups => self.close(),
@@ -678,8 +769,8 @@ impl SportsStore {
     pub(crate) fn key(self, action: Action) {
         match action {
             Action::Back => return self.back(),
-            Action::OpenSearch => return self.control(Control::Search),
-            Action::JumpToNow => return self.control(Control::Now),
+            Action::OpenSearch => return self.control(SportsControl::Search),
+            Action::JumpToNow => return self.control(SportsControl::Now),
             _ => {}
         }
         match self.pane() {
@@ -688,7 +779,7 @@ impl SportsStore {
                 Action::MoveRight => self.move_game(Move::Right),
                 Action::MoveUp | Action::PageUp => self.move_game(Move::Up),
                 Action::MoveDown | Action::PageDown => self.move_game(Move::Down),
-                Action::ShowMenu => self.control(Control::Details),
+                Action::ShowMenu => self.control(SportsControl::Details),
                 Action::Select => self.activate_focused(),
                 Action::ShowGroups | Action::ToggleGroups => self.panel.set(Pane::Groups),
                 _ => {}
@@ -710,18 +801,21 @@ impl SportsStore {
                 Action::MoveLeft => self.close(),
                 _ => {}
             },
-            Pane::Controls(at) => {
+            Pane::Controls(selected) => {
                 let controls = self.controls();
+                let at = controls
+                    .iter()
+                    .position(|control| control == &selected)
+                    .unwrap_or(0);
                 match action {
-                    Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::Controls(
-                        neighbor(at, controls.len(), action == Action::MoveRight),
-                    )),
-                    Action::MoveDown => self.panel.set(Pane::Grid),
-                    Action::Select => {
+                    Action::MoveLeft | Action::MoveRight => {
+                        let at = neighbor(at, controls.len(), action == Action::MoveRight);
                         if let Some(control) = controls.get(at) {
-                            self.control(*control);
+                            self.panel.set(Pane::Controls(control.clone()));
                         }
                     }
+                    Action::MoveDown => self.panel.set(Pane::Grid),
+                    Action::Select if controls.contains(&selected) => self.control(selected),
                     _ => {}
                 }
             }
@@ -807,7 +901,7 @@ fn neighbor(at: usize, count: usize, forward: bool) -> usize {
     }
 }
 
-pub(crate) fn is_upcoming(event: &Event, now: i64) -> bool {
+fn is_upcoming(event: &Event, now: i64) -> bool {
     !matches!(
         event.status,
         EventStatus::Canceled | EventStatus::Final | EventStatus::Postponed

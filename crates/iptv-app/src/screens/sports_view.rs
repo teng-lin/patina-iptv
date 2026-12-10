@@ -15,8 +15,9 @@ use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::{event_time, league_name, sport_title, watch_label};
 use crate::stores::sports::{
-    self, Control, DetailsAction, FixtureConsent, FixtureCoverage, FollowState, GuideCoverage,
-    Pane, PlaybackIntent, SportsFollow, SportsStore,
+    DetailsAction, FixtureConsent, FixtureCoverage, FollowState, GuideCoverage, Pane,
+    PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit, SportsControl, SportsFollow, SportsStore,
+    details_index,
 };
 use crate::theme::{BRIGHT_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
@@ -76,22 +77,13 @@ pub(crate) fn layer(
                         .bg(move || rgb(kit.with_theme(|theme| theme.background.window)))
                         .child(groups(store, kit, touch, size))
                         .child(
-                            view()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(when(
-                                    move || store.focus().group == GroupKey::Following,
-                                    move || next_game(store, touch, size),
-                                ))
-                                .child(
-                                    when(
-                                        move || {
-                                            !store.group_events(&store.focus().group).is_empty()
-                                        },
-                                        move || timeline::grid(store, kit, touch, size),
-                                    )
-                                    .otherwise(move || empty(store, touch, size)),
-                                ),
+                            view().flex_1().min_w(px(0.0)).child(
+                                when(
+                                    move || !store.group_events(&store.focus().group).is_empty(),
+                                    move || timeline::grid(store, kit, touch, size),
+                                )
+                                .otherwise(move || empty(store, size)),
+                            ),
                         ),
                 ),
         )
@@ -270,17 +262,17 @@ fn header(
                                 .flex_row()
                                 .flex_wrap()
                                 .gap(move || size.px(6.0))
-                                .children(store.controls().into_iter().enumerate().map(
-                                    move |(at, action)| {
-                                        control(
-                                            size,
-                                            touch,
-                                            move || control_label(action, store).to_owned(),
-                                            move || store.pane() == Pane::Controls(at),
-                                            move || store.control(action),
-                                        )
-                                    },
-                                ))
+                                .children(store.controls().into_iter().map(move |action| {
+                                    let label_action = action.clone();
+                                    let selected = action.clone();
+                                    control(
+                                        size,
+                                        touch,
+                                        move || control_label(&label_action, store),
+                                        move || store.pane() == Pane::Controls(selected.clone()),
+                                        move || store.control(action.clone()),
+                                    )
+                                }))
                         })),
                 ),
         )
@@ -330,33 +322,7 @@ fn groups(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
         })))
 }
 
-fn next_game(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
-    dynamic(move || {
-        let now = store.now();
-        let next = store
-            .group_events(&GroupKey::Following)
-            .into_iter()
-            .filter(|event| sports::is_upcoming(event, now))
-            .min_by_key(|event| event.interval.map(|time| time.start()));
-        next.map(|event| {
-            let key = event.key.clone();
-            control(
-                size,
-                touch,
-                move || {
-                    trf(
-                        "Next game · {event}",
-                        &[("event", sport_title(&event).as_str().into())],
-                    )
-                },
-                || false,
-                move || store.jump_to_next(&key),
-            )
-        })
-    })
-}
-
-fn empty(store: SportsStore, touch: TouchHook, size: Scale) -> View {
+fn empty(store: SportsStore, size: Scale) -> View {
     view()
         .test_id("sports-empty")
         .p(move || size.px(24.0))
@@ -393,29 +359,6 @@ fn empty(store: SportsStore, touch: TouchHook, size: Scale) -> View {
             };
             text.to_owned()
         }))
-        .child(
-            when(
-                move || store.exploring(),
-                move || {
-                    control(
-                        size,
-                        touch,
-                        || tr("Update fixtures").to_owned(),
-                        || false,
-                        move || store.reload(),
-                    )
-                },
-            )
-            .otherwise(move || {
-                control(
-                    size,
-                    touch,
-                    || tr("Update guide").to_owned(),
-                    || false,
-                    move || store.refresh_guide(),
-                )
-            }),
-        )
 }
 
 fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
@@ -464,7 +407,7 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 Pane::Details(key, selected, _) => {
                     let choices = store.choices(&key);
                     let actions = store.details_actions(&key);
-                    let at = sports::details_index(&actions, selected.as_ref());
+                    let at = details_index(&actions, selected.as_ref());
                     content = content.child(
                         scroll().child(
                             view()
@@ -573,22 +516,23 @@ fn control(
     size: Scale,
     touch: TouchHook,
     label: impl Fn() -> String + Clone + 'static,
-    focused: impl Fn() -> bool + Copy + 'static,
+    focused: impl Fn() -> bool + Clone + 'static,
     press: impl Fn() + 'static,
 ) -> View {
-    let mark = move || Mark::of(focused(), true);
+    let selected = focused.clone();
+    let mark = computed(move || Mark::of(focused(), true));
     view()
         .min_h(move || size.px(40.0))
         .px(move || size.px(12.0))
         .py(move || size.px(4.0))
         .justify_center()
         .rounded(px(RADIUS))
-        .bg(move || mark().bg())
+        .bg(move || mark.get().bg())
         .role(AccessibilityRole::Button)
         .label(label.clone())
         .focusable(true)
         .accessibility_state(move || AccessibilityState {
-            selected: focused(),
+            selected: selected(),
             ..Default::default()
         })
         .on_press(move || {
@@ -599,7 +543,7 @@ fn control(
             text(label)
                 .font_family(SANS)
                 .text_size(move || size.text_px(LIST_ITEM))
-                .text_color(move || mark().text()),
+                .text_color(move || mark.get().text()),
         )
 }
 
@@ -629,17 +573,31 @@ pub(super) fn group_label(group: &GroupKey) -> String {
     }
 }
 
-fn control_label(control: Control, store: SportsStore) -> &'static str {
+fn control_label(control: &SportsControl, store: SportsStore) -> String {
     match control {
-        Control::Details => tr("Game details"),
-        Control::Now => tr("Now"),
-        Control::Search => tr("Search"),
-        Control::Scores if store.scores() == Scores::Visible => tr("Hide scores"),
-        Control::Scores => tr("Show scores"),
-        Control::Fixtures if store.fixture_enabled() => tr("Disable fixture data"),
-        Control::Fixtures => tr("Enable fixture data"),
-        Control::AddPlaylist => tr("Add a playlist"),
+        SportsControl::Details => tr("Game details"),
+        SportsControl::Now => tr("Now"),
+        SportsControl::Search => tr("Search"),
+        SportsControl::Scores if store.scores() == Scores::Visible => tr("Hide scores"),
+        SportsControl::Scores => tr("Show scores"),
+        SportsControl::Fixtures if store.fixture_enabled() => tr("Disable fixture data"),
+        SportsControl::Fixtures => tr("Enable fixture data"),
+        SportsControl::AddPlaylist => tr("Add a playlist"),
+        SportsControl::Refresh if store.exploring() => tr("Update fixtures"),
+        SportsControl::Refresh => tr("Update guide"),
+        SportsControl::Next(key) => {
+            return store.event(key).map_or_else(
+                || tr("Now").to_owned(),
+                |event| {
+                    trf(
+                        "Next game · {event}",
+                        &[("event", sport_title(&event).as_str().into())],
+                    )
+                },
+            );
+        }
     }
+    .to_owned()
 }
 
 /// A lineup's free-form labels can include scores or game progress.
@@ -696,6 +654,15 @@ fn details_label(
                 FollowState::Unfollowed => trf("Unfollow {name}", args),
             }
         }
+        DetailsAction::Reminder(ReminderEdit::Add(_)) => trf(
+            "Remind me {count} minutes before kickoff",
+            &[("count", REMINDER_LEAD_MINUTES.into())],
+        ),
+        DetailsAction::Reminder(ReminderEdit::Cancel(_)) => tr("Cancel reminder").to_owned(),
+        DetailsAction::Multiview(option) => trf(
+            "Add {channel} live to multiview",
+            &[("channel", channel_name(store, option).as_str().into())],
+        ),
         DetailsAction::Dismiss(option) => trf(
             "Wrong game on {channel}",
             &[("channel", channel_name(store, option).as_str().into())],

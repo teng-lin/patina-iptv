@@ -167,23 +167,18 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
     };
     // An earlier notification can be opened after its kickoff was corrected.
     // The non-reused reminder key identifies the saved fixture, not a channel.
-    if ui.is_live()
-        && let Some(event) = snapshot.events.iter().find(|event| {
-            event.key == saved.event && event.status != iptv_core::sports::EventStatus::Canceled
-        })
+    let available = snapshot.events.iter().any(|event| {
+        event.key == saved.event && event.status != iptv_core::sports::EventStatus::Canceled
+    });
+    if available
+        && ui.is_live()
         && owner.list_sports_reminders().await.is_ok_and(|current| {
             current
                 .iter()
-                .any(|item| item.key == key && item.event == event.key)
+                .any(|item| item.key == key && item.event == saved.event)
         })
         && ui.is_live()
     {
-        ui.run(|| {
-            if crate::root::sports::open_event(ui, &event.key)
-                && let Some(store) = crate::root::sports::store(ui)
-            {
-                store.show_details(event.key.clone(), false);
-            }
-        });
+        ui.run(|| crate::root::sports::open_reminder(ui, snapshot, &saved.event));
     }
 }
