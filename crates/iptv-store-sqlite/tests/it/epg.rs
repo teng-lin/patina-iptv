@@ -23,6 +23,41 @@ fn store_with_sources() -> (Store, SourceId, SourceId) {
     (store, a, b)
 }
 
+#[test]
+fn a_specific_sports_channel_is_scoped_to_its_source_with_a_broad_query() {
+    use iptv_library::inspection::{ChannelRef, Query, SourceScope, TimeWindow};
+
+    let (mut store, first, second) = store_with_sources();
+    let catalog = common::catalog(1, 1, "generated");
+    common::replace(&mut store, first, &catalog);
+    common::replace(&mut store, second, &catalog);
+    let subject = ChannelRef {
+        source: second,
+        content: catalog.channels[0].id.clone(),
+    };
+    let mut query = Query::source(first);
+    query.scope = SourceScope::Selected(vec![first, second]);
+    let evidence = store
+        .sports_evidence(
+            &query,
+            TimeWindow {
+                from: NOW,
+                to: NOW + H,
+            },
+            NOW,
+            Some(&subject),
+            |_, _| true,
+        )
+        .unwrap()
+        .unwrap();
+    let channels: Vec<_> = evidence
+        .unlisted_channels
+        .iter()
+        .map(|(channel, ..)| channel)
+        .collect();
+    assert_eq!(channels, [&subject]);
+}
+
 fn config(id: u32, priority: i32) -> EpgSourceConfig {
     EpgSourceConfig::new(
         iptv_epg::FeedId(id),

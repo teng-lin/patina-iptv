@@ -44,12 +44,15 @@ impl Store {
             return Ok(Err(InspectionError::InvalidRequest));
         }
         self.read_snapshot(|store| {
-            let ids = match scope(store, query)? {
+            let mut ids = match scope(store, query)? {
                 Ok(value) => value,
                 Err(error) => return Ok(Err(error)),
             };
-            if channel.is_some_and(|channel| !ids.contains(&channel.source)) {
-                return Ok(Err(InspectionError::InvalidRequest));
+            if let Some(channel) = channel {
+                if !ids.contains(&channel.source) {
+                    return Ok(Err(InspectionError::InvalidRequest));
+                }
+                ids.retain(|source| *source == channel.source);
             }
             let mut output = SportsEvidence {
                 airings: Vec::new(),
