@@ -210,11 +210,17 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     crate::device_signals::report(&mut app, "phone", true, false);
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
-    let nba = "id:sports-agenda-groups >> role:tab[NBA]";
-    step(app.wait_for(nba));
-    step(app.press(nba));
-    assert!(app.screen().accessibility_state(nba).unwrap().selected);
     let schedule_only = "Schedule only · No verified local channel";
+    wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
+    let nba = "id:sports-agenda-groups >> role:tab[NBA]";
+    step(app.press(nba));
+    step(
+        app.wait_until("NBA is selected", Duration::from_secs(3), |screen| {
+            screen
+                .accessibility_state(nba)
+                .is_ok_and(|tab| tab.selected)
+        }),
+    );
     wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
