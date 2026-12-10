@@ -144,6 +144,30 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
 }
 
 #[test]
+fn fixture_only_setup_recovers_when_the_first_response_is_unavailable() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "unavailable"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    step(app.wait_for("id:sports-empty >> text:Sports fixtures are unavailable"));
+    step(app.wait_for("id:sports-screen >> role:button[Try again]"));
+    step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
+}
+
+#[test]
 fn fixture_search_opens_the_same_game_and_restores_its_result() {
     fn here() {}
     let Some(_home) = crate::isolated::run_with_env(

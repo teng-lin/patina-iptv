@@ -415,7 +415,15 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     let query_bucket = computed(move || {
         crate::root::guide::focus_now(ui);
-        now_unix().div_euclid(300)
+        let live_fixtures = store.espn_fixtures()
+            && store.fixture_enabled()
+            && store
+                .snapshot()
+                .events
+                .iter()
+                .any(|event| event.status == iptv_core::sports::EventStatus::Live);
+        let interval = if live_fixtures { 60 } else { 300 };
+        (interval, now_unix().div_euclid(interval))
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
     let fixture_visible = computed(move || visible(ui) && foreground.get());
@@ -523,6 +531,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 && let Some(fixture_window) =
                     FixtureWindow::new(LeagueKey("nba".to_owned()), window)
             {
+                if store.exploring() {
+                    ui.run(|| store.querying());
+                }
                 let _ = runtime.refresh_sports_fixtures(fixture_window, now).await;
                 if !token.is_canceled() && ui.is_live() {
                     publish(runtime.query_sports(window, now, control()).await);
@@ -563,6 +574,11 @@ fn publish_snapshot(
             iptv_presentation::sports::Coverage::Unverified
         },
         fixture_status: snapshot.fixture_coverage,
+        reminder_events: snapshot
+            .reminder_event_keys()
+            .into_iter()
+            .cloned()
+            .collect(),
         follows: snapshot.follows.clone(),
     }));
     index.set(Some(Rc::new(snapshot)));

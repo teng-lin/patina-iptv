@@ -345,7 +345,11 @@ fn empty(store: SportsStore, size: Scale) -> View {
             {
                 tr("Fixture coverage is incomplete or out of date")
             } else if store.exploring() && store.fixture_enabled() {
-                tr("Loading sports fixtures…")
+                if loading {
+                    tr("Loading sports fixtures…")
+                } else {
+                    tr("Sports fixtures are unavailable")
+                }
             } else if loading {
                 tr("Reading sports airings…")
             } else if failed || snapshot.guide == GuideCoverage::Stale {
@@ -590,6 +594,7 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
         SportsControl::Fixtures => tr("Enable fixture data"),
         SportsControl::AddPlaylist => tr("Add a playlist"),
         SportsControl::Refresh if store.exploring() => tr("Update fixtures"),
+        SportsControl::Refresh if store.exploring() => tr("Try again"),
         SportsControl::Refresh => tr("Update guide"),
         SportsControl::Next(key) => {
             return store.event(key).map_or_else(

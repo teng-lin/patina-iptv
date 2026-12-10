@@ -169,9 +169,10 @@ async fn open_saved(ui: Owner, key: ReminderKey) {
         .links
         .canonical(&saved.event)
         .unwrap_or(&saved.event);
-    let available = snapshot.events.iter().any(|event| {
-        &event.key == current_key && event.status != iptv_core::sports::EventStatus::Canceled
-    });
+    let available = snapshot.reminder_event_keys().contains(current_key)
+        && snapshot.events.iter().any(|event| {
+            &event.key == current_key && event.status != iptv_core::sports::EventStatus::Canceled
+        });
     if available
         && ui.is_live()
         && owner.list_sports_reminders().await.is_ok_and(|current| {

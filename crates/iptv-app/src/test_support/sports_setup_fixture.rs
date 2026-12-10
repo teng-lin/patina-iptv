@@ -9,8 +9,17 @@ use iptv_runtime::Runtime;
 use iptv_runtime::sports::fixtures::{FixtureCoverage, FixtureRecord, Role, SyntheticProvider};
 
 pub(crate) fn install(runtime: &Runtime) -> bool {
-    if std::env::var_os("PATINA_TEST_SPORTS_FIXTURES").is_none_or(|value| value != "1") {
-        return false;
+    let fixtures = std::env::var("PATINA_TEST_SPORTS_FIXTURES").unwrap_or_default();
+    match fixtures.as_str() {
+        "unavailable" => {
+            runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                Vec::new(),
+                FixtureCoverage::Unknown,
+            ))));
+            return true;
+        }
+        "1" => {}
+        _ => return false,
     }
     let now = crate::kit::clock::wall_unix();
     let teams = [

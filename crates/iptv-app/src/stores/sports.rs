@@ -36,6 +36,7 @@ pub(crate) struct Snapshot {
     pub guide: GuideCoverage,
     pub fixture_coverage: Coverage,
     pub fixture_status: FixtureCoverage,
+    pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub follows: SportsFollows,
 }
 
@@ -48,6 +49,7 @@ impl Default for Snapshot {
             guide: GuideCoverage::Unknown,
             fixture_coverage: Coverage::Unverified,
             fixture_status: FixtureCoverage::Unsupported,
+            reminder_events: Default::default(),
             follows: SportsFollows::default(),
         }
     }
@@ -388,6 +390,7 @@ impl SportsStore {
                 let current = Rc::make_mut(current);
                 current.guide = GuideCoverage::Stale;
                 current.fixture_coverage = Coverage::Unverified;
+                current.reminder_events.clear();
                 if current.fixture_status == FixtureCoverage::Complete {
                     current.fixture_status = FixtureCoverage::Stale;
                 }
@@ -685,6 +688,7 @@ impl SportsStore {
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Cancel(reminder.key)));
             } else if is_upcoming(&event, now)
+                && snapshot.reminder_events.contains(key)
                 && self.hooks.with(|hooks| (hooks.reminder_delivery)()) != Delivery::Unavailable
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Add(

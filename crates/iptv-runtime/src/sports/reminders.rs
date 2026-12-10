@@ -150,7 +150,7 @@ impl Runtime {
             self.sports_state().reminders.retire();
             return;
         };
-        let available = available_events(snapshot);
+        let available = snapshot.reminder_event_keys();
         let current: Vec<_> = snapshot
             .events
             .iter()
@@ -238,23 +238,27 @@ impl Runtime {
     }
 }
 
-fn available_events(snapshot: &SportsSnapshot) -> BTreeSet<&EventKey> {
-    let mut keys: BTreeSet<_> = snapshot
-        .options
-        .iter()
-        .filter_map(|choice| {
-            (choice.option.status == WatchStatus::Confirmed).then_some(&choice.option.event)
-        })
-        .collect();
-    if snapshot.fixture_coverage == FixtureCoverage::Complete {
-        keys.extend(snapshot.fixture_events.iter());
+impl SportsSnapshot {
+    /// Events with guide or fixture authority sufficient for a kickoff reminder.
+    pub fn reminder_event_keys(&self) -> BTreeSet<&EventKey> {
+        let mut keys: BTreeSet<_> = self
+            .options
+            .iter()
+            .filter_map(|choice| {
+                (choice.option.status == WatchStatus::Confirmed).then_some(&choice.option.event)
+            })
+            .collect();
+        if self.fixture_coverage == FixtureCoverage::Complete {
+            keys.extend(self.fixture_events.iter());
+        }
+        keys
     }
-    keys
 }
 
 fn current_event<'a>(snapshot: &'a SportsSnapshot, key: &EventKey) -> Option<&'a Event> {
     let key = snapshot.links.canonical(key).unwrap_or(key);
-    available_events(snapshot)
+    snapshot
+        .reminder_event_keys()
         .contains(key)
         .then(|| snapshot.events.iter().find(|event| &event.key == key))
         .flatten()
