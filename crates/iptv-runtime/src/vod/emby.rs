@@ -18,14 +18,10 @@ use iptv_providers::model::{EmbyAuth, EmbyCredentials, SourceConfig};
 use iptv_providers::{HttpRequest, HttpResponse, Secret};
 use tokio::sync::watch;
 
+use crate::model::{EMBY_SIGN_IN, EMBY_UNREACHABLE};
 use crate::network;
 use crate::store_service::Services;
 use crate::{Error, Runtime};
-
-pub const SIGN_IN: &str =
-    iptv_core::message::key("Emby sign-in expired. Edit the source and enter your password again.");
-pub const UNREACHABLE: &str =
-    iptv_core::message::key("Cannot reach the Emby server. Check the connection and try again.");
 
 const PAGE_SIZE: u32 = 200;
 const MAX_EPISODES: u32 = 20_000;
@@ -40,7 +36,7 @@ pub(super) struct Account<'a> {
 impl<'a> Account<'a> {
     pub fn new(credentials: &'a EmbyCredentials) -> Result<Self, Error> {
         let EmbyAuth::Session { user_id, token, .. } = &credentials.auth else {
-            return Err(Error::unavailable(SIGN_IN));
+            return Err(Error::unavailable(EMBY_SIGN_IN));
         };
         let api = Client::new(&credentials.server_url, &credentials.device_id)
             .map_err(|_| super::unavailable())?;
@@ -148,13 +144,13 @@ async fn request(
         .await
         .map_err(|error| {
             if matches!(error, ImportError::Network { .. }) {
-                Error::unavailable(UNREACHABLE)
+                Error::unavailable(EMBY_UNREACHABLE)
             } else {
                 super::unavailable()
             }
         })?;
     match response.status {
-        401 | 403 => Err(Error::unavailable(SIGN_IN)),
+        401 | 403 => Err(Error::unavailable(EMBY_SIGN_IN)),
         _ if response.is_success() => Ok(response),
         _ => Err(super::unavailable()),
     }
@@ -344,16 +340,26 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn reserve(&self, source: &PlaySource, key: Key, incarnation: String, reporter: Reporter) {
+    pub fn reserve(
+        &self,
+        services: &Services,
+        source: &PlaySource,
+        key: Key,
+        incarnation: String,
+        reporter: Reporter,
+    ) {
         let mut state = self.lock();
+        // The same URL already carries the same server playback session.
         state.pending.retain(|item| item.url != source.url);
         state.pending.push_back(Pending {
             url: source.url.clone(),
             title: (key, incarnation),
             reporter,
         });
-        if state.pending.len() > 16 {
-            state.pending.pop_front();
+        if state.pending.len() > 16
+            && let Some(item) = state.pending.pop_front()
+        {
+            state.schedule(services, async move { item.reporter.stop_encoding().await });
         }
     }
 

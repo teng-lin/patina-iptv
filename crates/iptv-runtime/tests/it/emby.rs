@@ -36,6 +36,7 @@ impl Server {
         let thread = std::thread::spawn(move || {
             let mut position = 420_000_000;
             let mut watched = false;
+            let mut sign_ins = 0;
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 stream
@@ -100,6 +101,7 @@ impl Server {
                         && body["Pw"] == "generated-password"
                     {
                         flag.store(false, Ordering::SeqCst);
+                        sign_ins += 1;
                         (
                             200,
                             json!({
@@ -114,7 +116,7 @@ impl Server {
                     (401, Value::Null)
                 } else {
                     match route {
-                        "/emby/System/Info/Public" => {
+                        "/emby/System/Info/Public" if sign_ins == 1 => {
                             (200, json!({"ServerName": "Generated Cinema"}))
                         }
                         "/emby/Users/user-1/Views" => (
@@ -176,7 +178,7 @@ impl Server {
                                 200,
                                 json!({
                                     "PlaySessionId": "generated-hls", "MediaSources": [{
-                                        "Id": "media-2", "TranscodingUrl": "/emby/Videos/episode-1/master.m3u8?api_key=generated-token"
+                                        "Id": "media-2", "TranscodingUrl": "/emby/Videos/episode-1/master.m3u8?api_key=generated-token&ApiKey=generated-token"
                                     }]
                                 }),
                             )
@@ -372,7 +374,7 @@ async fn emby_import_play_resume_watch_and_reauthenticate() {
 
         server.expired.store(true, Ordering::SeqCst);
         let err = owner.vod_details(movie.key.clone()).await.unwrap_err();
-        assert_eq!(err.unavailable_reason(), Some(iptv_runtime::vod::EMBY_SIGN_IN));
+        assert_eq!(err.unavailable_reason(), Some(iptv_runtime::model::EMBY_SIGN_IN));
         assert_eq!(import(&owner, source, Some(id), false).await.unwrap_err().kind, FailureKind::Auth);
         assert_eq!(import(&owner, server.login("generated-password"), Some(id), true).await.unwrap(), counts);
         assert!(owner.vod_details(movie.key.clone()).await.unwrap().item.progress.completed);

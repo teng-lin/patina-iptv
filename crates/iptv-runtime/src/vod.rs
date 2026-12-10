@@ -1,6 +1,5 @@
 //! On-demand catalog and playback. Credentials and ephemeral provider links stay here.
 mod emby;
-pub use emby::{SIGN_IN as EMBY_SIGN_IN, UNREACHABLE as EMBY_UNREACHABLE};
 #[cfg(all(test, feature = "native"))]
 mod recovery_tests;
 use crate::model::{VodListPage as ListPage, VodListQuery as ListQuery};
@@ -1132,6 +1131,7 @@ url,
         if let Some((progress, reporter)) = remote {
             playing.progress = progress;
             self.vod.emby_sessions.reserve(
+                &services,
                 &source,
                 playing.key.clone(),
                 playing.details.incarnation.clone(),

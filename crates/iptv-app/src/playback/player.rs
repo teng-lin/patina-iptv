@@ -41,7 +41,9 @@ use crate::wiring::runtime_owner::runtime;
 use crate::{Playback, ViewMode};
 use iptv_core::guide::Schedule;
 use iptv_runtime::Runtime;
-use iptv_runtime::model::{ImportErrorKind, ResolveFailure, StreamPurpose};
+use iptv_runtime::model::{
+    EMBY_SIGN_IN, EMBY_UNREACHABLE, ImportErrorKind, ResolveFailure, StreamPurpose,
+};
 
 mod recover;
 pub(crate) mod resume;
@@ -1018,12 +1020,7 @@ fn open(
                     });
                     if allowed {
                         let message = match error.unavailable_reason() {
-                            Some(iptv_runtime::vod::EMBY_SIGN_IN) => {
-                                iptv_runtime::vod::EMBY_SIGN_IN
-                            }
-                            Some(iptv_runtime::vod::EMBY_UNREACHABLE) => {
-                                iptv_runtime::vod::EMBY_UNREACHABLE
-                            }
+                            Some(message @ (EMBY_SIGN_IN | EMBY_UNREACHABLE)) => message,
                             _ => crate::kit::i18n::tr("On-demand playback unavailable"),
                         };
                         fail(ui, 0, session, ErrorKind::Resolve, message.into());

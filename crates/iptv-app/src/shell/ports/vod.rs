@@ -9,7 +9,7 @@ use iptv_core::parental::Target;
 use iptv_core::playback::PlaySource;
 use iptv_core::vod::{Details, Key, Playing, Sort};
 use iptv_runtime::Runtime;
-use iptv_runtime::model::SourceId;
+use iptv_runtime::model::{EMBY_SIGN_IN, EMBY_UNREACHABLE, SourceId};
 use iptv_runtime::model::{VodListPage as ListPage, VodListQuery as ListQuery};
 
 use crate::stores::ports::BoxFuture;
@@ -17,8 +17,8 @@ use crate::stores::vod::{VodMessage, VodPort};
 
 fn message(error: &iptv_runtime::Error, fallback: VodMessage) -> VodMessage {
     match error.unavailable_reason() {
-        Some(iptv_runtime::vod::EMBY_SIGN_IN) => VodMessage::EmbySignIn,
-        Some(iptv_runtime::vod::EMBY_UNREACHABLE) => VodMessage::EmbyUnreachable,
+        Some(EMBY_SIGN_IN) => VodMessage::EmbySignIn,
+        Some(EMBY_UNREACHABLE) => VodMessage::EmbyUnreachable,
         _ => fallback,
     }
 }

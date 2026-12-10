@@ -188,6 +188,14 @@ pub enum ResolveFailure {
     Unavailable,
 }
 
+/// The viewer must sign in again before using their Emby library.
+pub const EMBY_SIGN_IN: &str =
+    iptv_core::message::key("Emby sign-in expired. Edit the source and enter your password again.");
+
+/// The Emby server could not be reached for an on-demand request.
+pub const EMBY_UNREACHABLE: &str =
+    iptv_core::message::key("Cannot reach the Emby server. Check the connection and try again.");
+
 /// A page of the on-demand catalog or a discovery shelf.
 #[derive(Clone)]
 pub enum VodListQuery {

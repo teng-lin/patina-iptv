@@ -31,12 +31,10 @@ pub(crate) async fn import<F: Fetch, P: ProgressSink>(
             .await?;
         credentials.auth =
             Client::session(&response).map_err(|error| ImportError::provider(step, error))?;
-        if let EmbyAuth::Session { token, .. } = &credentials.auth {
-            let info = ctx
-                .send(Step::AccountInfo, client.server_info(token))
-                .await?;
-            server_name = Client::server_name(&info)
-                .map_err(|error| ImportError::provider(Step::AccountInfo, error))?;
+        if let EmbyAuth::Session { token, .. } = &credentials.auth
+            && let Ok(info) = ctx.send(Step::AccountInfo, client.server_info(token)).await
+        {
+            server_name = Client::server_name(&info).ok().flatten();
         }
     }
     let EmbyAuth::Session { user_id, token, .. } = &credentials.auth else {

@@ -244,7 +244,7 @@ impl Client {
         let query: Vec<_> = url
             .query_pairs()
             .filter(|(key, _)| {
-                !["api_key", "token", "access_token", "X-Emby-Token"]
+                !["api_key", "apikey", "token", "access_token", "X-Emby-Token"]
                     .iter()
                     .any(|name| key.eq_ignore_ascii_case(name))
             })
