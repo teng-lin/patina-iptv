@@ -530,6 +530,7 @@ fn publish_snapshot(
         .collect();
     store.publish(Some(Snapshot {
         events: snapshot.events.clone(),
+        links: snapshot.links.clone(),
         options,
         guide: snapshot.coverage,
         fixture_coverage: if snapshot.fixture_coverage == FixtureCoverage::Complete {

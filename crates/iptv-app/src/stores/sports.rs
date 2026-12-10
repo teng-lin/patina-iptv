@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, LeagueKey, WatchOption, WatchStatus,
@@ -30,6 +31,7 @@ pub(crate) struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub events: Vec<Event>,
+    pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
     pub fixture_coverage: Coverage,
@@ -41,12 +43,19 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
             fixture_coverage: Coverage::Unverified,
             fixture_status: FixtureCoverage::Unsupported,
             follows: SportsFollows::default(),
         }
+    }
+}
+
+impl Snapshot {
+    fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
+        self.links.canonical(original).unwrap_or(original)
     }
 }
 
@@ -419,6 +428,7 @@ impl SportsStore {
 
     pub(crate) fn event(self, key: &EventKey) -> Option<Event> {
         self.snapshot.with(|snapshot| {
+            let key = snapshot.canonical(key);
             snapshot
                 .events
                 .iter()
@@ -436,16 +446,16 @@ impl SportsStore {
             !self
                 .group_events(&focus.group)
                 .iter()
-                .any(|event| &event.key == key)
+                .any(|candidate| candidate.key == event.key)
         }) {
-            self.select_group(GroupKey::League(event.league));
+            self.select_group(GroupKey::League(event.league.clone()));
         }
         let events = self.group_events(&self.focus().group);
-        if let Some(row) = sports::rows(&events)
-            .into_iter()
-            .find(|row| row.events.iter().any(|event| &event.key == key))
-            && let Some(event) = self.event(key)
-        {
+        if let Some(row) = sports::rows(&events).into_iter().find(|row| {
+            row.events
+                .iter()
+                .any(|candidate| candidate.key == event.key)
+        }) {
             self.focus.update(|focus| focus.select(&row, &event));
             self.search_origin.set(source == OpenEventFrom::Search);
             self.show_details(key.clone(), false);
@@ -487,7 +497,9 @@ impl SportsStore {
         if !self.groups().contains(&focus.group) {
             focus = Focus::new(GroupKey::Today, self.now.get_untracked());
         }
-        focus.reconcile(&sports::rows(&self.group_events(&focus.group)));
+        let events = self.group_events(&focus.group);
+        let snapshot = self.snapshot();
+        focus.reconcile_with_links(&sports::rows(&events), &snapshot.links);
         self.focus.set(focus);
     }
 
@@ -589,6 +601,7 @@ impl SportsStore {
 
     pub(crate) fn choices(self, key: &EventKey) -> Vec<Choice> {
         self.snapshot.with(|snapshot| {
+            let key = snapshot.canonical(key);
             snapshot
                 .options
                 .iter()
@@ -601,6 +614,7 @@ impl SportsStore {
     pub(crate) fn details_actions(self, key: &EventKey) -> Vec<DetailsAction> {
         let now = self.now();
         let snapshot = self.snapshot();
+        let key = snapshot.canonical(key);
         let mut actions: Vec<_> = self
             .choices(key)
             .into_iter()
