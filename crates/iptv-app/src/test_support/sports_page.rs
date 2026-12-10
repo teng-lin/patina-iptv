@@ -1,5 +1,6 @@
 //! Fixed synthetic schedule driving the actual Sports view without a library.
 
+use base64::Engine as _;
 use iptv_core::{
     live::Identity,
     sports::{
@@ -125,10 +126,10 @@ pub(super) fn mount(kit: Kit, touch: TouchHook) -> impl IntoElement {
             playing: || true,
             label: || "Arena 1".to_owned(),
             fixture: Some(
-                concat!(
-                    "file://",
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/src/test_support/fixtures/arena.webp"
+                format!(
+                    "data:image/webp;base64,{}",
+                    base64::engine::general_purpose::STANDARD
+                        .encode(include_bytes!("fixtures/arena.webp"))
                 )
                 .into(),
             ),
