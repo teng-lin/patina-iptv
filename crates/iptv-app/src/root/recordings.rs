@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use iptv_core::guide::Program;
 use iptv_presentation::menu::{MenuItem, Origin};
+use iptv_runtime::{Runtime, inspection::InspectionControl, sports::SportsOption};
 use nsh_core::prelude::*;
 
 use crate::stores::recordings::{RecordingsHooks, RecordingsStore};
@@ -69,9 +70,73 @@ pub(crate) fn record_details(owner: Owner, origin: Origin) {
     }
 }
 
+/// Offers recording only for a verified program airing on the current guide.
+pub(crate) fn sports_recordable(ui: Owner, choice: &SportsOption) -> bool {
+    let owner = crate::wiring::runtime_owner::runtime();
+    let at = crate::kit::clock::wall_unix();
+    let Some((origin, now)) = sports_origin(&owner, choice, at) else {
+        return false;
+    };
+    details_can_record(ui, origin, now)
+}
+
+/// Sends a verified game to the regular recorder and keeps its airing check
+/// attached to the existing parental continuation.
+pub(crate) fn record_sports(ui: Owner, choice: SportsOption) {
+    let owner = crate::wiring::runtime_owner::runtime();
+    let now = crate::kit::clock::wall_unix();
+    let request = owner.revalidate_sports(choice.clone(), now, InspectionControl::default());
+    crate::wiring::tasks::spawn_in_app(async move {
+        let Ok(admission) = request.await else {
+            if ui.is_live() {
+                ui.run(|| crate::kit::toast::notify(crate::kit::i18n::tr("Channel unavailable")));
+            }
+            return;
+        };
+        let valid_origin = move || {
+            if !ui.is_live() || !ui.run(|| crate::root::sports::visible(ui)) {
+                return None;
+            }
+            let now = crate::kit::clock::wall_unix();
+            let (origin, minute) = sports_origin(&owner, &choice, now)?;
+            (owner.sports_live_row(&admission, now).ok() == Some(origin.channel)
+                && details_can_record(ui, origin, minute))
+            .then_some(origin)
+        };
+        if let Some(origin) = valid_origin()
+            && let Some(store) = store(ui)
+        {
+            ui.run(|| {
+                store.record_origin(
+                    origin,
+                    Some(Rc::new(move || valid_origin() == Some(origin))),
+                );
+            });
+        }
+    });
+}
+
+fn sports_origin(owner: &Runtime, choice: &SportsOption, now: i64) -> Option<(Origin, i32)> {
+    let option = &choice.option;
+    if !option.confirms_live(&option.event, now) {
+        return None;
+    }
+    let channel = owner.sports_option_current_row(choice)?;
+    let schedule = owner.schedule();
+    let minute = crate::kit::clock::now_minute_in(&*schedule);
+    let program = schedule.program_at(channel, minute);
+    (iptv_core::guide::unix_of(&*schedule, program.start) == option.airing.start()).then_some((
+        Origin {
+            channel,
+            program_start: program.start,
+        },
+        minute,
+    ))
+}
+
 pub(crate) fn record_origin(owner: Owner, origin: Origin) {
     if let Some(s) = store(owner) {
-        s.record_origin(origin);
+        s.record_origin(origin, None);
     }
 }
 

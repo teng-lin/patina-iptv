@@ -251,6 +251,40 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
     assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
 }
 
+#[test]
+fn a_verified_game_adds_a_tile_without_restarting_the_main_player() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, false);
+    let app = &mut fixture.app;
+    let initial = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    select(app);
+    wait_open(app, initial);
+    let main = iptv_app::player_opens(0);
+
+    open_rail_item(app, "Sports");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.press("id:sports-screen >> role:button[Game details]"));
+    let add = "id:sports-details >> role:button[Add Local feed 1 live to multiview]";
+    step(app.wait_for(add));
+    step(app.press(add));
+    step(app.run_for(DELAY));
+    step(app.wait_outside(
+        "a prepared game is published on the secondary tile",
+        WAIT,
+        || iptv_app::player_has_source(1),
+    ));
+    assert!(iptv_app::player_has_source(0));
+    assert_eq!(iptv_app::player_opens(0), main);
+}
+
 fn streams() -> Server {
     let manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n";
     let mut segment = vec![0_u8; 188];

@@ -89,6 +89,7 @@ pub(crate) enum DetailsAction {
     Follow(SportsFollow, FollowState),
     Dismiss(WatchOption),
     Multiview(WatchOption),
+    Record(WatchOption),
     Reminder(ReminderEdit),
     AddPlaylist,
     Guide,
@@ -115,6 +116,8 @@ pub(crate) struct Hooks {
     pub playing: Rc<dyn Fn(&WatchOption) -> Option<PlaybackIntent>>,
     pub can_multiview: Rc<dyn Fn(&WatchOption) -> bool>,
     pub add_multiview: Rc<dyn Fn(WatchOption)>,
+    pub can_record: Rc<dyn Fn(&WatchOption) -> bool>,
+    pub record: Rc<dyn Fn(WatchOption)>,
     pub reminders: Rc<dyn Fn() -> Vec<Reminder>>,
     pub reminder_delivery: Rc<dyn Fn() -> Delivery>,
     pub edit_reminder: Rc<dyn Fn(ReminderEdit)>,
@@ -137,6 +140,8 @@ impl Default for Hooks {
             playing: Rc::new(|_| None),
             can_multiview: Rc::new(|_| false),
             add_multiview: Rc::new(|_| {}),
+            can_record: Rc::new(|_| false),
+            record: Rc::new(|_| {}),
             reminders: Rc::new(Vec::new),
             reminder_delivery: Rc::new(|| Delivery::Unavailable),
             edit_reminder: Rc::new(|_| {}),
@@ -616,6 +621,16 @@ impl SportsStore {
                 })
                 .map(|choice| DetailsAction::Multiview(choice.option)),
         );
+        actions.extend(
+            self.choices(key)
+                .into_iter()
+                .filter(|choice| {
+                    choice.in_schedule
+                        && choice.option.confirms_live(key, now)
+                        && self.hooks.with(|hooks| (hooks.can_record)(&choice.option))
+                })
+                .map(|choice| DetailsAction::Record(choice.option)),
+        );
         if let Some(event) = self.event(key) {
             for team in &event.participants {
                 let state = toggle_follow(snapshot.follows.teams.contains(&team.key));
@@ -711,6 +726,7 @@ impl SportsStore {
                 self.panel.set(Pane::Grid);
                 self.hooks.with(|hooks| (hooks.add_multiview)(option));
             }
+            DetailsAction::Record(option) => self.hooks.with(|hooks| (hooks.record)(option)),
             DetailsAction::Reminder(edit) => self.hooks.with(|hooks| (hooks.edit_reminder)(edit)),
             DetailsAction::Dismiss(option) => {
                 self.hooks.with(|hooks| (hooks.cancel_play)());

@@ -428,13 +428,28 @@ impl RecordingsStore {
         );
     }
 
-    pub(crate) fn record_origin(&self, origin: Origin) {
-        self.start_origin(origin, true);
+    pub(crate) fn record_origin(&self, origin: Origin, current: Option<Rc<dyn Fn() -> bool>>) {
+        let remembered = current.is_none();
+        self.start_origin_guarded(
+            origin,
+            remembered,
+            current.unwrap_or_else(|| Rc::new(|| true)),
+        );
     }
 
     fn start_origin(&self, origin: Origin, remembered: bool) {
+        self.start_origin_guarded(origin, remembered, Rc::new(|| true));
+    }
+
+    fn start_origin_guarded(
+        &self,
+        origin: Origin,
+        remembered: bool,
+        current: Rc<dyn Fn() -> bool>,
+    ) {
         let port = self.port();
-        if self.screen.with_untracked(|s| s.starting.is_some())
+        if !current()
+            || self.screen.with_untracked(|s| s.starting.is_some())
             || !untracked(|| port.record_now_capability()).offered()
         {
             return;
@@ -469,11 +484,12 @@ impl RecordingsStore {
         record_now_window(&mut request, now);
         let target = iptv_core::parental::Target::live(request.source, request.channel.clone());
         let store = *self;
+        let still_current = Rc::clone(&current);
         (self.hooks().request_parental)(
             target,
-            Box::new(move || store.owner.is_live()),
+            Box::new(move || store.owner.is_live() && still_current()),
             Box::new(move || {
-                if store.owner.is_live() {
+                if store.owner.is_live() && current() {
                     store.start(request);
                 }
             }),

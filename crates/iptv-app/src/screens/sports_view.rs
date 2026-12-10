@@ -663,6 +663,10 @@ fn details_label(
             "Add {channel} live to multiview",
             &[("channel", channel_name(store, option).as_str().into())],
         ),
+        DetailsAction::Record(option) => trf(
+            "Record now on {channel}",
+            &[("channel", channel_name(store, option).as_str().into())],
+        ),
         DetailsAction::Dismiss(option) => trf(
             "Wrong game on {channel}",
             &[("channel", channel_name(store, option).as_str().into())],

@@ -282,6 +282,15 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 }
             });
         }),
+        can_record: Rc::new(move |option| {
+            find_choice(index, option)
+                .is_some_and(|choice| crate::root::recordings::sports_recordable(ui, &choice))
+        }),
+        record: Rc::new(move |option| {
+            if let Some(choice) = find_choice(index, &option) {
+                crate::root::recordings::record_sports(ui, choice);
+            }
+        }),
         reminders: Rc::new(move || reminders.get()),
         reminder_delivery: Rc::new(move || delivery_runtime.sports_reminder_delivery()),
         edit_reminder: Rc::new(move |edit| {
