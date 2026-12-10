@@ -121,7 +121,9 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement
         ("enter", Action::Select),
         ("m", Action::ShowMenu),
     ] {
-        on_key(key, move |_| store.key(action));
+        on_key(key, move |_| {
+            store.key(action, crate::kit::layout::sports_agenda())
+        });
     }
     sports_view::layer(
         store,

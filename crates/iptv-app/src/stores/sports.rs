@@ -126,6 +126,7 @@ pub(crate) const REMINDER_LEAD_MINUTES: u32 = 10;
 pub(crate) enum OpenEventFrom {
     Search(SearchOrigin),
     Reminder,
+    Agenda,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -512,17 +513,29 @@ impl SportsStore {
         }) {
             self.select_group(GroupKey::League(event.league.clone()));
         }
-        let events = self.group_events(&self.focus().group);
-        if let Some(row) = sports::rows(&events).into_iter().find(|row| {
+        let focus = self.focus();
+        let events = self.group_events(&focus.group);
+        let mut containing = sports::rows(&events).into_iter().filter(|row| {
             row.events
                 .iter()
                 .any(|candidate| candidate.key == event.key)
-        }) {
-            self.focus.update(|focus| focus.select(&row, &event));
-            self.search_origin.set(match source {
-                OpenEventFrom::Search(origin) => Some(origin),
-                OpenEventFrom::Reminder => None,
-            });
+        });
+        let preferred = (source == OpenEventFrom::Agenda)
+            .then(|| {
+                containing
+                    .clone()
+                    .find(|row| focus.row.as_ref() == Some(&row.key))
+            })
+            .flatten();
+        if let Some(row) = preferred.or_else(|| containing.next()) {
+            if focus.event.as_ref() != Some(&event.key) || focus.row.as_ref() != Some(&row.key) {
+                self.focus.update(|focus| focus.select(&row, &event));
+            }
+            match source {
+                OpenEventFrom::Search(origin) => self.search_origin.set(Some(origin)),
+                OpenEventFrom::Reminder => self.search_origin.set(None),
+                OpenEventFrom::Agenda => {}
+            }
             self.show_details(key.clone(), false);
             return true;
         }
@@ -555,23 +568,6 @@ impl SportsStore {
             return true;
         }
         false
-    }
-
-    pub(crate) fn open_event_details(self, key: &EventKey) {
-        let focus = self.focus.get_untracked();
-        let events = self.group_events(&focus.group);
-        let rows = sports::rows(&events);
-        let mut containing = rows
-            .iter()
-            .filter(|row| row.events.iter().any(|event| &event.key == key));
-        let preferred = containing
-            .clone()
-            .find(|row| focus.row.as_ref() == Some(&row.key));
-        if let Some(row) = preferred.or_else(|| containing.next())
-            && self.focus_event(&row.key, key)
-        {
-            self.show_details(key.clone(), false);
-        }
     }
 
     fn reconcile(self) {
@@ -881,7 +877,7 @@ impl SportsStore {
         self.hooks.with(|hooks| (hooks.play)(option, intent));
     }
 
-    pub(crate) fn back(self) {
+    pub(crate) fn back(self, agenda: bool) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
         let search_origin = self.search_origin.get_untracked();
         match self.pane() {
@@ -893,7 +889,7 @@ impl SportsStore {
                 self.panel.set(Pane::Grid);
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
-            Pane::Grid | Pane::Controls(_) if self.exploring() => self.close(),
+            Pane::Grid | Pane::Controls(_) if agenda || self.exploring() => self.close(),
             Pane::Grid | Pane::Controls(_) => self.panel.set(Pane::Groups),
             Pane::Groups => self.close(),
             Pane::Details(..) | Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
@@ -903,20 +899,10 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn back_from_agenda(self) {
-        if self.search_origin.get_untracked().is_none()
-            && matches!(self.pane(), Pane::Grid | Pane::Groups | Pane::Controls(_))
-        {
-            self.close();
-        } else {
-            self.back();
-        }
-    }
-
-    pub(crate) fn key(self, action: Action) {
+    pub(crate) fn key(self, action: Action, agenda: bool) {
         let pane = self.pane();
         match (action, &pane) {
-            (Action::Back, _) => return self.back(),
+            (Action::Back, _) => return self.back(agenda),
             (Action::OpenSearch, Pane::Grid | Pane::Groups | Pane::Controls(_)) => {
                 return self.control(SportsControl::Search);
             }
@@ -985,7 +971,7 @@ impl SportsStore {
                             self.details_action(action.clone());
                         }
                     }
-                    Action::ShowMenu => self.back(),
+                    Action::ShowMenu => self.back(agenda),
                     _ => {}
                 }
             }
@@ -1009,7 +995,7 @@ impl SportsStore {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::FixtureConsent(
                     neighbor(at, 2, action == Action::MoveRight),
                 )),
-                Action::Select if at == 0 => self.back(),
+                Action::Select if at == 0 => self.back(agenda),
                 Action::Select => self.fixture_consent(FixtureConsent::OptedIn),
                 _ => {}
             },

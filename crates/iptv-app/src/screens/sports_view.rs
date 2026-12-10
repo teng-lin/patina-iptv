@@ -196,11 +196,7 @@ fn preview_card(
                 || tr("Back"),
                 move || {
                     touch.notify();
-                    if agenda {
-                        store.back_from_agenda();
-                    } else {
-                        store.back();
-                    }
+                    store.back(agenda);
                 },
             )
             .test_id("sports-corner-back")
@@ -551,7 +547,7 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                         touch,
                         || tr("Back").to_owned(),
                         || false,
-                        move || store.back(),
+                        move || store.back(crate::kit::layout::sports_agenda()),
                     )
                     .flex_shrink_0(),
                 ),
@@ -594,7 +590,7 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
                     touch,
                     || tr("Cancel").to_owned(),
                     move || at == 0,
-                    move || store.back(),
+                    move || store.back(crate::kit::layout::sports_agenda()),
                 ))
                 .child(control(
                     size,

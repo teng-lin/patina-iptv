@@ -12,7 +12,7 @@ use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
 use crate::kit::i18n::tr;
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
-use crate::stores::sports::{SportsControl, SportsStore};
+use crate::stores::sports::{OpenEventFrom, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
 pub(super) fn content(
@@ -177,7 +177,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
             .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
             .on_press(move || {
                 touch.notify();
-                store.open_event_details(&event_key);
+                store.open_event(&event_key, OpenEventFrom::Agenda);
             })
             .child(
                 text({
