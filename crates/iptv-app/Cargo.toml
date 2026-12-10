@@ -43,6 +43,7 @@ iptv-import.workspace = true
 iptv-search.workspace = true
 iptv-settings.workspace = true
 futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", default-features = false, features = ["sync"] }
 nsh-tv = { path = "../../vendor/nsh-tv" }
 nsh-core.workspace = true
@@ -80,7 +81,6 @@ libc = "0.2"
 
 [target.'cfg(any(target_os = "android", target_os = "linux", target_os = "macos", windows))'.dependencies]
 iptv-cast = { workspace = true, features = ["googlecast-streaming"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service = { version = "4.1", features = ["crypto-rust"] }
