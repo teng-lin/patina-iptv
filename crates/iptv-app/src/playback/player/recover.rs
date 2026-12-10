@@ -266,10 +266,7 @@ pub fn retry_surface(ui: nsh_core::prelude::Owner, surface: usize) {
     let now = crate::root::shared::now_ms(ui);
     let mut session = 0;
     let stream = crate::root::player::player(ui).stream(surface);
-    if surface == 0
-        && let Some(attempt) =
-            super::airing::attempt(stream, stream.health.get_untracked().session())
-    {
+    if let Some(attempt) = super::airing::attempt(stream, stream.health.get_untracked().session()) {
         crate::root::sports_tune::retry(ui, surface, attempt.choice, attempt.playback);
         return;
     }

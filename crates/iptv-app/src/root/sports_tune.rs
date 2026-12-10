@@ -111,14 +111,16 @@ pub(crate) fn cancel(ui: Owner) {
 }
 
 pub(crate) fn staged_on_main(ui: Owner) -> bool {
-    ui.is_live()
-        && ui.run(use_context::<Pending>).is_some_and(|pending| {
+    LiveTuneEpoch::of(ui).is_some_and(|epoch| {
+        ui.run(use_context::<Pending>).is_some_and(|pending| {
             pending.0.try_with(|work| {
-                work.as_ref()
-                    .and_then(|item| item.stage)
-                    .is_some_and(|stage| stage.surface == 0)
+                work.as_ref().is_some_and(|item| {
+                    epoch.is_current(item.ticket)
+                        && item.stage.is_some_and(|stage| stage.surface == 0)
+                })
             }) == Some(true)
         })
+    })
 }
 
 /// Retry the same selection through fresh airing, access and capacity checks.
@@ -600,6 +602,7 @@ fn prepare(
                 .await
         };
         if !request.current() {
+            request.finish();
             stage.abandon(request.ui, &request.owner);
             return;
         }
@@ -612,6 +615,7 @@ fn prepare(
             .revalidate_sports(request.choice.clone(), now(), request.control.clone())
             .await;
         if !request.current() {
+            request.finish();
             stage.abandon(request.ui, &request.owner);
             return;
         }

@@ -1093,10 +1093,8 @@ pub(crate) fn reauthorize(ui: nsh_core::prelude::Owner, surface: usize, allowed:
         );
         return;
     }
-    if surface == 0
-        && let Some(attempt) = airing::attempt(stream, stream.health.get_untracked().session())
-    {
-        if !crate::root::sports_tune::staged_on_main(ui) {
+    if let Some(attempt) = airing::attempt(stream, stream.health.get_untracked().session()) {
+        if surface != 0 || !crate::root::sports_tune::staged_on_main(ui) {
             crate::root::sports_tune::retry(ui, surface, attempt.choice, attempt.playback);
         }
         return;
