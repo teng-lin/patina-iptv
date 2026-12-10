@@ -150,7 +150,7 @@ pub(crate) fn channel_logo(owner: Owner, channel: Option<usize>) -> String {
 
 /// The header in the window now (reactive): the guide's scale and the
 /// viewer's text size decide the layout and how tall the header is.
-fn guide_header_now() -> crate::kit::layout::GuideHeader {
+pub(crate) fn guide_header_now() -> crate::kit::layout::GuideHeader {
     crate::guide::panels::guide_header_for(crate::wiring::settings::text_factor())
 }
 

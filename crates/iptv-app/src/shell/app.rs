@@ -1086,16 +1086,11 @@ fn ui_layers(
                         kit,
                         touch,
                         crate::screens::sports_view::Preview {
-                            layout: move || {
-                                panels::guide_header_for(crate::wiring::settings::text_factor())
-                            },
+                            layout: crate::root::guide::guide_header_now,
                             playing: move || crate::root::player::can_return(ui),
                             label: move || {
                                 crate::root::player::playing(ui)
-                                    .map(|channel| {
-                                        crate::wiring::runtime_owner::schedule()
-                                            .channel_name(channel)
-                                    })
+                                    .map(crate::channel_name)
                                     .unwrap_or_default()
                             },
                             fixture: None,
