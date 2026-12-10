@@ -487,6 +487,12 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
 
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut game = fixture("daily-game", NOW + 600, Some(0));
+    let kickoff = chrono::DateTime::from_timestamp(NOW + 600, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%MZ")
+        .to_string();
+    game["date"] = json!(kickoff);
+    game["competitions"][0]["date"] = json!(kickoff);
     game["competitions"][0]["competitors"][1]["team"]["displayName"] = json!("Northport");
     let scoreboard = json_board(vec![game], true);
     let teams = json!({"sports": [{"leagues": [{"teams": [
@@ -538,7 +544,9 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
 
     let first = block_on_ui(owner.refresh_sports_fixtures(window(), NOW)).unwrap();
     assert_eq!(first.coverage, FixtureCoverage::Partial);
+    assert_eq!(first.records.len(), 1);
     let record = &first.records[0];
+    assert_eq!(record.event.interval.unwrap().start(), NOW + 600);
     assert_eq!(
         record.event.participants[0].key,
         TeamKey("nba:northport".into())

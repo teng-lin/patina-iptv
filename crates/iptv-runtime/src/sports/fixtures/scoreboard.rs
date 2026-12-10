@@ -8,7 +8,7 @@ use super::{
 #[cfg(any(test, feature = "test-support"))]
 use crate::network::NetFuture;
 use crate::network::{Client, Network, NetworkConfig};
-use chrono::{DateTime, Days, Utc};
+use chrono::{DateTime, Days, NaiveDateTime, Utc};
 use iptv_core::sports::{
     BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Team, TeamKey,
 };
@@ -282,7 +282,7 @@ fn normalize(
     let interval = if explicit_tbd {
         None
     } else {
-        let start = timestamp(&competition["date"]).or_else(|| timestamp(&row["date"]))?;
+        let start = kickoff(&competition["date"]).or_else(|| kickoff(&row["date"]))?;
         let end = start.checked_add(NOMINAL_GAME_SECONDS)?;
         Some(Interval::new(start, end)?)
     };
@@ -574,4 +574,16 @@ fn timestamp(value: &Value) -> Option<i64> {
             .ok()?
             .timestamp(),
     )
+}
+
+fn kickoff(value: &Value) -> Option<i64> {
+    timestamp(value).or_else(|| {
+        // ESPN also supplies minute-precision kickoffs with an explicit UTC suffix.
+        let text = value.as_str()?;
+        if text.len() != "2000-01-01T00:00Z".len() {
+            return None;
+        }
+        let time = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%MZ").ok()?;
+        Some(time.and_utc().timestamp())
+    })
 }
