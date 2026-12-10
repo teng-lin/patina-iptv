@@ -447,7 +447,9 @@ CREATE TABLE sports_reminders (
     id TEXT PRIMARY KEY NOT NULL,
     event_key TEXT NOT NULL UNIQUE,
     lead_seconds INTEGER NOT NULL CHECK (lead_seconds BETWEEN 0 AND 86400),
-    revision INTEGER NOT NULL CHECK (revision > 0)
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    kickoff INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL CHECK (ends_at > kickoff)
 ) WITHOUT ROWID;
 -- table store_meta
 CREATE TABLE store_meta (
