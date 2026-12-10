@@ -78,6 +78,32 @@ fn hidden_scores_offer_start_over_before_preview() {
 }
 
 #[test]
+fn espn_is_named_at_the_native_fixture_consent_prompt() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "0"),
+        ],
+    ) else {
+        return;
+    };
+    let config = EngineConfig {
+        viewport: Size::new(px(1280.0), px(720.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.wait_for("id:sports-fixture-consent >> text:Enable NBA fixture data from ESPN?"));
+    let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
+    assert!(app.screen().accessibility_state(cancel).unwrap().selected);
+    step(app.press(cancel));
+    step(app.wait_for_gone("id:sports-fixture-consent", Duration::from_secs(3)));
+    step(app.wait_for("id:wizard-welcome-sports"));
+}
+
+#[test]
 fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     fn here() {}
     let Some(_home) = crate::isolated::run_with_env(
