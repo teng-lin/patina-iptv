@@ -39,6 +39,7 @@ pub enum StoreError {
     SchemaCorrupt(String),
     SourceNotFound(SourceId),
     CustomGroupNotFound(i64),
+    SportsReminderLimit,
     /// A stored row could not be decoded. Names the column, never the value.
     InvalidData(String),
 }
@@ -160,6 +161,7 @@ impl fmt::Display for StoreError {
             Self::SourceNotFound(id) => write!(f, "source {} does not exist", id.0),
             Self::CustomGroupNotFound(id) => write!(f, "custom group {id} does not exist"),
             Self::InvalidData(what) => write!(f, "stored data is invalid: {what}"),
+            Self::SportsReminderLimit => f.write_str("active Sports reminder limit reached"),
         }
     }
 }

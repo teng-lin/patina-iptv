@@ -620,8 +620,17 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
         }
     });
     assert_eq!(app.owner.sports_reminder_delivery(), Delivery::Foreground);
-    let original = block_on(app.owner.upsert_sports_reminder(event.key.clone(), 120)).unwrap();
-    let edited = block_on(app.owner.upsert_sports_reminder(event.key.clone(), 180)).unwrap();
+    let game = event.interval.unwrap();
+    let original = block_on(
+        app.owner
+            .upsert_sports_reminder(event.key.clone(), 120, game, now),
+    )
+    .unwrap();
+    let edited = block_on(
+        app.owner
+            .upsert_sports_reminder(event.key.clone(), 180, game, now),
+    )
+    .unwrap();
     assert_eq!(original.key, edited.key);
     assert_eq!(edited.revision, original.revision + 1);
     assert_eq!(
@@ -760,7 +769,18 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
         "the names and time alone cannot join records"
     );
     assert_eq!(separate.links.canonical(&remote_key), Some(&remote_key));
-    let reminder = block_on(app.owner.upsert_sports_reminder(remote_key.clone(), 120)).unwrap();
+    let game = separate
+        .events
+        .iter()
+        .find(|event| event.key == remote_key)
+        .unwrap()
+        .interval
+        .unwrap();
+    let reminder = block_on(
+        app.owner
+            .upsert_sports_reminder(remote_key.clone(), 120, game, now),
+    )
+    .unwrap();
     let tasks: Rc<RefCell<VecDeque<LocalTask>>> = Default::default();
     let enqueue = tasks.clone();
     app.owner.bind_tasks(

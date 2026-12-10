@@ -35,6 +35,14 @@ pub(crate) const SETTINGS_LOCKED_REASON: &str =
 pub struct Error(ErrorKind);
 
 impl Error {
+    /// The profile has reached its limit of active Sports reminders.
+    pub fn sports_reminder_limit(&self) -> bool {
+        matches!(
+            self.0,
+            ErrorKind::Storage(iptv_store_sqlite::StoreError::SportsReminderLimit)
+        )
+    }
+
     /// A static application reason, without database diagnostics or provider data.
     pub fn unavailable_reason(&self) -> Option<&'static str> {
         match &self.0 {

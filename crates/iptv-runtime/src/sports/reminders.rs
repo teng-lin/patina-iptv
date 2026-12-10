@@ -111,6 +111,8 @@ impl Runtime {
         &self,
         event: EventKey,
         lead_seconds: u32,
+        game: Interval,
+        now: i64,
     ) -> impl Future<Output = Result<Reminder, Error>> + use<> {
         let services = self.services();
         let mut bytes = [0u8; 16];
@@ -119,7 +121,9 @@ impl Runtime {
             .map_err(|_| Error::unavailable("could not assign Sports reminder identity"));
         self.sports_state().reminders.retire();
         let pending = key.map(|key| {
-            services.call(move |store| store.upsert_sports_reminder(&key, &event, lead_seconds))
+            services.call(move |store| {
+                store.upsert_sports_reminder(&key, &event, lead_seconds, game, now)
+            })
         });
         async move { Ok(pending?.await?) }
     }
@@ -177,9 +181,26 @@ impl Runtime {
             return;
         };
         let links = snapshot.links.clone();
-        let schedule = self.list_sports_reminders();
         let owner = Rc::downgrade(self);
+        let services = self.services();
         self.spawn(async move {
+            let by_event: std::collections::BTreeMap<_, _> = current
+                .iter()
+                .map(|event| (event.key.clone(), event.interval))
+                .collect();
+            let lookup_links = links.clone();
+            let publication = cancel.clone();
+            let schedule = services.call(move |store| {
+                if publication.is_canceled() {
+                    return Ok(Vec::new());
+                }
+                store.reconcile_sports_reminders(now, |key| {
+                    by_event
+                        .get(lookup_links.canonical(key).unwrap_or(key))
+                        .copied()
+                        .flatten()
+                })
+            });
             let Ok(preferences) = schedule.await else {
                 if let Some(active) = owner.upgrade() {
                     active.sports_state().reminders.retire_failed(&cancel);

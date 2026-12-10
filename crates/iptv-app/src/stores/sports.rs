@@ -109,7 +109,7 @@ pub(crate) enum DetailsAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ReminderEdit {
-    Add(EventKey),
+    Add(EventKey, Interval),
     Cancel(ReminderKey),
 }
 
@@ -719,9 +719,11 @@ impl SportsStore {
             } else if is_upcoming(&event, now)
                 && snapshot.reminder_events.contains(key)
                 && self.hooks.with(|hooks| (hooks.reminder_delivery)()) != Delivery::Unavailable
+                && let Some(game) = event.interval
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Add(
                     event.key.clone(),
+                    game,
                 )));
             }
             // Unidentified feed listings can be browsed but have no durable league target.

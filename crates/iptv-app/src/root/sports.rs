@@ -329,8 +329,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             let runtime = Rc::clone(&reminder_runtime);
             crate::wiring::tasks::spawn_in_app(async move {
                 let saved = match edit {
-                    ReminderEdit::Add(event) => runtime
-                        .upsert_sports_reminder(event, REMINDER_LEAD_MINUTES * 60)
+                    ReminderEdit::Add(event, game) => runtime
+                        .upsert_sports_reminder(event, REMINDER_LEAD_MINUTES * 60, game, now_unix())
                         .await
                         .map(ReminderOutcome::Added),
                     ReminderEdit::Cancel(key) => runtime
@@ -645,7 +645,15 @@ fn apply_reminder_edit(
             reminders.update(|prefs| prefs.retain(|pref| pref.key != key));
             refresh(ui);
         }
-        Err(_) => crate::kit::toast::notify(crate::kit::i18n::tr("Could not save Sports reminder")),
+        Err(error) => {
+            use crate::kit::i18n::tr;
+            let message = if error.sports_reminder_limit() {
+                tr("You have 128 active Sports reminders. Remove one to add another.")
+            } else {
+                tr("Could not save Sports reminder")
+            };
+            crate::kit::toast::notify(message);
+        }
     }
 }
 

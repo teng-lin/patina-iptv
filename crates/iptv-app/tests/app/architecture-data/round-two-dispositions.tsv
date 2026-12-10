@@ -1281,6 +1281,8 @@ sports	player	playing	W	read-fact	source-traced	shell/app.rs:1092	Project the cu
 sports	recordings	record_sports	W	root-workflow	source-traced	root/sports.rs:291	Record through the existing capture owner after checking the verified Sports airing.
 sports	recordings	sports_recordable	W	read-fact	source-traced	root/sports.rs:287	Expose Record only when the selected channel and current airing qualify.
 sports	runtime	Hooks::dismiss	W	command	source-traced	root/sports.rs:332	Store Wrong game against the original scoped airing.
+sports	runtime	Hooks::edit_reminder::Add	W	command	source-traced	root/sports.rs:332	Save a reminder with the selected game window and enforce the active limit.
+sports	runtime	Hooks::edit_reminder::Cancel	W	command	source-traced	root/sports.rs:336	Cancel the saved Sports reminder through the profile owner.
 sports	runtime	Hooks::espn_fixtures	W	read-fact	source-traced	root/sports.rs:214	Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
 sports	runtime	Hooks::follow	W	command	source-traced	root/sports.rs:368	Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	Hooks::reminder_delivery	W	read-fact	source-traced	root/sports.rs:295	Show reminder actions only when notification delivery is available.

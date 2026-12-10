@@ -1281,6 +1281,8 @@ sports	player	playing	argument
 sports	recordings	record_sports	callback
 sports	recordings	sports_recordable	callback
 sports	runtime	Hooks::dismiss	callback
+sports	runtime	Hooks::edit_reminder::Add	enum-variant
+sports	runtime	Hooks::edit_reminder::Cancel	enum-variant
 sports	runtime	Hooks::espn_fixtures	callback
 sports	runtime	Hooks::follow	callback
 sports	runtime	Hooks::reminder_delivery	callback

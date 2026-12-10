@@ -670,7 +670,7 @@ fn details_label(
                 FollowState::Unfollowed => trf("Unfollow {name}", args),
             }
         }
-        DetailsAction::Reminder(ReminderEdit::Add(_)) => trf(
+        DetailsAction::Reminder(ReminderEdit::Add(..)) => trf(
             "Remind me {count} minutes before kickoff",
             &[("count", REMINDER_LEAD_MINUTES.into())],
         ),
