@@ -61,9 +61,9 @@ fn team_rows_render_logos_and_keep_initials_for_missing_artwork() {
     );
     wait_text(&mut app, "sports-team-initials", "EB");
     let screen = app.screen();
-    assert!(!has_text(&screen, "sports-team-initials", "NP"));
-    assert!(!has_text(&screen, "sports-team-initials", "LC"));
-    assert!(has_text(&screen, "sports-team-initials", "BV"));
+    assert!(!has_text(screen, "sports-team-initials", "NP"));
+    assert!(!has_text(screen, "sports-team-initials", "LC"));
+    assert!(has_text(screen, "sports-team-initials", "BV"));
     assert!(screen.matches("text:Northport").unwrap());
     assert!(screen.matches("text:Lake City").unwrap());
 }
