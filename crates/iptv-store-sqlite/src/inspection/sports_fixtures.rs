@@ -1,5 +1,6 @@
 //! Durable approval provenance for fixture identities. Fixture schedules and scores stay disposable.
 use crate::{Result, Store, StoreError};
+use iptv_core::sports::leagues::league;
 use iptv_library::SourceId;
 use iptv_library::inspection::{
     ChannelRef, SportsDismissal, SportsFixtureApproval, SportsFixtureRef,
@@ -179,8 +180,12 @@ impl Store {
 fn automatic(approval: &SportsFixtureApproval) -> bool {
     approval.review_revision == AUTOMATIC_REVIEW
         && approval.fixture.provider == "espn"
-        && approval.fixture.sport == "basketball"
-        && approval.fixture.league == "nba"
+        && league(&approval.fixture.league).is_some_and(|league| {
+            league.supports_exact_team_identity()
+                && league.espn.is_some_and(|espn| {
+                    approval.fixture.sport == espn.sport && approval.fixture.league == espn.league
+                })
+        })
         && valid(approval)
 }
 
@@ -211,6 +216,34 @@ mod tests {
     };
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn automatic_fixture_approval_requires_an_exact_enabled_espn_league_pair() {
+        let (mut store, mut approval) = fixture_store();
+        approval.fixture.league = "nfl".into();
+        assert!(
+            store
+                .upsert_automatic_sports_fixture_approvals(&[approval.clone()])
+                .is_err()
+        );
+        approval.fixture.sport = "football".into();
+        store
+            .upsert_automatic_sports_fixture_approvals(&[approval.clone()])
+            .unwrap();
+        approval.persisted_at = NOW;
+        assert_eq!(
+            store.sports_fixture_approvals().unwrap(),
+            [approval.clone()]
+        );
+
+        approval.fixture.league = "nhl".into();
+        approval.fixture.sport = "hockey".into();
+        assert!(
+            store
+                .upsert_automatic_sports_fixture_approvals(&[approval])
+                .is_err()
+        );
+    }
 
     fn fixture_store() -> (Store, SportsFixtureApproval) {
         let mut store = Store::open_in_memory().unwrap();

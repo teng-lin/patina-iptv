@@ -7,7 +7,7 @@ use crate::inspection::{
 use iptv_core::live::Identity;
 use iptv_core::sports::{
     Access, AiringIdentity, AiringKind, Event, EventKey, EventStatus, Evidence, Interval,
-    StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
+    StationTrust, TimingTrust, WatchOption, WatchStatus, classify, leagues::league,
 };
 use std::collections::BTreeMap;
 
@@ -183,11 +183,11 @@ fn event_key(
     let digest = if kind == AiringKind::FirstRun
         && station_trusted(airing)
         && airing.explicit_end
-        && listing.league.0 == directory::NBA
+        && league(&listing.league.0).is_some_and(|league| league.supports_exact_team_identity())
         && let [left, right] = listing.teams.as_slice()
     {
         // A league's exact canonical pair with exactly the same kickoff has
-        // one fixture in the NBA. An elapsed-time shift or an unrecognized
+        // one fixture in the enabled league. A time shift or an unrecognized
         // team pair must never associate one airing's identity with another.
         let mut teams = [&left.key.0, &right.key.0];
         teams.sort_unstable();
@@ -340,5 +340,57 @@ pub(super) fn recheck(
         } else {
             InspectionError::StaleEvidence
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspection::ChannelRef;
+    use iptv_epg::Broadcast;
+    use iptv_library::SourceId;
+    use iptv_providers::ContentId;
+
+    #[test]
+    fn nfl_airings_share_identity_only_with_verified_teams_and_exact_kickoff() {
+        const START: i64 = 1_800_000_000;
+        let mut airing = SportsAiring {
+            channel: ChannelRef {
+                source: SourceId(1),
+                content: ContentId::from_stored("generated-first"),
+            },
+            source_incarnation: "generated-source-one".into(),
+            source_name: "Generated lineup".into(),
+            channel_name: "Generated station".into(),
+            station_name: Some("Generated station".into()),
+            station: None,
+            station_verified: true,
+            from: START,
+            to: START + 240 * 60,
+            title: "NFL: Ridgefield at High Plains".into(),
+            category: "NFL".into(),
+            explicit_end: true,
+            broadcast: Broadcast::Live,
+            fresh_until: Some(START + 360 * 60),
+            revision: "generated-revision".into(),
+        };
+        let event = |airing: &SportsAiring| {
+            let interval = Interval::new(airing.from, airing.to).unwrap();
+            from_guide(airing, interval, START).unwrap().0
+        };
+        let first = event(&airing);
+        assert_eq!(first.interval.unwrap().duration(), 180 * 60);
+
+        airing.channel.source = SourceId(2);
+        airing.channel.content = ContentId::from_stored("generated-second");
+        airing.source_incarnation = "generated-source-two".into();
+        airing.title = "NFL: High Plains vs Ridgefield".into();
+        assert_eq!(event(&airing).key, first.key);
+
+        airing.from += 1;
+        assert_ne!(event(&airing).key, first.key);
+        airing.from = START;
+        airing.station_verified = false;
+        assert_ne!(event(&airing).key, first.key);
     }
 }

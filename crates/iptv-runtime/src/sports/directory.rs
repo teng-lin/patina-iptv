@@ -1,32 +1,18 @@
 //! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
-use iptv_core::sports::{AiringKind, Interval, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{
+    AiringKind, Interval, LeagueKey, Team, TeamKey,
+    leagues::{LEAGUES, League, league},
+};
 use iptv_epg::Broadcast;
 
 pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
 
 /// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
-pub(super) fn nominal_interval(league: &LeagueKey, kickoff: i64) -> Option<Interval> {
-    let minutes = match league.0.as_str() {
-        NBA => 135,
-        "nfl" | "ncaaf" | "mlb" => 180,
-        "nhl" => 150,
-        _ => 120,
-    };
+pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<Interval> {
+    let minutes = league(&league_key.0).map_or(120, |league| league.typical_minutes);
     Interval::new(kickoff, kickoff.checked_add(minutes * 60)?)
 }
-
-const LEAGUES: &[(&str, &[&str])] = &[
-    (
-        NBA,
-        &["nba basketball", "nba", "national basketball association"],
-    ),
-    ("nfl", &["nfl", "national football league"]),
-    ("mlb", &["mlb", "major league baseball"]),
-    ("ncaaf", &["ncaaf", "college football"]),
-    ("nhl", &["nhl", "national hockey league"]),
-    ("soccer", &["soccer", "association football"]),
-];
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -38,6 +24,7 @@ struct Entry {
 
 // Canonical names are sports directory data. Interface labels are translated separately.
 const NBA_TEAMS_V1: &str = include_str!("nba-teams-v1.tsv");
+const NFL_TEAMS_V1: &str = include_str!("nfl-teams-v1.tsv");
 
 #[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
@@ -52,7 +39,7 @@ macro_rules! team {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-const SYNTHETIC_TEAMS: &[Entry] = &[
+const SYNTHETIC_NBA_TEAMS: &[Entry] = &[
     team!("northport", "Northport", "NP"),
     team!("lake-city", "Lake City", "LC"),
     team!("bayview", "Bayview", "BV"),
@@ -62,8 +49,21 @@ const SYNTHETIC_TEAMS: &[Entry] = &[
     team!("summit", "Summit", "SU"),
 ];
 
-fn teams() -> impl Iterator<Item = Entry> {
-    let teams = NBA_TEAMS_V1
+#[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_NFL_TEAMS: &[Entry] = &[
+    team!("ridgefield", "Ridgefield", "RF"),
+    team!("high-plains", "High Plains", "HP"),
+    team!("northport", "Northport", "NP"),
+    team!("lake-city", "Lake City", "LC"),
+];
+
+fn teams(league: &str) -> impl Iterator<Item = Entry> {
+    let directory = match league {
+        NBA => NBA_TEAMS_V1,
+        "nfl" => NFL_TEAMS_V1,
+        _ => "",
+    };
+    let teams = directory
         .lines()
         .filter(|row| !row.starts_with('#'))
         .filter_map(|row| {
@@ -76,15 +76,20 @@ fn teams() -> impl Iterator<Item = Entry> {
             })
         });
     #[cfg(any(test, feature = "test-support"))]
-    let teams = teams.chain(SYNTHETIC_TEAMS.iter().copied());
+    let teams = teams.chain(
+        match league {
+            NBA => SYNTHETIC_NBA_TEAMS,
+            "nfl" => SYNTHETIC_NFL_TEAMS,
+            _ => &[],
+        }
+        .iter()
+        .copied(),
+    );
     teams
 }
 
 fn team(league: &str, text: &str) -> Option<Team> {
-    if league != NBA {
-        return None;
-    }
-    let mut matches = teams().filter(|entry| {
+    let mut matches = teams(league).filter(|entry| {
         text == iptv_search::fold(entry.name)
             || text.eq_ignore_ascii_case(entry.initials)
             || entry
@@ -97,43 +102,61 @@ fn team(league: &str, text: &str) -> Option<Team> {
         return None;
     }
     Some(Team {
-        key: TeamKey(format!("{NBA}:{}", value.key)),
+        key: TeamKey(format!("{league}:{}", value.key)),
         name: value.name.to_owned(),
         initials: value.initials.to_owned(),
     })
 }
 
+pub(super) fn team_from_name(league: &str, name: &str) -> Option<Team> {
+    team(league, &iptv_search::fold(name))
+}
+
 pub(super) fn nba_team_from_name(name: &str) -> Option<Team> {
-    team(NBA, &iptv_search::fold(name))
+    team_from_name(NBA, name)
 }
 
 pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     let folded = iptv_search::fold(name);
-    let title = folded
-        .strip_prefix("nba ")
-        .and_then(|body| body.split_once(' '))
-        .filter(|(number, _)| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    let known_pair = |title, league| {
+        parse(title, league, Broadcast::Unknown).filter(|listing| {
+            listing.teams.len() == 2
+                && !matches!(listing.kind, AiringKind::Replay | AiringKind::Studio)
         })
-        .map_or(folded.as_str(), |(_, names)| names);
-    parse(title, NBA, Broadcast::Unknown).filter(|listing| {
-        listing.teams.len() == 2 && !matches!(listing.kind, AiringKind::Replay | AiringKind::Studio)
-    })
+    };
+    if let Some((league, body)) = title_league(&folded) {
+        if !league.supports_exact_team_identity() {
+            return None;
+        }
+        let title = body
+            .split_once(' ')
+            .filter(|(number, _)| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .map_or(body, |(_, names)| names);
+        return known_pair(title, league.key);
+    }
+    let mut matches = LEAGUES
+        .iter()
+        .filter(|league| league.supports_exact_team_identity())
+        .filter_map(|league| known_pair(folded.as_str(), league.key));
+    let listing = matches.next()?;
+    matches.next().is_none().then_some(listing)
 }
 
-pub(super) fn alias_words(league: &LeagueKey, participants: &[Team]) -> Vec<String> {
-    let mut words = iptv_search::tokens(&league.0);
-    if let Some((_, aliases)) = LEAGUES.iter().find(|(key, _)| *key == league.0) {
-        for alias in *aliases {
+pub(super) fn alias_words(league_key: &LeagueKey, participants: &[Team]) -> Vec<String> {
+    let mut words = iptv_search::tokens(&league_key.0);
+    if let Some(league) = league(&league_key.0) {
+        for alias in league.aliases {
             words.extend(iptv_search::tokens(alias));
         }
     }
     for participant in participants {
         words.extend(iptv_search::tokens(&participant.name));
         words.extend(iptv_search::tokens(&participant.initials));
-        if league.0 == NBA
-            && let Some(key) = participant.key.0.strip_prefix("nba:")
-            && let Some(entry) = teams().find(|entry| entry.key == key)
+        if let Some((league, key)) = participant.key.0.split_once(':')
+            && league == league_key.0
+            && let Some(entry) = teams(league).find(|entry| entry.key == key)
         {
             for alias in entry.aliases.split('|').filter(|alias| !alias.is_empty()) {
                 words.extend(iptv_search::tokens(alias));
@@ -149,27 +172,35 @@ pub(super) struct Listing {
     pub kind: AiringKind,
 }
 
-fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, &'a str)> {
-    let title_league = LEAGUES.iter().find_map(|(key, aliases)| {
-        aliases.iter().find_map(|alias| {
+fn title_league(title: &str) -> Option<(&'static League, &str)> {
+    LEAGUES.iter().find_map(|league| {
+        league.aliases.iter().find_map(|alias| {
             title.strip_prefix(alias).and_then(|suffix| {
-                (suffix.is_empty() || suffix.starts_with(' ')).then(|| (*key, suffix.trim()))
+                (suffix.is_empty() || suffix.starts_with(' ')).then(|| (league, suffix.trim()))
             })
         })
-    });
-    if let Some((key, body)) = title_league {
-        // A conflicting, explicitly named league is not evidence for either one.
+    })
+}
+
+fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, &'a str)> {
+    if let Some((league, body)) = title_league(title) {
+        // A conflicting, explicitly named league cannot identify a game.
         if LEAGUES
             .iter()
-            .any(|(other, aliases)| *other != key && aliases.contains(&category))
+            .any(|other| other != league && other.aliases.contains(&category))
         {
             return Some((OTHER, title));
         }
-        return Some((key, body));
+        return Some((league.key, body));
     }
     LEAGUES
         .iter()
-        .find_map(|(key, aliases)| aliases.contains(&category).then_some((*key, title)))
+        .find_map(|league| {
+            league
+                .aliases
+                .contains(&category)
+                .then_some((league.key, title))
+        })
         .or_else(|| {
             matches!(category, "sports" | "sport" | "sporting event").then_some((OTHER, title))
         })
@@ -232,6 +263,55 @@ pub(super) fn parse(title: &str, category: &str, broadcast: Broadcast) -> Option
         },
         teams,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn league_neutral_labels_need_a_unique_team_pair() {
+        let listing = channel_listing("Ridgefield at High Plains").unwrap();
+        assert_eq!(listing.league.0, "nfl");
+        assert_eq!(listing.kind, AiringKind::Unknown);
+        assert_eq!(listing.teams[0].key.0, "nfl:ridgefield");
+        assert!(channel_listing("Northport vs Lake City").is_none());
+
+        for league in ["nba", "nfl"] {
+            let title = format!("{league} 7: Northport vs Lake City");
+            let listing = channel_listing(&title).unwrap();
+            assert_eq!(listing.league.0, league);
+            assert_eq!(listing.teams[0].key.0, format!("{league}:northport"));
+        }
+        assert!(channel_listing("NBA: Ridgefield at High Plains").is_none());
+    }
+
+    #[test]
+    fn exact_football_guide_aliases_remain_subject_to_airing_kind() {
+        let first = parse(
+            "NFL Football: Ridgefield at High Plains",
+            "NFL",
+            Broadcast::Live,
+        )
+        .unwrap();
+        assert_eq!(first.kind, AiringKind::FirstRun);
+        assert_eq!(first.teams[1].key.0, "nfl:high-plains");
+        let replay = parse(
+            "NFL Football: Ridgefield at High Plains",
+            "NFL",
+            Broadcast::PreviouslyShown,
+        )
+        .unwrap();
+        assert_eq!(replay.kind, AiringKind::Replay);
+        let conflicting = parse(
+            "NFL Football: Ridgefield at High Plains",
+            "NBA",
+            Broadcast::Live,
+        )
+        .unwrap();
+        assert_eq!(conflicting.league.0, OTHER);
+        assert!(conflicting.teams.is_empty());
+    }
 }
 
 fn has_word(title: &str, words: &[&str]) -> bool {
