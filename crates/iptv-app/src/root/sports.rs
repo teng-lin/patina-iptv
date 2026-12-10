@@ -157,10 +157,17 @@ pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
                 *status = Some(choice.option.status);
             }
         }
+        let mut aliases = BTreeMap::<_, Vec<_>>::new();
+        for (original, canonical) in index.links.redirects() {
+            if watches.contains_key(canonical) {
+                aliases.entry(canonical).or_default().push(original.clone());
+            }
+        }
         events
             .into_iter()
             .map(|event| SportsHit {
                 event: event.clone(),
+                aliases: aliases.remove(&event.key).unwrap_or_default(),
                 watch: watches.get(&event.key).copied().flatten(),
             })
             .collect()

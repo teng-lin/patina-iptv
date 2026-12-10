@@ -476,6 +476,7 @@ fn sports_search_retains_the_exact_fixture_across_reordering() {
             status: EventStatus::Unknown,
             scores: None,
         },
+        aliases: Vec::new(),
         watch: Some(WatchStatus::Possible),
     };
     let first = fixture("fixture-one");
@@ -486,6 +487,26 @@ fn sports_search_retains_the_exact_fixture_across_reordering() {
 
     let result = ResultId::Sports(first.event.key.clone());
     assert!(state.focus_listed(&result));
+    assert!(state.set_results_with_sports(
+        "Northport",
+        vec![],
+        vec![],
+        vec![other.clone(), first.clone()],
+    ));
+    assert_eq!(state.focus(), &Focus::Result(result.clone()));
+
+    let mut linked = fixture("persisted-local");
+    linked.aliases.push(first.event.key.clone());
+    let canonical = ResultId::Sports(linked.event.key.clone());
+    assert!(state.set_results_with_sports(
+        "Northport",
+        vec![],
+        vec![],
+        vec![other.clone(), linked],
+    ));
+    assert_eq!(state.focus(), &Focus::Result(canonical.clone()));
+    assert_eq!(state.apply(SearchAction::Ok), SearchEffect::Play(canonical));
+
     assert!(state.set_results_with_sports("Northport", vec![], vec![], vec![other, first]));
     assert_eq!(state.focus(), &Focus::Result(result.clone()));
     assert_eq!(state.apply(SearchAction::Ok), SearchEffect::Play(result));

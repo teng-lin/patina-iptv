@@ -51,6 +51,8 @@ impl Tab {
 pub struct SportsHit {
     /// Event identity, participants, and normalized game state.
     pub event: Event,
+    /// Original event keys currently redirected to this event by verified evidence.
+    pub aliases: Vec<EventKey>,
     /// Strongest local availability in the accepted lineup snapshot.
     pub watch: Option<WatchStatus>,
 }
@@ -249,6 +251,16 @@ impl SearchState {
         (0..self.count(tab)).find(|&i| self.id_at(tab, i).as_ref() == Some(id))
     }
 
+    fn current_sports_result(&self, id: &ResultId) -> Option<ResultId> {
+        let ResultId::Sports(key) = id else {
+            return None;
+        };
+        self.sports
+            .iter()
+            .find(|hit| &hit.event.key == key || hit.aliases.contains(key))
+            .map(|hit| ResultId::Sports(hit.event.key.clone()))
+    }
+
     /// Where focus goes in `tab`: the remembered result if still there, a
     /// result on the same channel, else the first.
     fn landing(&self, tab: Tab) -> Option<ResultId> {
@@ -256,6 +268,9 @@ impl SearchState {
         let Some(want) = self.remembered[tab as usize].as_ref() else {
             return Some(first);
         };
+        if tab == Tab::Sports {
+            return self.current_sports_result(want).or(Some(first));
+        }
         if self.position(tab, want).is_some() {
             return Some(want.clone());
         }
@@ -269,7 +284,15 @@ impl SearchState {
     }
 
     fn focus_result(&mut self, id: ResultId) {
-        self.remembered[self.tab as usize] = Some(id.clone());
+        let previous = self.remembered[self.tab as usize].as_ref();
+        let retains_original = self.tab == Tab::Sports
+            && previous
+                .and_then(|old| self.current_sports_result(old))
+                .as_ref()
+                == Some(&id);
+        if !retains_original {
+            self.remembered[self.tab as usize] = Some(id.clone());
+        }
         self.focus = Focus::Result(id);
     }
 
