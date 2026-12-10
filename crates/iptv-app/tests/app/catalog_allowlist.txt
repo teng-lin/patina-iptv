@@ -442,6 +442,7 @@ iptv-runtime/src/sports/directory.rs	post game
 iptv-runtime/src/sports/directory.rs	pre game
 iptv-runtime/src/sports/directory.rs	sporting event
 iptv-runtime/src/sports/fixtures.rs	fixture request canceled
+iptv-runtime/src/sports/directory.rs	nba basketball
 iptv-runtime/src/sports/fixtures.rs	fixture request failed
 iptv-runtime/src/sports/fixtures.rs	fixture requests at capacity
 iptv-runtime/src/sports/fixtures.rs	fixture response exceeded its budget
