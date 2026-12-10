@@ -219,8 +219,21 @@ impl Cache {
                 Load::Joined(result) => result.await.unwrap_or(Err(FixtureError::Canceled)),
                 Load::New { provider, lease } => {
                     let until = Instant::now() + DEADLINE;
-                    let request = provider.fixtures(lease.window.clone(), lease.cancel.clone());
-                    let result = guarded(&services, &lease.cancel, until, request).await;
+                    let window = lease.window.clone();
+                    let cancel = lease.cancel.clone();
+                    let worker = services.clone();
+                    // The network port needs the owner's reactor. Only the
+                    // result returns to the UI-local cache and lease.
+                    let result = services
+                        .spawn(async move {
+                            if !worker.is_current() || cancel.is_canceled() {
+                                return Err(FixtureError::Canceled);
+                            }
+                            let request = provider.fixtures(window, cancel.clone());
+                            guarded(&worker, &cancel, until, request).await
+                        })
+                        .await
+                        .unwrap_or(Err(FixtureError::Transport));
                     lease.finish(&services, result, now)
                 }
             }

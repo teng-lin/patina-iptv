@@ -189,6 +189,30 @@ fn allow(owner: &Runtime, provider: impl FixtureProvider + 'static) {
     owner.set_sports_fixtures_visible(true);
 }
 
+fn block_on_ui<T>(future: impl Future<Output = T>) -> T {
+    struct Unpark(std::thread::Thread);
+
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    let deadline = std::time::Instant::now() + Duration::from_secs(12);
+    loop {
+        if let Poll::Ready(result) = future.as_mut().poll(&mut context) {
+            return result;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!remaining.is_zero(), "fixture result did not wake the UI");
+        std::thread::park_timeout(remaining);
+    }
+}
+
 #[test]
 fn partial_and_failed_refresh_keep_last_good_fixtures_then_complete_absence_replaces() {
     let (_directory, owner, executor) = runtime();
@@ -285,14 +309,18 @@ fn fixture_retry_after_is_bounded_and_disable_resets_transient_backoff() {
     );
 }
 
-struct Paused(Arc<AtomicUsize>);
+struct Paused {
+    calls: Arc<AtomicUsize>,
+    started: std::sync::mpsc::Sender<()>,
+}
 impl FixtureProvider for Paused {
     fn fixtures(
         &self,
         _: FixtureWindow,
         _: CancelToken,
     ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.started.send(()).unwrap();
         Box::pin(std::future::pending())
     }
 }
@@ -301,7 +329,11 @@ impl FixtureProvider for Paused {
 fn same_window_joins_one_fetch_and_background_retires_every_waiter() {
     let (_directory, owner, executor) = runtime();
     let calls = Arc::new(AtomicUsize::new(0));
-    owner.set_synthetic_sports_provider(Some(Arc::new(Paused(calls.clone()))));
+    let (started, since_start) = std::sync::mpsc::channel();
+    owner.set_synthetic_sports_provider(Some(Arc::new(Paused {
+        calls: calls.clone(),
+        started,
+    })));
     owner.set_sports_fixtures_visible(true);
     assert!(owner.sports_fixture_provider_supported());
     assert!(!owner.sports_fixtures_enabled());
@@ -311,7 +343,6 @@ fn same_window_joins_one_fetch_and_background_retires_every_waiter() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
-    let _enter = executor.enter();
     let mut first = pin!(owner.refresh_sports_fixtures(window(), NOW));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(first.as_mut().poll(&mut cx).is_pending());
@@ -321,12 +352,10 @@ fn same_window_joins_one_fetch_and_background_retires_every_waiter() {
     }
     let mut second = pin!(owner.refresh_sports_fixtures(window(), NOW));
     assert!(second.as_mut().poll(&mut cx).is_pending());
+    since_start.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     owner.set_sports_fixtures_visible(false);
-    assert_eq!(
-        first.as_mut().poll(&mut cx),
-        Poll::Ready(Err(FixtureError::Canceled))
-    );
+    assert_eq!(block_on_ui(first), Err(FixtureError::Canceled));
     assert_eq!(
         second.as_mut().poll(&mut cx),
         Poll::Ready(Err(FixtureError::Canceled))
@@ -418,7 +447,7 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
     ]}]}]})
     .to_string();
     let address = server.local_addr().unwrap();
-    let (_directory, owner, executor) = runtime();
+    let (_directory, owner, _executor) = runtime();
     let adapter = super::espn::Espn::for_loopback(&crate::native::network::NativeNetwork, address);
     allow(&owner, adapter);
     assert!(
@@ -459,9 +488,7 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
         requests
     });
 
-    let first = executor
-        .block_on(owner.refresh_sports_fixtures(window(), NOW))
-        .unwrap();
+    let first = block_on_ui(owner.refresh_sports_fixtures(window(), NOW)).unwrap();
     assert_eq!(first.coverage, FixtureCoverage::Partial);
     let record = &first.records[0];
     assert_eq!(
@@ -483,9 +510,7 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
         Interval::new(NOW + 300, NOW + ONE_DAY - 300).unwrap(),
     )
     .unwrap();
-    let second = executor
-        .block_on(owner.refresh_sports_fixtures(scope, NOW + 1))
-        .unwrap();
+    let second = block_on_ui(owner.refresh_sports_fixtures(scope, NOW + 1)).unwrap();
     assert_eq!(first.records, second.records);
 
     let requests = server.join().unwrap();
@@ -543,6 +568,7 @@ fn conflicting_upstream_id_outside_requested_range_cannot_certify_coverage() {
 struct TwoWindowDenial {
     denied: FixtureWindow,
     late: Mutex<Option<futures_channel::oneshot::Receiver<FixtureBatch>>>,
+    started: std::sync::mpsc::Sender<()>,
 }
 
 impl FixtureProvider for TwoWindowDenial {
@@ -555,6 +581,7 @@ impl FixtureProvider for TwoWindowDenial {
             return Box::pin(async { Err(FixtureError::Unsupported) });
         }
         let late = self.late.lock().unwrap().take().unwrap();
+        self.started.send(()).unwrap();
         Box::pin(async move { late.await.map_err(|_| FixtureError::Canceled) })
     }
 }
@@ -571,21 +598,21 @@ fn provider_denial_retires_other_windows_and_prevents_late_publication() {
     )
     .unwrap();
     let (reply, receive) = oneshot::channel();
+    let (started, since_start) = std::sync::mpsc::channel();
     allow(
         &owner,
         TwoWindowDenial {
             denied: initial.clone(),
             late: Mutex::new(Some(receive)),
+            started,
         },
     );
     let mut first = pin!(owner.refresh_sports_fixtures(late.clone(), NOW));
     let mut joined = pin!(owner.refresh_sports_fixtures(late.clone(), NOW));
     let mut cx = Context::from_waker(Waker::noop());
-    {
-        let _enter = executor.enter();
-        assert!(first.as_mut().poll(&mut cx).is_pending());
-        assert!(joined.as_mut().poll(&mut cx).is_pending());
-    }
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    assert!(joined.as_mut().poll(&mut cx).is_pending());
+    since_start.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(
         executor.block_on(owner.refresh_sports_fixtures(initial, NOW)),
         Err(FixtureError::Unsupported),
@@ -597,16 +624,12 @@ fn provider_denial_retires_other_windows_and_prevents_late_publication() {
         !owner.sports_fixtures_enabled(),
         "denial survives consent edits"
     );
-    reply
-        .send(FixtureBatch {
-            records: Vec::new(),
-            coverage: FixtureCoverage::Complete,
-        })
-        .unwrap();
-    assert_eq!(
-        first.as_mut().poll(&mut cx),
-        Poll::Ready(Err(FixtureError::Canceled))
-    );
+    // A canceled worker may already have dropped its end of the response.
+    let _ = reply.send(FixtureBatch {
+        records: Vec::new(),
+        coverage: FixtureCoverage::Complete,
+    });
+    assert_eq!(block_on_ui(first), Err(FixtureError::Canceled));
     assert_eq!(
         joined.as_mut().poll(&mut cx),
         Poll::Ready(Err(FixtureError::Canceled))
