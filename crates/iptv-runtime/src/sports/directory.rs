@@ -5,7 +5,6 @@ use iptv_core::sports::{
 };
 use iptv_epg::Broadcast;
 
-pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
 const MATCH_SEPARATORS: &[&str] = &[" at ", " versus ", " vs ", " v "];
 
@@ -73,7 +72,7 @@ fn teams(key: &str) -> impl Iterator<Item = Entry> {
     #[cfg(any(test, feature = "test-support"))]
     let teams = teams.chain(
         match key {
-            NBA => SYNTHETIC_NBA_TEAMS,
+            "nba" => SYNTHETIC_NBA_TEAMS,
             "nfl" => SYNTHETIC_NFL_TEAMS,
             _ => &[],
         }
