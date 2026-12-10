@@ -6,7 +6,7 @@ use std::rc::Rc;
 use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
-    Event, EventKey, EventStatus, Interval, LeagueKey, WatchOption, WatchStatus,
+    Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus,
 };
 use iptv_nav::Action;
 use iptv_presentation::{
@@ -16,6 +16,7 @@ use iptv_presentation::{
 use iptv_runtime::sports::SportsFollows;
 pub(crate) use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureCoverage};
 pub(crate) use iptv_runtime::sports::{FollowState, GuideCoverage, SportsFollow};
+use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use crate::stores::ports::BoxFuture;
@@ -127,9 +128,11 @@ pub(crate) enum SearchOrigin {
 }
 
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
+type TeamImage = dyn Fn(TeamKey, Memo<bool>) -> Signal<Option<ImageSrc>>;
 
 pub(crate) struct Hooks {
     pub espn_fixtures: bool,
+    pub team_image: Option<Rc<TeamImage>>,
     pub spawn: Rc<dyn Fn(BoxFuture<()>)>,
     pub play: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub switch: Rc<dyn Fn(WatchOption)>,
@@ -156,6 +159,7 @@ impl Default for Hooks {
     fn default() -> Self {
         Self {
             espn_fixtures: false,
+            team_image: None,
             spawn: Rc::new(|task| drop(spawn(task))),
             play: Rc::new(|_, _| {}),
             switch: Rc::new(|_| {}),
@@ -258,6 +262,17 @@ impl SportsStore {
 
     pub(crate) fn espn_fixtures(self) -> bool {
         self.hooks.with(|hooks| hooks.espn_fixtures)
+    }
+
+    pub(crate) fn team_image(
+        self,
+        team: TeamKey,
+        dark: Memo<bool>,
+    ) -> impl Fn() -> Option<ImageSrc> + use<> {
+        let source = self
+            .hooks
+            .with(|hooks| hooks.team_image.as_ref().map(|image| image(team, dark)));
+        move || source.and_then(|image| image.get())
     }
 
     pub(crate) fn fixture_supported(self) -> bool {

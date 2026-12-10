@@ -1,6 +1,6 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
-use iptv_core::sports::{Event, EventKey, Interval};
+use iptv_core::sports::{Event, EventKey, Interval, TeamKey};
 use iptv_presentation::sports::{Coverage, GroupKey, RowKey, Timeline, rows};
 use nsh_core::prelude::*;
 
@@ -408,6 +408,10 @@ fn team_row(
     let key = row.key.clone();
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
     let name = row.name;
+    let logo = match (&row.key, row.initials) {
+        (RowKey::Team(team), Some(initials)) => Some(team_logo(store, kit, size, team, initials)),
+        _ => None,
+    };
     let fallback: fn() -> &'static str = if row.key == RowKey::Unscheduled {
         || tr("Time to be announced")
     } else {
@@ -426,20 +430,7 @@ fn team_row(
                 .gap(move || size.px(10.0))
                 .flex_row()
                 .items_center()
-                .child(row.initials.map(|mark| {
-                    look::logo_well(size, || true)
-                        .bg(move || rgb(kit.with_theme(|t| t.guide().cell)))
-                        .accessibility_elements_hidden(true)
-                        .child(
-                            text(mark)
-                                .font_family(SANS)
-                                .font_weight(MEDIUM)
-                                .text_size(move || size.text_px(RULER))
-                                .text_color(
-                                    move || rgb(kit.with_theme(|theme| theme.accent.light)),
-                                ),
-                        )
-                }))
+                .child(logo)
                 .child(
                     text(move || name.as_deref().unwrap_or_else(fallback).to_owned())
                         .font_family(SANS)
@@ -464,6 +455,39 @@ fn team_row(
                 )
             }),
         ))
+}
+
+fn team_logo(store: SportsStore, kit: Kit, size: Scale, team: &TeamKey, initials: String) -> View {
+    let dark = computed(move || {
+        let cell = kit.with_theme(|theme| theme.guide().cell);
+        crate::theme::contrast(cell, 0xFFFFFF) > crate::theme::contrast(cell, 0)
+    });
+    let logo = store.team_image(team.clone(), dark);
+    let failed = signal(None);
+    look::logo_well(size, || true)
+        .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
+        .accessibility_elements_hidden(true)
+        .child(dynamic(move || {
+            if let Some(source) = logo().filter(|source| failed.get().as_ref() != Some(source)) {
+                let rejected = source.clone();
+                image(source)
+                    .test_id("sports-team-logo")
+                    .w_full()
+                    .h_full()
+                    .object_fit(ResizeMode::Contain)
+                    .accessible(false)
+                    .on_error(move |_: &str| failed.set(Some(rejected.clone())))
+                    .into_element()
+            } else {
+                text(initials.clone())
+                    .test_id("sports-team-initials")
+                    .font_family(SANS)
+                    .font_weight(MEDIUM)
+                    .text_size(move || size.text_px(RULER))
+                    .text_color(move || rgb(kit.with_theme(|theme| theme.accent.light)))
+                    .into_element()
+            }
+        }))
 }
 
 #[allow(

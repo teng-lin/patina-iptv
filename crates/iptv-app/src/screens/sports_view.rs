@@ -14,6 +14,7 @@ use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::{event_time, league_name, sport_title, watch_label};
+use crate::kit::ui_kit::{TOUCH, round_back};
 use crate::stores::sports::{
     DetailsAction, FixtureConsent, FixtureCoverage, FollowState, GuideCoverage, Pane,
     PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit, SportsControl, SportsFollow, SportsStore,
@@ -148,16 +149,20 @@ fn header(
                     secondary(size, || tr("Nothing playing").to_owned())
                 }))
                 .child(
-                    control(
-                        size,
-                        touch,
-                        move || tr("Back").to_owned(),
-                        || false,
-                        move || store.back(),
+                    round_back(
+                        TOUCH,
+                        0.0,
+                        move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
+                        || tr("Back"),
+                        move || {
+                            touch.notify();
+                            store.back();
+                        },
                     )
+                    .test_id("sports-corner-back")
                     .absolute()
-                    .left(px(6.0))
-                    .top(px(6.0)),
+                    .left(px(20.0 - PREVIEW_MARGIN))
+                    .top(px(16.0 - PREVIEW_MARGIN)),
                 )
                 .child(when(playing, move || {
                     view()

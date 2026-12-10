@@ -155,10 +155,14 @@ async fn download(net: &Client, url: &str) -> Option<String> {
     }
     // All native SVG paths use nsh_core::svg: its resolver resolves neither
     // external URLs/files nor embedded image hrefs. Data URIs preserve SVG.
-    Some(format!(
+    Some(data_uri(&response.body))
+}
+
+pub(crate) fn data_uri(bytes: &[u8]) -> String {
+    format!(
         "data:image/octet-stream;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(response.body)
-    ))
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
 }
 /// A recycled view changes its URL reactively; a late response must never
 /// overwrite the new channel's artwork. Queueing and network work are bounded.

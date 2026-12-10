@@ -46,6 +46,7 @@ enum State {
     GuideNoData,
     GuideFiltered,
     SportsGuide,
+    SportsLogos,
     SportsLargeText,
     SettingsGeneral,
     SettingsFontSize,
@@ -55,7 +56,7 @@ enum State {
 }
 
 /// Every page state by name, in the order [`page_state_names`] lists them.
-const STATES: [(&str, State); 13] = [
+const STATES: [(&str, State); 14] = [
     ("vod-empty", State::VodEmpty),
     ("vod-loaded", State::VodLoaded),
     ("vod-error", State::VodError),
@@ -63,6 +64,7 @@ const STATES: [(&str, State); 13] = [
     ("guide-assign-no-data", State::GuideNoData),
     ("guide-assign-filtered", State::GuideFiltered),
     ("sports-guide", State::SportsGuide),
+    ("sports-guide-logos", State::SportsLogos),
     ("sports-guide-large-text", State::SportsLargeText),
     ("settings-general", State::SettingsGeneral),
     ("settings-font-size", State::SettingsFontSize),
@@ -135,8 +137,10 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
     // This mount drives actions directly through the views. Only the TV
     // layout fixtures need the focus treatment of the shell’s key mode.
     let input = if idiom() == nsh_core::platform::Idiom::Tv
-        || matches!(state, State::SportsGuide | State::SportsLargeText)
-    {
+        || matches!(
+            state,
+            State::SportsGuide | State::SportsLogos | State::SportsLargeText
+        ) {
         Input::Keys
     } else {
         Input::Pointer
@@ -159,8 +163,9 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 State::GuideMatched | State::GuideNoData | State::GuideFiltered => {
                     mount_guide(state, kit, touch).into_element()
                 }
-                State::SportsGuide | State::SportsLargeText => {
-                    sports_page::mount(kit, touch).into_element()
+                State::SportsGuide | State::SportsLogos | State::SportsLargeText => {
+                    sports_page::mount(kit, touch, matches!(state, State::SportsLogos))
+                        .into_element()
                 }
                 State::SettingsGeneral | State::SettingsFontSize | State::SettingsClearHistory => {
                     mount_settings(state, settings, tasks, kit, touch).into_element()

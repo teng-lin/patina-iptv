@@ -1,5 +1,7 @@
 //! Coordinates the main-window Sports destination with runtime and player services.
 
+mod artwork;
+
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use iptv_core::capabilities::{FormFactor, Platform};
@@ -217,6 +219,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     #[cfg(not(feature = "test-support"))]
     let synthetic = false;
     let espn_fixtures = !synthetic && runtime.configure_espn_sports();
+    let artwork = if espn_fixtures {
+        artwork::Artwork::configured(Rc::clone(&runtime))
+    } else {
+        None
+    };
     let watch_enabled = std::env::var_os("PATINA_SPORTS_WATCH").is_none_or(|value| value != "0");
     let index = signal(None::<Rc<SportsSnapshot>>);
     provide_context(SearchIndex(index));
@@ -236,6 +243,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let delivery_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
         espn_fixtures,
+        team_image: artwork.clone().map(|artwork| {
+            Rc::new(move |team, dark| artwork.source(SearchIndex(index), team, dark)) as Rc<_>
+        }),
         spawn: Rc::new(crate::wiring::tasks::spawn_in_app),
         play: Rc::new(move |option, action| {
             let rejected_key = option.event.clone();
@@ -411,8 +421,12 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     cleanup({
         let cancel = Rc::clone(&cancel);
         let runtime = Rc::clone(&runtime);
+        let artwork = artwork.clone();
         move || {
             runtime.set_sports_fixtures_visible(false);
+            if let Some(artwork) = artwork {
+                artwork.retire();
+            }
             if let Some(token) = cancel.borrow_mut().take() {
                 token.cancel();
             }
@@ -432,13 +446,19 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
     let fixture_visible = computed(move || visible(ui) && foreground.get());
+    let search_open = computed(move || crate::root::search::is_open(ui));
     effect({
         let runtime = Rc::clone(&runtime);
         move || runtime.set_sports_fixtures_visible(fixture_visible.get())
     });
+    if let Some(artwork) = artwork {
+        effect(move || {
+            let visible = fixture_visible.get() && !search_open.get();
+            artwork.update(store.fixture_enabled(), visible);
+        });
+    }
     let active = computed(move || {
-        let browsing =
-            visible(ui) || crate::root::search::is_open(ui) && !crate::root::search::picking(ui);
+        let browsing = visible(ui) || search_open.get() && !crate::root::search::picking(ui);
         browsing && foreground.get() && search_offered(ui)
     });
     effect({

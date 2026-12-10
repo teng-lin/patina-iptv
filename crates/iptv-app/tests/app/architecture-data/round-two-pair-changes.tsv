@@ -96,6 +96,7 @@ sports	runtime	W	add	Hooks::dismiss	root/sports.rs:332 Store Wrong game against 
 sports	runtime	W	add	Hooks::espn_fixtures	root/sports.rs:214 Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
 sports	runtime	W	add	Hooks::follow	root/sports.rs:368 Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	W	add	Hooks::reminder_delivery	root/sports.rs:295 Show reminder actions only when notification delivery is available.
+sports	runtime	W	add	Hooks::team_image	root/sports.rs:246 Read vetted artwork for the mounted team row.
 sports	runtime	W	add	schedule	root/sports.rs:591 Use the current runtime guide epoch for the Sports viewport and airing check.
 sports	search	W	add	close	root/sports.rs:328 Close the Search overlay when there is no Sports return route.
 sports	search	W	add	on_left_sports	root/sports.rs:326 Restore the originating Search surface after leaving a selected fixture.

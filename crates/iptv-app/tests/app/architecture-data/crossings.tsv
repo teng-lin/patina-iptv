@@ -1284,6 +1284,7 @@ sports	runtime	Hooks::dismiss	callback
 sports	runtime	Hooks::espn_fixtures	callback
 sports	runtime	Hooks::follow	callback
 sports	runtime	Hooks::reminder_delivery	callback
+sports	runtime	Hooks::team_image	callback
 sports	runtime	schedule	callback
 sports	search	close	callback
 sports	search	on_left_sports	closure-body

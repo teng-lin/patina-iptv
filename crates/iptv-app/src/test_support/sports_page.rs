@@ -1,5 +1,7 @@
 //! Fixed synthetic schedule driving the actual Sports view without a library.
 
+use std::rc::Rc;
+
 use base64::Engine as _;
 use iptv_core::{
     live::Identity,
@@ -10,6 +12,7 @@ use iptv_core::{
 use iptv_nav::Action;
 use iptv_presentation::sports::{Coverage, GroupKey, RowKey};
 use iptv_runtime::sports::GuideCoverage;
+use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use crate::{
@@ -23,11 +26,15 @@ const DAY: i64 = 24 * HOUR;
 // Wednesday, December 9, 2026 at 23:00 UTC (18:00 EST).
 const NOW: i64 = 1_796_857_200;
 
-pub(super) fn mount(kit: Kit, touch: TouchHook) -> impl IntoElement {
+pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement {
     let league = LeagueKey("nba".to_owned());
     let window = interval(NOW - 90 * 60, NOW + 3 * DAY + 4 * HOUR);
     let today = interval(NOW - HOUR, NOW + 6 * HOUR);
-    let store = SportsStore::new(Hooks::default(), NOW, today, window);
+    let hooks = Hooks {
+        team_image: logos.then(|| Rc::new(|team, _| signal(generated_logo(&team))) as Rc<_>),
+        ..Hooks::default()
+    };
+    let store = SportsStore::new(hooks, NOW, today, window);
     let fixture = [
         (
             "northport-lake",
@@ -136,6 +143,34 @@ pub(super) fn mount(kit: Kit, touch: TouchHook) -> impl IntoElement {
         },
         || false,
     )
+}
+
+fn generated_logo(team: &TeamKey) -> Option<ImageSrc> {
+    let northport = match team.0.as_str() {
+        "nba/northport" => true,
+        "nba/lake city" => false,
+        "nba/east bay" => return Some("asset:/generated/missing-team-logo.png".into()),
+        _ => return None,
+    };
+    let color = if northport {
+        [129, 201, 255, 255]
+    } else {
+        [121, 217, 184, 255]
+    };
+    let mut pixels = Vec::with_capacity(32 * 32 * 4);
+    for y in 0_i32..32 {
+        for x in 0_i32..32 {
+            let filled = if northport {
+                (5..27).contains(&y)
+                    && (x - 16).abs() <= (y - 2) / 2
+                    && (x - 16).abs() >= (y - 10) / 2
+            } else {
+                (5..27).contains(&x) && (8..24).contains(&y) && (y - x / 4).rem_euclid(8) < 4
+            };
+            pixels.extend(if filled { color } else { [0; 4] });
+        }
+    }
+    Some(ImageSrc::rgba(32, 32, pixels))
 }
 
 fn interval(start: i64, end: i64) -> Interval {

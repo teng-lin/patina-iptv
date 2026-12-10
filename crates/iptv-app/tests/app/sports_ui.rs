@@ -26,9 +26,13 @@ pub(super) fn wait_text(app: &mut Headless, id: &str, value: &str) {
 }
 
 fn open(idiom: Idiom) -> Headless {
+    open_state(idiom, "sports-guide")
+}
+
+fn open_state(idiom: Idiom, state: &str) -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
-        ..EngineConfig::new(iptv_app::mount_page_state("sports-guide").unwrap())
+        ..EngineConfig::new(iptv_app::mount_page_state(state).unwrap())
     };
     config.environment.idiom = idiom;
     config.environment.os = match idiom {
@@ -38,6 +42,30 @@ fn open(idiom: Idiom) -> Headless {
     let mut app = Headless::start_controlled(config).unwrap();
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
     app
+}
+
+#[test]
+fn team_rows_render_logos_and_keep_initials_for_missing_artwork() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open_state(Idiom::Desktop, "sports-guide-logos");
+    step(app.fail_images("asset:/generated/missing-team-logo.png"));
+    step(
+        app.wait_until("two team logos", Duration::from_secs(3), |screen| {
+            screen
+                .layout_nodes()
+                .iter()
+                .filter(|node| !node.hidden && node.test_id.as_deref() == Some("sports-team-logo"))
+                .count()
+                == 2
+        }),
+    );
+    wait_text(&mut app, "sports-team-initials", "EB");
+    let screen = app.screen();
+    assert!(!has_text(&screen, "sports-team-initials", "NP"));
+    assert!(!has_text(&screen, "sports-team-initials", "LC"));
+    assert!(has_text(&screen, "sports-team-initials", "BV"));
+    assert!(screen.matches("text:Northport").unwrap());
+    assert!(screen.matches("text:Lake City").unwrap());
 }
 
 #[test]
@@ -145,7 +173,7 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     wait_text(&mut app, "sports-watch-state", "No verified local channel");
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
 
-    step(app.press_key("escape"));
+    step(app.press("id:sports-preview >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
     crate::device_signals::report(&mut app, "tablet", false, false);

@@ -433,6 +433,10 @@ root/sports.rs	search_matches	forwarder	-
 root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
+root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
+root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
+root/sports/artwork.rs	Artwork::source	builder-or-workflow	-
+root/sports/artwork.rs	Artwork::update	builder-or-workflow	-
 root/sports_tune.rs	can_add_to_multiview	forwarder	-
 root/sports_tune.rs	cancel	forwarder	-
 root/sports_tune.rs	now	feature-operation	-

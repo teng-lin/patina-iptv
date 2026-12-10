@@ -62,6 +62,7 @@ sports	runtime	Hooks::dismiss	Hooks::dismiss
 sports	runtime	Hooks::espn_fixtures	Hooks::espn_fixtures
 sports	runtime	Hooks::follow	Hooks::follow
 sports	runtime	Hooks::reminder_delivery	Hooks::reminder_delivery
+sports	runtime	Hooks::team_image	Hooks::team_image
 sports	wiring	Hooks::spawn	Hooks::spawn
 updates	guide	UpdatesHooks::format_timestamp	UpdatesHooks::format_timestamp
 updates	shell	UpdatesHooks::no_other_overlay_open	UpdatesHooks::no_other_overlay_open

@@ -26,6 +26,7 @@ root/search.rs	15	0	13
 root/settings_screen.rs	8	0	6
 root/shared.rs	25	0	23
 root/sports.rs	13	0	3
+root/sports/artwork.rs	4	0	0
 root/sports_tune.rs	10	0	0
 root/updates.rs	8	0	7
 root/vod.rs	7	0	2

@@ -1284,6 +1284,7 @@ sports	runtime	Hooks::dismiss	W	command	source-traced	root/sports.rs:332	Store W
 sports	runtime	Hooks::espn_fixtures	W	read-fact	source-traced	root/sports.rs:214	Name the configured fixture provider in the viewer’s opt-in before requesting fixture data.
 sports	runtime	Hooks::follow	W	command	source-traced	root/sports.rs:368	Persist a canonical league or team follow on the owner writer lane.
 sports	runtime	Hooks::reminder_delivery	W	read-fact	source-traced	root/sports.rs:295	Show reminder actions only when notification delivery is available.
+sports	runtime	Hooks::team_image	W	read-fact	source-traced	root/sports.rs:246	Reserve the current team’s image slot for bytes accepted by the owner artwork cache.
 sports	runtime	schedule	W	read-fact	source-traced	root/sports.rs:591	Use the current runtime guide epoch for the Sports viewport and airing check.
 sports	search	close	W	root-workflow	source-traced	root/sports.rs:328	Close the Search overlay when there is no Sports return route.
 sports	search	on_left_sports	W	reaction	source-traced	root/sports.rs:326	Restore the originating Search surface after leaving a selected fixture.

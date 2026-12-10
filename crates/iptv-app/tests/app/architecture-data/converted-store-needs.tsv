@@ -423,6 +423,7 @@ sports	Hooks::reminders	sports
 sports	Hooks::return_search	search
 sports	Hooks::spawn	wiring
 sports	Hooks::switch	runtime
+sports	Hooks::team_image	runtime
 updates	UpdatesHooks::back_controls	shell
 updates	UpdatesHooks::close_after_shutdown	playback
 updates	UpdatesHooks::flush_bookmarks	playback
