@@ -23,6 +23,7 @@ const MAX_PREFERENCES: u32 = 256;
 struct SelectedChannel {
     key: ChannelRef,
     name: String,
+    station_name: Option<String>,
 }
 
 impl Store {
@@ -130,7 +131,8 @@ impl Store {
             "?2=''"
         };
         let mut statement = self.conn.prepare_cached(&format!(
-            "SELECT ch.id, substr(COALESCE(o.custom_name, ch.name), 1, 512)
+            "SELECT ch.id, substr(COALESCE(o.custom_name, ch.name), 1, 512),
+                    CASE WHEN length(ch.name)<=512 THEN ch.name END
              FROM channels ch LEFT JOIN channel_overlays o
                   ON o.source_id=ch.source_id AND o.channel_id=ch.id
              WHERE ch.source_id=?1 AND {requested}
@@ -144,6 +146,7 @@ impl Store {
                     content: ContentId::from_stored(row.get::<_, String>(0)?),
                 },
                 name: row.get(1)?,
+                station_name: row.get(2)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -446,6 +449,10 @@ impl Collect<'_> {
                 && from <= cursor
                 && to > from
                 && usable_title(&title, &selected.name)
+                && selected
+                    .station_name
+                    .as_ref()
+                    .is_some_and(|name| usable_title(&title, name))
                 && length <= MAX_TITLE as i64;
             cursor = cursor.max(to);
             if length > MAX_TITLE as i64 || to <= from {
@@ -470,12 +477,14 @@ impl Collect<'_> {
                 explicit_end.to_string(),
                 flags.to_string(),
                 binding.verified.to_string(),
+                selected.station_name.clone().unwrap_or_default(),
             ]);
             self.output.airings.push(SportsAiring {
                 channel: selected.key.clone(),
                 source_incarnation: self.incarnation.clone(),
                 source_name: self.source_name.clone(),
                 channel_name: selected.name.clone(),
+                station_name: selected.station_name.clone(),
                 station: Some(candidate.clone()),
                 station_verified: binding.verified,
                 from,

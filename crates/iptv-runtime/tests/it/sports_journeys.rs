@@ -325,6 +325,52 @@ fn same_team_alternate_channels_keep_airing_proof_and_scoped_revocation() {
 }
 
 #[test]
+fn renaming_a_timeshifted_station_preserves_its_display_name_and_abstention() {
+    let mut app = App::new();
+    app.catalog.channels[0].name = "Generated Arena +1".into();
+    common::replace(&mut app.store, app.source, &app.catalog);
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST),
+            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NEXT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let shifted = |snapshot: &SportsSnapshot| {
+        snapshot
+            .options
+            .iter()
+            .find(|option| option.option.channel.channel == ARENA[0])
+            .unwrap()
+            .clone()
+    };
+    let before = shifted(&app.query(NOW + 1));
+    assert_eq!(before.option.status, WatchStatus::Possible);
+
+    let channel = ContentId::from_stored(ARENA[0]);
+    app.store
+        .rename_channel(app.source, &channel, Some("My Generated Arena"))
+        .unwrap();
+    let snapshot = app.query(NOW + 1);
+    let after = shifted(&snapshot);
+    assert_eq!(after.option.name, "My Generated Arena");
+    assert_eq!(after.option.status, WatchStatus::Possible);
+    assert_eq!(after.option.event, before.option.event);
+    assert_eq!(after.option.revision, before.option.revision);
+    assert!(snapshot.options.iter().any(|option| {
+        option.option.channel.channel == ARENA[1] && option.option.status == WatchStatus::Confirmed
+    }));
+    assert!(matches!(
+        block_on(
+            app.owner
+                .revalidate_sports(after, NOW + 1, InspectionControl::default())
+        ),
+        Err(InspectionError::StaleEvidence)
+    ));
+}
+
+#[test]
 fn inferred_and_trimmed_ends_and_conflicting_manual_bindings_abstain() {
     let mut app = App::new();
     let listings = [

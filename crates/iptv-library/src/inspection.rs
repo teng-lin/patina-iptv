@@ -29,6 +29,8 @@ pub struct SportsAiring {
     pub source_incarnation: String,
     pub source_name: String,
     pub channel_name: String,
+    /// Bounded playlist station name before applying the viewer’s display label.
+    pub station_name: Option<String>,
     pub station: Option<CandidateRef>,
     pub station_verified: bool,
     pub from: i64,

@@ -144,7 +144,11 @@ fn from_guide(airing: &SportsAiring, interval: Interval, now: i64) -> Option<(Ev
     if matches!(listing.kind, AiringKind::Replay | AiringKind::Studio) {
         return None;
     }
-    let kind = if iptv_search::fold(&airing.title) == iptv_search::fold(&airing.channel_name) {
+    let title = iptv_search::fold(&airing.title);
+    let same_title = |name: &str| title == iptv_search::fold(name);
+    let kind = if same_title(&airing.channel_name)
+        || airing.station_name.as_deref().is_some_and(same_title)
+    {
         AiringKind::Placeholder
     } else {
         listing.kind
@@ -180,7 +184,7 @@ fn event_key(
 ) -> EventKey {
     let start = interval.start().to_string();
     let digest = if kind == AiringKind::FirstRun
-        && airing.station_verified
+        && station_trusted(airing)
         && airing.explicit_end
         && listing.league.0 == directory::NBA
         && let [left, right] = listing.teams.as_slice()
@@ -231,7 +235,7 @@ fn decision(
             name: airing.channel_name.clone(),
             status: WatchStatus::Possible,
         },
-        station: if airing.station_verified && !shifted_edition(&airing.channel_name) {
+        station: if station_trusted(airing) {
             StationTrust::Verified
         } else {
             StationTrust::Uncertain
@@ -252,6 +256,14 @@ fn decision(
     };
     evidence.option.status = classify(event, &evidence, now);
     evidence.option
+}
+
+fn station_trusted(airing: &SportsAiring) -> bool {
+    airing.station_verified
+        && airing
+            .station_name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty() && !shifted_edition(name))
 }
 
 fn shifted_edition(name: &str) -> bool {
