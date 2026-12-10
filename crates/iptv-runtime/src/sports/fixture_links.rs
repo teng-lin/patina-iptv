@@ -192,8 +192,10 @@ pub(super) fn project(
         if selected != &key {
             continue;
         }
-        let terms = directory::alias_words(&event.league, &event.participants);
-        snapshot.search.entry(key).or_default().extend(terms);
+        snapshot
+            .search
+            .entry(key)
+            .or_insert_with(|| directory::alias_words(&event.league, &event.participants));
         snapshot.events.push(event);
     }
     snapshot.links = links;
