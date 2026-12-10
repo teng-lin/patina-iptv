@@ -361,11 +361,7 @@ impl FixtureProvider for Espn {
                     for participant in &mut record.event.participants {
                         if let Some(team) = teams.get(&participant.key) {
                             *participant = team.team.clone();
-                            for logo in &team.logos {
-                                if !record.logos.contains(logo) {
-                                    record.logos.push(logo.clone());
-                                }
-                            }
+                            record.directory_logos.extend(team.logos.iter().cloned());
                         }
                     }
                 }

@@ -19,7 +19,7 @@ use iptv_core::sports::{
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -114,9 +114,28 @@ pub struct SportsSnapshot {
     window: Option<Interval>,
     fixture_events: BTreeSet<iptv_core::sports::EventKey>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
+    team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
 
 impl SportsSnapshot {
+    /// Logo candidates for a displayed team. Scoreboard candidates precede
+    /// directory fallbacks, with variants suited to the supplied background.
+    pub fn team_logos<'a>(
+        &'a self,
+        team: &TeamKey,
+        dark_background: bool,
+    ) -> impl Iterator<Item = &'a fixtures::TeamLogo> + use<'a> {
+        let logos = self.team_logos.get(team).map_or(&[][..], Vec::as_slice);
+        let mut seen = HashSet::new();
+        (0..4)
+            .flat_map(move |priority| {
+                logos
+                    .iter()
+                    .filter(move |logo| logo.priority(dark_background) == Some(priority))
+            })
+            .filter(move |logo| seen.insert(logo.location()))
+    }
+
     /// Finds canonical participant and league terms without matching score or guide detail strings.
     pub fn search(&self, text: &str) -> Vec<&Event> {
         let query = iptv_search::Query::parse(text);

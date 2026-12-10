@@ -6,6 +6,14 @@ use iptv_core::sports::{Event, EventKey, Interval, LeagueKey, WatchStatus};
 use iptv_library::SourceId;
 use iptv_providers::ContentId;
 
+fn logo(team: &str, file: &str, variant: Option<&str>) -> fixtures::LogoCandidate {
+    fixtures::LogoCandidate {
+        team: TeamKey(team.into()),
+        href: format!("https://art.synthetic.invalid/{file}"),
+        variant: variant.map(str::to_owned),
+    }
+}
+
 fn team(key: &str) -> Team {
     Team {
         key: TeamKey(key.into()),
@@ -83,7 +91,8 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
         season: None,
         edition: None,
         broadcasts: Vec::new(),
-        logos: Vec::new(),
+        logos: vec![logo("fixture-a", "first.png", None)],
+        directory_logos: Vec::new(),
     };
     let reviewed = |local, remote: [&str; 2]| {
         FixtureLinkApproval::new(
@@ -121,6 +130,18 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
     assert_eq!(accepted.events.len(), 1);
     assert_eq!(accepted.events[0].key, shown.key);
     assert_eq!(accepted.events[0].scores, Some([23, 17]));
+    assert_eq!(
+        accepted
+            .team_logos(&TeamKey("local-a".into()), true)
+            .count(),
+        1
+    );
+    assert_eq!(
+        accepted
+            .team_logos(&TeamKey("fixture-a".into()), true)
+            .count(),
+        0
+    );
 
     let contradictory = projected(["fixture-a", "fixture-b"]);
     assert_eq!(contradictory.events.len(), 2);
@@ -130,4 +151,103 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
         .find(|event| event.key == shown.key)
         .unwrap();
     assert_eq!(local.scores, None);
+    assert_eq!(
+        contradictory
+            .team_logos(&TeamKey("local-a".into()), true)
+            .count(),
+        0
+    );
+    assert_eq!(
+        contradictory
+            .team_logos(&TeamKey("fixture-a".into()), true)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
+    let fixture = |event: &str, logos, directory_logos| fixtures::FixtureRecord {
+        identity: FixtureRef {
+            provider: "generated-provider".into(),
+            sport: "generated-sport".into(),
+            league: "generated-league".into(),
+            event: event.into(),
+        },
+        event: game(event, ["local-a", "local-b"]),
+        roles: Vec::new(),
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos,
+        directory_logos,
+    };
+    let earlier = fixture(
+        "generated-earlier",
+        vec![logo("wrong-team", "wrong.png", None)],
+        vec![
+            logo("local-a", "directory-dark.png", Some("dark")),
+            logo("local-a", "score-neutral.png", None),
+            logo("local-a", "directory.png", None),
+        ],
+    );
+    let later = fixture(
+        "generated-later",
+        vec![
+            logo("local-a", "score-light.png", Some("light")),
+            logo("local-a", "score-neutral.png", None),
+            logo("local-a", "score-dark.png", Some("dark")),
+            logo("local-a", "signed.png?private=value", None),
+        ],
+        Vec::new(),
+    );
+    let mut snapshot = SportsSnapshot::default();
+    project(
+        &mut snapshot,
+        fixtures::FixtureSnapshot {
+            records: vec![earlier.clone(), later.clone()],
+            coverage: fixtures::FixtureCoverage::Partial,
+            observed_at: Some(11_000),
+        },
+        11_000,
+    );
+    let paths = |dark| {
+        snapshot
+            .team_logos(&TeamKey("local-a".into()), dark)
+            .map(|logo| logo.location().1.rsplit('/').next().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(true),
+        [
+            "score-dark.png",
+            "score-neutral.png",
+            "directory-dark.png",
+            "directory.png"
+        ]
+    );
+    assert_eq!(
+        paths(false),
+        ["score-light.png", "score-neutral.png", "directory.png"]
+    );
+    assert_eq!(
+        snapshot
+            .team_logos(&TeamKey("wrong-team".into()), true)
+            .count(),
+        0
+    );
+    let mut stale = SportsSnapshot::default();
+    project(
+        &mut stale,
+        fixtures::FixtureSnapshot {
+            records: vec![earlier, later],
+            coverage: fixtures::FixtureCoverage::Stale,
+            observed_at: Some(11_000),
+        },
+        12_000,
+    );
+    assert_eq!(
+        stale.team_logos(&TeamKey("local-a".into()), true).count(),
+        0
+    );
 }

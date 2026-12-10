@@ -496,7 +496,8 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
     game["competitions"][0]["competitors"][1]["team"]["displayName"] = json!("Northport");
     let scoreboard = json_board(vec![game], true);
     let teams = json!({"sports": [{"leagues": [{"teams": [
-        {"team": {"id": "b", "displayName": "Generated Directory City", "abbreviation": "GDC"}},
+        {"team": {"id": "b", "displayName": "Generated Directory City", "abbreviation": "GDC",
+            "logos": [{"href": "https://art.synthetic.invalid/b-directory.png", "rel": ["dark"]}]}},
         {"team": {"id": "a", "displayName": "Northport", "abbreviation": "NP"}}
     ]}]}]})
     .to_string();
@@ -560,6 +561,11 @@ fn espn_discovers_by_day_and_shares_days_and_team_directory_across_windows() {
         "Generated Directory City"
     );
     assert_eq!(record.event.scores, Some([0, 3]));
+    assert_eq!(record.logos.len(), 1);
+    assert!(record.logos[0].href.ends_with("/b.png"));
+    assert_eq!(record.directory_logos.len(), 1);
+    assert!(record.directory_logos[0].href.ends_with("/b-directory.png"));
+    assert_eq!(record.directory_logos[0].variant.as_deref(), Some("dark"));
 
     let scope = FixtureWindow::new(
         window().league().clone(),

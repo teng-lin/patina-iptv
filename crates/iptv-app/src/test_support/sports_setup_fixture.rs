@@ -54,6 +54,7 @@ pub(crate) fn install(runtime: &Runtime) -> bool {
         edition: None,
         broadcasts: Vec::new(),
         logos: Vec::new(),
+        directory_logos: Vec::new(),
     };
     runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
         vec![fixture],

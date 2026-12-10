@@ -350,6 +350,7 @@ fn normalize(
         edition: label(&row["season"]["slug"]).map(str::to_owned),
         broadcasts: broadcasts(competition),
         logos,
+        directory_logos: Vec::new(),
     })
 }
 

@@ -53,6 +53,10 @@ pub(super) fn project(
     now: i64,
 ) {
     snapshot.fixture_coverage = fixtures.coverage;
+    let artwork_current = matches!(
+        fixtures.coverage,
+        fixtures::FixtureCoverage::Partial | fixtures::FixtureCoverage::Complete
+    );
     let mut originals: BTreeMap<_, _> = snapshot
         .events
         .iter()
@@ -157,6 +161,9 @@ pub(super) fn project(
                 published_mappings.get(&(record.identity.clone(), canonical.clone()))
             {
                 local.scores = scores_in_display_order(&record, mapping, &local.participants);
+                if artwork_current {
+                    publish_team_logos(&mut snapshot.team_logos, &record, Some(mapping));
+                }
                 snapshot.fixture_events.insert(canonical.clone());
                 snapshot
                     .search
@@ -168,6 +175,9 @@ pub(super) fn project(
                     ));
             }
         } else {
+            if artwork_current {
+                publish_team_logos(&mut snapshot.team_logos, &record, None);
+            }
             snapshot.fixture_events.insert(fixture_event.key.clone());
             events.insert(fixture_event.key.clone(), record.event);
         }
@@ -197,6 +207,54 @@ pub(super) fn project(
 }
 
 type TeamMapping<'a> = [(&'a TeamKey, &'a str); 2];
+
+fn publish_team_logos(
+    catalog: &mut std::collections::HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
+    fixture: &fixtures::FixtureRecord,
+    mapping: Option<&TeamMapping<'_>>,
+) {
+    use fixtures::{TeamLogo, TeamLogoSource};
+
+    const MAX_CANDIDATES_PER_SOURCE: usize = 12;
+    for (source, candidates) in [
+        (TeamLogoSource::Scoreboard, &fixture.logos),
+        (TeamLogoSource::Directory, &fixture.directory_logos),
+    ] {
+        for candidate in candidates {
+            if !fixture
+                .event
+                .participants
+                .iter()
+                .any(|team| team.key == candidate.team)
+            {
+                continue;
+            }
+            let display_key = if let Some(mapping) = mapping {
+                let Some((key, _)) = mapping
+                    .iter()
+                    .find(|(_, original)| *original == candidate.team.0)
+                else {
+                    continue;
+                };
+                *key
+            } else {
+                &candidate.team
+            };
+            let mut candidate = candidate.clone();
+            candidate.team = display_key.clone();
+            let Some(logo) = TeamLogo::new(&fixture.identity.provider, candidate, source) else {
+                continue;
+            };
+            let marks = catalog.entry(display_key.clone()).or_default();
+            if marks.iter().filter(|logo| logo.source() == source).count()
+                < MAX_CANDIDATES_PER_SOURCE
+                && !marks.contains(&logo)
+            {
+                marks.push(logo);
+            }
+        }
+    }
+}
 
 fn verified_mapping<'a>(
     record: &fixtures::FixtureRecord,

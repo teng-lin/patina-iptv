@@ -10,7 +10,10 @@ mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use super::fixture_links::FixtureLinkApproval;
-pub use artwork::{ArtworkCache, ArtworkPolicy, ArtworkProbe, ArtworkVisibility, VettedArtwork};
+pub(super) use artwork::TeamLogoSource;
+pub use artwork::{
+    ArtworkCache, ArtworkPolicy, ArtworkProbe, ArtworkVisibility, TeamLogo, VettedArtwork,
+};
 pub(crate) use cache::Cache;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
@@ -120,6 +123,8 @@ pub struct FixtureRecord {
     pub broadcasts: Vec<BroadcastOffer>,
     /// Artwork metadata that has passed syntax checks only.
     pub logos: Vec<LogoCandidate>,
+    /// Candidates from the team directory, after scoreboard candidates.
+    pub directory_logos: Vec<LogoCandidate>,
 }
 
 /// Normalized provider output for one requested window.

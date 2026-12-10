@@ -96,6 +96,80 @@ pub enum ArtworkVisibility {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::sports) enum TeamLogoSource {
+    Scoreboard,
+    Directory,
+}
+
+/// Projected logo metadata for a Sports row. Use [`ArtworkCache`] to resolve
+/// it to bytes under the host's approved artwork policy.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TeamLogo {
+    provider: String,
+    candidate: LogoCandidate,
+    source: TeamLogoSource,
+}
+
+impl fmt::Debug for TeamLogo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TeamLogo")
+            .field("team", &self.candidate.team)
+            .field("source", &self.source)
+            .field("variant", &self.candidate.variant)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TeamLogo {
+    // Provider observations do not report a byte revision. The cache also
+    // keys by exact URL, variant, team, and the owner's reviewed policy.
+    const REVISION: &str = "fixture-team-logo-v1";
+
+    pub(in crate::sports) fn new(
+        provider: &str,
+        candidate: LogoCandidate,
+        source: TeamLogoSource,
+    ) -> Option<Self> {
+        (bounded(provider)
+            && bounded(&candidate.team.0)
+            && matches!(candidate.variant.as_deref(), None | Some("dark" | "light"))
+            && https_address(&candidate.href)
+            && !candidate.href.contains('?')
+            && content_url::validate_uncredentialed_http(&candidate.href).is_ok()
+            && content_url::validate(&candidate.href).is_ok())
+        .then(|| Self {
+            provider: provider.to_owned(),
+            candidate,
+            source,
+        })
+    }
+
+    pub(in crate::sports) fn priority(&self, dark_background: bool) -> Option<u8> {
+        let variant_rank = match self.candidate.variant.as_deref() {
+            Some("dark") if dark_background => 0,
+            Some("light") if !dark_background => 0,
+            None => 1,
+            _ => return None,
+        };
+        Some(
+            match self.source {
+                TeamLogoSource::Scoreboard => 0,
+                TeamLogoSource::Directory => 2,
+            } + variant_rank,
+        )
+    }
+
+    pub(in crate::sports) fn location(&self) -> (&str, &str) {
+        (&self.provider, &self.candidate.href)
+    }
+
+    pub(in crate::sports) fn source(&self) -> TeamLogoSource {
+        self.source
+    }
+}
+
 /// Bounded raster bytes that the renderer can consume without fetching a URL.
 #[derive(Clone, PartialEq, Eq)]
 pub struct VettedArtwork {
@@ -382,6 +456,21 @@ impl fmt::Debug for ArtworkCache {
 }
 
 impl ArtworkCache {
+    /// Reads already vetted bytes for a projected team logo.
+    pub fn cached_team_logo(&self, logo: &TeamLogo, now: i64) -> Option<VettedArtwork> {
+        self.cached(&logo.provider, &logo.candidate, TeamLogo::REVISION, now)
+    }
+
+    /// Resolves a projected team logo through the approved provider and origin policy.
+    pub async fn fetch_team_logo(
+        &self,
+        logo: &TeamLogo,
+        now: i64,
+    ) -> Result<Option<VettedArtwork>, FixtureError> {
+        self.fetch(&logo.provider, &logo.candidate, TeamLogo::REVISION, now)
+            .await
+    }
+
     fn new(owner: Services, network: Option<Arc<dyn Network>>, probe: ArtworkProbe) -> Self {
         let state = State::default();
         let lifetime = state.lifetime.clone();
@@ -832,6 +921,31 @@ mod tests {
             .await
             .expect("request started")
             .expect("test client")
+    }
+
+    #[test]
+    fn projected_team_logos_require_policy_and_keep_a_stable_cache_key() {
+        let (_directory, owner, executor) = runtime();
+        let (cache, mut observe) = setup(&owner, vec![Script::Ready(Response::good())]);
+        cache.set_policy(None);
+        let item = candidate("generated-team.png");
+        let scoreboard = TeamLogo::new(PROVIDER, item.clone(), TeamLogoSource::Scoreboard).unwrap();
+        let directory = TeamLogo::new(PROVIDER, item, TeamLogoSource::Directory).unwrap();
+        assert!(!format!("{scoreboard:?}").contains(ORIGIN));
+        assert_eq!(
+            executor.block_on(cache.fetch_team_logo(&scoreboard, NOW)),
+            Err(FixtureError::Unsupported)
+        );
+        assert!(observe.try_recv().is_err());
+        cache.set_policy(Some(policy("generated-review")));
+        let rendered = executor
+            .block_on(cache.fetch_team_logo(&scoreboard, NOW))
+            .unwrap()
+            .unwrap();
+        assert_eq!(rendered.dimensions(), (32, 48));
+        assert_eq!(cache.cached_team_logo(&directory, NOW + 1), Some(rendered));
+        assert!(observe.try_recv().is_ok());
+        assert!(observe.try_recv().is_err());
     }
 
     #[test]

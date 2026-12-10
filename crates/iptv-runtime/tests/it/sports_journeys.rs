@@ -731,6 +731,7 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
         edition: None,
         broadcasts: Vec::new(),
         logos: Vec::new(),
+        directory_logos: Vec::new(),
     };
     app.owner
         .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
