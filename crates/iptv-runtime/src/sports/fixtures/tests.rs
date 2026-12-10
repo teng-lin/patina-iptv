@@ -216,7 +216,7 @@ fn block_on_ui<T>(future: impl Future<Output = T>) -> T {
 #[test]
 fn fixtures_remain_visible_when_the_local_guide_times_out() {
     use crate::inspection::{InspectionControl, InspectionError};
-    use crate::sports::GuideCoverage;
+    use crate::sports::{FollowState, GuideCoverage, SportsFollow};
 
     let (_directory, owner, executor) = runtime();
     let scope = window();
@@ -233,6 +233,12 @@ fn fixtures_remain_visible_when_the_local_guide_times_out() {
     executor
         .block_on(owner.refresh_sports_fixtures(scope.clone(), NOW))
         .unwrap();
+    executor
+        .block_on(owner.set_sports_follow(
+            SportsFollow::League(scope.league().clone()),
+            FollowState::Following,
+        ))
+        .unwrap();
 
     let read = |cancel| {
         executor.block_on(owner.query_sports(
@@ -245,11 +251,14 @@ fn fixtures_remain_visible_when_the_local_guide_times_out() {
         ))
     };
     let snapshot = read(CancelToken::new()).unwrap();
+    assert!(snapshot.guide_read_failed());
     assert_eq!(snapshot.coverage, GuideCoverage::Unknown);
     assert_eq!(snapshot.fixture_coverage, FixtureCoverage::Complete);
     assert_eq!(snapshot.events.len(), 1);
     assert_eq!(snapshot.events[0].key, event);
     assert!(snapshot.options.is_empty());
+    let follows = executor.block_on(owner.list_sports_follows()).unwrap();
+    assert!(follows.leagues.contains(scope.league()));
 
     let canceled = CancelToken::new();
     canceled.cancel();

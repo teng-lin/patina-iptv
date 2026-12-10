@@ -137,7 +137,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
     };
     store.set_time(now, today, window);
     let mut snapshot = snapshot;
-    if store.follow_revision() > 0 {
+    if snapshot.guide_read_failed() || store.follow_revision() > 0 {
         snapshot.follows = store.snapshot().follows.clone();
     }
     let available = std::env::var_os("PATINA_SPORTS_WATCH").is_none_or(|value| value != "0");
@@ -467,8 +467,16 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             if active.get() {
                 let runtime = Rc::clone(&runtime);
                 let request_revision = reminder_revision.with(|revision| *revision);
+                let follow_revision = store.follow_revision();
                 crate::wiring::tasks::spawn_in_app(async move {
-                    if let Ok(saved) = runtime.list_sports_reminders().await
+                    let follows = runtime.list_sports_follows();
+                    let saved = runtime.list_sports_reminders();
+                    if let Ok(follows) = follows.await
+                        && ui.is_live()
+                    {
+                        store.restore_follows(follow_revision, follows);
+                    }
+                    if let Ok(saved) = saved.await
                         && ui.is_live()
                         && !editing_reminder.with(|busy| *busy)
                         && reminder_revision.with(|revision| *revision == request_revision)
@@ -522,7 +530,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 ui.run(|| {
                     match result {
                         Ok(mut snapshot) => {
-                            if follow_revision != store.follow_revision() {
+                            if snapshot.guide_read_failed()
+                                || follow_revision != store.follow_revision()
+                            {
                                 snapshot.follows = store.snapshot().follows.clone();
                             }
                             if reminders.with(|prefs| !prefs.is_empty()) {

@@ -145,6 +145,10 @@ impl Runtime {
     /// Only a current event observation can schedule an alarm, and the runtime
     /// privately re-reads its exact window and preference at the wake.
     pub fn schedule_sports_reminders(self: &Rc<Self>, snapshot: &SportsSnapshot, now: i64) {
+        if snapshot.guide_read_failed() {
+            // A fixture-only update cannot replace the last verified alarm plan.
+            return;
+        }
         let delivery = self.sports_reminder_delivery();
         let (Some(window), Delivery::Foreground) = (snapshot.window, delivery) else {
             self.sports_state().reminders.retire();
@@ -323,7 +327,13 @@ async fn run_alarms(
                     },
                 );
                 drop(active);
-                read.await
+                let snapshot = read.await?;
+                if current_event(&snapshot, &alarm.event).is_none()
+                    && let Some(error) = snapshot.guide_read_error
+                {
+                    return Err(error);
+                }
+                Ok(snapshot)
             },
             async || {
                 let Some(active) = owner.upgrade() else {
@@ -410,6 +420,31 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::task::{Context, Waker};
+
+    #[test]
+    #[cfg(feature = "native")]
+    fn fixture_only_publication_keeps_the_verified_alarm_plan() {
+        use crate::{Ports, model::DatabaseKey};
+
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Rc::new(Runtime::new(Ports::new(directory.path().into(), |_| {
+            Ok(DatabaseKey::from_bytes([0x68; 32]))
+        })));
+        let window = Interval::new(0, 20).unwrap();
+        let verified = runtime
+            .sports_state()
+            .reminders
+            .publish(window, &[], &EventLinks::default())
+            .unwrap();
+        let degraded = SportsSnapshot {
+            window: Some(window),
+            guide_read_error: Some(InspectionError::Deadline),
+            ..Default::default()
+        };
+
+        runtime.schedule_sports_reminders(&degraded, 1);
+        assert!(!verified.is_canceled());
+    }
 
     #[test]
     fn a_failed_preference_read_releases_only_the_plan_that_started_it() {

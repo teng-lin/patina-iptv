@@ -112,12 +112,18 @@ pub struct SportsSnapshot {
     pub follows: SportsFollows,
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
+    guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<iptv_core::sports::EventKey>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
 
 impl SportsSnapshot {
+    /// Whether the local guide read failed while independent fixtures remained available.
+    pub fn guide_read_failed(&self) -> bool {
+        self.guide_read_error.is_some()
+    }
+
     /// Logo candidates for a displayed team. Scoreboard candidates precede
     /// directory fallbacks, with variants suited to the supplied background.
     pub fn team_logos<'a>(
@@ -306,10 +312,15 @@ impl Runtime {
             let mut snapshot = match guide {
                 Ok(value) => value,
                 Err(
-                    InspectionError::Storage | InspectionError::Deadline | InspectionError::Busy,
+                    error @ (InspectionError::Storage
+                    | InspectionError::Deadline
+                    | InspectionError::Busy),
                 ) if fixture_data.coverage != fixtures::FixtureCoverage::Unsupported => {
                     // Public fixtures can still be shown without any local airing proof.
-                    SportsSnapshot::default()
+                    SportsSnapshot {
+                        guide_read_error: Some(error),
+                        ..SportsSnapshot::default()
+                    }
                 }
                 Err(error) => return Err(error),
             };
@@ -324,6 +335,14 @@ impl Runtime {
             });
             Ok(snapshot)
         }
+    }
+
+    /// Reads saved Sports follows independently of the guide and fixture window.
+    pub fn list_sports_follows(
+        &self,
+    ) -> impl Future<Output = Result<SportsFollows, Error>> + use<> {
+        let read = self.services().call(|store| store.sports_follows());
+        async move { Ok(read.await?.into()) }
     }
 
     /// Saves one follow in the profile store and returns the updated preferences.

@@ -361,6 +361,20 @@ impl SportsStore {
         self.follow_revision.get_untracked()
     }
 
+    pub(crate) fn restore_follows(self, revision: u64, follows: SportsFollows) {
+        if self.follow_revision() == revision
+            && self.snapshot.with(|snapshot| snapshot.follows != follows)
+        {
+            self.update_follows(follows);
+        }
+    }
+
+    fn update_follows(self, follows: SportsFollows) {
+        self.snapshot
+            .update(|snapshot| Rc::make_mut(snapshot).follows = follows);
+        self.reconcile();
+    }
+
     pub(crate) fn pan_reset(self) -> u64 {
         self.reset_pan.get()
     }
@@ -777,9 +791,7 @@ impl SportsStore {
                         {
                             self.follow_revision
                                 .update(|revision| *revision = revision.wrapping_add(1));
-                            self.snapshot
-                                .update(|snapshot| Rc::make_mut(snapshot).follows = follows);
-                            self.reconcile();
+                            self.update_follows(follows);
                         }
                     });
                 }));
