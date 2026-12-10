@@ -31,6 +31,8 @@ const SHELL_MAY_NAME: &[&str] = &[
     "cast",
     // Import, library, combined-browser and guide orchestration.
     "data",
+    // Deadline/cancellation controls for Sports discovery, playback, and recording.
+    "inspection",
     // Value types of the commands and events.
     "model",
     // The network port: the configuration of a client and the client a
@@ -43,6 +45,8 @@ const SHELL_MAY_NAME: &[&str] = &[
     // entrypoints. OS startup can precede a UI Runtime; all other work is owned.
     "parental",
     "recordings",
+    // Sports snapshots and exact-airing choices returned by the owner.
+    "sports",
     // Private-directory protection, before any owner exists.
     "storage",
     // The browser host installs its clocks (the Worker has no other).
@@ -135,8 +139,8 @@ fn named(code: &str) -> BTreeSet<String> {
 #[test]
 fn the_shell_names_only_the_listed_runtime_items() {
     assert!(
-        SHELL_MAY_NAME.len() <= 24,
-        "the shell has grown beyond 24 first-segment runtime names"
+        SHELL_MAY_NAME.len() <= 26,
+        "the shell has grown beyond 26 first-segment runtime names"
     );
     let mut found = BTreeSet::new();
     for (file, code) in shell_sources() {
