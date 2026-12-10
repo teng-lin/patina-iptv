@@ -1,4 +1,4 @@
-//! Bounded NBA scoreboard and team-directory normalization and transport.
+//! Bounded scoreboard and team-directory normalization and transport.
 #[cfg(any(test, feature = "test-support"))]
 use super::FixtureProvider;
 use super::{
@@ -9,6 +9,7 @@ use super::{
 use crate::network::NetFuture;
 use crate::network::{Client, Network, NetworkConfig};
 use chrono::{DateTime, Days, NaiveDateTime, Utc};
+use iptv_core::sports::leagues::{EventShape, League, league};
 use iptv_core::sports::{
     BroadcastOffer, Event, EventKey, EventStatus, FixtureRef, Interval, Team, TeamKey,
 };
@@ -20,10 +21,17 @@ use std::time::Duration;
 
 #[cfg(any(test, feature = "test-support"))]
 const GENERATED_PROVIDER: &str = "generated-scoreboard";
-const SPORT: &str = "basketball";
-pub(super) const LEAGUE: &str = "nba";
-const NOMINAL_GAME_SECONDS: i64 = 135 * 60;
-pub(super) const SITE_PATH: &str = "/apis/site/v2/sports/basketball/nba";
+#[derive(Clone, Copy)]
+struct Namespace<'a> {
+    league: &'static League,
+    provider: &'a str,
+}
+
+impl Namespace<'_> {
+    fn sport(self) -> &'static str {
+        self.league.espn.map_or(self.league.key, |espn| espn.sport)
+    }
+}
 
 /// A generated scoreboard reader. It cannot address a real fixture endpoint.
 #[cfg(any(test, feature = "test-support"))]
@@ -65,7 +73,7 @@ impl ScoreboardMock {
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for ScoreboardMock {
     fn supports(&self, league: &iptv_core::sports::LeagueKey) -> bool {
-        league.0 == LEAGUE
+        iptv_core::sports::leagues::league(&league.0).is_some_and(|league| league.espn.is_some())
     }
 
     fn fixtures(
@@ -77,13 +85,15 @@ impl FixtureProvider for ScoreboardMock {
             if cancel.is_canceled() {
                 return Err(FixtureError::Canceled);
             }
-            if window.league().0 != LEAGUE {
-                return Err(FixtureError::Unsupported);
-            }
+            let config = league(&window.league().0)
+                .and_then(|league| league.espn)
+                .ok_or(FixtureError::Unsupported)?;
             let dates = date_bounds(&window)?;
             let url = format!(
-                "{}{SITE_PATH}/scoreboard?dates={}-{}&limit={MAX_RECORDS}",
+                "{}/apis/site/v2/sports/{}/{}/scoreboard?dates={}-{}&limit={MAX_RECORDS}",
                 self.origin,
+                config.sport,
+                config.league,
                 dates.0.format("%Y%m%d"),
                 dates.1.format("%Y%m%d"),
             );
@@ -178,7 +188,7 @@ fn document(bytes: &[u8]) -> Result<Value, FixtureError> {
     serde_json::from_slice(bytes).map_err(|_| FixtureError::InvalidResponse)
 }
 
-/// Normalizes one generated NBA scoreboard without trusting envelope success or an empty list.
+/// Normalizes one generated scoreboard without trusting envelope success or an empty list.
 /// Completeness requires an explicit test-server coverage witness; an undocumented upstream
 /// has no authority to assert that this response includes all schedule pages.
 #[cfg(any(test, feature = "test-support"))]
@@ -195,9 +205,10 @@ pub(super) fn parse_scoreboard_for(
     provider: &str,
     trust_coverage_witness: bool,
 ) -> Result<FixtureBatch, FixtureError> {
-    if window.league().0 != LEAGUE {
-        return Err(FixtureError::Unsupported);
-    }
+    let namespace = Namespace {
+        league: league(&window.league().0).ok_or(FixtureError::Unsupported)?,
+        provider,
+    };
     let json = document(bytes)?;
     let rows = json["events"]
         .as_array()
@@ -213,16 +224,21 @@ pub(super) fn parse_scoreboard_for(
             complete = false;
             continue;
         };
-        let Some(competitions) = row["competitions"].as_array() else {
-            complete = false;
-            continue;
-        };
+        let competitions = row["competitions"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let competitions =
+            if competitions.is_empty() && namespace.league.shape != EventShape::TeamMatch {
+                std::slice::from_ref(row)
+            } else {
+                competitions
+            };
         if competitions.is_empty() || competitions.len() > 8 {
             complete = false;
             continue;
         }
         for value in competitions {
-            let Some(record) = normalize(event_id, row, value, window, provider) else {
+            let Some(record) = normalize(event_id, row, value, window, namespace) else {
                 complete = false;
                 continue;
             };
@@ -268,13 +284,10 @@ fn normalize(
     row: &Value,
     competition: &Value,
     scope: &FixtureWindow,
-    provider: &str,
+    namespace: Namespace<'_>,
 ) -> Option<FixtureRecord> {
     let competition_id = identifier(&competition["id"])?;
-    let competitors = competition["competitors"].as_array()?;
-    if competitors.len() != 2 {
-        return None;
-    }
+    let team_match = namespace.league.shape == EventShape::TeamMatch;
     let kind = &competition.get("status").unwrap_or(&row["status"])["type"];
     let status = status(kind);
     let explicit_tbd = competition["dateValid"].as_bool() == Some(false)
@@ -283,33 +296,39 @@ fn normalize(
         None
     } else {
         let start = kickoff(&competition["date"]).or_else(|| kickoff(&row["date"]))?;
-        let end = start.checked_add(NOMINAL_GAME_SECONDS)?;
+        let end = start.checked_add(namespace.league.typical_minutes * 60)?;
         Some(Interval::new(start, end)?)
     };
-    let participants: Option<Vec<_>> = competitors
-        .iter()
-        .map(|value| participant(value, provider))
-        .collect();
-    let mut participants = participants?;
-    if participants[0].team.key == participants[1].team.key {
-        return None;
-    }
+    let (mut participants, event_label) = if team_match {
+        let [away, home] = competition["competitors"].as_array()?.as_slice() else {
+            return None;
+        };
+        let participants = [participant(away, namespace)?, participant(home, namespace)?];
+        if participants[0].team.key == participants[1].team.key {
+            return None;
+        }
+        (Vec::from(participants), None)
+    } else {
+        let name = label(&row["name"])
+            .or_else(|| label(&row["shortName"]))
+            .or_else(|| label(&competition["name"]))?;
+        (Vec::new(), Some(name.to_owned()))
+    };
     participants.sort_by(|first, second| {
         role_order(first.role)
             .cmp(&role_order(second.role))
             .then_with(|| first.team.key.cmp(&second.team.key))
     });
-    let scores = if matches!(status, EventStatus::Live | EventStatus::Final) {
-        participants[0]
+    let scores = match participants.as_slice() {
+        [first, second] if matches!(status, EventStatus::Live | EventStatus::Final) => first
             .score
-            .zip(participants[1].score)
-            .map(|(first, second)| [first, second])
-    } else {
-        None
+            .zip(second.score)
+            .map(|(first, second)| [first, second]),
+        _ => None,
     };
     let reference = FixtureRef {
-        provider: provider.into(),
-        sport: SPORT.into(),
+        provider: namespace.provider.into(),
+        sport: namespace.sport().into(),
         league: scope.league().0.clone(),
         event: format!("{id}:{competition_id}"),
     };
@@ -345,6 +364,7 @@ fn normalize(
             status,
             scores,
         },
+        event_label,
         roles,
         season,
         edition: label(&row["season"]["slug"]).map(str::to_owned),
@@ -402,13 +422,19 @@ pub struct ProviderTeam {
 /// Normalizes a generated team directory, rejecting overlong and contradictory entries.
 #[cfg(any(test, feature = "test-support"))]
 pub fn parse_teams(bytes: &[u8]) -> Result<Vec<ProviderTeam>, FixtureError> {
-    parse_teams_for(bytes, GENERATED_PROVIDER)
+    parse_teams_for(
+        bytes,
+        GENERATED_PROVIDER,
+        league("nba").expect("built-in NBA league"),
+    )
 }
 
 pub(super) fn parse_teams_for(
     bytes: &[u8],
     provider: &str,
+    league: &'static League,
 ) -> Result<Vec<ProviderTeam>, FixtureError> {
+    let namespace = Namespace { league, provider };
     let json = document(bytes)?;
     let rows = json["sports"][0]["leagues"][0]["teams"]
         .as_array()
@@ -418,7 +444,7 @@ pub(super) fn parse_teams_for(
     }
     let mut teams = BTreeMap::new();
     for row in rows {
-        let team = provider_team(&row["team"], provider).ok_or(FixtureError::InvalidResponse)?;
+        let team = provider_team(&row["team"], namespace).ok_or(FixtureError::InvalidResponse)?;
         if let Some(previous) = teams.insert(team.team.key.clone(), team.clone())
             && previous != team
         {
@@ -435,8 +461,8 @@ struct Participant {
     score: Option<u16>,
 }
 
-fn participant(value: &Value, provider: &str) -> Option<Participant> {
-    let provider = provider_team(&value["team"], provider)?;
+fn participant(value: &Value, namespace: Namespace<'_>) -> Option<Participant> {
+    let provider = provider_team(&value["team"], namespace)?;
     let score = value["score"]
         .as_u64()
         .and_then(|score| u16::try_from(score).ok())
@@ -454,14 +480,14 @@ fn participant(value: &Value, provider: &str) -> Option<Participant> {
     })
 }
 
-fn provider_team(value: &Value, provider: &str) -> Option<ProviderTeam> {
+fn provider_team(value: &Value, namespace: Namespace<'_>) -> Option<ProviderTeam> {
     let id = identifier(&value["id"])?;
     let short = label(&value["shortDisplayName"]);
     let name = label(&value["displayName"]).or(short)?;
     #[cfg(feature = "native")]
-    let canonical = if provider == super::espn::PROVIDER {
-        use super::super::directory::nba_team_from_name;
-        match (nba_team_from_name(name), short.and_then(nba_team_from_name)) {
+    let canonical = if namespace.provider == super::espn::PROVIDER {
+        let identify = |name| super::super::directory::team_from_name(namespace.league.key, name);
+        match (identify(name), short.and_then(identify)) {
             (Some(full), Some(alias)) if full.key != alias.key => None,
             (full, alias) => full.or(alias),
         }
@@ -473,7 +499,14 @@ fn provider_team(value: &Value, provider: &str) -> Option<ProviderTeam> {
     let key = canonical
         .as_ref()
         .map(|team| team.key.clone())
-        .unwrap_or_else(|| TeamKey(format!("fixture:{provider}:{SPORT}:{LEAGUE}:{id}")));
+        .unwrap_or_else(|| {
+            TeamKey(format!(
+                "fixture:{}:{}:{}:{id}",
+                namespace.provider,
+                namespace.sport(),
+                namespace.league.key
+            ))
+        });
     let marks = value["logos"]
         .as_array()
         .into_iter()

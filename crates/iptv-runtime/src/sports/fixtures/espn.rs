@@ -1,16 +1,17 @@
-//! Native ESPN NBA discovery. The site responses establish individual observations only.
+//! Native ESPN discovery. The site responses establish individual observations only.
 use super::cache::{DEADLINE, MAX_RETRY_AFTER};
 use super::scoreboard::{
-    LEAGUE, ProviderTeam, SITE_PATH, date_bounds, fetch, fixture_client, parse_scoreboard_for,
-    parse_teams_for, successful,
+    ProviderTeam, date_bounds, fetch, fixture_client, parse_scoreboard_for, parse_teams_for,
+    successful,
 };
 use super::{
     FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
-    MAX_RECORDS, relevant,
+    MAX_RECORDS, espn_league, relevant,
 };
 use crate::network::{Client, NetFuture, Network};
 use crate::time::Instant;
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use iptv_core::sports::leagues::{EspnLeague, EventShape, LEAGUES, League};
 use iptv_core::sports::{EventStatus, FixtureRef, Interval, LeagueKey, TeamKey};
 use iptv_import::CancelToken;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,7 @@ pub(super) const PROVIDER: &str = "espn";
 const MAX_CONCURRENT: usize = 2;
 const MAX_DAILY_RECORDS: usize = 64;
 const MAX_DAYS: usize = 20;
+const MAX_CACHED_DAYS: usize = 40;
 const TEAMS_LIMIT: usize = 40;
 const TEAMS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const TEAMS_RETRY: Duration = Duration::from_secs(15 * 60);
@@ -31,6 +33,7 @@ const SCHEDULE_TTL: Duration = Duration::from_secs(15 * 60);
 
 type TeamDirectory = BTreeMap<TeamKey, ProviderTeam>;
 type DayRecords = Arc<[FixtureRecord]>;
+type ScoreboardDay = (&'static str, NaiveDate);
 
 pub(super) struct Espn {
     client: Client,
@@ -44,10 +47,15 @@ pub(super) struct Espn {
 struct State {
     epoch: u64,
     blocked_until: Option<Instant>,
-    cached: BTreeMap<NaiveDate, CachedDay>,
-    loading: BTreeMap<NaiveDate, Arc<AsyncMutex<()>>>,
+    cached: BTreeMap<ScoreboardDay, CachedDay>,
+    loading: BTreeMap<ScoreboardDay, Arc<AsyncMutex<()>>>,
+    teams: BTreeMap<&'static str, DirectoryEntry>,
+}
+
+#[derive(Default)]
+struct DirectoryEntry {
     teams: Arc<TeamDirectory>,
-    next_team_fetch: Option<Instant>,
+    next_fetch: Option<Instant>,
 }
 
 struct CachedDay {
@@ -95,6 +103,7 @@ impl Espn {
 
     async fn json(
         &self,
+        endpoint: &EspnLeague,
         path: String,
         epoch: u64,
         cancel: &CancelToken,
@@ -107,7 +116,12 @@ impl Espn {
         self.state().check(epoch, cancel)?;
         let response = fetch(
             &self.client,
-            format!("{}{SITE_PATH}{path}", self.origin()),
+            format!(
+                "{}/apis/site/v2/sports/{}/{}{path}",
+                self.origin(),
+                endpoint.sport,
+                endpoint.league
+            ),
             cancel,
         )
         .await
@@ -123,22 +137,25 @@ impl Espn {
 
     async fn day(
         &self,
+        league: &'static League,
+        endpoint: &EspnLeague,
         date: NaiveDate,
         epoch: u64,
         cancel: &CancelToken,
     ) -> Result<DayRecords, FixtureError> {
+        let key = (league.key, date);
         let gate = {
             let mut state = self.state();
             state.check(epoch, cancel)?;
             state.loading.retain(|_, gate| Arc::strong_count(gate) > 1);
-            Arc::clone(state.loading.entry(date).or_default())
+            Arc::clone(state.loading.entry(key).or_default())
         };
         let _loading = gate.lock().await;
         {
             let state = self.state();
             state.check(epoch, cancel)?;
             let now = Instant::now();
-            if let Some(entry) = state.cached.get(&date)
+            if let Some(entry) = state.cached.get(&key)
                 && now.duration_since(entry.observed) < entry.ttl
             {
                 return Ok(entry.records.clone());
@@ -151,10 +168,11 @@ impl Espn {
             .timestamp();
         let day_span = 86_400;
         let window = Interval::new(utc_day - day_span, utc_day + 2 * day_span)
-            .and_then(|interval| FixtureWindow::new(LeagueKey(LEAGUE.to_owned()), interval))
+            .and_then(|interval| FixtureWindow::new(LeagueKey(league.key.to_owned()), interval))
             .ok_or(FixtureError::InvalidResponse)?;
         let body = self
             .json(
+                endpoint,
                 format!(
                     "/scoreboard?dates={}&limit={MAX_DAILY_RECORDS}",
                     date.format("%Y%m%d")
@@ -179,7 +197,7 @@ impl Espn {
         let mut state = self.state();
         state.check_epoch(epoch, cancel)?;
         state.cache(
-            date,
+            key,
             CachedDay {
                 records: records.clone(),
                 observed: Instant::now(),
@@ -189,36 +207,50 @@ impl Espn {
         Ok(records)
     }
 
-    async fn teams(&self, epoch: u64, cancel: &CancelToken) -> Arc<TeamDirectory> {
+    async fn teams(
+        &self,
+        league: &'static League,
+        endpoint: &EspnLeague,
+        epoch: u64,
+        cancel: &CancelToken,
+    ) -> Arc<TeamDirectory> {
         {
             let mut state = self.state();
             let now = Instant::now();
-            if state.check(epoch, cancel).is_err()
-                || state.next_team_fetch.is_some_and(|next| now < next)
-            {
-                return state.teams.clone();
+            if state.check(epoch, cancel).is_err() {
+                return state.team_directory(league.key);
             }
-            state.next_team_fetch = Some(now + TEAMS_RETRY);
+            let directory = state.teams.entry(league.key).or_default();
+            if directory.next_fetch.is_some_and(|next| now < next) {
+                return directory.teams.clone();
+            }
+            directory.next_fetch = Some(now + TEAMS_RETRY);
         }
         let directory = self
-            .json(format!("/teams?limit={TEAMS_LIMIT}"), epoch, cancel)
+            .json(
+                endpoint,
+                format!("/teams?limit={TEAMS_LIMIT}"),
+                epoch,
+                cancel,
+            )
             .await
-            .and_then(|body| parse_teams_for(&body, PROVIDER));
+            .and_then(|body| parse_teams_for(&body, PROVIDER, league));
         let mut state = self.state();
         if state.check_epoch(epoch, cancel).is_ok()
             && let Ok(directory) = directory
             && !directory.is_empty()
             && directory.len() <= TEAMS_LIMIT
         {
-            state.teams = Arc::new(
+            let cached = state.teams.entry(league.key).or_default();
+            cached.teams = Arc::new(
                 directory
                     .into_iter()
                     .map(|team| (team.team.key.clone(), team))
                     .collect(),
             );
-            state.next_team_fetch = Some(Instant::now() + TEAMS_TTL);
+            cached.next_fetch = Some(Instant::now() + TEAMS_TTL);
         }
-        state.teams.clone()
+        state.team_directory(league.key)
     }
 }
 
@@ -239,9 +271,16 @@ impl State {
         Ok(())
     }
 
-    fn cache(&mut self, date: NaiveDate, entry: CachedDay) {
-        if self.cached.len() == MAX_DAYS
-            && !self.cached.contains_key(&date)
+    fn team_directory(&self, league: &str) -> Arc<TeamDirectory> {
+        self.teams
+            .get(league)
+            .map(|entry| entry.teams.clone())
+            .unwrap_or_default()
+    }
+
+    fn cache(&mut self, key: ScoreboardDay, entry: CachedDay) {
+        if self.cached.len() == MAX_CACHED_DAYS
+            && !self.cached.contains_key(&key)
             && let Some(oldest) = self
                 .cached
                 .iter()
@@ -250,13 +289,21 @@ impl State {
         {
             self.cached.remove(&oldest);
         }
-        self.cached.insert(date, entry);
+        self.cached.insert(key, entry);
     }
 }
 
 impl FixtureProvider for Espn {
-    fn supports(&self, league: &LeagueKey) -> bool {
-        league.0 == LEAGUE
+    fn leagues(&self) -> Vec<LeagueKey> {
+        LEAGUES
+            .iter()
+            .filter(|league| espn_league(league.key).is_some())
+            .map(|league| LeagueKey(league.key.to_owned()))
+            .collect()
+    }
+
+    fn supports(&self, key: &LeagueKey) -> bool {
+        espn_league(&key.0).is_some()
     }
 
     fn clear_observations(&self) {
@@ -273,9 +320,8 @@ impl FixtureProvider for Espn {
         cancel: CancelToken,
     ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
         Box::pin(async move {
-            if !self.supports(window.league()) {
-                return Err(FixtureError::Unsupported);
-            }
+            let configured = espn_league(&window.league().0).ok_or(FixtureError::Unsupported)?;
+            let endpoint = configured.espn.as_ref().ok_or(FixtureError::Unsupported)?;
             let started = Instant::now();
             let epoch = self.state().epoch;
             let (from, to) = date_bounds(&window)?;
@@ -309,10 +355,10 @@ impl FixtureProvider for Espn {
                     // could consume the rest of the owner lookup deadline.
                     break;
                 }
-                let first = self.day(pair[0], epoch, &cancel);
+                let first = self.day(configured, endpoint, pair[0], epoch, &cancel);
                 let second = async {
                     let date = *pair.get(1)?;
-                    Some(self.day(date, epoch, &cancel).await)
+                    Some(self.day(configured, endpoint, date, epoch, &cancel).await)
                 };
                 let (first, second) = tokio::join!(first, second);
                 for result in [Some(first), second].into_iter().flatten() {
@@ -349,13 +395,13 @@ impl FixtureProvider for Espn {
                 records.remove(&key);
             }
             let mut records: Vec<_> = records.into_values().collect();
-            if !records.is_empty() {
+            if !records.is_empty() && configured.shape == EventShape::TeamMatch {
                 // Keep an optional directory lookup from consuming the time
                 // left to publish successfully observed games.
                 let teams = if time_for_request() {
-                    self.teams(epoch, &cancel).await
+                    self.teams(configured, endpoint, epoch, &cancel).await
                 } else {
-                    self.state().teams.clone()
+                    self.state().team_directory(configured.key)
                 };
                 for record in &mut records {
                     for participant in &mut record.event.participants {

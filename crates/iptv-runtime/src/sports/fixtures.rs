@@ -22,10 +22,18 @@ use crate::Runtime;
 use crate::network::NetFuture;
 use iptv_core::sports::{BroadcastOffer, Event, FixtureRef, Interval, LeagueKey, TeamKey};
 use iptv_import::CancelToken;
+use std::collections::BTreeMap;
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 const MAX_WINDOW: i64 = 14 * 86_400;
 const MAX_RECORDS: usize = 512;
+const MAX_LEAGUES: usize = 8;
+pub(super) fn espn_league(key: &str) -> Option<&'static iptv_core::sports::leagues::League> {
+    iptv_core::sports::leagues::league(key)
+        .filter(|league| league.espn.is_some() && league.supports_exact_team_identity())
+}
 #[cfg(any(feature = "native", test, feature = "test-support"))]
 const MAX_BODY: usize = 1024 * 1024;
 
@@ -113,6 +121,8 @@ pub struct FixtureRecord {
     pub identity: FixtureRef,
     /// Portable fixture for display, with a stable Patina key.
     pub event: Event,
+    /// Display label for a draw, race, tournament, or other non-team observation.
+    pub event_label: Option<String>,
     /// Roles aligned with `event.participants`.
     pub roles: Vec<Role>,
     /// Source season, when the data supplies one.
@@ -145,6 +155,52 @@ pub struct FixtureSnapshot {
     pub coverage: FixtureCoverage,
     /// Unix seconds of the most recent valid response.
     pub observed_at: Option<i64>,
+}
+
+/// Exact coverage is always owned by one league window.
+#[derive(Default)]
+pub(super) struct Observations {
+    pub records: Vec<FixtureRecord>,
+    pub coverage: BTreeMap<LeagueKey, FixtureCoverage>,
+}
+
+impl Observations {
+    pub(super) fn collect(windows: impl IntoIterator<Item = (LeagueKey, FixtureSnapshot)>) -> Self {
+        let mut observations = Self::default();
+        for (league, snapshot) in windows {
+            observations.coverage.insert(league, snapshot.coverage);
+            observations.records.extend(snapshot.records);
+        }
+        observations
+    }
+
+    pub(super) fn summary(&self) -> FixtureCoverage {
+        use FixtureCoverage::*;
+        let mut states = self.coverage.values().copied().peekable();
+        if states.peek().is_none() || states.clone().all(|state| state == Unsupported) {
+            Unsupported
+        } else if states.clone().all(|state| state == Complete) {
+            Complete
+        } else if states
+            .clone()
+            .any(|state| matches!(state, Complete | Partial))
+        {
+            Partial
+        } else if states.any(|state| state == Stale) {
+            Stale
+        } else {
+            Unknown
+        }
+    }
+
+    pub(super) fn fresh_records(&self) -> impl Iterator<Item = &FixtureRecord> {
+        self.records.iter().filter(|record| {
+            matches!(
+                self.coverage.get(&record.event.league),
+                Some(FixtureCoverage::Complete | FixtureCoverage::Partial)
+            )
+        })
+    }
 }
 
 /// Failure categories without source credentials, response bodies or addresses.
@@ -184,6 +240,11 @@ impl std::error::Error for FixtureError {}
 
 /// A replaceable source of normalized public schedules. No method receives IPTV data.
 pub trait FixtureProvider: Send + Sync {
+    /// League windows this owner may discover from the configured source.
+    fn leagues(&self) -> Vec<LeagueKey> {
+        vec![LeagueKey("nba".into())]
+    }
+
     /// Whether the source currently supports requests for this league.
     fn supports(&self, _league: &LeagueKey) -> bool {
         true
@@ -218,6 +279,18 @@ impl SyntheticProvider {
 
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for SyntheticProvider {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        let leagues: BTreeSet<_> = self
+            .records
+            .iter()
+            .map(|record| record.event.league.clone())
+            .collect();
+        if leagues.is_empty() {
+            return vec![LeagueKey("nba".into())];
+        }
+        leagues.into_iter().take(MAX_LEAGUES).collect()
+    }
+
     fn fixtures(
         &self,
         window: FixtureWindow,
@@ -250,7 +323,7 @@ fn relevant(record: &FixtureRecord, window: &FixtureWindow) -> bool {
 }
 
 impl Runtime {
-    /// Installs the native ESPN NBA metadata source if none is configured.
+    /// Installs the native ESPN metadata source if none is configured.
     /// The existing fixture consent controls whether it can make requests.
     pub fn configure_espn_sports(&self) -> bool {
         #[cfg(feature = "native")]
@@ -297,6 +370,15 @@ impl Runtime {
             self.sports_state().fixtures.get(window, now)
         } else {
             FixtureSnapshot::default()
+        }
+    }
+
+    /// The exact league windows the configured fixture adapter can refresh.
+    pub fn sports_fixture_windows(&self, interval: Interval) -> Vec<FixtureWindow> {
+        if self.services().is_current() {
+            self.sports_state().fixtures.windows(interval)
+        } else {
+            Vec::new()
         }
     }
 

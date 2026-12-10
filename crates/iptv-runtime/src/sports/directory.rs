@@ -113,10 +113,6 @@ pub(super) fn team_from_name(league: &str, name: &str) -> Option<Team> {
     team(league, &iptv_search::fold(name))
 }
 
-pub(super) fn nba_team_from_name(name: &str) -> Option<Team> {
-    team_from_name(NBA, name)
-}
-
 pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     let folded = iptv_search::fold(name);
     if !MATCH_SEPARATORS

@@ -113,7 +113,9 @@ pub struct SportsSnapshot {
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
-    fixture_events: BTreeSet<iptv_core::sports::EventKey>,
+    fixture_events: BTreeSet<EventKey>,
+    complete_fixture_leagues: BTreeSet<LeagueKey>,
+    fixture_event_labels: HashMap<EventKey, String>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
@@ -122,6 +124,17 @@ impl SportsSnapshot {
     /// Canonical event keys with an observed fixture record in the accepted window.
     pub fn fixture_event_keys(&self) -> &BTreeSet<EventKey> {
         &self.fixture_events
+    }
+
+    /// Leagues with complete, current fixture coverage for their exact queried windows.
+    pub fn complete_fixture_leagues(&self) -> &BTreeSet<LeagueKey> {
+        &self.complete_fixture_leagues
+    }
+
+    /// A provider's bounded display title for a non-team event.
+    pub fn fixture_event_label(&self, event: &EventKey) -> Option<&str> {
+        let key = self.links.canonical(event).unwrap_or(event);
+        self.fixture_event_labels.get(key).map(String::as_str)
     }
 
     /// Whether the local guide read failed while independent fixtures remained available.
@@ -319,13 +332,11 @@ impl Runtime {
             if !services.is_current() {
                 return Err(InspectionError::OwnerClosed);
             }
-            let fixture_scope =
-                fixtures::FixtureWindow::new(LeagueKey(directory::NBA.to_owned()), window);
             let fixture_data = || {
-                fixture_scope
-                    .as_ref()
-                    .map(|scope| fixtures.get(scope, now))
-                    .unwrap_or_default()
+                fixtures::Observations::collect(fixtures.windows(window).into_iter().map(|scope| {
+                    let data = fixtures.get(&scope, now);
+                    (scope.league().clone(), data)
+                }))
             };
             let mut observed = fixture_data();
             let mut snapshot = match guide {
@@ -334,7 +345,7 @@ impl Runtime {
                     error @ (InspectionError::Storage
                     | InspectionError::Deadline
                     | InspectionError::Busy),
-                ) if observed.coverage != fixtures::FixtureCoverage::Unsupported => {
+                ) if observed.summary() != fixtures::FixtureCoverage::Unsupported => {
                     // Public fixtures can still be shown without any local airing proof.
                     SportsSnapshot {
                         guide_read_error: Some(error),

@@ -81,6 +81,23 @@ enum Load {
 }
 
 impl Cache {
+    pub(in crate::sports) fn windows(
+        &self,
+        interval: iptv_core::sports::Interval,
+    ) -> Vec<FixtureWindow> {
+        let state = self.0.borrow();
+        let Some(provider) = state.provider.as_ref() else {
+            return Vec::new();
+        };
+        provider
+            .leagues()
+            .into_iter()
+            .filter(|league| provider.supports(league))
+            .filter_map(|league| FixtureWindow::new(league, interval))
+            .take(super::MAX_LEAGUES)
+            .collect()
+    }
+
     #[cfg(feature = "native")]
     pub(super) fn install(&self, provider: Arc<dyn FixtureProvider>) {
         let mut state = self.0.borrow_mut();

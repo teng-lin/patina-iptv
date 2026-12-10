@@ -11,10 +11,14 @@ const KICKOFF_TOLERANCE: u64 = 10 * 60;
 type Pair = [TeamKey; 2];
 
 pub(super) fn applies(record: &fixtures::FixtureRecord) -> bool {
+    let Some(endpoint) =
+        fixtures::espn_league(&record.event.league.0).and_then(|league| league.espn)
+    else {
+        return false;
+    };
     record.identity.provider == "espn"
-        && record.identity.sport == "basketball"
-        && record.identity.league == directory::NBA
-        && record.event.league.0 == directory::NBA
+        && record.identity.sport == endpoint.sport
+        && record.identity.league == record.event.league.0
         && !matches!(
             record.event.status,
             EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
@@ -30,7 +34,7 @@ fn local_pair(event: &Event) -> Option<Pair> {
     let [first, second] = event.participants.as_slice() else {
         return None;
     };
-    (event.league.0 == directory::NBA && first.key != second.key)
+    (fixtures::espn_league(&event.league.0).is_some() && first.key != second.key)
         .then(|| sorted([first.key.clone(), second.key.clone()]))
 }
 
@@ -44,18 +48,24 @@ fn canonical_teams(record: &fixtures::FixtureRecord) -> Option<Pair> {
         return None;
     };
     let canonical = |team: &iptv_core::sports::Team| {
-        if team.key.0.starts_with("nba:") {
+        let league = &record.event.league.0;
+        if team
+            .key
+            .0
+            .split_once(':')
+            .is_some_and(|(prefix, key)| prefix == league && !key.is_empty())
+        {
             Some(team.key.clone())
         } else {
-            directory::nba_team_from_name(&team.name).map(|known| known.key)
+            directory::team_from_name(league, &team.name).map(|known| known.key)
         }
     };
     let teams = [canonical(first)?, canonical(second)?];
     (teams[0] != teams[1]).then_some(teams)
 }
 
-pub(super) fn approvals(
-    records: &[fixtures::FixtureRecord],
+pub(super) fn approvals<'a>(
+    records: impl IntoIterator<Item = &'a fixtures::FixtureRecord>,
     options: &[SportsOption],
     now: i64,
 ) -> Vec<SportsFixtureApproval> {
@@ -72,7 +82,7 @@ pub(super) fn approvals(
 
     let mut matching = Vec::new();
     let mut fixtures_by_event = BTreeMap::<&EventKey, BTreeSet<&EventKey>>::new();
-    for record in records.iter().filter(|record| applies(record)) {
+    for record in records.into_iter().filter(|record| applies(record)) {
         let Some(canonical) = canonical_teams(record) else {
             continue;
         };
@@ -145,12 +155,12 @@ pub(super) fn approvals(
         .collect()
 }
 
-pub(super) fn name_hints(
-    records: &[fixtures::FixtureRecord],
+pub(super) fn name_hints<'a>(
+    records: impl IntoIterator<Item = &'a fixtures::FixtureRecord>,
     options: &[SportsOption],
 ) -> Vec<SportsOption> {
     let mut by_pair = BTreeMap::<Pair, Vec<&Event>>::new();
-    for record in records.iter().filter(|record| applies(record)) {
+    for record in records.into_iter().filter(|record| applies(record)) {
         if let Some(teams) = canonical_teams(record) {
             by_pair
                 .entry(sorted(teams))

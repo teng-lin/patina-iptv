@@ -49,22 +49,12 @@ impl FixtureLinkApproval {
     }
 }
 
-fn fresh_fixtures(fixtures: &fixtures::FixtureSnapshot) -> bool {
-    matches!(
-        fixtures.coverage,
-        fixtures::FixtureCoverage::Partial | fixtures::FixtureCoverage::Complete
-    )
-}
-
 fn automatic_candidates(
     snapshot: &SportsSnapshot,
-    fixtures: &fixtures::FixtureSnapshot,
+    fixtures: &fixtures::Observations,
     now: i64,
 ) -> Vec<SportsFixtureApproval> {
-    if !fresh_fixtures(fixtures) {
-        return Vec::new();
-    }
-    let mut candidates = automatic::approvals(&fixtures.records, &snapshot.options, now);
+    let mut candidates = automatic::approvals(fixtures.fresh_records(), &snapshot.options, now);
     candidates.retain(|candidate| {
         !snapshot.fixture_approvals.iter().any(|reviewed| {
             reviewed.review_revision != automatic::REVISION
@@ -84,7 +74,7 @@ fn same_automatic_approval(left: &SportsFixtureApproval, right: &SportsFixtureAp
 
 pub(super) fn pending_automatic_approvals(
     snapshot: &SportsSnapshot,
-    fixtures: &fixtures::FixtureSnapshot,
+    fixtures: &fixtures::Observations,
     now: i64,
 ) -> Vec<SportsFixtureApproval> {
     const APPROVAL_WRITE_LIMIT: usize = 256;
@@ -106,19 +96,17 @@ pub(super) fn pending_automatic_approvals(
         .collect()
 }
 
-pub(super) fn project(
-    snapshot: &mut SportsSnapshot,
-    fixtures: fixtures::FixtureSnapshot,
-    now: i64,
-) {
-    snapshot.fixture_coverage = fixtures.coverage;
-    let artwork_current = fresh_fixtures(&fixtures);
+pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observations, now: i64) {
+    use fixtures::FixtureCoverage::{Complete, Partial};
+
+    snapshot.fixture_coverage = fixtures.summary();
+    snapshot.complete_fixture_leagues = fixtures
+        .coverage
+        .iter()
+        .filter_map(|(key, status)| (*status == Complete).then_some(key.clone()))
+        .collect();
     let candidates = automatic_candidates(snapshot, &fixtures, now);
-    let hints = if artwork_current {
-        automatic::name_hints(&fixtures.records, &snapshot.options)
-    } else {
-        Vec::new()
-    };
+    let hints = automatic::name_hints(fixtures.fresh_records(), &snapshot.options);
     let mut originals: BTreeMap<_, _> = snapshot
         .events
         .iter()
@@ -133,7 +121,11 @@ pub(super) fn project(
     let mut active = BTreeMap::<FixtureRef, Vec<&SportsFixtureApproval>>::new();
     let mut verified = Vec::new();
     let mut published_mappings = BTreeMap::new();
-    if artwork_current {
+    if fixtures
+        .coverage
+        .values()
+        .any(|coverage| matches!(coverage, Complete | Partial))
+    {
         let airings: BTreeMap<&SportsDismissal, &SportsOption> = snapshot
             .options
             .iter()
@@ -145,8 +137,13 @@ pub(super) fn project(
             .collect();
         let reviewed = snapshot.fixture_approvals.iter().filter(|approval| {
             approval.review_revision != automatic::REVISION
-                && (fixtures.coverage == fixtures::FixtureCoverage::Complete
-                    || approval.fixture.provider == "espn")
+                && match fixtures.coverage.get(&iptv_core::sports::LeagueKey(
+                    approval.fixture.league.clone(),
+                )) {
+                    Some(Complete) => true,
+                    Some(Partial) => approval.fixture.provider == "espn",
+                    _ => false,
+                }
         });
         let auto = snapshot.fixture_approvals.iter().filter(|saved| {
             candidates
@@ -221,6 +218,10 @@ pub(super) fn project(
         .collect();
     for record in fixtures.records {
         let fixture_event = &record.event;
+        let artwork_current = matches!(
+            fixtures.coverage.get(&fixture_event.league),
+            Some(Complete | Partial)
+        );
         let canonical = links
             .canonical(&fixture_event.key)
             .unwrap_or(&fixture_event.key);
@@ -249,6 +250,15 @@ pub(super) fn project(
         } else {
             if artwork_current {
                 publish_team_logos(&mut snapshot.team_logos, &record, None);
+            }
+            if let Some(label) = record.event_label {
+                let mut words =
+                    directory::alias_words(&fixture_event.league, &fixture_event.participants);
+                words.extend(iptv_search::tokens(&label));
+                snapshot.search.insert(fixture_event.key.clone(), words);
+                snapshot
+                    .fixture_event_labels
+                    .insert(fixture_event.key.clone(), label);
             }
             snapshot.fixture_events.insert(fixture_event.key.clone());
             events.insert(fixture_event.key.clone(), record.event);

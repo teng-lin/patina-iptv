@@ -1,5 +1,5 @@
 //! Durable kickoff preferences and owner-bound foreground notification scheduling.
-use super::{SportsSnapshot, fixtures::FixtureCoverage};
+use super::SportsSnapshot;
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::{
@@ -273,9 +273,11 @@ impl SportsSnapshot {
                 (choice.option.status == WatchStatus::Confirmed).then_some(&choice.option.event)
             })
             .collect();
-        if self.fixture_coverage == FixtureCoverage::Complete {
-            keys.extend(self.fixture_events.iter());
-        }
+        keys.extend(self.events.iter().filter_map(|event| {
+            (self.complete_fixture_leagues().contains(&event.league)
+                && self.fixture_event_keys().contains(&event.key))
+            .then_some(&event.key)
+        }));
         keys
     }
 }

@@ -49,6 +49,7 @@ pub(crate) fn install(runtime: &Runtime) -> bool {
             status: EventStatus::Live,
             scores: Some([29, 24]),
         },
+        event_label: None,
         roles: vec![Role::Home, Role::Away],
         season: None,
         edition: None,

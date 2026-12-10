@@ -87,6 +87,7 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
     let fixture = fixtures::FixtureRecord {
         identity: identity.clone(),
         event: imported,
+        event_label: None,
         roles: Vec::new(),
         season: None,
         edition: None,
@@ -116,11 +117,14 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
         };
         project(
             &mut snapshot,
-            fixtures::FixtureSnapshot {
-                records: vec![fixture.clone()],
-                coverage: fixtures::FixtureCoverage::Complete,
-                observed_at: Some(11_000),
-            },
+            fixtures::Observations::collect([(
+                LeagueKey("generated-league".into()),
+                fixtures::FixtureSnapshot {
+                    records: vec![fixture.clone()],
+                    coverage: fixtures::FixtureCoverage::Complete,
+                    observed_at: Some(11_000),
+                },
+            )]),
             11_000,
         );
         snapshot
@@ -175,6 +179,7 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
             event: event.into(),
         },
         event: game(event, ["local-a", "local-b"]),
+        event_label: None,
         roles: Vec::new(),
         season: None,
         edition: None,
@@ -204,11 +209,14 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
     let mut snapshot = SportsSnapshot::default();
     project(
         &mut snapshot,
-        fixtures::FixtureSnapshot {
-            records: vec![earlier.clone(), later.clone()],
-            coverage: fixtures::FixtureCoverage::Partial,
-            observed_at: Some(11_000),
-        },
+        fixtures::Observations::collect([(
+            LeagueKey("generated-league".into()),
+            fixtures::FixtureSnapshot {
+                records: vec![earlier.clone(), later.clone()],
+                coverage: fixtures::FixtureCoverage::Partial,
+                observed_at: Some(11_000),
+            },
+        )]),
         11_000,
     );
     let paths = |dark| {
@@ -239,11 +247,14 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
     let mut stale = SportsSnapshot::default();
     project(
         &mut stale,
-        fixtures::FixtureSnapshot {
-            records: vec![earlier, later],
-            coverage: fixtures::FixtureCoverage::Stale,
-            observed_at: Some(11_000),
-        },
+        fixtures::Observations::collect([(
+            LeagueKey("generated-league".into()),
+            fixtures::FixtureSnapshot {
+                records: vec![earlier, later],
+                coverage: fixtures::FixtureCoverage::Stale,
+                observed_at: Some(11_000),
+            },
+        )]),
         12_000,
     );
     assert_eq!(
