@@ -163,7 +163,7 @@ fn fixture_only_setup_recovers_when_the_first_response_is_unavailable() {
     step(app.press("id:wizard-welcome-sports"));
     step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
     step(app.wait_for("id:sports-empty >> text:Sports fixtures are unavailable"));
-    step(app.wait_for("id:sports-screen >> role:button[Try again]"));
+    step(app.wait_for("id:sports-screen >> role:button[Update fixtures]"));
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
 }
 

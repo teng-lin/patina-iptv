@@ -594,7 +594,6 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
         SportsControl::Fixtures => tr("Enable fixture data"),
         SportsControl::AddPlaylist => tr("Add a playlist"),
         SportsControl::Refresh if store.exploring() => tr("Update fixtures"),
-        SportsControl::Refresh if store.exploring() => tr("Try again"),
         SportsControl::Refresh => tr("Update guide"),
         SportsControl::Next(key) => {
             return store.event(key).map_or_else(
