@@ -92,6 +92,28 @@ pub fn time_only(unix: i64) -> String {
     iptv_presentation::clock::time_at(unix, offset_minutes(unix), crate::kit::i18n::clock_style())
 }
 
+/// The same local-day windows for Sports browsing and reminder revalidation.
+pub(crate) fn sports_windows(
+    now: i64,
+) -> Option<(iptv_core::sports::Interval, iptv_core::sports::Interval)> {
+    use iptv_core::sports::Interval;
+
+    const DAY: i64 = 86_400;
+    let offset = i64::from(offset_minutes(now)) * 60;
+    let local_midnight = now.checked_add(offset)?.div_euclid(DAY).checked_mul(DAY)?;
+    let midnight = |local: i64| {
+        let near = local.checked_sub(offset)?;
+        local.checked_sub(i64::from(offset_minutes(near)) * 60)
+    };
+    let start = midnight(local_midnight)?;
+    let today = Interval::new(start, midnight(local_midnight.checked_add(DAY)?)?)?;
+    let week = Interval::new(
+        midnight(local_midnight.checked_sub(DAY)?)?,
+        midnight(local_midnight.checked_add(7 * DAY)?)?,
+    )?;
+    Some((today, week))
+}
+
 /// Time until just after the next guide minute boundary.
 pub(crate) fn next_tick() -> Duration {
     let secs = guide::secs_to_next_minute(&*schedule(), wall_unix(), shown_secs());

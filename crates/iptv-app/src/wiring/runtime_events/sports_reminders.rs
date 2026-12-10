@@ -10,15 +10,13 @@ use iptv_import::CancelToken;
 use iptv_runtime::inspection::InspectionControl;
 use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 
-const DAY: i64 = 86_400;
 const PREFIX: &str = "patina-sports-";
 
 #[derive(Clone)]
 struct Refresh(Rc<RefCell<Option<CancelToken>>>);
 
 fn window(now: i64) -> Option<Interval> {
-    let day = now.div_euclid(DAY) * DAY;
-    Interval::new(day.checked_sub(DAY)?, day.checked_add(8 * DAY)?)
+    crate::kit::clock::sports_windows(now).map(|(_, window)| window)
 }
 
 /// Hooks the owning window's lifecycle, guide publication and notification taps.

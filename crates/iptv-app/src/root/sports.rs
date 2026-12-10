@@ -22,7 +22,6 @@ use crate::stores::sports::{
 };
 
 const HOURS: i64 = 3600;
-const DAYS: i64 = 24 * HOURS;
 
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
@@ -124,7 +123,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
         return;
     };
     let now = crate::kit::clock::wall_unix();
-    let Some((today, window)) = limits(now) else {
+    let Some((today, window)) = crate::kit::clock::sports_windows(now) else {
         return;
     };
     store.set_time(now, today, window);
@@ -216,7 +215,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_revision = stored(0_u64);
     let cancel = Rc::new(RefCell::new(None::<CancelToken>));
     let now = now_unix();
-    let (today, window) = limits(now)?;
+    let (today, window) = crate::kit::clock::sports_windows(now)?;
     let follows_runtime = Rc::clone(&runtime);
     let guide_runtime = Rc::clone(&runtime);
     let switch_runtime = Rc::clone(&runtime);
@@ -448,7 +447,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         } else {
             now_unix()
         };
-        let Some((today, window)) = limits(now) else {
+        let Some((today, window)) = crate::kit::clock::sports_windows(now) else {
             return;
         };
         let token = CancelToken::new();
@@ -602,18 +601,4 @@ fn now_unix() -> i64 {
     } else {
         iptv_core::guide::unix_of(&*schedule, crate::kit::clock::now_minute_in(&*schedule))
     }
-}
-
-/// Local-day boundaries are evaluated at the boundary's own UTC offset so
-/// the current day's search spans a DST fold or gap in full.
-fn limits(now: i64) -> Option<(Interval, Interval)> {
-    let offset = i64::from(crate::kit::clock::offset_minutes(now)) * 60;
-    let local_midnight = (now + offset).div_euclid(DAYS) * DAYS;
-    let midnight = |local: i64| {
-        let near = local - offset;
-        local - i64::from(crate::kit::clock::offset_minutes(near)) * 60
-    };
-    let today = Interval::new(midnight(local_midnight), midnight(local_midnight + DAYS))?;
-    let browsable = Interval::new(today.start() - DAYS, midnight(local_midnight + 7 * DAYS))?;
-    Some((today, browsable))
 }
