@@ -38,6 +38,14 @@ impl State {
         }
     }
 
+    fn retire_failed(&self, failed: &CancelToken) {
+        // Replacing or retiring an active plan always cancels its token.
+        // Failure of an older preference read cannot retire its successor.
+        if !failed.is_canceled() {
+            self.retire();
+        }
+    }
+
     fn publish(
         &self,
         window: Interval,
@@ -168,6 +176,9 @@ impl Runtime {
         let owner = Rc::downgrade(self);
         self.spawn(async move {
             let Ok(preferences) = schedule.await else {
+                if let Some(active) = owner.upgrade() {
+                    active.sports_reminders.retire_failed(&cancel);
+                }
                 return;
             };
             let by_event: std::collections::BTreeMap<_, _> =
@@ -394,6 +405,24 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::task::{Context, Waker};
+
+    #[test]
+    fn a_failed_preference_read_releases_only_the_plan_that_started_it() {
+        let state = State::default();
+        let links = EventLinks::default();
+        let first_window = Interval::new(0, 20).unwrap();
+        let second_window = Interval::new(1, 21).unwrap();
+        let first = state.publish(first_window, &[], &links).unwrap();
+        let second = state.publish(second_window, &[], &links).unwrap();
+
+        state.retire_failed(&first);
+        assert!(!second.is_canceled());
+        assert!(state.publish(second_window, &[], &links).is_none());
+
+        state.retire_failed(&second);
+        assert!(second.is_canceled());
+        assert!(state.publish(second_window, &[], &links).is_some());
+    }
 
     #[test]
     fn due_lookup_retries_only_transient_errors_while_the_owner_is_current() {
