@@ -1787,6 +1787,10 @@ fn save_last_channel(
 /// channel history belong to the old one (channel keys are unique only
 /// within a playlist, so the new one may reuse the playing key).
 pub fn source_changed(ui: nsh_core::prelude::Owner) {
+    let player = crate::root::player::player(ui);
+    if player.resume_pending() {
+        player.cancel_resume();
+    }
     crate::playback::player_windows::close_all(ui);
     crate::playback::multiview::close(ui);
     if crate::root::player::playing_untracked(ui).is_some() || resume::source(ui).is_some() {
@@ -1798,7 +1802,7 @@ pub fn source_changed(ui: nsh_core::prelude::Owner) {
             crate::root::chrome::ChromeCommand::ApplyMode(crate::kit::mode::Action::ReturnToBrowse),
         );
     }
-    crate::root::player::player(ui).forget_live_channels();
+    player.forget_live_channels();
 }
 
 /// Data changes keep the playing channel (found again by key); stall

@@ -19,9 +19,10 @@ is below 1.0, a minor release may change behavior.
 - On Linux, library recovery explains when the system keyring is missing or
   locked. New libraries can explicitly use a local file key when the keyring
   is unavailable.
-- Patina opens the last channel full screen while the guide loads, including
-  in All playlists. When starting in the guide, saved channels can appear
-  while program listings load. The startup splash has a five-second limit.
+- With Play last channel enabled, Patina opens the last channel full screen
+  while the guide loads, including in All playlists. With the setting off,
+  Patina opens the guide and shows saved channels while program listings
+  load. The startup splash has a five-second limit.
 
 ## [0.2.3] - 2026-12-09
 

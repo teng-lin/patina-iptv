@@ -280,12 +280,20 @@ pub(crate) fn admitted(
         Some(target) if !owner.parental_allowed(&target) => {
             let tune_epoch = LiveTuneEpoch::of(ui);
             let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
-            let generation = owner.browser_generation();
             let current = owner.clone();
+            // A refresh changes the generation even when the browser stays
+            // on the same playlist. Keep the PIN tied to what is being browsed.
+            let browser = move || {
+                (
+                    current.shown_source(),
+                    crate::wiring::data::combined::active(&current),
+                )
+            };
+            let at_prompt = browser();
             let still_current = move || {
                 ui.is_live()
                     && player.resume_pending()
-                    && current.browser_generation() == generation
+                    && browser() == at_prompt
                     && tune_epoch.is_none_or(|epoch| epoch.is_current(ticket))
             };
             let Some(key) = owner.schedule().channel_key(channel) else {

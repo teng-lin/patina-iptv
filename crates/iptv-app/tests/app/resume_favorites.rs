@@ -15,7 +15,7 @@ use iptv_providers::{
 };
 use iptv_settings::{Settings, Value};
 use iptv_store_sqlite::{SourceId, SourcePolicy, Store};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const M3U: &str = "#EXTM3U\n\
                    #EXTINF:-1 group-title=\"News\",Local A\n\
@@ -355,6 +355,62 @@ fn a_locked_resumed_favorite_moves_the_guide_only_after_its_pin() {
         ..Setup::new(Favorite::Here)
     };
     let mut app = launch(&home, locked);
+    step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    let path = home.data_dir().join("iptv.sqlite");
+    let mut store = crate::isolated::open_database(&path).unwrap();
+    let source = store.sources().unwrap()[0].id;
+    let wall_second = || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    };
+    let now = wall_second();
+    let attempted = store
+        .import_status(source)
+        .unwrap()
+        .last_attempt_at
+        .unwrap();
+    // Keep the playlist fresh at the startup job's timestamp, even if it
+    // has only shown the cached channels and has yet to read the new policy.
+    let refresh_seconds = u32::try_from((now - attempted).max(0) + 1).unwrap();
+    std::fs::write(
+        home.path().join("Synthetic resume.m3u"),
+        format!("{M3U}#EXTINF:-1 group-title=\"Sport\",Local D\nhttp://example.test/d\n"),
+    )
+    .unwrap();
+    store
+        .set_source_policy(
+            source,
+            SourcePolicy {
+                refresh_on_start: false,
+                refresh_seconds,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    drop(store);
+    // Playlist refresh eligibility uses wall time, while the foreground
+    // scheduler's timer uses the controlled app clock.
+    step(app.wait_outside(
+        "playlist refresh is due",
+        Duration::from_secs(u64::from(refresh_seconds) + 5),
+        || wall_second() >= now + i64::from(refresh_seconds),
+    ));
+    step(app.fast_forward(Duration::from_secs(60)));
+    step(app.wait_outside(
+        "periodic import stored the new channel",
+        Duration::from_secs(10),
+        || {
+            crate::isolated::open_database(&path)
+                .unwrap()
+                .import_status(source)
+                .unwrap()
+                .counts
+                .channels
+                == 4
+        },
+    ));
     unlock(&mut app);
     playing(&mut app, before);
     to_guide(&mut app);
