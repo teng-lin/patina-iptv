@@ -160,6 +160,7 @@ fn header(
                         },
                     )
                     .test_id("sports-corner-back")
+                    .focusable(true)
                     .absolute()
                     .left(px(20.0 - PREVIEW_MARGIN))
                     .top(px(16.0 - PREVIEW_MARGIN)),

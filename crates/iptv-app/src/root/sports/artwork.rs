@@ -78,16 +78,22 @@ impl Artwork {
             if !artwork.visible.get() {
                 return;
             }
-            let logos = logos.get();
-            let Some(first) = logos.first() else { return };
+            let mut logos = logos.get();
             let Some(cache) = artwork.cache.get() else {
                 return;
             };
             let now = crate::kit::clock::wall_unix();
-            if let Some(image) = cache.cached_team_logo(first, now) {
+            if let Some((priority, image)) = logos
+                .iter()
+                .enumerate()
+                .find_map(|(at, logo)| cache.cached_team_logo(logo, now).map(|image| (at, image)))
+            {
                 shown.set(Some(
                     crate::kit::content_image::data_uri(image.bytes()).into(),
                 ));
+                logos.truncate(priority);
+            }
+            if logos.is_empty() {
                 return;
             }
             let artwork = Rc::clone(&artwork);
