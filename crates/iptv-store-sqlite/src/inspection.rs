@@ -1,6 +1,6 @@
 //! Bounded semantic query reads. Physical import row IDs never enter cursors.
 mod sports;
-pub use sports::{SportsAiring, SportsDismissal, SportsEvidence, SportsPreference};
+mod sports_fixtures;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 

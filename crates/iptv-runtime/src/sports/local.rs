@@ -1,23 +1,25 @@
 //! Converts one accepted guide snapshot into local Sports events and exact choices.
 use super::{GuideCoverage, LocalProof, SportsOption, SportsSnapshot, directory};
-use crate::inspection::{InspectionError, InspectionResult, Query, TimeWindow};
+use crate::inspection::{
+    InspectionError, InspectionResult, SportsAiring, SportsDismissal, SportsEvidence,
+    sports_observation_key,
+};
 use iptv_core::live::Identity;
 use iptv_core::sports::{
     Access, AiringIdentity, AiringKind, Event, EventKey, EventStatus, Evidence, Interval,
     StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
 };
 use iptv_epg::Broadcast;
-use iptv_store_sqlite::{SportsAiring, SportsDismissal, SportsEvidence, Store};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_DISCOVERY: usize = 2_000;
 
-pub(super) fn project(
-    store: &Store,
+pub(super) fn project<E>(
     evidence: SportsEvidence,
     window: Interval,
     now: i64,
-) -> iptv_store_sqlite::Result<SportsSnapshot> {
+    mut dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
+) -> Result<SportsSnapshot, E> {
     let coverage = if evidence.complete {
         GuideCoverage::Complete
     } else if evidence.stale {
@@ -36,14 +38,17 @@ pub(super) fn project(
         if !airing.title.trim().is_empty() {
             guided.insert(airing.channel.clone());
         }
-        let Some((event, kind)) = from_guide(&airing, now) else {
+        let Some(airing_interval) = Interval::new(airing.from, airing.to) else {
+            continue;
+        };
+        let Some((event, kind)) = from_guide(&airing, airing_interval, now) else {
             continue;
         };
         if snapshot.options.len() >= MAX_DISCOVERY {
             snapshot.coverage = GuideCoverage::Unknown;
             break;
         }
-        let option = option(store, &event, kind, airing, now)?;
+        let option = option(&event, kind, airing, airing_interval, now, &mut dismissed)?;
         insert(&mut events, event);
         snapshot.options.push(option);
     }
@@ -62,7 +67,7 @@ pub(super) fn project(
             snapshot.coverage = GuideCoverage::Unknown;
             break;
         }
-        let key = EventKey(iptv_store_sqlite::inspection_digest([
+        let key = EventKey(sports_observation_key([
             "slot-v1",
             channel.content.as_str(),
             &incarnation,
@@ -90,6 +95,7 @@ pub(super) fn project(
                 status: WatchStatus::Possible,
             },
             source_name,
+            canonical: None,
             proof: None,
         });
         insert(&mut events, event);
@@ -140,8 +146,7 @@ fn insert(events: &mut BTreeMap<EventKey, Event>, event: Event) {
     }
 }
 
-fn from_guide(airing: &SportsAiring, now: i64) -> Option<(Event, AiringKind)> {
-    let interval = Interval::new(airing.from, airing.to)?;
+fn from_guide(airing: &SportsAiring, interval: Interval, now: i64) -> Option<(Event, AiringKind)> {
     let listing = directory::parse(&airing.title, &airing.category, airing.broadcast)?;
     if matches!(listing.kind, AiringKind::Replay | AiringKind::Studio) {
         return None;
@@ -152,6 +157,7 @@ fn from_guide(airing: &SportsAiring, now: i64) -> Option<(Event, AiringKind)> {
         listing.kind
     };
     let key = event_key(airing, &listing, kind, interval);
+    let nominal = directory::nominal_interval(&listing.league, interval.start())?;
     let status = if interval.contains(now) {
         EventStatus::Live
     } else if now >= interval.end() {
@@ -165,7 +171,7 @@ fn from_guide(airing: &SportsAiring, now: i64) -> Option<(Event, AiringKind)> {
             key,
             league: listing.league,
             participants: listing.teams,
-            interval: Some(interval),
+            interval: Some(nominal),
             status,
             scores: None,
         },
@@ -191,15 +197,9 @@ fn event_key(
         // team pair must never associate one airing's identity with another.
         let mut teams = [&left.key.0, &right.key.0];
         teams.sort_unstable();
-        iptv_store_sqlite::inspection_digest([
-            "fixture-v1",
-            &listing.league.0,
-            teams[0],
-            teams[1],
-            &start,
-        ])
+        sports_observation_key(["fixture-v1", &listing.league.0, teams[0], teams[1], &start])
     } else {
-        iptv_store_sqlite::inspection_digest([
+        sports_observation_key([
             "listing-v1",
             &airing.source_incarnation,
             airing.channel.content.as_str(),
@@ -271,28 +271,29 @@ fn shifted_edition(name: &str) -> bool {
             .any(|word| matches!(word.as_str(), "timeshift" | "delayed" | "encore"))
 }
 
-fn option(
-    store: &Store,
+fn option<E>(
     event: &Event,
     kind: AiringKind,
     airing: SportsAiring,
+    window: Interval,
     now: i64,
-) -> iptv_store_sqlite::Result<SportsOption> {
-    let window = Interval::new(airing.from, airing.to).ok_or_else(|| {
-        iptv_store_sqlite::StoreError::InvalidData("invalid local sports airing".into())
-    })?;
+    dismissed: impl FnOnce(&SportsDismissal) -> Result<bool, E>,
+) -> Result<SportsOption, E> {
     let dismissal = SportsDismissal {
         channel: airing.channel.clone(),
         source_incarnation: airing.source_incarnation.clone(),
         event: event.key.0.clone(),
         revision: airing.revision.clone(),
     };
-    let dismissed = store.sports_dismissed(&dismissal)?;
+    let dismissed = dismissed(&dismissal)?;
     let option = decision(event, kind, &airing, window, dismissed, now);
-    let initially_confirmed = option.status == WatchStatus::Confirmed;
+    let initially_confirmed = option.status == WatchStatus::Confirmed
+        || dismissed
+            && decision(event, kind, &airing, window, false, now).status == WatchStatus::Confirmed;
     Ok(SportsOption {
         option,
         source_name: airing.source_name,
+        canonical: None,
         proof: Some(LocalProof {
             dismissal,
             title: airing.title,
@@ -305,21 +306,13 @@ fn option(
 }
 
 pub(super) fn recheck(
-    store: &Store,
+    evidence: SportsEvidence,
     proof: &LocalProof,
     now: i64,
-) -> iptv_store_sqlite::Result<InspectionResult<i64>> {
+    dismissed: bool,
+) -> InspectionResult<i64> {
     let subject = &proof.dismissal.channel;
-    let request = Query::source(subject.source);
-    let window = TimeWindow {
-        from: proof.airing.start(),
-        to: proof.airing.end(),
-    };
-    let read = match store.sports_evidence(&request, window, now, Some(subject))? {
-        Ok(read) => read,
-        Err(error) => return Ok(Err(error)),
-    };
-    let Some(airing) = read.airings.into_iter().find(|airing| {
+    let Some(airing) = evidence.airings.into_iter().find(|airing| {
         &airing.channel == subject
             && airing.source_incarnation == proof.dismissal.source_incarnation
             && airing.revision == proof.dismissal.revision
@@ -327,24 +320,23 @@ pub(super) fn recheck(
             && airing.to == proof.airing.end()
             && airing.title == proof.title
     }) else {
-        return Ok(Err(InspectionError::StaleEvidence));
+        return Err(InspectionError::StaleEvidence);
     };
     let Some((event, kind)) =
-        from_guide(&airing, now).filter(|(event, _)| event.key == proof.event.key)
+        from_guide(&airing, proof.airing, now).filter(|(event, _)| event.key == proof.event.key)
     else {
-        return Ok(Err(InspectionError::StaleEvidence));
+        return Err(InspectionError::StaleEvidence);
     };
-    let dismissed = store.sports_dismissed(&proof.dismissal)?;
     let value = decision(&event, kind, &airing, proof.airing, dismissed, now);
     if value.status == WatchStatus::Confirmed
         && let Some(until) = airing.fresh_until
     {
-        Ok(Ok(until))
+        Ok(until)
     } else {
-        Ok(Err(if dismissed {
+        Err(if dismissed {
             InspectionError::PermissionDenied
         } else {
             InspectionError::StaleEvidence
-        }))
+        })
     }
 }

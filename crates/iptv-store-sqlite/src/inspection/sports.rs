@@ -2,9 +2,12 @@
 use super::{Result, digest, scope};
 use crate::epg::{PROGRAM_EXPLICIT_END, program_broadcast};
 use crate::{Store, StoreError};
-use iptv_epg::{Broadcast, FeedId};
+use iptv_epg::FeedId;
 use iptv_library::SourceId;
-use iptv_library::inspection::{CandidateRef, ChannelRef, InspectionError, Query, TimeWindow};
+use iptv_library::inspection::{
+    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsDismissal,
+    SportsEvidence, SportsPreference, TimeWindow,
+};
 use iptv_providers::ContentId;
 use rusqlite::{params, params_from_iter, types::Value};
 use std::collections::BTreeMap;
@@ -16,63 +19,9 @@ const MAX_TITLE: usize = 512;
 pub const GUIDE_FRESH_SECONDS: i64 = 36 * 3_600;
 const MAX_PREFERENCES: u32 = 256;
 
-/// One admitted guide observation. Times include the effective group offset.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SportsAiring {
-    pub channel: ChannelRef,
-    pub source_incarnation: String,
-    pub source_name: String,
-    pub channel_name: String,
-    pub station: Option<CandidateRef>,
-    pub station_verified: bool,
-    pub from: i64,
-    pub to: i64,
-    pub title: String,
-    pub category: String,
-    pub explicit_end: bool,
-    pub broadcast: Broadcast,
-    pub fresh_until: Option<i64>,
-    pub revision: String,
-}
-
-/// An explicit, exact rejection of one local option.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SportsDismissal {
-    pub channel: ChannelRef,
-    pub source_incarnation: String,
-    pub event: String,
-    pub revision: String,
-}
-
-/// Canonical profile follow, independent of the currently enabled sources.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SportsPreference {
-    League(String),
-    Team(String),
-}
-
-/// A coherent bounded read. A partial/truncated read cannot prove absence.
-#[derive(Debug)]
-pub struct SportsEvidence {
-    pub airings: Vec<SportsAiring>,
-    pub channels: Vec<(ChannelRef, String, String, String)>,
-    pub complete: bool,
-    pub stale: bool,
-    pub follows: Vec<SportsPreference>,
-}
-
 struct SelectedChannel {
     key: ChannelRef,
     name: String,
-}
-
-impl SportsPreference {
-    fn columns(&self) -> (&'static str, &str) {
-        match self {
-            Self::League(key) => ("league", key),
-            Self::Team(key) => ("team", key),
-        }
-    }
 }
 
 impl Store {
@@ -216,7 +165,10 @@ impl Store {
         follow: &SportsPreference,
         enabled: bool,
     ) -> crate::Result<Vec<SportsPreference>> {
-        let (kind, key) = follow.columns();
+        let (kind, key) = match follow {
+            SportsPreference::League(key) => ("league", key),
+            SportsPreference::Team(key) => ("team", key),
+        };
         if key.is_empty()
             || key.len() > 160
             || key
@@ -273,7 +225,9 @@ impl Store {
         if !policy.enabled || self.source_incarnation(source)? != dismissal.source_incarnation {
             return Ok(false);
         }
-        self.conn.execute(
+        let now = self.now();
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "INSERT OR IGNORE INTO sports_dismissals VALUES (?1,?2,?3,?4,?5)",
             params![
                 dismissal.channel.source.0,
@@ -283,6 +237,11 @@ impl Store {
                 dismissal.revision
             ],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO store_meta (key,value) VALUES (?1,?2)",
+            params![format!("sports.event.{}", dismissal.event), now],
+        )?;
+        tx.commit()?;
         Ok(true)
     }
 }

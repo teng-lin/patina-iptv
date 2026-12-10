@@ -183,6 +183,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "sports_reminders",
         sql: include_str!("../migrations/0031_sports_reminders.sql"),
     },
+    Migration {
+        version: 32,
+        name: "sports_fixture_approvals",
+        sql: include_str!("../migrations/0032_sports_fixture_approvals.sql"),
+    },
 ];
 
 /// The schema version this build writes.

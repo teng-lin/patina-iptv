@@ -3,20 +3,22 @@
 
 mod directory;
 pub(crate) mod fence;
+mod fixture_links;
 pub mod fixtures;
 mod local;
 pub(crate) mod reminders;
 
 use crate::inspection::{
-    ChannelRef, InspectionControl, InspectionError, InspectionResult, QUERY_DEADLINE, Query,
-    SourceScope, TimeWindow, authorized_query, query_with_deadline,
+    ChannelRef, InspectionControl, InspectionError, InspectionResult, Query, SourceScope,
+    SportsDismissal, SportsPreference, TimeWindow, authorized_query, recheck_sports_airing,
 };
 use crate::{Error, Runtime};
 use iptv_core::guide::{Schedule, unix_of};
-use iptv_core::sports::{Event, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus};
+use iptv_core::sports::{
+    Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
+};
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
-use iptv_store_sqlite::{SportsDismissal, SportsPreference};
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::rc::Rc;
@@ -89,11 +91,14 @@ pub struct SportsSnapshot {
     pub coverage: GuideCoverage,
     /// Independent fixture coverage for this exact window.
     pub fixture_coverage: fixtures::FixtureCoverage,
+    /// Current authorized redirects from original fixture and airing identities.
+    pub links: EventLinks,
     /// Profile follows at the time of this snapshot.
     pub follows: SportsFollows,
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     fixture_events: BTreeSet<iptv_core::sports::EventKey>,
+    fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
 }
 
 impl SportsSnapshot {
@@ -130,6 +135,7 @@ pub struct SportsOption {
     /// Current classification for display. Admission checks the sealed authority independently.
     pub option: WatchOption,
     source_name: String,
+    canonical: Option<EventKey>,
     proof: Option<LocalProof>,
 }
 
@@ -141,7 +147,11 @@ impl SportsOption {
 
     fn proof(&self) -> InspectionResult<&LocalProof> {
         let proof = self.proof.as_ref().ok_or(InspectionError::StaleEvidence)?;
-        if self.option.event.0 != proof.dismissal.event
+        if self.option.event.0.as_str()
+            != self
+                .canonical
+                .as_ref()
+                .map_or(proof.dismissal.event.as_str(), |key| key.0.as_str())
             || self.option.channel.source != proof.dismissal.channel.source.0
             || self.option.channel.incarnation != proof.dismissal.source_incarnation
             || self.option.channel.channel != proof.dismissal.channel.content.as_str()
@@ -204,6 +214,7 @@ impl Runtime {
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<SportsSnapshot>> + use<> {
         let authorization = self.parental_snapshot();
+        let include_fixtures = self.sports_fixtures_enabled();
         let guide = authorized_query(
             self,
             control,
@@ -218,7 +229,13 @@ impl Runtime {
                         Ok(evidence) => evidence,
                         Err(error) => return Ok(Err(error)),
                     };
-                Ok(Ok(local::project(store, evidence, window, now)?))
+                let mut snapshot = local::project(evidence, window, now, |dismissal| {
+                    store.sports_dismissed(dismissal)
+                })?;
+                if include_fixtures {
+                    snapshot.fixture_approvals = store.sports_fixture_approvals()?;
+                }
+                Ok(Ok(snapshot))
             },
             |snapshot| {
                 let mut channels: Vec<ChannelRef> = snapshot
@@ -257,23 +274,7 @@ impl Runtime {
                 Err(error) => return Err(error),
             };
             snapshot.window = Some(window);
-            snapshot.fixture_coverage = fixture_data.coverage;
-            let present: BTreeSet<_> = snapshot
-                .events
-                .iter()
-                .map(|event| event.key.clone())
-                .collect();
-            for fixture in fixture_data.records {
-                if !present.contains(&fixture.event.key) {
-                    let event = fixture.event;
-                    snapshot.fixture_events.insert(event.key.clone());
-                    snapshot.search.insert(
-                        event.key.clone(),
-                        directory::alias_words(&event.league, &event.participants),
-                    );
-                    snapshot.events.push(event);
-                }
-            }
+            fixture_links::project(&mut snapshot, fixture_data, now);
             snapshot.events.sort_by(|a, b| {
                 (a.interval.is_none(), a.interval, &a.key).cmp(&(
                     b.interval.is_none(),
@@ -397,18 +398,18 @@ impl Runtime {
             Ok((proof.clone(), fence))
         });
         let pending = request.map(|(proof, fence)| {
-            let read = query_with_deadline(self, control, QUERY_DEADLINE, move |store| {
-                // Only an already shown, immutable option can exercise this narrow
-                // recheck. No newly protected program or channel is returned. A
-                // staged PIN is consumed only by ordinary playback admission.
-                store.inspection_with_access(
-                    iptv_store_sqlite::InspectionAccess {
-                        unrestricted: true,
-                        grants: Vec::new(),
-                    },
-                    |store| local::recheck(store, &proof, now),
-                )
-            });
+            let window = TimeWindow {
+                from: proof.airing.start(),
+                to: proof.airing.end(),
+            };
+            let read = recheck_sports_airing(
+                self,
+                control,
+                proof.dismissal.clone(),
+                window,
+                now,
+                move |evidence, dismissed| local::recheck(evidence, &proof, now, dismissed),
+            );
             (read, fence)
         });
         async move {

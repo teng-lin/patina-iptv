@@ -122,6 +122,47 @@ where
     }
 }
 
+pub(crate) fn sports_observation_key(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> String {
+    iptv_store_sqlite::inspection_digest(parts)
+}
+
+pub(crate) fn recheck_sports_airing<F>(
+    owner: &Runtime,
+    control: InspectionControl,
+    dismissal: SportsDismissal,
+    window: TimeWindow,
+    now: i64,
+    verify: F,
+) -> impl Future<Output = InspectionResult<i64>> + use<F>
+where
+    F: FnOnce(SportsEvidence, bool) -> InspectionResult<i64> + Send + 'static,
+{
+    query_with_deadline(owner, control, QUERY_DEADLINE, move |store| {
+        // A sealed option supplies one source and channel. The analysis step
+        // returns only its eligibility deadline and never returns guide records.
+        let exact = store.inspection_with_access(
+            iptv_store_sqlite::InspectionAccess {
+                unrestricted: true,
+                grants: Vec::new(),
+            },
+            |store| {
+                let subject = &dismissal.channel;
+                let evidence = match store.sports_evidence(
+                    &Query::source(subject.source),
+                    window,
+                    now,
+                    Some(subject),
+                )? {
+                    Ok(value) => value,
+                    Err(error) => return Ok(Err(error)),
+                };
+                Ok(verify(evidence, store.sports_dismissed(&dismissal)?))
+            },
+        )?;
+        Ok(exact)
+    })
+}
+
 fn query<T: Send + 'static, F>(
     owner: &Runtime,
     control: InspectionControl,

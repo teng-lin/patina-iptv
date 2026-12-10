@@ -362,7 +362,7 @@ fn frozen_guide_does_not_renew_watch_and_follow_survives_backup() {
     let backup = Store::open(backup).unwrap();
     assert_eq!(
         backup.sports_follows().unwrap(),
-        vec![iptv_store_sqlite::SportsPreference::Team(team.0)]
+        vec![iptv_runtime::inspection::SportsPreference::Team(team.0)]
     );
     let loaded = backup
         .load_epg(app.source, &EpgWindow::from(NOW, 4))
@@ -491,4 +491,186 @@ fn foreground_reminder_uses_current_event_and_preference_and_duplicate_taps_neve
         .is_none(),
         "a canceled preference must retire old taps"
     );
+}
+
+#[test]
+fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
+    use iptv_core::sports::{Event, EventKey, EventStatus, FixtureRef, LeagueKey, Team};
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureLinkApproval, FixtureRecord, FixtureWindow, Role,
+        SyntheticProvider,
+    };
+
+    let mut app = App::new();
+    app.publish(
+        &[
+            (ARENA[0], NOW, Some(NOW + 2 * HOUR), FIRST),
+            (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = NOW + 1;
+    let local = app.query(now);
+    let choice = local.options[0].clone();
+    let local_key = choice.option.event.clone();
+    let remote_key = EventKey("generated-remote-fixture".into());
+    let remote_teams = [
+        TeamKey("generated-remote-a".into()),
+        TeamKey("generated-remote-b".into()),
+    ];
+    let identity = FixtureRef {
+        provider: "generated-reviewed-schedule".into(),
+        sport: "basketball".into(),
+        league: "nba".into(),
+        event: "generated-record".into(),
+    };
+    let fixture = FixtureRecord {
+        identity: identity.clone(),
+        event: Event {
+            key: remote_key.clone(),
+            league: LeagueKey("nba".into()),
+            participants: [
+                Team {
+                    key: remote_teams[1].clone(),
+                    name: "Generated Overseas Name".into(),
+                    initials: "GO".into(),
+                },
+                Team {
+                    key: remote_teams[0].clone(),
+                    name: "Generated Regional Name".into(),
+                    initials: "GR".into(),
+                },
+            ]
+            .into(),
+            interval: Interval::new(NOW, NOW + 2 * HOUR),
+            status: EventStatus::Live,
+            scores: Some([3, 0]),
+        },
+        roles: vec![Role::Away, Role::Home],
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: Vec::new(),
+    };
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            vec![fixture],
+            FixtureCoverage::Complete,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    let scope = FixtureWindow::new(
+        LeagueKey("nba".into()),
+        Interval::new(NOW, NOW + 2 * HOUR).unwrap(),
+    )
+    .unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor
+        .block_on(app.owner.refresh_sports_fixtures(scope.clone(), now))
+        .unwrap();
+    let separate = app.query(now);
+    assert_eq!(
+        separate.events.len(),
+        2,
+        "the names and time alone cannot join records"
+    );
+    assert_eq!(separate.links.canonical(&remote_key), Some(&remote_key));
+
+    let reviewed = FixtureLinkApproval::new(
+        identity,
+        &choice,
+        remote_teams,
+        "generated-review-v1".into(),
+    )
+    .unwrap();
+    block_on(app.owner.replace_synthetic_sports_links(vec![reviewed])).unwrap();
+    let joined = app.query(now);
+    assert_eq!(joined.events.len(), 1);
+    assert_eq!(joined.links.canonical(&remote_key), Some(&local_key));
+    assert_eq!(joined.links.original_records().count(), 2);
+    assert_eq!(
+        joined.events[0].scores,
+        Some([0, 3]),
+        "display scores follow the local participant order"
+    );
+    assert_eq!(joined.search("overseas")[0].key, local_key);
+    assert_eq!(joined.search("lake city")[0].key, local_key);
+    block_on(app.owner.dismiss_sports_option(&joined.options[0])).unwrap();
+    let dismissed = app.query(now);
+    assert_eq!(dismissed.links.canonical(&remote_key), Some(&local_key));
+    assert_eq!(dismissed.options[0].option.status, WatchStatus::Restricted);
+
+    let archive = app
+        .directory
+        .path()
+        .join("generated-reviewed-fixture-backup.sqlite");
+    app.store.snapshot_to(&archive).unwrap();
+    let backup = Store::open(archive).unwrap();
+    let reviews = backup.sports_fixture_approvals().unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].airing.event, local_key.0);
+    assert!(backup.sports_dismissed(&reviews[0].airing).unwrap());
+
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::Disabled);
+    let offline = app.query(now);
+    assert_eq!(offline.events.len(), 1);
+    assert_eq!(offline.links.canonical(&remote_key), None);
+    assert_eq!(offline.options[0].option.status, WatchStatus::Restricted);
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    executor
+        .block_on(app.owner.refresh_sports_fixtures(scope, now))
+        .unwrap();
+    assert_eq!(
+        app.query(now).links.canonical(&remote_key),
+        Some(&local_key)
+    );
+
+    block_on(app.owner.replace_synthetic_sports_links(Vec::new())).unwrap();
+    let split = app.query(now);
+    assert_eq!(split.events.len(), 2);
+    assert_eq!(split.links.canonical(&remote_key), Some(&remote_key));
+    assert_eq!(split.options.len(), 1);
+    assert_eq!(split.options[0].option.event, local_key);
+    assert_eq!(split.options[0].option.status, WatchStatus::Restricted);
+    assert_eq!(split.search("overseas")[0].key, remote_key);
+}
+
+#[test]
+fn broadcast_end_changes_leave_event_geometry_unchanged_and_invalidate_the_exact_watch_option() {
+    let mut app = App::new();
+    let publish = |app: &mut App, end| {
+        app.publish(
+            &[
+                (ARENA[0], NOW, Some(end), FIRST),
+                (ARENA[1], NOW, Some(NOW + 2 * HOUR), NON_SPORT),
+            ],
+            [MatchKind::TvgId; 2],
+            NOW,
+        );
+    };
+    publish(&mut app, NOW + HOUR);
+    let earlier = app.query(NOW + 1);
+    publish(&mut app, NOW + 2 * HOUR);
+    let longer = app.query(NOW + 1);
+    assert_eq!(earlier.events[0].key, longer.events[0].key);
+    assert_eq!(earlier.events[0].interval, longer.events[0].interval);
+    assert_ne!(
+        earlier.options[0].option.airing,
+        longer.options[0].option.airing
+    );
+    assert!(matches!(
+        block_on(app.owner.revalidate_sports(
+            earlier.options[0].clone(),
+            NOW + 1,
+            InspectionControl::default()
+        )),
+        Err(InspectionError::StaleEvidence)
+    ));
 }

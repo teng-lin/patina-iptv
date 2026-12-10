@@ -1,10 +1,21 @@
 //! Versioned local guide aliases. Fixture-provider IDs require a separate mapping.
-use iptv_core::sports::{AiringKind, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{AiringKind, Interval, LeagueKey, Team, TeamKey};
 use iptv_epg::Broadcast;
 use std::sync::LazyLock;
 
 pub(super) const NBA: &str = "nba";
 pub(super) const OTHER: &str = "other-sports";
+
+/// Stable grid extents keep changes to a broadcast's actual finish out of cell geometry.
+pub(super) fn nominal_interval(league: &LeagueKey, kickoff: i64) -> Option<Interval> {
+    let minutes = match league.0.as_str() {
+        NBA => 135,
+        "nfl" | "ncaaf" | "mlb" => 180,
+        "nhl" => 150,
+        _ => 120,
+    };
+    Interval::new(kickoff, kickoff.checked_add(minutes * 60)?)
+}
 
 const LEAGUES: &[(&str, &[&str])] = &[
     (NBA, &["nba", "national basketball association"]),

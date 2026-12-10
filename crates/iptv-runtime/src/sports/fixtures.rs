@@ -6,6 +6,8 @@ mod scoreboard;
 #[cfg(all(test, feature = "native"))]
 mod tests;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use super::fixture_links::FixtureLinkApproval;
 pub use artwork::{ArtworkCache, ArtworkPolicy, ArtworkProbe, ArtworkVisibility, VettedArtwork};
 pub(crate) use cache::Cache;
 #[cfg(any(test, feature = "test-support"))]
@@ -277,6 +279,27 @@ impl Runtime {
     /// Drop pending refreshes when Sports is no longer visible or the host backgrounds.
     pub fn set_sports_fixtures_visible(&self, visible: bool) {
         self.sports_fixtures.visible(visible);
+    }
+
+    /// Saves explicit reviewed mappings for a generated source.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_synthetic_sports_links(
+        &self,
+        approvals: Vec<FixtureLinkApproval>,
+    ) -> impl std::future::Future<Output = Result<(), crate::Error>> + use<> {
+        let services = self.services();
+        let supported = self.sports_fixtures_enabled();
+        async move {
+            if !supported {
+                return Err(crate::Error::unavailable(
+                    "fixture approval requires an opted-in development source",
+                ));
+            }
+            let rows: Vec<_> = approvals.into_iter().map(|approval| approval.row).collect();
+            Ok(services
+                .call(move |store| store.replace_sports_fixture_approvals(&rows))
+                .await?)
+        }
     }
 
     /// Installs a generated fixture source for explicitly opted-in development scenarios.

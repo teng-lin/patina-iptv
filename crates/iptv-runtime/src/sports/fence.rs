@@ -1,5 +1,5 @@
 //! Scoped authority while a Wrong game write is pending or admission is in flight.
-use iptv_store_sqlite::SportsDismissal;
+use iptv_library::inspection::SportsDismissal;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
