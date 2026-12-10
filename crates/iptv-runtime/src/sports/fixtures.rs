@@ -32,7 +32,7 @@ const MAX_RECORDS: usize = 512;
 const MAX_LEAGUES: usize = 8;
 pub(super) fn espn_league(key: &str) -> Option<&'static iptv_core::sports::leagues::League> {
     iptv_core::sports::leagues::league(key)
-        .filter(|league| league.espn.is_some() && league.supports_exact_team_identity())
+        .filter(|league| league.espn.is_some_and(|espn| espn.discovery_enabled))
 }
 #[cfg(any(feature = "native", test, feature = "test-support"))]
 const MAX_BODY: usize = 1024 * 1024;

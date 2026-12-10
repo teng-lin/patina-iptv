@@ -478,7 +478,11 @@ fn result_row(
     let mark = move || mark(kit, focused());
     let line1 = move || match item() {
         Some((ResultId::Sports(_), _)) => sports()
-            .map(|hit| crate::kit::sports_words::sport_title(&hit.event))
+            .map(|hit| {
+                hit.event_label
+                    .clone()
+                    .unwrap_or_else(|| crate::kit::sports_words::sport_title(&hit.event))
+            })
             .unwrap_or_default(),
         Some((ResultId::Channel(id), _)) => store
             .channel_row_info(&id)

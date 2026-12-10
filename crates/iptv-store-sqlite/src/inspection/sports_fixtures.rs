@@ -183,7 +183,9 @@ fn automatic(approval: &SportsFixtureApproval) -> bool {
         && league(&approval.fixture.league).is_some_and(|league| {
             league.supports_exact_team_identity()
                 && league.espn.is_some_and(|espn| {
-                    approval.fixture.sport == espn.sport && approval.fixture.league == espn.league
+                    espn.discovery_enabled
+                        && approval.fixture.sport == espn.sport
+                        && approval.fixture.league == espn.league
                 })
         })
         && valid(approval)

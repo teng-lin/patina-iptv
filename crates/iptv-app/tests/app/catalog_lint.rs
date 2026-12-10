@@ -165,6 +165,8 @@ const MESSAGE_CALLS_IN: &[(&str, &[&str])] = &[
 /// `key(…)` constant, a helper's label, a backup error's text, a notice,
 /// a built-in list's name. A new one needs the same before it is listed.
 const CARRIED_MESSAGES: &[(&str, &str)] = &[
+    // Portable league display names are marked with key(...) in leagues.rs.
+    ("iptv-app/src/kit/sports_words.rs", "league_label"),
     // Favorite-edit notices: key-marked constants in the same file.
     ("iptv-runtime/src/favorites.rs", "notice"),
     ("iptv-runtime/src/favorites.rs", "CHANGE_NOT_SAVED"),

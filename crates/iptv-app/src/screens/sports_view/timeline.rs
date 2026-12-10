@@ -1,7 +1,9 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
-use iptv_core::sports::{Event, EventKey, Interval, TeamKey};
-use iptv_presentation::sports::{Coverage, GroupKey, RowKey, Timeline, rows};
+use std::collections::BTreeMap;
+
+use iptv_core::sports::{Event, EventKey, Interval, TeamKey, WatchStatus};
+use iptv_presentation::sports::{Coverage, GroupKey, RowKey, Scores, Timeline, rows};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
@@ -10,7 +12,7 @@ use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, sport_title};
+use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsStore};
 use crate::theme::BRIGHT_TEXT;
 
@@ -139,10 +141,33 @@ pub(super) fn grid(
     size: Scale,
 ) -> impl IntoElement {
     let group = computed(move || store.focus().group);
-    let events = computed(move || group.with(|group| store.group_events(group)));
+    let events = computed(move || {
+        let mut events = group.with(|group| store.group_events(group));
+        if store.scores() == Scores::Visible {
+            let snapshot = store.snapshot();
+            let mut broadcasts = BTreeMap::new();
+            for choice in &snapshot.options {
+                if choice.option.status == WatchStatus::Confirmed {
+                    broadcasts
+                        .entry(&choice.option.event)
+                        .or_insert(choice.option.airing);
+                }
+            }
+            for event in &mut events {
+                if let Some(airing) = broadcasts.get(&event.key) {
+                    event.interval = Some(*airing);
+                }
+            }
+        }
+        events
+    });
     let projection = computed(move || {
         let coverage = match group.get() {
-            GroupKey::League(league) if league.0 == "nba" => store.snapshot().fixture_coverage,
+            GroupKey::League(league)
+                if store.snapshot().complete_fixture_leagues.contains(&league) =>
+            {
+                Coverage::FreshComplete(store.window())
+            }
             _ => Coverage::Unverified,
         };
         events.with(|events| Timeline::new(store.window(), store.now(), coverage, events))
@@ -521,7 +546,7 @@ fn game(
         let (g, window) = kit.with_theme(|t| (t.guide(), t.background.window));
         look::colors(look, false, &g, window, None)
     });
-    let name = sport_title(&cell.event);
+    let name = super::display_title(store, &cell.event);
     let title = name.clone();
     let key = cell.event.key.clone();
     let lane = cell.lane;

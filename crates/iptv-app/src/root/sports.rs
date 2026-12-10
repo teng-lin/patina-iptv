@@ -6,11 +6,10 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use iptv_core::capabilities::{FormFactor, Platform};
 use iptv_core::sports::reminders::Reminder;
-use iptv_core::sports::{EventKey, Interval, LeagueKey, WatchOption, WatchStatus};
+use iptv_core::sports::{EventKey, Interval, WatchOption, WatchStatus};
 use iptv_import::CancelToken;
 use iptv_presentation::search::SportsHit;
 use iptv_runtime::inspection::InspectionControl;
-use iptv_runtime::sports::fixtures::{FixtureCoverage, FixtureWindow};
 use iptv_runtime::sports::{SportsOption, SportsSnapshot};
 use nsh_core::prelude::*;
 
@@ -175,6 +174,7 @@ pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
             .into_iter()
             .map(|event| SportsHit {
                 event: event.clone(),
+                event_label: index.fixture_event_label(&event.key).map(str::to_owned),
                 aliases: aliases.remove(&event.key).unwrap_or_default(),
                 watch: watches.get(&event.key).copied().flatten(),
             })
@@ -560,12 +560,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             // Publish local and cached discovery first. The request below is
             // optional, and cache policy handles coalescing and freshness.
             publish(runtime.query_sports(window, now, control()).await);
-            if fetch_fixtures
-                && !token.is_canceled()
-                && ui.is_live()
-                && let Some(fixture_window) =
-                    FixtureWindow::new(LeagueKey("nba".to_owned()), window)
-            {
+            let fixture_windows = fetch_fixtures.then(|| runtime.sports_fixture_windows(window));
+            for fixture_window in fixture_windows.into_iter().flatten() {
+                if token.is_canceled() || !ui.is_live() {
+                    break;
+                }
                 if store.exploring() {
                     ui.run(|| store.querying());
                 }
@@ -604,11 +603,12 @@ fn publish_snapshot(
         links: snapshot.links.clone(),
         options,
         guide: snapshot.coverage,
-        fixture_coverage: if snapshot.fixture_coverage == FixtureCoverage::Complete {
-            iptv_presentation::sports::Coverage::FreshComplete(window)
-        } else {
-            iptv_presentation::sports::Coverage::Unverified
-        },
+        complete_fixture_leagues: snapshot.complete_fixture_leagues().clone(),
+        fixture_leagues: runtime
+            .sports_fixture_windows(window)
+            .into_iter()
+            .map(|window| window.league().clone())
+            .collect(),
         fixture_status: snapshot.fixture_coverage,
         reminder_events: snapshot
             .reminder_event_keys()
@@ -616,6 +616,15 @@ fn publish_snapshot(
             .cloned()
             .collect(),
         fixture_events: snapshot.fixture_event_keys().clone(),
+        fixture_labels: snapshot
+            .events
+            .iter()
+            .filter_map(|event| {
+                snapshot
+                    .fixture_event_label(&event.key)
+                    .map(|label| (event.key.clone(), label.to_owned()))
+            })
+            .collect(),
         follows: snapshot.follows.clone(),
     }));
     index.set(Some(Rc::new(snapshot)));

@@ -1952,6 +1952,17 @@ This provider redirected to an unencrypted connection.	Este proveedor redirigió
 Sports	Deportes	Sports	Sport	Sport	Esportes	Спорт	体育	體育	スポーツ	스포츠
 Today	Hoy	Aujourd’hui	Heute	Oggi	Hoje	Сегодня	今天	今天	今日	오늘
 Following	Siguiendo	Suivis	Gefolgt	Seguiti	Seguindo	Отслеживаемые	已关注	已關注	フォロー中	팔로잉
+NBA	NBA	NBA	NBA	NBA	NBA	NBA	NBA	NBA	NBA	NBA
+NFL	NFL	NFL	NFL	NFL	NFL	NFL	NFL	NFL	NFL	NFL
+MLB	MLB	MLB	MLB	MLB	MLB	MLB	MLB	MLB	MLB	MLB
+NHL	NHL	NHL	NHL	NHL	NHL	NHL	NHL	NHL	NHL	NHL
+College football	Fútbol americano universitario	Football américain universitaire	College Football	Football americano universitario	Futebol americano universitário	Студенческий американский футбол	大学美式橄榄球	大學美式足球	カレッジフットボール	대학 미식축구
+FIFA World Cup	Copa Mundial de la FIFA	Coupe du Monde de la FIFA	FIFA-Weltmeisterschaft	Coppa del Mondo FIFA	Copa do Mundo FIFA	Чемпионат мира ФИФА	国际足联世界杯	國際足總世界盃	FIFAワールドカップ	FIFA 월드컵
+PGA Tour	PGA Tour	PGA Tour	PGA Tour	PGA Tour	PGA Tour	Тур PGA	美巡赛	美巡賽	PGAツアー	PGA 투어
+Formula 1	Fórmula 1	Formule 1	Formel 1	Formula 1	Fórmula 1	Формула-1	一级方程式	一級方程式	フォーミュラ1	포뮬러 1
+ATP Tour	ATP Tour	Circuit ATP	ATP Tour	ATP Tour	ATP Tour	Тур ATP	ATP巡回赛	ATP巡迴賽	ATPツアー	ATP 투어
+WTA Tour	WTA Tour	Circuit WTA	WTA Tour	WTA Tour	WTA Tour	Тур WTA	WTA巡回赛	WTA巡迴賽	WTAツアー	WTA 투어
+Olympics	Juegos Olímpicos	Jeux olympiques	Olympische Spiele	Giochi olimpici	Jogos Olímpicos	Олимпийские игры	奥运会	奧運會	オリンピック	올림픽
 Soccer	Fútbol	Football	Fußball	Calcio	Futebol	Футбол	足球	足球	サッカー	축구
 Other sports	Otros deportes	Autres sports	Andere Sportarten	Altri sport	Outros esportes	Другие виды спорта	其他体育项目	其他體育項目	その他のスポーツ	기타 스포츠
 Game details	Detalles del partido	Détails du match	Spieldetails	Dettagli della partita	Detalhes do jogo	Сведения о матче	赛事详情	賽事詳情	試合の詳細	경기 상세 정보
@@ -1994,7 +2005,7 @@ Explore Sports	Explorar deportes	Explorer les sports	Sport entdecken	Esplora lo 
 Browse fixtures before adding a playlist	Consulta los partidos antes de añadir una lista	Consultez les matchs avant d’ajouter une liste	Wettkämpfe ansehen, bevor du eine Wiedergabeliste hinzufügst	Consulta il calendario prima di aggiungere una playlist	Veja os jogos antes de adicionar uma lista	Посмотрите расписание перед добавлением плейлиста	添加播放列表前浏览赛程	新增播放清單前瀏覽賽程	プレイリスト追加前に試合を探す	재생목록을 추가하기 전에 경기 일정을 살펴보세요
 Enable sports fixture data?	¿Activar los datos de calendario deportivo?	Activer les données du calendrier sportif ?	Sportspieldaten aktivieren?	Abilitare i dati del calendario sportivo?	Ativar dados do calendário esportivo?	Включить данные спортивного расписания?	启用体育赛程数据？	啟用體育賽程資料？	試合日程データを有効にしますか？	스포츠 일정 데이터를 활성화할까요?
 Sports schedules and scores use league and date queries.	Los calendarios y resultados se consultan por liga y fecha.	Les calendriers et scores sont recherchés par ligue et date.	Spielpläne und Spielstände werden nach Liga und Datum abgefragt.	Calendari e punteggi vengono richiesti per campionato e data.	Calendários e placares são consultados por liga e data.	Расписание и счёт запрашиваются по лиге и дате.	体育赛程和比分按联赛和日期查询。	體育賽程和比分依聯賽與日期查詢。	日程とスコアはリーグと日付で照会します。	스포츠 일정과 점수는 리그와 날짜로 조회합니다.
-Enable NBA fixture data from ESPN?	¿Activar los datos del calendario de la NBA de ESPN?	Activer les données du calendrier NBA fournies par ESPN ?	NBA-Spieldaten von ESPN aktivieren?	Attivare i dati del calendario NBA di ESPN?	Ativar os dados do calendário da NBA da ESPN?	Включить данные расписания НБА от ESPN?	启用 ESPN 的 NBA 赛程数据？	啟用 ESPN 的 NBA 賽程資料？	ESPN の NBA 日程データを有効にしますか？	ESPN의 NBA 일정 데이터를 활성화할까요?
+Enable fixture data from ESPN?	¿Activar los datos de calendario de ESPN?	Activer les données de calendrier ESPN ?	Spielplandaten von ESPN aktivieren?	Abilitare i dati del calendario ESPN?	Ativar dados de calendário da ESPN?	Включить данные расписания ESPN?	启用 ESPN 赛程数据？	啟用 ESPN 賽程資料？	ESPNの試合日程データを有効にしますか？	ESPN 일정 데이터를 활성화할까요?
 Enable fixture data	Activar datos de calendario	Activer les données du calendrier	Spieldaten aktivieren	Abilita dati del calendario	Ativar dados do calendário	Включить данные расписания	启用赛程数据	啟用賽程資料	日程データを有効にする	일정 데이터 활성화
 Disable fixture data	Desactivar datos de calendario	Désactiver les données du calendrier	Spieldaten deaktivieren	Disabilita dati del calendario	Desativar dados do calendário	Отключить данные расписания	停用赛程数据	停用賽程資料	日程データを無効にする	일정 데이터 비활성화
 Update fixtures	Actualizar calendario	Actualiser le calendrier	Spielplan aktualisieren	Aggiorna il calendario	Atualizar calendário	Обновить расписание	更新赛程	更新賽程	日程を更新	일정 업데이트

@@ -51,6 +51,8 @@ impl Tab {
 pub struct SportsHit {
     /// Event identity, participants, and normalized game state.
     pub event: Event,
+    /// Display name for a fixture without two opposing teams.
+    pub event_label: Option<String>,
     /// Original event keys currently redirected to this event by verified evidence.
     pub aliases: Vec<EventKey>,
     /// Strongest local availability in the accepted lineup snapshot.

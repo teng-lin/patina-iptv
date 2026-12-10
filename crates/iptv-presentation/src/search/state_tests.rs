@@ -476,6 +476,7 @@ fn sports_search_retains_the_exact_fixture_across_reordering() {
             status: EventStatus::Unknown,
             scores: None,
         },
+        event_label: None,
         aliases: Vec::new(),
         watch: Some(WatchStatus::Possible),
     };

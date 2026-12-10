@@ -2,7 +2,7 @@
 
 mod timeline;
 
-use iptv_core::sports::WatchOption;
+use iptv_core::sports::{Event, WatchOption};
 use iptv_presentation::sports::{GroupKey, Scores};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -207,9 +207,10 @@ fn header(
                 .child(
                     title(size, move || {
                         focused.with(|event| {
-                            event
-                                .as_ref()
-                                .map_or_else(|| group_label(&store.focus().group), sport_title)
+                            event.as_ref().map_or_else(
+                                || group_label(&store.focus().group),
+                                |event| display_title(store, event),
+                            )
                         })
                     })
                     .test_id("sports-focused-event"),
@@ -399,9 +400,10 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 _ => return None,
             };
             let event = store.event(key);
-            let title_text = event
-                .as_ref()
-                .map_or_else(|| tr("Game details").to_owned(), sport_title);
+            let title_text = event.as_ref().map_or_else(
+                || tr("Game details").to_owned(),
+                |event| display_title(store, event),
+            );
             let time = event
                 .as_ref()
                 .map_or_else(String::new, |event| event_time(event, store.scores()));
@@ -510,7 +512,7 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
         .gap(move || size.px(10.0))
         .child(title(size, move || {
             if store.espn_fixtures() {
-                tr("Enable NBA fixture data from ESPN?").to_owned()
+                tr("Enable fixture data from ESPN?").to_owned()
             } else {
                 tr("Enable sports fixture data?").to_owned()
             }
@@ -601,6 +603,15 @@ pub(super) fn group_label(group: &GroupKey) -> String {
     }
 }
 
+fn display_title(store: SportsStore, event: &Event) -> String {
+    store
+        .snapshot()
+        .fixture_labels
+        .get(&event.key)
+        .cloned()
+        .unwrap_or_else(|| sport_title(event))
+}
+
 fn control_label(control: &SportsControl, store: SportsStore) -> String {
     match control {
         SportsControl::Details => tr("Game details"),
@@ -619,7 +630,7 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
                 |event| {
                     trf(
                         "Next game · {event}",
-                        &[("event", sport_title(&event).as_str().into())],
+                        &[("event", display_title(store, &event).as_str().into())],
                     )
                 },
             );

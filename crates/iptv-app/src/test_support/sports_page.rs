@@ -10,7 +10,7 @@ use iptv_core::{
     },
 };
 use iptv_nav::Action;
-use iptv_presentation::sports::{Coverage, GroupKey, RowKey};
+use iptv_presentation::sports::{GroupKey, RowKey};
 use iptv_runtime::sports::GuideCoverage;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -71,7 +71,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement
     ];
     let mut snapshot = Snapshot {
         guide: GuideCoverage::Complete,
-        fixture_coverage: Coverage::FreshComplete(window),
+        complete_fixture_leagues: [league.clone()].into(),
         ..Snapshot::default()
     };
     for (id, home, away, start, status, channel) in fixture {

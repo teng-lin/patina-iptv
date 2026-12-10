@@ -1,5 +1,6 @@
 //! Score-safe wording shared by Sports, Search and notifications.
 
+use iptv_core::sports::leagues;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus};
 use iptv_presentation::sports::{Scores, event_title};
 
@@ -61,14 +62,12 @@ pub(crate) fn watch_label(status: WatchStatus) -> &'static str {
 }
 
 pub(crate) fn league_name(league: &LeagueKey) -> &str {
-    match league.0.as_str() {
-        "nba" => "NBA",
-        "nfl" => "NFL",
-        "mlb" => "MLB",
-        "ncaaf" => "NCAAF",
-        "nhl" => "NHL",
-        "soccer" => tr("Soccer"),
-        "other" => tr("Other sports"),
-        name => name,
+    if let Some(metadata) = leagues::league(&league.0) {
+        let league_label = metadata.name;
+        tr(league_label)
+    } else if matches!(league.0.as_str(), "other" | "other-sports") {
+        tr("Other sports")
+    } else {
+        &league.0
     }
 }

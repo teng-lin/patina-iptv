@@ -1,6 +1,6 @@
 //! Window-local Sports navigation, reading owner-published fixture and lineup snapshots.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
@@ -11,7 +11,7 @@ use iptv_core::sports::{
 use iptv_nav::Action;
 use iptv_presentation::{
     guide::Move,
-    sports::{self, Coverage, Focus, GroupKey, RowKey, Scores},
+    sports::{self, Focus, GroupKey, RowKey, Scores},
 };
 use iptv_runtime::sports::SportsFollows;
 pub(crate) use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureCoverage};
@@ -36,10 +36,12 @@ pub(crate) struct Snapshot {
     pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
-    pub fixture_coverage: Coverage,
+    pub complete_fixture_leagues: BTreeSet<LeagueKey>,
+    pub fixture_leagues: BTreeSet<LeagueKey>,
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub fixture_events: BTreeSet<EventKey>,
+    pub fixture_labels: BTreeMap<EventKey, String>,
     pub follows: SportsFollows,
 }
 
@@ -50,10 +52,12 @@ impl Default for Snapshot {
             links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
-            fixture_coverage: Coverage::Unverified,
+            complete_fixture_leagues: BTreeSet::new(),
+            fixture_leagues: BTreeSet::new(),
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
             fixture_events: BTreeSet::new(),
+            fixture_labels: BTreeMap::new(),
             follows: SportsFollows::default(),
         }
     }
@@ -421,7 +425,7 @@ impl SportsStore {
             self.snapshot.update(|current| {
                 let current = Rc::make_mut(current);
                 current.guide = GuideCoverage::Stale;
-                current.fixture_coverage = Coverage::Unverified;
+                current.complete_fixture_leagues.clear();
                 current.reminder_events.clear();
                 if current.fixture_status == FixtureCoverage::Complete {
                     current.fixture_status = FixtureCoverage::Stale;
@@ -449,7 +453,7 @@ impl SportsStore {
         let mut keys: BTreeSet<_> = snapshot.events.iter().map(|e| e.league.clone()).collect();
         keys.extend(snapshot.follows.leagues.iter().cloned());
         if self.fixture_enabled() {
-            keys.insert(LeagueKey("nba".to_owned()));
+            keys.extend(snapshot.fixture_leagues.iter().cloned());
         }
         let mut groups = vec![GroupKey::Today, GroupKey::Following];
         groups.extend(keys.into_iter().map(GroupKey::League));

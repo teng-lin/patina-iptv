@@ -23,10 +23,6 @@ struct Entry {
     aliases: &'static str,
 }
 
-// Canonical names are sports directory data. Interface labels are translated separately.
-const NBA_TEAMS_V1: &str = include_str!("nba-teams-v1.tsv");
-const NFL_TEAMS_V1: &str = include_str!("nfl-teams-v1.tsv");
-
 #[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
     ($key:literal, $name:literal, $initials:literal) => {
@@ -58,12 +54,10 @@ const SYNTHETIC_NFL_TEAMS: &[Entry] = &[
     team!("lake-city", "Lake City", "LC"),
 ];
 
-fn teams(league: &str) -> impl Iterator<Item = Entry> {
-    let directory = match league {
-        NBA => NBA_TEAMS_V1,
-        "nfl" => NFL_TEAMS_V1,
-        _ => "",
-    };
+fn teams(key: &str) -> impl Iterator<Item = Entry> {
+    let directory = league(key)
+        .and_then(|league| league.team_aliases)
+        .unwrap_or_default();
     let teams = directory
         .lines()
         .filter(|row| !row.starts_with('#'))
@@ -78,7 +72,7 @@ fn teams(league: &str) -> impl Iterator<Item = Entry> {
         });
     #[cfg(any(test, feature = "test-support"))]
     let teams = teams.chain(
-        match league {
+        match key {
             NBA => SYNTHETIC_NBA_TEAMS,
             "nfl" => SYNTHETIC_NFL_TEAMS,
             _ => &[],

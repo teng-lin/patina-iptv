@@ -123,7 +123,7 @@ fn espn_is_named_at_the_native_fixture_consent_prompt() {
     };
     let mut app = Headless::start_controlled(config).unwrap();
     step(app.press("id:wizard-welcome-sports"));
-    step(app.wait_for("id:sports-fixture-consent >> text:Enable NBA fixture data from ESPN?"));
+    step(app.wait_for("id:sports-fixture-consent >> text:Enable fixture data from ESPN?"));
     let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
     assert!(app.screen().accessibility_state(cancel).unwrap().selected);
     step(app.press(cancel));
