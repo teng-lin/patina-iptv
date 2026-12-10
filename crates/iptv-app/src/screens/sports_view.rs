@@ -481,6 +481,7 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                     content = content.child(
                         scroll()
                             .test_id("sports-details-actions")
+                            .flex_shrink(1.0)
                             .min_h(px(0.0))
                             .child(
                                 view()

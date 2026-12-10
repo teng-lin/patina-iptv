@@ -106,6 +106,44 @@ fn hidden_scores_offer_start_over_before_preview() {
 }
 
 #[test]
+fn portrait_details_scroll_with_back_in_view_and_keep_the_selected_game() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open(Idiom::Desktop);
+    step(app.set_viewport(Size::new(px(360.0), px(420.0))));
+    let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
+    step(app.wait_for(game));
+    step(app.press(game));
+    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
+
+    let actions = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("sports-details-actions"))
+        .unwrap();
+    let content = actions.scroll.unwrap().content_size.unwrap();
+    assert!(
+        content.height > actions.bounds.size.height,
+        "action content height of {} should exceed its viewport height of {}",
+        content.height.0,
+        actions.bounds.size.height.0,
+    );
+    let layout =
+        |app: &Headless, selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let back = "id:sports-details >> role:button[Back]";
+    let footer = layout(&app, back);
+    assert!(footer.origin.y.0 + footer.size.height.0 <= 420.0);
+    let guide = "id:sports-details >> role:button[Open Live TV guide]";
+    let before = layout(&app, guide).origin.y;
+    step(app.scroll("id:sports-details-actions", px(500.0)));
+    assert!(layout(&app, guide).origin.y < before);
+    assert_eq!(layout(&app, back), footer);
+    step(app.press(back));
+    step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
+    assert!(app.screen().accessibility_state(game).unwrap().selected);
+}
+
+#[test]
 fn espn_is_named_at_the_native_fixture_consent_prompt() {
     fn here() {}
     let Some(_home) = crate::isolated::run_with_env(
