@@ -285,32 +285,38 @@ fn mock_scoreboard_uses_bounded_public_identifiers_without_iptv_headers() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", server.local_addr().unwrap());
     let listening = std::thread::spawn(move || {
-        let (mut peer, _) = server.accept().unwrap();
-        peer.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        let mut lines = BufReader::new(&peer).lines();
-        let request = lines.next().unwrap().unwrap();
-        assert!(
-            request.starts_with("GET /apis/site/v2/sports/basketball/nba/scoreboard?dates="),
-            "{request}"
-        );
-        assert!(request.contains("&limit=512"), "{request}");
-        for header in lines
-            .map_while(Result::ok)
-            .take_while(|line| !line.is_empty())
-        {
-            let header = header.to_ascii_lowercase();
-            assert!(!header.starts_with("authorization:"));
-            assert!(!header.starts_with("cookie:"));
-            assert!(!header.starts_with("referer:"));
+        for status in [429, 200] {
+            let (mut peer, _) = server.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            let mut lines = BufReader::new(&peer).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert!(
+                request.starts_with("GET /apis/site/v2/sports/basketball/nba/scoreboard?dates="),
+                "{request}"
+            );
+            assert!(request.contains("&limit=512"), "{request}");
+            for header in lines
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty())
+            {
+                let header = header.to_ascii_lowercase();
+                assert!(!header.starts_with("authorization:"));
+                assert!(!header.starts_with("cookie:"));
+                assert!(!header.starts_with("referer:"));
+            }
+            if status == 429 {
+                peer.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
+            let body = json_board(Vec::new(), true);
+            write!(
+                peer,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            peer.write_all(&body).unwrap();
         }
-        let body = json_board(Vec::new(), true);
-        write!(
-            peer,
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        )
-        .unwrap();
-        peer.write_all(&body).unwrap();
     });
     let (_directory, owner, executor) = runtime();
     let local = ScoreboardMock::new(&crate::native::network::NativeNetwork, &origin).unwrap();
@@ -322,9 +328,54 @@ fn mock_scoreboard_uses_bounded_public_identifiers_without_iptv_headers() {
         .is_err()
     );
     allow(&owner, local);
+    assert_eq!(
+        executor.block_on(owner.refresh_sports_fixtures(window(), NOW)),
+        Err(FixtureError::RateLimited(Duration::from_secs(120)))
+    );
+    assert_eq!(
+        executor.block_on(owner.refresh_sports_fixtures(window(), NOW + 119)),
+        Err(FixtureError::RateLimited(Duration::from_secs(1)))
+    );
     let empty = executor
-        .block_on(owner.refresh_sports_fixtures(window(), NOW))
+        .block_on(owner.refresh_sports_fixtures(window(), NOW + 120))
         .unwrap();
     assert_eq!(empty.coverage, FixtureCoverage::Complete);
     listening.join().unwrap();
+}
+
+#[test]
+fn backward_clock_forces_refresh_and_partial_history_has_a_retention_limit() {
+    let (_directory, owner, executor) = runtime();
+    let complete = parse_scoreboard(
+        &json_board(vec![fixture("x", NOW + 1, Some(0))], true),
+        &window(),
+    )
+    .unwrap();
+    let partial = FixtureBatch {
+        records: Vec::new(),
+        coverage: FixtureCoverage::Partial,
+    };
+    let responses = Arc::new(Mutex::new(VecDeque::from([
+        Ok(complete.clone()),
+        Ok(complete),
+        Ok(partial),
+    ])));
+    allow(&owner, Script(responses.clone()));
+    let refresh = |now| executor.block_on(owner.refresh_sports_fixtures(window(), now));
+    assert_eq!(refresh(NOW).unwrap().records.len(), 1);
+    assert_eq!(refresh(NOW - 1).unwrap().observed_at, Some(NOW - 1));
+    let after_retention = NOW + 7 * ONE_DAY;
+    let updated = refresh(after_retention).unwrap();
+    assert_eq!(updated.coverage, FixtureCoverage::Partial);
+    assert!(updated.records.is_empty());
+    assert!(responses.lock().unwrap().is_empty());
+}
+
+#[test]
+fn conflicting_upstream_id_outside_requested_range_cannot_certify_coverage() {
+    let inside = fixture("reused", NOW + 1, Some(0));
+    let outside = fixture("reused", NOW - 1, Some(0));
+    let batch = parse_scoreboard(&json_board(vec![inside, outside], true), &window()).unwrap();
+    assert_eq!(batch.coverage, FixtureCoverage::Partial);
+    assert!(batch.records.is_empty());
 }

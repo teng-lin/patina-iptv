@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use iptv_import::{BodyStream, Fetch, FetchError, FetchErrorKind, StreamingResponse};
 use iptv_providers::{HttpRequest, HttpResponse, Method};
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, USER_AGENT};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER, USER_AGENT};
 
 use crate::body::{Inner, NetBody};
 use crate::error::from_reqwest;
@@ -177,6 +177,15 @@ impl NetClient {
             return Err(too_large(limit));
         }
         let mut body = Vec::with_capacity(resp.content_length.unwrap_or(0).min(1 << 20) as usize);
+        let retry_after = match &resp.body.inner {
+            Inner::Http(response) => response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| value.len() <= 128)
+                .map(str::to_owned),
+            Inner::File(_) | Inner::Done => None,
+        };
         let mut stream = resp.body;
         while let Some(chunk) = stream.next_chunk().await? {
             if body.len().saturating_add(chunk.len()) > limit {
@@ -184,7 +193,7 @@ impl NetClient {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(HttpResponse::new(resp.status, body))
+        Ok(HttpResponse::new(resp.status, body).with_retry_after(retry_after.as_deref()))
     }
 
     /// Sends the request; the body is read with

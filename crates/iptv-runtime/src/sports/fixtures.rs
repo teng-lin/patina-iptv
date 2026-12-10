@@ -175,6 +175,11 @@ impl std::error::Error for FixtureError {}
 
 /// A replaceable source of normalized public schedules. No method receives IPTV data.
 pub trait FixtureProvider: Send + Sync {
+    /// Whether the source currently supports requests for this league.
+    fn supports(&self, _league: &LeagueKey) -> bool {
+        true
+    }
+
     /// Fetches bounded schedule data for the specified sport/league and UTC window.
     fn fixtures(
         &self,

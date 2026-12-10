@@ -177,11 +177,12 @@ impl fmt::Debug for HttpRequest {
     }
 }
 
-/// What the adapter got back. Only status and body matter to the parsers.
+/// Bounded response data and the optional server retry hint.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
+    retry_after: Option<String>,
 }
 
 impl HttpResponse {
@@ -189,7 +190,21 @@ impl HttpResponse {
         Self {
             status,
             body: body.into(),
+            retry_after: None,
         }
+    }
+
+    /// Keeps an HTTP retry hint without exposing arbitrary response headers.
+    pub fn with_retry_after(mut self, retry_after: Option<&str>) -> Self {
+        self.retry_after = retry_after
+            .filter(|value| value.len() <= 128)
+            .map(str::to_owned);
+        self
+    }
+
+    /// A bounded server hint, either delay seconds or an HTTP date.
+    pub fn retry_after(&self) -> Option<&str> {
+        self.retry_after.as_deref()
     }
 
     pub fn ok(body: impl Into<Vec<u8>>) -> Self {

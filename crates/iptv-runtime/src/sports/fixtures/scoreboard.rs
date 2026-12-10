@@ -67,6 +67,10 @@ impl ScoreboardMock {
 }
 
 impl FixtureProvider for ScoreboardMock {
+    fn supports(&self, league: &iptv_core::sports::LeagueKey) -> bool {
+        league.0 == LEAGUE
+    }
+
     fn fixtures(
         &self,
         window: FixtureWindow,
@@ -104,11 +108,25 @@ impl FixtureProvider for ScoreboardMock {
             match response.status {
                 200..=299 => parse_scoreboard(&response.body, &window),
                 401 | 403 => Err(FixtureError::Unsupported),
-                429 => Err(FixtureError::RateLimited(Duration::from_secs(60))),
+                429 | 503 if response.retry_after().is_some() || response.status == 429 => {
+                    let seconds = retry_after(response.retry_after(), crate::time::now_unix());
+                    Err(FixtureError::RateLimited(Duration::from_secs(seconds)))
+                }
                 _ => Err(FixtureError::Transport),
             }
         })
     }
+}
+
+fn retry_after(value: Option<&str>, now: i64) -> u64 {
+    value
+        .and_then(|value| {
+            value.trim().parse::<u64>().ok().or_else(|| {
+                let deadline = DateTime::parse_from_rfc2822(value.trim()).ok()?.timestamp();
+                Some(deadline.saturating_sub(now).max(0) as u64)
+            })
+        })
+        .unwrap_or(60)
 }
 
 fn document(bytes: &[u8]) -> Result<Value, FixtureError> {
@@ -156,9 +174,6 @@ pub fn parse_scoreboard(
                 complete = false;
                 continue;
             };
-            if !relevant(&record, window) {
-                continue;
-            }
             let identity = record.identity.clone();
             if let Some(old) = unique.insert(identity.clone(), record.clone())
                 && old != record
@@ -175,7 +190,10 @@ pub fn parse_scoreboard(
         unique.remove(&key);
     }
     Ok(FixtureBatch {
-        records: unique.into_values().collect(),
+        records: unique
+            .into_values()
+            .filter(|record| relevant(record, window))
+            .collect(),
         coverage: if complete {
             FixtureCoverage::Complete
         } else {

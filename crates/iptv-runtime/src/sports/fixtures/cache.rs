@@ -36,6 +36,7 @@ struct State {
     /// Activity controls network work independently of the provider's opt-in.
     visible: bool,
     consent: bool,
+    denied: bool,
     next: u64,
     blocked_until: i64,
     failures: u8,
@@ -88,6 +89,7 @@ impl Cache {
             state.failures = 0;
             state.visible = false;
             state.consent = false;
+            state.denied = false;
             state.provider = provider;
             std::mem::take(&mut state.current)
         };
@@ -137,7 +139,7 @@ impl Cache {
         let Some(provider) = state.provider.clone() else {
             return Load::Done(Err(FixtureError::Unsupported));
         };
-        if !state.consent {
+        if !state.consent || state.denied || !provider.supports(window.league()) {
             return Load::Done(Err(FixtureError::Unsupported));
         }
         if !state.visible {
@@ -153,7 +155,7 @@ impl Cache {
         }
         if let Some(entry) = state.cache.get(&window)
             && !entry.degraded
-            && now.saturating_sub(entry.fetched_at) < entry.ttl()
+            && (0..entry.ttl()).contains(&now.saturating_sub(entry.fetched_at))
         {
             return Load::Done(Ok(state.snapshot(&window, now)));
         }
@@ -213,12 +215,21 @@ impl Cache {
 
 impl State {
     fn snapshot(&self, window: &FixtureWindow, now: i64) -> FixtureSnapshot {
-        if self.provider.is_none() || !self.consent {
+        if self
+            .provider
+            .as_ref()
+            .is_none_or(|provider| !provider.supports(window.league()))
+            || !self.consent
+        {
             return FixtureSnapshot::default();
         }
         let Some(entry) = self.cache.get(window) else {
             return FixtureSnapshot {
-                coverage: FixtureCoverage::Unknown,
+                coverage: if self.denied {
+                    FixtureCoverage::Unsupported
+                } else {
+                    FixtureCoverage::Unknown
+                },
                 ..Default::default()
             };
         };
@@ -231,9 +242,11 @@ impl State {
                 entry
                     .records
                     .values()
+                    .filter(|cached| now.saturating_sub(cached.observed_at) < RETENTION)
                     .map(|cached| {
                         let mut record = cached.record.clone();
-                        let old_score = now.saturating_sub(cached.observed_at) >= LIVE_TTL;
+                        let old_score =
+                            !(0..LIVE_TTL).contains(&now.saturating_sub(cached.observed_at));
                         if (delayed || old_score) && record.event.status == EventStatus::Live {
                             record.event.scores = None;
                         }
@@ -285,6 +298,9 @@ impl State {
             && let Some(existing) = existing
         {
             for (key, record) in &existing.records {
+                if now.saturating_sub(record.observed_at) >= RETENTION {
+                    continue;
+                }
                 records.entry(key.clone()).or_insert_with(|| record.clone());
                 if records.len() > MAX_RECORDS {
                     return Err(FixtureError::LimitExceeded);
@@ -356,7 +372,12 @@ impl Lease {
         if let Err(error) = &result
             && *error != FixtureError::Canceled
         {
-            if let Some(entry) = state.cache.get_mut(&self.window) {
+            if *error == FixtureError::Unsupported {
+                state.denied = true;
+                for entry in state.cache.values_mut() {
+                    entry.degraded = true;
+                }
+            } else if let Some(entry) = state.cache.get_mut(&self.window) {
                 entry.degraded = true;
             }
             state.failures = state.failures.saturating_add(1);
