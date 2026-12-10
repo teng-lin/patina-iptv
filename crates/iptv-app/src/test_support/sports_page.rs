@@ -101,6 +101,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, logos: bool) -> impl IntoElement
             source: "Fixture".to_owned(),
             in_schedule: true,
             start_over: status == EventStatus::Live,
+            dismissible: true,
         });
     }
     store.publish(Some(snapshot));

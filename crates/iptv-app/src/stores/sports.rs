@@ -27,6 +27,7 @@ pub(crate) struct Choice {
     pub source: String,
     pub in_schedule: bool,
     pub start_over: bool,
+    pub dismissible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub(crate) struct Snapshot {
     pub fixture_coverage: Coverage,
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
+    pub fixture_events: BTreeSet<EventKey>,
     pub follows: SportsFollows,
 }
 
@@ -51,6 +53,7 @@ impl Default for Snapshot {
             fixture_coverage: Coverage::Unverified,
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
+            fixture_events: BTreeSet::new(),
             follows: SportsFollows::default(),
         }
     }
@@ -482,6 +485,16 @@ impl SportsStore {
         })
     }
 
+    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+        self.snapshot.with(|snapshot| {
+            let key = snapshot.canonical(key);
+            snapshot.fixture_events.contains(key)
+                && !snapshot.options.iter().any(|choice| {
+                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
+                })
+        })
+    }
+
     pub(crate) fn open_event(self, key: &EventKey, source: OpenEventFrom) -> bool {
         let Some(event) = self.event(key) else {
             return false;
@@ -739,10 +752,11 @@ impl SportsStore {
             self.choices(key)
                 .into_iter()
                 .filter(|choice| {
-                    matches!(
-                        choice.option.status,
-                        WatchStatus::Confirmed | WatchStatus::Possible
-                    )
+                    choice.dismissible
+                        && matches!(
+                            choice.option.status,
+                            WatchStatus::Confirmed | WatchStatus::Possible
+                        )
                 })
                 .map(|choice| DetailsAction::Dismiss(choice.option)),
         );

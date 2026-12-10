@@ -228,6 +228,10 @@ fn header(
                     secondary(size, move || {
                         focused.with(|event| {
                             event.as_ref().map_or_else(String::new, |event| {
+                                if store.schedule_only(&event.key) {
+                                    return tr("Schedule only · No verified local channel")
+                                        .to_owned();
+                                }
                                 let choices = store.choices(&event.key);
                                 choices.first().map_or_else(
                                     || tr("No verified local channel").to_owned(),
@@ -415,6 +419,14 @@ fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl I
                 .child(message.map(|message| secondary(size, move || message.to_owned())));
             match pane {
                 Pane::Details(key, selected, _) => {
+                    if store.schedule_only(&key) {
+                        content = content.child(
+                            secondary(size, || {
+                                tr("Schedule only · No verified local channel").to_owned()
+                            })
+                            .test_id("sports-details-watch-state"),
+                        );
+                    }
                     let choices = store.choices(&key);
                     let actions = store.details_actions(&key);
                     let at = details_index(&actions, selected.as_ref());

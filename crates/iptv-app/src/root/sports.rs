@@ -596,6 +596,7 @@ fn publish_snapshot(
             source: choice.source_name().to_owned(),
             in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
             start_over: watch_enabled && runtime.sports_can_start_over(choice, now),
+            dismissible: choice.can_dismiss(),
         })
         .collect();
     store.publish(Some(Snapshot {
@@ -614,6 +615,7 @@ fn publish_snapshot(
             .into_iter()
             .cloned()
             .collect(),
+        fixture_events: snapshot.fixture_event_keys().clone(),
         follows: snapshot.follows.clone(),
     }));
     index.set(Some(Rc::new(snapshot)));

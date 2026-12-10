@@ -170,8 +170,18 @@ fn fixture_browsing_needs_consent_and_back_returns_to_setup() {
     step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
     step(app.wait_for_gone(consent, Duration::from_secs(3)));
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
-    wait_text(&mut app, "sports-watch-state", "No verified local channel");
+    let schedule_only = "Schedule only · No verified local channel";
+    wait_text(&mut app, "sports-watch-state", schedule_only);
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
+    step(app.press("id:sports-screen >> role:button[Game details]"));
+    wait_text(&mut app, "sports-details-watch-state", schedule_only);
+    assert!(
+        !app.screen()
+            .matches("id:sports-details >> label:/^Watch /")
+            .unwrap()
+    );
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
 
     step(app.press("id:sports-preview >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
