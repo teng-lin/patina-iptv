@@ -139,6 +139,26 @@ fn explicit_tbd_keeps_identity_and_offset_timestamps_obey_the_utc_window() {
     assert_eq!(timed.records[0].event.interval.unwrap().start(), NOW + 90);
 }
 
+#[test]
+fn a_live_fixture_that_crosses_the_window_start_survives_discovery_and_cache() {
+    let overlapping = fixture("in-progress", NOW - 1, Some(0));
+    let ended = fixture("ended-at-boundary", NOW - 135 * 60, Some(0));
+    let batch = parse_scoreboard(&json_board(vec![overlapping, ended], true), &window()).unwrap();
+    assert_eq!(batch.coverage, FixtureCoverage::Complete);
+    assert_eq!(batch.records.len(), 1);
+    assert_eq!(batch.records[0].event.interval.unwrap().start(), NOW - 1);
+
+    let (_directory, owner, executor) = runtime();
+    allow(
+        &owner,
+        SyntheticProvider::new(batch.records.clone(), batch.coverage),
+    );
+    let cached = executor
+        .block_on(owner.refresh_sports_fixtures(window(), NOW))
+        .unwrap();
+    assert_eq!(cached.records, batch.records);
+}
+
 struct Script(Arc<Mutex<VecDeque<Result<FixtureBatch, FixtureError>>>>);
 impl FixtureProvider for Script {
     fn fixtures(
@@ -229,6 +249,42 @@ fn partial_and_failed_refresh_keep_last_good_fixtures_then_complete_absence_repl
     assert_eq!(fetch(NOW + 241), Err(FixtureError::Unsupported));
 }
 
+#[test]
+fn fixture_retry_after_is_bounded_and_disable_resets_transient_backoff() {
+    let (_directory, owner, executor) = runtime();
+    let oversized_delay = FixtureError::RateLimited(Duration::MAX);
+    let empty = FixtureBatch {
+        records: Vec::new(),
+        coverage: FixtureCoverage::Complete,
+    };
+    let responses = Arc::new(Mutex::new(VecDeque::from([
+        Err(oversized_delay.clone()),
+        Err(oversized_delay),
+        Ok(empty),
+    ])));
+    allow(&owner, Script(responses));
+    let refresh = |now| executor.block_on(owner.refresh_sports_fixtures(window(), now));
+    let maximum = 15 * 60;
+    assert_eq!(
+        refresh(NOW),
+        Err(FixtureError::RateLimited(Duration::from_secs(maximum)))
+    );
+    assert_eq!(
+        refresh(NOW + maximum as i64 - 1),
+        Err(FixtureError::RateLimited(Duration::from_secs(1)))
+    );
+    assert_eq!(
+        refresh(NOW + maximum as i64),
+        Err(FixtureError::RateLimited(Duration::from_secs(maximum)))
+    );
+    owner.set_sports_fixture_consent(FixtureConsent::Disabled);
+    owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+    assert_eq!(
+        refresh(NOW + maximum as i64).unwrap().coverage,
+        FixtureCoverage::Complete
+    );
+}
+
 struct Paused(Arc<AtomicUsize>);
 impl FixtureProvider for Paused {
     fn fixtures(
@@ -257,9 +313,13 @@ fn same_window_joins_one_fetch_and_background_retires_every_waiter() {
     owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
     let _enter = executor.enter();
     let mut first = pin!(owner.refresh_sports_fixtures(window(), NOW));
-    let mut second = pin!(owner.refresh_sports_fixtures(window(), NOW));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(first.as_mut().poll(&mut cx).is_pending());
+    for _ in 0..32 {
+        let mut abandoned = pin!(owner.refresh_sports_fixtures(window(), NOW));
+        assert!(abandoned.as_mut().poll(&mut cx).is_pending());
+    }
+    let mut second = pin!(owner.refresh_sports_fixtures(window(), NOW));
     assert!(second.as_mut().poll(&mut cx).is_pending());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     owner.set_sports_fixtures_visible(false);
@@ -429,6 +489,13 @@ fn provider_denial_retires_other_windows_and_prevents_late_publication() {
     assert_eq!(
         executor.block_on(owner.refresh_sports_fixtures(initial, NOW)),
         Err(FixtureError::Unsupported),
+    );
+    assert!(!owner.sports_fixtures_enabled());
+    owner.set_sports_fixture_consent(FixtureConsent::Disabled);
+    owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+    assert!(
+        !owner.sports_fixtures_enabled(),
+        "denial survives consent edits"
     );
     reply
         .send(FixtureBatch {

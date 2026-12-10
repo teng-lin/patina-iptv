@@ -236,7 +236,7 @@ fn relevant(record: &FixtureRecord, window: &FixtureWindow) -> bool {
         && record
             .event
             .interval
-            .is_none_or(|interval| window.interval.contains(interval.start()))
+            .is_none_or(|interval| window.interval.overlaps(interval))
 }
 
 impl Runtime {
@@ -245,7 +245,7 @@ impl Runtime {
         self.services().is_current() && self.sports_fixtures.supported()
     }
 
-    /// Whether an approved source is installed and the viewer has opted in.
+    /// Whether the viewer has opted in to an available, approved source.
     pub fn sports_fixtures_enabled(&self) -> bool {
         self.services().is_current() && self.sports_fixtures.enabled()
     }

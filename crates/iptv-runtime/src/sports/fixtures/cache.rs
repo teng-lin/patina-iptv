@@ -24,6 +24,7 @@ const SCHEDULE_TTL: i64 = 15 * 60;
 const LIVE_TTL: i64 = 60;
 const RETENTION: i64 = 7 * 86_400;
 const DEADLINE: Duration = Duration::from_secs(8);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 
 type Outcome = Result<FixtureSnapshot, FixtureError>;
 
@@ -102,7 +103,7 @@ impl Cache {
 
     pub(super) fn enabled(&self) -> bool {
         let state = self.0.borrow();
-        state.consent && state.provider.is_some()
+        state.consent && !state.denied && state.provider.is_some()
     }
 
     pub(super) fn consent(&self, consent: FixtureConsent) {
@@ -113,6 +114,8 @@ impl Cache {
                 return;
             }
             state.cache.clear();
+            state.blocked_until = 0;
+            state.failures = 0;
             std::mem::take(&mut state.current)
         };
         cancel_all(flights);
@@ -146,6 +149,7 @@ impl Cache {
             return Load::Done(Err(FixtureError::Canceled));
         }
         if let Some(flight) = state.current.get_mut(&window) {
+            flight.waiters.retain(|waiter| !waiter.is_canceled());
             if flight.waiters.len() == MAX_WAITERS {
                 return Load::Done(Err(FixtureError::Busy));
             }
@@ -365,7 +369,14 @@ impl Lease {
             return Err(FixtureError::Canceled);
         };
         let result = if services.is_current() && !state.denied && !self.cancel.is_canceled() {
-            loaded.and_then(|batch| state.publish(&self.window, batch, now))
+            loaded
+                .map_err(|error| match error {
+                    FixtureError::RateLimited(delay) => {
+                        FixtureError::RateLimited(delay.min(MAX_RETRY_AFTER))
+                    }
+                    error => error,
+                })
+                .and_then(|batch| state.publish(&self.window, batch, now))
         } else {
             Err(FixtureError::Canceled)
         };
@@ -385,9 +396,7 @@ impl Lease {
             state.failures = state.failures.saturating_add(1);
             let backoff = i64::from(1u32 << state.failures.min(8));
             let wait = match error {
-                FixtureError::RateLimited(delay) => i64::try_from(delay.as_secs())
-                    .unwrap_or(i64::MAX)
-                    .max(backoff),
+                FixtureError::RateLimited(delay) => (delay.as_secs() as i64).max(backoff),
                 _ => backoff,
             };
             state.blocked_until = state.blocked_until.max(now.saturating_add(wait));
