@@ -74,7 +74,7 @@ impl crate::Runtime {
                 if let Some(alias) = iptv_guide::combined::epg_channel(schedule, channel)
                     .and_then(|(source, local)| source.provider_name_alias(local))
                 {
-                    channels.add_key(channel, alias);
+                    channels.add_name(channel, alias);
                 }
             }
         }
@@ -308,7 +308,15 @@ mod identity_tests {
                 "#EXTINF:-1,Generated {name}\nhttp://stream.example.test/{name}\n"
             ));
         }
-        let catalog = iptv_providers::m3u::parse_m3u(&text);
+        schedule_from_playlist(source, incarnation, &text)
+    }
+
+    fn schedule_from_playlist(
+        source: i64,
+        incarnation: &str,
+        playlist: &str,
+    ) -> Rc<iptv_guide::EpgSchedule> {
+        let catalog = iptv_providers::m3u::parse_m3u(playlist);
         Rc::new(
             iptv_guide::EpgSchedule::from_catalog(
                 &catalog.groups,
@@ -327,7 +335,13 @@ mod identity_tests {
     #[test]
     fn search_keeps_the_provider_name_after_a_channel_rename() {
         let owner = crate::Runtime::default();
-        let source = schedule(1, "generated-first", &["A", "B"]);
+        let source = schedule_from_playlist(
+            1,
+            "generated-first",
+            "#EXTM3U\n\
+             #EXTINF:-1,Generated A\nhttp://stream.example.test/a\n\
+             #EXTINF:-1,[UK] Generated B\nhttp://stream.example.test/b\n",
+        );
         let same_name = source.channel_key(0).unwrap();
         let renamed = source.channel_key(1).unwrap();
         source.set_organization(iptv_guide::Organization {
@@ -355,7 +369,12 @@ mod identity_tests {
         );
         for (version, schedule) in [(1, &*source as &dyn Schedule), (2, &all)] {
             owner.prepare_search_channels(version, schedule);
-            for query in ["Generated B", "Local Viewing Room"] {
+            for query in [
+                "Generated B",
+                "GeneratedB",
+                "UK Generated B",
+                "Local Viewing Room",
+            ] {
                 let hits = owner.search_channels(query, &Default::default(), Default::default());
                 assert_eq!(hits.len(), 1, "{query}");
                 assert_eq!(schedule.channel_name(hits[0].channel), "Local Viewing Room");

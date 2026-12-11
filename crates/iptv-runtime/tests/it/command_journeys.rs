@@ -181,6 +181,20 @@ fn organization_edits_preserve_provider_identity_and_the_other_source() {
         .source_incarnation(first)
         .unwrap();
     let runtime = owner(dir.path(), &key);
+    let stored_name = || {
+        block_on(commands::organization_items(
+            &runtime,
+            first,
+            OrganizationScope::Channels,
+            vec![],
+        ))
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == keys[0].as_str())
+        .unwrap()
+        .name
+    };
+    let provider_name = stored_name();
     assert!(
         block_on(commands::rename_channel(
             &runtime,
@@ -191,6 +205,7 @@ fn organization_edits_preserve_provider_identity_and_the_other_source() {
         ))
         .is_err()
     );
+    assert_eq!(stored_name(), provider_name);
     block_on(commands::rename_channel(
         &runtime,
         first,
@@ -210,6 +225,7 @@ fn organization_edits_preserve_provider_identity_and_the_other_source() {
         .is_err(),
         "restore must reject the same stale playlist as rename"
     );
+    assert_eq!(stored_name(), "Generated alias");
     block_on(commands::hide_channel(&runtime, first, keys[0].to_string())).unwrap();
     let items = block_on(commands::organization_items(
         &runtime,
