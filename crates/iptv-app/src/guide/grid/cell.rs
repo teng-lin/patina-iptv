@@ -165,7 +165,11 @@ pub(super) fn cell(
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_actions())
         .absolute()
         .top(move || {
-            px(((size.whole(crate::kit::list_rows::ROW) - size.whole(CELL_H)) / 2.0).floor())
+            px(
+                ((crate::kit::guide_appearance::channel_row_height(size) - size.whole(CELL_H))
+                    / 2.0)
+                    .floor(),
+            )
         })
         .left(move || px(geometry().0 + size.of(CELL_GAP) / 2.0))
         .w(move || px((geometry().1 - size.of(CELL_GAP)).max(0.0)))

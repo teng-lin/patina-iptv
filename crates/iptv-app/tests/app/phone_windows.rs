@@ -427,13 +427,13 @@ fn an_unfolded_phone_takes_the_tablets_sizes() {
     present(app, SIDEWAYS[1], 1.0);
     let surface = player(app);
     let row = |app: &crate::headless::Headless| bounds(app, "guide-row").expect("a row")[3];
-    assert_eq!(row(app), 35.0, "a phone's rows");
+    assert_eq!(row(app), 48.0, "a phone's rows");
     step(app.set_environment("unfolded", |e| e.idiom = Idiom::Pad));
     present(app, (1280.0, 800.0), 1.0);
     assert_eq!(row(app), 50.0, "the tablet's rows once unfolded");
     step(app.set_environment("folded", phone));
     present(app, SIDEWAYS[1], 1.0);
-    assert_eq!(row(app), 35.0, "the phone's rows again");
+    assert_eq!(row(app), 48.0, "the phone's rows again");
 
     // Full screen with the bar up: its buttons follow too (the bar is made
     // again when the screen turns from a phone's into a tablet's).

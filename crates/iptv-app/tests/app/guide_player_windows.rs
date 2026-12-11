@@ -116,6 +116,34 @@ fn guide_context_menu_opens_auxiliary_players_and_browsing_keeps_main_playback()
     guide_context_menu_scenario(app, props);
 }
 
+#[test]
+fn a_player_windows_star_offers_undo_in_that_window() {
+    let Some(home) = isolated!() else { return };
+    let (mut app, _, _server) = launch_with_clock(&home, true);
+    step(app.wait_for("id:guide-row >> text:Local A"));
+    step(app.right_click("id:guide-row >> text:Local A"));
+    step(app.press("id:menu-panel >> text:Add to favorites"));
+    step(app.wait_for("role:button[Remove Local A from favorites]"));
+    step(app.right_click("id:guide-row >> text:Local B"));
+    open_in_new_window(&mut app);
+
+    let guide = "id:auxiliary-player-1 >> label:TV guide";
+    step(app.hover("id:auxiliary-player-1 >> label:Video"));
+    step(app.press(guide));
+    let star = "id:auxiliary-player-1 >> role:button[Remove Local A from favorites]";
+    step(app.press(star));
+    let undo = "id:auxiliary-player-1 >> id:window-notice >> id:toast-action";
+    step(app.wait_for(undo));
+    assert!(
+        !app.screen()
+            .matches("id:app-notice >> id:toast-action")
+            .unwrap()
+    );
+    step(app.wait_for_gone(star, Duration::from_secs(5)));
+    step(app.press(undo));
+    step(app.wait_for(star));
+}
+
 /// The generated three-channel playlist (three streams at once), on a
 /// 1920×1080 desktop whose headless host acknowledges each load; the props
 /// each native view was given, by node.

@@ -3,6 +3,22 @@
 pub fn toggle(_ui: nsh_core::prelude::Owner, channel: usize) {
     crate::wiring::runtime_owner::runtime().toggle_favorite(channel);
 }
+/// Removes the guide row's favorite and offers to restore its saved place.
+pub(crate) fn remove_with_undo(surface: usize, key: &str) {
+    use crate::kit::{i18n::tr, toast};
+
+    let runtime = crate::wiring::runtime_owner::runtime();
+    if let Some(removal) = runtime.remove_favorite(key) {
+        toast::notify_action_on(
+            surface,
+            tr("Removed from favorites"),
+            tr("Undo"),
+            move || {
+                runtime.undo_favorite_removal(removal);
+            },
+        );
+    }
+}
 pub fn reorder(_ui: nsh_core::prelude::Owner, key: &str, index: usize) {
     crate::wiring::runtime_owner::runtime().reorder_favorite(key, index);
 }

@@ -6,27 +6,30 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{CHANNEL, SANS};
-use crate::kit::guide_appearance::{self as appearance, CELL_H, CELL_RADIUS, LOGO_PAD, LOGO_W};
+use crate::kit::guide_appearance::{
+    self as appearance, CELL_H, CELL_RADIUS, FAVORITE_TARGET, LOGO_PAD, LOGO_W,
+};
+use crate::kit::i18n::trf;
 use crate::kit::scale::Scale;
+use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::guide::{GuideCommand, GuideStore};
 use crate::theme::BRIGHT_TEXT;
 
 /// Before the number, between the parts, after the name.
 const PAD: f32 = 8.0;
 const GAP: f32 = 14.0;
-/// The ▶ marker after the playing channel's name (its text is empty on
-/// the other rows, but still takes a gap).
+const COMPACT_COLUMN: f32 = 220.0;
+const NARROW_COLUMN: f32 = 320.0;
+/// The ▶ marker after the playing channel's name.
 const MARKER_W: f32 = 20.0;
 
 /// Shown where a channel has no logo (an image needs a source).
 pub(crate) use crate::kit::content_image::no_logo;
 
-/// The width the name has in a column `column` wide after a number
-/// `number` wide (`numbers.rs`), at size scale `scale`.
-fn name_width(column: f32, number: f32, playing: bool, scale: f32) -> f32 {
-    let marker = if playing { MARKER_W } else { 0.0 };
-    let logo = (LOGO_W * scale).round();
-    column - number - logo - scale * (2.0 * PAD + 3.0 * GAP + marker)
+/// The room left for a name once the number, logo and controls are placed.
+fn name_width(column: f32, number: f32, logo: f32, gap: f32, playing: bool, scale: f32) -> f32 {
+    let marker = if playing { gap + MARKER_W * scale } else { 0.0 };
+    column - number - logo - 2.0 * gap - scale * 2.0 * PAD - marker
 }
 
 pub(super) fn cell(
@@ -50,6 +53,45 @@ pub(super) fn cell(
         }
     };
     let show_logo = move || (store.hooks().show_channel_logos)();
+    let is_favorite = computed(move || {
+        (store.hooks().guide_data)();
+        channel
+            .get()
+            .is_some_and(|ch| (store.hooks().favorites_contains)(ch))
+    });
+    let star_button = computed(move || {
+        is_favorite.get()
+            && appearance::favorite_press_offered()
+            && !(store.hooks().guide_order_open)()
+    });
+    // Give text more room in narrow columns once the full-size star has
+    // its own space. Use the same spacing on starred and unstarred rows.
+    let spacing = move || {
+        let width = column();
+        if !appearance::favorite_press_offered() || width >= NARROW_COLUMN {
+            (GAP, LOGO_W)
+        } else if width >= COMPACT_COLUMN {
+            (8.0, 48.0)
+        } else {
+            (4.0, 30.0)
+        }
+    };
+    let gap = move || size.of(spacing().0);
+    let logo_width = move || {
+        if show_logo() {
+            size.whole(spacing().1)
+        } else {
+            0.0
+        }
+    };
+    let body_width = move || {
+        column()
+            - if star_button.get() {
+                FAVORITE_TARGET
+            } else {
+                0.0
+            }
+    };
     let logo = move || {
         (store.hooks().guide_data)();
         channel
@@ -66,7 +108,16 @@ pub(super) fn cell(
     };
     // Only the resolved draft has rows that can be picked up and moved.
     let grips = move || order_ready.get() && crate::drag_editing();
-    view()
+    let open_menu = move || {
+        if !(store.hooks().guide_order_open)()
+            && let Some(ch) = channel.get()
+        {
+            (store.hooks().forgo_preview)();
+            touch.notify();
+            (store.hooks().open_menu_at)(ch);
+        }
+    };
+    let body = view()
         .test_id("guide-channel")
         .accessible(true)
         .label(move || {
@@ -80,27 +131,6 @@ pub(super) fn cell(
                 None => name,
             }
         })
-        .on_long_press(move || {
-            if (store.hooks().guide_order_open)() {
-                return;
-            }
-            if let Some(ch) = channel.get() {
-                (store.hooks().forgo_preview)();
-                touch.notify();
-                (store.hooks().open_menu_at)(ch);
-            }
-        })
-        .on_context_menu(move |_: &nsh_core::ContextMenuEvent| {
-            // Every desktop: the menu itself leaves out what a platform
-            // lacks.
-            if !(store.hooks().guide_order_open)()
-                && let Some(ch) = channel.get()
-            {
-                (store.hooks().forgo_preview)();
-                touch.notify();
-                (store.hooks().open_menu_at)(ch);
-            }
-        })
         .role(move || {
             if (store.hooks().guide_order_open)() {
                 AccessibilityRole::Row
@@ -112,19 +142,14 @@ pub(super) fn cell(
             selected: is_selected(),
             ..Default::default()
         })
-        .rounded(px(CELL_RADIUS))
-        .bg(move || {
-            if editing.get() == Some(false) {
-                rgb(crate::theme::FOCUSED_CELL)
-            } else {
-                crate::tint(0, 0)
-            }
-        })
-        .w(move || px(column()))
+        .w(move || px(body_width()))
+        .h_full()
         .px(move || size.px(PAD))
         .flex_row()
         .items_center()
-        .gap(move || size.px(GAP))
+        .gap(move || px(gap()))
+        .on_long_press(open_menu)
+        .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_menu())
         .on_press(move || {
             touch.notify();
             if crate::IOS {
@@ -166,12 +191,13 @@ pub(super) fn cell(
         .child(
             appearance::logo_well(size, show_logo)
                 .test_id("guide-channel-logo")
+                .w(move || px(logo_width()))
                 .bg(move || {
                     crate::guide::panels::grid_fill(store, kit.with_theme(|t| t.guide().cell))
                 })
                 .child(
                     image(crate::kit::content_image::source(logo))
-                        .w(move || px(size.whole(LOGO_W) - 2.0 * size.of(LOGO_PAD)))
+                        .w(move || px((logo_width() - 2.0 * size.of(LOGO_PAD)).max(0.0)))
                         .h(move || px(size.whole(CELL_H) - 2.0 * size.of(LOGO_PAD)))
                         .object_fit(ResizeMode::Contain)
                         .opacity(move || if show_logo() { 1.0_f32 } else { 0.0_f32 }),
@@ -185,7 +211,7 @@ pub(super) fn cell(
                 let Some(ch) = channel.get() else {
                     return String::new();
                 };
-                let star = (store.hooks().favorites_contains)(ch);
+                let star = is_favorite.get() && !star_button.get();
                 let mut name = format!(
                     "{}{}",
                     if star { "★ " } else { "" },
@@ -197,13 +223,18 @@ pub(super) fn cell(
                 let scale = size.get();
                 crate::kit::fonts::fit(
                     &name,
-                    name_width(column(), number_w.get(), playing(), scale)
-                        + if show_logo() { 0.0 } else { size.whole(LOGO_W) }
-                        - if grips() {
-                            size.whole(crate::kit::reorder_drag::GRIP_COLUMN)
-                        } else {
-                            0.0
-                        },
+                    name_width(
+                        body_width(),
+                        number_w.get(),
+                        logo_width(),
+                        gap(),
+                        playing(),
+                        scale,
+                    ) - if grips() {
+                        size.whole(crate::kit::reorder_drag::GRIP_COLUMN)
+                    } else {
+                        0.0
+                    },
                     CHANNEL * scale * (store.hooks().font_factor)(),
                 )
             })
@@ -214,12 +245,11 @@ pub(super) fn cell(
             .text_size(move || size.text_px(CHANNEL))
             .text_color(color),
         )
-        .child(
-            // The playing marker, after the name.
-            crate::kit::list_rows::triangle(size, move || if playing() { "▶" } else { "" })
+        .child(when(playing, move || {
+            crate::kit::list_rows::triangle(size, || "▶")
                 .test_id("guide-playing-marker")
-                .text_color(move || rgb(kit.with_theme(|t| t.guide().playing))),
-        )
+                .text_color(move || rgb(kit.with_theme(|t| t.guide().playing)))
+        }))
         .child(when(grips, move || {
             view()
                 .test_id("guide-reorder-handle")
@@ -232,7 +262,72 @@ pub(super) fn cell(
                 .justify_center()
                 .cursor(Cursor::Grab)
                 .child(crate::kit::reorder_drag::grip(size))
-        }))
+        }));
+    view()
+        .w(move || px(column()))
+        .flex_row()
+        .items_center()
+        .rounded(px(CELL_RADIUS))
+        .bg(move || {
+            if editing.get() == Some(false) {
+                rgb(crate::theme::FOCUSED_CELL)
+            } else {
+                crate::tint(0, 0)
+            }
+        })
+        .child(body)
+        .child(when(
+            move || star_button.get(),
+            move || {
+                view()
+                    .test_id("guide-favorite-star")
+                    .accessible(true)
+                    .role(AccessibilityRole::Button)
+                    .focusable(false)
+                    .label(move || {
+                        let name = channel.get().map_or_else(String::new, |ch| {
+                            (store.hooks().catalog)().channel_name(ch)
+                        });
+                        trf(
+                            "Remove {channel} from favorites",
+                            &[("channel", name.as_str().into())],
+                        )
+                    })
+                    .size(px(FAVORITE_TARGET))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(CELL_RADIUS))
+                    .cursor(Cursor::Pointer)
+                    .hover(|s| s.bg(crate::tint(0xFFFFFF, crate::theme::RESTING_ALPHA)))
+                    .on_long_press(open_menu)
+                    .on_context_menu(move |_: &nsh_core::ContextMenuEvent| open_menu())
+                    .on_press(move || {
+                        if (store.hooks().guide_order_open)() {
+                            return;
+                        }
+                        touch.notify();
+                        if crate::IOS {
+                            (store.hooks().settle_list)();
+                        }
+                        if super::closed_columns(store) {
+                            return;
+                        }
+                        let view = (store.hooks().list_view)();
+                        if let Some(key) = key
+                            .get_untracked()
+                            .filter(|k| super::tapped_row(&view, Some(k)).is_some())
+                        {
+                            (store.hooks().remove_favorite)(&key);
+                        }
+                    })
+                    .child(
+                        svg(icons::src(Icon::StarFilled))
+                            .size(move || size.px(CHANNEL))
+                            .text_color(color),
+                    )
+            },
+        ))
 }
 
 #[cfg(test)]
@@ -241,19 +336,18 @@ mod tests {
 
     #[test]
     fn names_have_the_room_the_column_leaves() {
-        // A 1280 dp window: 36 % is 461 dp; three digits take about 42.
         assert_eq!(
-            name_width(461.0, 42.0, false, 1.0),
-            461.0 - 16.0 - 42.0 - 60.0 - 3.0 * 14.0
+            name_width(461.0, 42.0, 60.0, 14.0, false, 1.0),
+            461.0 - 16.0 - 42.0 - 60.0 - 2.0 * 14.0
         );
         assert_eq!(
-            name_width(461.0, 42.0, true, 1.0),
-            name_width(461.0, 42.0, false, 1.0) - MARKER_W
+            name_width(461.0, 42.0, 60.0, 14.0, true, 1.0),
+            name_width(461.0, 42.0, 60.0, 14.0, false, 1.0) - MARKER_W - 14.0
         );
         // Scaled: the logo in whole px, the gaps with it.
         assert_eq!(
-            name_width(461.0, 42.0, false, 0.875),
-            461.0 - 42.0 - 53.0 - 0.875 * (16.0 + 3.0 * 14.0)
+            name_width(461.0, 42.0, 53.0, 14.0 * 0.875, false, 0.875),
+            461.0 - 42.0 - 53.0 - 0.875 * (16.0 + 2.0 * 14.0)
         );
     }
 }

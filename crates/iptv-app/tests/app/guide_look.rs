@@ -96,10 +96,10 @@ fn the_guide_uses_the_bundled_fonts_and_proportions() {
     check_sizes(&mut app, 1.0);
     assert_eq!(row_pitch(&mut app), 50.0);
     check_ruler(&mut app);
-    // A 1280 × 720 window: 7/8 of them, the rows in whole px.
+    // A 1280 × 720 window: 7/8 of the visual sizes, with full touch targets.
     step(app.set_viewport(Size::new(px(1280.0), px(720.0))));
     check_sizes(&mut app, 0.875);
-    assert_eq!(row_pitch(&mut app), 44.0);
+    assert_eq!(row_pitch(&mut app), 48.0);
     check_ruler(&mut app);
     // Full screen again.
     step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
@@ -129,9 +129,9 @@ fn the_guide_uses_the_bundled_fonts_and_proportions() {
     let mut focus = 1;
     for (w, h, pitch) in [
         (1920.0, 1080.0, 50.0),
-        (1280.0, 720.0, 44.0),
+        (1280.0, 720.0, 48.0),
         (1920.0, 1080.0, 50.0),
-        (1280.0, 720.0, 44.0),
+        (1280.0, 720.0, 48.0),
     ] {
         step(app.set_viewport(Size::new(px(w), px(h))));
         for _ in 0..17 {

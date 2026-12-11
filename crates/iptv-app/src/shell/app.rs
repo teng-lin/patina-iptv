@@ -1276,15 +1276,18 @@ fn ui_layers(
                 )
             },
         ))
-        .child(toast::layer(move || {
-            if updates.overlay_open() || updates.notice_open() {
-                toast::Placement::Top
-            } else if crate::root::play_bar::shows(ui) {
-                toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
-            } else {
-                toast::Placement::Bottom
-            }
-        }))
+        .child(toast::layer(
+            move || {
+                if updates.overlay_open() || updates.notice_open() {
+                    toast::Placement::Top
+                } else if crate::root::play_bar::shows(ui) {
+                    toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
+                } else {
+                    toast::Placement::Bottom
+                }
+            },
+            move || !crate::wiring::navigation::any_overlay_open(ui),
+        ))
         .child(exit_confirmation::layer(chrome))
 }
 

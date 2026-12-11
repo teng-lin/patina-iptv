@@ -19,6 +19,7 @@ guide/lists.rs	root::channels_list::state
 guide/lists.rs	root::channels_list::state_untracked
 guide/lists.rs	root::chrome::ChromeCommand
 guide/lists.rs	root::chrome::apply
+guide/lists.rs	root::chrome::keys_shown
 guide/lists.rs	root::chrome::mode
 guide/lists.rs	root::chrome::mode_untracked
 guide/lists.rs	root::guide::FocusStep
@@ -586,6 +587,7 @@ root/guide.rs	root::player::backdrop_clear
 root/guide.rs	root::player::can_return
 root/guide.rs	root::player::layout_rect
 root/guide.rs	root::player::playing
+root/guide.rs	root::player::surface
 root/guide.rs	root::recordings::badge
 root/guide.rs	root::shared::data_version
 root/guide.rs	root::shared::favorites_contains

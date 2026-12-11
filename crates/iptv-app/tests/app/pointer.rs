@@ -131,7 +131,13 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
     step(app.press("label:Play or pause"));
     step(app.wait_for("label:Favorite"));
     step(app.press("label:Favorite"));
-    step(app.wait_for("text:★ Test Channel Two"));
+    step(
+        app.wait_outside("favorite is stored", Duration::from_secs(5), || {
+            crate::isolated::open_database(root.join("iptv.sqlite"))
+                .and_then(|store| store.all_favorites())
+                .is_ok_and(|favorites| favorites.len() == 1)
+        }),
+    );
     step(app.press("label:Video"));
     step(app.wait_for_gone("label:Mute", Duration::from_secs(2)));
     // Every enabled button of the bar is reachable on a narrow and a wide
@@ -331,7 +337,7 @@ fn bar_buttons(app: &mut Headless, step: impl Fn(Result<(), String>), width: f32
     step(app.wait_for("label:TV guide"));
     step(app.press("label:TV guide"));
     step(gone(app, "label:Mute"));
-    step(app.press("text:/^★ (Test Channel Two|T.*\\.\\.)$/"));
+    step(app.press("id:guide-row >> label:Test Channel Two"));
     step(app.wait_for("label:Video"));
     step(app.press("label:Video"));
     step(app.wait_for("label:Mute"));

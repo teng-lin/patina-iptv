@@ -359,21 +359,23 @@ fn guide_keys(app: &mut Headless) {
     // The menu's Manage favorites: the editor takes the keys. OK adds the
     // focused channel, OK again removes it; Left preserves favorites;
     // Right adds all, and explicit confirmed removal clears them; Back closes.
-    const STAR: &str = "text:★ Test Channel Four";
+    const EDITOR_ONE: &str = "id:favorites-editor >> text:Favorites · All channels · 1 of 4";
+    const EDITOR_NONE: &str = "id:favorites-editor >> text:Favorites · All channels · 0 of 4";
+    const EDITOR_ALL: &str = "id:favorites-editor >> text:Favorites · All channels · 4 of 4";
     crate::personalization::open_program_menu_with_keys(app);
     step(app.wait_for("text:Manage favorites…"));
     step(app.press("text:Manage favorites…"));
     step(app.press_key("down"));
     step(app.press_key("up"));
     step(app.press_key("enter"));
-    step(app.wait_for("text:★ Test Channel One"));
+    step(app.wait_for(EDITOR_ONE));
     step(app.press_key("enter"));
-    gone(app, "text:★ Test Channel One");
+    step(app.wait_for(EDITOR_NONE));
     step(app.press_key("left"));
     step(app.press_key("right"));
-    step(app.wait_for(STAR));
+    step(app.wait_for(EDITOR_ALL));
     step(app.press_key("left"));
-    step(app.wait_for(STAR));
+    step(app.wait_for(EDITOR_ALL));
     step(app.press_key("up"));
     step(app.press_key("right"));
     step(app.press_key("enter"));
@@ -381,7 +383,7 @@ fn guide_keys(app: &mut Headless) {
     step(app.press_key("down"));
     step(app.press_key("enter"));
     gone(app, "id:favorites-clear-confirmation");
-    gone(app, STAR);
+    step(app.wait_for(EDITOR_NONE));
     step(app.press_key("backspace"));
     wait_focused(app, "Morning Talk");
 }

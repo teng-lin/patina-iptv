@@ -845,7 +845,11 @@ fn combined_browsing_routes_duplicate_keys_favorites_search_and_playback() {
     step(app.wait_for_gone("text:/^Only Beta/", Duration::from_secs(20)));
     step(app.wait_for("text:Only Alpha"));
     assert!(!app.screen().matches("text:/^Only Beta/").unwrap());
-    assert!(!app.screen().matches("text:/^★ Shared/").unwrap());
+    assert!(
+        !app.screen()
+            .matches("role:button[Remove Shared from favorites]")
+            .unwrap()
+    );
 
     playlists(&mut app);
     step(app.press("id:settings-content >> text:Show all playlists"));
@@ -3135,7 +3139,7 @@ fn assert_delete_with_unavailable_replacement(home: crate::isolated::Home, combi
         ));
         step(app.press("id:settings-content >> role:button[Close]"));
     }
-    let channel = "id:guide-row >> text:★ Local A";
+    let channel = "id:guide-row >> role:button[Remove Local A from favorites]";
     step(app.open_guide_groups());
     if !combined {
         step(app.wait_for("id:guide-groups >> role:tab[All channels]"));
@@ -3367,7 +3371,9 @@ fn named(favorites: &[(&str, &str)]) -> Vec<(String, String)> {
 #[track_caller]
 fn rows_in_order(app: &mut Headless, names: &[&str]) {
     for (index, name) in names.iter().enumerate() {
-        step(app.wait_for(&format!("id:guide-row >> nth={index} >> text:★ {name}")));
+        step(app.wait_for(&format!(
+            "id:guide-row >> nth={index} >> role:button[Remove {name} from favorites]"
+        )));
     }
 }
 
@@ -3457,7 +3463,7 @@ fn all_playlists_favorites_offer_reorder_from_the_group_menus() {
     step(app.wait_for_gone(reorder, Duration::from_secs(5)));
     // One favorite left: nothing to reorder.
     crate::personalization::menu(&mut app, "Manage favorites…");
-    step(app.press("text:Only Beta"));
+    step(app.press("id:favorites-editor >> text:Only Beta"));
     step(app.press("text:Done"));
     rows_in_order(&mut app, &["Shared"]);
     step(app.wait_for_gone("id:guide-row >> nth=1", Duration::from_secs(5)));

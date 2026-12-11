@@ -56,7 +56,7 @@ fn appearance_controls_apply_live_persist_and_change_actual_guide_geometry() {
     let app = &mut f.app;
     let before = app
         .screen()
-        .span_style("text:★ Local A >> nth=0")
+        .span_style("id:guide-channel >> text:Local A")
         .unwrap()
         .font_size
         .0;
@@ -78,7 +78,7 @@ fn appearance_controls_apply_live_persist_and_change_actual_guide_geometry() {
     close(app);
     let after = app
         .screen()
-        .span_style("text:★ Local A >> nth=0")
+        .span_style("id:guide-channel >> text:Local A")
         .unwrap()
         .font_size
         .0;
@@ -290,7 +290,7 @@ fn category_switches_remap_focus_to_the_same_channel_and_preserve_favorites() {
     setting(app, "Recently watched category");
     close(app);
     step(app.wait_for("role:grid[Sport]"));
-    step(app.wait_for("text:★ Local C"));
+    step(app.wait_for("role:button[Remove Local C from favorites]"));
 
     step(app.open_guide_groups());
     for name in ["Favorites", "Recently watched", "All channels"] {

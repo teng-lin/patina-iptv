@@ -64,6 +64,7 @@ pub mod sports;
 pub mod sync;
 pub mod vod;
 pub use error::Error;
+pub use favorites::FavoriteRemoval;
 pub use model::StoreQueueStats;
 pub use operations::ExternalPlaybackAuthorization;
 #[cfg(feature = "test-support")]

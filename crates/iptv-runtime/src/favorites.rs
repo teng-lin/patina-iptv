@@ -28,7 +28,7 @@
 //! The synthetic guide keeps everything in memory only.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -105,6 +105,8 @@ pub(crate) struct State {
     combined_sources: Vec<SourceId>,
     /// The one favorites list, every playlist's.
     list: Favorites<FavoriteKey>,
+    /// Live Undo actions, invalidated by the next membership edit to their key.
+    pending_undos: Vec<(FavoriteKey, Weak<()>)>,
     load: Load,
     /// Edits made before the list was read: applied to `list`, sent once
     /// the read installs.
@@ -1004,6 +1006,20 @@ fn issue_all(
         }
         let mut stored = Vec::new();
         for op in ops {
+            if let FavoriteOp::Set {
+                source, channel, ..
+            }
+            | FavoriteOp::RemoveMissing {
+                source, channel, ..
+            } = &op
+            {
+                state
+                    .pending_undos
+                    .retain(|((saved_source, saved_channel), ticket)| {
+                        ticket.strong_count() > 0
+                            && (saved_source != source || saved_channel != channel)
+                    });
+            }
             state.apply(&op);
             // The synthetic guide's edits stay in memory: nothing to save
             // or wait for, and no id, so they settle no edit before them.
@@ -1352,6 +1368,10 @@ pub fn edit(owner: &Rc<super::Runtime>, f: impl FnOnce(&mut BTreeSet<usize>)) {
             set_key(owner, &key, on);
         }
     }
+    publish_edit(owner);
+}
+
+fn publish_edit(owner: &super::Runtime) {
     publish(owner);
     owner.emit(super::RuntimeEvent::FavoriteOrderChanged);
 }
@@ -1375,6 +1395,77 @@ fn set_key(owner: &Rc<super::Runtime>, key: &str, on: bool) {
     });
     if let Some(op) = op {
         issue(owner, op, false);
+    }
+}
+
+/// A removed favorite's position in the full order, including favorites
+/// from other playlists and channels missing from the catalog.
+pub struct FavoriteRemoval {
+    key: FavoriteKey,
+    uid: Option<String>,
+    position: usize,
+    ticket: Rc<()>,
+}
+
+pub(crate) fn remove_for_undo(owner: &Rc<super::Runtime>, key: &str) -> Option<FavoriteRemoval> {
+    let removal = owner.organization.favorites().with(|s| {
+        let s = s.borrow();
+        let key = s.owner_of(key)?;
+        let position = s.list.keys().iter().position(|favorite| *favorite == key)?;
+        Some(FavoriteRemoval {
+            uid: s.uid(key.0),
+            key,
+            position,
+            ticket: Rc::new(()),
+        })
+    })?;
+    set_key(owner, key, false);
+    let removed = owner.organization.favorites().with(|s| {
+        let mut s = s.borrow_mut();
+        if s.list.contains(&removal.key) {
+            return false;
+        }
+        s.pending_undos
+            .push((removal.key.clone(), Rc::downgrade(&removal.ticket)));
+        true
+    });
+    if removed {
+        publish_edit(owner);
+    }
+    removed.then_some(removal)
+}
+
+pub(crate) fn undo_removal(owner: &Rc<super::Runtime>, removal: FavoriteRemoval) {
+    let ops = owner.organization.favorites().with(|s| {
+        let mut s = s.borrow_mut();
+        let source = removal.key.0;
+        let ticket = Rc::downgrade(&removal.ticket);
+        if !s
+            .pending_undos
+            .iter()
+            .any(|(_, pending)| pending.ptr_eq(&ticket))
+            || s.leaving.contains(&source)
+            || (source != SYNTHETIC && s.uids.get(&source) != removal.uid.as_ref())
+            || s.list.contains(&removal.key)
+        {
+            return None;
+        }
+        let keys = s.list.keys();
+        let tail = &keys[removal.position.min(keys.len())..];
+        // Add and assign places in one writer transaction. The restored
+        // favorite takes the first place in this suffix, shifting its members
+        // down in their current order.
+        let order = std::iter::once(removal.key.clone())
+            .chain(tail.iter().cloned())
+            .collect();
+        let ops = vec![s.set_op(removal.key, true), s.place_op(order)];
+        // The catalog may have lost this channel while the toast was open.
+        s.missing_dirty |= source != SYNTHETIC;
+        Some(ops)
+    });
+    if let Some(ops) = ops {
+        issue_all(owner, ops, false);
+        publish_edit(owner);
     }
 }
 
@@ -2894,6 +2985,49 @@ mod store_tests {
                 ]
             );
             assert_eq!(saved(&owner).await, memory(&owner));
+        });
+    }
+
+    #[test]
+    fn undo_restores_the_persisted_position_among_missing_and_other_playlist_favorites() {
+        run(async |owner| {
+            let alpha = playlist(&owner, "Alpha", &["a1", "a2", "a3"]).await;
+            let beta = playlist(&owner, "Beta", &["b1", "b2"]).await;
+            let q = |source: SourceId, id: &str| qualified_key(source.0, id);
+            show_combined(
+                &owner,
+                &[alpha, beta],
+                &[(alpha, "a1"), (alpha, "a2"), (alpha, "a3"), (beta, "b1")],
+            );
+            assert!(ensure_loaded(&owner).await);
+            let original = [
+                key(alpha, "gone"),
+                key(beta, "b1"),
+                key(alpha, "a2"),
+                key(beta, "gone"),
+                key(alpha, "a3"),
+            ];
+            for (source, id) in &original {
+                set_key(&owner, &q(*source, id), true);
+            }
+            let removed = remove_for_undo(&owner, &q(alpha, "a2")).unwrap();
+            assert!(remove_for_undo(&owner, &q(alpha, "a2")).is_none());
+            assert!(!memory(&owner).contains(&key(alpha, "a2")));
+            // Undo still refers to the original playlist when the view has changed.
+            show_combined(&owner, &[beta], &[(beta, "b1"), (beta, "b2")]);
+            set_key(&owner, &q(beta, "b2"), true);
+            undo_removal(&owner, removed);
+            let expected: Vec<_> = original.into_iter().chain([key(beta, "b2")]).collect();
+            assert_eq!(memory(&owner), expected);
+            assert_eq!(saved(&owner).await, expected);
+
+            show_combined(&owner, &[alpha, beta], &[(alpha, "a2")]);
+            let channel = q(alpha, "a2");
+            let old = remove_for_undo(&owner, &channel).unwrap();
+            set_key(&owner, &channel, true);
+            set_key(&owner, &channel, false);
+            undo_removal(&owner, old);
+            assert!(!saved(&owner).await.contains(&key(alpha, "a2")));
         });
     }
 

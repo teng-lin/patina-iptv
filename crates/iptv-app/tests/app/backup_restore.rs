@@ -70,7 +70,10 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     }
     if phase.as_deref() == Some("verify") {
         let mut app = start_app();
-        step(app.wait_for_within("text:★ Channel Two", Duration::from_secs(20)));
+        step(app.wait_for_within(
+            &remove_favorite_button("Channel Two"),
+            Duration::from_secs(20),
+        ));
         let store = crate::isolated::open_database(root.join("iptv.sqlite")).unwrap();
         let source = store.sources().unwrap()[0].id;
         assert_eq!(
@@ -175,7 +178,10 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     store.add_to_custom_group(group, &favorite).unwrap();
     drop(store);
     let mut app = start_app();
-    step(app.wait_for_within("text:★ Channel Two", Duration::from_secs(20)));
+    step(app.wait_for_within(
+        &remove_favorite_button("Channel Two"),
+        Duration::from_secs(20),
+    ));
     // A first start downloads the guide, which the backup then leaves out.
     wait_for_guide(&mut app, &path, source);
     step(app.open_guide_groups());
@@ -248,7 +254,10 @@ fn backup_export_cancel_restore_and_restart_preserve_personalized_library() {
     // Recreating an engine in this process must leave staged state alone:
     // worker handles from the previous root may still be alive.
     let mut app = start_app();
-    step(app.wait_for_within("text:★ Channel Two", Duration::from_secs(20)));
+    step(app.wait_for_within(
+        &remove_favorite_button("Channel Two"),
+        Duration::from_secs(20),
+    ));
     assert!(pending.exists());
     assert_eq!(
         crate::isolated::open_database(&path)
@@ -389,6 +398,15 @@ fn word(source: &str) -> String {
     .to_owned()
 }
 
+fn remove_favorite_button(channel: &str) -> String {
+    let label = iptv_presentation::i18n::format(
+        iptv_presentation::i18n::resolve(&language_tag(), None),
+        "Remove {channel} from favorites",
+        &[("channel", channel.into())],
+    );
+    format!("role:button[{label}]")
+}
+
 fn message(source: &str) -> String {
     let (source, suffix) = source
         .split_once(" >> ")
@@ -492,7 +510,10 @@ fn each_backup_action_follows_its_own_picker() {
         open: true,
     });
     let mut app = start_app();
-    step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
+    step(app.wait_for_within(
+        "role:button[Remove Local A from favorites]",
+        Duration::from_secs(20),
+    ));
     step(app.open_guide_groups());
     step(app.press_key("right"));
     open_settings(&mut app);
@@ -562,7 +583,10 @@ fn without_pickers_a_scheduled_restore_stays_reviewable_and_cancelable() {
 
     iptv_app::set_pickers_for_test(iptv_app::Pickers::NONE);
     let mut app = start_app();
-    step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
+    step(app.wait_for_within(
+        "role:button[Remove Local A from favorites]",
+        Duration::from_secs(20),
+    ));
     step(app.open_guide_groups());
     step(app.press_key("right"));
     open_settings(&mut app);
