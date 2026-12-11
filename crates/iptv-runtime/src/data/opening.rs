@@ -1,11 +1,19 @@
 //! Shell effects for an early cached playback start.
 use super::{ScheduleUpdate, commit_schedule};
+#[cfg(feature = "test-support")]
+pub use crate::boundary_delay::BoundaryHold;
 use crate::model::{LastWatched, SourceId, StoredSource};
 pub use crate::opening::Held;
 pub(crate) use crate::opening::send_stored;
 use iptv_epg::GuideStore;
 use iptv_guide::EpgSchedule;
 use std::rc::Rc;
+
+/// Arm the first stored guide screen before a synthetic app is started.
+#[cfg(feature = "test-support")]
+pub fn hold_first_screen() -> BoundaryHold {
+    crate::boundary_delay::hold_next("stored_opening", "first_screen")
+}
 
 /// Cold start with stored source `stored` (the store open): the guide's
 /// empty shell, and the last channel when it can start at once.

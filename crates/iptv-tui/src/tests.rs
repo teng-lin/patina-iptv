@@ -149,29 +149,44 @@ fn cli_help_succeeds_and_an_unknown_option_reports_a_usage_error() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn headless_startup_renders_the_seeded_demo_catalog() {
-    const DEMO_ROOT: &str = "PATINA_TUI_TEST_DEMO_ROOT";
-    if let Some(directory) = std::env::var_os(DEMO_ROOT) {
+    const DEMO_CHILD: &str = "PATINA_TUI_TEST_DEMO_CHILD";
+    if std::env::var_os(DEMO_CHILD).is_some() {
         let (mode, headless, demo) = parse_args(["--headless".into(), "--video=none".into()]);
         assert!(demo, "headless startup uses a synthetic catalog");
-        iptv_app::install_test_key([0x71; 32]);
-        seed_demo(Path::new(&directory)).expect("seed synthetic demo profile");
-        run_with_snapshot_stop(
-            mode,
-            headless.then_some(Duration::from_secs(60)),
-            Some("Synthetic Channel 01 HD"),
-        )
-        .expect("render headless terminal");
+        let profile = seed_demo_profile().expect("seed synthetic demo profile");
+        let first_screen = iptv_app::hold_tui_demo_first_screen();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !first_screen.is_entered() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "startup never requested the demo guide"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                // Keep the catalog pending beyond the old CLI snapshot cutoff.
+                std::thread::sleep(Duration::from_millis(1500));
+                first_screen.release();
+            });
+            run(mode, headless, Some(profile.path())).expect("render headless terminal");
+        });
         return;
     }
 
     let directory = tempfile::tempdir().expect("isolated demo directory");
     let output = child_output(
         subprocess("tests::headless_startup_renders_the_seeded_demo_catalog")
-            .env(DEMO_ROOT, directory.path())
+            .env(DEMO_CHILD, "1")
             .env("HOME", directory.path())
+            .env("APPDATA", directory.path())
+            .env("LOCALAPPDATA", directory.path())
+            .env("TEMP", directory.path())
+            .env("TMP", directory.path())
+            .env("TMPDIR", directory.path())
+            .env("XDG_CACHE_HOME", directory.path().join(".cache"))
             .env("XDG_DATA_HOME", directory.path().join(".local/share"))
             .env("XDG_CONFIG_HOME", directory.path().join(".config"))
             .env(
@@ -187,9 +202,11 @@ fn headless_startup_renders_the_seeded_demo_catalog() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout
-            .lines()
-            .any(|line| line.contains("Synthetic Channel 01 HD")),
+        directory.path().read_dir().unwrap().next().is_none(),
+        "demo exit must remove its temporary profile and leave normal storage untouched"
+    );
+    assert!(
+        stdout.lines().any(|line| line.contains(FIRST_DEMO_CHANNEL)),
         "the app must load the demo catalog from its isolated profile:\n{stdout}"
     );
     assert!(
