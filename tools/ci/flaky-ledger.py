@@ -156,15 +156,17 @@ def failed_step(job):
 
 def _job_key(name):
     base, _, rest = name.partition(" (")
-    return base, rest.rstrip(")").split(",")[0].strip()
+    return base, [part.strip() for part in rest.rstrip(")").split(",") if part.strip()]
 
 
 def same_job(pr_name, name):
-    """PR plans split some lanes ("windows / windows (app)") that master runs whole, and the reverse."""
+    """PR plans split some lanes ("windows / windows (app)") that master runs whole, and the reverse.
+    A job matches its parts and its whole, never a sibling part (app is not core)."""
     if pr_name == name:
         return True
-    (pr_base, pr_part), (base, part) = _job_key(pr_name), _job_key(name)
-    return pr_base == base and (not pr_part or not part or pr_part == part)
+    (pr_base, pr_parts), (base, parts) = _job_key(pr_name), _job_key(name)
+    shorter = min(len(pr_parts), len(parts))
+    return pr_base == base and pr_parts[:shorter] == parts[:shorter]
 
 
 _ANNOTATIONS = {}
@@ -390,14 +392,18 @@ def recent_attempts(event, client, known=()):
             # The listed run is its latest attempt; only earlier attempts need their own request.
             attempts[(int(run["id"]), number)] = run if number == int(run["run_attempt"]) else None
     attempts.setdefault((int(event["id"]), int(event["run_attempt"])), None)
-    found = []
+    found, errors = [], []
     for (run_id, number), listed in attempts.items():
         if f"{run_id}:{number}" in known:
             continue
-        attempt = listed or client(f"actions/runs/{run_id}/attempts/{number}")
+        try:
+            attempt = listed or client(f"actions/runs/{run_id}/attempts/{number}")
+        except (subprocess.SubprocessError, RuntimeError, ValueError) as error:
+            errors.append(f"{run_id}:{number}: {error}")
+            continue
         if trusted(attempt) and attempt.get("status") == "completed":
             found.append(attempt)
-    return sorted(found, key=lambda attempt: (attempt["created_at"], attempt["id"], attempt["run_attempt"]))
+    return sorted(found, key=lambda attempt: (attempt["created_at"], attempt["id"], attempt["run_attempt"])), errors
 
 
 def already_commented(issue, attempt, client):
@@ -421,8 +427,9 @@ def record(client=api, environment=None, read_log=job_log, now=None):
     issue = find_issue(client)
     state = read_state(issue) if issue else {"runs": [], "entries": []}
     _ANNOTATIONS.clear()
-    recorded, errors, cache = [], [], {}
-    for attempt in recent_attempts(event, client, set(state["runs"])):
+    attempts, errors = recent_attempts(event, client, set(state["runs"]))
+    recorded, cache = [], {}
+    for attempt in attempts:
         key = f"{attempt['id']}:{attempt['run_attempt']}"
         # Older failures would never reach the table; skipping them keeps the first run quiet.
         if attempt.get("conclusion") == "success" or attempt["created_at"] < _stamp(now - timedelta(days=WINDOW_DAYS)):

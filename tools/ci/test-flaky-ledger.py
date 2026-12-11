@@ -104,6 +104,8 @@ class FakeGitHub:
                 return {}
             self.issues[0]["body"] = data["body"]
             return {}
+        if path in getattr(self, "broken", ()):
+            raise subprocess.CalledProcessError(1, "gh")
         if path.startswith("actions/workflows/validation.yml/runs?event="):
             kind = path.split("event=")[1].split("&")[0]
             return {"workflow_runs": [item for item in self.listed.values() if item["event"] == kind]}
@@ -344,6 +346,27 @@ class LedgerTest(unittest.TestCase):
         self.event(run(created_at="2026-10-01T00:00:00Z"))
         self.assertEqual(self.record(client), [])
         self.assertEqual(client.writes, [])
+
+    def test_split_lanes_match_their_whole_but_not_their_siblings(self):
+        self.assertTrue(ledger.same_job("windows / windows (app)", "windows / windows"))
+        self.assertTrue(ledger.same_job("host / host-tests (ubuntu-24.04, app)", "host / host-tests (ubuntu-24.04)"))
+        self.assertFalse(ledger.same_job("host / host-tests (ubuntu-24.04, core)", "host / host-tests (ubuntu-24.04, app)"))
+        self.assertFalse(ledger.same_job("host / host-tests (macos-15)", "host / host-tests (ubuntu-24.04)"))
+        pr_jobs = {900: [job(40, "host / host-tests (ubuntu-24.04, app)", "success"),
+                         job(41, "host / host-tests (ubuntu-24.04, core)")]}
+        [entry, *_] = self.record(self.one([job(1, "host / host-tests (ubuntu-24.04, app)")],
+                                           pr_runs=[pr_run(900, "2026-12-11T00:10:00Z")], pr_jobs=pr_jobs))
+        self.assertEqual(entry["on_pr"], "passed", "a failed core job says nothing about the app job")
+
+    def test_an_unreadable_attempt_does_not_stop_the_others(self):
+        attempts = {(501, 2): run(attempt=2), (502, 1): run(502)}
+        client = FakeGitHub(attempts, {(501, 2): [job(1, "coverage / coverage")], (502, 1): [job(2, "coverage / coverage")]})
+        client.listed = {501: run(attempt=2), 502: run(502)}
+        client.broken = {"actions/runs/501/attempts/1"}
+        self.event(run(502))
+        with self.assertRaisesRegex(RuntimeError, "501:1"):
+            self.record(client)
+        self.assertEqual(sorted(ledger.read_state(client.issues[0])["runs"]), ["501:2", "502:1"])
 
     def test_green_runs_write_nothing_new_but_age_out_the_table(self):
         green = FakeGitHub({(501, 1): run(conclusion="success")}, {})
