@@ -1067,6 +1067,7 @@ fn ui_layers(
         ..
     } = *stores;
     let kit = crate::root::chrome::kit(ui);
+    let size = crate::kit::scale::Scale::new();
     let bar_bottom = move |pad: f32| {
         if crate::root::play_bar::shows(ui) {
             crate::root::play_bar::height(ui) + pad
@@ -1281,6 +1282,8 @@ fn ui_layers(
             move || {
                 if updates.overlay_open() || updates.notice_open() {
                     toast::Placement::Top
+                } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
+                    toast::Placement::BottomBeside(menu_view::panel_width(size))
                 } else if crate::root::play_bar::shows(ui) {
                     toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
                 } else {

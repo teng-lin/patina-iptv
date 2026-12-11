@@ -84,6 +84,8 @@ pub(crate) enum Placement {
     /// Bottom-center, lifted above a bottom bar whose height (including its
     /// own margin and bottom safe area) is the given value in points.
     BottomAbove(f32),
+    /// Bottom-center in the space beside a panel at the end of the row.
+    BottomBeside(f32),
     /// Top-center, clearing the top and horizontal safe areas.
     Top,
 }
@@ -161,11 +163,13 @@ fn line_at<A: Fn() -> bool + Copy + 'static>(
                 .px_safe_area()
                 .top(move || match placement.get() {
                     Placement::Top => Length::from(px(safe_area().top.0 + size.of(28.0))),
-                    Placement::Bottom | Placement::BottomAbove(_) => Length::Auto,
+                    _ => Length::Auto,
                 })
                 .bottom(move || match placement.get() {
                     Placement::Top => Length::Auto,
-                    Placement::Bottom => Length::from(px(safe_area().bottom.0 + size.of(28.0))),
+                    Placement::Bottom | Placement::BottomBeside(_) => {
+                        Length::from(px(safe_area().bottom.0 + size.of(28.0)))
+                    }
                     Placement::BottomAbove(height) => Length::from(px(height + size.of(12.0))),
                 })
                 .items_center()
@@ -179,7 +183,14 @@ fn line_at<A: Fn() -> bool + Copy + 'static>(
                 .child(
                     view()
                         .w_full()
-                        .px(move || size.px(16.0))
+                        .ps(move || size.px(16.0))
+                        .pe(move || {
+                            let panel = match placement.get() {
+                                Placement::BottomBeside(width) => width,
+                                _ => 0.0,
+                            };
+                            px(size.of(16.0) + panel)
+                        })
                         .items_center()
                         .pointer_events(move || {
                             if has_action() {

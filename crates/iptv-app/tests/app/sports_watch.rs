@@ -331,6 +331,46 @@ fn cancelling_the_game_pin_keeps_a_later_channel_change_game_free() {
 }
 
 #[test]
+fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    let font = |app: &Headless, selector| app.screen().span_style(selector).unwrap().font_size.0;
+
+    let opens = watch_from_the_hub(app);
+    open_live_games(app);
+    let strip = font(
+        app,
+        "id:recent-strip-games-summary >> text:Live games, then recently watched",
+    );
+    step(app.press_key("enter"));
+    wait_open(app, opens);
+    step(app.wait_for("id:game-check >> text:Is this Northport – Summit?"));
+    let status = font(app, "id:game-check >> text:Local C · Not verified");
+    let explanation = font(app, "id:game-check >> text:/^This channel's guide says/");
+
+    step(app.back());
+    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    let tag = font(app, "id:game-unverified-tag >> text:Local C · Not verified");
+    step(app.press_key("i"));
+    wait_text(app, "player-card-game", "Live · Local C · Not verified");
+    step(app.press_key("i"));
+    wait_text(app, "menu-title", OTHER_GAME);
+    step(app.wait_for("id:menu-hint"));
+    let panel = font(app, "id:menu-hint >> text:/^OK/");
+
+    let hints = [
+        ("Live games strip summary", strip),
+        ("Game question status", status),
+        ("Game question explanation", explanation),
+        ("Unverified game tag", tag),
+        ("Program details hint", panel),
+    ];
+    assert!(hints.iter().all(|(_, points)| *points >= 16.0), "{hints:?}");
+}
+
+#[test]
 fn a_stray_ok_on_the_unverified_game_card_saves_nothing() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
@@ -428,6 +468,53 @@ fn program_details_open_the_game_panel_where_not_this_game_takes_a_yes_back() {
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C.*Confirmed on this TV$/]"));
     step(app.press("id:menu-panel >> role:menuitem[/^Not this game on Local C/]"));
     step(app.wait_for_gone("role:menuitem[/Confirmed on this TV$/]", WAIT));
+}
+
+#[test]
+fn program_details_from_the_play_bar_keep_the_panel_clear() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    step(app.set_viewport(nsh_core::Size::new(
+        nsh_core::prelude::px(960.0),
+        nsh_core::prelude::px(540.0),
+    )));
+    ask_about_summit(app);
+    step(app.press_key("right"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone("id:game-check", WAIT));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
+
+    step(app.press_key("enter"));
+    step(app.press_key("right"));
+    step(app.press_key("right"));
+    step(app.press_key("enter"));
+    wait_text(app, "menu-title", OTHER_GAME);
+    let bounds = |app: &Headless, id| {
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .bounds
+    };
+    let bar_open = app.screen().matches("id:play-bar-details").unwrap();
+    for rtl in [false, true] {
+        step(app.set_environment("panel direction", move |env| env.rtl = rtl));
+        app.settle();
+        let notice = bounds(app, "toast-bubble");
+        let panel = bounds(app, "menu-panel");
+        let clear = if rtl {
+            panel.origin.x.0 + panel.size.width.0 <= notice.origin.x.0
+        } else {
+            notice.origin.x.0 + notice.size.width.0 <= panel.origin.x.0
+        };
+        assert!(
+            !bar_open && clear,
+            "rtl={rtl}, play bar visible: {bar_open}, notice: {notice:?}, panel: {panel:?}",
+        );
+    }
 }
 
 /// A start that never played leaves nothing behind, and a channel reached

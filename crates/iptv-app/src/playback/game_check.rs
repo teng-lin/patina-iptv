@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
-use crate::kit::scale::Scale;
+use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
 use crate::root::sports_watch::{Answer, Question, answer, question, unverified_tag};
 use crate::theme::{LIST_TEXT, RADIUS};
@@ -40,7 +40,7 @@ pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
                 .py(move || size.px(6.0))
                 .rounded(px(RADIUS))
                 .bg(tint(0x000000, 0xC0))
-                .text_size(move || size.text_px(16.0))
+                .text_size(move || tv_hint_size(size.text_px(16.0)))
                 .text_color(rgb(LIST_TEXT))
                 .pointer_events(PointerEvents::None)
             },
@@ -88,7 +88,7 @@ fn card(
             ui_kit::caption(size, move || {
                 format!("{} · {}", field(|q| q.channel.clone())(), tr("Not verified"))
             })
-            .text_size(move || size.text_px(16.0)),
+            .text_size(move || tv_hint_size(size.text_px(16.0))),
         )
         .child(ui_kit::question(size, move || {
             trf(
@@ -109,7 +109,7 @@ fn card(
                     .to_owned(),
                 })
             })
-            .text_size(move || size.text_px(18.0))
+            .text_size(move || tv_hint_size(size.text_px(18.0)))
             .text_color(rgb(LIST_TEXT)),
         )
         .child(
