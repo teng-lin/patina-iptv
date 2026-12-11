@@ -20,7 +20,7 @@
 //!   a required guide waits for that import's result before another submit.
 //!   Progress and results are matched by import ID. Stale IDs are ignored.
 //!
-//! Secrets: usernames, passwords and MAC addresses print as `***` in
+//! Secrets: usernames, passwords, MAC addresses and serials print as `***` in
 //! `Debug`; URLs print only `scheme://host[:port]` because playlist URLs
 //! often carry credentials in their path or query. Labels and the empty
 //! state's wording are the shell's own (i18n), not stored here.
@@ -71,7 +71,7 @@ impl PlaylistKind {
             PlaylistKind::M3uFile => &[PlaylistFile, Name, EpgUrl],
             PlaylistKind::Xtream => &[Server, Username, Password, Name, EpgUrl],
             PlaylistKind::Emby => &[Server, Username, Password],
-            PlaylistKind::Stalker => &[PortalUrl, Mac, Name, EpgUrl],
+            PlaylistKind::Stalker => &[PortalUrl, Mac, Serial, Name, EpgUrl],
         }
     }
 
@@ -112,6 +112,8 @@ pub enum Field {
     Password,
     PortalUrl,
     Mac,
+    /// Optional box serial number; some Stalker portals check it.
+    Serial,
     /// Optional display name.
     Name,
     /// Optional; Xtream and Stalker portals usually provide their own guide.
@@ -119,11 +121,14 @@ pub enum Field {
 }
 
 impl Field {
-    const COUNT: usize = 9;
+    const COUNT: usize = 10;
 
     /// Never shown in `Debug`; the shell masks it on screen.
     pub fn is_secret(self) -> bool {
-        matches!(self, Field::Username | Field::Password | Field::Mac)
+        matches!(
+            self,
+            Field::Username | Field::Password | Field::Mac | Field::Serial
+        )
     }
 
     pub fn is_url(self) -> bool {
@@ -134,7 +139,7 @@ impl Field {
     }
 
     pub fn is_required(self) -> bool {
-        !matches!(self, Field::Name | Field::EpgUrl)
+        !matches!(self, Field::Serial | Field::Name | Field::EpgUrl)
     }
 
     /// Text fields take clipboard text; the file field is filled by the
@@ -188,6 +193,7 @@ const FIELDS_BY_INDEX: [Field; Field::COUNT] = [
     Field::Password,
     Field::PortalUrl,
     Field::Mac,
+    Field::Serial,
     Field::Name,
     Field::EpgUrl,
 ];
@@ -991,6 +997,7 @@ impl Wizard {
                 mac: SecretText::new(
                     normalize_mac(self.values.get(Field::Mac)).unwrap_or_default(),
                 ),
+                serial: optional(Field::Serial).map(SecretText::new),
             },
         };
         PlaylistDraft {
@@ -1312,7 +1319,10 @@ mod tests {
                 PlaylistKind::Xtream,
                 &[Server, Username, Password, Name, EpgUrl],
             ),
-            (PlaylistKind::Stalker, &[PortalUrl, Mac, Name, EpgUrl]),
+            (
+                PlaylistKind::Stalker,
+                &[PortalUrl, Mac, Serial, Name, EpgUrl],
+            ),
             (PlaylistKind::Emby, &[Server, Username, Password]),
         ];
         for (kind, fields) in expected {
@@ -1348,6 +1358,7 @@ mod tests {
         w.handle(E::Ok);
         assert!(w.optional_expanded());
         for target in [
+            Target::Field(Serial),
             Target::Field(Name),
             Target::Field(EpgUrl),
             Target::Submit,
@@ -1634,9 +1645,22 @@ mod tests {
                 source: DraftSource::Stalker {
                     portal: UrlText::new("portal.example.test/c/"),
                     mac: SecretText::new("00:1A:79:00:00:01"),
+                    serial: None,
                 },
                 name: Some("Portal one".into()),
                 epg_url: None,
+            }
+        );
+
+        let mut w = filled(PlaylistKind::Stalker);
+        set(&mut w, Serial, "  SYNTH0000001 ");
+        let (_, draft) = submit(&mut w).unwrap();
+        assert_eq!(
+            draft.source,
+            DraftSource::Stalker {
+                portal: UrlText::new("http://portal.example.test/c/"),
+                mac: SecretText::new("00:1A:79:00:00:01"),
+                serial: Some(SecretText::new("SYNTH0000001")),
             }
         );
 
@@ -2098,7 +2122,7 @@ mod tests {
             .into_iter()
             .filter(|f| f.is_secret())
             .collect();
-        assert_eq!(secret, [Username, Password, Mac]);
+        assert_eq!(secret, [Username, Password, Mac, Serial]);
         for (i, field) in FIELDS_BY_INDEX.iter().enumerate() {
             assert_eq!(*field as usize, i, "index table in sync");
         }

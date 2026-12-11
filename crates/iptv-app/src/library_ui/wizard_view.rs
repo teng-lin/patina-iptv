@@ -498,7 +498,7 @@ fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> V
             scrolling.control(
                 form_control(store, kit, touch, size, options)
                     .test_id("wizard-options")
-                    .label(move || tr("Name and guide link (optional)").to_owned())
+                    .label(move || words::optional_details(kind).to_owned())
                     .accessibility_state(move || AccessibilityState {
                         expanded: Some(expanded()),
                         ..AccessibilityState::default()
@@ -512,7 +512,7 @@ fn form(store: WizardStore, kit: Kit, touch: TouchHook, kind: PlaylistKind) -> V
                             .accessible(false),
                     )
                     .child(
-                        ui_kit::body(size, || tr("Name and guide link (optional)"))
+                        ui_kit::body(size, move || words::optional_details(kind))
                             .text_color(rgb(LIST_TEXT)),
                     ),
                 move || focused(store, kit, options),

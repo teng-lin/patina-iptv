@@ -53,12 +53,16 @@ pub fn source_from_draft(
                 password: Secret::new(password.expose()),
             },
         }),
-        DraftSource::Stalker { portal, mac } => SourceConfig::Stalker(StalkerCredentials {
+        DraftSource::Stalker {
+            portal,
+            mac,
+            serial,
+        } => SourceConfig::Stalker(StalkerCredentials {
             portal_url: with_scheme(portal.expose()),
             // The wizard normalized it already; parse again only to type it.
             mac: MacAddress::parse(mac.expose())
                 .unwrap_or_else(|| MacAddress::from_stored(mac.expose())),
-            serial: None,
+            serial: serial.as_ref().map(|s| Secret::new(s.expose())),
             device_id: None,
             device_id2: None,
             signature: None,
@@ -261,6 +265,7 @@ mod tests {
         let (s, _) = source_from_draft(&draft(DraftSource::Stalker {
             portal: UrlText::new("[2001:db8::1]:8080/c/"),
             mac: SecretText::new("00:1A:79:00:00:01"),
+            serial: None,
         }));
         assert_eq!(s.name, "2001:db8::1");
         let (s, _) = source_from_draft(&draft(DraftSource::M3uFile {
@@ -302,6 +307,7 @@ mod tests {
         let (s, _) = source_from_draft(&draft(DraftSource::Stalker {
             portal: UrlText::new("portal.example.test/c/"),
             mac: SecretText::new("00:1A:79:00:00:01"),
+            serial: None,
         }));
         let SourceConfig::Stalker(c) = &s.config else {
             panic!("{s:?}")
@@ -309,6 +315,16 @@ mod tests {
         assert_eq!(c.portal_url, "https://portal.example.test/c/");
         assert_eq!(c.mac.expose(), "00:1A:79:00:00:01");
         assert_eq!((c.serial.clone(), c.login.clone()), (None, None));
+
+        let (s, _) = source_from_draft(&draft(DraftSource::Stalker {
+            portal: UrlText::new("portal.example.test/c/"),
+            mac: SecretText::new("00:1A:79:00:00:01"),
+            serial: Some(SecretText::new("SYNTH0000001")),
+        }));
+        let SourceConfig::Stalker(c) = &s.config else {
+            panic!("{s:?}")
+        };
+        assert_eq!(c.serial.as_ref().map(|s| s.expose()), Some("SYNTH0000001"));
     }
 
     #[test]

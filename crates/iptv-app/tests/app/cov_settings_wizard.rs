@@ -232,9 +232,33 @@ fn the_wizard_and_the_choosers() {
     assert!(!app.shows("00:1A:79:12:34:56"));
     assert!(!app.shows("Fill this in"));
 
+    // The serial is hidden both while editing and in the form row.
+    let serial_input = crate::recorded::Recorded::default();
+    let observed = serial_input.clone();
+    app.observe(move |_, batch| {
+        for item in &batch.items {
+            if let nsh_core::MountItem::Input { config, .. } = item
+                && config.placeholder == "Optional: only if the portal asks for one"
+            {
+                observed.record(|secure| *secure = Some(config.secure));
+            }
+        }
+    });
+    step(app.press("id:wizard-options"));
+    step(app.press("role:button[Serial number]"));
+    assert_eq!(
+        serial_input.wait(&mut app, "the serial entry input", GONE, Option::is_some),
+        Some(true),
+        "the native serial input masks its characters"
+    );
+    let field = input(&mut app);
+    step(app.type_text(&field, "SYNTH0000001"));
+    sheet_button(&mut app, "Done");
+    sheet_closed(&mut app);
+    step(app.wait_for("role:button[Serial number · ••••••••••••]"));
+
     // The name: Cancel keeps the field as it was, Return keeps the text,
     // Back during entry keeps it too.
-    step(app.press("id:wizard-options"));
     let name = "Optional: how the playlist is listed";
     step(app.press(&format!("text:{name}")));
     let field = input(&mut app);

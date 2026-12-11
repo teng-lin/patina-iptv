@@ -35,8 +35,18 @@ pub fn label(field: Field) -> &'static str {
         Field::Password => tr("Password"),
         Field::PortalUrl => tr("Portal"),
         Field::Mac => tr("MAC address"),
+        Field::Serial => tr("Serial number"),
         Field::Name => tr("Name"),
         Field::EpgUrl => tr("Guide link"),
+    }
+}
+
+/// The disclosure that holds a type's optional fields.
+pub fn optional_details(kind: PlaylistKind) -> &'static str {
+    if kind.has_field(Field::Serial) {
+        tr("Serial number, name and guide link (optional)")
+    } else {
+        tr("Name and guide link (optional)")
     }
 }
 
@@ -53,6 +63,7 @@ pub fn placeholder(field: Field) -> &'static str {
         Field::Username | Field::Password => tr("Required"),
         Field::PortalUrl => "http://portal/c/",
         Field::Mac => "00:1A:79:00:00:00",
+        Field::Serial => tr("Optional: only if the portal asks for one"),
         Field::Name => tr("Optional: how the playlist is listed"),
         Field::EpgUrl => tr("Optional: an XMLTV link (the provider's guide otherwise)"),
     }

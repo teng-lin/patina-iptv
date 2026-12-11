@@ -94,9 +94,12 @@ pub enum DraftSource {
         password: SecretText,
     },
     /// `portal` as typed; a missing scheme means `https`.
+    /// `serial` is the box serial some portals check; `None` when left
+    /// blank.
     Stalker {
         portal: UrlText,
         mac: SecretText,
+        serial: Option<SecretText>,
     },
 }
 

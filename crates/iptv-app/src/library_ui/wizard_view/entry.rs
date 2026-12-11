@@ -27,7 +27,7 @@ pub(crate) fn sheet(store: WizardStore, kit: Kit, touch: TouchHook) -> impl Into
             label: words::label(field).to_owned(),
             placeholder: words::placeholder(field),
             keyboard,
-            masked: field == Field::Password,
+            masked: matches!(field, Field::Password | Field::Serial),
             current: Rc::new(move || store.editing_text()),
             note: Rc::new(String::new),
             set: Rc::new(move |t: &str| store.set_editing_text(t)),
