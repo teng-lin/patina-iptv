@@ -37,21 +37,24 @@ hdiutil create -volname Patina -srcfolder target/dmg -ov -format UDZO "$dmg" || 
 if [ "$status" -ne 0 ]; then
   echo "hdiutil create failed for $dmg (exit $status); inspecting attached images and open handles" >&2
   hdiutil info >&2 || true
-  lsof -- "$dmg" >&2 || true
+  if [ -e "$dmg" ]; then
+    lsof -nP -- "$dmg" >&2 || true
+  fi
+  python3 tools/ci/verify-macos-dmg.py --detach "$dmg" || true
   exit "$status"
 fi
 if [ -n "${MACOS_CERTIFICATE:-}" ]; then
+  python3 tools/ci/verify-macos-dmg.py --detach "$dmg"
   codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "$dmg"
   xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
     --password "$APPLE_APP_PASSWORD" --wait
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
 fi
-mount="$PWD/target/dmg-mounted"
-mkdir -p "$mount"
-# Verifies and attaches under a shared lock, after any exclusive holder closes it.
+mount=$(mktemp -d "$PWD/target/patina-package.XXXXXX")
+trap 'rmdir "$mount"' EXIT
 python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"
-trap 'hdiutil detach "$mount"' EXIT
+trap 'python3 tools/ci/verify-macos-dmg.py --detach "$dmg" && rmdir "$mount" || exit 1' EXIT
 app="$mount/Patina.app"
 python3 tools/ci/check-notices.py "$app" mpv-runtime/components.json
 codesign --verify --deep --strict "$app"

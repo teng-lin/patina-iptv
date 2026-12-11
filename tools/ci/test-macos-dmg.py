@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Simulated hdiutil failures never skip or weaken disk-image verification."""
 import contextlib
+import errno
 import base64
 import hashlib
 import importlib.util
@@ -29,9 +30,13 @@ class Verification(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.image = str(Path(directory.name) / "Patina test image.dmg")
+        self.image = str(Path(directory.name).resolve() / "Patina test image.dmg")
         Path(self.image).write_bytes(b"generated image")
         self.calls = []
+        self.opened = []
+        self.devices = []
+        self.detaching = False
+        self.attach_devices = []
 
     def exclusive_is_refused(self):
         with open(self.image, "rb") as other:
@@ -41,17 +46,43 @@ class Verification(unittest.TestCase):
                 return True
             return False
 
+    def open_image(self, path, *args, **kwargs):
+        handle = open(path, *args, **kwargs)
+        self.opened.append(handle)
+        return handle
+
+    def assert_no_probe_open(self):
+        self.assertTrue(all(handle.closed for handle in self.opened))
+
     def fake_run(self, statuses):
         statuses = dict(statuses)
 
         def run(argv, **kwargs):
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
+            argv = [str(argument) for argument in argv]
             self.calls.append(argv)
             if argv[0] == "lsof":
+                self.assert_no_probe_open()
                 return subprocess.CompletedProcess(argv, 0, "COMMAND PID NAME\ngenerated-holder 42 image\n", "")
+            if argv[1:] == ["info", "-plist"]:
+                self.assert_no_probe_open()
+                images = [{"image-path": "/generated/unrelated.dmg", "system-entities": [{"dev-entry": "/dev/disk1"}]}]
+                if self.devices:
+                    images.append({"image-path": self.image, "system-entities": [
+                        {"dev-entry": device} for device in self.devices
+                    ]})
+                return subprocess.CompletedProcess(argv, 0, plistlib.dumps({"images": images}), b"")
+            if argv[1] == "detach":
+                self.assert_no_probe_open()
+                self.assertEqual(argv, ["hdiutil", "detach", self.devices[0]])
+                self.detaching = True
+                return subprocess.CompletedProcess(argv, statuses.get("detach", 0), "", statuses.get("detach_error", ""))
+            self.assertEqual(self.devices, [])
             # No process can take the image exclusively while hdiutil reads it.
             self.assertTrue(self.exclusive_is_refused())
             code = statuses.get(argv[1], 0)
+            if argv[1] == "attach":
+                self.devices.extend(self.attach_devices)
             return subprocess.CompletedProcess(argv, code, f"{argv[1]} output\n", "failed\n" if code else "")
         return run
 
@@ -59,12 +90,13 @@ class Verification(unittest.TestCase):
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(VERIFY.subprocess, "run", side_effect=self.fake_run(statuses)), \
                 patch.object(VERIFY.time, "sleep", side_effect=sleep or (lambda seconds: None)), \
+                patch.object(VERIFY, "open", side_effect=self.open_image, create=True), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = VERIFY.main(argv)
         return code, stdout.getvalue(), stderr.getvalue()
 
     def hdiutil_calls(self):
-        return [argv for argv in self.calls if argv[0] == "hdiutil"]
+        return [argv for argv in self.calls if argv[0] == "hdiutil" and argv[1] != "info"]
 
     def test_an_unlocked_image_is_verified_once(self):
         code, output, error = self.run_main([self.image])
@@ -82,7 +114,8 @@ class Verification(unittest.TestCase):
 
         def release(seconds):
             waits.append(seconds)
-            # hdiutil has not run while the holder had the image.
+            self.assert_no_probe_open()
+            # hdiutil verify has not run while the holder had the image.
             self.assertEqual(self.hdiutil_calls(), [])
             holder.close()
 
@@ -91,6 +124,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(waits, [VERIFY.POLL])
         self.assertIn("locked exclusively by another process", error)
         self.assertIn("generated-holder 42", error)
+        self.assertIn(["lsof", "-nP", self.image], self.calls)
         self.assertIn("was released after", error)
         self.assertEqual(self.hdiutil_calls(), [["hdiutil", "verify", self.image]])
 
@@ -103,6 +137,79 @@ class Verification(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "stayed locked exclusively for 60s(.|\n)*generated-holder 42"):
             self.run_main([self.image])
         self.assertEqual(self.hdiutil_calls(), [])
+
+    def test_verify_detaches_the_created_image_before_acquiring_the_lock(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1", "/dev/disk6", "/dev/disk6s1"]
+        holder = open(self.image, "r+b")
+        self.addCleanup(holder.close)
+        VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_EX)
+
+        def finish_detaching(_):
+            self.assert_no_probe_open()
+            self.assertTrue(self.detaching)
+            self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
+            self.devices.clear()
+            holder.close()
+
+        code, _, _ = self.run_main([self.image], sleep=finish_detaching)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.hdiutil_calls(), [
+            ["hdiutil", "detach", "/dev/disk5"], ["hdiutil", "verify", self.image],
+        ])
+
+    def test_cleanup_waits_for_the_read_only_helper_to_release_its_lock(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        holder = open(self.image, "rb")
+        self.addCleanup(holder.close)
+        VERIFY.fcntl.flock(holder, VERIFY.fcntl.LOCK_SH)
+        waits = []
+
+        def finish_detaching(seconds):
+            self.assert_no_probe_open()
+            self.assertTrue(self.detaching)
+            waits.append(seconds)
+            if self.devices:
+                self.devices.clear()
+            else:
+                holder.close()
+
+        code, _, _ = self.run_main([self.image, "--detach"], sleep=finish_detaching)
+        self.assertEqual(code, 0)
+        self.assertEqual(waits, [VERIFY.POLL, VERIFY.POLL])
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
+
+    def test_detach_that_never_finishes_fails_before_verification(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        ticks = iter([0, 30, 60])
+        with patch.object(VERIFY.time, "monotonic", side_effect=lambda: next(ticks)), \
+                self.assertRaisesRegex(SystemExit, "stayed attached for 60s"):
+            self.run_main([self.image])
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
+
+    def test_device_that_disappears_during_detach_can_still_be_listed(self):
+        def finish_detaching(_):
+            self.assertTrue(self.detaching)
+            self.devices.clear()
+
+        for statuses in (
+            {"detach": errno.ENOENT},
+            {"detach": 1, "detach_error": "hdiutil: detach failed - No such file or directory\n"},
+        ):
+            with self.subTest(statuses=statuses):
+                self.devices = ["/dev/disk5", "/dev/disk5s1"]
+                self.detaching = False
+                self.calls.clear()
+                code, _, _ = self.run_main([self.image], statuses, sleep=finish_detaching)
+                self.assertEqual(code, 0)
+                self.assertEqual(self.hdiutil_calls(), [
+                    ["hdiutil", "detach", "/dev/disk5"], ["hdiutil", "verify", self.image],
+                ])
+
+    def test_failed_detach_fails_before_verification(self):
+        self.devices = ["/dev/disk5", "/dev/disk5s1"]
+        with self.assertRaisesRegex(SystemExit, "/dev/disk5"):
+            self.run_main([self.image], {"detach": 3})
+        self.assertEqual(self.hdiutil_calls(), [["hdiutil", "detach", "/dev/disk5"]])
 
     def test_a_failed_verification_is_not_retried_or_attached(self):
         code, _, error = self.run_main([self.image, "--attach", "/generated/mount"], {"verify": 7})
@@ -120,20 +227,35 @@ class Verification(unittest.TestCase):
         ])
         self.assertIn("attach output\n", output)
 
-    def test_package_script_verifies_and_attaches_through_the_lock(self):
-        script = (Path(__file__).parents[2] / "tools/ci/package-macos.sh").read_text()
-        self.assertIn('python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"', script)
-        self.assertNotIn('hdiutil attach', script)
-        self.assertNotIn('hdiutil verify', script)
+    def test_a_failed_mount_can_still_leave_a_device_to_detach(self):
+        self.attach_devices = ["/dev/disk5", "/dev/disk5s1"]
+
+        def finish_detaching(_):
+            self.assertTrue(self.detaching)
+            self.assert_no_probe_open()
+            self.devices.clear()
+
+        code, _, _ = self.run_main([self.image, "--attach", "/generated/mount"], {"attach": 3},
+                                   sleep=finish_detaching)
+        self.assertEqual(code, 3)
+        self.assertEqual(self.hdiutil_calls()[-1], ["hdiutil", "detach", "/dev/disk5"])
+
+    def test_both_scripts_use_the_same_mount_lifecycle(self):
+        for name in ("package-macos.sh", "smoke-macos-dmg.sh"):
+            script = Path(__file__).with_name(name).read_text()
+            attach = 'python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"'
+            cleanup = "trap 'python3 tools/ci/verify-macos-dmg.py --detach"
+            self.assertLess(script.index(attach), script.index(cleanup))
+            self.assertNotIn("hdiutil attach", script)
+            self.assertNotIn("hdiutil detach", script)
 
     def test_package_script_supports_custom_dmg_path_and_logs_hdiutil_create_diagnostics(self):
         script = (Path(__file__).parents[2] / "tools/ci/package-macos.sh").read_text()
         self.assertIn('dmg="${IPTV_DMG_PATH:-$PWD/dist/Patina-$VERSION-macos-arm64.dmg}"', script)
         self.assertIn('mkdir -p "$(dirname "$dmg")"', script)
         self.assertIn('hdiutil info >&2 || true', script)
-        self.assertIn('lsof -- "$dmg" >&2 || true', script)
-
-
+        self.assertIn('if [ -e "$dmg" ]; then', script)
+        self.assertIn('lsof -nP -- "$dmg" >&2 || true', script)
 
 
 class SparkleConfiguration(unittest.TestCase):
