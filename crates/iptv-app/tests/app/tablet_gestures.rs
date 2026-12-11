@@ -132,6 +132,17 @@ fn shown(app: &Headless) -> Vec<i64> {
     found
 }
 
+/// The focused program on the short-program row, which follows the cursor
+/// once a pan commits its window.
+fn focused_short_program(screen: &nsh_testing::Screen) -> Option<i64> {
+    let title = screen
+        .layout_nodes()
+        .into_iter()
+        .find(|n| !n.hidden && n.test_id.as_deref() == Some("guide-header-program"))?
+        .text?;
+    title.text.text.strip_prefix("C3 P")?.parse().ok()
+}
+
 /// The channels the player was given, in order (a retry of the same
 /// stream is not a new one).
 type Tuned = Arc<Mutex<Vec<String>>>;
@@ -481,44 +492,53 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         "dragged back to the past: {:?}",
         shown(&app)
     );
-    step(app.press("text:Now"));
-    step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
+    let recenter = |app: &mut Headless| {
+        step(app.press("role:button[Now]"));
+        step(app.wait_for_gone("role:button[Now]", Duration::from_secs(3)));
+        step(app.wait_until(
+            "live program focused after Now",
+            Duration::from_secs(5),
+            |screen| focused_short_program(screen) == Some(0),
+        ));
+    };
+    recenter(&mut app);
 
-    // A fling (released at full speed) carries on past the finger.
-    step(app.drag("text:C1 P0", Point::new(px(-200.0), px(0.0))));
-    let lifted = shown(&app);
-    step(app.run_for(SETTLE));
-    let lifted_max = lifted.iter().copied().max();
-    step(
-        app.wait_until("fling rested programs", Duration::from_secs(5), |screen| {
-            let max = screen
-                .texts()
-                .into_iter()
-                .filter_map(|t| t.strip_prefix("C1 P")?.parse::<i64>().ok())
-                .max();
-            max.is_some() && max >= lifted_max
-        }),
-    );
-    let rested = shown(&app);
-    nothing_activated(&app, &tuned, &db, "fling");
-    assert!(
-        rested.iter().max() >= lifted.iter().max(),
-        "the fling carried on: {lifted:?} -> {rested:?}"
-    );
-    step(app.press("text:Now"));
-    step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
-
-    // A gesture the system cancels mid-drag rests where it is: no fling,
-    // no tap, no tune.
-    step(app.drag_and_hold("text:C1 P0", Point::new(px(-400.0), px(0.0))));
+    // Compare identical drags from Now. On cancel the cursor settles at
+    // the finger; on a moving release it settles in a later program.
+    let cell = "id:guide-timeline >> text:C3 P0";
+    let delta = Point::new(px(-600.0), px(0.0));
+    step(app.drag_and_hold(cell, delta));
     cancel_touches(&mut app);
-    let held = shown(&app);
+    step(app.wait_until(
+        "canceled drag committed a later program",
+        Duration::from_secs(5),
+        |screen| focused_short_program(screen).is_some_and(|n| n > 0),
+    ));
+    let canceled = focused_short_program(app.screen()).unwrap();
     step(app.drop_held());
     step(app.run_for(SETTLE));
     nothing_activated(&app, &tuned, &db, "canceled drag");
-    assert_eq!(shown(&app), held, "a canceled drag does not fling");
-    step(app.press("text:Now"));
-    step(app.wait_for_gone("text:Now", Duration::from_secs(3)));
+    assert_eq!(
+        focused_short_program(app.screen()),
+        Some(canceled),
+        "a canceled drag does not fling"
+    );
+
+    recenter(&mut app);
+    step(app.drag(cell, delta));
+    assert_eq!(
+        focused_short_program(app.screen()),
+        Some(0),
+        "the moving release has yet to commit its window"
+    );
+    step(app.run_for(SETTLE));
+    step(app.wait_until(
+        "fling committed a program beyond the canceled drag",
+        Duration::from_secs(5),
+        |screen| focused_short_program(screen).is_some_and(|n| n > canceled),
+    ));
+    nothing_activated(&app, &tuned, &db, "fling");
+    recenter(&mut app);
 
     // Keys move the focus off where a pan left it and back: the pan's
     // hold on the channel ended, so coming back to that later program
@@ -568,6 +588,7 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         video_width_of(s) >= 1280.0
     }));
     let tunes = tuned.lock().unwrap().len();
+    let tune_requests = iptv_app::main_tune_requests();
 
     // The player's channel list: a key starts a preview of the next
     // channel, and a drag on the list cancels it.
@@ -582,6 +603,11 @@ fn tablet_drags_scroll_and_pan_without_playing_or_recording() {
         Point::new(px(4.0), px(-300.0)),
     ));
     step(app.run_for(SETTLE));
+    assert_eq!(
+        iptv_app::main_tune_requests(),
+        tune_requests,
+        "the channel-list drag dispatched no tune"
+    );
     // One lock for the value and its message (two would deadlock on a
     // failure).
     let after = tuned.lock().unwrap().clone();
