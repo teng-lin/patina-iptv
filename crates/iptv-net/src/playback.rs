@@ -32,8 +32,7 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{Semaphore, oneshot, watch},
     time::Instant,
 };
@@ -45,6 +44,10 @@ use crate::{
     redirect::{self, Prepared},
 };
 
+#[cfg(test)]
+use tokio::net::TcpStream;
+
+const UPSTREAM_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_MANIFEST: usize = 2 * 1024 * 1024;
 const MAX_REQUEST: usize = 16 * 1024;
 const MAX_CONNECTIONS: usize = 12;
@@ -247,6 +250,8 @@ struct ExternalNetwork {
 }
 
 struct Session {
+    #[cfg(test)]
+    memory_manifest_slots: Option<Semaphore>,
     lan: bool,
     cast_peer: Option<IpAddr>,
     requests: Arc<std::sync::atomic::AtomicU64>,
@@ -909,7 +914,16 @@ impl PlaybackRelay {
         ))
         .map_err(io_error)?;
         listener.set_nonblocking(true).map_err(io_error)?;
-        let proxy = format!("http://{}", listener.local_addr().map_err(io_error)?);
+        let local = listener.local_addr().map_err(io_error)?;
+        let proxy = format!("http://{local}");
+        #[cfg(test)]
+        let mut memory = crate::test_transport::listens_to(&root).then(|| {
+            assert!(
+                INLINE_RELAY_RUNTIME.with(std::cell::Cell::get),
+                "in-memory HTTP needs an inline relay"
+            );
+            crate::test_transport::Listener::bind(local.port())
+        });
         let path = format!("/{token}/");
         let prefix = format!("{proxy}{path}");
         let cookies = Arc::new(OriginCookies {
@@ -926,7 +940,7 @@ impl PlaybackRelay {
                 .cookie_provider(cookies.clone())
                 .no_proxy()
                 .connect_timeout(Duration::from_secs(8))
-                .read_timeout(Duration::from_secs(15)))
+                .read_timeout(UPSTREAM_READ_TIMEOUT))
         };
         let client = crate::system_dns(builder()?)
             .build()
@@ -970,6 +984,8 @@ impl PlaybackRelay {
         let requests = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let cast_dash = cast.is_some_and(|network| network.format == CastRelayFormat::Dash);
         let session = Arc::new(Session {
+            #[cfg(test)]
+            memory_manifest_slots: memory.as_ref().map(|_| Semaphore::new(2)),
             requests: requests.clone(),
             lan: cast.is_some(),
             cast_peer: cast.and_then(|network| network.peer),
@@ -1032,7 +1048,13 @@ impl PlaybackRelay {
                         let _ = reply.send(());
                     }
                     Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
-                    connection = listener.accept(), if tasks.len() < MAX_CONNECTIONS => {
+                    connection = async {
+                        #[cfg(test)]
+                        if let Some(memory) = &mut memory {
+                            return memory.accept().await.map(|socket| (RelaySocket::Memory(socket), local));
+                        }
+                        listener.accept().await.map(|(socket, remote)| (RelaySocket::Tcp(socket), remote))
+                    }, if tasks.len() < MAX_CONNECTIONS => {
                         let Ok((socket, remote)) = connection else {
                         tokio::time::sleep(Duration::from_millis(50)).await;
                         continue;
@@ -1040,12 +1062,20 @@ impl PlaybackRelay {
                         if session.cast_peer.is_some_and(|peer| peer != remote.ip()) { continue; }
                         if session.lan && session.cast_peer.is_none()
                             && !matches!(remote.ip(), IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() || ip.is_loopback()) { continue; }
-                        #[cfg(any(test, feature = "test-support"))]
-                        if INLINE_RELAY_RUNTIME.with(|flag| flag.get()) {
-                            let _ = socket.set_nodelay(true);
-                        }
                         let session = session.clone();
-                        tasks.spawn(async move { let _ = serve(socket, &session).await; });
+                        match socket {
+                            RelaySocket::Tcp(socket) => {
+                                #[cfg(any(test, feature = "test-support"))]
+                                if INLINE_RELAY_RUNTIME.with(|flag| flag.get()) {
+                                    let _ = socket.set_nodelay(true);
+                                }
+                                tasks.spawn(async move { let _ = serve(socket, &session).await; });
+                            }
+                            #[cfg(test)]
+                            RelaySocket::Memory(socket) => {
+                                tasks.spawn(async move { let _ = serve(socket, &session).await; });
+                            }
+                        }
                     }
                 }
             }
@@ -1303,6 +1333,16 @@ fn apply_hls_directives(url: &mut Url, query: &str) -> Result<(), FetchError> {
 }
 
 impl Session {
+    fn manifest_slots(&self) -> &Semaphore {
+        // A paused soak must not wait on a permit held by another test's runtime.
+        #[cfg(test)]
+        if let Some(slots) = &self.memory_manifest_slots {
+            return slots;
+        }
+        static MANIFESTS: OnceLock<Semaphore> = OnceLock::new();
+        MANIFESTS.get_or_init(|| Semaphore::new(2))
+    }
+
     fn observe_non_dash_source(&self, request: Option<u64>) -> io::Result<()> {
         if let Some(request) = request {
             self.dash_root
@@ -1328,7 +1368,16 @@ impl Session {
     }
 }
 
-async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
+enum RelaySocket {
+    Tcp(tokio::net::TcpStream),
+    #[cfg(test)]
+    Memory(tokio::io::DuplexStream),
+}
+
+async fn serve(
+    mut socket: impl AsyncRead + AsyncWrite + Unpin,
+    session: &Session,
+) -> io::Result<()> {
     let request = read_request(&mut socket, session).await?;
     let mut lines = request.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split_whitespace();
@@ -1690,14 +1739,10 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
     if hls || dash {
         // Across all player surfaces, at most two manifests are buffered or
         // being sent. Slow consumers cannot multiply the per-manifest budget.
-        static MANIFESTS: OnceLock<Semaphore> = OnceLock::new();
-        let _permit = tokio::time::timeout_at(
-            body_deadline,
-            MANIFESTS.get_or_init(|| Semaphore::new(2)).acquire(),
-        )
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Manifest deadline"))?
-        .map_err(|_| io::Error::other("Playback transport closed"))?;
+        let _permit = tokio::time::timeout_at(body_deadline, session.manifest_slots().acquire())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Manifest deadline"))?
+            .map_err(|_| io::Error::other("Playback transport closed"))?;
         let collected = tokio::time::timeout_at(body_deadline, async {
             let mut body = first.to_vec();
             if body.len() > MAX_MANIFEST {
@@ -1839,6 +1884,10 @@ async fn serve(mut socket: TcpStream, session: &Session) -> io::Result<()> {
 }
 
 async fn fetch(session: &Session, prepared: &Prepared) -> Option<reqwest::Response> {
+    #[cfg(test)]
+    if let Some(response) = crate::test_transport::get(&prepared.url, UPSTREAM_READ_TIMEOUT).await {
+        return response.ok();
+    }
     match redirect::execute(
         &session.client,
         &session.public_client,
@@ -1912,7 +1961,7 @@ fn response_head(response: &reqwest::Response) -> String {
 
 async fn stream_response(
     session: &Session,
-    socket: &mut TcpStream,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     mut response: reqwest::Response,
     first: &[u8],
     length: Option<u64>,
@@ -2019,7 +2068,7 @@ fn relay_port(session: &Session) -> &str {
 
 async fn send_manifest(
     session: &Session,
-    socket: &mut TcpStream,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     head_only: bool,
     mime: &str,
     body: &[u8],
@@ -2038,7 +2087,7 @@ async fn send_manifest(
 
 async fn serve_dash_clock(
     session: &Session,
-    socket: &mut TcpStream,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     mut response: reqwest::Response,
     deadline: Instant,
 ) -> io::Result<()> {
@@ -2130,7 +2179,11 @@ fn classify(first: &[u8]) -> Manifest {
     }
 }
 
-async fn send_bytes(session: &Session, socket: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
+async fn send_bytes(
+    session: &Session,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    bytes: &[u8],
+) -> io::Result<()> {
     let result = tokio::time::timeout(Duration::from_secs(15), socket.write_all(bytes)).await;
     #[cfg(any(test, feature = "test-support"))]
     if result.is_err() {
@@ -2216,7 +2269,10 @@ fn admit(head: &[u8], proxy: &str, capability: &str, cast: bool) -> Admission {
 
 /// The request head of a connection that asks for the capability
 /// (`admit`); an error for every other, which closes it unanswered.
-async fn read_request(socket: &mut TcpStream, session: &Session) -> io::Result<String> {
+async fn read_request(
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    session: &Session,
+) -> io::Result<String> {
     let refused = || io::Error::other("Invalid local request");
     let accepted = tokio::time::Instant::now();
     let mut admitted = false;
@@ -2249,7 +2305,7 @@ async fn read_request(socket: &mut TcpStream, session: &Session) -> io::Result<S
 
 async fn answer(
     session: &Session,
-    socket: &mut TcpStream,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     head_only: bool,
     status: u16,
     body: &[u8],
@@ -2268,7 +2324,7 @@ async fn answer(
 
 async fn external_failure(
     session: &Session,
-    socket: &mut TcpStream,
+    socket: &mut (impl AsyncRead + AsyncWrite + Unpin),
     response: &reqwest::Response,
     head_only: bool,
 ) -> io::Result<()> {

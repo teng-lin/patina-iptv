@@ -67,6 +67,10 @@ struct Buffer {
     last_media_at: Option<tokio::time::Instant>,
     /// Current allowed inter-arrival gap (TS burst cadence or HLS playlist allowance).
     allowed_gap: Duration,
+    /// Gap allowance when the last media arrived, before any later empty reloads.
+    last_media_gap: Duration,
+    /// Whether this receive attempt found an HLS segment to download.
+    hls_segment_requested: bool,
     ended: Option<Failure>,
     readers: BTreeMap<u64, u64>,
     reader_id: u64,
@@ -366,6 +370,31 @@ async fn receive_with_retries(
     receive_with_retries_using(sink, state, port, &mut upstream).await
 }
 
+#[derive(Clone, Copy)]
+struct LateHlsRetry {
+    playlist_deadline: tokio::time::Instant,
+    failure_deadline: tokio::time::Instant,
+}
+
+impl LateHlsRetry {
+    async fn expire(self, shared: &Shared, received: u64) {
+        tokio::time::sleep_until(self.playlist_deadline).await;
+        let downloading = {
+            let buffer = shared.lock();
+            buffer.received == received && buffer.hls_segment_requested
+        };
+        if downloading && self.playlist_deadline < self.failure_deadline {
+            // The playlist published a segment in time. It now has its usual
+            // fetch budget, subject to the consecutive failure deadline.
+            tokio::time::sleep_until(self.failure_deadline).await;
+        }
+        if shared.lock().received > received {
+            // The retry became a live read. Normal stream deadlines apply.
+            std::future::pending().await
+        }
+    }
+}
+
 async fn receive_with_retries_using(
     sink: &mut Fanout,
     state: &mut CaptureState,
@@ -373,24 +402,73 @@ async fn receive_with_retries_using(
     upstream: &mut impl LiveReceive,
 ) -> Result<(), Failure> {
     let mut received = 0;
+    let mut failing_since = None;
+    let mut late_retry: Option<LateHlsRetry> = None;
+    let mut late_recovery = false;
     let mut out_of_window_reopen_used = false;
     let started_at = tokio::time::Instant::now();
     loop {
         let attempt_started = tokio::time::Instant::now();
-        let result = upstream.receive(sink, state).await;
-        let (now, last_media_at) = {
+        let recovery = late_retry.take().map(|retry| {
+            sink.shared.lock().hls_segment_requested = false;
+            (retry, sink.shared.clone())
+        });
+        let result = {
+            let receive = upstream.receive(sink, state);
+            if let Some((retry, shared)) = recovery {
+                if attempt_started >= retry.playlist_deadline {
+                    return Err(Failure::Network);
+                }
+                tokio::select! {
+                    biased;
+                    () = retry.expire(&shared, received) => return Err(Failure::Network),
+                    result = receive => result,
+                }
+            } else {
+                receive.await
+            }
+        };
+        let (now, last_media_at, last_media_gap) = {
             let buffer = sink.shared.lock();
-            (buffer.received, buffer.last_media_at)
+            (buffer.received, buffer.last_media_at, buffer.last_media_gap)
         };
         let made_progress = now > received;
         if made_progress {
             received = now;
+            failing_since = None;
+            late_recovery = false;
             out_of_window_reopen_used = false;
         }
-        let quiet_since = last_media_at.unwrap_or(started_at);
+        let failed_at = tokio::time::Instant::now();
+        let quiet_for = failed_at - last_media_at.unwrap_or(started_at);
+        let failing_since = *failing_since.get_or_insert(failed_at);
         let rate_aborted = state.take_rate_aborted();
-        let within_window = quiet_since.elapsed() < RETRY_WINDOW;
-        let out_of_window_reopen = !within_window && rate_aborted && !out_of_window_reopen_used;
+        let within_window = quiet_for < RETRY_WINDOW;
+        let failure_remaining = RETRY_WINDOW.saturating_sub(failed_at - failing_since);
+        let out_of_window_reopen = !within_window
+            && rate_aborted
+            && !out_of_window_reopen_used
+            && (!late_recovery || !failure_remaining.is_zero());
+        if out_of_window_reopen && late_recovery {
+            // An announced segment can still stall. Its proactive reopen
+            // shares the same failure budget as the late retry that found it.
+            let deadline = failed_at + failure_remaining;
+            late_retry = Some(LateHlsRetry {
+                playlist_deadline: deadline,
+                failure_deadline: deadline,
+            });
+        } else if !within_window && !rate_aborted && state.is_live_hls() {
+            // A late HLS reload can fail within the last media's publication
+            // allowance. Keep that deadline and the consecutive failure budget.
+            let remaining = last_media_gap.saturating_sub(quiet_for);
+            if !remaining.is_zero() && !failure_remaining.is_zero() {
+                late_recovery = true;
+                late_retry = Some(LateHlsRetry {
+                    playlist_deadline: failed_at + remaining.min(failure_remaining),
+                    failure_deadline: failed_at + failure_remaining,
+                });
+            }
+        }
         let retry = matches!(result, Err(Failure::Network | Failure::Gap))
             // A first segment that fails ends the input, so its strikes can
             // send the stream to the provider's own transport.
@@ -400,7 +478,7 @@ async fn receive_with_retries_using(
             // playlist wait (which can be close to RETRY_WINDOW); reset only
             // when whole media packets arrive so repeated prefix-then-trickle
             // attempts cannot retry forever.
-            && (within_window || out_of_window_reopen);
+            && (within_window || out_of_window_reopen || late_retry.is_some());
         if !retry {
             return result;
         }
@@ -434,8 +512,12 @@ async fn receive_with_retries_using(
         } else if immediate {
             log::info!("iptv live input {port}: the provider ended the response; reopening");
         } else {
+            let retry_at = tokio::time::Instant::now() + RETRY_DELAY;
+            if late_retry.is_some_and(|retry| retry.playlist_deadline <= retry_at) {
+                return result;
+            }
             log::info!("iptv live input {port}: a provider request failed; retrying");
-            tokio::time::sleep(RETRY_DELAY).await;
+            tokio::time::sleep_until(retry_at).await;
         }
     }
 }
@@ -498,6 +580,9 @@ impl Sink for Fanout {
     fn checks_live_rate(&self) -> bool {
         true
     }
+    fn hls_segment_requested(&mut self) {
+        self.shared.lock().hls_segment_requested = true;
+    }
     fn segment_complete(&mut self) {
         self.partial = false;
         if let Some(validated) = self.validated.take() {
@@ -557,6 +642,7 @@ impl Sink for Fanout {
             buffer.bytes += chunk.len();
             buffer.received += chunk.len() as u64;
             buffer.last_media_at = Some(tokio::time::Instant::now());
+            buffer.last_media_gap = buffer.allowed_gap;
             buffer.chunks.push_back((sequence, Arc::from(chunk)));
             while buffer.bytes > BUFFER {
                 let (_, removed) = buffer.chunks.pop_front().expect("nonempty buffer");

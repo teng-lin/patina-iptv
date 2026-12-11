@@ -1,24 +1,22 @@
 //! Seeded virtual-time randomized fault soak for live playback ingestion.
 //!
 //! Exercises the real `LiveInput` + `PlaybackRelay` + `TsRateMonitor` /
-//! `HlsRateMonitor` + `receive_with_retries` pipeline over loopback HTTP on
+//! `HlsRateMonitor` + `receive_with_retries` pipeline over in-memory HTTP on
 //! tokio's paused virtual clock (`start_paused = true`), across 10–30 virtual
 //! minutes of randomized faults, checking all six invariants continuously.
 
 use std::collections::VecDeque;
 use std::io;
-use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::time::Instant;
 
 use super::{LiveInput, LiveReader};
 use crate::playback::{PlaybackPolicy, use_inline_relay_runtime};
-use crate::recording::Failure;
+use crate::{recording::Failure, test_transport::Listener};
 
 /// Fixed seeds run on every CI invocation across all transport/recording/limit
 /// combinations.
@@ -104,8 +102,8 @@ impl FaultKind {
     /// reaches the player-side reader.
     ///
     /// Reasons:
-    /// - `ProviderClose`: TS reopens immediately (0 s backoff) or after 2 s `RETRY_DELAY`; 6 s covers reconnect + first chunk.
-    /// - `Http502_503Burst` / `RefusedOpenBurst`: `RETRY_DELAY = 2 s` retry cadence + reconnect; 10 s gives comfortable margin.
+    /// - `ProviderClose`: TS reopens immediately (0 s backoff) or after 1 s `RETRY_DELAY`; 6 s covers reconnect + first chunk.
+    /// - `Http502_503Burst` / `RefusedOpenBurst`: `RETRY_DELAY = 1 s` retry cadence + reconnect; 10 s gives comfortable margin.
     /// - `SlowFirstByte`: completes once headers arrive or reopens within `segment_stall_limit`; 12 s covers one segment.
     /// - `Trickle`: once the fault ends, either the existing connection resumes
     ///   full rate immediately or an in-place reopen completes within
@@ -115,7 +113,7 @@ impl FaultKind {
     ///   8 s TS-HLS monitor reopens it; 18 s covers the worst case when the
     ///   30 s proactive floor held.
     /// - `HlsPlaylistStalled`: playlist poll interval is `target_duration / 2 = 2 s` + 4 s segment fetch; 10 s covers reload + delivery.
-    /// - `HlsSegmentSkipped`: `Failure::Gap` triggers `RETRY_DELAY = 2 s` + playlist reload + segment fetch; 10 s covers recovery.
+    /// - `HlsSegmentSkipped`: `Failure::Gap` triggers `RETRY_DELAY = 1 s` + playlist reload + segment fetch; 10 s covers recovery.
     fn recovery_bound(self) -> Duration {
         match self {
             Self::Healthy | Self::BitrateDrop { .. } | Self::BurstyHealthy { .. } => {
@@ -417,79 +415,72 @@ impl Drop for ConnGuard {
 }
 
 /// Sleeps for `dur` while immediately waking with `false` if the peer closes
-/// the TCP socket (so `ConnGuard` drops before any replacement connection).
-async fn sleep_or_closed(socket: &mut tokio::net::TcpStream, dur: Duration) -> bool {
-    let sleep = tokio::time::sleep(dur);
-    tokio::pin!(sleep);
-    let mut buf = [0u8; 16];
-    loop {
-        tokio::select! {
-            _ = &mut sleep => return true,
-            res = socket.readable() => {
-                match res {
-                    Ok(()) => match socket.try_read(&mut buf) {
-                        Ok(0) => return false,
-                        Ok(_) => {}
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                        Err(_) => return false,
-                    },
-                    Err(_) => return false,
-                }
-            }
+/// the stream (so `ConnGuard` drops before any replacement connection).
+async fn sleep_or_closed(socket: &mut DuplexStream, dur: Duration) -> bool {
+    let mut byte = [0];
+    tokio::select! {
+        biased;
+        result = socket.read(&mut byte) => {
+            assert!(!matches!(result, Ok(1)), "unexpected data after the request headers");
+            false
         }
+        _ = tokio::time::sleep(dur) => true,
     }
 }
 
-async fn spawn_provider(state: Arc<ProviderState>) -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let addr = listener.local_addr().unwrap();
+fn spawn_provider(state: Arc<ProviderState>) -> (String, tokio::task::JoinHandle<()>) {
+    const PORT: u16 = 1;
+    let mut listener = Listener::bind(PORT);
     let path = match state.schedule.transport {
         Transport::Ts => "/live.ts",
         Transport::Hls => "/live.m3u8",
     };
-    let url = format!("http://{addr}{path}");
+    let url = format!("http://127.0.0.1:{PORT}{path}");
     let handle = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
         loop {
-            let Ok((mut socket, _)) = listener.accept().await else {
-                break;
-            };
-            let _ = socket.set_nodelay(true);
-            let st = state.clone();
-            tokio::spawn(async move {
-                let _ = handle_conn(&mut socket, st).await;
-            });
+            tokio::select! {
+                Some(result) = connections.join_next() => result.expect("synthetic provider connection"),
+                socket = listener.accept() => {
+                    let Ok(mut socket) = socket else { break };
+                    let state = state.clone();
+                    connections.spawn(async move {
+                        let _ = handle_conn(&mut socket, state).await;
+                    });
+                }
+            }
         }
     });
     (url, handle)
 }
 
-async fn handle_conn(
-    socket: &mut tokio::net::TcpStream,
-    state: Arc<ProviderState>,
-) -> io::Result<()> {
+async fn stop_provider(server: tokio::task::JoinHandle<()>) {
+    server.abort();
+    if let Err(error) = server.await
+        && error.is_panic()
+    {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+async fn request_path(socket: &mut DuplexStream) -> io::Result<String> {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         head.push(socket.read_u8().await?);
         if head.len() > 8192 {
-            return Ok(());
+            return Err(io::ErrorKind::InvalidData.into());
         }
     }
-    let req_line = String::from_utf8_lossy(&head);
-    let path = req_line
+    String::from_utf8_lossy(&head)
         .lines()
         .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .unwrap_or("/");
+        .and_then(|line| line.split_whitespace().nth(1))
+        .map(str::to_owned)
+        .ok_or(io::ErrorKind::InvalidData.into())
+}
 
-    // Give a just-closed peer socket a brief chance to observe FIN and drop its
-    // ConnGuard on loopback when FIN and new SYN arrive in the same epoll batch;
-    // a genuinely open peer stays active past this window and still trips 429.
-    for _ in 0..20 {
-        if state.active.load(Ordering::SeqCst) < state.schedule.limit {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+async fn handle_conn(socket: &mut DuplexStream, state: Arc<ProviderState>) -> io::Result<()> {
+    let path = request_path(socket).await?;
 
     let now_active = state.active.fetch_add(1, Ordering::SeqCst) + 1;
     let _guard = ConnGuard {
@@ -574,11 +565,11 @@ async fn handle_conn(
 
     match state.schedule.transport {
         Transport::Ts => handle_ts(socket, &state).await,
-        Transport::Hls => handle_hls(socket, path, &state).await,
+        Transport::Hls => handle_hls(socket, &path, &state).await,
     }
 }
 
-async fn handle_ts(socket: &mut tokio::net::TcpStream, state: &ProviderState) -> io::Result<()> {
+async fn handle_ts(socket: &mut DuplexStream, state: &ProviderState) -> io::Result<()> {
     let opened_at = Instant::now();
     state.ts_opens.lock().unwrap().push(opened_at);
     let opened_s = opened_at.saturating_duration_since(state.origin).as_secs();
@@ -649,7 +640,6 @@ async fn handle_ts(socket: &mut tokio::net::TcpStream, state: &ProviderState) ->
             if socket.write_all(&chunk).await.is_err() {
                 return Ok(());
             }
-            tokio::task::yield_now().await;
             if !sleep_or_closed(socket, Duration::from_secs(actual_burst)).await {
                 return Ok(());
             }
@@ -686,9 +676,6 @@ async fn handle_ts(socket: &mut tokio::net::TcpStream, state: &ProviderState) ->
         if socket.write_all(&chunk).await.is_err() {
             return Ok(());
         }
-        // Yield once so PlaybackRelay and LiveInput can read the loopback
-        // TCP segment before virtual time advances to the next 100 ms tick.
-        tokio::task::yield_now().await;
         if !sleep_or_closed(socket, Duration::from_millis(sleep_ms)).await {
             return Ok(());
         }
@@ -696,7 +683,7 @@ async fn handle_ts(socket: &mut tokio::net::TcpStream, state: &ProviderState) ->
 }
 
 async fn handle_hls(
-    socket: &mut tokio::net::TcpStream,
+    socket: &mut DuplexStream,
     path: &str,
     state: &ProviderState,
 ) -> io::Result<()> {
@@ -784,8 +771,8 @@ async fn handle_hls(
             "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {total_bytes}\r\nConnection: close\r\n\r\n"
         );
         socket.write_all(hdr.as_bytes()).await?;
-        let hold_secs = ev.end_s.saturating_sub(now_s).max(1);
-        if !sleep_or_closed(socket, Duration::from_secs(hold_secs)).await {
+        let end = state.origin + Duration::from_secs(ev.end_s);
+        if !sleep_or_closed(socket, end.saturating_duration_since(Instant::now())).await {
             return Ok(());
         }
         let mut data = Vec::with_capacity(total_bytes);
@@ -801,8 +788,8 @@ async fn handle_hls(
     );
     socket.write_all(hdr.as_bytes()).await?;
 
-    let trickle_rate = active_events.iter().find_map(|e| match e.kind {
-        FaultKind::Trickle { rate_pct } => Some(rate_pct),
+    let trickle = active_events.iter().find_map(|ev| match ev.kind {
+        FaultKind::Trickle { rate_pct } => Some((rate_pct, ev.end_s)),
         _ => None,
     });
     let close_mid = active_events
@@ -820,7 +807,8 @@ async fn handle_hls(
         return Ok(());
     }
 
-    if let Some(rate_pct) = trickle_rate {
+    if let Some((rate_pct, end_s)) = trickle {
+        let fault_end = state.origin + Duration::from_secs(end_s);
         // Pace segment delivery at `rate_pct%` of real time (4 s / (pct/100)).
         let pct = (rate_pct as u64).max(2);
         let target_ms = (HLS_SEG_SECS * 1000 * 100) / pct;
@@ -834,12 +822,12 @@ async fn handle_hls(
                 return Ok(());
             }
             off = end;
-            let still_trickling = state
-                .schedule
-                .active_faults_at(state.elapsed_s())
-                .iter()
-                .any(|f| matches!(f, FaultKind::Trickle { .. }));
-            if still_trickling && !sleep_or_closed(socket, Duration::from_millis(step_ms)).await {
+            // The fault can't hold the remainder of the segment past its
+            // scheduled end, even when an individual trickle step is long.
+            let delay = fault_end
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(step_ms));
+            if off < data.len() && !delay.is_zero() && !sleep_or_closed(socket, delay).await {
                 return Ok(());
             }
         }
@@ -964,7 +952,6 @@ fn test_policy() -> PlaybackPolicy {
 
 async fn run_soak_scenario(seed: u64, transport: Transport, limit: usize, with_recording: bool) {
     crate::test_log::install();
-    let _clock = super::tests::pace_socket_clock();
     let _inline = use_inline_relay_runtime();
     let schedule = SoakSchedule::generate(seed, transport, limit);
     eprintln!(
@@ -988,9 +975,7 @@ async fn run_soak_scenario(seed: u64, transport: Transport, limit: usize, with_r
         hls_applied_skips: Mutex::new(Vec::new()),
     });
 
-    let (url, server) = spawn_provider(provider_state.clone()).await;
-    // Let the provider task register its accept future before virtual time can auto-advance.
-    tokio::task::yield_now().await;
+    let (url, server) = spawn_provider(provider_state.clone());
     let input = LiveInput::start(&url, &[], test_policy())
         .await
         .unwrap_or_else(|e| panic!("seed={seed:#018x} initial LiveInput::start failed: {e:?}"));
@@ -1251,8 +1236,8 @@ async fn run_soak_scenario(seed: u64, transport: Transport, limit: usize, with_r
 
     drop(player_reader);
     drop(rec_reader);
-    server.abort();
     input.shutdown().await;
+    stop_provider(server).await;
 }
 
 fn fresh_seed() -> u64 {
@@ -1305,4 +1290,137 @@ async fn seeded_soak_fresh_random_seed() {
     let limit = if (seed >> 1) & 1 == 0 { 1 } else { 2 };
     let with_recording = (seed >> 2) & 1 == 0;
     run_soak_scenario(seed, transport, limit, with_recording).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_hls_recovers_when_a_late_playlist_reload_fails() {
+    check_late_playlist_failure(PlaylistAfterFailure::Rolled).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_hls_retry_stops_polling_at_the_original_deadline() {
+    check_late_playlist_failure(PlaylistAfterFailure::Unchanged).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaylistAfterFailure {
+    Rolled,
+    Unchanged,
+}
+
+async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
+    let _inline = use_inline_relay_runtime();
+    let mut provider = Listener::bind(1);
+    let (reload_held, held) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let (retried, retry_seen) = tokio::sync::oneshot::channel();
+    let fresh = make_filler_packet(0, 2);
+    let continued = make_filler_packet(0, 3);
+    let server = tokio::spawn(async move {
+        const UNAVAILABLE: &[u8] =
+            b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let mut hold = Some((reload_held, released));
+        let mut retried = Some(retried);
+        let mut offline = false;
+        let origin = Instant::now();
+        while let Ok(mut socket) = provider.accept().await {
+            let path = request_path(&mut socket).await.unwrap();
+            offline |= path == "/seg4.ts";
+            if offline {
+                socket.write_all(UNAVAILABLE).await.unwrap();
+                continue;
+            }
+            if path == "/live.m3u8"
+                && hold.is_none()
+                && let Some(retried) = retried.take()
+            {
+                let _ = retried.send(());
+            }
+            let body = match path.as_str() {
+                "/live.m3u8" if hold.is_none() && after_failure == PlaylistAfterFailure::Rolled => {
+                    // Keep polling past the first failure budget after seq 2 arrives.
+                    if origin.elapsed() < Duration::from_secs(63) {
+                        b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:2\n#EXTINF:4,\nseg2.ts\n".to_vec()
+                    } else {
+                        // A long advertised target must not keep retrying a failed request.
+                        b"#EXTM3U\n#EXT-X-TARGETDURATION:3600\n#EXT-X-MEDIA-SEQUENCE:3\n#EXTINF:4,\nseg3.ts\n#EXTINF:4,\nseg4.ts\n".to_vec()
+                    }
+                }
+                "/live.m3u8" if hold.is_some() && origin.elapsed() >= Duration::from_secs(28) => {
+                    let (held, released) = hold.take().unwrap();
+                    held.send(()).unwrap();
+                    released.await.unwrap();
+                    socket.write_all(UNAVAILABLE).await.unwrap();
+                    continue;
+                }
+                "/live.m3u8" => {
+                    b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4,\nseg0.ts\n".to_vec()
+                }
+                "/seg0.ts" => make_filler_packet(0, 0).to_vec(),
+                "/seg2.ts" => {
+                    // The playlist announced seq 2 in time. Its body arrives
+                    // after the old playlist deadline at 34 s.
+                    tokio::time::sleep_until(origin + Duration::from_secs(35)).await;
+                    fresh.to_vec()
+                }
+                "/seg3.ts" => continued.to_vec(),
+                _ => panic!("unexpected synthetic request {path}"),
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+        }
+    });
+    let input = LiveInput::start("http://127.0.0.1:1/live.m3u8", &[], test_policy())
+        .await
+        .unwrap();
+    let mut reader = input.subscribe();
+
+    tokio::time::timeout(Duration::from_secs(30), held)
+        .await
+        .expect("the input asks for the held playlist before its retry window ends")
+        .unwrap();
+    // The response lands after the 30 s generic retry window, within the
+    // playlist's 34 s stall allowance. The next playlist has rolled past seq 1.
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert!(input.is_running());
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), retry_seen)
+        .await
+        .expect("the live input requests the playlist again after the late 503")
+        .unwrap();
+    if after_failure == PlaylistAfterFailure::Unchanged {
+        let ended = tokio::time::timeout(Duration::from_secs(3), reader.next())
+            .await
+            .expect("the in-flight retry respects the last media's publication deadline");
+        assert_eq!(ended, Err(Failure::Network));
+        input.shutdown().await;
+        stop_provider(server).await;
+        return;
+    }
+    let chunk = tokio::time::timeout(Duration::from_secs(5), reader.next())
+        .await
+        .expect("the announced segment gets its fetch budget")
+        .expect("the live input survives the failed reload and missing segment");
+    assert_eq!(&*chunk, &fresh);
+
+    let chunk = tokio::time::timeout(Duration::from_secs(31), reader.next())
+        .await
+        .expect("the recovered input keeps polling")
+        .expect("receiving fresh media released the late retry deadline");
+    assert_eq!(&*chunk, &continued);
+
+    // After that segment the provider returns 503 for every request.
+    let recovered_at = Instant::now();
+    let ended = tokio::time::timeout(Duration::from_secs(32), reader.next())
+        .await
+        .expect("a long advertised target cannot extend repeated 503s");
+    assert_eq!(ended, Err(Failure::Network));
+    assert!(recovered_at.elapsed() >= Duration::from_secs(30));
+
+    input.shutdown().await;
+    stop_provider(server).await;
 }
