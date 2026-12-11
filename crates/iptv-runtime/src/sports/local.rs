@@ -25,7 +25,7 @@ pub(super) fn project_with_fixtures<E>(
     retrieval: &Retrieval<'_>,
     league_enabled: impl Fn(&str) -> bool,
     mut dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
-) -> Result<(SportsSnapshot, Vec<SportsChannel>), E> {
+) -> Result<(SportsSnapshot, Vec<SportsChannel>, Vec<SportsOption>), E> {
     let coverage = if evidence.complete {
         GuideCoverage::Complete
     } else if evidence.stale {
@@ -39,25 +39,11 @@ pub(super) fn project_with_fixtures<E>(
         ..Default::default()
     };
     let mut events = BTreeMap::new();
+    let mut paused_choices = Vec::new();
     for airing in evidence.airings {
         let Some(airing_interval) = Interval::new(airing.from, airing.to) else {
             continue;
         };
-        // Explicit paused leagues can otherwise fall through to a generic guide event.
-        let paused = |label| matches!(label, directory::GuideLeague::Competition(league) if !league_enabled(league.key));
-        let paused_title = |text: &str| {
-            let folded = directory::fold_matchup(text);
-            let title = directory::strip_title_markers(&folded);
-            let title = directory::strip_new_league_prefix(title);
-            directory::title_league(title).is_some_and(|(league, _)| paused(league))
-        };
-        let category = iptv_search::fold(&airing.category);
-        if paused_title(&airing.title)
-            || airing.sub_title.as_deref().is_some_and(paused_title)
-            || directory::category_league(&category).is_some_and(paused)
-        {
-            continue;
-        }
         let local = from_guide(&airing, airing_interval, now);
         let local_event = local.as_ref().map(|(event, _)| event.key.clone());
         let found = retrieval.find(
@@ -115,15 +101,29 @@ pub(super) fn project_with_fixtures<E>(
                 (event, kind, None)
             }
         };
-        if !league_enabled(&event.league.0) {
+        let enabled = league_enabled(&event.league.0);
+        if enabled {
+            // Explicit paused leagues can otherwise fall through to a generic match.
+            if directory::has_paused_competition(
+                &airing.title,
+                airing.sub_title.as_deref(),
+                &airing.category,
+                &league_enabled,
+            ) {
+                continue;
+            }
+            if snapshot.options.len() >= MAX_DISCOVERY {
+                snapshot.coverage = GuideCoverage::Unknown;
+                break;
+            }
+            if fixture.as_ref().is_none_or(|proof| !proof.direct) {
+                insert(&mut events, event.clone());
+            }
+        } else if kind != AiringKind::FirstRun
+            || event.participants.len() != 2
+            || paused_choices.len() >= MAX_DISCOVERY
+        {
             continue;
-        }
-        if snapshot.options.len() >= MAX_DISCOVERY {
-            snapshot.coverage = GuideCoverage::Unknown;
-            break;
-        }
-        if fixture.as_ref().is_none_or(|proof| !proof.direct) {
-            insert(&mut events, event.clone());
         }
         let dismissal = SportsDismissal {
             channel: airing.channel.clone(),
@@ -154,7 +154,15 @@ pub(super) fn project_with_fixtures<E>(
             initially_confirmed: false,
         };
         let option = option(kind, airing, proof, now, &mut dismissed)?;
-        snapshot.options.push(option);
+        if enabled {
+            snapshot.options.push(option);
+        } else if matches!(
+            option.option.status,
+            WatchStatus::Confirmed | WatchStatus::Restricted
+        ) {
+            // A paused airing can rule out a broadcaster hint for an enabled fixture.
+            paused_choices.push(option);
+        }
     }
     for channel in evidence.channels.iter().filter(|channel| channel.unlisted) {
         // A channel label by itself can aid discovery when no listing is
@@ -201,7 +209,7 @@ pub(super) fn project_with_fixtures<E>(
             )
         })
         .collect();
-    Ok((snapshot, evidence.channels))
+    Ok((snapshot, evidence.channels, paused_choices))
 }
 
 pub(super) fn channel_hint(

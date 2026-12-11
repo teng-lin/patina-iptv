@@ -356,7 +356,7 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         case.id
     );
     let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
-    let (mut snapshot, channels) = local::project_with_fixtures(
+    let (mut snapshot, channels, _) = local::project_with_fixtures(
         case.evidence(now),
         window,
         now,

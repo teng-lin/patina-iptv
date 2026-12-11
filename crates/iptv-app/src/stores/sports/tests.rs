@@ -1,13 +1,14 @@
 use super::{
     AgendaAction, Choice, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, OpenEventFrom, Pane, PlaybackIntent, ReminderEdit, Scores, Snapshot, SportsControl,
-    SportsFollow, SportsFollows, SportsStore,
+    Hooks, OpenEventFrom, OptionAction, Pane, PlaybackIntent, ReminderEdit, Scores, Snapshot,
+    SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
     live::Identity,
     sports::{
-        Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, WatchOption, WatchStatus,
+        BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
+        WatchOption, WatchStatus,
         reminders::{Delivery, Reminder, ReminderKey},
     },
 };
@@ -71,6 +72,49 @@ fn with_store(hooks: Hooks, exercise: impl FnOnce(SportsStore)) {
         exercise(store);
     });
     owner.dispose();
+}
+
+#[test]
+fn manage_hidden_items_excludes_paused_leagues_and_teams() {
+    let nba = LeagueKey("nba".into());
+    let nhl = LeagueKey("nhl".into());
+    let nba_team = TeamKey("nba:northport".into());
+    let nhl_team = TeamKey("fixture:espn:hockey:nhl:generated".into());
+    let organization = BrowsePreferences {
+        hidden_leagues: [nba.clone(), nhl].into(),
+        hidden_teams: [
+            (nba_team.clone(), "Northport".into()),
+            (nhl_team, "Generated Ice".into()),
+            (
+                TeamKey("nhl/generated-away".into()),
+                "Generated Away".into(),
+            ),
+        ]
+        .into(),
+        ..BrowsePreferences::default()
+    };
+    let hooks = Hooks {
+        organization: Some(organization),
+        ..Hooks::default()
+    };
+    with_store(hooks, |store| {
+        store.open_group_options(GroupKey::Following);
+        let choices = store.menu_choices();
+        assert_eq!(choices[0].action, OptionAction::ManageHidden);
+        store.apply_option(choices[0].clone());
+        let actions = store
+            .menu_choices()
+            .into_iter()
+            .map(|choice| choice.action)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actions,
+            [
+                OptionAction::ShowLeague(nba),
+                OptionAction::ShowTeam(nba_team)
+            ]
+        );
+    });
 }
 
 #[derive(Default)]

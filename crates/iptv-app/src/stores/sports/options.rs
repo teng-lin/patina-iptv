@@ -1,4 +1,5 @@
 use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
+use iptv_runtime::sports::{league_enabled, team_enabled};
 
 use super::*;
 
@@ -143,6 +144,14 @@ impl SportsStore {
         let follows = &self.snapshot().follows;
         let preferences = self.organization.get();
         let editable = preferences.is_some() && !self.organization_pending.get();
+        let mut hidden_leagues = preferences
+            .iter()
+            .flat_map(|preferences| &preferences.hidden_leagues)
+            .filter(|league| league_enabled(&league.0));
+        let mut hidden_teams = preferences
+            .iter()
+            .flat_map(|preferences| preferences.hidden_teams.keys())
+            .filter(|team| team_enabled(team));
         match target {
             OptionsTarget::Group(GroupKey::League(league)) => {
                 if league.0 != "other" {
@@ -194,15 +203,13 @@ impl SportsStore {
                 }
             }
             OptionsTarget::Hidden => {
-                if editable && let Some(preferences) = preferences {
-                    actions.extend(preferences.hidden_leagues.iter().cloned().map(ShowLeague));
-                    actions.extend(preferences.hidden_teams.keys().cloned().map(ShowTeam));
+                if editable {
+                    actions.extend(hidden_leagues.cloned().map(ShowLeague));
+                    actions.extend(hidden_teams.cloned().map(ShowTeam));
                 }
             }
             OptionsTarget::Group(_) => {
-                if preferences.is_some_and(|pref| {
-                    !pref.hidden_leagues.is_empty() || !pref.hidden_teams.is_empty()
-                }) {
+                if hidden_leagues.next().is_some() || hidden_teams.next().is_some() {
                     actions.push(ManageHidden);
                 }
             }

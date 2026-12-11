@@ -929,25 +929,8 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
     let leagues = [
         ("nba", "basketball/nba", ""),
         ("nfl", "football/nfl", ""),
-        ("mlb", "baseball/mlb", ""),
         ("ncaaf", "football/college-football", "&groups=80"),
-        ("nhl", "hockey/nhl", ""),
         ("premier-league", "soccer/eng.1", ""),
-        ("champions-league", "soccer/uefa.champions", ""),
-        ("ncaab", "basketball/mens-college-basketball", "&groups=50"),
-        (
-            "ncaawb",
-            "basketball/womens-college-basketball",
-            "&groups=50",
-        ),
-        ("europa-league", "soccer/uefa.europa", ""),
-        ("conference-league", "soccer/uefa.europa.conf", ""),
-        ("ncaah", "hockey/mens-college-hockey", ""),
-        ("championship", "soccer/eng.2", ""),
-        ("la-liga", "soccer/esp.1", ""),
-        ("ligue-1", "soccer/fra.1", ""),
-        ("bundesliga", "soccer/ger.1", ""),
-        ("serie-a", "soccer/ita.1", ""),
     ];
     let (directory, owner, _executor) = runtime();
     let adapter = super::espn::Espn::for_loopback(
@@ -968,15 +951,18 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         .map(|scope| scope.league().0.clone())
         .collect();
     assert_eq!(enabled, leagues.map(|(key, _, _)| key.to_owned()));
-    let paused = FixtureWindow::new(
-        LeagueKey(iptv_core::sports::leagues::WORLD_CUP.to_owned()),
-        window().interval(),
-    )
-    .unwrap();
-    assert_eq!(
-        block_on_ui(owner.refresh_sports_fixtures(paused, NOW)),
-        Err(FixtureError::Unsupported)
-    );
+    for league in iptv_core::sports::leagues::LEAGUES {
+        if !enabled.iter().any(|key| key == league.key) {
+            let paused =
+                FixtureWindow::new(LeagueKey(league.key.into()), window().interval()).unwrap();
+            assert_eq!(
+                block_on_ui(owner.refresh_sports_fixtures(paused, NOW)),
+                Err(FixtureError::Unsupported),
+                "{} is paused",
+                league.key
+            );
+        }
+    }
 
     let server = std::thread::spawn(move || {
         let mut requests = std::collections::BTreeSet::new();

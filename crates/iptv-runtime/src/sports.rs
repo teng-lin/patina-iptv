@@ -21,7 +21,6 @@ use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
-    leagues::WORLD_CUP,
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
@@ -29,6 +28,24 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Whether the league participates in the current Sports Hub rollout.
+pub fn league_enabled(key: &str) -> bool {
+    matches!(key, "nba" | "nfl" | "ncaaf" | "premier-league")
+}
+
+/// Whether a saved team can participate in the current Sports Hub rollout.
+pub fn team_enabled(key: &TeamKey) -> bool {
+    let league = if let Some(provider_key) = key.0.strip_prefix("fixture:") {
+        // Provider-scoped team keys are fixture:provider:sport:league:team.
+        provider_key.split(':').nth(2)
+    } else {
+        key.0.split_once([':', '/']).map(|(league, _)| league)
+    };
+    // Saved keys without a known league stay available for profile management.
+    league
+        .is_none_or(|key| iptv_core::sports::leagues::league(key).is_none() || league_enabled(key))
+}
 
 /// The catalog owner's Sports fixtures, exact-airing decisions and reminder timers.
 #[derive(Default)]
@@ -72,12 +89,15 @@ impl From<Vec<SportsPreference>> for SportsFollows {
         for preference in preferences {
             match preference {
                 SportsPreference::League(key) => {
-                    if key != WORLD_CUP {
+                    if league_enabled(&key) {
                         follows.leagues.insert(LeagueKey(key));
                     }
                 }
                 SportsPreference::Team(key) => {
-                    follows.teams.insert(TeamKey(key));
+                    let team = TeamKey(key);
+                    if team_enabled(&team) {
+                        follows.teams.insert(team);
+                    }
                 }
             }
         }
@@ -431,15 +451,19 @@ impl Runtime {
                     Ok(evidence) => evidence,
                     Err(error) => return Ok(Err(error)),
                 };
-                let (mut snapshot, channels) = local::project_with_fixtures(
+                let (mut snapshot, channels, paused_choices) = local::project_with_fixtures(
                     evidence,
                     window,
                     now,
                     &retrieval,
-                    |league| league != WORLD_CUP,
+                    league_enabled,
                     |dismissal| store.sports_dismissed(dismissal),
                 )?;
-                let hints = broadcasters::collect(broadcasts, &channels, &snapshot.options);
+                let hints = broadcasters::collect(
+                    broadcasts,
+                    &channels,
+                    snapshot.options.iter().chain(&paused_choices),
+                );
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
