@@ -323,6 +323,8 @@ pub(crate) trait Sink {
     fn checks_live_rate(&self) -> bool {
         false
     }
+    /// A live playlist has an available segment and its fetch is starting.
+    fn hls_segment_requested(&mut self) {}
     /// A whole HLS segment (or a TS stream's first packets) passed its checks.
     fn segment_complete(&mut self) {}
     /// Updates the stream's currently allowed inter-arrival gap so player GETs
@@ -1200,6 +1202,7 @@ async fn hls(
                 state.next_hls_sequence = None;
                 return Err(Failure::Gap);
             }
+            writer.hls_segment_requested();
             let seg_dur = duration.unwrap_or(p.target_duration);
             let seg_start = tokio::time::Instant::now();
             let armed_monitor = monitor.as_ref().filter(|m| m.is_armed());

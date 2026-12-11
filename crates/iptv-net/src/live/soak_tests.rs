@@ -1315,6 +1315,7 @@ async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
     let (release, released) = tokio::sync::oneshot::channel();
     let (retried, retry_seen) = tokio::sync::oneshot::channel();
     let fresh = make_filler_packet(0, 2);
+    let continued = make_filler_packet(0, 3);
     let server = tokio::spawn(async move {
         const UNAVAILABLE: &[u8] =
             b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -1324,7 +1325,7 @@ async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
         let origin = Instant::now();
         while let Ok(mut socket) = provider.accept().await {
             let path = request_path(&mut socket).await.unwrap();
-            offline |= path == "/seg3.ts";
+            offline |= path == "/seg4.ts";
             if offline {
                 socket.write_all(UNAVAILABLE).await.unwrap();
                 continue;
@@ -1337,8 +1338,13 @@ async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
             }
             let body = match path.as_str() {
                 "/live.m3u8" if hold.is_none() && after_failure == PlaylistAfterFailure::Rolled => {
-                    // A long advertised target must not keep retrying a failed request.
-                    b"#EXTM3U\n#EXT-X-TARGETDURATION:3600\n#EXT-X-MEDIA-SEQUENCE:2\n#EXTINF:4,\nseg2.ts\n#EXTINF:4,\nseg3.ts\n".to_vec()
+                    // Keep polling past the first failure budget after seq 2 arrives.
+                    if origin.elapsed() < Duration::from_secs(63) {
+                        b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:2\n#EXTINF:4,\nseg2.ts\n".to_vec()
+                    } else {
+                        // A long advertised target must not keep retrying a failed request.
+                        b"#EXTM3U\n#EXT-X-TARGETDURATION:3600\n#EXT-X-MEDIA-SEQUENCE:3\n#EXTINF:4,\nseg3.ts\n#EXTINF:4,\nseg4.ts\n".to_vec()
+                    }
                 }
                 "/live.m3u8" if hold.is_some() && origin.elapsed() >= Duration::from_secs(28) => {
                     let (held, released) = hold.take().unwrap();
@@ -1351,7 +1357,13 @@ async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
                     b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4,\nseg0.ts\n".to_vec()
                 }
                 "/seg0.ts" => make_filler_packet(0, 0).to_vec(),
-                "/seg2.ts" => fresh.to_vec(),
+                "/seg2.ts" => {
+                    // The playlist announced seq 2 in time. Its body arrives
+                    // after the old playlist deadline at 34 s.
+                    tokio::time::sleep_until(origin + Duration::from_secs(35)).await;
+                    fresh.to_vec()
+                }
+                "/seg3.ts" => continued.to_vec(),
                 _ => panic!("unexpected synthetic request {path}"),
             };
             let head = format!(
@@ -1389,11 +1401,17 @@ async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
         stop_provider(server).await;
         return;
     }
-    let chunk = tokio::time::timeout(Duration::from_secs(3), reader.next())
+    let chunk = tokio::time::timeout(Duration::from_secs(5), reader.next())
         .await
-        .expect("the next playlist publishes fresh media")
+        .expect("the announced segment gets its fetch budget")
         .expect("the live input survives the failed reload and missing segment");
     assert_eq!(&*chunk, &fresh);
+
+    let chunk = tokio::time::timeout(Duration::from_secs(31), reader.next())
+        .await
+        .expect("the recovered input keeps polling")
+        .expect("receiving fresh media released the late retry deadline");
+    assert_eq!(&*chunk, &continued);
 
     // After that segment the provider returns 503 for every request.
     let recovered_at = Instant::now();
