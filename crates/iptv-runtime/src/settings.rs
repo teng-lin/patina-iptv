@@ -234,7 +234,21 @@ pub(crate) fn set_in(
     at: &Target,
     value: Value,
 ) -> Result<(), SaveError> {
-    check_setting_write(owner, key)?;
+    let writable = check_setting_write(owner, key);
+    if matches!(writable, Err(SaveError::Storage(_)))
+        && key == keys::SPORTS_ESPN_FIXTURES.as_str()
+        && *at == Target::Global
+        && value == Value::Bool(false)
+    {
+        let before = owner.settings();
+        if flag(&before, keys::SPORTS_ESPN_FIXTURES) {
+            let mut opted_out = before.clone();
+            disable_fixture_data(&mut opted_out);
+            publish(owner, &before, opted_out);
+            owner.emit(super::RuntimeEvent::SettingsChanged);
+        }
+    }
+    writable?;
     apply(owner, key, |next| {
         if *at != Target::Global {
             let mut inheriting = next.clone();
@@ -393,10 +407,18 @@ fn apply_with_reply(
                 }
             }),
             Settled::Failed if owner.settings.changed.get() == revision => {
-                if let Some((_, previous)) =
+                if let Some((_, mut previous)) =
                     owner.settings.saved.with(|saved| saved.borrow().clone())
                 {
-                    publish(&owner, &services.settings(), previous);
+                    let current = services.settings();
+                    // A failed settings write must not resume fixture requests
+                    // the viewer has stopped during this session.
+                    if !flag(&current, keys::SPORTS_ESPN_FIXTURES)
+                        && flag(&previous, keys::SPORTS_ESPN_FIXTURES)
+                    {
+                        disable_fixture_data(&mut previous);
+                    }
+                    publish(&owner, &current, previous);
                     owner.emit(super::RuntimeEvent::SettingsChanged);
                 }
             }
@@ -411,6 +433,12 @@ fn apply_with_reply(
         }
     });
     Ok(())
+}
+
+fn disable_fixture_data(settings: &mut Arc<Settings>) {
+    Arc::make_mut(settings)
+        .set(keys::SPORTS_ESPN_FIXTURES.as_str(), Value::Bool(false))
+        .expect("fixture data has a global boolean setting");
 }
 
 pub fn flag(settings: &Settings, key: BoolKey) -> bool {
@@ -557,6 +585,27 @@ mod persistence_tests {
             std::fs::read(dir.path().join(UNREADABLE)).unwrap(),
             original
         );
+    }
+
+    #[test]
+    fn fixture_data_can_be_disabled_for_a_read_only_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut ports = crate::Ports::for_tests();
+        ports.directory = directory.path().to_owned();
+        let owner = std::rc::Rc::new(crate::Runtime::new(ports));
+        owner.start_services();
+        owner.load_settings();
+        owner
+            .settings
+            .read_only
+            .set(Some(std::io::ErrorKind::PermissionDenied));
+        assert!(owner.setting_flag(keys::SPORTS_ESPN_FIXTURES));
+
+        let result = owner.set_setting(keys::SPORTS_ESPN_FIXTURES.as_str(), Value::Bool(false));
+
+        assert!(matches!(result, Err(SaveError::Storage(_))));
+        assert!(!owner.setting_flag(keys::SPORTS_ESPN_FIXTURES));
+        assert!(!path(directory.path()).exists());
     }
 
     #[test]

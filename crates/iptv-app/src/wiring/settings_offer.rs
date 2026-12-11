@@ -61,6 +61,7 @@ pub const WIRED: &[&str] = &[
     "search.show_history",
     "playback.afr",
     keys::SPORTS_ENABLED.as_str(),
+    keys::SPORTS_ESPN_FIXTURES.as_str(),
 ];
 
 /// The commands the app runs (`settings_view::run`).
@@ -90,11 +91,7 @@ pub const COMMANDS: &[&str] = &[
 /// Not shown: the changed keys (`remote.key_overrides`), which the
 /// bindings editor's row sums up (`settings_view::command_value`); the
 /// value stays stored and in backups.
-const SUMMED_UP: &[&str] = &[
-    "remote.key_overrides",
-    // Sports offers its own fixture control on supported hosts.
-    keys::SPORTS_ESPN_FIXTURES.as_str(),
-];
+const SUMMED_UP: &[&str] = &["remote.key_overrides"];
 
 /// Whether `key` is set up with the keyboard or remote settings: the
 /// remote section, which also holds the keys that seek in replays.
@@ -248,7 +245,13 @@ fn by_device(device: Device, key: &str) -> Option<Offer> {
 /// (Android), and picture in picture on leaving only on an Android phone
 /// or tablet whose host reported the window (`pip::offers_on_leave`): never on a TV.
 pub fn offer(device: Device, key: &str) -> Offer {
-    if key == keys::SPORTS_ENABLED.as_str() && !crate::host::sports_supported() {
+    if [
+        keys::SPORTS_ENABLED.as_str(),
+        keys::SPORTS_ESPN_FIXTURES.as_str(),
+    ]
+    .contains(&key)
+        && !crate::host::sports_supported()
+    {
         return Offer::Hidden;
     }
     // Commands belong to each playlist’s Guide data screen.
@@ -493,7 +496,10 @@ mod tests {
                     Offer::Hidden
                 }
             );
-            assert_eq!(offer(keys::SPORTS_ESPN_FIXTURES.as_str()), Offer::Hidden);
+            assert_eq!(
+                offer(keys::SPORTS_ESPN_FIXTURES.as_str()),
+                offer(keys::SPORTS_ENABLED.as_str())
+            );
             // Retired from Settings (#469): launch checks run by default.
             assert_eq!(offer("general.app_update_frequency"), Offer::Hidden);
             // Retired by #282.

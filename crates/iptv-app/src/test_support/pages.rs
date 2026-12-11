@@ -48,6 +48,7 @@ enum State {
     GuideFiltered,
     SportsGuide,
     SportsLogos,
+    SportsOverlap,
     SportsLargeText,
     SportsScores,
     SportsDetails,
@@ -72,6 +73,7 @@ const STATES: &[(&str, State)] = &[
     ("guide-assign-filtered", State::GuideFiltered),
     ("sports-guide", State::SportsGuide),
     ("sports-guide-logos", State::SportsLogos),
+    ("sports-guide-overlap", State::SportsOverlap),
     ("sports-guide-scores", State::SportsScores),
     ("sports-guide-large-text", State::SportsLargeText),
     ("sports-guide-details", State::SportsDetails),
@@ -177,6 +179,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 }
                 State::SportsGuide
                 | State::SportsLogos
+                | State::SportsOverlap
                 | State::SportsLargeText
                 | State::SportsScores
                 | State::SportsDetails => sports_page::mount(kit, touch, state).into_element(),

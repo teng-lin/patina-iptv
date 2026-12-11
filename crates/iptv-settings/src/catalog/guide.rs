@@ -182,12 +182,6 @@ pub static APPEARANCE: &[Setting] = &[
 pub static GUIDE: &[Setting] = &[
     guide(
         "content",
-        "guide.espn_fixtures",
-        boolean(true),
-        key("Sports schedules and scores use league and date queries."),
-    ),
-    guide(
-        "content",
         "guide.visible_minutes",
         int(60, 360, 30, IntUnit::None, 150),
         key("Minutes visible across the program grid; navigation retains its focused program."),

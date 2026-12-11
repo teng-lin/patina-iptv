@@ -15,7 +15,7 @@ use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::event_time;
 use crate::kit::ui_kit;
-use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsControl, SportsStore};
+use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
 pub(super) fn content(
@@ -193,23 +193,17 @@ fn actions(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElemen
     strip(size)
         .test_id("sports-agenda-actions")
         .child(dynamic(move || {
-            row(size).children(
-                store
-                    .controls()
-                    .into_iter()
-                    .filter(|action| *action != SportsControl::Details)
-                    .map(move |action| {
-                        let label = action.clone();
-                        control(
-                            size,
-                            touch,
-                            move || control_label(&label, store),
-                            || false,
-                            move || store.control(action.clone()),
-                        )
-                        .flex_shrink_0()
-                    }),
-            )
+            row(size).children(store.controls().into_iter().map(move |action| {
+                let label = action.clone();
+                control(
+                    size,
+                    touch,
+                    move || control_label(&label, store),
+                    || false,
+                    move || store.control(action.clone()),
+                )
+                .flex_shrink_0()
+            }))
         }))
 }
 

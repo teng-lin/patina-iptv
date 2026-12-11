@@ -1,7 +1,7 @@
 use super::{
-    AgendaAction, Choice, DetailsAction, FixtureConsent, FixtureCoverage, FollowState, GroupKey,
-    GuideCoverage, Hooks, OpenEventFrom, Pane, PlaybackIntent, ReminderEdit, Scores, Snapshot,
-    SportsControl, SportsFollow, SportsFollows, SportsStore,
+    AgendaAction, Choice, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
+    Hooks, OpenEventFrom, Pane, PlaybackIntent, ReminderEdit, Scores, Snapshot, SportsControl,
+    SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
@@ -356,8 +356,7 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::MoveRight);
             assert_eq!(store.focus().event, Some(live.key.clone()));
             store.key(Action::PageUp);
-            assert_eq!(store.pane(), Pane::Controls(SportsControl::Details));
-            store.key(Action::MoveRight);
+            assert_eq!(store.pane(), Pane::Controls(SportsControl::Now));
             store.key(Action::MoveRight);
             assert_eq!(store.pane(), Pane::Controls(SportsControl::Search));
             store.key(Action::Select);
@@ -400,7 +399,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
     let allowed = Rc::clone(&can_save);
     with_store(
         Hooks {
-            fixture_consent: Rc::new(move |_| allowed.get()),
+            fixture_consent: Rc::new(move || allowed.get()),
             ..Hooks::default()
         },
         |store| {
@@ -431,8 +430,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
                 ..Snapshot::default()
             }));
             assert!(store.schedule_only(&next.key));
-            store.fixture_consent(FixtureConsent::Disabled);
-            assert!(!store.is_open());
+            store.configure_fixtures(true, false);
             assert!(!store.fixture_enabled());
             assert_eq!(store.event(&next.key), None);
             assert!(store.groups().contains(&GroupKey::League(next.league)));

@@ -394,6 +394,7 @@ root/settings_screen.rs	focused_playlist	entry-point	The input scope and dispatc
 root/settings_screen.rs	is_open	entry-point	-
 root/settings_screen.rs	key	entry-point	-
 root/settings_screen.rs	open	feature-operation	-
+root/settings_screen.rs	open_sports	builder-or-workflow	-
 root/settings_screen.rs	save_failed	feature-operation	-
 root/shared.rs	account_streams	feature-operation	-
 root/shared.rs	any_vod	feature-operation	-

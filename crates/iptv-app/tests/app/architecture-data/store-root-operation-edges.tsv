@@ -951,6 +951,8 @@ root/sports.rs	root::search::open_sports
 root/sports.rs	root::search::picking
 root/sports.rs	root::search::refresh_sports
 root/sports.rs	root::search::return_from_sports
+root/sports.rs	root::settings_screen::is_open
+root/sports.rs	root::settings_screen::open_sports
 root/sports.rs	root::shared::data_version
 root/sports.rs	root::shared::library_catalog_shown
 root/sports.rs	root::shared::library_catalog_shown_untracked
@@ -1028,7 +1030,6 @@ screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowView
 screens/settings_view/view.rs	stores::settings_screen::SettingsStore
-screens/sports_view.rs	stores::sports::FixtureConsent
 screens/sports_view.rs	stores::sports::FixtureCoverage
 screens/sports_view.rs	stores::sports::GuideCoverage
 screens/sports_view.rs	stores::sports::Pane
@@ -1038,7 +1039,6 @@ screens/sports_view.rs	stores::sports::SportsStore
 screens/sports_view/agenda.rs	stores::sports::AgendaAction
 screens/sports_view/agenda.rs	stores::sports::OpenEventFrom
 screens/sports_view/agenda.rs	stores::sports::Pane
-screens/sports_view/agenda.rs	stores::sports::SportsControl
 screens/sports_view/agenda.rs	stores::sports::SportsStore
 screens/sports_view/drawer.rs	stores::sports::DetailChoice
 screens/sports_view/drawer.rs	stores::sports::DetailsAction

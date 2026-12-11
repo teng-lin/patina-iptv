@@ -32,7 +32,6 @@ struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
 #[derive(Clone, Copy)]
 struct SportsPreference {
     enabled: Signal<bool>,
-    fixture_off: Stored<bool>,
 }
 
 pub(crate) fn store(ui: Owner) -> Option<SportsStore> {
@@ -106,8 +105,7 @@ fn sync_fixture_preference(
 ) -> bool {
     let supported = runtime.sports_fixture_provider_supported();
     let enabled = supported
-        && preference
-            .is_some_and(|pref| pref.enabled.get_untracked() && !pref.fixture_off.with(|off| *off))
+        && preference.is_some_and(|pref| pref.enabled.get_untracked())
         && runtime.setting_flag(SPORTS_ESPN_FIXTURES);
     let consent = if enabled {
         FixtureConsent::OptedIn
@@ -243,7 +241,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     provide_context(SearchIndex(index));
     let preference = SportsPreference {
         enabled: signal(crate::host::sports_enabled(&runtime.settings())),
-        fixture_off: stored(false),
     };
     provide_context(preference);
     let refresh_search = move || crate::root::search::refresh_sports(ui);
@@ -384,6 +381,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         rail_items: Rc::new(move || crate::guide::lists::rail(ui)),
         open_destination: Rc::new(move |item| {
+            if item == iptv_presentation::browse::RailItem::Settings && exploring(ui) {
+                crate::root::settings_screen::open_sports(ui);
+                return;
+            }
             crate::root::search::close(ui);
             crate::guide::lists::open_groups(ui);
             if item != iptv_presentation::browse::RailItem::Tv {
@@ -413,10 +414,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 );
             }
         }),
-        fixture_consent: Rc::new(move |consent| {
-            let enabled = consent == FixtureConsent::OptedIn;
+        fixture_consent: Rc::new(move || {
             if let Err(error) =
-                fixture_runtime.set_setting(SPORTS_ESPN_FIXTURES.as_str(), Value::Bool(enabled))
+                fixture_runtime.set_setting(SPORTS_ESPN_FIXTURES.as_str(), Value::Bool(true))
             {
                 let message = if matches!(error, iptv_runtime::model::SaveError::ParentalLocked) {
                     crate::kit::i18n::tr("Unlock parental controls before changing settings")
@@ -426,12 +426,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     )
                 };
                 crate::kit::toast::notify(message);
-                if enabled {
-                    return false;
-                }
+                return false;
             }
-            // An explicit off takes effect even if this profile cannot save it.
-            preference.fixture_off.with(|off| *off = !enabled);
             if let Some(store) = owner.with(|value| *value)
                 && sync_fixture_preference(store, &fixture_runtime, Some(preference))
             {
@@ -527,7 +523,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         (interval, now_unix().div_euclid(interval))
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
-    let fixture_visible = computed(move || visible(ui) && foreground.get());
+    let fixture_visible = computed(move || {
+        visible(ui) && foreground.get() && !crate::root::settings_screen::is_open(ui)
+    });
     let fixture_group = computed(move || store.focus().group);
     // Overview groups only fetch their normal fixture scope while scores are hidden.
     // Score opt-in can also refresh the focused game's league.

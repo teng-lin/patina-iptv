@@ -122,15 +122,26 @@ fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
         return;
     };
     let server = streams();
-    let mut fixture = launch(home, &server, false);
+    let mut fixture = launch_with_guide(
+        home,
+        &server,
+        false,
+        iptv_app::generated_sports_guide(crate::support::now()),
+        |config| {
+            config.environment.idiom = Idiom::Phone;
+            config.environment.os = nsh_core::platform::Os::Android;
+        },
+    );
     let app = &mut fixture.app;
-    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
+    step(app.set_viewport(Size::new(px(740.0), px(390.0))));
     let surface = crate::vod_library::player(app);
     let requests = iptv_app::main_tune_requests();
     let before = iptv_app::player_opens(0);
-    let entry = "id:guide-sports-entry";
-    step(app.wait_for(entry));
-    step(app.press(entry));
+    open_rail_item(app, "Sports");
+    step(app.wait_for("id:sports-timeline >> id:sports-game"));
+    assert!(!app.screen().matches("id:sports-agenda").unwrap());
+
+    step(app.set_viewport(Size::new(px(390.0), px(740.0))));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.wait_for(game));
     step(app.press("role:button[More options for Northport – Lake City]"));
@@ -232,7 +243,12 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
     assert_eq!(crate::vod_library::player(app), surface);
 
-    step(app.press("id:sports-preview-fullscreen"));
+    assert!(
+        !app.screen()
+            .matches("id:sports-preview-fullscreen")
+            .unwrap()
+    );
+    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     assert_eq!(iptv_app::player_opens(0), sports);
     // Back dismisses the standard playing panel before returning to browse.
@@ -276,7 +292,7 @@ fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     open_rail_item(app, "Sports");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
-    step(app.press("id:sports-screen >> role:button[Game details]"));
+    step(app.press_key("m"));
     wait_text(app, "sports-details-title", CURRENT_GAME);
     step(app.run_for(DELAY));
     assert_eq!(iptv_app::main_tune_requests(), requests);
@@ -505,7 +521,7 @@ fn a_verified_game_adds_a_tile_without_restarting_the_main_player() {
 
     open_rail_item(app, "Sports");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press("id:sports-screen >> role:button[Game details]"));
+    step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0"));
     let add = "id:sports-details >> role:button[Add Local feed 1 live to multiview]";
     step(app.wait_for(add));
     step(app.press(add));
@@ -568,7 +584,8 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
             }
         }
     });
-    step(app.press("id:guide-sports-entry"));
+    assert!(!app.screen().matches("id:guide-sports-entry").unwrap());
+    open_rail_item(app, "Sports");
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
     let game = "id:sports-agenda-events >> role:button[Northport – Summit]";
     step(app.press(game));
@@ -682,10 +699,9 @@ fn adding_a_team_to_favorites_updates_the_group_and_persists_the_exact_team() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    let details = "id:sports-screen >> role:button[Game details]";
     let follow = "id:sports-details >> role:button[Add Northport to Favorites]";
     let unfollow = "id:sports-details >> role:button[Remove Northport from Favorites]";
-    step(app.press(details));
+    step(app.press_key("m"));
     step(app.press(follow));
     step(app.wait_for(unfollow));
     let follows = || {
@@ -709,7 +725,7 @@ fn adding_a_team_to_favorites_updates_the_group_and_persists_the_exact_team() {
         }),
     );
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press(details));
+    step(app.press_key("m"));
     step(app.press(unfollow));
     step(app.wait_for(follow));
     assert!(follows().is_empty());
@@ -786,7 +802,17 @@ fn recording_a_verified_game_uses_its_current_airing_and_leaves_playback_alone()
         return;
     };
     let server = streams();
-    let mut fixture = launch(home, &server, false);
+    // The recorder checks free space at an estimated bitrate. A short airing
+    // exercises admission without asking the runner for an hour of disk space.
+    let now = crate::support::now().div_euclid(60) * 60;
+    let scheduled_end = now + 180;
+    let initial_stop = iptv_epg::format_xmltv_time(now + 3_600);
+    let short_stop = iptv_epg::format_xmltv_time(scheduled_end);
+    let guide = iptv_app::generated_sports_guide(now).replace(
+        &format!("stop=\"{initial_stop}\""),
+        &format!("stop=\"{short_stop}\""),
+    );
+    let mut fixture = launch_with_guide(home, &server, false, guide, |_| {});
     let app = &mut fixture.app;
     let player = crate::vod_library::player(app);
     let before = iptv_app::player_opens(0);
@@ -796,7 +822,7 @@ fn recording_a_verified_game_uses_its_current_airing_and_leaves_playback_alone()
     let opens = iptv_app::player_opens(0);
     open_rail_item(app, "Sports");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press("id:sports-screen >> role:button[Game details]"));
+    step(app.press_key("m"));
     step(app.press("id:sports-details >> role:button[Record now on Local feed 1]"));
 
     let jobs = || {
@@ -817,6 +843,7 @@ fn recording_a_verified_game_uses_its_current_airing_and_leaves_playback_alone()
     let stored = jobs();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].request.channel_name, "Local B");
+    assert_eq!(stored[0].request.end, scheduled_end);
     assert_eq!(
         stored[0].request.source, fixture.source.0,
         "recording uses the airing playlist"

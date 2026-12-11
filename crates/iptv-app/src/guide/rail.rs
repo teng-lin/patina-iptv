@@ -9,8 +9,8 @@ use iptv_presentation::guide::Pane;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
+pub(crate) use crate::kit::navigation_rail::RAIL_W;
 use crate::kit::navigation_rail::{ITEM_H, ItemState, RAIL_OPEN_W, item_button, item_height_for};
-pub(crate) use crate::kit::navigation_rail::{RAIL_W, icon};
 use crate::kit::scale::Scale;
 use crate::stores::guide::{GuideCommand, GuideStore};
 

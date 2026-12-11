@@ -19,7 +19,6 @@ use crate::stores::guide::GuideStore;
 use crate::theme::{BRIGHT_TEXT, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{ViewMode, clock, tint};
 use iptv_core::guide::{Airing, Program};
-use iptv_presentation::browse::RailItem;
 use iptv_presentation::guide::Pane;
 
 const WHITE: u32 = 0xFFFFFF;
@@ -477,39 +476,10 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
                 .children(key_stats(store))
                 .child(preview_ring(store, kit))
                 .child(when(
-                    move || {
-                        crate::kit::layout::sports_agenda()
-                            && store.focus().layout_pane() != Pane::Rail
-                            && (store.hooks().rail_items)().contains(&RailItem::Sports)
-                    },
-                    move || sports_shortcut(store, kit, touch),
-                ))
-                .child(when(
                     move || corner_back_shown(store, kit),
                     move || corner_back(store, kit, touch),
                 )),
         )
-}
-
-fn sports_shortcut(store: GuideStore, kit: Kit, touch: TouchHook) -> View {
-    use crate::kit::ui_kit::{TOUCH, round_icon};
-
-    round_icon(
-        || TOUCH,
-        || 0.0,
-        move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
-        || rgb(WHITE),
-        crate::guide::rail::icon(RailItem::Sports),
-        || tr("Sports").to_owned(),
-        move || {
-            touch.notify();
-            (store.hooks().open_sports)();
-        },
-    )
-    .test_id("guide-sports-entry")
-    .absolute()
-    .top(px(16.0))
-    .left(move || px((store.hooks().guide_header)().preview.0 + PREVIEW_MARGIN - TOUCH - 4.0))
 }
 
 /// Whether the guide's ‹ shows: on pointer and touch devices, until the rail

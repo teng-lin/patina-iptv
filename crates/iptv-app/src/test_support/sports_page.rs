@@ -46,7 +46,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             )
         }),
         spawn: Rc::new(move |task| owner.run(|| drop(spawn(task)))),
-        team_image: matches!(state, State::SportsLogos)
+        team_image: matches!(state, State::SportsLogos | State::SportsOverlap)
             .then(|| Rc::new(|team, _| signal(generated_logo(&team))) as Rc<_>),
         ..Hooks::default()
     };
@@ -90,7 +90,15 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         complete_fixture_leagues: [league.clone()].into(),
         ..Snapshot::default()
     };
-    for (id, home, away, start, status, channel) in fixture {
+    let rematch = matches!(state, State::SportsOverlap).then_some((
+        "lake-northport",
+        ("Lake City", "LC"),
+        ("Northport", "NP"),
+        NOW + 45 * 60,
+        EventStatus::Scheduled,
+        "Arena 2",
+    ));
+    for (id, home, away, start, status, channel) in fixture.into_iter().chain(rematch) {
         let key = EventKey(id.to_owned());
         let extent = interval(start, start + 135 * 60);
         let airing = if id == "northport-lake" {

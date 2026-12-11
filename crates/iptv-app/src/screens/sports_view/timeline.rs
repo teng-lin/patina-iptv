@@ -19,6 +19,7 @@ const MAX_TEAM_WIDTH_FRACTION: f32 = 0.48;
 const MINUTE: i64 = 60;
 const VIEW_SECONDS: f32 = 4.0 * 60.0 * 60.0;
 const TICK_STEP: i64 = 30 * MINUTE;
+const TICK_LABEL_WIDTH: f32 = 72.0;
 const DRAG_SLOP: f32 = 8.0;
 const WHEEL_PAD: f32 = 20_000.0;
 
@@ -337,12 +338,14 @@ fn ruler(
                 .overflow_hidden()
                 .on_layout(move |b: &Bounds<Points>| viewport.width.set(b.size.width.0))
                 .child(dynamic(move || {
-                    let step = if size.text_factor_unit() > size.get() {
+                    let scale = viewport.scale();
+                    let step = if size.text_factor_unit() > size.get()
+                        || TICK_STEP as f32 * scale < size.text_scaled(TICK_LABEL_WIDTH)
+                    {
                         TICK_STEP * 2
                     } else {
                         TICK_STEP
                     };
-                    let scale = viewport.scale();
                     let inset = size.of(look::TICK_INSET);
                     let width = viewport.width.get();
                     let start = viewport.left_instant();
@@ -534,16 +537,30 @@ fn team_row(
         || tr("Other sports")
     };
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
+    let lanes = row.lanes;
+    let height = move || px(size.whole(ROW) * lanes as f32);
     let team_column = view()
         .test_id("sports-team-channel")
         .w(move || viewport.team_width.get())
-        .h(move || px(size.whole(ROW)))
+        .h(height)
         .flex_shrink_0()
         .overflow_hidden()
         .px(move || size.px(8.0))
         .gap(move || size.px(10.0))
         .flex_row()
         .items_center()
+        .child((lanes > 1).then(|| {
+            let inset = move || px(((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor());
+            view()
+                .absolute()
+                .top(inset)
+                .bottom(inset)
+                .left(move || size.px(4.0))
+                .right(move || size.px(4.0))
+                .rounded(move || size.px(look::CELL_RADIUS))
+                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+                .pointer_events(PointerEvents::None)
+        }))
         .child(logo)
         .child(
             text(move || label.with(|label| label.clone()))
@@ -568,7 +585,7 @@ fn team_row(
     };
     view()
         .test_id("sports-team-row")
-        .h(move || px(size.whole(ROW) * row.lanes as f32))
+        .h(height)
         .flex_row()
         .child(team_column)
         .child(
@@ -715,6 +732,20 @@ fn game(
         })
         .on_press(press)
         .on_long_press(options.clone())
+        .accessibility_actions(|| {
+            vec![nsh_core::AccessibilityActionDef {
+                name: "longpress".into(),
+                label: Some(tr("Game details").into()),
+            }]
+        })
+        .on_accessibility_action({
+            let options = options.clone();
+            move |action: &str| {
+                if action == "longpress" {
+                    options();
+                }
+            }
+        })
         .on_context_menu(move |_: &nsh_core::ContextMenuEvent| options())
         .child(
             look::program_title(size, move || {
