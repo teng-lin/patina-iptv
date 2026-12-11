@@ -1,14 +1,15 @@
 //! Games over full-screen video (Sports): the play bar's Live games, the
 //! strip's live games, Right back to the previous game, Back to the hub,
 //! the game's banner, and the "Is this…?" card on a channel nobody
-//! verified. A game on a locked channel is offered on no path (each start
-//! goes through Live TV's admission, PIN included). Teams, channels and the
-//! PIN are synthetic.
+//! verified. Locked channels are hidden from Sports listings, and returning
+//! to a remembered game goes through Live TV admission, including the PIN.
+//! Teams, channels and the PIN are synthetic.
 
 use crate::{
     Headless,
     browse_fixture::open_rail_item,
     personalization::{Fixture, step},
+    resume_favorites::{set_pin, unlock},
     sports_playback::{
         CURRENT_GAME, DELAY, OTHER_GAME, WAIT, launch_prepared, select, streams, wait_open,
     },
@@ -48,8 +49,8 @@ fn two_live_games(now: i64, verified: bool) -> String {
     xml.replace(&later, &live)
 }
 
-/// Generated PIN 2468 (salt 0x63, PBKDF2-SHA256/210000), with the
-/// channels named locked and the PIN asked for live channels.
+/// Protects the named live channels until the synthetic PIN is entered.
+/// Watching an unblocked channel revokes the unlock.
 fn lock(
     server: &Server,
     path: &std::path::Path,
@@ -67,18 +68,7 @@ fn lock(
         server.url("/c.m3u8"),
     );
     let mut store = crate::isolated::open_database(path).unwrap();
-    store
-        .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
-            salt: [0x63; 16],
-            verifier: [
-                108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236, 123, 169,
-                134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
-            ],
-            recovery_verifier: [0; 32],
-            failures: 0,
-            retry_after: 0,
-        })
-        .unwrap();
+    set_pin(&mut store);
     for channel in iptv_providers::m3u::parse_m3u(&playlist).channels.items {
         if names.contains(&channel.name) {
             store
@@ -94,6 +84,12 @@ fn lock(
         iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
     settings
         .set("parental.live_enabled", iptv_settings::Value::Bool(true))
+        .unwrap();
+    settings
+        .set(
+            "parental.unlock_window",
+            iptv_settings::Value::choice("until_unblocked_channel"),
+        )
         .unwrap();
     std::fs::write(file, settings.to_json_string()).unwrap();
 }
@@ -245,6 +241,93 @@ fn ask_about_summit(app: &mut Headless) -> u64 {
             .unwrap()
     );
     iptv_app::player_opens(0)
+}
+
+const PIN_PROMPT: &str = "id:parental-layer >> text:Enter parental PIN";
+
+fn play_locked_summit(app: &mut Headless) {
+    // Unlock via the guide. Both games become available while we stay on
+    // protected channels, so the hub can start Lake City and the strip Summit.
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:guide-ui >> label:/Local C/"));
+    step(app.run_for(DELAY));
+    unlock(app);
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    wait_open(app, before);
+
+    ask_about_summit(app);
+    step(app.back());
+    step(app.wait_for_gone("id:game-check", WAIT));
+    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+}
+
+fn leave_summit_and_try_right(app: &mut Headless) -> u64 {
+    let before = iptv_app::player_opens(0);
+    // Ch+ wraps to unblocked Local A, relocking Local C without forgetting
+    // the game that played there. Right starts that game through a new PIN.
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.wait_for_gone("id:game-unverified-tag", WAIT));
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    step(app.wait_for(PIN_PROMPT));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    opens
+}
+
+fn resume_summit_after_pin(app: &mut Headless, before: u64) {
+    unlock(app);
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    wait_open(app, before);
+    // The corner tag only appears over full-screen video. Returning via
+    // Right keeps the unverified game without reopening its question.
+    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "player-banner-game", OTHER_GAME);
+    assert!(!app.screen().matches("id:game-check").unwrap());
+}
+
+#[test]
+fn entering_the_pin_brings_back_the_unverified_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &["Local B", "Local C"]);
+    let app = &mut fixture.app;
+    play_locked_summit(app);
+    let opens = leave_summit_and_try_right(app);
+    resume_summit_after_pin(app, opens);
+}
+
+#[test]
+fn cancelling_the_game_pin_keeps_a_later_channel_change_game_free() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &["Local B", "Local C"]);
+    let app = &mut fixture.app;
+    play_locked_summit(app);
+    // First establish that Right can resume this remembered game through
+    // its PIN. On the next identical return, choose Cancel instead.
+    let opens = leave_summit_and_try_right(app);
+    resume_summit_after_pin(app, opens);
+    let opens = leave_summit_and_try_right(app);
+    step(app.press("id:parental-cancel"));
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    assert_eq!(iptv_app::player_opens(0), opens);
+
+    // Ch− reaches Local C as an ordinary channel and needs its own PIN.
+    step(app.press_key("down"));
+    step(app.run_for(DELAY));
+    unlock(app);
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    wait_open(app, opens);
+    step(app.wait_for("id:player-banner >> text:/Local C/"));
+    for selector in [
+        "id:player-banner-game",
+        "id:game-check",
+        "id:game-unverified-tag",
+    ] {
+        assert!(!app.screen().matches(selector).unwrap(), "{selector}");
+    }
 }
 
 #[test]
