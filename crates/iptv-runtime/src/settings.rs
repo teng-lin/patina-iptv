@@ -88,6 +88,8 @@ pub(crate) fn load(owner: &super::Runtime) {
 ///   `guide.after_choosing` replaces them. While it is not stored, either
 ///   one on stands for `stay`: the viewer chose to keep a list open, and
 ///   one choice now covers both.
+/// - An explicit `guide.now_line_full_height` selects the grid or time bar.
+///   Without a saved preference the guide keeps its full-height line.
 pub(crate) fn adopt_retired(mut settings: Settings) -> Settings {
     let at = Target::Global;
     let stayed = settings.bool(keys::GUIDE_STAY_ON_GUIDE, &at)
@@ -99,6 +101,16 @@ pub(crate) fn adopt_retired(mut settings: Settings) -> Settings {
         && let Err(error) = settings.set(keys::GUIDE_AFTER_CHOOSING.as_str(), Value::choice("stay"))
     {
         log::warn!("iptv settings: could not carry the stay choice over: {error}");
+    }
+    let now_line = keys::GUIDE_NOW_LINE.as_str();
+    if settings.stored(now_line, &at).is_none()
+        && let Some(Value::Bool(full_height)) = settings.stored("guide.now_line_full_height", &at)
+        && let Err(error) = settings.set(
+            now_line,
+            Value::choice(if *full_height { "grid" } else { "time_bar" }),
+        )
+    {
+        log::warn!("iptv settings: could not carry the current-time line choice over: {error}");
     }
     settings
 }
@@ -824,5 +836,26 @@ mod adopt_tests {
             after_choosing(&adopt_retired(chosen)),
             Some(&Value::choice("full_screen"))
         );
+    }
+
+    #[test]
+    fn the_guide_adopts_only_an_explicit_old_line_preference() {
+        let at = Target::Global;
+        let key = keys::GUIDE_NOW_LINE;
+        let empty = adopt_retired(Settings::new());
+        assert_eq!(empty.choice(key, &at), "grid");
+        assert_eq!(empty.stored(key.as_str(), &at), None);
+
+        for (full_height, expected) in [(false, "time_bar"), (true, "grid")] {
+            let mut old = Settings::new();
+            old.set("guide.now_line_full_height", Value::Bool(full_height))
+                .unwrap();
+            let (loaded, report) = Settings::from_json(&old.to_json_string()).unwrap();
+            assert!(report.is_clean());
+            let mut adopted = adopt_retired(loaded);
+            assert_eq!(adopted.choice(key, &at), expected);
+            adopted.set(key.as_str(), Value::choice("hidden")).unwrap();
+            assert_eq!(adopt_retired(adopted).choice(key, &at), "hidden");
+        }
     }
 }

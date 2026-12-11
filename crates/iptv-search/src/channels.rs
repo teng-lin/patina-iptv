@@ -51,6 +51,12 @@ fn key_words(text: &str) -> Vec<Box<str>> {
         .collect()
 }
 
+fn name_keys(name: &str) -> impl Iterator<Item = Vec<Box<str>>> + '_ {
+    std::iter::once(name)
+        .chain(strip_tag_prefix(name))
+        .map(key_words)
+}
+
 impl ChannelIndex {
     /// Indexes the channel names of `schedule`.
     pub fn from_schedule(schedule: &dyn Schedule) -> Self {
@@ -85,14 +91,7 @@ impl ChannelIndex {
             .collect();
         let keys = names
             .into_iter()
-            .map(|name| {
-                let name = name.as_ref();
-                let mut keys = vec![key_words(name)];
-                if let Some(bare) = strip_tag_prefix(name) {
-                    keys.push(key_words(bare));
-                }
-                keys
-            })
+            .map(|name| name_keys(&name).collect())
             .collect();
         ChannelIndex { keys, identities }
     }
@@ -112,6 +111,13 @@ impl ChannelIndex {
             if !words.is_empty() {
                 keys.push(words);
             }
+        }
+    }
+
+    /// Adds a second name with the same tag handling as the display name.
+    pub fn add_name(&mut self, channel: usize, name: &str) {
+        if let Some(keys) = self.keys.get_mut(channel) {
+            keys.extend(name_keys(name));
         }
     }
 

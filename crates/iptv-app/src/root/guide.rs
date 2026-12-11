@@ -8,6 +8,7 @@ use iptv_presentation::guide::{Focus, Pane};
 use iptv_presentation::lists::{ChannelList, ListView};
 use nsh_core::prelude::*;
 
+use crate::kit::guide_appearance::NowLine;
 pub(crate) use crate::stores::guide::{
     FocusStep, GuideCommand, GuideFacts, GuideHooks, GuideStore,
 };
@@ -62,6 +63,10 @@ fn hooks(owner: Owner) -> GuideHooks {
         catalog: Rc::new(crate::wiring::runtime_owner::schedule),
         list_view: Rc::new(move || crate::guide::lists::view(owner)),
         favorites_contains: Rc::new(move |ch| crate::root::shared::favorites_contains(owner, ch)),
+        remove_favorite: Rc::new(move |key| {
+            let surface = crate::root::player::surface(owner).unwrap_or(0);
+            crate::guide::favorites::remove_with_undo(surface, key);
+        }),
         inline_order_open: Rc::new(move || crate::root::organization::inline_order_open(owner)),
         guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
         open_menu: Rc::new(move || crate::wiring::navigation::open_menu(owner)),
@@ -70,6 +75,17 @@ fn hooks(owner: Owner) -> GuideHooks {
         open_rail: Rc::new(move || crate::guide::lists::open_rail(owner, None)),
         show_channel_logos: Rc::new(move || show_channel_logos(owner)),
         show_channel_numbers: Rc::new(move || crate::guide::lists::numbers_shown(owner)),
+        now_line: Rc::new(move || {
+            let settings = crate::wiring::settings_wiring::read(owner);
+            match settings.choice(
+                iptv_settings::keys::GUIDE_NOW_LINE,
+                &iptv_settings::Target::Global,
+            ) {
+                "hidden" => NowLine::Hidden,
+                "time_bar" => NowLine::TimeBar,
+                _ => NowLine::Grid,
+            }
+        }),
         font_factor: Rc::new(crate::wiring::settings::font_factor),
         playing_channel: Rc::new(move || crate::root::player::playing(owner)),
         recording_badge: Rc::new(move |ch, p| crate::root::recordings::badge(owner, ch, p)),
@@ -241,7 +257,7 @@ pub(crate) fn list_rc(owner: Owner) -> Rc<ChannelList> {
 
 pub(crate) fn list_rc_untracked(owner: Owner) -> Rc<ChannelList> {
     store(owner)
-        .map(|s| s.list_rc_untracked())
+        .map(|s| untracked(|| s.list_rc()))
         .unwrap_or_else(|| Rc::new(ChannelList::new(0, Vec::new())))
 }
 

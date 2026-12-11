@@ -217,6 +217,7 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
             "",
         ),
         ("guide.show_logos", boolean(true), GL, ""),
+        ("guide.now_line", choice(&c::GUIDE_NOW_LINE, "grid"), GL, ""),
         (
             "guide.browse_mode",
             choice(&c::BROWSE_MODE, "preview"),

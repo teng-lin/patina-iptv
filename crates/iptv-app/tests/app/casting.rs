@@ -1886,6 +1886,11 @@ fn the_picker_marks_the_receiver_it_is_connecting_to() {
     step(app.wait_outside("handoff", Duration::from_secs(10), || {
         fake.events.lock().unwrap().contains(&"allow")
     }));
+    // The handoff can finish before the chooser's close reaches the screen.
+    step(app.wait_for_gone(
+        "id:chooser-panel >> text:Cast to TV",
+        Duration::from_secs(10),
+    ));
     open_cast(app);
     step(app.wait_for("id:chooser-items >> text:✓  Generated TV"));
     assert!(

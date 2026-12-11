@@ -20,6 +20,8 @@ use iptv_presentation::lists::{ChannelList, ListId, ListView, Opening, VisibleEn
 use iptv_presentation::organization::Scope as OrganizationScope;
 use nsh_core::prelude::*;
 
+use crate::kit::guide_appearance::NowLine;
+
 /// Read-only projection of one window's guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideFacts {
@@ -99,6 +101,7 @@ pub(crate) enum GuideCommand {
         list: Rc<ChannelList>,
         entry: usize,
         owed: bool,
+        keep_scroll: bool,
         row: Option<usize>,
         view: ListView,
     },
@@ -165,6 +168,7 @@ pub(crate) struct GuideHooks {
     pub(crate) catalog: Rc<dyn Fn() -> Rc<dyn Schedule>>,
     pub(crate) list_view: Rc<dyn Fn() -> ListView>,
     pub(crate) favorites_contains: Rc<dyn Fn(usize) -> bool>,
+    pub(crate) remove_favorite: Rc<dyn Fn(&str)>,
     pub(crate) inline_order_open: Rc<dyn Fn() -> bool>,
     pub(crate) guide_order_open: Rc<dyn Fn() -> bool>,
     pub(crate) open_menu: Rc<dyn Fn()>,
@@ -173,6 +177,7 @@ pub(crate) struct GuideHooks {
     pub(crate) open_rail: Rc<dyn Fn()>,
     pub(crate) show_channel_logos: Rc<dyn Fn() -> bool>,
     pub(crate) show_channel_numbers: Rc<dyn Fn() -> bool>,
+    pub(crate) now_line: Rc<dyn Fn() -> NowLine>,
     pub(crate) font_factor: Rc<dyn Fn() -> f32>,
     pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
     pub(crate) recording_badge: Rc<dyn Fn(usize, Program) -> &'static str>,
@@ -243,6 +248,7 @@ impl Default for GuideHooks {
                 )
             }),
             favorites_contains: Rc::new(|_| false),
+            remove_favorite: Rc::new(|_| {}),
             inline_order_open: Rc::new(|| false),
             guide_order_open: Rc::new(|| false),
             open_menu: Rc::new(|| {}),
@@ -251,6 +257,7 @@ impl Default for GuideHooks {
             open_rail: Rc::new(|| {}),
             show_channel_logos: Rc::new(|| false),
             show_channel_numbers: Rc::new(|| false),
+            now_line: Rc::new(|| NowLine::Grid),
             font_factor: Rc::new(|| 1.0),
             playing_channel: Rc::new(|| None),
             recording_badge: Rc::new(|_, _| ""),
@@ -307,6 +314,7 @@ pub(crate) struct GuideStore {
     opening: Stored<Opening>,
     preview_wait: Stored<u64>,
     list: Signal<Rc<ChannelList>>,
+    scroll_list_revision: Signal<u64>,
     visible_rows: Signal<Option<(usize, usize)>>,
     hooks: Stored<Rc<GuideHooks>>,
 }
@@ -323,6 +331,7 @@ impl GuideStore {
             opening: stored(Opening::Pending),
             preview_wait: stored(0),
             list: signal(initial_list),
+            scroll_list_revision: signal(0),
             visible_rows: signal(None),
             hooks: stored(Rc::new(hooks)),
         }
@@ -349,6 +358,7 @@ impl GuideStore {
             opening: stored(Opening::Settled),
             preview_wait: stored(0),
             list: signal(list),
+            scroll_list_revision: signal(0),
             visible_rows: signal(None),
             hooks: stored(Rc::new(hooks)),
         }
@@ -404,8 +414,9 @@ impl GuideStore {
         self.list.get()
     }
 
-    pub(crate) fn list_rc_untracked(&self) -> Rc<ChannelList> {
-        self.list.get_untracked()
+    /// Changes when the viewport should reveal the focused row after a list swap.
+    pub(crate) fn scroll_list_revision(&self) -> u64 {
+        self.scroll_list_revision.get()
     }
 
     pub(crate) fn list_len(&self) -> usize {
@@ -632,9 +643,11 @@ impl GuideStore {
                 list,
                 entry,
                 owed,
+                keep_scroll,
                 row,
                 view,
-            } => {
+            } => batch(|| {
+                let changed = self.list.with_untracked(|prev| *prev != list);
                 self.list.set(list);
                 self.focus.update(|f| {
                     f.group = entry;
@@ -643,7 +656,10 @@ impl GuideStore {
                     }
                     f.restore(row, &view);
                 });
-            }
+                if changed && !keep_scroll {
+                    self.scroll_list_revision.update(|n| *n = n.wrapping_add(1));
+                }
+            }),
             GuideCommand::RestoreCatalog {
                 list,
                 focus,
@@ -653,8 +669,12 @@ impl GuideStore {
                 // Before the signals: an effect they run may choose a channel.
                 self.default_row.with(|d| *d = default_row);
                 self.opening.with(|o| *o = opening);
+                let changed = self.list.with_untracked(|prev| *prev != list);
                 self.list.set(list);
                 self.focus.set(focus);
+                if changed {
+                    self.scroll_list_revision.update(|n| *n = n.wrapping_add(1));
+                }
             }
             GuideCommand::ForgoPreview => {
                 let shown = self.list.with_untracked(|l| l.entry());

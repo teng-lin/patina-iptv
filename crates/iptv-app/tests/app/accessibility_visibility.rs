@@ -637,17 +637,17 @@ fn modal_back_restores_channel_identity_after_reordering_and_recovery_can_cancel
     step(app.wait_for("id:guide-reorder-handle"));
     exposure.shown(app, "guide-ui", true);
     exposure.shown(app, "guide-program", false);
-    step(app.wait_for("id:guide-row >> nth=1 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=1 >> text:/^(★ )?Local B$/"));
     step(app.press_key("down"));
     step(app.press_key("enter"));
     step(app.press_key("left"));
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local C$/"));
     step(app.back());
     step(app.wait_for("text:Save order"));
     exposure.shown(app, "guide-ui", false);
     step(app.press("text:Save order"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local C$/"));
     exposure.shown(app, "guide-ui", true);
     exposure.selected_channel(app, "Local B");
     // Recovery is a different form, with a different number of controls.

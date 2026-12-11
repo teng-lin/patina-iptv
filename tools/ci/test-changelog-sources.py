@@ -260,6 +260,19 @@ class Listing(Fixture):
                                ("<!-- Example:\n## Release note\n\nAn example.\n-->\n## Release note\n\nThe real one.\n",
                                 "The real one."),
                                ("<!--\n## Release note\n\nOnly an example.\n-->\n", None),
+                               ("## Release note\n\nnone\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n"
+                                "https://claude.ai/code/session_x\n", "none"),
+                               ("## Release note\n\nThe guide opens faster.\n\n🤖 Generated with [Claude Code](x)\n",
+                                "The guide opens faster."),
+                               ("## Release note\n\nnone\n---\nFooter text.\n", "none"),
+                               ("## Release note\n\nnone\nCo-Authored-By: A <a@example.test>\n", "none"),
+                               ("## Release note\n\n🤖 Generated with [Claude Code](x)\n", None),
+                               ("## Release note\n\nCasts resume.\n---\nFooter text.\n", "Casts resume."),
+                               ("## Release note\n\nCasts resume.\nco-authored-by: A <a@example.test>\n",
+                                "Casts resume."),
+                               ("## Release note\n\nnone\nOnly tests changed.\n", "none"),
+                               ("## Release note\n\nThe list scrolls.\n--- not a rule\n",
+                                "The list scrolls.\n--- not a rule"),
                                ("No section at all.", None), ("", None), (None, None)):
             with self.subTest(body=body):
                 self.assertEqual(sources.release_note(body), expected)

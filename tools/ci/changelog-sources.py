@@ -187,10 +187,13 @@ def release_note(body):
     match = re.search(r"(?ims)^#{2,4}[ \t]*release notes?[ \t]*$\n(.*?)(?=^#{1,4}[ \t]|\Z)", body)
     if match is None:
         return None
-    text = match[1].strip()
+    # The section often runs to the end of the body, where an agent's
+    # attribution footer follows it; that footer is not part of the note.
+    text = re.split(r"(?im)^(?:🤖 Generated with|-{3,}[ \t]*$|Co-Authored-By:)", match[1], maxsplit=1)[0].strip()
     if not text:
         return None
-    return "none" if re.match(r"(?i)(none|n/a)\s*(?:[.:;,(\-–—]|$)", text) else text
+    first = text.split("\n", 1)[0]
+    return "none" if re.match(r"(?i)(none|n/a)\s*(?:[.:;,(\-–—]|$)", first) else text
 
 
 def gh_view(number, cwd=ROOT):

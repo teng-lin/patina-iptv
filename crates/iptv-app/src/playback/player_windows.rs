@@ -917,13 +917,17 @@ fn player_content(
             },
         ))
         // Its own notice line, over everything else (also while compact).
-        .child(crate::kit::toast::window_layer(surface, move || {
-            if !crate::playback::pip::in_window(local) && crate::root::play_bar::shows(local) {
-                crate::kit::toast::Placement::BottomAbove(crate::root::play_bar::height(local))
-            } else {
-                crate::kit::toast::Placement::Bottom
-            }
-        }))
+        .child(crate::kit::toast::window_layer(
+            surface,
+            move || {
+                if !crate::playback::pip::in_window(local) && crate::root::play_bar::shows(local) {
+                    crate::kit::toast::Placement::BottomAbove(crate::root::play_bar::height(local))
+                } else {
+                    crate::kit::toast::Placement::Bottom
+                }
+            },
+            move || !crate::wiring::navigation::any_overlay_open(local),
+        ))
 }
 
 #[cfg(test)]

@@ -192,45 +192,29 @@ fn synthetic_playlist(n: usize) -> String {
 }
 
 #[test]
-fn parses_100k_entries_quickly_and_linearly() {
+fn parses_100k_entries_with_linear_deduplication_work() {
+    use crate::id::CONTENT_ID_COMPARISONS;
+
     let n = 100_000;
     let text = synthetic_playlist(n);
-    let small = synthetic_playlist(n / 4);
-    let mut best_large = std::time::Duration::MAX;
-    let mut best_small = std::time::Duration::MAX;
-    for _ in 0..3 {
-        let t_small = std::time::Instant::now();
-        let small_pl = parse_m3u(&small);
-        best_small = best_small.min(t_small.elapsed());
-        assert_eq!(small_pl.channels.items.len(), n / 4);
-
-        let t0 = std::time::Instant::now();
-        let mut p = M3uParser::new();
-        let mut total = 0;
-        for chunk in text.as_bytes().chunks(64 * 1024) {
-            p.feed(chunk);
-            total += p.take_channels().len();
-        }
-        let pl = p.finish();
-        total += pl.channels.items.len();
-        best_large = best_large.min(t0.elapsed());
-        assert_eq!(total, n);
-        assert_eq!(pl.groups.len(), 50);
-        assert_eq!(pl.channels.warning_count(), 0);
+    CONTENT_ID_COMPARISONS.set(0);
+    let mut parser = M3uParser::new();
+    let mut total = 0;
+    for chunk in text.as_bytes().chunks(64 * 1024) {
+        parser.try_feed(chunk).unwrap();
+        total += parser.take_channels().len();
+        let comparisons = CONTENT_ID_COMPARISONS.get();
+        assert!(
+            comparisons <= 4 * n,
+            "parsing {total} of {n} entries made {comparisons} channel ID comparisons"
+        );
     }
-    eprintln!(
-        "parsed {n} entries ({} MiB) best={best_large:?}, n/4 best={best_small:?}",
-        text.len() / (1024 * 1024)
-    );
-    // Generous for unoptimized debug builds on slow CI; release is ~10x faster.
-    assert!(best_large.as_secs() < 20, "took {best_large:?}");
-
-    // Linearity: a 4x larger input must not take ~16x as long.
-    let small_elapsed = best_small.max(std::time::Duration::from_millis(1));
-    assert!(
-        best_large < small_elapsed * 10,
-        "not linear: {best_large:?} vs {small_elapsed:?} for n/4"
-    );
+    assert_eq!(parser.line_no, (2 * n + 1) as u64);
+    let playlist = parser.finish();
+    total += playlist.channels.items.len();
+    assert_eq!(total, n);
+    assert_eq!(playlist.groups.len(), 50);
+    assert_eq!(playlist.channels.warning_count(), 0);
 }
 
 fn first_catch_up(text: &str) -> Option<CatchUp> {

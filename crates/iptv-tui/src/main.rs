@@ -18,7 +18,8 @@ use crossterm::{
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use nsh_platform_tui::{
-    AppOptions, AppView, Appearance, CellSize, ColorDepth, Input, Modifiers, Root, RunEvent,
+    AppOptions, AppView, Appearance, CacheOptions, CellSize, ColorDepth, Input, Modifiers, Root,
+    RunEvent,
 };
 use player::{KittyOverlay, TuiPlayer, VideoMode};
 use ratatui_core::{
@@ -56,7 +57,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> (VideoMode, bool, bool)
                      --video=popup   Pop up a separate native mpv window on the local display\n\
                      --video=none    Headless guide/DVR browsing with no video output\n\
                      --headless      Render a 120x40 synthetic snapshot to stdout and exit\n\
-                     --demo          Use an isolated temporary HOME with synthetic channels"
+                     --demo          Use a temporary profile with synthetic channels"
                 );
                 std::process::exit(0);
             }
@@ -69,23 +70,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> (VideoMode, bool, bool)
     (mode, headless, demo)
 }
 
-fn seed_demo_home() -> io::Result<TempDir> {
+fn seed_demo_profile() -> io::Result<TempDir> {
     let dir = tempfile::Builder::new()
         .prefix("patina-tui-demo-")
         .tempdir()?;
-    // SAFETY: called at startup before any background threads are spawned.
-    unsafe {
-        std::env::set_var("HOME", dir.path());
-        std::env::set_var("XDG_DATA_HOME", dir.path().join(".local/share"));
-        std::env::set_var("XDG_CONFIG_HOME", dir.path().join(".config"));
-    }
-    seed_demo(dir.path())?;
+    let data = dir.path().join("profile");
+    let key = iptv_app::prepare_tui_demo_profile(data.clone())?;
+    seed_demo(&data, &key)?;
     Ok(dir)
 }
 
-fn seed_demo(directory: &Path) -> io::Result<()> {
-    let data = directory.join(".local/share/iptv-rs");
-    std::fs::create_dir_all(&data)?;
+fn seed_demo(data: &Path, key: &iptv_store_sqlite::DatabaseKey) -> io::Result<()> {
     let mut playlist = String::from("#EXTM3U\n");
     for i in 1..=15 {
         let group = if i <= 5 {
@@ -99,9 +94,9 @@ fn seed_demo(directory: &Path) -> io::Result<()> {
             "#EXTINF:-1 tvg-id=\"ch.{i}\" group-title=\"{group}\",Synthetic Channel {i:02} HD\nhttp://127.0.0.1:19999/live/ch{i}.ts\n"
         ));
     }
-    let m3u_path = directory.join("demo.m3u");
+    let m3u_path = data.join("demo.m3u");
     std::fs::write(&m3u_path, &playlist)?;
-    let mut store = iptv_store_sqlite::Store::open(data.join("iptv.sqlite"))
+    let mut store = iptv_store_sqlite::Store::open_encrypted(data.join("iptv.sqlite"), key)
         .map_err(|e| io::Error::other(e.to_string()))?;
     let source = store
         .add_source(&iptv_providers::model::Source {
@@ -306,9 +301,11 @@ impl Drop for TerminalGuard {
 fn main() -> io::Result<()> {
     env_logger::init();
     let (video_mode, headless, demo) = parse_args(std::env::args().skip(1));
-    let _demo_dir = if demo { Some(seed_demo_home()?) } else { None };
-    run(video_mode, headless.then_some(Duration::from_millis(1200)))
+    let demo_dir = demo.then(seed_demo_profile).transpose()?;
+    run(video_mode, headless, demo_dir.as_ref().map(TempDir::path))
 }
+
+const FIRST_DEMO_CHANNEL: &str = "Synthetic Channel 01 HD";
 
 fn buffer_contains(buf: &ratatui_core::buffer::Buffer, needle: &str) -> bool {
     (0..buf.area.height).any(|y| {
@@ -320,15 +317,7 @@ fn buffer_contains(buf: &ratatui_core::buffer::Buffer, needle: &str) -> bool {
     })
 }
 
-fn run(video_mode: VideoMode, snapshot_duration: Option<Duration>) -> io::Result<()> {
-    run_with_snapshot_stop(video_mode, snapshot_duration, None)
-}
-
-fn run_with_snapshot_stop(
-    video_mode: VideoMode,
-    snapshot_duration: Option<Duration>,
-    stop_when_shown: Option<&str>,
-) -> io::Result<()> {
+fn run(video_mode: VideoMode, headless: bool, demo_dir: Option<&Path>) -> io::Result<()> {
     iptv_app::set_tui_mode(true);
     let mut options = AppOptions::default();
     options.cells =
@@ -337,6 +326,10 @@ fn run_with_snapshot_stop(
     options.capabilities.colors = ColorDepth::TrueColor;
     options.capabilities.background_color = Some([16, 20, 28]);
     options.capabilities.foreground_color = Some([238, 242, 248]);
+    if let Some(directory) = demo_dir {
+        options.data_dir = Some(directory.join("nsh"));
+        options.cache = CacheOptions::off();
+    }
 
     let kitty = KittyOverlay::new();
     let kitty_player = kitty.clone();
@@ -354,22 +347,21 @@ fn run_with_snapshot_stop(
     )
     .map_err(io::Error::other)?;
 
-    if let Some(duration) = snapshot_duration {
+    if headless {
         let Ok(mut terminal) = Terminal::new(TestBackend::new(120, 40));
         let Ok(_) = terminal.draw(|frame| draw_with_footer(frame, &mut view, video_mode));
         view.load(Root::of::<iptv_app::App>())?;
-        let deadline = Instant::now() + duration;
+        let deadline = Instant::now() + Duration::from_secs(60);
         let matched = std::cell::Cell::new(false);
         let Ok(()) = run_loop(
             &mut terminal,
             &mut view,
             video_mode,
             |terminal| {
-                if let Some(needle) = stop_when_shown
-                    && buffer_contains(terminal.backend().buffer(), needle)
-                {
-                    matched.set(true);
-                }
+                matched.set(buffer_contains(
+                    terminal.backend().buffer(),
+                    FIRST_DEMO_CHANNEL,
+                ));
                 Ok(())
             },
             |timeout| {
@@ -380,6 +372,12 @@ fn run_with_snapshot_stop(
                 Ok(RunEvent::Redraw)
             },
         );
+        if !matched.get() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the synthetic demo guide did not render before the snapshot ended",
+            ));
+        }
         let buf = terminal.backend().buffer();
         for y in 0..buf.area.height {
             let mut line = String::with_capacity(usize::from(buf.area.width));

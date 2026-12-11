@@ -12,6 +12,12 @@ use crate::{
 };
 
 const NOTICE_FOR: Duration = Duration::from_millis(2_500);
+const ACTION_FOR: Duration = Duration::from_secs(6);
+
+struct Action {
+    label: String,
+    run: Box<dyn FnOnce()>,
+}
 
 thread_local! {
     /// Each window's notice line, by its player surface (0 is the main
@@ -54,6 +60,7 @@ pub(crate) fn active() -> usize {
 pub(crate) struct Notice {
     pub(crate) text: Signal<Option<String>>,
     shown: Signal<u64>,
+    action: Stored<Option<Action>>,
     owner: Owner,
 }
 
@@ -63,6 +70,7 @@ impl Notice {
         Self {
             text: signal(None),
             shown: signal(0),
+            action: stored(None),
             owner: Owner::current(),
         }
     }
@@ -81,11 +89,19 @@ pub(crate) enum Placement {
 }
 
 /// The main window's notice line.
-pub(crate) fn layer(placement: impl Fn() -> Placement + Copy + 'static) -> impl IntoElement {
+pub(crate) fn layer(
+    placement: impl Fn() -> Placement + Copy + 'static,
+    action_allowed: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
     let state = Notice::new();
     register(0, Some(state));
     set_active(0);
-    line_at("app-notice", move || state.text.get(), placement)
+    line_at(
+        "app-notice",
+        move || state.text.get(),
+        placement,
+        Some((state, action_allowed)),
+    )
 }
 
 /// A player window's own notice line (the window on `surface`): what is
@@ -94,6 +110,7 @@ pub(crate) fn layer(placement: impl Fn() -> Placement + Copy + 'static) -> impl 
 pub(crate) fn window_layer(
     surface: usize,
     placement: impl Fn() -> Placement + Copy + 'static,
+    action_allowed: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let state = Notice::new();
     register(surface, Some(state));
@@ -103,26 +120,38 @@ pub(crate) fn window_layer(
             set_active(0);
         }
     });
-    line_at("window-notice", move || state.text.get(), placement)
+    line_at(
+        "window-notice",
+        move || state.text.get(),
+        placement,
+        Some((state, action_allowed)),
+    )
 }
 
 pub(crate) fn line(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
 ) -> impl IntoElement {
-    line_at(id, text, || Placement::Bottom)
+    line_at::<fn() -> bool>(id, text, || Placement::Bottom, None)
 }
 
-fn line_at(
+fn line_at<A: Fn() -> bool + Copy + 'static>(
     id: &'static str,
     text: impl Fn() -> Option<String> + Copy + 'static,
     placement: impl Fn() -> Placement + Copy + 'static,
+    notice: Option<(Notice, A)>,
 ) -> impl IntoElement {
     let size = Scale::new();
     when(
         move || text().is_some(),
         move || {
             let placement = computed(placement);
+            let has_action = move || {
+                notice.is_some_and(|(n, allowed)| {
+                    n.shown.get();
+                    allowed() && n.action.with(|action| action.is_some())
+                })
+            };
             view()
                 .test_id(id)
                 .role(AccessibilityRole::Alert)
@@ -140,22 +169,120 @@ fn line_at(
                     Placement::BottomAbove(height) => Length::from(px(height + size.of(12.0))),
                 })
                 .items_center()
-                .pointer_events(PointerEvents::None)
+                .pointer_events(move || {
+                    if has_action() {
+                        PointerEvents::BoxNone
+                    } else {
+                        PointerEvents::None
+                    }
+                })
                 .child(
                     view()
                         .w_full()
                         .px(move || size.px(16.0))
                         .items_center()
-                        .pointer_events(PointerEvents::None)
+                        .pointer_events(move || {
+                            if has_action() {
+                                PointerEvents::BoxNone
+                            } else {
+                                PointerEvents::None
+                            }
+                        })
+                        .child(when(
+                            move || !has_action(),
+                            move || {
+                                ui_kit::body(size, move || text().unwrap_or_default())
+                                    .test_id("toast-bubble")
+                                    .max_w(percentage(1.0))
+                                    .px(move || size.px(18.0))
+                                    .py(move || size.px(12.0))
+                                    .rounded(px(RADIUS))
+                                    .text_color(rgb(LIST_TEXT))
+                                    .bg(tint(0x000000, 0xC0))
+                            },
+                        ))
+                        .child(notice.map(|(notice, allowed)| {
+                            when(has_action, move || action_bubble(notice, size, allowed))
+                        })),
+                )
+        },
+    )
+}
+
+fn action_bubble(
+    notice: Notice,
+    size: Scale,
+    allowed: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    each(
+        move || {
+            let shown = notice.shown.get();
+            notice.action.with(|action| {
+                action
+                    .as_ref()
+                    .map(|_| shown)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            })
+        },
+        |shown| *shown,
+        move |shown, _| {
+            let shown = shown.get_untracked();
+            let label = notice
+                .action
+                .with(|action| action.as_ref().map(|a| a.label.clone()).unwrap_or_default());
+            view()
+                .test_id("toast-bubble")
+                .max_w(percentage(1.0))
+                .min_h(px(ui_kit::TOUCH))
+                .pl(move || size.px(14.0))
+                .pr(move || size.px(4.0))
+                .py(move || size.px(4.0))
+                .flex_row()
+                .items_center()
+                .gap(move || size.px(12.0))
+                .rounded(px(RADIUS))
+                .bg(tint(0x000000, 0xE8))
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    ui_kit::body(size, move || notice.text.get().unwrap_or_default())
+                        .flex_shrink(1.0)
+                        .py(move || size.px(8.0))
+                        .text_color(rgb(LIST_TEXT)),
+                )
+                .child(
+                    view()
+                        .test_id("toast-action")
+                        .pointer_events(PointerEvents::Auto)
+                        .accessible(true)
+                        .role(AccessibilityRole::Button)
+                        .label(label.clone())
+                        .min_w(px(ui_kit::TOUCH))
+                        .min_h(px(ui_kit::TOUCH))
+                        .px(move || size.px(10.0))
+                        .rounded(px(RADIUS))
+                        .bg(tint(0xFFFFFF, crate::theme::RESTING_ALPHA))
+                        .items_center()
+                        .justify_center()
+                        .cursor(Cursor::Pointer)
+                        .hover(|s| s.bg(tint(0xFFFFFF, crate::theme::RESTING_ALPHA * 2)))
+                        .on_press(move || {
+                            if notice.shown.get_untracked() != shown || !allowed() {
+                                return;
+                            }
+                            let action = batch(|| {
+                                let action = notice.action.replace(None);
+                                notice.text.set(None);
+                                action
+                            });
+                            if let Some(action) = action {
+                                (action.run)();
+                            }
+                        })
                         .child(
-                            ui_kit::body(size, move || text().unwrap_or_default())
-                                .test_id("toast-bubble")
-                                .max_w(percentage(1.0))
-                                .px(move || size.px(18.0))
-                                .py(move || size.px(12.0))
-                                .rounded(px(RADIUS))
-                                .text_color(rgb(LIST_TEXT))
-                                .bg(tint(0x000000, 0xC0)),
+                            ui_kit::body(size, label)
+                                .font_weight(crate::kit::fonts::MEDIUM)
+                                .text_color(rgb(crate::theme::FOCUSED_CELL)),
                         ),
                 )
         },
@@ -170,26 +297,57 @@ pub(crate) fn notify(text: &str) {
 /// Shows `text` briefly at the bottom of the window on `surface` (else the
 /// main window's, once that window is gone).
 pub(crate) fn notify_on(surface: usize, text: &str) {
+    show(surface, text, None);
+}
+
+/// Shows a timed notice with a one-shot action in the initiating window.
+pub(crate) fn notify_action_on(
+    surface: usize,
+    text: &str,
+    label: &str,
+    run: impl FnOnce() + 'static,
+) {
+    show(
+        surface,
+        text,
+        Some(Action {
+            label: label.to_owned(),
+            run: Box::new(run),
+        }),
+    );
+}
+
+fn show(surface: usize, text: &str, action: Option<Action>) {
     announce_for_accessibility(text);
     let Some(notice) = notice_of(surface).or_else(|| notice_of(0)) else {
         return;
     };
     // A layer already gone (its window closed) shows nothing more.
-    if !notice.text.try_set(Some(text.to_owned())) {
-        return;
-    }
-    // The notice is told apart by when it was shown, not by its text: an
-    // earlier notice with the same words (blocking a channel, then its
-    // group) must not cut this one short when its own time is up.
-    notice.shown.update(|n| *n = n.wrapping_add(1));
-    let shown = notice.shown.get_untracked();
+    let duration = if action.is_some() {
+        ACTION_FOR
+    } else {
+        NOTICE_FOR
+    };
+    let shown = batch(|| {
+        if !notice.text.try_set(Some(text.to_owned())) {
+            return None;
+        }
+        notice.action.replace(action);
+        // An older toast with the same message must expire on its own timer.
+        notice.shown.update(|n| *n = n.wrapping_add(1));
+        Some(notice.shown.get_untracked())
+    });
+    let Some(shown) = shown else { return };
     // Under the layer's owner, not whatever runs now (a row that closes, a
     // task): NSH cancels the timer with its owner, so it neither stops early
     // nor writes the line after the layer is gone. Its handle is not needed.
     notice.owner.run(|| {
-        drop(set_timeout(NOTICE_FOR, move || {
+        drop(set_timeout(duration, move || {
             if notice.shown.get_untracked() == shown {
-                notice.text.set(None);
+                batch(|| {
+                    notice.action.replace(None);
+                    notice.text.set(None);
+                });
             }
         }));
     });

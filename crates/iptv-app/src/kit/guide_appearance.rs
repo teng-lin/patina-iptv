@@ -23,6 +23,27 @@ pub(crate) const TICK_INSET: f32 = 8.0;
 const PAST_DIM: f32 = 0.4;
 const WHITE: u32 = 0xFFFFFF;
 
+/// The guide star has a full touch target even in a scaled-down window.
+pub(crate) const FAVORITE_TARGET: f32 = crate::kit::ui_kit::TOUCH;
+
+pub(crate) fn favorite_press_offered() -> bool {
+    let _ = crate::kit::viewport::size();
+    !crate::host::REMOTE_ONLY
+        && crate::wiring::device::reported_android_form().map_or_else(
+            || idiom() != nsh_core::platform::Idiom::Tv,
+            |form| form != iptv_core::capabilities::FormFactor::Tv,
+        )
+}
+
+pub(crate) fn channel_row_height(size: Scale) -> f32 {
+    let row = size.whole(crate::kit::list_rows::ROW);
+    if favorite_press_offered() {
+        row.max(FAVORITE_TARGET)
+    } else {
+        row
+    }
+}
+
 /// The well keeps the team or channel name aligned even if artwork is missing.
 pub(crate) fn logo_well(size: Scale, shown: impl Fn() -> bool + Copy + 'static) -> View {
     view()
@@ -88,6 +109,14 @@ pub(crate) fn now_marker(
                 .left(move || px(at.get().unwrap_or(0.0) - NOW_W / 2.0))
                 .bg(color),
         )
+}
+
+/// Placement of the guide's current-time indicator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NowLine {
+    Hidden,
+    TimeBar,
+    Grid,
 }
 
 /// How a cell looks, from the focus.

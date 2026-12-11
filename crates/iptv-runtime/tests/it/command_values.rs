@@ -58,6 +58,12 @@ fn every_public_command_returns_its_declared_application_value() {
     check!(save_organization_order(source, scope(), Vec::new(), Vec::new(), iptv_core::organization::Sort::Manual, false) => ());
     check!(edit_organization(source, scope(), Vec::new(), item(), Edit::Later, BTreeSet::new()) => ());
     check!(favorite_provider_order(source, vec!["generated-channel".into()]) => Vec<String>);
+    check!(rename_channel(
+        source,
+        "generated-incarnation".into(),
+        "generated-channel".into(),
+        "Generated".into(),
+    ) => ());
     check!(rename_organization_item(source, scope(), "generated-channel".into(), "Generated".into()) => ());
     check!(load_search_history(std::path::PathBuf::new()) => Vec<String>);
     check!(clear_search_history(std::path::PathBuf::new()) => ());

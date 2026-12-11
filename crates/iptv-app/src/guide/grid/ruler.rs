@@ -11,7 +11,9 @@ use nsh_core::prelude::*;
 use super::Pan;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{RULER, SANS};
-use crate::kit::guide_appearance::{self as appearance, DOT, RULER_H, SEPARATOR_H, TICK_INSET};
+use crate::kit::guide_appearance::{
+    self as appearance, DOT, NowLine, RULER_H, SEPARATOR_H, TICK_INSET,
+};
 use crate::kit::scale::Scale;
 use crate::stores::guide::GuideStore;
 use crate::theme::{RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
@@ -113,27 +115,31 @@ pub(super) fn ruler(
                 ),
         )
         .child(view().h(px(SEPARATOR_H)).bg(separator))
-        .child(
+        .child(when(
+            move || (store.hooks().now_line)() != NowLine::Hidden,
             // The now dot and the line through the separator under it, over
             // the programs only, sliding with them.
-            view()
-                .absolute()
-                .bottom(px(0.0))
-                .h(move || px(SEPARATOR_H + size.of(DOT)))
-                .left(move || px(column()))
-                .right(px(0.0))
-                .overflow_hidden()
-                .pointer_events(PointerEvents::None)
-                .child(
-                    appearance::now_marker(size, now_x, move || {
-                        crate::guide::panels::grid_fill(
-                            store,
-                            kit.with_theme(|t| t.guide().now_line),
-                        )
-                    })
-                    .bind_translate_x(&pan.offset()),
-                ),
-        )
+            move || {
+                view()
+                    .absolute()
+                    .bottom(px(0.0))
+                    .h(move || px(SEPARATOR_H + size.of(DOT)))
+                    .left(move || px(column()))
+                    .right(px(0.0))
+                    .overflow_hidden()
+                    .pointer_events(PointerEvents::None)
+                    .child(
+                        appearance::now_marker(size, now_x, move || {
+                            crate::guide::panels::grid_fill(
+                                store,
+                                kit.with_theme(|t| t.guide().now_line),
+                            )
+                        })
+                        .test_id("guide-now-marker")
+                        .bind_translate_x(&pan.offset()),
+                    )
+            },
+        ))
 }
 
 /// The date of the day shown (where now sits in its default window) and

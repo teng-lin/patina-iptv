@@ -343,7 +343,7 @@ fn stored_playlists_switch_refresh_and_go() {
     step(app.wait_for("text:★ Favorite"));
     step(app.back());
     step(app.back());
-    step(app.wait_for("text:★ Alpha Two"));
+    step(app.wait_for("role:button[Remove Alpha Two from favorites]"));
 
     // A second playlist from the playlists screen opens both sources;
     // explicit single-source browsing still stops the previous playback.
@@ -352,7 +352,7 @@ fn stored_playlists_switch_refresh_and_go() {
     step(app.press("id:settings-content >> text:Add a playlist"));
     add(&mut app, "second.m3u");
     step(app.wait_for_within("id:guide-row >> text:Beta One", IMPORT));
-    step(app.wait_for("id:guide-row >> text:★ Alpha Two"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Alpha Two from favorites]"));
     // Both sources are visible. Explicit single-source actions remain
     // available for this journey's organization/background-refresh checks.
     rail(&mut app, "Playlists");
@@ -361,7 +361,7 @@ fn stored_playlists_switch_refresh_and_go() {
     step(app.wait_for_within("id:guide-row >> text:Beta One", IMPORT));
     assert!(!iptv_app::player_has_source(0), "playback stopped");
     assert!(
-        !app.screen().matches("text:/^★/").unwrap(),
+        !app.screen().matches("id:guide-favorite-star").unwrap(),
         "its favorites went"
     );
     assert!(

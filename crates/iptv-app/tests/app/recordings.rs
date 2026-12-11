@@ -32,6 +32,11 @@ pub(crate) enum GuideFixture {
     Gap,
 }
 
+enum ClockMode {
+    System,
+    Controlled,
+}
+
 pub(crate) fn fixture(
     home: &crate::isolated::Home,
     idiom: Idiom,
@@ -58,7 +63,15 @@ fn fixture_in(
     iptv_library::SourceId,
     Option<(i64, i64)>,
 ) {
-    fixture_with_seed(home, idiom, media_url, guide_fixture, locale, |_, _| {})
+    fixture_with_seed(
+        home,
+        idiom,
+        media_url,
+        guide_fixture,
+        locale,
+        ClockMode::System,
+        |_, _| {},
+    )
 }
 
 fn fixture_with_seed(
@@ -67,6 +80,7 @@ fn fixture_with_seed(
     media_url: &str,
     guide_fixture: Option<GuideFixture>,
     locale: &str,
+    clock: ClockMode,
     seed: impl FnOnce(&mut iptv_store_sqlite::Store, iptv_library::SourceId),
 ) -> (
     Headless,
@@ -179,7 +193,11 @@ fn fixture_with_seed(
     } else {
         nsh_core::platform::Os::Android
     };
-    let mut app = Headless::start(config).unwrap();
+    let mut app = match clock {
+        ClockMode::System => Headless::start(config),
+        ClockMode::Controlled => Headless::start_controlled(config),
+    }
+    .unwrap();
     step(app.wait_for_within("text:Generated group", Duration::from_secs(20)));
     step(app.open_guide_groups());
     step(app.press_key("right"));
@@ -254,6 +272,7 @@ fn exercise(home: crate::isolated::Home, idiom: Idiom) {
         "https://example.test/generated.ts",
         None,
         "en",
+        ClockMode::System,
         seed_scheduled,
     );
     crate::personalization::open_program_menu(&mut app);
@@ -791,7 +810,17 @@ impl Drop for RecordNowObservation {
 fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
     let Some(home) = isolated!() else { return };
     let (url, server) = local_capture();
-    let (mut app, path, _, _) = fixture(&home, Idiom::Pad, &url, None);
+    // Start and Stop wait on the recorder in real time. Keep the play bar's
+    // idle timer paused so its toggle stays available during those waits.
+    let (mut app, path, _, _) = fixture_with_seed(
+        &home,
+        Idiom::Pad,
+        &url,
+        None,
+        "en",
+        ClockMode::Controlled,
+        |_, _| {},
+    );
     let observation = RecordNowObservation::new(&path);
     step(app.press("text:A"));
     step(app.press("text:A"));
@@ -856,14 +885,35 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
     }
     observation.observe("before stop press", app.screen());
     step(app.press("id:play-bar-record"));
+    let stop_timeout = Duration::from_secs(15);
+    let stop_deadline = std::time::Instant::now() + crate::isolated::scaled_duration(stop_timeout);
+    let finished = |job: &iptv_core::recording::Job| {
+        matches!(
+            job.status,
+            iptv_core::recording::Status::Completed | iptv_core::recording::Status::Canceled
+        )
+    };
     step(
-        app.wait_until("idle record toggle", Duration::from_secs(15), |screen| {
-            observation.observe("await idle toggle", screen);
-            screen
-                .accessibility_state("id:play-bar-record")
-                .is_ok_and(|s| s.pressed == Some(nsh_core::Checked::False) && !s.disabled)
+        app.wait_outside("recording status committed", stop_timeout, || {
+            crate::isolated::open_database(&path)
+                .and_then(|store| store.recording_jobs())
+                .is_ok_and(|jobs| {
+                    jobs.iter()
+                        .any(|stopped| stopped.id == job.id && finished(stopped))
+                })
         }),
     );
+    // A Stop acknowledgement can precede the capture's commit. Run the
+    // recordings store's one-second refresh after the commit is visible.
+    step(app.run_for(Duration::from_secs(1)));
+    let remaining = stop_deadline.saturating_duration_since(std::time::Instant::now())
+        / crate::isolated::wait_scale();
+    step(app.wait_until("idle record toggle", remaining, |screen| {
+        observation.observe("await idle toggle", screen);
+        screen
+            .accessibility_state("id:play-bar-record")
+            .is_ok_and(|s| s.pressed == Some(nsh_core::Checked::False) && !s.disabled)
+    }));
     observation.observe("idle toggle acknowledged", app.screen());
     let jobs = crate::isolated::open_database(&path)
         .unwrap()
@@ -871,10 +921,7 @@ fn play_bar_records_immediately_without_a_form_or_reopening_the_player() {
         .unwrap();
     assert_eq!(jobs.len(), 1, "{}", observation.report());
     assert!(
-        matches!(
-            jobs[0].status,
-            iptv_core::recording::Status::Completed | iptv_core::recording::Status::Canceled
-        ),
+        finished(&jobs[0]),
         "assertion persisted snapshot: status={:?}, bytes={}, message={:?}; {}",
         jobs[0].status,
         jobs[0].bytes,
@@ -924,6 +971,7 @@ fn one_recording_list_keeps_scheduled_and_finished_jobs_visible() {
         "https://example.test/generated.ts",
         None,
         "en",
+        ClockMode::System,
         |store, source| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

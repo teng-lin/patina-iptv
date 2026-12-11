@@ -29,7 +29,7 @@ cargo run --release -p iptv-tui -- [--video=kitty|inline|popup|none] [--headless
 - `--video=popup`: Pops up a separate native `mpv` window on the local display (stays alive when switching back to the guide).
 - `--video=none`: Headless guide and DVR browsing with no video output.
 - `--headless`: Renders a 120×40 synthetic snapshot to stdout and exits (always implies `--demo`).
-- `--demo`: Seeds an auto-cleaned temporary `HOME` with synthetic channels.
+- `--demo`: Seeds an isolated temporary profile with synthetic channels and deletes it when the command exits.
 
 Controls: Arrows to navigate, `Enter` to select, `Esc` / `Backspace` for Back/Guide, `f` to toggle fullscreen, `m` for menu, `F10` / `Ctrl+Q` / `Ctrl+C` to quit.
 

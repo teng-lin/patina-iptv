@@ -97,6 +97,7 @@ python3 tools/ci/test-ui-shot.py
 python3 tools/ci/test-android-cadence.py
 python3 tools/ci/test-validation-workflow.py
 python3 tools/ci/test-nightly-alert.py
+python3 tools/ci/test-flaky-ledger.py
 python3 tools/ci/test-stability-report.py
 python3 tools/ci/test-boundary-delay-sweep.py
 python3 tools/ci/test-dependency-candidate.py

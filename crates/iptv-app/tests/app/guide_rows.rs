@@ -46,6 +46,15 @@ fn step(result: Result<(), String>) {
 /// Starts the app on the generated playlist with `settings` stored and
 /// the channels at `favorites` (0 is Local A) as its favorites.
 fn launch(home: &Home, settings: &[(&str, Value)], favorites: &[usize]) -> Headless {
+    launch_playlist(home, settings, favorites, M3U)
+}
+
+fn launch_playlist(
+    home: &Home,
+    settings: &[(&str, Value)],
+    favorites: &[usize],
+    body: &str,
+) -> Headless {
     let dir = crate::isolated::data_dir(home.path());
     std::fs::create_dir_all(&dir).unwrap();
     let mut stored = Settings::new();
@@ -57,7 +66,7 @@ fn launch(home: &Home, settings: &[(&str, Value)], favorites: &[usize]) -> Headl
     }
     std::fs::write(dir.join("settings.json"), stored.to_json_string()).unwrap();
     let playlist = home.path().join("synthetic.m3u");
-    std::fs::write(&playlist, M3U).unwrap();
+    std::fs::write(&playlist, body).unwrap();
     let mut store = crate::isolated::open_database(dir.join("iptv.sqlite")).unwrap();
     let source = store
         .add_source(&Source {
@@ -70,7 +79,7 @@ fn launch(home: &Home, settings: &[(&str, Value)], favorites: &[usize]) -> Headl
             }),
         })
         .unwrap();
-    let m = iptv_providers::m3u::parse_m3u(M3U);
+    let m = iptv_providers::m3u::parse_m3u(body);
     store
         .replace_catalog(source, &m.groups, &m.channels.items, &[], &[])
         .unwrap();
@@ -183,17 +192,204 @@ fn favorites_rows_keep_their_star_in_every_list() {
     let Some(home) = isolated!() else { return };
     let mut app = launch(&home, &[], &[0, 2]);
     step(app.wait_for("role:grid[All channels]"));
-    step(app.wait_for("id:guide-row >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local A from favorites]"));
     step(app.wait_for("id:guide-row >> text:Local B"));
-    step(app.wait_for("id:guide-row >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local C from favorites]"));
     // Favorites, two groups further up.
     step(app.open_guide_groups());
     step(app.press_key("up"));
     step(app.press_key("up"));
     step(app.run_for(Duration::from_millis(300)));
     step(app.wait_for("role:grid[Favorites]"));
-    step(app.wait_for("id:guide-row >> text:★ Local A"));
-    step(app.wait_for("id:guide-row >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local A from favorites]"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local C from favorites]"));
+}
+
+#[test]
+fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
+    let Some(home) = isolated!() else { return };
+    let mut app = launch(
+        &home,
+        &[opens_on_favorites(), ("guide.autoplay", Value::Bool(false))],
+        &[0, 1, 2],
+    );
+    step(app.wait_for("role:grid[Favorites]"));
+    step(app.press_key("enter"));
+    step(app.press_key("down"));
+    step(app.press_key("down"));
+    let selected = |app: &Headless| crate::ipad_windows::channel_selected(app, "Local C");
+    assert!(selected(&app));
+    let star = "role:button[Remove Local B from favorites]";
+    for (idiom, os, width, height) in [
+        (Idiom::Desktop, Os::Linux, 1280.0, 720.0),
+        (Idiom::Pad, Os::Android, 800.0, 1000.0),
+        (Idiom::Phone, Os::Android, 360.0, 792.0),
+    ] {
+        // Both headless resize steps settle the engine before returning.
+        step(app.set_environment("device layout", |env| {
+            env.idiom = idiom;
+            env.os = os;
+        }));
+        step(app.set_viewport(Size::new(px(width), px(height))));
+        let bounds = |selector| {
+            let screen = app.screen();
+            let id = screen.id(selector).unwrap();
+            screen
+                .layout_nodes()
+                .into_iter()
+                .find(|n| n.id == id)
+                .unwrap()
+                .bounds
+        };
+        let name = bounds("id:guide-row >> nth=1 >> id:guide-channel-name");
+        let star = bounds(star);
+        assert!(star.size.width.0 >= 48.0 && star.size.height.0 >= 48.0);
+        assert!(name.size.width.0 >= 40.0, "{idiom:?}: {name:?}");
+        assert!(name.origin.x.0 + name.size.width.0 <= star.origin.x.0);
+        assert!(star.origin.x.0 + star.size.width.0 <= width);
+    }
+    step(app.press(star));
+    step(app.wait_for_gone("id:guide-row >> label:Local B", Duration::from_secs(5)));
+    step(app.wait_for("id:app-notice >> text:Removed from favorites"));
+    assert!(
+        selected(&app),
+        "the selected channel survives the row's removal"
+    );
+    step(app.run_for(Duration::from_millis(500)));
+    assert_eq!(iptv_app::player_opens(0), 0, "the star didn't tune the row");
+
+    step(app.press("id:toast-action"));
+    step(app.wait_for("id:guide-row >> nth=1 >> label:Local B"));
+    step(app.wait_for("id:guide-row >> nth=2 >> label:Local C"));
+    step(app.wait_for_gone("id:toast-action", Duration::from_secs(5)));
+    assert!(selected(&app), "Undo keeps the selected channel");
+}
+
+#[test]
+fn tapping_a_star_preserves_the_visible_list_during_a_deferred_group_preview() {
+    let Some(home) = isolated!() else { return };
+    // Keep the startup catalog refresh from rebuilding the list during the preview.
+    let opening = boundary_delay::hold_next("stored_opening", "guide_window");
+    let mut app = launch(&home, &[opens_on_favorites()], &[0, 1]);
+    let favorites = "role:grid[Favorites]";
+    let star = "role:button[Remove Local B from favorites]";
+    step(
+        app.wait_outside("startup guide window held", Duration::from_secs(5), || {
+            opening.is_entered()
+        }),
+    );
+    step(app.wait_for(favorites));
+    step(app.open_guide_groups());
+    step(app.press_key("down"));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the group preview is deferred"
+    );
+
+    step(app.press(star));
+    step(app.wait_for("id:toast-action"));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the star edits the list on screen"
+    );
+    step(app.run_for(Duration::from_millis(300)));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the old preview never replaces Favorites"
+    );
+    step(app.press("id:toast-action"));
+    step(app.wait_for("role:grid[Favorites] >> id:guide-row >> nth=1 >> label:Local B"));
+}
+
+#[test]
+fn tapping_a_favorite_channel_name_still_tunes_the_channel() {
+    let Some(home) = isolated!() else { return };
+    let mut app = launch(&home, &[opens_on_favorites()], &[0, 1]);
+    step(app.wait_for("role:grid[Favorites]"));
+    step(app.wait_for("role:button[Remove Local B from favorites]"));
+    step(app.press("id:guide-channel >> text:Local B"));
+    step(app.wait_for("id:guide-header-details >> text:Local B"));
+    // Explicit choice waits for the default 500 ms channel-switch debounce.
+    step(app.run_for(Duration::from_millis(500)));
+    step(
+        app.wait_outside("Local B plays", Duration::from_secs(5), || {
+            iptv_app::player_has_source(0)
+        }),
+    );
+    step(app.wait_for("id:guide-row >> nth=1 >> id:guide-playing-marker"));
+    assert!(crate::ipad_windows::channel_selected(&app, "Local B"));
+    assert!(
+        app.screen()
+            .matches("role:button[Remove Local B from favorites]")
+            .unwrap()
+    );
+    assert!(!app.screen().matches("id:toast-action").unwrap());
+}
+
+#[test]
+fn removing_a_visible_favorite_keeps_a_scrolled_viewport_in_place() {
+    use std::fmt::Write;
+
+    let Some(home) = isolated!() else { return };
+    let mut playlist = M3U.to_owned();
+    for i in 0..30 {
+        writeln!(playlist, "#EXTINF:-1 group-title=\"News\",Generated {i:02}").unwrap();
+        writeln!(playlist, "http://example.test/generated-{i}").unwrap();
+    }
+    let mut app = launch_playlist(
+        &home,
+        &[opens_on_favorites()],
+        &(0..33).collect::<Vec<_>>(),
+        &playlist,
+    );
+    step(app.wait_for("role:grid[Favorites]"));
+    step(app.press_key("enter"));
+    step(app.scroll("id:guide-row >> nth=0", px(500.0)));
+
+    let position = |app: &Headless, selector: &str| {
+        let screen = app.screen();
+        let id = screen.id(selector).unwrap();
+        screen
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.id == id)
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            .0
+    };
+    let anchor = "role:button[Remove Generated 09 from favorites]";
+    step(app.wait_for(anchor));
+    let before = position(&app, anchor);
+    step(app.press("role:button[Remove Generated 12 from favorites]"));
+    step(app.wait_for("id:toast-action"));
+    assert_eq!(position(&app, anchor), before);
+    step(app.wait_for("id:guide-header-details >> text:Local A"));
+
+    step(app.press("id:toast-action"));
+    step(app.wait_for("role:button[Remove Generated 12 from favorites]"));
+    assert_eq!(position(&app, anchor), before);
+}
+
+#[test]
+fn tapping_a_star_updates_a_favorites_only_group() {
+    let Some(home) = isolated!() else { return };
+    let mut app = launch(&home, &[], &[1]);
+    crate::personalization::group(&mut app, "News");
+    crate::personalization::menu(&mut app, "Group options…");
+    step(app.press("id:menu-panel >> text:Group settings"));
+    step(app.press("id:menu-panel >> text:Show favorites only: Off"));
+    step(app.wait_for_gone(
+        "id:menu-panel >> text:Show favorites only: Off",
+        Duration::from_secs(5),
+    ));
+    step(app.wait_for_gone("id:guide-row >> label:Local A", Duration::from_secs(5)));
+    step(app.wait_for("role:grid[News] >> role:button[Remove Local B from favorites]"));
+    step(app.press("role:button[Remove Local B from favorites]"));
+    step(app.wait_for_gone("id:guide-row >> label:Local B", Duration::from_secs(5)));
+    step(app.press("id:toast-action"));
+    step(app.wait_for("role:grid[News] >> role:button[Remove Local B from favorites]"));
 }
 
 #[test]
@@ -201,7 +397,7 @@ fn the_guide_asked_to_open_on_favorites_opens_there() {
     let Some(home) = isolated!() else { return };
     let mut app = launch(&home, &[opens_on_favorites()], &[2]);
     step(app.wait_for("role:grid[Favorites]"));
-    step(app.wait_for("id:guide-row >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local C from favorites]"));
     assert!(
         !app.screen()
             .matches("id:guide-ui >> label:Local B")
@@ -326,7 +522,7 @@ fn the_combined_guide_opens_on_favorites_another_playlist_brings() {
     step(app.wait_for("role:grid[All playlists]"));
     held.release();
     step(app.wait_for_within("role:grid[Favorites]", Duration::from_secs(20)));
-    step(app.wait_for("id:guide-row >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local C from favorites]"));
     assert!(
         !app.screen()
             .matches("id:guide-row >> text:Plain One")
@@ -352,7 +548,7 @@ fn the_combined_guide_opens_on_favorites_after_a_playlist_with_no_visible_channe
         || second_window.is_entered(),
     ));
     step(app.wait_for("role:grid[Favorites]"));
-    step(app.wait_for("id:guide-row >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local C from favorites]"));
     drop((first_window, second_window));
 }
 
@@ -414,7 +610,7 @@ fn the_guide_opens_on_all_channels_by_default() {
     let Some(home) = isolated!() else { return };
     let mut app = launch(&home, &[], &[0]);
     step(app.wait_for("role:grid[All channels]"));
-    step(app.wait_for("id:guide-row >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> role:button[Remove Local A from favorites]"));
 }
 
 #[test]

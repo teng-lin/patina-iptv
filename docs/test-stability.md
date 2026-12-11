@@ -108,12 +108,21 @@ sweeps.
   `… >> text:Refreshed channel` showing never happened in 5000 ms; the app clock is paused and the next app timer is due in 100 ms of app time: if the awaited result needs app time, use run_until or wait_for_import (docs/test-stability.md category 3); on screen: […]
   ```
   The note does not prove the timer was the cause: Patina nearly always has some app timer pending. If the awaited result needs app time, switch to `run_until` or `wait_for_import`. If it does not, the wait is short of real-time work instead. A due time of 100 ms is the import progress loop's `PROGRESS_FRAME`. Waits never end early on this: NSH cannot see Patina's Tokio, SQLite, or mock-server work, so a quiet screen with a pending timer can still be about to change.
+- **Play Bar recording toggle.** The Record control is unavailable while Stop
+  is pending. A system-clock test can let the Play Bar auto-hide before the
+  completed job reaches the UI. In
+  `play_bar_records_immediately_without_a_form_or_reopening_the_player`, pause
+  the app clock while waiting for the recording commit, then advance the
+  store's one-second refresh timer. With a six-second delay injected before
+  the recording commit, the system-clock fixture timed out waiting for the
+  idle toggle. The controlled-clock fixture passed with the same delay and
+  15-second wait budget.
 - **Historical examples:** `tv_remote_journey.rs`, `rate_match.rs`, `resume_favorites.rs` (#797).
 
 ### 4. Stale-state waits & premature baselines (`iptv-app`)
 - **Symptom:** Waiting on a selector already visible before the action (`id:app-update-notice` sitting underneath a PIN modal) or snapshotting a counter (`let detour = opens(3)`) before an in-flight async transition completes.
 - **Preferred:** Wait for the previous overlay/control to disappear (`wait_for_gone("id:parental-layer >> text:Enter parental PIN", ...)`), or wait for the in-flight transition's post-condition before sampling the baseline.
-- **Historical examples:** `app_updates.rs`, `multiview_heard.rs`.
+- **Historical examples:** `app_updates.rs`, `multiview_heard.rs`, and the Cast picker in `casting.rs` (the handoff clears before the picker closes on screen).
 
 ### 5. State a test recorded itself, read without a wait (`iptv-app`)
 - **Symptom:** A batch observer (`app.observe`) or a fake records state (`tv.player` mounts, `source` props, cast events), and the test reads it right after an action, or after a wait on a neighboring fact. An observer records only when the test applies the app's batches. `player_opens(n)` and `player_has_source(n)` count on the engine thread before the batch with the new `source` reaches the observer. A fake that clears a flag and then records its event can be caught between the two.
@@ -139,12 +148,13 @@ sweeps.
 - **Guardrail:** `observers_record_into_recorded_state` keeps a shrink-only list of observers that lock state of their own.
 - **Historical examples:** `tv_remote_journey.rs` (#792), `recordings_transport.rs`, `casting.rs`.
 
-### 6. Debug-build CPU spikes & unscaled waits (`iptv-app`, `iptv-runtime`)
+### 6. Debug-build CPU spikes, unscaled waits, and timing assertions
 - **Symptom:** Unoptimized debug-build Argon2id hashing (PIN setup hashes both PIN and recovery code) exceeds 5–10 s under 6× parallel CI load; unscaled `Instant::now() + 5s` loops or `occupy_writer(3s)` bypass `IPTV_TEST_WAIT_SCALE` (which macOS and Windows CI set to `2`).
 - **Preferred:**
   - Use `Duration::from_secs(20)` for Argon2id PIN setup/verification waits.
   - Scale any custom wall-clock deadline with `crate::isolated::scaled_duration(...)` (or use `Headless::wait_outside`, which scales automatically).
   - Use `iptv_app::hold_writer()` instead of `occupy_writer(Duration)`.
+  - Count work in parser regression tests. A load change between input sizes can skew even a comparison of the fastest runs.
 - **Historical examples:** `archive_external.rs`, `app_updates.rs`, `foundation_repair.rs`, `recordings_transport.rs`, `combined_playlists.rs`, `guide_check_recovery.rs`, `tv_replay.rs`, `desktop_workflows.rs`, `parental.rs`.
 
 ### 7. Paused Tokio time (`start_paused = true`) vs real I/O or `spawn_blocking` (`iptv-net`)

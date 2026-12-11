@@ -38,7 +38,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::kit::fonts::CHANNEL;
-use crate::kit::guide_appearance::NOW_W;
+use crate::kit::guide_appearance::{NOW_W, NowLine};
 use crate::kit::scale::Scale;
 use crate::theme::{RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
@@ -209,7 +209,9 @@ pub(crate) fn guide(
                             )
                         },
                     )
-                    .estimated_item_size(move || px(size.whole(crate::kit::list_rows::ROW)))
+                    .estimated_item_size(move || {
+                        px(crate::kit::guide_appearance::channel_row_height(size))
+                    })
                     .element_ref(&rows)
                     .on_scroll(move |event: &ScrollEvent| drag.scrolled(*event))
                     // Scrolling the channels never tunes: a preview
@@ -224,38 +226,41 @@ pub(crate) fn guide(
                 ),
             ),
         )
-        .child(
+        .child(when(
+            move || (store.hooks().now_line)() == NowLine::Grid,
             // Now, over the programs only, sliding with them.
-            view()
-                .absolute()
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .left(move || px(column()))
-                .right(px(0.0))
-                .overflow_hidden()
-                .pointer_events(PointerEvents::None)
-                .child(
-                    view()
-                        .absolute()
-                        .top(px(0.0))
-                        .h_full()
-                        .w(px(NOW_W))
-                        .test_id("guide-now-line")
-                        .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
-                        .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
-                        .bind_translate_x(&pan.offset())
-                        .bg(move || rgb(kit.with_theme(|t| t.guide().now_line)))
-                        .child(
-                            view()
-                                .absolute()
-                                .left(px(0.0))
-                                .top(px(0.0))
-                                .w(px(NOW_W / 2.0))
-                                .h_full()
-                                .bg(rgb(crate::theme::FOCUSED_TEXT)),
-                        ),
-                ),
-        )
+            move || {
+                view()
+                    .absolute()
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .left(move || px(column()))
+                    .right(px(0.0))
+                    .overflow_hidden()
+                    .pointer_events(PointerEvents::None)
+                    .child(
+                        view()
+                            .absolute()
+                            .top(px(0.0))
+                            .h_full()
+                            .w(px(NOW_W))
+                            .test_id("guide-now-line")
+                            .opacity(move || if now_x.get().is_some() { 1.0_f32 } else { 0.0 })
+                            .left(move || px(now_x.get().unwrap_or(0.0) - NOW_W / 2.0))
+                            .bind_translate_x(&pan.offset())
+                            .bg(move || rgb(kit.with_theme(|t| t.guide().now_line)))
+                            .child(
+                                view()
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(0.0))
+                                    .w(px(NOW_W / 2.0))
+                                    .h_full()
+                                    .bg(rgb(crate::theme::FOCUSED_TEXT)),
+                            ),
+                    )
+            },
+        ))
         .child(empty_state(store, kit, touch, size))
         .child(hint_card(store, kit));
     // Favorites missing from their playlists' latest updates: a line above
@@ -456,7 +461,7 @@ fn scroll_to_focus_on_new_list(
 ) {
     effect(move || {
         (store.hooks().data_version)();
-        let _ = store.list_rc();
+        store.scroll_list_revision();
         if order_focus.get_untracked().is_none() {
             scroll_to_focused_row(store, list);
         }
@@ -550,7 +555,7 @@ fn row(
     };
     view()
         .test_id("guide-row")
-        .h(move || px(size.whole(crate::kit::list_rows::ROW)))
+        .h(move || px(crate::kit::guide_appearance::channel_row_height(size)))
         .flex_row()
         .child(channel::cell(
             store,
@@ -696,6 +701,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: Some(2),
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -708,6 +714,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -720,6 +727,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });

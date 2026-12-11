@@ -19,6 +19,7 @@ guide/lists.rs	root::channels_list::state
 guide/lists.rs	root::channels_list::state_untracked
 guide/lists.rs	root::chrome::ChromeCommand
 guide/lists.rs	root::chrome::apply
+guide/lists.rs	root::chrome::keys_shown
 guide/lists.rs	root::chrome::mode
 guide/lists.rs	root::chrome::mode_untracked
 guide/lists.rs	root::guide::FocusStep
@@ -586,6 +587,7 @@ root/guide.rs	root::player::backdrop_clear
 root/guide.rs	root::player::can_return
 root/guide.rs	root::player::layout_rect
 root/guide.rs	root::player::playing
+root/guide.rs	root::player::surface
 root/guide.rs	root::recordings::badge
 root/guide.rs	root::shared::data_version
 root/guide.rs	root::shared::favorites_contains
@@ -649,6 +651,7 @@ root/menu.rs	root::organization::open_group_reorder
 root/menu.rs	root::organization::open_mode
 root/menu.rs	root::organization::open_playlist_reorder
 root/menu.rs	root::organization::open_sort
+root/menu.rs	root::organization::rename_channel
 root/menu.rs	root::organization::rename_group
 root/menu.rs	root::organization::set_block
 root/menu.rs	root::player::playing_untracked
@@ -825,6 +828,7 @@ root/play_bar.rs	root::recordings::recording_active
 root/play_bar.rs	root::recordings::remember
 root/play_bar.rs	root::recordings::toggle_current
 root/play_bar.rs	root::search::open
+root/play_bar.rs	root::shared::data_version
 root/play_bar.rs	root::shared::favorites_contains
 root/play_bar.rs	root::shared::guide_data
 root/play_bar.rs	root::shared::list_version

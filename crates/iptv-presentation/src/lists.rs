@@ -484,6 +484,10 @@ impl Schedule for ListView {
         self.channel(row)
             .map_or_else(String::new, |c| self.catalog.channel_name(c))
     }
+    fn channel_name_overridden(&self, row: usize) -> bool {
+        self.channel(row)
+            .is_some_and(|channel| self.catalog.channel_name_overridden(channel))
+    }
     fn channel_playlist(&self, row: usize) -> Option<&str> {
         self.catalog.channel_playlist(self.channel(row)?)
     }

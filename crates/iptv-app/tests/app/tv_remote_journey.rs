@@ -275,6 +275,45 @@ fn pick_menu_item(app: &mut crate::Headless, label: &str) {
 }
 
 #[test]
+fn a_channel_can_be_renamed_and_restored_from_its_menu() {
+    const EDITOR: &str = "id:organization-name-sheet";
+    const FIELD: &str = "id:organization-name-sheet >> text:Local A";
+    const EMPTY: &str = "id:organization-name-sheet >> text:Empty restores the provider name";
+    const RESTORE: &str = "id:menu-panel >> role:menuitem[Restore channel name]";
+    const WAIT: Duration = Duration::from_secs(5);
+    let Some(home) = tv_isolated!() else { return };
+    let (mut f, _, _) = tv(home, |_| {});
+    let app = &mut f.app;
+
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for(RESTORE));
+    assert!(app.screen().accessibility_state(RESTORE).unwrap().disabled);
+    pick_menu_item(app, "Rename channel name");
+    step(app.wait_for(FIELD));
+    step(app.press("id:organization-name-sheet >> text:Done"));
+    step(app.wait_for_gone(EDITOR, WAIT));
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for(RESTORE));
+    assert!(app.screen().accessibility_state(RESTORE).unwrap().disabled);
+    pick_menu_item(app, "Rename channel name");
+    step(app.wait_for(FIELD));
+    step(app.clear(FIELD));
+    step(app.type_text(EMPTY, "  Generated Local  "));
+    step(app.press("id:organization-name-sheet >> text:Done"));
+    step(app.wait_for_gone(EDITOR, WAIT));
+    step(app.wait_for("text:★ Generated Local"));
+
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for(RESTORE));
+    assert!(!app.screen().accessibility_state(RESTORE).unwrap().disabled);
+    pick_menu_item(app, "Restore channel name");
+    step(app.wait_for("text:★ Local A"));
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for(RESTORE));
+    assert!(app.screen().accessibility_state(RESTORE).unwrap().disabled);
+}
+
+#[test]
 fn guide_context_gestures_share_channel_actions_without_tuning() {
     let Some(home) = tv_isolated!() else { return };
     let (mut fixture, lifetime, player) = tv(home, |_| {});

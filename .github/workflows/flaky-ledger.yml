@@ -1,0 +1,36 @@
+name: Flaky test ledger
+on:
+  workflow_run:
+    workflows: [Validation]
+    types: [completed]
+    branches: [master]
+permissions: {}
+concurrency:
+  # Its own queue: a slow ledger never delays the master alert (nightly-alert.yml).
+  # A replaced pending run loses nothing, because each run reconciles recent attempts.
+  group: flaky-test-ledger
+  cancel-in-progress: false
+jobs:
+  ledger:
+    if: >-
+      github.repository == 'teng-lin/patina-iptv' && github.ref == 'refs/heads/master' &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'push') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Execute the ledger from the trusted default branch; run logs are read as text only.
+          ref: master
+          persist-credentials: false
+      - name: Record failed master tests in the flaky test ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/flaky-ledger.py

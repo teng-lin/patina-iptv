@@ -385,11 +385,18 @@ impl ChooserStore {
                 // swap redraws the row, found or not.
                 Kind::History => {
                     (hooks.data_version)();
+                    let key = c.values.get(index)?;
+                    let (labels, keys, _) = self.entries(Kind::History);
+                    let label = keys
+                        .iter()
+                        .position(|current| current == key)
+                        .and_then(|row| labels.get(row))
+                        .or_else(|| c.labels.get(index))?;
                     crate::kit::listing_labels::numbered(
                         self.port()
-                            .favorite_channel_of(c.values.get(index)?)
+                            .favorite_channel_of(key)
                             .and_then(|channel| (hooks.channel_number)(channel)),
-                        c.labels.get(index)?,
+                        label,
                     )
                 }
                 Kind::Cast | Kind::RemoveMissing => c.labels.get(index)?.clone(),
