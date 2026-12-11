@@ -141,6 +141,11 @@ pub static NOW_HIGHLIGHT: Choices = Choices {
     variants: &["plain", "color", "progress_only"],
 };
 
+pub static GUIDE_NOW_LINE: Choices = Choices {
+    family: "guide_now_line",
+    variants: &["hidden", "time_bar", "grid"],
+};
+
 pub static CORNER: Choices = Choices {
     family: "corner",
     variants: &["top_left", "top_right", "bottom_left", "bottom_right"],
@@ -259,6 +264,7 @@ pub static ALL: &[&Choices] = &[
     &BROWSE_MODE,
     &AFTER_CHOOSING,
     &NOW_HIGHLIGHT,
+    &GUIDE_NOW_LINE,
     &CORNER,
     &LOGO_SOURCE,
     &DECODER,

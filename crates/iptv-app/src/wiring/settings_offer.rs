@@ -37,6 +37,7 @@ pub const WIRED: &[&str] = &[
     "guide.show_channel_numbers",
     "guide.show_logos",
     "guide.visible_minutes",
+    keys::GUIDE_NOW_LINE.as_str(),
     "general.resume_last_channel",
     "general.user_agent",
     "playlists.allow_https_downgrade",
@@ -151,16 +152,14 @@ const NOT_OFFERED: &[&str] = &[
     "vod.sort",
 ];
 
-/// Retired (#281): fixed behavior replaced them. They stay in the catalog,
-/// so stored values and backups from any device still load, and are never
-/// offered. `guide.stay_on_guide` and `guide.stay_on_list` are read once
-/// more when the settings load, into `guide.after_choosing` while that is
-/// not stored (`iptv_runtime::Runtime::settings`); `guide.back_returns_to_now` is
-/// always on.
+/// Retired rows stay in the catalog so older settings and backups still load.
+/// Startup adopts the old stay switches and the time line placement when no
+/// replacement choice has been saved. Back always returns to now (#281).
 const RETIRED: &[&str] = &[
     "guide.stay_on_guide",
     "guide.stay_on_list",
     "guide.back_returns_to_now",
+    "guide.now_line_full_height",
 ];
 
 /// The rows the device decides (#281): `Some(Offer::Hidden)` where it

@@ -90,6 +90,14 @@ pub(crate) fn now_marker(
         )
 }
 
+/// Placement of the guide's current-time indicator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NowLine {
+    Hidden,
+    TimeBar,
+    Grid,
+}
+
 /// How a cell looks, from the focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Look {

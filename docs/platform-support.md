@@ -160,7 +160,10 @@ device that offers it (a TV's Clock restored on a phone is ignored there, and
 kept). The retired `guide.stay_on_guide` and
 `guide.stay_on_list` are carried into `guide.after_choosing` when the settings
 load, at startup and so after a restore, while that is not stored; the retired
-`guide.back_returns_to_now` is ignored (always on).
+`guide.back_returns_to_now` is ignored (always on). While `guide.now_line`
+is unset, a saved `guide.now_line_full_height` of `true` selects Across the
+grid and `false` selects In the time bar. Across the grid is the default
+when neither preference is saved.
 
 These are configured limits and facilities, not certification of a device's
 decoder performance. The profile tests exercise each row without needing that
