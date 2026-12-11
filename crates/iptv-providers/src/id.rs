@@ -65,9 +65,33 @@ pub const VOLATILE_QUERY_KEYS: &[&str] = &[
     "password",
 ];
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static CONTENT_ID_COMPARISONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Stable id of a channel, movie, series or episode within one source.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, Eq, PartialOrd, Ord, Debug)]
+#[cfg_attr(not(test), derive(PartialEq, Hash))]
 pub struct ContentId(String);
+
+// Count equality checks at the ID itself so the streaming test catches a
+// deduper that scans previously seen IDs with equality checks.
+#[cfg(test)]
+impl PartialEq for ContentId {
+    fn eq(&self, other: &Self) -> bool {
+        CONTENT_ID_COMPARISONS.with(|count| count.set(count.get() + 1));
+        self.0.eq(&other.0)
+    }
+}
+
+#[cfg(test)]
+impl std::hash::Hash for ContentId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0, state);
+    }
+}
 
 impl ContentId {
     /// Rule 1: an id from the provider's own stream id.
