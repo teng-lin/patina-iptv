@@ -42,6 +42,7 @@ pub(crate) enum VodMessage {
     EmbySignIn,
     EmbyUnreachable,
     ReadyForNext,
+    TrailerUnavailable,
 }
 
 impl VodMessage {
@@ -54,6 +55,7 @@ impl VodMessage {
             Self::EmbySignIn => "vod.emby_sign_in",
             Self::EmbyUnreachable => "vod.emby_unreachable",
             Self::ReadyForNext => "vod.ready_for_next",
+            Self::TrailerUnavailable => "vod.trailer_unavailable",
         }
     }
 
@@ -66,6 +68,7 @@ impl VodMessage {
             "vod.emby_sign_in" => Some(Self::EmbySignIn),
             "vod.emby_unreachable" => Some(Self::EmbyUnreachable),
             "vod.ready_for_next" => Some(Self::ReadyForNext),
+            "vod.trailer_unavailable" => Some(Self::TrailerUnavailable),
             _ => None,
         }
     }
@@ -144,6 +147,7 @@ pub(crate) struct VodDetailsView {
     pub(crate) resumes: bool,
     pub(crate) has_next_episode: bool,
     pub(crate) is_blocked: bool,
+    pub(crate) has_trailer: bool,
 }
 
 /// Narrow runtime and settings port for [`VodStore`].
@@ -179,6 +183,9 @@ pub(crate) trait VodPort {
     ) -> BoxFuture<Result<(Playing, PlaySource), VodMessage>>;
     fn vod_target(&self, key: &Key) -> Target;
     fn refresh_playlist(&self, source: SourceId);
+    /// Opens a trailer URL with the platform's browser or video app.
+    /// Returns false when no handler on the device could take it.
+    fn open_trailer(&self, url: String) -> BoxFuture<bool>;
 }
 
 type ParentalRequestFn = Rc<dyn Fn(Target, Box<dyn Fn() -> bool>, Box<dyn FnOnce()>)>;
@@ -262,12 +269,19 @@ struct Deps {
     hooks: VodHooks,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrailerOpen {
+    Pending(u64),
+    Failed(u64),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VodStore {
     owner: Owner,
     screen: Signal<Screen>,
     deps: Stored<Rc<Deps>>,
     progress_refresh: Stored<ProgressRefresh>,
+    trailer_open: Signal<Option<TrailerOpen>>,
 }
 
 impl VodStore {
@@ -280,6 +294,7 @@ impl VodStore {
             owner: Owner::current(),
             screen: signal(Screen::default()),
             progress_refresh: stored(ProgressRefresh::default()),
+            trailer_open: signal(None),
             deps: stored(Rc::new(Deps {
                 port: Rc::new(port),
                 tasks: Rc::new(tasks),
@@ -311,8 +326,15 @@ impl VodStore {
     pub(crate) fn chrome(self) -> VodChrome {
         self.screen.with(|s| {
             let error = s.error.as_deref().and_then(VodMessage::from_tag);
-            let notice = s.notice.as_deref().and_then(VodMessage::from_tag);
-            let status = if let Some(msg) = error {
+            let trailer_notice = (s.open
+                && s.details.is_some()
+                && self.trailer_open.get() == Some(TrailerOpen::Failed(s.generation)))
+            .then_some(VodMessage::TrailerUnavailable);
+            let notice =
+                trailer_notice.or_else(|| s.notice.as_deref().and_then(VodMessage::from_tag));
+            let status = if let Some(msg) = trailer_notice {
+                VodStatusFact::Notice(msg)
+            } else if let Some(msg) = error {
                 VodStatusFact::Error(msg)
             } else if s.busy {
                 VodStatusFact::Loading
@@ -464,6 +486,7 @@ impl VodStore {
                 resumes: s.resumes(),
                 has_next_episode,
                 is_blocked,
+                has_trailer: s.trailer_url().is_some(),
             }
         })
     }
@@ -1518,6 +1541,42 @@ impl VodStore {
         }
     }
 
+    /// Opens the provider trailer link with the platform's browser or video
+    /// app. The details page and its focus stay untouched, so returning from
+    /// the trailer lands back on the Trailer control; a handler that refuses
+    /// the link reports a notice instead.
+    fn open_trailer(self) {
+        let Some(deps) = self.deps() else {
+            return;
+        };
+        let Some((url, generation, key)) = self.screen.with_untracked(|s| {
+            if !s.open {
+                return None;
+            }
+            let key = &s.details.as_ref()?.item.key;
+            s.trailer_url().map(|url| (url, s.generation, key.clone()))
+        }) else {
+            return;
+        };
+        let pending = TrailerOpen::Pending(generation);
+        if self.trailer_open.get_untracked() == Some(pending) {
+            return;
+        }
+        if !deps.port.parental_allowed(&key) {
+            (deps.hooks.enforce_parental)();
+            return;
+        }
+        self.trailer_open.set(Some(pending));
+        let opened = deps.port.open_trailer(url);
+        deps.tasks.spawn(Box::pin(async move {
+            let opened = opened.await;
+            if self.is_live() && self.screen.with_untracked(|s| s.accepts_reply(generation)) {
+                self.trailer_open
+                    .set((!opened).then_some(TrailerOpen::Failed(generation)));
+            }
+        }));
+    }
+
     fn activate(self) {
         let control = self.screen.with_untracked(|s| s.control);
         match control {
@@ -1548,6 +1607,7 @@ impl VodStore {
             Control::Restart => self.play(true),
             Control::Seasons => self.screen.update(|s| s.cycle_season(1)),
             Control::Next => self.next_episode(),
+            Control::Trailer => self.open_trailer(),
             Control::Block => self.toggle_block(),
             Control::Retry => self.retry(),
             Control::Search => self.screen.update(|s| s.open_search()),
@@ -2137,6 +2197,181 @@ mod tests {
         assert_eq!(store.catalog().cards_len, 1);
         assert_eq!(store.catalog().focused_key, Some(shelf_card.key));
         assert_eq!(store.chrome().error, None);
+        owner.dispose();
+    }
+
+    #[test]
+    fn open_trailer_normalizes_and_passes_the_link_to_the_port() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            trailer: Some("fakeVideo01".into()),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        store.select(first.key);
+        queue.pump();
+
+        store.key(Action::MoveRight);
+        store.key(Action::MoveRight);
+        assert_eq!(store.chrome().control, Control::Trailer);
+        store.key(Action::Select);
+        queue.pump();
+        assert_eq!(
+            state.borrow().opened_trailers,
+            vec!["https://www.youtube.com/watch?v=fakeVideo01".to_owned()]
+        );
+        assert_eq!(store.chrome().status, VodStatusFact::Idle);
+        assert_eq!(store.chrome().control, Control::Trailer);
+        owner.dispose();
+    }
+
+    #[test]
+    fn open_trailer_reports_a_notice_when_no_handler_takes_the_link() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            trailer: Some("https://www.youtube.com/watch?v=fakeVideo01".into()),
+            fail_trailer_open: true,
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        store.select(first.key);
+        queue.pump();
+
+        store.play(false);
+        queue.pump();
+        assert_eq!(
+            store.chrome().status,
+            VodStatusFact::Error(VodMessage::PlaybackUnavailable)
+        );
+
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(state.borrow().opened_trailers.len(), 1);
+        assert_eq!(
+            store.chrome().status,
+            VodStatusFact::Notice(VodMessage::TrailerUnavailable)
+        );
+
+        assert!(store.chrome().can_retry);
+        state.borrow_mut().fail_trailer_open = false;
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(store.chrome().notice, None);
+        assert!(store.chrome().can_retry);
+
+        state.borrow_mut().fail_trailer_open = true;
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(store.chrome().notice, Some(VodMessage::TrailerUnavailable));
+        store.back();
+        assert_eq!(store.chrome().notice, None);
+        owner.dispose();
+    }
+
+    #[test]
+    fn trailer_opens_and_notices_belong_to_the_current_details() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let second = card("b");
+        let (release, pending) = futures_channel::oneshot::channel();
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone(), second.clone()],
+            trailer: Some("fakeVideo01".into()),
+            fail_trailer_open: true,
+            trailer_reply: Some(pending),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        store.select(first.key);
+        queue.pump();
+        store.open_trailer();
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(state.borrow().opened_trailers.len(), 1);
+
+        store.back();
+        store.select(second.key);
+        queue.pump();
+        assert!(store.chrome().has_details);
+        assert_eq!(store.chrome().notice, None);
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(store.chrome().notice, Some(VodMessage::TrailerUnavailable));
+
+        release.send(()).expect("the old handler is waiting");
+        queue.pump();
+        assert_eq!(store.chrome().notice, Some(VodMessage::TrailerUnavailable));
+
+        state.borrow_mut().block_parental = true;
+        store.open_trailer();
+        queue.pump();
+        assert_eq!(state.borrow().opened_trailers.len(), 2);
+        store.back();
+        assert_eq!(store.chrome().notice, None);
+        owner.dispose();
+    }
+
+    #[test]
+    fn open_trailer_without_a_usable_link_does_nothing() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let queue = Rc::new(TestQueue::default());
+        let first = card("a");
+        let state = Rc::new(RefCell::new(FakeVodState {
+            cards: vec![first.clone()],
+            trailer: Some("https://bad host/trailer".into()),
+            ..Default::default()
+        }));
+        let (owner, store) = create_root(|| {
+            VodStore::new(
+                FakeVodPort(Rc::clone(&state)),
+                QueuePort(Rc::clone(&queue)),
+                VodHooks::default(),
+            )
+        });
+        store.open(Kind::Movie);
+        queue.pump();
+        store.select(first.key);
+        queue.pump();
+
+        store.open_trailer();
+        queue.pump();
+        assert!(state.borrow().opened_trailers.is_empty());
+        assert_eq!(store.chrome().status, VodStatusFact::Idle);
         owner.dispose();
     }
 }

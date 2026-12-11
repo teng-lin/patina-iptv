@@ -187,4 +187,8 @@ impl VodPort for LiveVodPort {
     fn refresh_playlist(&self, source: SourceId) {
         iptv_runtime::data::refresh(&self.runtime, source);
     }
+
+    fn open_trailer(&self, url: String) -> BoxFuture<bool> {
+        Box::pin(nsh_core::prelude::open_url(url))
+    }
 }

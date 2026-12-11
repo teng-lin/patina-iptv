@@ -2671,6 +2671,7 @@ mod admitted_start_tests {
             progress: Progress::default(),
             details: Details {
                 backdrop: None,
+                trailer: None,
                 incarnation: "generated-source".into(),
                 item: Card {
                     key,

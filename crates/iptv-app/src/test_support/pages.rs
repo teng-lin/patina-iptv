@@ -42,6 +42,7 @@ enum State {
     VodEmpty,
     VodLoaded,
     VodSports,
+    VodTrailer,
     VodError,
     GuideMatched,
     GuideNoData,
@@ -68,6 +69,7 @@ const STATES: &[(&str, State)] = &[
     ("vod-empty", State::VodEmpty),
     ("vod-loaded", State::VodLoaded),
     ("vod-sports", State::VodSports),
+    ("vod-trailer", State::VodTrailer),
     ("vod-error", State::VodError),
     ("guide-assign-matched", State::GuideMatched),
     ("guide-assign-no-data", State::GuideNoData),
@@ -173,9 +175,11 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
         .id("main")
         .content(move || {
             let page = match state {
-                State::VodEmpty | State::VodLoaded | State::VodSports | State::VodError => {
-                    mount_vod(state, tasks, kit, touch).into_element()
-                }
+                State::VodEmpty
+                | State::VodLoaded
+                | State::VodSports
+                | State::VodTrailer
+                | State::VodError => mount_vod(state, tasks, kit, touch).into_element(),
                 State::GuideMatched | State::GuideNoData | State::GuideFiltered => {
                     mount_guide(state, kit, touch).into_element()
                 }
@@ -218,6 +222,8 @@ fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> i
     };
     let port = vod::FakeVodPort(Rc::new(RefCell::new(vod::FakeVodState {
         cards,
+        trailer: matches!(state, State::VodTrailer).then(|| "fakeVideo01".to_owned()),
+        fail_trailer_open: matches!(state, State::VodTrailer),
         fail_next_catalog: matches!(state, State::VodError),
         ..Default::default()
     })));

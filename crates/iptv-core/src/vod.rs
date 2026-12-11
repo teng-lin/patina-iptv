@@ -199,6 +199,9 @@ pub struct Details {
     pub item: Card,
     /// Artwork suited to the title details header.
     pub backdrop: Option<String>,
+    /// External trailer link supplied by the provider, when it has one:
+    /// usually a YouTube video id or URL. `None` hides the Trailer control.
+    pub trailer: Option<String>,
     pub episodes: Vec<Episode>,
     /// The last episode watched, kept by content identity across app restarts.
     pub resume_episode: Option<Key>,
