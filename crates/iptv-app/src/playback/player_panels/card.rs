@@ -465,7 +465,8 @@ fn game_view(
                 text(read(hint))
                     .test_id("player-banner-hint")
                     .number_of_lines(1)
-                    .text_size(px(OSD_DETAIL))
+                    // Hints read from across the room: 16 points at least.
+                    .text_size(px(OSD_TEXT))
                     .text_color(secondary())
             },
         ))

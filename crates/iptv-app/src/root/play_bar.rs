@@ -198,6 +198,11 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
     })
 }
 
+/// Whether the recently watched strip is open over the video (tracked).
+pub(crate) fn strip_open(owner: Owner) -> bool {
+    store(owner).is_some_and(PlayBarStore::strip_open)
+}
+
 pub(crate) fn shown(owner: Owner) -> bool {
     store(owner).is_some_and(PlayBarStore::shown)
 }

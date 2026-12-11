@@ -957,9 +957,11 @@ root/sports.rs	root::chrome::ChromeCommand
 root/sports.rs	root::chrome::apply
 root/sports.rs	root::chrome::mode
 root/sports.rs	root::guide::focus_now
+root/sports.rs	root::live_tune::play_recent
 root/sports.rs	root::menu::close_sports
 root/sports.rs	root::menu::is_menu_open
 root/sports.rs	root::menu::open_sports
+root/sports.rs	root::play_bar::strip_open
 root/sports.rs	root::player::can_return
 root/sports.rs	root::player::surface
 root/sports.rs	root::recordings::record_sports
@@ -985,6 +987,7 @@ root/sports.rs	root::sports_tune::playing_action
 root/sports.rs	root::sports_tune::select_multiview
 root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::is_confirmed
+root/sports.rs	root::sports_watch::playing
 root/sports.rs	root::sports_watch::provide
 root/sports.rs	root::sports_watch::returns_to_hub
 root/sports.rs	root::sports_watch::unconfirm

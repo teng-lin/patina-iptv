@@ -331,7 +331,7 @@ fn hub(
 ) -> impl IntoElement {
     tile(store, kit, touch, || Item::Hub, focused, TILE_WIDTH)
         .test_id("recent-strip-hub")
-        .label(move || tr("Sports Hub"))
+        .label(move || tr("Sports hub"))
         .child(
             picture().child(
                 svg(move || icons::rail(iptv_presentation::browse::RailItem::Sports))
@@ -339,7 +339,7 @@ fn hub(
                     .text_color(rgb(WHITE)),
             ),
         )
-        .child(name(move || tr("Sports Hub").to_owned()))
+        .child(name(move || tr("Sports hub").to_owned()))
 }
 
 /// What a game's tile says under its teams: playing, unverified, the

@@ -197,3 +197,22 @@ pub(super) fn name_hints<'a>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod kickoff_tests {
+    use super::kickoff_matches;
+
+    /// The fixture's kickoff comes first, the listing's start second: a
+    /// 1:25 kickoff fits a listing at 1:00, but a listing at 1:25 does not
+    /// fit a 1:00 kickoff (it is the next program).
+    #[test]
+    fn a_half_hour_listing_fits_a_later_kickoff_in_that_half_hour_only() {
+        let one = 1_765_544_400; // on the half hour
+        assert_eq!(one % 1_800, 0);
+        let one_twenty_five = one + 25 * 60;
+        assert!(kickoff_matches(one_twenty_five, one));
+        assert!(!kickoff_matches(one, one_twenty_five));
+        assert!(kickoff_matches(one + 29 * 60, one));
+        assert!(!kickoff_matches(one + 30 * 60, one));
+    }
+}

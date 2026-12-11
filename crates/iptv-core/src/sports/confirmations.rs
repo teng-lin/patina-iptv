@@ -28,15 +28,18 @@ pub struct Confirmations {
 
 impl Confirmations {
     /// Confirms `event` on `channel` until `until`. Confirming it again
-    /// moves the lapse time. Returns whether anything changed.
+    /// moves the lapse time and makes it the newest, so the oldest answer
+    /// goes first at the limit. Returns whether anything changed.
     pub fn confirm(&mut self, event: EventKey, channel: Identity, until: i64) -> bool {
-        if let Some(entry) = self
+        if let Some(at) = self
             .entries
-            .iter_mut()
-            .find(|entry| entry.event == event && entry.channel == channel)
+            .iter()
+            .position(|entry| entry.event == event && entry.channel == channel)
         {
+            let mut entry = self.entries.remove(at);
             let changed = entry.until != until;
             entry.until = until;
+            self.entries.push(entry);
             return changed;
         }
         self.entries.push(Confirmation {
@@ -146,5 +149,20 @@ mod tests {
         }
         assert!(!answers.is_confirmed(&game("game-0"), &channel("local-11"), 0));
         assert!(answers.is_confirmed(&game(&format!("game-{LIMIT}")), &channel("local-11"), 0));
+    }
+
+    #[test]
+    fn the_limit_keeps_every_answer_and_a_repeated_one_is_newest() {
+        let mut answers = Confirmations::default();
+        for at in 0..LIMIT {
+            answers.confirm(game(&format!("game-{at}")), channel("local-11"), 1_000);
+        }
+        assert!(answers.is_confirmed(&game("game-0"), &channel("local-11"), 0));
+        // Answered again, the oldest becomes the newest: the next one past
+        // the limit pushes out game-1 instead.
+        answers.confirm(game("game-0"), channel("local-11"), 1_000);
+        answers.confirm(game("one-more"), channel("local-11"), 1_000);
+        assert!(answers.is_confirmed(&game("game-0"), &channel("local-11"), 0));
+        assert!(!answers.is_confirmed(&game("game-1"), &channel("local-11"), 0));
     }
 }

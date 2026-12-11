@@ -9,7 +9,7 @@ use iptv_presentation::sports::Follow;
 use super::*;
 use crate::kit::i18n::{tr, trf};
 use crate::kit::sports_words::{event_time, league_name, sport_title};
-use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag};
+use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored};
 
 /// A stable number for a row's channel, team or league.
 fn id(value: &impl Hash) -> u64 {
@@ -624,19 +624,6 @@ impl SportsStore {
             ),
         }
     }
-}
-
-/// Whether free-form text carries something like a score ("21-17").
-fn looks_scored(text: &str) -> bool {
-    text.char_indices()
-        .filter(|&(_, dash)| matches!(dash, '-' | '–'))
-        .any(|(at, dash)| {
-            let before = text[..at].trim_end();
-            let after = text[at + dash.len_utf8()..].trim_start();
-            let digits_before = before.bytes().rev().take_while(u8::is_ascii_digit).count();
-            let digits_after = after.bytes().take_while(u8::is_ascii_digit).count();
-            (1..=3).contains(&digits_before) && (1..=3).contains(&digits_after)
-        })
 }
 
 fn details_item(action: &DetailsAction) -> Option<SportsItem> {

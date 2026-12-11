@@ -548,8 +548,8 @@ captures the arrows and OK while it shows, so they never zap or seek behind it.
 The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
 
-While a game plays (Sports), the browsing group ends with **Live games**, two
-presses Left from Play/pause on a remote. It opens the
+While a game plays (Sports), the browsing group ends with **Live games**, one
+press Left from Play/pause on a TV remote. It opens the
 [recently watched strip](#recently-watched-strip) with its live games first,
 on any device and without a setting; it is not there for an ordinary channel.
 The bar's top line then names the matchup, with **LIVE**, or a grey **NOT
@@ -595,14 +595,25 @@ lands on Not sure yet and saves nothing.
 | Left / Right | The previous or next button | – (ignored until released when held as the card opens) |
 | OK | Presses the focused button | – |
 | Back | Hides the card; the corner tag stays | – |
-| Other keys | Nothing while the card shows | – |
+| Up / Down | Nothing while the card shows | – |
+| Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
+
+Anything that opens above the video (a PIN, "Keep this picture mode?", a menu)
+covers the card: it steps aside, keys and screen reader included, and comes
+back when that closes. A screen reader hears the question with the switch
+("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
+arrows move to.
 
 - **Not sure yet** and Back hide the card. A small **<channel> · Not verified**
   tag stays in the corner. The card does not come back on its own.
 - **Yes** saves that this game is on this channel, for this game only and on
-  this TV, until the game's end plus room for overtime. The toast says
+  this TV, until the game's end plus room for overtime or until Patina
+  closes, whichever comes first. The toast says
   "Saved on this TV: <game> is on <channel>. Undo it in Program details.", with
   an **Undo** button for touch and pointer. The video keeps playing.
+- **Program details** (Info again, or ⓘ) opens the game's panel, where the
+  channel reads **Confirmed on this TV** and **Not this game on <channel>**
+  takes the answer back.
 - **No** tries the next candidate channel, skipping channels gone from the
   guide or needing a PIN not entered, and asks again. After the last: "None of
   these channels is showing this game. Your provider may not carry it. Live
@@ -617,7 +628,12 @@ When a reminded game has started on a verified channel, an action toast says
 "<game> has started on <channel>" with **Watch** for touch and pointer. It never
 takes focus; on a remote the game is one press away in Live games. Watch plays
 it through the game's path, full screen. Before kickoff, the reminder is the
-system notification, as before.
+system notification, as before; Patina, if open, looks again at kickoff and
+shows the toast then. The game, its channel and the card belong to a start
+only once its channel plays: a start refused (PIN canceled, no capacity, a
+newer choice) leaves nothing behind, and a channel played another way (the
+guide, a number) plays as a channel. A game is forgotten three hours after its
+listing ends.
 
 ### Recently watched strip
 
@@ -625,7 +641,7 @@ On a TV, Hold OK over full-screen live video opens a strip where the play bar
 shows (#770); the play bar's **Live games** opens it on any device while a game
 plays. From left to right it holds **TV guide**, the live channels
 watched before, and **Clear**. While any game is live (Sports), a live games
-section comes first: **Sports Hub**, then the live games a channel of the
+section comes first: **Sports hub**, then the live games a channel of the
 viewer's lists shows, the viewer's teams first, each with its teams' codes,
 its channel and **Playing**, **Your team**, **Not verified** (the channel
 reads "Local C?") or **Live**. A line above counts the live games no channel
@@ -1475,7 +1491,7 @@ Unavailable actions say why, using the host's reported capabilities
 - Sports hub: presentation tests in `iptv_presentation::sports::focus` (row
   order, bye rows), `iptv_core::sports::evidence` (kickoff tolerance), store
   tests in `iptv_app::stores::sports` (panel rows, scores, Favorites, bye
-  weeks) and app scenarios `sports_ui` and `sports_playback`.
+  weeks) and app scenarios `sports_ui`, `sports_playback` and `sports_watch`.
 - Choosing, staying and returning: app scenarios `personalization_overlay`,
   `tv_shared_controls`, `pip_control`, `cov_nav` and `cov_nav_touch`.
 - Remote keys: `iptv-nav` tests `hold`, `press` and `keymap`

@@ -375,7 +375,8 @@ impl SportsStore {
 
     fn leave(self) {
         self.hooks.with(|hooks| (hooks.cancel_play)());
-        self.hooks.with(|hooks| (hooks.close_panel)());
+        let close_panel = self.hooks.with(|hooks| Rc::clone(&hooks.close_panel));
+        close_panel();
         self.open.set(false);
         self.fixture_only.set(false);
         self.search_origin.set(None);
@@ -1190,7 +1191,8 @@ impl SportsStore {
             self.choices(key)
                 .into_iter()
                 .filter(|choice| {
-                    choice.dismissible
+                    (choice.dismissible
+                        || self.hooks.with(|hooks| (hooks.confirmed)(&choice.option)))
                         && matches!(
                             choice.option.status,
                             WatchStatus::Confirmed | WatchStatus::Possible
@@ -1253,7 +1255,8 @@ impl SportsStore {
             }
             DetailsAction::Switch(option) => {
                 self.hooks.with(|hooks| (hooks.cancel_play)());
-                self.hooks.with(|hooks| (hooks.switch)(option));
+                let switch = self.hooks.with(|hooks| Rc::clone(&hooks.switch));
+                switch(option);
             }
             DetailsAction::Follow(follow, state) => self.follow(follow, state),
             DetailsAction::TeamOptions(team) => self.open_team_options(team),
@@ -1282,7 +1285,8 @@ impl SportsStore {
             }
             DetailsAction::Guide => {
                 self.leave();
-                self.hooks.with(|hooks| (hooks.open_guide)());
+                let open_guide = self.hooks.with(|hooks| Rc::clone(&hooks.open_guide));
+                open_guide();
             }
             DetailsAction::AddPlaylist => self.control(SportsControl::AddPlaylist),
         }
@@ -1313,7 +1317,8 @@ impl SportsStore {
     /// Watches full screen at once: a panel's row acts on its own.
     fn watch(self, option: WatchOption, intent: PlaybackIntent) {
         self.panel.set(Pane::Grid);
-        self.hooks.with(|hooks| (hooks.watch)(option, intent));
+        let watch = self.hooks.with(|hooks| Rc::clone(&hooks.watch));
+        watch(option, intent);
     }
 
     fn choose_live(self, choice: &Choice, details: bool) {
@@ -1327,12 +1332,14 @@ impl SportsStore {
     }
 
     fn fullscreen(self) {
-        self.hooks.with(|hooks| (hooks.fullscreen)());
+        let fullscreen = self.hooks.with(|hooks| Rc::clone(&hooks.fullscreen));
+        fullscreen();
     }
 
     pub(crate) fn play(self, option: WatchOption, intent: PlaybackIntent) {
         self.panel.set(Pane::Grid);
-        self.hooks.with(|hooks| (hooks.play)(option, intent));
+        let play = self.hooks.with(|hooks| Rc::clone(&hooks.play));
+        play(option, intent);
     }
 
     pub(crate) fn back(self) {

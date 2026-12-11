@@ -162,7 +162,8 @@ fn menu_layer(
                 .child(when(
                     move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
                     move || {
-                        ui_kit::caption(size, move || {
+                        // Hints read from across the room: body size (16).
+                        ui_kit::body(size, move || {
                             panel.with(|p| p.hint.clone().unwrap_or_default())
                         })
                         .test_id("menu-hint")

@@ -133,6 +133,16 @@ pub(crate) fn close(key: &ReminderKey) {
 /// Delivers only the matchup and kickoff. The runtime has already claimed
 /// this alarm exactly once and verified that this firing is still due.
 pub(super) fn due(ui: Owner, alarm: Alarm) {
+    deliver(ui, alarm, false);
+}
+
+/// At kickoff after the advance reminder: the in-app notice alone, when a
+/// channel verifiably carries the game, while Patina is open.
+fn at_kickoff(ui: Owner, alarm: Alarm) {
+    deliver(ui, alarm, true);
+}
+
+fn deliver(ui: Owner, alarm: Alarm, kickoff_only: bool) {
     let owner = crate::wiring::runtime_owner::runtime();
     if !crate::host::sports_enabled(&owner.settings()) {
         return;
@@ -193,6 +203,20 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
                 )
             });
             return;
+        }
+        if kickoff_only {
+            return;
+        }
+        if now < alarm.kickoff {
+            // The advance reminder: check again at kickoff for the notice
+            // with Watch.
+            let wait = std::time::Duration::from_secs((alarm.kickoff - now).unsigned_abs());
+            let later = alarm.clone();
+            ui.run(|| {
+                drop(nsh_core::prelude::set_timeout(wait, move || {
+                    at_kickoff(ui, later)
+                }))
+            });
         }
         let kickoff = crate::kit::clock::label(alarm.kickoff, now);
         let id = notification_id(&alarm.key);

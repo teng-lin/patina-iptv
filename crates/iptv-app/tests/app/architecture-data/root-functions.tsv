@@ -298,6 +298,7 @@ root/play_bar.rs	release_hold	builder-or-workflow	-
 root/play_bar.rs	remote	feature-operation	-
 root/play_bar.rs	shown	feature-operation	-
 root/play_bar.rs	shows	builder-or-workflow	-
+root/play_bar.rs	strip_open	builder-or-workflow	-
 root/play_bar.rs	tapped	builder-or-workflow	-
 root/play_bar.rs	used	feature-operation	-
 root/player.rs	backdrop_clear	builder-or-workflow	-
@@ -454,6 +455,7 @@ root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
 root/sports_watch.rs	answer	builder-or-workflow	-
+root/sports_watch.rs	answer_label	forwarder	-
 root/sports_watch.rs	asking	forwarder	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	hide	forwarder	-

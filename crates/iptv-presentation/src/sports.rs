@@ -8,6 +8,8 @@ pub mod reminders;
 mod timeline;
 pub mod watching;
 
+pub use watching::looks_scored;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use iptv_core::sports::{Event, LeagueKey, Team, TeamKey};

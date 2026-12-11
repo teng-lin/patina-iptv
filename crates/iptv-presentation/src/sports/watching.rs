@@ -76,3 +76,16 @@ pub struct LiveGames {
     /// Live games no channel of the viewer's lists.
     pub elsewhere: usize,
 }
+
+/// Whether free-form text carries something like a score ("21-17").
+pub fn looks_scored(text: &str) -> bool {
+    text.char_indices()
+        .filter(|&(_, dash)| matches!(dash, '-' | '–'))
+        .any(|(at, dash)| {
+            let before = text[..at].trim_end();
+            let after = text[at + dash.len_utf8()..].trim_start();
+            let digits_before = before.bytes().rev().take_while(u8::is_ascii_digit).count();
+            let digits_after = after.bytes().take_while(u8::is_ascii_digit).count();
+            (1..=3).contains(&digits_before) && (1..=3).contains(&digits_after)
+        })
+}

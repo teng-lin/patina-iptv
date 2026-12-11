@@ -635,7 +635,20 @@ fn key_event(
     if key == RemoteKey::Back && phase == Phase::Down {
         crate::root::chrome::apply(ui, crate::root::chrome::ChromeCommand::BackGuardPressed);
     }
-    let captured = untracked(|| capture(ui));
+    // The "Is this…?" card holds the arrows, OK and Back; Ch±, Info, Menu
+    // and the number keys act as they do over any video.
+    let captured = untracked(|| capture(ui)).filter(|capture| {
+        *capture != Capture::GameCheck
+            || matches!(
+                key,
+                RemoteKey::Left
+                    | RemoteKey::Right
+                    | RemoteKey::Up
+                    | RemoteKey::Down
+                    | RemoteKey::Ok
+                    | RemoteKey::Back
+            )
+    });
     let session = nav.borrow_mut().session(captured.clone()).0;
     if key == RemoteKey::Back {
         let mut nav = nav.borrow_mut();

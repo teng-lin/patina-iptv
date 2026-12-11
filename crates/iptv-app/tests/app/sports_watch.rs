@@ -1,15 +1,16 @@
 //! Games over full-screen video (Sports): the play bar's Live games, the
 //! strip's live games, Right back to the previous game, Back to the hub,
 //! the game's banner, and the "Is this…?" card on a channel nobody
-//! verified. Every path asks for the PIN on a locked channel. Teams,
-//! channels and the PIN are synthetic.
+//! verified. A game on a locked channel is offered on no path (each start
+//! goes through Live TV's admission, PIN included). Teams, channels and the
+//! PIN are synthetic.
 
 use crate::{
     Headless,
     browse_fixture::open_rail_item,
     personalization::{Fixture, step},
     sports_playback::{
-        CURRENT_GAME, OTHER_GAME, WAIT, launch_prepared, select, streams, wait_open,
+        CURRENT_GAME, DELAY, OTHER_GAME, WAIT, launch_prepared, select, streams, wait_open,
     },
     sports_ui::{has_text, wait_text},
     support::Server,
@@ -207,7 +208,7 @@ fn live_games_switch_games_and_right_and_back_return_with_the_game() {
 }
 
 #[test]
-fn a_game_on_a_locked_channel_is_offered_nowhere_until_unlocked() {
+fn a_game_on_a_locked_channel_is_offered_nowhere() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, true, &["Local C"]);
@@ -344,4 +345,43 @@ fn program_details_open_the_game_panel_where_not_this_game_takes_a_yes_back() {
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C.*Confirmed on this TV$/]"));
     step(app.press("id:menu-panel >> role:menuitem[/^Not this game on Local C/]"));
     step(app.wait_for_gone("role:menuitem[/Confirmed on this TV$/]", WAIT));
+}
+
+/// A start that never played leaves nothing behind, and a channel reached
+/// another way (Ch±) plays as a channel: the unverified game it showed is
+/// forgotten, so neither the card nor the tag comes back with it.
+#[test]
+fn a_channel_reached_another_way_drops_its_unverified_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    ask_about_summit(app);
+    step(app.back());
+    step(app.wait_for_gone("id:game-check", WAIT));
+    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    // Right: the verified game on Local B, as a game.
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    wait_open(app, opens);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    // Right again: Local C, the unverified game's channel, keeps its game
+    // without asking again (the previous channel is the game's own path).
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    wait_open(app, opens);
+    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    // Up then Down (Ch+ then Ch−) reaches Local C another way: a channel.
+    for key in ["up", "down"] {
+        let opens = iptv_app::player_opens(0);
+        step(app.press_key(key));
+        // Ch± waits the guide's switch delay, as zapping does.
+        step(app.run_for(DELAY));
+        wait_open(app, opens);
+    }
+    step(app.wait_for("id:player-banner >> text:/Local C/"));
+    step(app.wait_for_gone("id:game-unverified-tag", WAIT));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    assert!(!app.screen().matches("id:player-banner-game").unwrap());
 }

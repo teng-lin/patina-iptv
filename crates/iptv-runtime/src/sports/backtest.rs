@@ -10,6 +10,7 @@ use iptv_core::sports::{Event, EventKey, EventStatus, Interval, LeagueKey, TeamK
 use iptv_library::SourceId;
 
 const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
+const HALF_HOUR_SECS: i64 = 30 * 60;
 
 type Pair<'a> = [&'a TeamKey; 2];
 type Kickoffs<'a> = Vec<(i64, &'a EventKey)>;
@@ -235,7 +236,14 @@ fn outcome<'a>(
 
 fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
     let earliest = kickoff.checked_sub(KICKOFF_TOLERANCE_SECS)?;
-    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS)?;
+    // A listing on the half hour also fits a kickoff later in that half
+    // hour (`iptv_core::sports::evidence::kickoff_aligned`).
+    let late = if kickoff.rem_euclid(HALF_HOUR_SECS) == 0 {
+        HALF_HOUR_SECS - 1
+    } else {
+        KICKOFF_TOLERANCE_SECS
+    };
+    let latest = kickoff.checked_add(late)?;
     // A clipped horizon cannot establish uniqueness or absence at the edge.
     (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
 }

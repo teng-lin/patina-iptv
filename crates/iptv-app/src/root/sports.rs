@@ -408,17 +408,32 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         return_rail: Rc::new(move || {
             crate::guide::lists::open_rail(ui, Some(iptv_presentation::browse::RailItem::Sports));
         }),
-        open_guide: Rc::new(move || crate::root::search::close(ui)),
+        open_guide: Rc::new(move || {
+            crate::root::search::close(ui);
+            // From a game's panel over full-screen video: the guide over
+            // the video, as the play bar's TV guide opens it.
+            if untracked(|| crate::root::chrome::mode(ui)) == crate::ViewMode::Fullscreen {
+                crate::playback::player_keys::press_quick(
+                    ui,
+                    iptv_presentation::panels::QuickAction::Guide,
+                );
+            }
+        }),
         dismiss: Rc::new(move |option| {
-            // "Not this game" also takes back a Yes given on this TV.
+            // "Not this game" also takes back a Yes given on this TV; a
+            // channel only the viewer vouched for has nothing else to undo.
+            let answered = untracked(|| {
+                crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
+            });
             crate::root::sports_watch::unconfirm(ui, &option.event, &option.channel);
             let runtime = Rc::clone(&dismiss_runtime);
             let choice = find_choice(index, &option);
             Box::pin(async move {
-                if let Some(choice) = choice {
-                    runtime.dismiss_sports_option(&choice).await.is_ok()
-                } else {
-                    false
+                match choice {
+                    Some(choice) if choice.can_dismiss() => {
+                        runtime.dismiss_sports_option(&choice).await.is_ok()
+                    }
+                    _ => answered,
                 }
             })
         }),
@@ -580,8 +595,15 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             artwork.update(store.fixtures().enabled, visible);
         });
     }
+    // Over video, the strip's live games and a game's banner read the same
+    // snapshot: it stays fresh while a game plays or the strip is open.
+    let over_video = computed(move || {
+        crate::root::sports_watch::playing(ui) || crate::root::play_bar::strip_open(ui)
+    });
     let active = computed(move || {
-        let browsing = visible(ui) || search_open.get() && !crate::root::search::picking(ui);
+        let browsing = visible(ui)
+            || search_open.get() && !crate::root::search::picking(ui)
+            || over_video.get();
         browsing && foreground.get() && search_offered(ui)
     });
     effect({
@@ -889,6 +911,19 @@ fn watch_now(
     let Some(choice) = find_choice(index, &option).filter(|_| watch_enabled) else {
         return;
     };
+    if action == PlaybackIntent::Live
+        && option.status == WatchStatus::Confirmed
+        && !option.confirms_live(&option.event, now_unix())
+    {
+        // Before kickoff: the channel now, as any channel plays (PIN and
+        // all). The game is not on it yet, so it is not watched as one.
+        let runtime = crate::wiring::runtime_owner::runtime();
+        if let Some(row) = runtime.sports_option_current_row(&choice) {
+            cancel_playback(ui);
+            crate::root::live_tune::play_recent(ui, row);
+        }
+        return;
+    }
     if option.status == WatchStatus::Confirmed || action == PlaybackIntent::StartOver {
         let key = option.event.clone();
         watch(
