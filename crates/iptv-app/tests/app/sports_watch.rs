@@ -448,3 +448,23 @@ fn a_game_started_again_on_the_last_channel_is_the_game() {
     step(app.wait_for("id:game-check"));
     assert!(!app.screen().matches("id:sports-screen").unwrap());
 }
+
+/// A verified game's channel reached another way (Ch± away and back)
+/// keeps its game while the guide still verifies it there.
+#[test]
+fn a_verified_game_stays_with_its_channel_reached_another_way() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &[]);
+    let app = &mut fixture.app;
+    watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    for key in ["up", "down"] {
+        let opens = iptv_app::player_opens(0);
+        step(app.press_key(key));
+        step(app.run_for(DELAY));
+        wait_open(app, opens);
+    }
+    step(app.wait_for("id:player-banner >> text:/Local B/"));
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+}

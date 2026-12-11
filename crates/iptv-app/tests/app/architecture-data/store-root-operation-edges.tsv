@@ -1031,8 +1031,8 @@ root/sports_watch.rs	root::live_tune::tune
 root/sports_watch.rs	root::panels::channel_number_active
 root/sports_watch.rs	root::panels::show_playing
 root/sports_watch.rs	root::panels::shown
+root/sports_watch.rs	root::play_bar::captures
 root/sports_watch.rs	root::play_bar::hide
-root/sports_watch.rs	root::play_bar::shows
 root/sports_watch.rs	root::play_bar::strip_open
 root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::playing

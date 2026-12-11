@@ -138,6 +138,7 @@ root/guide.rs	step_focus	feature-operation	-
 root/guide.rs	visible_rows	entry-point	The input scope and dispatch handles are used by both windows, and pre-ready and retired scopes may be absent.
 root/guide.rs	visible_rows_untracked	feature-operation	-
 root/live_tune.rs	LiveTuneEpoch::advance	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::continues	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::is_current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::new	builder-or-workflow	-
@@ -154,7 +155,7 @@ root/live_tune.rs	live_target	builder-or-workflow	-
 root/live_tune.rs	play_recent	builder-or-workflow	-
 root/live_tune.rs	try_reserve_viewing	feature-operation	-
 root/live_tune.rs	tune	feature-operation	-
-root/live_tune.rs	tune_with_grant	builder-or-workflow	-
+root/live_tune.rs	tune_with_grant	feature-operation	-
 root/live_tune.rs	watch_focused	builder-or-workflow	-
 root/media.rs	audible_volume	builder-or-workflow	-
 root/media.rs	build_media_store	builder-or-workflow	-

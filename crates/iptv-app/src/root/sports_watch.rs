@@ -111,6 +111,9 @@ struct Watch {
     /// The game each remembered channel (schedule key) plays, newest last.
     games: Signal<Vec<(String, Game)>>,
     pending: Stored<Option<Pending>>,
+    /// The game a start took at once (its channel already playing) that it
+    /// did not have before: a refusal takes it back.
+    taken: Stored<Option<(String, EventKey)>>,
     /// The channel last seen playing on the main player.
     last: Stored<Option<String>>,
     asking: Signal<Option<Asking>>,
@@ -130,15 +133,19 @@ pub(crate) fn provide(ui: Owner) {
     let watch = Watch {
         games: signal(Vec::new()),
         pending: stored(None),
+        taken: stored(None),
         last: stored(None),
         asking: signal(None),
         answers: signal(0),
         shown: stored(None),
     };
     provide_context(watch);
-    let started = computed(move || started_key(ui));
+    // Each new session counts: a second replay on the same channel too.
+    let started = computed(move || {
+        started_key(ui).map(|start| (start, crate::playback::player::main_session(ui)))
+    });
     effect(move || {
-        if let Some((key, live)) = started.get() {
+        if let Some(((key, live), _)) = started.get() {
             untracked(|| settle(ui, watch, key, live));
         }
     });
@@ -203,10 +210,21 @@ pub(crate) fn provide(ui: Owner) {
 /// is forgotten. The same live channel again (a retry, a return from on
 /// demand) changes nothing.
 fn settle(ui: Owner, watch: Watch, key: String, live: bool) {
-    let ours = watch
-        .pending
-        .with(Option::take)
-        .filter(|pending| pending.key == key && pending.replay != live && current(ui, pending));
+    // A start is taken only by its own channel; one overtaken goes. A
+    // channel passing on the way (a replay going live before the new
+    // channel's key) leaves it waiting.
+    let ours = watch.pending.with(|slot| {
+        let pending = slot.take()?;
+        if !current(ui, &pending) {
+            return None;
+        }
+        if pending.key == key && pending.replay != live {
+            Some(pending)
+        } else {
+            *slot = Some(pending);
+            None
+        }
+    });
     if !live {
         if ours.is_some_and(|pending| pending.fullscreen) {
             enter_fullscreen(ui);
@@ -229,10 +247,11 @@ fn settle(ui: Owner, watch: Watch, key: String, live: bool) {
     let store = crate::root::sports::store(ui);
     let verified = |game: &Game| {
         store.is_some_and(|store| {
-            possible(store, &game.event).iter().any(|option| {
-                option.channel == game.option.channel
-                    && option.status == WatchStatus::Confirmed
-                    && option.confirms_live(&game.event, now)
+            store.choices(&game.event).iter().any(|choice| {
+                choice.in_schedule
+                    && choice.option.channel == game.option.channel
+                    && choice.option.status == WatchStatus::Confirmed
+                    && choice.option.confirms_live(&game.event, now)
             })
         })
     };
@@ -246,11 +265,12 @@ fn settle(ui: Owner, watch: Watch, key: String, live: bool) {
     });
 }
 
-/// Whether `pending`'s tune is still the main player's newest.
+/// Whether `pending`'s tune is still the main player's newest (or resumed
+/// after its PIN or a capacity wait).
 fn current(ui: Owner, pending: &Pending) -> bool {
     pending.ticket == 0
         || crate::root::live_tune::LiveTuneEpoch::of(ui)
-            .is_none_or(|epoch| epoch.is_current(pending.ticket))
+            .is_none_or(|epoch| epoch.continues(pending.ticket))
 }
 
 fn commit(ui: Owner, watch: Watch, pending: Pending) {
@@ -289,6 +309,13 @@ fn start(ui: Owner, pending: Pending, tune: impl FnOnce()) {
     };
     if !pending.replay && untracked(|| playing_key(ui)).as_deref() == Some(pending.key.as_str()) {
         watch.pending.with(|slot| *slot = None);
+        let had = watch.games.with_untracked(|games| {
+            games
+                .iter()
+                .any(|(c, g)| *c == pending.key && g.event == pending.game.event)
+        });
+        let took = (!had).then(|| (pending.key.clone(), pending.game.event.clone()));
+        watch.taken.with(|taken| *taken = took);
         commit(ui, watch, pending);
         tune();
         return;
@@ -304,7 +331,7 @@ fn start(ui: Owner, pending: Pending, tune: impl FnOnce()) {
 }
 
 /// The start of `event` on `key` was refused: nothing of it stays, the
-/// game it took at once included.
+/// game it took at once included (one already playing before stays).
 fn refused(ui: Owner, key: &str, event: &EventKey) {
     let Some(watch) = state(ui) else { return };
     watch.pending.with(|slot| {
@@ -315,10 +342,14 @@ fn refused(ui: Owner, key: &str, event: &EventKey) {
             *slot = None;
         }
     });
-    let had = watch
-        .games
-        .with_untracked(|games| games.iter().any(|(c, g)| c == key && &g.event == event));
-    if had {
+    let took = watch.taken.with(|taken| {
+        let ours = taken.as_ref().is_some_and(|(c, e)| c == key && e == event);
+        if ours {
+            *taken = None;
+        }
+        ours
+    });
+    if took {
         watch
             .games
             .update(|games| games.retain(|(c, g)| !(c == key && &g.event == event)));
@@ -719,11 +750,12 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     // Anything opened above the video (a PIN, "Keep this picture mode?",
     // a menu) covers the card: it steps aside, keys and screen reader
     // included, and comes back when that closes.
-    // The play bar, the strip, the player's panels and a channel number
-    // being typed own the keys the same way.
+    // The TV's play bar, the strip, the player's panels and a channel
+    // number being typed own the keys the same way. (A pointer's bar on a
+    // desktop does not: the card's buttons take clicks under it.)
     if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
         || crate::shell::overlays::any_overlay_open(ui)
-        || crate::root::play_bar::shows(ui)
+        || crate::root::play_bar::captures(ui)
         || crate::root::play_bar::strip_open(ui)
         || matches!(
             crate::root::panels::shown(ui),

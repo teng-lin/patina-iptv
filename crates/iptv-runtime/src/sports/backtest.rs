@@ -249,10 +249,13 @@ fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
 }
 
 /// Whether every listing that could fit a fixture's `kickoff` lies in
-/// `covered`: from a half-hour listing up to 29 minutes before it to one
-/// 15 minutes after (the reverse of [`covered_tolerance`]).
+/// `covered`: from 15 minutes before it, or the half hour it falls in if
+/// earlier, to 15 minutes after (the reverse of [`covered_tolerance`]).
 fn listings_covered(covered: Interval, kickoff: i64) -> bool {
-    let earliest = kickoff.checked_sub(HALF_HOUR_SECS - 1);
+    let half_hour = kickoff - kickoff.rem_euclid(HALF_HOUR_SECS);
+    let earliest = kickoff
+        .checked_sub(KICKOFF_TOLERANCE_SECS)
+        .map(|early| early.min(half_hour));
     let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS);
     earliest
         .zip(latest)
