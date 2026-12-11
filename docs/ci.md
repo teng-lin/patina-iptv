@@ -43,6 +43,13 @@ the ordinary suite. The stress lane uses the existing `memory` executable and
 Nightly validation runs the allocation tests and enforces the coverage floors
 on master.
 
+Linux line-coverage floors live in `tools/ci/coverage-floors.toml`. During
+release preparation, the checker can raise each floor to measured coverage
+minus 0.5 percentage points, rounded down to one decimal. The ratchet only
+raises floors and requires a report with measured lines for every floored
+workspace crate. To use a local full Linux report, run
+`python3 tools/ci/check-coverage-floors.py --ratchet target/coverage/summary.txt`.
+
 The PR native tier runs the full tier's workspace Clippy over every target with
 warnings denied, so a warning only macOS or Windows compiles (a field only
 Linux tests read, #537) fails the PR rather than master. It also executes the

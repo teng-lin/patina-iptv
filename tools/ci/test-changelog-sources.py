@@ -3,6 +3,7 @@
 tools/prepare-release.py, against throwaway git repositories and a fake `gh`.
 No network."""
 import contextlib
+from datetime import UTC, datetime, timedelta
 import importlib.util
 import io
 import json
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent
@@ -621,7 +623,8 @@ class Guard(Fixture):
 class Prepare(Fixture):
     def setUp(self):
         super().setUp()
-        for name in ("prepare-release.py", "bump-version.py", "ci/changelog-sources.py", "ci/changelog_sections.py"):
+        for name in ("prepare-release.py", "bump-version.py", "ci/changelog-sources.py", "ci/changelog_sections.py",
+                     "ci/check-coverage-floors.py"):
             shutil.copy(TOOLS / name, self.repo.root / "tools" / name)
         self.prepare = module(self.repo.root / "tools/prepare-release.py", "prepare_release")
         self.status = self.repo.run("status", "--porcelain", "--untracked-files=no")
@@ -693,6 +696,56 @@ class Prepare(Fixture):
                                 env=environment)
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a release tag", result.stderr)
+
+    def test_release_ratchets_using_recent_master_artifact_after_the_floor_policy(self):
+        policy = Path("tools/ci/coverage-floors.toml")
+        before_policy = self.repo.run("rev-parse", "HEAD")
+        self.repo.commit("Add coverage policy", {
+            str(policy): "a = 90.0\n",
+            "Cargo.toml": WORKSPACE["Cargo.toml"].replace('["crates/a"]', '["crates/a", "crates/test-headless"]'),
+            "crates/test-headless/Cargo.toml": '[package]\nname = "iptv-test-headless"\n',
+        })
+        with_report = self.repo.commit("Run coverage")
+        self.repo.run("switch", "-c", "release/v1.1.0-beta.1")
+        now = datetime.now(UTC)
+
+        def artifact(id_, *, commit=with_report, branch="master", repo_id=10, age=0, expired=False):
+            return {
+                "id": id_, "created_at": (now - timedelta(days=age)).isoformat(), "expired": expired,
+                "workflow_run": {"id": 100 + id_, "head_branch": branch, "head_sha": commit,
+                                 "head_repository_id": repo_id, "repository_id": 10},
+            }
+
+        reports = [artifact(1, commit=before_policy), artifact(2, branch="feature"),
+                   artifact(3, repo_id=11), artifact(4, expired=True), artifact(5, age=8),
+                   artifact(6, commit="0" * 40), artifact(7, age=1)]
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as bundle:
+            bundle.writestr("summary.txt", "a/src/generated.rs 100 5 95% 10 1 90% 100 5 95% 0 0 -\n"
+                            "TOTAL 100 5 95% 10 1 90% 100 5 95% 0 0 -\n")
+
+        check_output = subprocess.check_output
+
+        def commands(args, **kwargs):
+            if args[0] == "git":
+                return check_output(args, **kwargs)
+            self.assertEqual(args[:2], ["gh", "api"])
+            if args[-1].endswith("?name=coverage&per_page=100"):
+                return json.dumps({"artifacts": reports}).encode()
+            self.assertTrue(args[-1].endswith("/artifacts/7/zip"))
+            return archive.getvalue()
+
+        with unittest.mock.patch.object(subprocess, "check_output", side_effect=commands):
+            with contextlib.redirect_stderr(io.StringIO()) as messages:
+                self.prepare.ratchet_coverage(self.repo.root)
+            self.assertIn("master run 107: a 94.5%", messages.getvalue())
+            self.assertEqual((self.repo.root / policy).read_text(), "a = 94.5\n")
+
+            reports.pop()
+            with contextlib.redirect_stderr(io.StringIO()) as messages:
+                self.prepare.ratchet_coverage(self.repo.root)
+            self.assertIn("no recent master report", messages.getvalue())
+            self.assertEqual((self.repo.root / policy).read_text(), "a = 94.5\n")
 
 
 if __name__ == "__main__":

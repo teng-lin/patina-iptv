@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Start a release-prep pull request: list the pull requests the release's
-notes must cover, then bump the version (Python 3.11+, git and the gh CLI).
+"""Start a release-prep pull request by gathering the notes' pull requests,
+bumping the version and ratcheting coverage floors (Python 3.11+, git and gh).
 
   tools/prepare-release.py [patch|minor|major|beta|MAJOR.MINOR.PATCH[-beta.N]] [--since TAG]
 
@@ -8,7 +8,8 @@ With a version it bumps as tools/bump-version.py does. Without one it keeps
 the workspace version, which must not be tagged yet (a bump merged earlier,
 or a rerun after this script already bumped). The version is computed first
 and the pull requests gathered next, so a failure (no tag, gh unavailable)
-leaves the tree untouched; the bump is written last.
+leaves the tree untouched. After a successful preparation, coverage floors can
+rise using a recent master artifact.
 
 It writes `tools/ci/changelog-sources.py list` to
 target/release-notes/<version>.full.json and its compact form to
@@ -19,11 +20,14 @@ It writes no prose, commits nothing and tags nothing (docs/release.md,
 Release notes).
 """
 import argparse
+from datetime import UTC, datetime, timedelta
 import importlib.util
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
 import sys
+from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,6 +66,51 @@ def prepare(root, requested=None, since=None, view=None):
     return version, since, default, len(record["pull_requests"]), path
 
 
+def coverage_artifact(root, floor_path, now):
+    # Use a report from this release's history and from after the latest change
+    # to its floor policy. A report from before a floor reset cannot undo it.
+    floor_commit = subprocess.check_output(
+        ["git", "log", "-1", "--first-parent", "--format=%H", "HEAD", "--", str(floor_path)],
+        cwd=root, text=True).strip()
+    if not floor_commit:
+        return None
+    endpoint = "repos/{owner}/{repo}/actions/artifacts"
+    response = subprocess.check_output(["gh", "api", f"{endpoint}?name=coverage&per_page=100"], cwd=root)
+    artifacts = sorted(json.loads(response)["artifacts"], key=lambda item: item["created_at"], reverse=True)
+    cutoff = now - timedelta(days=7)
+    for artifact in artifacts:
+        run = artifact.get("workflow_run")
+        if (artifact["expired"] or datetime.fromisoformat(artifact["created_at"]) < cutoff or not run
+                or run["head_branch"] != "master" or run["head_repository_id"] != run["repository_id"]):
+            continue
+        commit = run["head_sha"]
+        contains_floors = subprocess.run(["git", "merge-base", "--is-ancestor", floor_commit, commit],
+                                         cwd=root, capture_output=True).returncode == 0
+        in_release = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"],
+                                    cwd=root, capture_output=True).returncode == 0
+        if contains_floors and in_release:
+            return artifact["id"], run["id"]
+    return None
+
+
+def ratchet_coverage(root):
+    try:
+        checker = module(root / "tools/ci/check-coverage-floors.py", "check_coverage_floors")
+        artifact = coverage_artifact(root, checker.FLOOR_PATH, datetime.now(UTC))
+        if artifact is None:
+            print("Coverage floors skipped: no recent master report for this floor policy.", file=sys.stderr)
+            return
+        artifact_id, run_id = artifact
+        endpoint = "repos/{owner}/{repo}/actions/artifacts"
+        archive = subprocess.check_output(["gh", "api", f"{endpoint}/{artifact_id}/zip"], cwd=root)
+        with ZipFile(BytesIO(archive)) as bundle:
+            raised = checker.ratchet(root, bundle.read("summary.txt").decode("utf-8"))
+        changes = ", ".join(f"{crate} {floor:.1f}%" for crate, floor in raised.items())
+        print(f"Coverage floors from master run {run_id}: {changes or 'up to date'}.", file=sys.stderr)
+    except (BadZipFile, KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"Coverage floors skipped: {error}", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version", nargs="?", help="patch, minor, major, beta, or an explicit version")
@@ -72,6 +121,7 @@ def main(argv=None):
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         detail = getattr(error, "stderr", "") or ""
         parser.exit(1, f"error: {error}\n{detail}")
+    ratchet_coverage(ROOT)
     print(path)
     print(f"{count} pull requests merged since {since}. Write ## [{version}] in CHANGELOG.md from them.",
           file=sys.stderr)
