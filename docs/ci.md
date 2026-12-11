@@ -853,3 +853,47 @@ ambiguous or rejected, the claim remains visible and no automatic second request
 is made; investigate and retry manually if appropriate. A second Validation
 attempt never qualifies for another automatic retry. Alert API failure leaves
 the observer red and requires normal Actions monitoring.
+
+### Flaky test ledger
+
+[Flaky test ledger](../.github/workflows/flaky-ledger.yml) keeps one more
+bot-owned issue, **CI: flaky test ledger**, written by
+[`flaky-ledger.py`](../tools/ci/flaky-ledger.py). It runs after every completed
+master push or scheduled Validation run, in its own concurrency group, so it
+never delays the alert above. Each run checks every attempt of the twenty most
+recent push and scheduled runs, so an observer that GitHub replaces while it
+waits loses nothing. The exception is a re-run of an older run that has already
+left that window.
+
+For each failed job of an attempt not yet recorded, it reads the job's log as
+text and never runs anything from it. A job that hit `timeout-minutes`, or
+whose runner never started, reports `cancelled`, so its failure annotation
+decides. A job cancelled for a newer run is not a failure. The gate jobs repeat
+their lanes, so they count only when no lane failed: `seal-candidate` first,
+otherwise the gate that failed on its own. It records:
+
+- the tests that panicked, by name, using the same parser as `check-plan.py`
+  (a wrapped child failure counts once). A panic outside the failed tests (a
+  background thread) is named with its source location;
+- `seed=0x…` values, so a soak failure can be replayed;
+- coverage floors that were missed, by crate;
+- otherwise the failed step (or that it timed out, or never got a runner)
+  and its last error-like output line with the exit code;
+- what the same job did on the merged pull request's own Validation run:
+  passed, also failed, or not run. Manual runs at the same commit don't count,
+  and a lane that PRs split (such as `windows / windows (app)`) matches its
+  master job.
+
+**A test that passed on its PR and then failed on master is usually flaky**,
+or it interacts badly with another merge. Each failed attempt gets one comment,
+posted before the journal records it and marked so that a retry never repeats
+it. The issue body ranks the last 30 days by count, with the PR result, jobs,
+last failure and recent seeds, and is refreshed after green runs so old rows
+age out. The journal in the body keeps 60 days, at most 200 failures and 100
+attempts, cut further if needed to stay under GitHub's body limit. One job
+keeps at most 20 failures, so a broken merge cannot push out the rest of the
+history. An attempt that cannot be read (for example, a log request that keeps
+failing) is left for the next run; the others are still recorded, and the job
+then fails so that the problem is visible. The ledger
+only records: it never re-runs, quarantines or closes anything. Use it to pick
+which flaky test to fix next.
