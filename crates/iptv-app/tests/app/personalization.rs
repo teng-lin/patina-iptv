@@ -177,13 +177,18 @@ pub(super) fn launch_playlist(
         config.clock = nsh_core::time::Clock::manual(SystemTime::now());
     }
     configure(&mut config);
+    let favorite = if config.environment.idiom == nsh_core::platform::Idiom::Tv {
+        "id:guide-row >> text:★ Local A"
+    } else {
+        "id:guide-row >> id:guide-favorite-star"
+    };
     let mut app = if config.clock.is_manual() {
         Headless::start_controlled(config).unwrap()
     } else {
         Headless::start(config).unwrap()
     };
     setup(&mut app);
-    step(app.wait_for_within("text:★ Local A", Duration::from_secs(20)));
+    step(app.wait_for_within(favorite, Duration::from_secs(20)));
     Fixture {
         home,
         path,

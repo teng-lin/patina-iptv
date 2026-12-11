@@ -448,7 +448,7 @@ fn favoriting_the_resumed_channel_keeps_its_list() {
     playing(&mut app, before);
     toggle_favorite(&mut app);
     to_guide(&mut app);
-    step(app.wait_for("text:★ Local C"));
+    step(app.wait_for("role:button[Remove Local C from favorites]"));
     lands_in(&mut app, "All channels", "Local C");
     assert_eq!(iptv_app::player_opens(0), before + 1, "nothing retunes");
 }
@@ -472,7 +472,7 @@ fn a_group_chosen_over_the_resumed_channel_stays_through_a_favorite_edit() {
     step(app.run_for(Duration::from_millis(500)));
     toggle_favorite(&mut app);
     to_guide(&mut app);
-    step(app.wait_for("text:★ Local C"));
+    step(app.wait_for("role:button[Remove Local C from favorites]"));
     lands_in(&mut app, "Sport", "Local C");
     assert_eq!(iptv_app::player_opens(0), before + 1, "nothing retunes");
 }

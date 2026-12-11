@@ -132,9 +132,9 @@ fn multiview_picker_blurs_after_the_floating_keyboard_is_hidden() {
     };
     let app = &mut fixture.app;
 
-    step(app.press("text:★ Local A"));
+    step(app.press("id:guide-channel >> text:Local A"));
     step(app.wait_for("text:▶"));
-    step(app.press("text:★ Local A"));
+    step(app.press("id:guide-channel >> text:Local A"));
     step(app.press("label:Video"));
     step(app.wait_for("label:Multiview"));
     step(app.press("label:Multiview"));

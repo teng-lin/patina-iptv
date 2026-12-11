@@ -62,6 +62,10 @@ fn hooks(owner: Owner) -> GuideHooks {
         catalog: Rc::new(crate::wiring::runtime_owner::schedule),
         list_view: Rc::new(move || crate::guide::lists::view(owner)),
         favorites_contains: Rc::new(move |ch| crate::root::shared::favorites_contains(owner, ch)),
+        remove_favorite: Rc::new(move |key| {
+            let surface = crate::root::player::surface(owner).unwrap_or(0);
+            crate::guide::favorites::remove_with_undo(surface, key);
+        }),
         inline_order_open: Rc::new(move || crate::root::organization::inline_order_open(owner)),
         guide_order_open: Rc::new(move || crate::root::organization::guide_order_open(owner)),
         open_menu: Rc::new(move || crate::wiring::navigation::open_menu(owner)),
@@ -241,7 +245,7 @@ pub(crate) fn list_rc(owner: Owner) -> Rc<ChannelList> {
 
 pub(crate) fn list_rc_untracked(owner: Owner) -> Rc<ChannelList> {
     store(owner)
-        .map(|s| s.list_rc_untracked())
+        .map(|s| untracked(|| s.list_rc()))
         .unwrap_or_else(|| Rc::new(ChannelList::new(0, Vec::new())))
 }
 

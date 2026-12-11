@@ -209,7 +209,9 @@ pub(crate) fn guide(
                             )
                         },
                     )
-                    .estimated_item_size(move || px(size.whole(crate::kit::list_rows::ROW)))
+                    .estimated_item_size(move || {
+                        px(crate::kit::guide_appearance::channel_row_height(size))
+                    })
                     .element_ref(&rows)
                     .on_scroll(move |event: &ScrollEvent| drag.scrolled(*event))
                     // Scrolling the channels never tunes: a preview
@@ -456,7 +458,7 @@ fn scroll_to_focus_on_new_list(
 ) {
     effect(move || {
         (store.hooks().data_version)();
-        let _ = store.list_rc();
+        store.scroll_list_revision();
         if order_focus.get_untracked().is_none() {
             scroll_to_focused_row(store, list);
         }
@@ -550,7 +552,7 @@ fn row(
     };
     view()
         .test_id("guide-row")
-        .h(move || px(size.whole(crate::kit::list_rows::ROW)))
+        .h(move || px(crate::kit::guide_appearance::channel_row_height(size)))
         .flex_row()
         .child(channel::cell(
             store,
@@ -696,6 +698,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: Some(2),
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -708,6 +711,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });
@@ -720,6 +724,7 @@ mod tap_tests {
                     list: next.clone(),
                     entry: 0,
                     owed: false,
+                    keep_scroll: false,
                     row: None,
                     view: ListView::new(Rc::new(SyntheticSchedule), next),
                 });

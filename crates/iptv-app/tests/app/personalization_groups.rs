@@ -245,7 +245,7 @@ fn custom_groups_filter_select_copy_move_rename_delete_and_restore_focus() {
     step(app.wait_for("text:All channels >> nth=0"));
     step(app.press("text:All channels >> nth=0"));
     step(app.press_key("right"));
-    step(app.wait_for("text:★ Local A"));
+    step(app.wait_for("role:button[Remove Local A from favorites]"));
 }
 
 #[test]
@@ -312,7 +312,10 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
         checked(nsh_core::Checked::False),
     ));
     step(app.back());
-    step(app.wait_for_gone("text:★ Local B", Duration::from_secs(5)));
+    step(app.wait_for_gone(
+        "role:button[Remove Local B from favorites]",
+        Duration::from_secs(5),
+    ));
 
     menu(app, "Manage hidden channels…");
     step(app.wait_until(
@@ -327,7 +330,7 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
         checked(nsh_core::Checked::True),
     ));
     step(app.back());
-    step(app.wait_for("text:★ Local B"));
+    step(app.wait_for("role:button[Remove Local B from favorites]"));
 
     menu(app, "Manage blocked channels…");
     step(app.wait_for("id:organization-row-0 >> text:Unblocked"));
@@ -402,7 +405,10 @@ fn guide_group_controls_and_channel_visibility_work_without_a_pin() {
 
     menu(app, "Group options…");
     step(app.press("text:Hide group"));
-    step(app.wait_for_gone("text:★ Local A", Duration::from_secs(5)));
+    step(app.wait_for_gone(
+        "role:button[Remove Local A from favorites]",
+        Duration::from_secs(5),
+    ));
     menu(app, "Group options…");
     step(app.press("text:Manage groups"));
     step(app.wait_for("id:organization-row-0 >> text:Hidden"));
@@ -560,9 +566,12 @@ fn the_empty_guide_group_can_turn_off_favorites_only() {
     let app = &mut fixture.app;
     group(app, "News");
     for channel in ["Local A", "Local B"] {
-        step(app.long_press(&format!("id:guide-row >> text:/ {channel}$/")));
+        step(app.long_press(&format!("id:guide-channel >> text:{channel}")));
         step(app.press("id:menu-panel >> text:Remove from favorites"));
-        step(app.wait_for(&format!("id:guide-row >> text:{channel}")));
+        step(app.wait_for_gone(
+            &format!("role:button[Remove {channel} from favorites]"),
+            Duration::from_secs(5),
+        ));
     }
 
     menu(app, "Group options…");

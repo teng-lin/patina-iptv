@@ -79,7 +79,7 @@ fn a_clock_edit_with_reordered_rows_keeps_the_menu_focus_and_preview() {
     step(app.long_press("id:guide-groups >> text:News"));
     step(app.wait_for("id:menu-panel >> role:header[News]"));
     drop(writer);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local B$/"));
     step(app.wait_for("id:menu-panel >> role:header[News]"));
     step(app.back());
     step(app.press_key("right"));

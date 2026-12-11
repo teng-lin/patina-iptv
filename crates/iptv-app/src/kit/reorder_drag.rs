@@ -89,7 +89,7 @@ impl DragList {
 
     fn pitch(self) -> f32 {
         if self.column.is_some() {
-            self.size.whole(list_rows::ROW)
+            crate::kit::guide_appearance::channel_row_height(self.size)
         } else {
             list_rows::pitch(self.size, ROW)().0
         }

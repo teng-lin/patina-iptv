@@ -245,7 +245,9 @@ http://example.test/e
         step(app.press(&format!("id:menu-panel >> text:{row}")));
         pick(app, option, sort);
         for (index, name) in channels.iter().enumerate() {
-            step(app.wait_for(&format!("id:guide-row >> nth={index} >> text:★ {name}")));
+            step(app.wait_for(&format!(
+                "id:guide-row >> nth={index} >> text:/^(★ )?{name}$/"
+            )));
         }
         assert_eq!(db.guide_sort(fixture.source, &sport_scope).unwrap(), sort);
         channel_mode = label;
@@ -324,7 +326,7 @@ fn reorder_favorites(app: &mut crate::headless::Headless, row: usize) {
         &format!("id:guide-row >> nth={row} >> id:guide-reorder-handle"),
         nsh_core::geometry::point(nsh_core::prelude::px(0.0), nsh_core::prelude::px(-105.0)),
     ));
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local C$/"));
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
 }
@@ -356,15 +358,15 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     ));
     // Reopening uses the just changed in-memory order, without restarting.
     open_inline_order(app);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local C"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local C$/"));
     step(app.back());
     group(app, "News");
     open_inline_order(app);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local A$/"));
     step(app.press_key("down"));
     step(app.press_key("enter")); // Select Local B.
     step(app.press_key("left"));
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local B$/"));
     step(app.back());
     step(app.wait_for("text:Save order"));
     step(app.press_key("enter"));
@@ -393,14 +395,14 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
         "Local A"
     );
     open_inline_order(app);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local B$/"));
     step(app.back());
     menu(app, "/^Channel order:/");
     step(app.wait_for("text:Playlist order"));
     step(app.press("text:Playlist order"));
     step(app.wait_for_gone("id:organization-sort", Duration::from_secs(5)));
     open_inline_order(app);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local A$/"));
     // Leaving with a draft preserves the saved provider policy if discarded.
     step(app.press_key("enter"));
     step(app.press_key("right"));
@@ -409,7 +411,7 @@ fn the_guide_uses_independent_favorite_and_provider_group_orders() {
     step(app.press("text:Discard changes"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     open_inline_order(app);
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local A$/"));
     step(app.back());
     menu(app, "/^Channel order:/");
     step(app.wait_for("text:/Custom order$/"));
@@ -446,7 +448,7 @@ fn tv_reorders_channels_in_the_guide_and_grabs_only_after_ok() {
     assert!(!app.screen().matches("id:organization-row-0").unwrap());
     assert!(!app.screen().matches("id:reorder-handle-0").unwrap());
     step(app.press_key("down"));
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local A$/"));
     step(app.wait_for("text:OK picks up or places · ↑/↓ move · ←/→ jump to either end"));
     step(app.press_key("enter"));
     step(app.wait_for("text:OK picks up or places · ↑/↓ move · ←/→ jump to either end"));
@@ -529,7 +531,7 @@ fn a_held_grip_scrolls_at_the_edge_and_moves_the_row_past_the_viewport() {
     step(app.run_for(Duration::from_millis(550)));
     step(app.drop_held());
     step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
-    step(app.wait_for("id:guide-row >> nth=2 >> text:★ Local A"));
+    step(app.wait_for("id:guide-row >> nth=2 >> text:/^(★ )?Local A$/"));
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     let rows = crate::isolated::open_database(&f.path)
@@ -698,7 +700,7 @@ fn fullscreen_channel_order(home: crate::isolated::Home, overlay: bool) {
     step(app.wait_for("id:organization-screen"));
     step(app.wait_for("id:guide-reorder-handle"));
     assert!(!app.screen().matches("id:organization-row-0").unwrap());
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local B$/"));
     step(app.press("id:organization-screen >> text:Cancel"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
     assert!(
@@ -731,13 +733,13 @@ fn tablet_channel_grip_keeps_a_diagonal_drag_across_the_timeline() {
     open_inline_order(app);
     let strip = "id:reorder-grip-strip";
     step(app.wait_for(strip));
-    let second = "id:guide-row >> nth=1 >> text:★ Local B";
+    let second = "id:guide-row >> nth=1 >> text:/^(★ )?Local B$/";
     step(app.drag(second, point(px(0.0), px(-50.0))));
     step(app.wait_for(second));
     // The three handles share a hit target outside the native list. Its
     // center is B. Start sideways across the timeline's pan threshold.
     step(app.drag(strip, point(px(90.0), px(-50.0))));
-    let first = "id:guide-row >> nth=0 >> text:★ Local B";
+    let first = "id:guide-row >> nth=0 >> text:/^(★ )?Local B$/";
     step(app.wait_for(first));
     step(app.press("id:organization-screen >> text:Save"));
     step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
@@ -804,7 +806,7 @@ fn tablet_channel_drop_uses_the_position_delivered_on_finger_up() {
         );
         app.settle();
     }
-    step(app.wait_for("id:guide-row >> nth=0 >> text:★ Local B"));
+    step(app.wait_for("id:guide-row >> nth=0 >> text:/^(★ )?Local B$/"));
 }
 
 #[test]

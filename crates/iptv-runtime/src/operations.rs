@@ -506,6 +506,17 @@ impl Runtime {
         crate::favorites::toggle(self, channel);
     }
 
+    /// Removes the favorite named by a key in the current guide and returns
+    /// its stored position for a later Undo.
+    pub fn remove_favorite(self: &Rc<Self>, key: &str) -> Option<crate::FavoriteRemoval> {
+        crate::favorites::remove_for_undo(self, key)
+    }
+
+    /// Restores a removed favorite to its old position in the current order.
+    pub fn undo_favorite_removal(self: &Rc<Self>, removal: crate::FavoriteRemoval) {
+        crate::favorites::undo_removal(self, removal);
+    }
+
     /// Clears persisted viewing history and invalidates the recent-channel list.
     pub fn clear_watch_history(&self) -> impl Future<Output = bool> + use<> {
         crate::favorites::clear_history(self)

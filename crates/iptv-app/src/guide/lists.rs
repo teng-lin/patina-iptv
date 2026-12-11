@@ -186,10 +186,15 @@ pub(crate) fn visible_entries(owner: Owner) -> VisibleEntries {
 /// its channel (the content changed under it); a newly selected list
 /// starts where the core put the focus (its top).
 pub fn rebuild(ui: nsh_core::prelude::Owner, keep: bool) {
-    rebuild_in(ui, keep, None);
+    rebuild_in(ui, keep, None, false);
 }
 
-fn rebuild_in(ui: nsh_core::prelude::Owner, keep: bool, explicit_entry: Option<usize>) {
+fn rebuild_in(
+    ui: nsh_core::prelude::Owner,
+    keep: bool,
+    explicit_entry: Option<usize>,
+    keep_scroll: bool,
+) {
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
     // on screen kept meanwhile.
@@ -228,6 +233,9 @@ fn rebuild_in(ui: nsh_core::prelude::Owner, keep: bool, explicit_entry: Option<u
                 list,
                 entry,
                 owed,
+                keep_scroll: keep_scroll
+                    && !owed
+                    && entry == crate::root::guide::list_entry_untracked(ui),
                 row,
                 view: view.clone(),
             },
@@ -250,7 +258,7 @@ pub fn favorites_changed(ui: nsh_core::prelude::Owner) {
     // The list shown, and the one a groups column step still owes.
     let shown = crate::root::guide::list_entry_untracked(ui);
     if follows(shown) || follows(crate::root::guide::focus_untracked(ui).group) {
-        rebuild(ui, true);
+        rebuild_in(ui, true, None, !crate::root::chrome::keys_shown(ui));
     }
 }
 
@@ -471,7 +479,7 @@ fn listed(ui: nsh_core::prelude::Owner, channel: usize) -> usize {
     let entry = group_of(&*catalog, channel).map_or(ALL, |g| Entry::Group(g).index());
     // A direct selection (for example from Search) can reach an ungrouped
     // channel through the aggregate even when its category tab is hidden.
-    rebuild_in(ui, false, Some(entry));
+    rebuild_in(ui, false, Some(entry), false);
     crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
         .unwrap_or(0)
@@ -545,7 +553,7 @@ fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize, group: Option<
     forgo_preview(ui);
     if crate::root::guide::focus_untracked(ui).group != entry {
         crate::root::guide::command(ui, GuideCommand::SelectGroup(entry));
-        rebuild_in(ui, false, explicit_entry);
+        rebuild_in(ui, false, explicit_entry, false);
     }
     if crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)

@@ -199,7 +199,10 @@ fn interface_language_changes_live_persists_and_can_be_recovered() {
     for _ in 0..2 {
         step(app.back());
     }
-    step(app.wait_for_within("text:★ Local A", Duration::from_secs(5)));
+    step(app.wait_for_within(
+        "role:button[Remove Local A from favorites]",
+        Duration::from_secs(5),
+    ));
     step(app.wait_for("role:grid[All channels]"));
 }
 
@@ -580,7 +583,7 @@ fn pseudolocalized_labels_keep_their_accessible_name_at_large_text_sizes() {
     let mut fixture = personalization::start(home, settings, false);
     let app = &mut fixture.app;
     let expanded = |source| iptv_app::pseudo_fixed_for_test(source).unwrap();
-    shown(app, "★ Local A");
+    shown(app, "Local A");
     assert!(iptv_app::pseudo_fixed_for_test("Local A").is_none());
     rail(app);
     step(app.press(&format!("label:{}", expanded("Settings"))));
