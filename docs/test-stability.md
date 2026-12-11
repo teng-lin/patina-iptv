@@ -108,6 +108,15 @@ sweeps.
   `… >> text:Refreshed channel` showing never happened in 5000 ms; the app clock is paused and the next app timer is due in 100 ms of app time: if the awaited result needs app time, use run_until or wait_for_import (docs/test-stability.md category 3); on screen: […]
   ```
   The note does not prove the timer was the cause: Patina nearly always has some app timer pending. If the awaited result needs app time, switch to `run_until` or `wait_for_import`. If it does not, the wait is short of real-time work instead. A due time of 100 ms is the import progress loop's `PROGRESS_FRAME`. Waits never end early on this: NSH cannot see Patina's Tokio, SQLite, or mock-server work, so a quiet screen with a pending timer can still be about to change.
+- **Play Bar recording toggle.** The Record control is unavailable while Stop
+  is pending. A system-clock test can let the Play Bar auto-hide before the
+  completed job reaches the UI. In
+  `play_bar_records_immediately_without_a_form_or_reopening_the_player`, pause
+  the app clock while waiting for the recording commit, then advance the
+  store's one-second refresh timer. With a six-second delay injected before
+  the recording commit, the system-clock fixture timed out waiting for the
+  idle toggle. The controlled-clock fixture passed with the same delay and
+  15-second wait budget.
 - **Historical examples:** `tv_remote_journey.rs`, `rate_match.rs`, `resume_favorites.rs` (#797).
 
 ### 4. Stale-state waits & premature baselines (`iptv-app`)
