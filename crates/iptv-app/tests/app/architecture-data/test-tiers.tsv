@@ -75,6 +75,7 @@ fake-store	stores/vod.rs	tests::progress_refresh_keeps_discovery_pages_loaded_du
 fake-store	stores/vod.rs	tests::progress_refresh_preserves_a_title_choice_waiting_for_authorization
 fake-store	stores/vod.rs	tests::retrying_a_shelf_page_preserves_the_loaded_titles_and_focused_key
 fake-store	stores/vod.rs	tests::returning_from_details_refreshes_the_list_after_queued_progress_commits
+fake-store	stores/vod.rs	tests::trailer_opens_and_notices_belong_to_the_current_details
 fake-store	stores/wizard.rs	tests::editing_clipboard_and_import_lifecycle_work_end_to_end
 fake-store	stores/wizard.rs	tests::failed_import_exposes_failure_state
 fake-store	stores/wizard.rs	tests::first_run_back_leaves_and_unavailable_imports_notify

@@ -189,6 +189,6 @@ impl VodPort for LiveVodPort {
     }
 
     fn open_trailer(&self, url: String) -> BoxFuture<bool> {
-        Box::pin(async move { nsh_core::prelude::open_url(url).await })
+        Box::pin(nsh_core::prelude::open_url(url))
     }
 }

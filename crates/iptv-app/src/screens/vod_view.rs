@@ -348,7 +348,7 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
         },
     );
     let trailer = when(
-        move || store.details().trailer.is_some(),
+        move || store.details().has_trailer,
         move || {
             button(
                 store,
@@ -357,7 +357,7 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
                 size,
                 Control::Trailer,
                 tr("Trailer"),
-                move || store.open_trailer(),
+                move || store.activate_control(Control::Trailer),
             )
         },
     );

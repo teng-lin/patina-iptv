@@ -41,6 +41,30 @@ use iptv_core::vod::{
     Card, Category, Details, DiscoveryPage, DiscoveryQuery, Key, Kind, Query, Shelf, Sort, Source,
 };
 
+/// Turns provider metadata into a web link, including a bare YouTube id.
+fn trailer_url(value: &str) -> Option<String> {
+    let value = value.trim();
+    if let Some((scheme, rest)) = value.split_once("://") {
+        if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            || rest.starts_with(['/', '?', '#'])
+            || value
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        {
+            return None;
+        }
+        let url = url::Url::parse(value).ok()?;
+        return url.has_host().then(|| url.into());
+    }
+
+    // A bare YouTube id is 11 ASCII letters, digits, dashes or underscores.
+    (value.len() == 11
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    .then(|| format!("https://www.youtube.com/watch?v={value}"))
+}
+
 mod library;
 pub use library::{EmptyAction, ImportProblem, SourceVod, VodState};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -804,6 +828,15 @@ impl Screen {
             }
         })
     }
+    /// The link shown and opened by the Trailer action for these details.
+    pub fn trailer_url(&self) -> Option<String> {
+        self.details
+            .as_ref()?
+            .trailer
+            .as_deref()
+            .and_then(trailer_url)
+    }
+
     /// The controls Left/Right moves between now, in screen order. A shelf
     /// shows no search, filter or sort controls, so none are offered.
     pub fn controls(&self) -> Vec<Control> {
@@ -811,22 +844,24 @@ impl Screen {
         if self.retry.is_some() {
             out.push(Control::Retry);
         }
-        if self
-            .details
-            .as_ref()
-            .is_some_and(|d| d.item.key.kind == Kind::Movie)
-        {
-            out.extend([Control::Play, Control::Restart, Control::Block]);
-        } else if let Some(details) = &self.details {
+        if let Some(details) = &self.details {
+            let movie = details.item.key.kind == Kind::Movie;
             out.extend([Control::Play, Control::Restart]);
-            if self
-                .episode
-                .as_ref()
-                .is_some_and(|key| details.next_episode(key).is_some())
+            if !movie
+                && self
+                    .episode
+                    .as_ref()
+                    .is_some_and(|key| details.next_episode(key).is_some())
             {
                 out.push(Control::Next);
             }
-            out.extend([Control::Block, Control::Seasons, Control::Episodes]);
+            if self.trailer_url().is_some() {
+                out.push(Control::Trailer);
+            }
+            out.push(Control::Block);
+            if !movie {
+                out.extend([Control::Seasons, Control::Episodes]);
+            }
         } else if self.is_shelf() {
             if !self.cards.is_empty() {
                 out.push(Control::Catalog);

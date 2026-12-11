@@ -23,11 +23,13 @@ pub(crate) struct FakeVodState {
     pub(crate) fail_catalog: bool,
     pub(crate) fail_next_catalog: bool,
     pub(crate) fail_trailer_open: bool,
+    pub(crate) block_parental: bool,
     pub(crate) trailer: Option<String>,
     pub(crate) opened_trailers: Vec<String>,
     pub(crate) progress_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) list_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) details_reply: Option<futures_channel::oneshot::Receiver<()>>,
+    pub(crate) trailer_reply: Option<futures_channel::oneshot::Receiver<()>>,
     pub(crate) cards: Vec<Card>,
 }
 
@@ -50,7 +52,7 @@ impl VodPort for FakeVodPort {
         self.0.borrow_mut().closed_parental += 1;
     }
     fn parental_allowed(&self, _key: &Key) -> bool {
-        true
+        !self.0.borrow().block_parental
     }
     fn parental_explicitly_blocked(&self, _key: &Key) -> bool {
         false
@@ -173,8 +175,14 @@ impl VodPort for FakeVodPort {
     fn open_trailer(&self, url: String) -> BoxFuture<bool> {
         let mut state = self.0.borrow_mut();
         let fail = state.fail_trailer_open;
+        let reply = state.trailer_reply.take();
         state.opened_trailers.push(url);
-        Box::pin(async move { !fail })
+        Box::pin(async move {
+            if let Some(reply) = reply {
+                let _ = reply.await;
+            }
+            !fail
+        })
     }
 }
 

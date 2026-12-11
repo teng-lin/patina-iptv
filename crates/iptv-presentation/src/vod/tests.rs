@@ -91,6 +91,63 @@ fn series_actions_follow_the_visible_row_and_vertical_moves_reach_episodes() {
     assert_eq!(s.control, Control::Play);
 }
 #[test]
+fn movie_actions_include_trailer_only_for_an_openable_link() {
+    let mut screen = Screen::default();
+    for (trailer, offered) in [
+        (None, false),
+        (Some("https://"), false),
+        (Some("https:///trailer"), false),
+        (Some("https://bad host/trailer"), false),
+        (Some("http://example.test:broken/trailer"), false),
+        (Some("ftp://example.test/trailer"), false),
+        (Some("https://example.test/trailer"), true),
+        (Some(" fakeVideo01 "), true),
+    ] {
+        let mut details = series_details(0);
+        details.item.key.kind = Kind::Movie;
+        details.trailer = trailer.map(str::to_owned);
+        screen.show_details(details);
+        assert_eq!(screen.trailer_url().is_some(), offered, "{trailer:?}");
+        screen.detail_horizontal(1);
+        assert_eq!(screen.control, Control::Restart);
+        screen.detail_horizontal(1);
+        if offered {
+            assert_eq!(screen.control, Control::Trailer);
+            screen.detail_horizontal(1);
+        }
+        assert_eq!(screen.control, Control::Block);
+    }
+}
+
+#[test]
+fn trailer_url_accepts_urls_and_bare_youtube_ids_only() {
+    assert_eq!(
+        trailer_url("https://www.youtube.com/watch?v=fakeVideo01").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo01")
+    );
+    assert_eq!(
+        trailer_url("HTTP://example.test/trailer.mp4").as_deref(),
+        Some("http://example.test/trailer.mp4")
+    );
+    assert_eq!(
+        trailer_url(" fakeVideo01 ").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo01")
+    );
+    assert_eq!(
+        trailer_url("fakeVideo0_").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo0_")
+    );
+    // Other shapes are ignored so the control stays hidden.
+    assert_eq!(trailer_url(""), None);
+    assert_eq!(trailer_url("   "), None);
+    assert_eq!(trailer_url("youtube.com/watch?v=fakeVideo01"), None);
+    assert_eq!(trailer_url("fakeVideo0"), None);
+    assert_eq!(trailer_url("fakeVideo01!"), None);
+    assert_eq!(trailer_url("watch trailers online"), None);
+    assert_eq!(trailer_url("ftp://example.test/trailer"), None);
+}
+
+#[test]
 fn movie_vertical_keys_keep_the_action_row_and_retry_is_horizontal() {
     let mut s = Screen::default();
     let mut details = series_details(0);
