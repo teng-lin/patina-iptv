@@ -17,6 +17,7 @@ use crate::kit::content_image::no_logo;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::OSD_COMPACT_DETAIL;
 use crate::kit::i18n::{tr, trf};
+use crate::kit::scale::tv_hint_size;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::play_bar::{PlayBarCommand, PlayBarStore};
 use crate::theme::{
@@ -109,7 +110,7 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                             .test_id("recent-strip-games-summary")
                             .pb(px(PANEL_PAD_Y))
                             .number_of_lines(1)
-                            .text_size(px(OSD_COMPACT_DETAIL))
+                            .text_size(move || tv_hint_size(px(OSD_COMPACT_DETAIL)))
                             .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
                     },
                 ))

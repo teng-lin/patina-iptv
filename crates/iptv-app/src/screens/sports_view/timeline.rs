@@ -9,7 +9,7 @@ use crate::kit::fonts::{CHANNEL, MEDIUM, RULER, SANS};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
-use crate::kit::scale::Scale;
+use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::sports_words::event_time;
 use crate::stores::sports::{Pane, SportsControl, SportsStore};
 use crate::theme::{BRIGHT_TEXT, with_alpha};
@@ -751,7 +751,7 @@ fn bye_cell(
                 .font_family(SANS)
                 .number_of_lines(1)
                 .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_size(move || size.text_px(RULER))
+                .text_size(move || tv_hint_size(size.text_px(RULER)))
                 .text_color(move || {
                     if focused.get() {
                         rgb(crate::theme::FOCUSED_TEXT)
@@ -819,7 +819,7 @@ fn edge_chip(
             text(label)
                 .font_family(SANS)
                 .number_of_lines(1)
-                .text_size(move || size.text_px(crate::kit::fonts::CAPTION))
+                .text_size(move || tv_hint_size(size.text_px(crate::kit::fonts::CAPTION)))
                 .text_color(rgb(crate::theme::LIST_TEXT)),
         )
 }

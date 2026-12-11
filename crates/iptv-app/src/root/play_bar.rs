@@ -415,6 +415,7 @@ impl PlayBarCoord {
         if let Some(game) = untracked(|| crate::root::sports_watch::on_screen(self.0))
             && crate::root::sports::open_game_panel(self.0, &game.event)
         {
+            hide(self.0);
             return;
         }
         let (channel, p) = untracked(|| self.program());

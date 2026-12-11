@@ -9,7 +9,7 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{HEADER_BODY, HEADER_TIMES, LIST_ITEM, MEDIUM, SANS, SECTION, TITLE};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
-use crate::kit::scale::Scale;
+use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
 use crate::stores::menu::{MenuPanelView, MenuStore};
 use crate::theme::{LIST_TEXT, RADIUS_LARGE};
@@ -67,6 +67,12 @@ pub(crate) fn playlist_layer(
             )
         },
     )
+}
+
+/// Width shared by the side panel and notices beside it.
+pub(super) fn panel_width(size: Scale) -> f32 {
+    size.whole(list_rows::CONTEXT_MENU_WIDTH)
+        .min(crate::kit::viewport::size().width.0)
 }
 
 fn menu_layer(
@@ -130,11 +136,7 @@ fn menu_layer(
         .child(
             view()
                 .test_id("menu-panel")
-                .w(move || {
-                    px(size
-                        .whole(list_rows::CONTEXT_MENU_WIDTH)
-                        .min(crate::kit::viewport::size().width.0))
-                })
+                .w(move || px(panel_width(size)))
                 .accessibility_elements_hidden(menu_hidden)
                 .opacity(menu_opacity)
                 .pt_safe_area()
@@ -167,6 +169,7 @@ fn menu_layer(
                             panel.with(|p| p.hint.clone().unwrap_or_default())
                         })
                         .test_id("menu-hint")
+                        .text_size(move || tv_hint_size(size.text_px(HEADER_BODY)))
                         .accessible(false)
                         .flex_shrink(0.0)
                         .px(move || size.px(list_rows::INSET))
