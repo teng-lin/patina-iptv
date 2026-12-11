@@ -911,9 +911,22 @@ fn watch_now(
     let Some(choice) = find_choice(index, &option).filter(|_| watch_enabled) else {
         return;
     };
+    // Before kickoff by the fixture, as the panel says ("OK to watch this
+    // channel now"), even where the channel's listing already started.
+    let now = now_unix();
+    let kicked_off = index.with(|index| {
+        index.as_ref().is_none_or(|index| {
+            index
+                .events
+                .iter()
+                .find(|event| event.key == option.event)
+                .and_then(|event| event.interval)
+                .is_none_or(|interval| interval.start() < now)
+        })
+    });
     if action == PlaybackIntent::Live
         && option.status == WatchStatus::Confirmed
-        && !option.confirms_live(&option.event, now_unix())
+        && (!kicked_off || !option.confirms_live(&option.event, now))
     {
         // Before kickoff: the channel now, as any channel plays (PIN and
         // all). The game is not on it yet, so it is not watched as one.

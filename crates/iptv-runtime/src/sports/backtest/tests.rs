@@ -281,3 +281,24 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
             .all(|row| { row.explained == 0 && row.contradicted == 0 && row.ambiguous == 0 })
     );
 }
+
+/// Both directions of the half-hour tolerance: a 12:00 listing explains a
+/// 12:25 kickoff, and a 12:27 kickoff is only counted where a listing from
+/// 11:58 on (one on the half hour at 12:00) could be seen.
+#[test]
+fn the_half_hour_tolerance_bounds_both_directions() {
+    let noon = 1_765_540_800;
+    assert_eq!(noon % 1_800, 0);
+    let wide = Interval::new(noon - 3_600, noon + 3_600).unwrap();
+    assert_eq!(
+        super::covered_tolerance(wide, noon),
+        Some((noon - 15 * 60, noon + 30 * 60 - 1))
+    );
+    assert_eq!(
+        super::covered_tolerance(wide, noon + 5 * 60),
+        Some((noon - 10 * 60, noon + 20 * 60))
+    );
+    let from_ten_past = Interval::new(noon + 10 * 60, noon + 3_600).unwrap();
+    assert!(!super::listings_covered(from_ten_past, noon + 27 * 60));
+    assert!(super::listings_covered(wide, noon + 27 * 60));
+}

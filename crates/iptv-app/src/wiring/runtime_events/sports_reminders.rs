@@ -184,15 +184,14 @@ fn deliver(ui: Owner, alarm: Alarm, kickoff_only: bool) {
             })
             && ui.is_live()
             && crate::host::sports_enabled(&owner.settings())
+            && ui.run(lifecycle) != Lifecycle::Background
         {
             let choice = choice.clone();
-            let option = choice.option.clone();
+            // Masked as the game panel shows it while scores are hidden.
+            let channel = ui.run(|| crate::root::sports_watch::channel_name(ui, &choice.option));
             let text = crate::kit::i18n::trf(
                 "{game} has started on {channel}",
-                &[
-                    ("game", (&title).into()),
-                    ("channel", (&option.name).into()),
-                ],
+                &[("game", (&title).into()), ("channel", (&channel).into())],
             );
             ui.run(|| {
                 crate::kit::toast::notify_action_on(

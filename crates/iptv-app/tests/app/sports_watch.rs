@@ -385,3 +385,66 @@ fn a_channel_reached_another_way_drops_its_unverified_game() {
     assert!(!app.screen().matches("id:game-check").unwrap());
     assert!(!app.screen().matches("id:player-banner-game").unwrap());
 }
+
+/// The play bar opened over the card owns the keys: the card steps aside
+/// (its arrows and OK go to the bar) and comes back when the bar closes.
+#[test]
+fn the_play_bar_over_the_card_owns_its_keys() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    use crate::AppHeadlessExt;
+    use nsh_tv::RemoteKey;
+    ask_about_summit(app);
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for("id:play-bar-live-games"));
+    step(app.wait_for_gone("id:game-check", WAIT));
+    // OK acts in the bar: the card's answers are not reached.
+    step(app.press_key("left"));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    step(app.back());
+    step(app.wait_for_gone("id:play-bar-live-games", WAIT));
+    step(app.wait_for("id:game-check"));
+}
+
+/// Stopped, then the same game again on the channel that played last: it
+/// starts as the game, full screen with its question, not as a bare
+/// channel.
+#[test]
+fn a_game_started_again_on_the_last_channel_is_the_game() {
+    use crate::AppHeadlessExt;
+    use crate::headless::KeyPhase;
+    use nsh_tv::RemoteKey;
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    ask_about_summit(app);
+    step(app.back());
+    step(app.wait_for_gone("id:game-check", WAIT));
+    // Long Back stops playback.
+    iptv_app::use_remote_key_phases();
+    step(app.remote_phase(RemoteKey::Back, KeyPhase::Down));
+    step(app.run_for(std::time::Duration::from_millis(900)));
+    step(app.remote_phase(RemoteKey::Back, KeyPhase::Up));
+    step(app.run_for(std::time::Duration::from_millis(100)));
+    assert!(!iptv_app::player_has_source(0));
+    if !app.screen().matches("id:sports-screen").unwrap() {
+        open_rail_item(app, "Sports hub");
+    }
+    for _ in 0..4 {
+        if texts(app, "sports-focused-event") == [OTHER_GAME] {
+            break;
+        }
+        step(app.remote_tap(RemoteKey::Down));
+    }
+    wait_text(app, "sports-focused-event", OTHER_GAME);
+    step(app.remote_tap(RemoteKey::Menu));
+    wait_text(app, "menu-title", OTHER_GAME);
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:menu-panel >> role:menuitem[/^Local C/]"));
+    wait_open(app, before);
+    step(app.wait_for("id:game-check"));
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
+}

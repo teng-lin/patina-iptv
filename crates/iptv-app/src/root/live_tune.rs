@@ -59,6 +59,14 @@ impl LiveTuneEpoch {
             .unwrap_or(0)
     }
 
+    /// The ticket of the newest tune on this surface (0 before any).
+    pub(crate) fn current(self) -> u64 {
+        if !self.owner.is_live() {
+            return 0;
+        }
+        self.epoch.try_with(|epoch| *epoch).unwrap_or(0)
+    }
+
     pub(crate) fn is_current(self, ticket: u64) -> bool {
         ticket != 0 && self.owner.is_live() && self.epoch.try_with(|epoch| *epoch) == Some(ticket)
     }

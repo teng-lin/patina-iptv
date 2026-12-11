@@ -1023,10 +1023,15 @@ root/sports_watch.rs	root::chrome::apply
 root/sports_watch.rs	root::chrome::mode
 root/sports_watch.rs	root::chrome::mode_untracked
 root/sports_watch.rs	root::guide::focus_now
+root/sports_watch.rs	root::live_tune::LiveTuneEpoch
 root/sports_watch.rs	root::live_tune::live_target
 root/sports_watch.rs	root::live_tune::tune
+root/sports_watch.rs	root::panels::channel_number_active
 root/sports_watch.rs	root::panels::show_playing
+root/sports_watch.rs	root::panels::shown
 root/sports_watch.rs	root::play_bar::hide
+root/sports_watch.rs	root::play_bar::shows
+root/sports_watch.rs	root::play_bar::strip_open
 root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::playing
 root/sports_watch.rs	root::player::surface
@@ -1723,6 +1728,7 @@ wiring/runtime_events.rs	root::wizard::open_first_run
 wiring/runtime_events/sports_reminders.rs	root::shared::data_version
 wiring/runtime_events/sports_reminders.rs	root::shared::library_catalog_shown
 wiring/runtime_events/sports_reminders.rs	root::sports::open_reminder
+wiring/runtime_events/sports_reminders.rs	root::sports_watch::channel_name
 wiring/runtime_events/sports_reminders.rs	root::sports_watch::kickoff
 wiring/runtime_wiring.rs	root::live_tune::bind
 wiring/runtime_wiring.rs	root::player::playing_untracked

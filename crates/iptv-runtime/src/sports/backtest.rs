@@ -119,7 +119,7 @@ pub fn evaluate<'a>(
         if !covered.contains(kickoff) {
             continue;
         }
-        if schedule.window.contains(kickoff) && covered_tolerance(*covered, kickoff).is_some() {
+        if schedule.window.contains(kickoff) && listings_covered(*covered, kickoff) {
             eligible.insert(&fixture.key);
         }
         index
@@ -246,6 +246,17 @@ fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
     let latest = kickoff.checked_add(late)?;
     // A clipped horizon cannot establish uniqueness or absence at the edge.
     (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
+}
+
+/// Whether every listing that could fit a fixture's `kickoff` lies in
+/// `covered`: from a half-hour listing up to 29 minutes before it to one
+/// 15 minutes after (the reverse of [`covered_tolerance`]).
+fn listings_covered(covered: Interval, kickoff: i64) -> bool {
+    let earliest = kickoff.checked_sub(HALF_HOUR_SECS - 1);
+    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS);
+    earliest
+        .zip(latest)
+        .is_some_and(|(earliest, latest)| covered.contains(earliest) && covered.contains(latest))
 }
 
 fn known_kickoff(fixture: &Event) -> Option<i64> {

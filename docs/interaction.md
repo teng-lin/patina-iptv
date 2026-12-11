@@ -598,8 +598,8 @@ lands on Not sure yet and saves nothing.
 | Up / Down | Nothing while the card shows | – |
 | Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
 
-Anything that opens above the video (a PIN, "Keep this picture mode?", a menu)
-covers the card: it steps aside, keys and screen reader included, and comes
+Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
+the play bar or the strip, a channel number being typed) covers the card: it steps aside, keys and screen reader included, and comes
 back when that closes. A screen reader hears the question with the switch
 ("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
 arrows move to.
@@ -630,8 +630,9 @@ takes focus; on a remote the game is one press away in Live games. Watch plays
 it through the game's path, full screen. Before kickoff, the reminder is the
 system notification, as before; Patina, if open, looks again at kickoff and
 shows the toast then. The game, its channel and the card belong to a start
-only once its channel plays: a start refused (PIN canceled, no capacity, a
-newer choice) leaves nothing behind, and a channel played another way (the
+only once its channel plays through the tune that start made: a start refused
+(PIN canceled, no capacity) or overtaken (a newer tune, a cancel) leaves
+nothing behind, and a channel played another way (the
 guide, a number) plays as a channel. A game is forgotten three hours after its
 listing ends.
 
