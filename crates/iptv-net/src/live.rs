@@ -67,6 +67,8 @@ struct Buffer {
     last_media_at: Option<tokio::time::Instant>,
     /// Current allowed inter-arrival gap (TS burst cadence or HLS playlist allowance).
     allowed_gap: Duration,
+    /// Gap allowance when the last media arrived, before any later empty reloads.
+    last_media_gap: Duration,
     ended: Option<Failure>,
     readers: BTreeMap<u64, u64>,
     reader_id: u64,
@@ -373,23 +375,33 @@ async fn receive_with_retries_using(
     upstream: &mut impl LiveReceive,
 ) -> Result<(), Failure> {
     let mut received = 0;
+    let mut failing_since = None;
     let mut out_of_window_reopen_used = false;
     let started_at = tokio::time::Instant::now();
     loop {
         let attempt_started = tokio::time::Instant::now();
         let result = upstream.receive(sink, state).await;
-        let (now, last_media_at) = {
+        let (now, last_media_at, last_media_gap) = {
             let buffer = sink.shared.lock();
-            (buffer.received, buffer.last_media_at)
+            (buffer.received, buffer.last_media_at, buffer.last_media_gap)
         };
         let made_progress = now > received;
         if made_progress {
             received = now;
+            failing_since = None;
             out_of_window_reopen_used = false;
         }
-        let quiet_since = last_media_at.unwrap_or(started_at);
+        let failed_at = tokio::time::Instant::now();
+        let quiet_for = failed_at - last_media_at.unwrap_or(started_at);
+        let failing_since = *failing_since.get_or_insert(failed_at);
         let rate_aborted = state.take_rate_aborted();
-        let within_window = quiet_since.elapsed() < RETRY_WINDOW;
+        // A late HLS reload can fail after the generic retry window while
+        // still within the last media's publication allowance. Honor that
+        // allowance, but cap time spent retrying once a request has failed.
+        let within_window = quiet_for < RETRY_WINDOW
+            || (state.is_live_hls()
+                && quiet_for < last_media_gap
+                && failed_at - failing_since < RETRY_WINDOW);
         let out_of_window_reopen = !within_window && rate_aborted && !out_of_window_reopen_used;
         let retry = matches!(result, Err(Failure::Network | Failure::Gap))
             // A first segment that fails ends the input, so its strikes can
@@ -557,6 +569,7 @@ impl Sink for Fanout {
             buffer.bytes += chunk.len();
             buffer.received += chunk.len() as u64;
             buffer.last_media_at = Some(tokio::time::Instant::now());
+            buffer.last_media_gap = buffer.allowed_gap;
             buffer.chunks.push_back((sequence, Arc::from(chunk)));
             while buffer.bytes > BUFFER {
                 let (_, removed) = buffer.chunks.pop_front().expect("nonempty buffer");

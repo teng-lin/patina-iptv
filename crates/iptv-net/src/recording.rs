@@ -8,6 +8,7 @@ use std::{future::Future, path::Path, time::Duration};
 mod writer;
 pub use writer::CaptureFile;
 
+const RELAY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const STALL_TOLERANCE: Duration = Duration::from_secs(30);
 /// Minimum sustained throughput relative to real time before live ingest
 /// treats the upstream connection as stalled and reopens it.
@@ -85,7 +86,10 @@ impl CaptureState {
     /// A live HLS read that knows its next segment, so another read resumes
     /// exactly there instead of at a new live edge.
     pub(crate) fn resumes_hls(&self) -> bool {
-        self.continuing_hls && self.next_hls_sequence.is_some() && !self.hls_ended
+        self.is_live_hls() && self.next_hls_sequence.is_some()
+    }
+    pub(crate) fn is_live_hls(&self) -> bool {
+        self.continuing_hls && !self.hls_ended
     }
     /// Whether an HLS playlist declared itself complete (`#EXT-X-ENDLIST`).
     pub(crate) fn hls_ended(&self) -> bool {
@@ -866,7 +870,7 @@ pub(crate) fn client() -> Result<reqwest::Client, Failure> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(30))
+        .read_timeout(RELAY_READ_TIMEOUT)
         .build()
         .map_err(|_| Failure::Network)
 }
@@ -879,17 +883,18 @@ async fn get(
     if !relay.owns_url(url) {
         return Err(Failure::Unsupported);
     }
-    let response = client.get(url).send().await.map_err(|error| {
-        let why = if error.is_timeout() {
-            "timed out"
-        } else if error.is_connect() {
-            "could not connect"
-        } else {
-            "failed"
-        };
-        log::info!("iptv stream: a provider request {why}");
-        Failure::Network
-    })?;
+    #[cfg(test)]
+    let response = match crate::test_transport::get(
+        &reqwest::Url::parse(url).map_err(|_| Failure::Unsupported)?,
+        RELAY_READ_TIMEOUT,
+    )
+    .await
+    {
+        Some(response) => response.map_err(|_| Failure::Network)?,
+        None => request(client, url).await?,
+    };
+    #[cfg(not(test))]
+    let response = request(client, url).await?;
     let status = response.status();
     if !status.is_success() {
         // The relay answers 502 when it could not reach the provider; it logs why.
@@ -901,6 +906,20 @@ async fn get(
     }
     Ok(response)
 }
+async fn request(client: &reqwest::Client, url: &str) -> Result<reqwest::Response, Failure> {
+    client.get(url).send().await.map_err(|error| {
+        let why = if error.is_timeout() {
+            "timed out"
+        } else if error.is_connect() {
+            "could not connect"
+        } else {
+            "failed"
+        };
+        log::info!("iptv stream: a provider request {why}");
+        Failure::Network
+    })
+}
+
 struct Writer {
     file: std::fs::File,
     bytes: u64,
