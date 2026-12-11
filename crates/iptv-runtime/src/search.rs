@@ -71,6 +71,11 @@ impl crate::Runtime {
             }
             if !schedule.channel_hidden(channel) {
                 channels.add_key(channel, &schedule.channel_number(channel).to_string());
+                if let Some(alias) = iptv_guide::combined::epg_channel(schedule, channel)
+                    .and_then(|(source, local)| source.provider_name_alias(local))
+                {
+                    channels.add_key(channel, alias);
+                }
             }
         }
         *self.search.indexes.borrow_mut() = Indexes {
@@ -317,6 +322,40 @@ mod identity_tests {
                 config(source),
             )))),
         )
+    }
+
+    #[test]
+    fn search_keeps_the_provider_name_after_a_channel_rename() {
+        let owner = crate::Runtime::default();
+        let source = schedule(1, "generated-first", &["A", "B"]);
+        let renamed = source.channel_key(1).unwrap();
+        source.set_organization(iptv_guide::Organization {
+            channels: vec![(renamed, "Local Viewing Room".into(), false)],
+            ..Default::default()
+        });
+        let all = iptv_guide::combined::CombinedSchedule::new(
+            vec![
+                iptv_guide::combined::SourceSchedule {
+                    id: 2,
+                    name: "Synthetic other playlist".into(),
+                    schedule: schedule(2, "generated-other", &["Z"]),
+                },
+                iptv_guide::combined::SourceSchedule {
+                    id: 1,
+                    name: "Synthetic playlist".into(),
+                    schedule: source.clone(),
+                },
+            ],
+            1_800_000_000,
+        );
+        for (version, schedule) in [(1, &*source as &dyn Schedule), (2, &all)] {
+            owner.prepare_search_channels(version, schedule);
+            for query in ["Generated B", "Local Viewing Room"] {
+                let hits = owner.search_channels(query, &Default::default(), Default::default());
+                assert_eq!(hits.len(), 1, "{query}");
+                assert_eq!(schedule.channel_name(hits[0].channel), "Local Viewing Room");
+            }
+        }
     }
 
     #[test]

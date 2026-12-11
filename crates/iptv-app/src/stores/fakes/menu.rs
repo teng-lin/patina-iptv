@@ -144,6 +144,7 @@ pub(crate) fn hooks() -> MenuHooks {
         open_player_window: Rc::new(|_| {}),
         select_archive: Rc::new(|_, _, _, _| {}),
         live_target: Rc::new(|_| None),
+        stored_channel: Rc::new(|_| None),
         shown_source: Rc::new(|| None),
         is_favorite: Rc::new(|_| false),
         recording_channel_action: Rc::new(|_| None),

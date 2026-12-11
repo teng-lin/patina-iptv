@@ -790,10 +790,12 @@ impl CatalogRepo {
                         StoredKind::Groups => store.hide_group(source, &group, !item.hidden)?,
                         _ => store.set_hidden(source, &id, !item.hidden)?,
                     },
-                    Edit::ResetName => match &kind {
-                        StoredKind::Groups => store.rename_group(source, &group, None)?,
-                        _ => store.rename_channel(source, &id, None)?,
-                    },
+                    // This edit is handled by the settings-checked name command.
+                    Edit::ResetName => {
+                        return Err(StoreError::Unavailable(iptv_core::message::key(
+                            "Nothing was changed.",
+                        )));
+                    }
                     Edit::Earlier | Edit::Later | Edit::First | Edit::Last => match &kind {
                         StoredKind::Channels => {
                             store.move_channel_to(source, &OrderScope::All, &id, to)?;
@@ -874,9 +876,20 @@ impl CatalogRepo {
         kind: Scope,
         id: String,
         text: String,
+        incarnation: Option<String>,
+        access: Snapshot,
     ) -> Result<(), StoreError> {
+        let services = self.services.clone();
         self.services
             .call(move |store| {
+                if kind != Scope::Groups {
+                    ParentalRepo::require_settings_write(store, &access, &services.settings())?;
+                }
+                if let Some(expected) = incarnation
+                    && store.source_incarnation(source)? != expected
+                {
+                    return Err(StoreError::SourceNotFound(source));
+                }
                 let text = (!text.trim().is_empty()).then_some(text.trim());
                 match kind {
                     Scope::Groups => store.rename_group(source, &GroupId::from_stored(&id), text),

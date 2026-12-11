@@ -465,6 +465,17 @@ impl EpgSchedule {
         self.sources.get(channel)?.as_ref()
     }
 
+    /// The imported name when the guide shows a different display name.
+    pub fn provider_name_alias(&self, channel: usize) -> Option<&str> {
+        let original = self.source_channel(channel)?.name.as_str();
+        let organization = self.organization.borrow();
+        let display = organization
+            .as_ref()
+            .and_then(|state| state.names.get(channel))
+            .map_or(self.channels.get(channel)?.name.as_str(), String::as_str);
+        (original != display).then_some(original)
+    }
+
     /// What the player should open for `channel`: live, or `archive` (a
     /// program in guide minutes) from its start. `clock.now` is the real
     /// time, which can be later than the schedule's minute 0.

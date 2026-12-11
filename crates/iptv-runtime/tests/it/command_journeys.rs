@@ -176,11 +176,25 @@ fn custom_membership_move_rejects_foreign_sources_and_survives_restart() {
 #[test]
 fn organization_edits_preserve_provider_identity_and_the_other_source() {
     let (dir, key, first, second, keys) = seeded();
+    let incarnation = Store::open_encrypted(dir.path().join("iptv.sqlite"), &key)
+        .unwrap()
+        .source_incarnation(first)
+        .unwrap();
     let runtime = owner(dir.path(), &key);
-    block_on(commands::rename_organization_item(
+    assert!(
+        block_on(commands::rename_channel(
+            &runtime,
+            first,
+            "previous-generated-incarnation".into(),
+            keys[0].to_string(),
+            "Stale editor name".into(),
+        ))
+        .is_err()
+    );
+    block_on(commands::rename_channel(
         &runtime,
         first,
-        OrganizationScope::Channels,
+        incarnation,
         keys[0].to_string(),
         " Generated alias ".into(),
     ))

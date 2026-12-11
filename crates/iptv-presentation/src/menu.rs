@@ -28,6 +28,7 @@ pub enum MenuItem {
     Description,
     // Channel.
     ToggleFavorite,
+    RenameChannel,
     BlockChannel,
     BlockGroup,
     HideChannel,
@@ -308,7 +309,7 @@ pub fn channel_menu(
         item,
         enabled: true,
     };
-    let mut rows = vec![action(ToggleFavorite)];
+    let mut rows = vec![action(ToggleFavorite), action(RenameChannel)];
     rows.extend(recording.map(action));
     if let Some(enabled) = new_window {
         rows.push(Row::Action {
@@ -475,6 +476,8 @@ mod tests {
             ],
         );
         assert_eq!(menu.focused(), Some(ToggleFavorite));
+        menu.move_focus(1);
+        assert_eq!(menu.focused(), Some(RenameChannel));
         menu.move_focus(1);
         assert_eq!(menu.focused(), Some(RecordNow));
         menu.move_focus(1);

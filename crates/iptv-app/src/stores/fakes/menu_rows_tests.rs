@@ -837,13 +837,23 @@ fn cases() -> Vec<Case> {
             name: "channel_menu_tv_idle",
             surface: 0,
             port: RecordedMenuPort::default(),
-            hooks: base_hooks(90, ALL, false, false, None, false, false, None),
+            hooks: MenuHooks {
+                stored_channel: Rc::new(|_| {
+                    Some(iptv_search::ChannelId::in_source(
+                        1,
+                        "generated-source",
+                        "generated-channel",
+                    ))
+                }),
+                ..base_hooks(90, ALL, false, false, None, false, false, None)
+            },
             open: |s| s.open_channel(0),
             expected: RecordedMenu {
                 fixed_heading: Some("Channel 1".to_owned()),
                 focus: Some(0),
                 rows: vec![
                     a(MenuItem::ToggleFavorite, "Add to favorites", true),
+                    a(MenuItem::RenameChannel, "Rename", true),
                     a(MenuItem::AssignEpg, "Choose guide data…", true),
                     a(MenuItem::ChannelOptions, "Channel options…", true),
                     a(MenuItem::BlockChannel, "Block channel", true),

@@ -16,6 +16,7 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
     let source = store
         .add_source(&common::m3u_source("Generated parental fixture"))
         .unwrap();
+    let incarnation = store.source_incarnation(source).unwrap();
     let other = store
         .add_source(&common::m3u_source("Generated separate playlist"))
         .unwrap();
@@ -158,6 +159,55 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
     support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
         .unwrap();
     assert!(owner.parental_settings_allowed());
+    let pending_rename = commands::rename_channel(
+        &owner,
+        source,
+        incarnation.clone(),
+        public.id.clone(),
+        "Generated alias".into(),
+    );
+    owner.parental_lock_settings();
+    assert!(
+        support::block_on(pending_rename).is_err(),
+        "a queued rename must respect a settings lock"
+    );
+    let scope = iptv_library::OrganizationScope::Channels;
+    assert!(
+        support::block_on(commands::rename_organization_item(
+            &owner,
+            source,
+            scope.clone(),
+            public.id.clone(),
+            "Generated alias".into(),
+        ))
+        .is_err()
+    );
+    assert!(
+        support::block_on(commands::edit_organization(
+            &owner,
+            source,
+            scope,
+            vec![],
+            iptv_core::organization::Item {
+                id: public.id.clone(),
+                name: "Generated alias".into(),
+                hidden: false,
+            },
+            iptv_core::organization::Edit::ResetName,
+            Default::default(),
+        ))
+        .is_err()
+    );
+    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
+        .unwrap();
+    support::block_on(commands::rename_channel(
+        &owner,
+        source,
+        incarnation,
+        public.id.clone(),
+        "Generated alias".into(),
+    ))
+    .unwrap();
     let group = Target {
         source: source.0,
         kind: ContentKind::Group,

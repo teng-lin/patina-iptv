@@ -201,14 +201,17 @@ impl OrganizationPort for LiveOrganizationPort {
         kind: Kind,
         id: String,
         name: String,
+        incarnation: Option<String>,
     ) -> BoxFuture<Result<(), ()>> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move {
-            commands::rename_organization_item(&rt, source, kind, id, name)
-                .await
-                .map_err(|error| {
-                    log::warn!("iptv organization: change refused: {error}");
-                })
+            let result = match incarnation {
+                Some(incarnation) => {
+                    commands::rename_channel(&rt, source, incarnation, id, name).await
+                }
+                None => commands::rename_organization_item(&rt, source, kind, id, name).await,
+            };
+            result.map_err(|error| log::warn!("iptv organization: change refused: {error}"))
         })
     }
 

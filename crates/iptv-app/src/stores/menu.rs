@@ -16,6 +16,7 @@ use iptv_presentation::menu::{
 use iptv_presentation::organization::{Mode, Scope};
 use iptv_runtime::data::Playlist;
 use iptv_runtime::model::SourceId;
+use iptv_search::ChannelId;
 use nsh_core::prelude::*;
 
 use crate::kit::i18n::{group_label, tr, trf};
@@ -108,6 +109,10 @@ pub(crate) enum MenuOrgAction {
         source: SourceId,
         id: String,
     },
+    RenameChannel {
+        channel: ChannelId,
+        name: String,
+    },
     OpenPlaylistReorder(Option<SourceId>),
 }
 
@@ -174,6 +179,7 @@ pub(crate) struct MenuHooks {
     pub(crate) open_player_window: Rc<dyn Fn(usize)>,
     pub(crate) select_archive: Rc<dyn Fn(ListId, usize, Program, bool)>,
     pub(crate) live_target: Rc<dyn Fn(usize) -> Option<ParentalTarget>>,
+    pub(crate) stored_channel: Rc<dyn Fn(usize) -> Option<ChannelId>>,
     pub(crate) shown_source: Rc<dyn Fn() -> Option<SourceId>>,
     pub(crate) is_favorite: Rc<dyn Fn(usize) -> bool>,
     pub(crate) recording_channel_action: Rc<dyn Fn(Origin) -> Option<MenuItem>>,
@@ -258,6 +264,7 @@ fn label(item: MenuItem, favorite: bool, blocked: bool) -> &'static str {
         Description => tr("Details"),
         ToggleFavorite if favorite => tr("Remove from favorites"),
         ToggleFavorite => tr("Add to favorites"),
+        RenameChannel => tr("Rename"),
         BlockChannel if blocked => tr("Unblock channel"),
         BlockChannel => tr("Block channel"),
         BlockGroup if blocked => tr("Unblock group"),
@@ -636,6 +643,17 @@ impl MenuStore {
             },
         );
         leave_out_main_window_only(&mut rows, self.surface);
+        if (hooks.stored_channel)(origin.channel).is_none() {
+            rows.retain(|row| {
+                !matches!(
+                    row,
+                    Row::Action {
+                        item: MenuItem::RenameChannel,
+                        ..
+                    }
+                )
+            });
+        }
         if !current {
             for row in &mut rows {
                 if let Row::Action {
@@ -1746,6 +1764,24 @@ impl MenuStore {
                 if let Some(channel) = channel {
                     port.toggle_favorite(channel);
                 }
+            }
+            MenuItem::RenameChannel => {
+                let Some(expected) = channel.and_then(|ch| (hooks.stored_channel)(ch)) else {
+                    return;
+                };
+                let store = *self;
+                (hooks.settings_guarded)(Box::new(move || {
+                    let hooks = store.hooks();
+                    let Some(channel) = store.menu_channel(&target) else {
+                        return;
+                    };
+                    if (hooks.stored_channel)(channel).as_ref() == Some(&expected) {
+                        (hooks.organization_action)(MenuOrgAction::RenameChannel {
+                            channel: expected,
+                            name: store.port().schedule().channel_name(channel),
+                        });
+                    }
+                }));
             }
             MenuItem::HideChannel => {
                 if let Some(t) = channel.and_then(|ch| (hooks.live_target)(ch)) {

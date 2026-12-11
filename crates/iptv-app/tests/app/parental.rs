@@ -54,6 +54,100 @@ fn settings_menu(app: &mut Headless) {
 }
 
 #[test]
+fn renaming_a_channel_requires_the_settings_pin_when_enabled() {
+    const EDITOR: &str = "id:organization-name-sheet";
+    let Some(home) = isolated!() else { return };
+    let mut settings = Settings::new();
+    settings
+        .set(
+            "parental.require_pin_for",
+            Value::choice("blocked_content_and_settings"),
+        )
+        .unwrap();
+    let mut fixture = personalization::launch_prepared(
+        home,
+        settings,
+        true,
+        |path, _| {
+            crate::isolated::open_database(path)
+                .unwrap()
+                .set_parental_credential(&iptv_store_sqlite::parental::ParentalCredential {
+                    salt: [0x63; 16],
+                    verifier: [
+                        108, 253, 222, 238, 40, 38, 77, 8, 100, 135, 138, 42, 133, 48, 171, 236,
+                        123, 169, 134, 85, 199, 28, 212, 46, 152, 192, 13, 230, 58, 195, 156, 119,
+                    ],
+                    recovery_verifier: [0; 32],
+                    failures: 0,
+                    retry_after: 0,
+                })
+                .unwrap();
+        },
+        |_| {},
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.open_guide_groups());
+    step(app.press_key("right"));
+
+    step(app.press_key("m"));
+    step(app.press("id:menu-panel >> role:menuitem[Channel options…]"));
+    for action in ["Rename", "Use provider name"] {
+        step(app.press(&format!("text:{action}")));
+        wait(app, "Enter parental PIN");
+        assert!(!app.screen().matches(EDITOR).unwrap());
+        step(app.back());
+        step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(5)));
+    }
+    step(app.back());
+    step(app.press("id:organization-screen >> text:Close"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+
+    let rename = |app: &mut Headless| {
+        step(app.press_key("m"));
+        step(app.press("id:menu-panel >> role:menuitem[Rename]"));
+        wait(app, "Enter parental PIN");
+        assert!(!app.screen().matches(EDITOR).unwrap());
+    };
+    rename(app);
+    step(app.back());
+    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(5)));
+    assert!(!app.screen().matches(EDITOR).unwrap());
+
+    rename(app);
+    digits(app, "2468");
+    continue_entry(app);
+    let field = "id:organization-name-sheet >> text:Local A";
+    step(app.wait_for(field));
+    step(app.clear(field));
+    step(app.type_text(
+        "id:organization-name-sheet >> text:Empty restores the provider name",
+        "Generated renamed channel",
+    ));
+    step(app.press("id:organization-name-sheet >> text:Done"));
+    step(app.wait_for_gone(EDITOR, Duration::from_secs(5)));
+    step(app.wait_for("id:guide-header-details >> text:Generated renamed channel"));
+
+    step(app.press_remote(nsh_tv::RemoteKey::Search));
+    let search = "id:search-field";
+    let result = "id:search-screen >> role:button[/Generated renamed channel/]";
+    step(app.type_text(search, "Local A"));
+    step(app.run_until(
+        "provider-name search finds the renamed row",
+        Duration::from_secs(1),
+        |screen| screen.matches(result).unwrap(),
+    ));
+    step(app.clear(search));
+    step(app.wait_for_gone(result, Duration::from_secs(5)));
+    step(app.type_text(search, "Generated renamed channel"));
+    step(app.run_until(
+        "custom-name search finds the renamed row",
+        Duration::from_secs(1),
+        |screen| screen.matches(result).unwrap(),
+    ));
+}
+
+#[test]
 fn aggregate_playlist_reorder_requires_the_settings_pin() {
     use iptv_store_sqlite::parental::ParentalCredential;
 

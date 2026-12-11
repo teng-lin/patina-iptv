@@ -92,6 +92,7 @@ pub(crate) trait OrganizationPort {
         kind: Kind,
         id: String,
         name: String,
+        incarnation: Option<String>,
     ) -> BoxFuture<Result<(), ()>>;
     fn set_guide_block(
         &self,
@@ -293,6 +294,30 @@ impl OrganizationStore {
             Some(Edit::Rename),
             Placement::RenameGroup { restore_name },
         );
+    }
+
+    pub(crate) fn rename_channel(&self, channel: iptv_search::ChannelId, name: String) {
+        let (Some(source), Some(incarnation)) = (channel.source, channel.incarnation()) else {
+            return;
+        };
+        let placement = Placement::RenameChannel {
+            incarnation: incarnation.to_owned(),
+        };
+        let id = channel.content;
+        let mut editor = Editor::new(
+            vec![Item {
+                id: id.clone(),
+                name: name.clone(),
+                hidden: false,
+            }],
+            Some(id),
+        );
+        editor.text = Some(name);
+        self.open_state(Open::with_editor(
+            Some(Scope::Playlist(SourceId(source), Kind::Channels)),
+            editor,
+            placement,
+        ));
     }
 
     pub(crate) fn open_playlist_reorder(&self, preferred: Option<SourceId>) {
@@ -520,7 +545,7 @@ impl OrganizationStore {
         }
         if matches!(
             self.placement(),
-            Placement::Sort(_) | Placement::RenameGroup { .. }
+            Placement::Sort(_) | Placement::RenameGroup { .. } | Placement::RenameChannel { .. }
         ) {
             self.close();
             return true;
@@ -803,7 +828,29 @@ impl OrganizationStore {
             self.update(|s| s.request_bulk_visibility(edit));
             return;
         }
+        if matches!(edit, Edit::Rename | Edit::ResetName)
+            && let Some(target) = self.name_edit_target()
+        {
+            let generation = self.current_epoch();
+            let store = *self;
+            (self.hooks().settings_guarded)(Box::new(move || {
+                if store.still_open(generation)
+                    && store.name_edit_target().as_ref() == Some(&target)
+                {
+                    store.apply_edit(edit);
+                }
+            }));
+            return;
+        }
         self.apply_edit(edit);
+    }
+
+    fn name_edit_target(&self) -> Option<((SourceId, Kind), String)> {
+        self.state(|s| {
+            let scope = s.playlist()?;
+            (scope.1 != Kind::Groups).then_some((scope, s.editor.focused()?.id.clone()))
+        })
+        .flatten()
     }
 
     pub(crate) fn resolve_bulk_visibility(&self, confirm: bool) {
@@ -1038,7 +1085,10 @@ impl OrganizationStore {
         let Some((source, kind)) = s.playlist() else {
             return;
         };
-        if matches!(s.placement, Placement::RenameGroup { .. }) {
+        if matches!(
+            s.placement,
+            Placement::RenameGroup { .. } | Placement::RenameChannel { .. }
+        ) {
             if self.still_open(generation) {
                 self.close();
             }
@@ -1095,16 +1145,23 @@ impl OrganizationStore {
         let port = self.port();
         let notices = self.notices();
         let tasks = self.tasks();
+        let incarnation = match &s.placement {
+            Placement::RenameChannel { incarnation } => Some(incarnation.clone()),
+            _ => None,
+        };
         self.tasks().spawn(Box::pin(async move {
             let result = port
-                .rename_organization_item(source, kind, item.id, text)
+                .rename_organization_item(source, kind, item.id, text, incarnation)
                 .await;
             store.finish(&s, generation, result, port, notices, tasks);
         }));
     }
 
     pub(crate) fn cancel_text(&self) {
-        if matches!(self.placement(), Placement::RenameGroup { .. }) {
+        if matches!(
+            self.placement(),
+            Placement::RenameGroup { .. } | Placement::RenameChannel { .. }
+        ) {
             self.close();
             return;
         }
@@ -1121,8 +1178,11 @@ impl OrganizationStore {
         }
         if let Some((source, kind)) = untracked(|| {
             self.state(|s| {
-                s.playlist()
-                    .filter(|_| !s.saving && s.editor.reorder.is_none())
+                s.playlist().filter(|_| {
+                    !matches!(s.placement, Placement::RenameChannel { .. })
+                        && !s.saving
+                        && s.editor.reorder.is_none()
+                })
             })
             .flatten()
         }) {
@@ -1448,6 +1508,7 @@ mod tests {
             _kind: Kind,
             _id: String,
             _name: String,
+            _incarnation: Option<String>,
         ) -> BoxFuture<Result<(), ()>> {
             Box::pin(async { Ok(()) })
         }

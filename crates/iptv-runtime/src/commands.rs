@@ -129,18 +129,6 @@ fn favorite_provider_order_native(
     services.catalog().favorite_provider_order(source, keys)
 }
 
-fn rename_organization_item_native(
-    services: &Services,
-    source: SourceId,
-    kind: Kind,
-    id: String,
-    text: String,
-) -> impl Future<Output = Result<(), StoreError>> + use<> {
-    services
-        .catalog()
-        .rename_organization_item(source, kind, id, text)
-}
-
 fn load_search_history_native(
     services: &Services,
     legacy: std::path::PathBuf,
@@ -522,10 +510,17 @@ pub fn edit_organization(
     selected: BTreeSet<String>,
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
+    let reset_access = (edit == Edit::ResetName).then(|| owner.parental_snapshot());
     async move {
-        edit_organization_native(&services, source, kind, items, item, edit, selected)
-            .await
-            .map_err(crate::Error::from)
+        let result = if let Some(access) = reset_access {
+            services
+                .catalog()
+                .rename_organization_item(source, kind, item.id, String::new(), None, access)
+                .await
+        } else {
+            edit_organization_native(&services, source, kind, items, item, edit, selected).await
+        };
+        result.map_err(crate::Error::from)
     }
 }
 
@@ -550,8 +545,30 @@ pub fn rename_organization_item(
     text: String,
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
+    let access = owner.parental_snapshot();
     async move {
-        rename_organization_item_native(&services, source, kind, id, text)
+        services
+            .catalog()
+            .rename_organization_item(source, kind, id, text, None, access)
+            .await
+            .map_err(crate::Error::from)
+    }
+}
+
+/// Renames the channel selected in the guide if its playlist and settings access still match.
+pub fn rename_channel(
+    owner: &crate::Runtime,
+    source: SourceId,
+    incarnation: String,
+    id: String,
+    text: String,
+) -> impl Future<Output = Result<(), crate::Error>> + use<> {
+    let services = owner.services();
+    let access = owner.parental_snapshot();
+    async move {
+        services
+            .catalog()
+            .rename_organization_item(source, Kind::Channels, id, text, Some(incarnation), access)
             .await
             .map_err(crate::Error::from)
     }
