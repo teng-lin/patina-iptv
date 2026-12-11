@@ -82,6 +82,81 @@ fn live_catalog(channels: usize, groups: usize) -> common::Catalog {
 }
 
 #[test]
+fn refresh_keeps_the_guide_custom_order_when_the_provider_reorders_groups() {
+    use iptv_core::organization::Sort;
+    use iptv_import::{CatalogRow, CatalogSink};
+    use iptv_library::OrganizationScope;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("group-order.db");
+    let mut store = common::open(&path);
+    let source = store.add_source(&m3u_source("List")).unwrap();
+    let initial = [group(0), group(1), group(2), group(3)];
+    store
+        .replace_catalog(source, &initial, &[], &[], &[])
+        .unwrap();
+    store.move_group(source, &initial[1].id, 0).unwrap();
+
+    let mut stage = common::catalog_stage(&store, dir.path());
+    for group in [group(5), group(3), group(0), group(1), group(4)] {
+        stage.push(CatalogRow::Group(group)).unwrap();
+    }
+    stage.finish().unwrap();
+    store.replace_catalog_stage(source, stage).unwrap();
+    drop(store);
+
+    let mut store = common::open(&path);
+    let order = |store: &Store| {
+        store
+            .guide_groups(source)
+            .unwrap()
+            .into_iter()
+            .map(|group| group.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(&store),
+        ["Group 1", "Group 0", "Group 3", "Group 5", "Group 4"]
+    );
+    store
+        .set_guide_sort(source, &OrganizationScope::Groups, Sort::Provider)
+        .unwrap();
+    assert_eq!(
+        order(&store),
+        ["Group 5", "Group 3", "Group 0", "Group 1", "Group 4"]
+    );
+    store
+        .set_guide_sort(source, &OrganizationScope::Groups, Sort::Manual)
+        .unwrap();
+    store.reset_group_order(source).unwrap();
+    assert_eq!(
+        order(&store),
+        ["Group 5", "Group 3", "Group 0", "Group 1", "Group 4"]
+    );
+}
+
+#[test]
+fn refresh_keeps_the_default_guide_group_order() {
+    let mut store = Store::open_in_memory().unwrap();
+    let source = store.add_source(&m3u_source("List")).unwrap();
+    let initial = [group(0), group(1), group(2)];
+    store
+        .replace_catalog(source, &initial, &[], &[], &[])
+        .unwrap();
+    let updated = [group(3), group(2), group(0), group(1)];
+    store
+        .replace_catalog(source, &updated, &[], &[], &[])
+        .unwrap();
+    let order: Vec<_> = store
+        .guide_groups(source)
+        .unwrap()
+        .into_iter()
+        .map(|group| group.name)
+        .collect();
+    assert_eq!(order, ["Group 0", "Group 1", "Group 2", "Group 3"]);
+}
+
+#[test]
 fn group_bulk_edits_keep_order_names_and_other_playlists_isolated() {
     use iptv_providers::GroupId;
     let mut store = Store::open_in_memory().unwrap();

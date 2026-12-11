@@ -228,6 +228,71 @@ pub(crate) fn insert_series(
     Ok(inserted)
 }
 
+pub(crate) type GroupOrderKey = (i64, String);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum GroupOrder {
+    Prune,
+    Append,
+}
+
+impl GroupOrder {
+    /// Seek over the candidates in position order before testing membership.
+    /// A full page advances the cursor even if every candidate was kept.
+    pub(crate) fn update(
+        self,
+        conn: &Connection,
+        source: SourceId,
+        after: Option<&GroupOrderKey>,
+        limit: i64,
+    ) -> Result<(Option<GroupOrderKey>, usize)> {
+        use rusqlite::OptionalExtension;
+
+        let (table, id, change) = match self {
+            Self::Prune => (
+                "catalog_group_order",
+                "group_id",
+                "DELETE FROM catalog_group_order WHERE source_id=?1 AND group_id IN (
+                     SELECT id FROM candidates WHERE NOT EXISTS (
+                         SELECT 1 FROM groups WHERE source_id=?1 AND groups.id=candidates.id
+                     )
+                 )",
+            ),
+            Self::Append => (
+                "groups",
+                "id",
+                "INSERT INTO catalog_group_order (source_id, group_id, position)
+                 SELECT ?1, c.id, last.position + ROW_NUMBER() OVER (ORDER BY c.position, c.id)
+                 FROM candidates c CROSS JOIN (
+                     SELECT COALESCE(MAX(position), 0) AS position
+                     FROM catalog_group_order WHERE source_id=?1
+                 ) last WHERE NOT EXISTS (
+                     SELECT 1 FROM catalog_group_order WHERE source_id=?1 AND group_id=c.id
+                 )",
+            ),
+        };
+        let ordered = format!(
+            "SELECT position, {id} AS id FROM {table} WHERE source_id=?1
+             AND (position, {id}) >= (?2, COALESCE(?3, '')) AND {id} IS NOT ?3
+             ORDER BY position, {id}"
+        );
+        let (position, key) =
+            after.map_or((i64::MIN, None), |(pos, key)| (*pos, Some(key.as_str())));
+        let arguments = params![source.0, position, key, limit];
+        let next = if limit == i64::MAX {
+            None
+        } else {
+            conn.prepare_cached(&format!("{ordered} LIMIT 1 OFFSET (?4 - 1)"))?
+                .query_row(arguments, |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?
+        };
+        let written = conn
+            .prepare_cached(&format!("WITH candidates AS ({ordered} LIMIT ?4) {change}"))?
+            .execute(arguments)?;
+        Ok((next, written))
+    }
+}
+
 impl Store {
     /// Replaces a source's whole provider catalog in one transaction and
     /// records a successful import. Input order is the provider order.
@@ -249,11 +314,37 @@ impl Store {
 
     /// Provider groups in provider order, optionally of one kind.
     pub fn groups(&self, source: SourceId, kind: Option<ContentKind>) -> Result<Vec<Group>> {
-        let mut stmt = self.conn.prepare_cached(
+        self.query_groups(
+            source,
+            kind,
             "SELECT id, kind, name, provider_id, adult FROM groups
              WHERE source_id = ?1 AND (?2 IS NULL OR kind = ?2)
              ORDER BY position",
-        )?;
+        )
+    }
+
+    pub(crate) fn groups_in_saved_order(
+        &self,
+        source: SourceId,
+        kind: Option<ContentKind>,
+    ) -> Result<Vec<Group>> {
+        self.query_groups(
+            source,
+            kind,
+            "SELECT g.id, g.kind, g.name, g.provider_id, g.adult FROM groups g
+             LEFT JOIN catalog_group_order o ON o.source_id=g.source_id AND o.group_id=g.id
+             WHERE g.source_id = ?1 AND (?2 IS NULL OR g.kind = ?2)
+             ORDER BY o.position IS NULL, o.position, g.position",
+        )
+    }
+
+    fn query_groups(
+        &self,
+        source: SourceId,
+        kind: Option<ContentKind>,
+        sql: &str,
+    ) -> Result<Vec<Group>> {
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt.query_map(params![source.0, kind.map(ContentKind::slug)], |r| {
             Ok((
                 r.get::<_, String>(0)?,

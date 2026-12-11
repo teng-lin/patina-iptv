@@ -232,6 +232,8 @@ impl Store {
         let vod_n = master_insert_vod(&tx, source, vod, 0)?;
         let series_n = master_insert_series(&tx, source, series, 0)?;
         search::index_source(&tx, fts, source)?;
+        catalog::GroupOrder::Prune.update(&tx, source, None, i64::MAX)?;
+        catalog::GroupOrder::Append.update(&tx, source, None, i64::MAX)?;
         let total = groups.len() + channels.len() + vod.len() + series.len();
         let counts = CatalogCounts {
             groups: count(groups_n),
@@ -300,6 +302,8 @@ impl Store {
                 )?;
             }
             search::index_source(&tx, fts, source)?;
+            catalog::GroupOrder::Prune.update(&tx, source, None, i64::MAX)?;
+            catalog::GroupOrder::Append.update(&tx, source, None, i64::MAX)?;
             sources::record_import_success(
                 &tx,
                 source,

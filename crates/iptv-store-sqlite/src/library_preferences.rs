@@ -116,7 +116,11 @@ impl Store {
     }
     pub fn library_groups(&self, source: SourceId) -> Result<Vec<GroupRow>> {
         let mut rows = Vec::new();
-        for (index, group) in self.groups(source, None)?.into_iter().enumerate() {
+        for (index, group) in self
+            .groups_in_saved_order(source, None)?
+            .into_iter()
+            .enumerate()
+        {
             let pref: Option<(Option<String>, bool, Option<i64>)> = self
                 .conn
                 .query_row(
@@ -146,8 +150,11 @@ impl Store {
     }
 
     pub fn guide_groups_with_sort(&self, source: SourceId, sort: Sort) -> Result<Vec<Item>> {
-        let provider = self
-            .groups(source, Some(ContentKind::Live))?
+        let provider = match sort {
+            Sort::Manual => self.groups_in_saved_order(source, Some(ContentKind::Live))?,
+            _ => self.groups(source, Some(ContentKind::Live))?,
+        };
+        let provider = provider
             .into_iter()
             .map(|group| (group.id.as_str().to_owned(), group.name));
         let custom = self
@@ -613,10 +620,19 @@ impl Store {
         Ok(())
     }
     pub fn reset_group_order(&mut self, source: SourceId) -> Result<()> {
-        self.conn.execute(
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
             "UPDATE group_overlays SET position=NULL WHERE source_id=?1",
             [source.0],
         )?;
+        tx.execute(
+            "DELETE FROM catalog_group_order WHERE source_id=?1",
+            [source.0],
+        )?;
+        crate::catalog::GroupOrder::Append.update(&tx, source, None, i64::MAX)?;
+        tx.commit()?;
         Ok(())
     }
 }

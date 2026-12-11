@@ -14,9 +14,8 @@ use std::time::Duration;
 
 use crate::headless::Headless;
 use nsh_core::desktop::{DesktopCommand, WindowAttributes, WindowFrameStyle, WindowLevel};
-use nsh_core::picker::PickedFile;
 use nsh_core::platform::{Idiom, Os};
-use nsh_core::{Command, ImageData, Size, element::Root, prelude::*};
+use nsh_core::{Command, Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
 const PLAYLIST: &str = "#EXTM3U
@@ -109,7 +108,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
     use nsh_core::{EventKind, EventPayload, MountItem};
     use std::sync::{Arc, Mutex};
 
-    let Some(_home) = isolated!() else { return };
+    let Some(home) = isolated!() else { return };
     let native = Arc::new(Mutex::new(None));
     let observed = native.clone();
     let mut config = EngineConfig {
@@ -127,13 +126,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
             }
         }
     });
-    app.on_pick(|_| {
-        vec![PickedFile::new(
-            "synthetic.m3u",
-            "audio/x-mpegurl",
-            ImageData::new(PLAYLIST.as_bytes().to_vec()),
-        )]
-    });
+    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
     step(app.wait_for("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));
     step(app.press("id:wizard-source-type"));
@@ -200,7 +193,7 @@ fn native_pip_reports_remove_and_restore_the_control_without_reopening_playback(
 
 #[test]
 fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_player() {
-    let Some(_home) = isolated!() else { return };
+    let Some(home) = isolated!() else { return };
     let mut config = EngineConfig {
         viewport: Size::new(px(960.0), px(540.0)),
         ..EngineConfig::new(Root::of::<iptv_app::App>())
@@ -208,13 +201,7 @@ fn picture_in_picture_turns_the_main_window_into_the_compact_window_on_the_same_
     // A desktop app: it has windows of its own.
     config.environment.os = Os::Linux;
     let mut app = Headless::start_controlled(config).unwrap();
-    app.on_pick(|_| {
-        vec![PickedFile::new(
-            "synthetic.m3u",
-            "audio/x-mpegurl",
-            ImageData::new(PLAYLIST.as_bytes().to_vec()),
-        )]
-    });
+    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
 
     step(app.wait_for("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));

@@ -778,10 +778,18 @@ macro_rules! step_until {
 
 /// A phase to finish from: its name and how to recognize it.
 type Phase = (&'static str, fn(&str) -> bool);
+const GROUP_ORDER_PHASES: [Phase; 2] = [
+    ("prune group order", |p| {
+        p.starts_with("GroupOrder(Prune, Some")
+    }),
+    ("append group order", |p| {
+        p.starts_with("GroupOrder(Append, Some")
+    }),
+];
 
 /// `finish` after steps continues correctly from inside every phase that
 /// keeps a cursor: the search index (rows and stage), an item's
-/// memberships, a feed's listed channels, a binding's schedule copy.
+/// memberships, the group order, a feed's listed channels and a binding's schedule copy.
 #[test]
 fn finish_resumes_from_inside_every_phase() {
     let new = full_catalog(300, "New");
@@ -799,7 +807,7 @@ fn finish_resumes_from_inside_every_phase() {
         .reference_replace_catalog(source, &new.groups, &new.channels, &new.vod, &new.series)
         .unwrap();
     let expected_rows = dump(&expected);
-    for (name, reached) in rows_phases {
+    for (name, reached) in rows_phases.into_iter().chain(GROUP_ORDER_PHASES) {
         let (mut store, source) = prepared(true);
         let mut job = CatalogReplacement::new(
             &mut store,
@@ -833,7 +841,7 @@ fn finish_resumes_from_inside_every_phase() {
             p.starts_with("Index") && p.contains("after: Some")
         }),
     ];
-    for (name, reached) in stage_phases {
+    for (name, reached) in stage_phases.into_iter().chain(GROUP_ORDER_PHASES) {
         let (mut store, source) = prepared(true);
         let stage = stage_of(&store, &new);
         let mut job =
@@ -1011,7 +1019,7 @@ fn jobs_on_a_publish_copy_resume_from_every_phase() {
         .reference_replace_catalog(source, &new.groups, &new.channels, &new.vod, &new.series)
         .unwrap();
     let expected_rows = dump(&expected);
-    for (name, reached) in rows_phases {
+    for (name, reached) in rows_phases.into_iter().chain(GROUP_ORDER_PHASES) {
         for finish in [true, false] {
             let (mut store, source) = prepared(true);
             let mut copy = store.begin_publish().unwrap();
@@ -1047,7 +1055,7 @@ fn jobs_on_a_publish_copy_resume_from_every_phase() {
             p.starts_with("Index") && p.contains("after: Some")
         }),
     ];
-    for (name, reached) in stage_phases {
+    for (name, reached) in stage_phases.into_iter().chain(GROUP_ORDER_PHASES) {
         for finish in [true, false] {
             let (mut store, source) = prepared(true);
             let mut copy = store.begin_publish().unwrap();
