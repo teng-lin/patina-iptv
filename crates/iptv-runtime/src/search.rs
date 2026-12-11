@@ -328,9 +328,14 @@ mod identity_tests {
     fn search_keeps_the_provider_name_after_a_channel_rename() {
         let owner = crate::Runtime::default();
         let source = schedule(1, "generated-first", &["A", "B"]);
+        let same_name = source.channel_key(0).unwrap();
         let renamed = source.channel_key(1).unwrap();
         source.set_organization(iptv_guide::Organization {
-            channels: vec![(renamed, "Local Viewing Room".into(), false)],
+            channels: vec![
+                (same_name, "Generated A".into(), false),
+                (renamed.clone(), "Local Viewing Room".into(), false),
+            ],
+            renamed_channels: [renamed].into(),
             ..Default::default()
         });
         let all = iptv_guide::combined::CombinedSchedule::new(
@@ -354,8 +359,14 @@ mod identity_tests {
                 let hits = owner.search_channels(query, &Default::default(), Default::default());
                 assert_eq!(hits.len(), 1, "{query}");
                 assert_eq!(schedule.channel_name(hits[0].channel), "Local Viewing Room");
+                assert!(schedule.channel_name_overridden(hits[0].channel));
             }
+            let unchanged =
+                owner.search_channels("Generated A", &Default::default(), Default::default());
+            assert_eq!(unchanged.len(), 1);
+            assert!(!schedule.channel_name_overridden(unchanged[0].channel));
         }
+        assert!(!all.channel_name_overridden(0));
     }
 
     #[test]

@@ -1629,6 +1629,7 @@ Recording scheduled	Grabación programada	Enregistrement programmé	Aufnahme gep
 Channel actions…	Acciones del canal…	Actions de la chaîne…	Senderaktionen…	Azioni del canale…	Ações do canal…	Действия с каналом…	频道操作…	頻道操作…	チャンネル操作…	채널 작업…
 Reorder channel	Reordenar canal	Déplacer la chaîne	Sender verschieben	Sposta canale	Mover canal	Переместить канал	移动频道	移動頻道	チャンネルを並べ替え	채널 순서 변경
 Restore group name	Restaurar nombre del grupo	Rétablir le nom du groupe	Gruppennamen wiederherstellen	Ripristina nome del gruppo	Restaurar nome do grupo	Восстановить название группы	恢复分组名称	恢復群組名稱	グループ名を元に戻す	그룹 이름 복원
+Restore channel name	Restaurar nombre del canal	Rétablir le nom de la chaîne	Sendernamen wiederherstellen	Ripristina nome del canale	Restaurar nome do canal	Восстановить название канала	恢复频道名称	恢復頻道名稱	チャンネル名を元に戻す	채널 이름 복원
 Show favorites only	Mostrar solo favoritos	Afficher uniquement les favoris	Nur Favoriten anzeigen	Mostra solo i preferiti	Mostrar apenas favoritos	Показывать только избранное	仅显示收藏	僅顯示最愛	お気に入りのみ表示	즐겨찾기만 표시
 Show favorites only: {state}	Mostrar solo favoritos: {state}	Afficher uniquement les favoris : {state}	Nur Favoriten anzeigen: {state}	Mostra solo i preferiti: {state}	Mostrar apenas favoritos: {state}	Показывать только избранное: {state}	仅显示收藏：{state}	僅顯示最愛：{state}	お気に入りのみ表示：{state}	즐겨찾기만 표시: {state}
 Use external player	Usar reproductor externo	Utiliser un lecteur externe	Externen Player verwenden	Usa lettore esterno	Usar leitor externo	Использовать внешний плеер	使用外部播放器	使用外部播放器	外部プレーヤーを使用	외부 플레이어 사용
@@ -1695,6 +1696,7 @@ Hide	Ocultar	Masquer	Ausblenden	Nascondi	Ocultar	Скрыть	隐藏	隱藏	非�
 Reorder playlist	Reordenar lista	Déplacer la liste	Wiedergabeliste verschieben	Sposta playlist	Mover lista de reprodução	Переместить плейлист	调整播放列表顺序	調整播放清單順序	プレイリストを移動	재생목록 이동
 Hide playlist	Ocultar lista	Masquer la liste	Wiedergabeliste ausblenden	Nascondi playlist	Ocultar lista de reprodução	Скрыть плейлист	隐藏播放列表	隱藏播放清單	プレイリストを非表示	재생목록 숨기기
 Rename group name	Renombrar grupo	Renommer le groupe	Gruppennamen ändern	Rinomina gruppo	Renomear grupo	Переименовать группу	重命名分组	重新命名群組	グループ名を変更	그룹 이름 변경
+Rename channel name	Renombrar canal	Renommer la chaîne	Sendernamen ändern	Rinomina canale	Renomear canal	Переименовать канал	重命名频道	重新命名頻道	チャンネル名を変更	채널 이름 변경
 Reorder group	Reordenar grupo	Déplacer le groupe	Gruppe verschieben	Sposta gruppo	Mover grupo	Переместить группу	调整分组顺序	調整群組順序	グループを移動	그룹 이동
 Group settings	Ajustes del grupo	Paramètres du groupe	Gruppeneinstellungen	Impostazioni gruppo	Configurações do grupo	Настройки группы	分组设置	群組設定	グループ設定	그룹 설정
 Release notes and downloads	Novedades y descargas	Notes de version et téléchargements	Versionshinweise und Downloads	Note di rilascio e download	Notas de versão e transferências	Описание версий и загрузки	发行说明和下载	版本說明與下載	リリースノートとダウンロード	릴리스 노트 및 다운로드

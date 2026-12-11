@@ -156,50 +156,11 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
     assert!(!owner.parental_settings_allowed());
     owner.parental_unblocked_channel_played();
     assert!(support::block_on(owner.parental_check(&channel)).is_err());
-    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
-        .unwrap();
-    assert!(owner.parental_settings_allowed());
-    let pending_rename = commands::rename_channel(
-        &owner,
-        source,
-        incarnation.clone(),
-        public.id.clone(),
-        "Generated alias".into(),
-    );
-    owner.parental_lock_settings();
-    assert!(
-        support::block_on(pending_rename).is_err(),
-        "a queued rename must respect a settings lock"
-    );
-    let scope = iptv_library::OrganizationScope::Channels;
-    assert!(
-        support::block_on(commands::rename_organization_item(
-            &owner,
-            source,
-            scope.clone(),
-            public.id.clone(),
-            "Generated alias".into(),
-        ))
-        .is_err()
-    );
-    assert!(
-        support::block_on(commands::edit_organization(
-            &owner,
-            source,
-            scope,
-            vec![],
-            iptv_core::organization::Item {
-                id: public.id.clone(),
-                name: "Generated alias".into(),
-                hidden: false,
-            },
-            iptv_core::organization::Edit::ResetName,
-            Default::default(),
-        ))
-        .is_err()
-    );
-    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
-        .unwrap();
+    let group = Target {
+        source: source.0,
+        kind: ContentKind::Group,
+        id: catalog.groups[0].id.as_str().into(),
+    };
     support::block_on(commands::rename_channel(
         &owner,
         source,
@@ -208,11 +169,24 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
         "Generated alias".into(),
     ))
     .unwrap();
-    let group = Target {
-        source: source.0,
-        kind: ContentKind::Group,
-        id: catalog.groups[0].id.as_str().into(),
-    };
+    support::block_on(commands::rename_organization_item(
+        &owner,
+        source,
+        iptv_library::OrganizationScope::Groups,
+        group.id.clone(),
+        "Generated group name".into(),
+    ))
+    .unwrap();
+    support::block_on(iptv_runtime::data::rename(
+        &owner,
+        source,
+        "Generated playlist name",
+    ))
+    .unwrap();
+    assert!(!owner.parental_settings_allowed());
+    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
+        .unwrap();
+    assert!(owner.parental_settings_allowed());
     support::block_on(owner.parental_set_blocked(group.clone(), false)).unwrap();
     owner.parental_lock();
     assert!(support::block_on(owner.parental_check(&channel)).is_ok());

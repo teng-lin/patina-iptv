@@ -510,17 +510,10 @@ pub fn edit_organization(
     selected: BTreeSet<String>,
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
-    let reset_access = (edit == Edit::ResetName).then(|| owner.parental_snapshot());
     async move {
-        let result = if let Some(access) = reset_access {
-            services
-                .catalog()
-                .rename_organization_item(source, kind, item.id, String::new(), None, access)
-                .await
-        } else {
-            edit_organization_native(&services, source, kind, items, item, edit, selected).await
-        };
-        result.map_err(crate::Error::from)
+        edit_organization_native(&services, source, kind, items, item, edit, selected)
+            .await
+            .map_err(crate::Error::from)
     }
 }
 
@@ -545,17 +538,16 @@ pub fn rename_organization_item(
     text: String,
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
-    let access = owner.parental_snapshot();
     async move {
         services
             .catalog()
-            .rename_organization_item(source, kind, id, text, None, access)
+            .rename_organization_item(source, kind, id, text, None)
             .await
             .map_err(crate::Error::from)
     }
 }
 
-/// Renames the channel selected in the guide if its playlist and settings access still match.
+/// Changes the display name of a channel in the selected playlist incarnation.
 pub fn rename_channel(
     owner: &crate::Runtime,
     source: SourceId,
@@ -564,11 +556,10 @@ pub fn rename_channel(
     text: String,
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
-    let access = owner.parental_snapshot();
     async move {
         services
             .catalog()
-            .rename_organization_item(source, Kind::Channels, id, text, Some(incarnation), access)
+            .rename_organization_item(source, Kind::Channels, id, text, Some(incarnation))
             .await
             .map_err(crate::Error::from)
     }

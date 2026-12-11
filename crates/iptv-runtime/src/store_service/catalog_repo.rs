@@ -790,12 +790,10 @@ impl CatalogRepo {
                         StoredKind::Groups => store.hide_group(source, &group, !item.hidden)?,
                         _ => store.set_hidden(source, &id, !item.hidden)?,
                     },
-                    // This edit is handled by the settings-checked name command.
-                    Edit::ResetName => {
-                        return Err(StoreError::Unavailable(iptv_core::message::key(
-                            "Nothing was changed.",
-                        )));
-                    }
+                    Edit::ResetName => match &kind {
+                        StoredKind::Groups => store.rename_group(source, &group, None)?,
+                        _ => store.rename_channel(source, &id, None)?,
+                    },
                     Edit::Earlier | Edit::Later | Edit::First | Edit::Last => match &kind {
                         StoredKind::Channels => {
                             store.move_channel_to(source, &OrderScope::All, &id, to)?;
@@ -877,14 +875,9 @@ impl CatalogRepo {
         id: String,
         text: String,
         incarnation: Option<String>,
-        access: Snapshot,
     ) -> Result<(), StoreError> {
-        let services = self.services.clone();
         self.services
             .call(move |store| {
-                if kind != Scope::Groups {
-                    ParentalRepo::require_settings_write(store, &access, &services.settings())?;
-                }
                 if let Some(expected) = incarnation
                     && store.source_incarnation(source)? != expected
                 {
@@ -904,10 +897,17 @@ fn organization_in(
     store: &Store,
     source: SourceId,
 ) -> Result<iptv_guide::Organization, StoreError> {
+    let mut renamed_channels = std::collections::HashSet::new();
     let channels = store
         .ordered_guide_channels(source, &Scope::Channels)?
         .into_iter()
-        .map(|row| (row.channel.id.as_str().to_owned(), row.name, row.hidden))
+        .map(|row| {
+            let id = row.channel.id.as_str().to_owned();
+            if row.name != row.channel.name {
+                renamed_channels.insert(id.clone());
+            }
+            (id, row.name, row.hidden)
+        })
         .collect();
     let mut group_preferences = std::collections::HashMap::new();
     let mut groups = Vec::new();
@@ -930,6 +930,7 @@ fn organization_in(
         groups,
         blocks: store.guide_blocks(source)?,
         group_preferences,
+        renamed_channels,
         renamed_groups: store.renamed_groups(source)?,
         group_sort,
         channel_sort: store.guide_sort(source, &Scope::Channels)?,

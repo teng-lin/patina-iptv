@@ -199,6 +199,17 @@ fn organization_edits_preserve_provider_identity_and_the_other_source() {
         " Generated alias ".into(),
     ))
     .unwrap();
+    assert!(
+        block_on(commands::rename_channel(
+            &runtime,
+            first,
+            "previous-generated-incarnation".into(),
+            keys[0].to_string(),
+            String::new(),
+        ))
+        .is_err(),
+        "restore must reject the same stale playlist as rename"
+    );
     block_on(commands::hide_channel(&runtime, first, keys[0].to_string())).unwrap();
     let items = block_on(commands::organization_items(
         &runtime,

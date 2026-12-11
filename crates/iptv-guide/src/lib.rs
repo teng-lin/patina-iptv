@@ -57,6 +57,7 @@ pub struct Organization {
     pub blocks: iptv_core::organization::Blocks,
     pub group_preferences:
         std::collections::HashMap<String, iptv_core::organization::GroupPreferences>,
+    pub renamed_channels: std::collections::HashSet<String>,
     pub renamed_groups: std::collections::HashSet<String>,
     pub group_sort: iptv_core::organization::Sort,
     pub channel_sort: iptv_core::organization::Sort,
@@ -69,6 +70,7 @@ struct OrganizationState {
     channel_blocks: Vec<iptv_core::organization::Block>,
     blocked_groups: std::collections::HashSet<String>,
     group_preferences: std::collections::HashMap<String, iptv_core::organization::GroupPreferences>,
+    renamed_channels: std::collections::HashSet<String>,
     renamed_groups: std::collections::HashSet<String>,
     group_sort: iptv_core::organization::Sort,
     channel_sort: iptv_core::organization::Sort,
@@ -870,6 +872,7 @@ impl Shape<'_> {
             state.epg_offsets = Some(offsets);
         }
         state.group_preferences = organization.group_preferences;
+        state.renamed_channels = organization.renamed_channels;
         state.renamed_groups = organization.renamed_groups;
         state.group_sort = organization.group_sort;
         state.channel_sort = organization.channel_sort;
@@ -1068,6 +1071,15 @@ impl Schedule for EpgSchedule {
                     .get(channel)
                     .map_or_else(String::new, |c| c.name.clone())
             })
+    }
+
+    fn channel_name_overridden(&self, channel: usize) -> bool {
+        self.channels.get(channel).is_some_and(|channel| {
+            self.organization
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.renamed_channels.contains(channel.key.as_str()))
+        })
     }
     fn channel_hidden(&self, channel: usize) -> bool {
         self.organization

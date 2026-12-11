@@ -267,6 +267,15 @@ impl MenuPort for RecordedMenuPort {
         Box::pin(async { Ok(()) })
     }
 
+    fn reset_channel_name(
+        &self,
+        _source: SourceId,
+        _incarnation: String,
+        _id: String,
+    ) -> BoxFuture<Result<(), ()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn organization_changed(&self, source: SourceId) {
         self.log
             .borrow_mut()
@@ -853,7 +862,8 @@ fn cases() -> Vec<Case> {
                 focus: Some(0),
                 rows: vec![
                     a(MenuItem::ToggleFavorite, "Add to favorites", true),
-                    a(MenuItem::RenameChannel, "Rename", true),
+                    a(MenuItem::RenameChannel, "Rename channel name", true),
+                    a(MenuItem::ResetChannelName, "Restore channel name", false),
                     a(MenuItem::AssignEpg, "Choose guide data…", true),
                     a(MenuItem::ChannelOptions, "Channel options…", true),
                     a(MenuItem::BlockChannel, "Block channel", true),

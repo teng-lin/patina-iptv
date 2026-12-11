@@ -168,6 +168,10 @@ pub trait Schedule {
     /// The channel's archive window in days (0: no catch-up).
     fn catchup_days(&self, channel: usize) -> u8;
     fn channel_name(&self, channel: usize) -> String;
+    /// Whether the saved display name differs from the provider name.
+    fn channel_name_overridden(&self, _channel: usize) -> bool {
+        false
+    }
     /// The owning playlist's name when the schedule knows it.
     fn channel_playlist(&self, _channel: usize) -> Option<&str> {
         None

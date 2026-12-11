@@ -828,29 +828,7 @@ impl OrganizationStore {
             self.update(|s| s.request_bulk_visibility(edit));
             return;
         }
-        if matches!(edit, Edit::Rename | Edit::ResetName)
-            && let Some(target) = self.name_edit_target()
-        {
-            let generation = self.current_epoch();
-            let store = *self;
-            (self.hooks().settings_guarded)(Box::new(move || {
-                if store.still_open(generation)
-                    && store.name_edit_target().as_ref() == Some(&target)
-                {
-                    store.apply_edit(edit);
-                }
-            }));
-            return;
-        }
         self.apply_edit(edit);
-    }
-
-    fn name_edit_target(&self) -> Option<((SourceId, Kind), String)> {
-        self.state(|s| {
-            let scope = s.playlist()?;
-            (scope.1 != Kind::Groups).then_some((scope, s.editor.focused()?.id.clone()))
-        })
-        .flatten()
     }
 
     pub(crate) fn resolve_bulk_visibility(&self, confirm: bool) {

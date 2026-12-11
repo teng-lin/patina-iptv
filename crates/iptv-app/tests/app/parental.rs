@@ -54,7 +54,7 @@ fn settings_menu(app: &mut Headless) {
 }
 
 #[test]
-fn renaming_a_channel_requires_the_settings_pin_when_enabled() {
+fn display_names_can_be_edited_while_settings_are_locked() {
     const EDITOR: &str = "id:organization-name-sheet";
     let Some(home) = isolated!() else { return };
     let mut settings = Settings::new();
@@ -87,36 +87,20 @@ fn renaming_a_channel_requires_the_settings_pin_when_enabled() {
         |_| {},
     );
     let app = &mut fixture.app;
+    step(app.set_environment("desktop", |env| {
+        env.os = nsh_core::platform::Os::Linux;
+        env.idiom = nsh_core::platform::Idiom::Desktop;
+    }));
     step(app.open_guide_groups());
+    step(app.right_click("id:guide-groups >> text:News"));
+    step(app.press("id:menu-panel >> role:menuitem[Rename group name]"));
+    step(app.wait_for("id:organization-name-sheet >> text:News"));
+    step(app.press("id:organization-name-sheet >> text:Cancel"));
+    step(app.wait_for_gone(EDITOR, Duration::from_secs(5)));
     step(app.press_key("right"));
 
     step(app.press_key("m"));
-    step(app.press("id:menu-panel >> role:menuitem[Channel options…]"));
-    for action in ["Rename", "Use provider name"] {
-        step(app.press(&format!("text:{action}")));
-        wait(app, "Enter parental PIN");
-        assert!(!app.screen().matches(EDITOR).unwrap());
-        step(app.back());
-        step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(5)));
-    }
-    step(app.back());
-    step(app.press("id:organization-screen >> text:Close"));
-    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
-
-    let rename = |app: &mut Headless| {
-        step(app.press_key("m"));
-        step(app.press("id:menu-panel >> role:menuitem[Rename]"));
-        wait(app, "Enter parental PIN");
-        assert!(!app.screen().matches(EDITOR).unwrap());
-    };
-    rename(app);
-    step(app.back());
-    step(app.wait_for_gone("text:Enter parental PIN", Duration::from_secs(5)));
-    assert!(!app.screen().matches(EDITOR).unwrap());
-
-    rename(app);
-    digits(app, "2468");
-    continue_entry(app);
+    step(app.press("id:menu-panel >> role:menuitem[Rename channel name]"));
     let field = "id:organization-name-sheet >> text:Local A";
     step(app.wait_for(field));
     step(app.clear(field));
@@ -145,6 +129,28 @@ fn renaming_a_channel_requires_the_settings_pin_when_enabled() {
         Duration::from_secs(1),
         |screen| screen.matches(result).unwrap(),
     ));
+
+    step(app.press("id:search-screen >> role:button[Close]"));
+    step(app.wait_for_gone("id:search-screen", Duration::from_secs(5)));
+    step(app.press_key("m"));
+    step(app.press("id:menu-panel >> role:menuitem[Rename channel name]"));
+    step(app.clear("id:organization-name-sheet >> text:Generated renamed channel"));
+    step(app.submit("id:organization-name-sheet >> text:Empty restores the provider name"));
+    step(app.wait_for_gone(EDITOR, Duration::from_secs(5)));
+    step(app.wait_for("id:guide-header-details >> text:Local A"));
+
+    step(app.press_key("m"));
+    step(app.press("id:menu-panel >> role:menuitem[Channel options…]"));
+    step(app.press("text:Rename"));
+    step(app.wait_for("id:organization-name-sheet >> text:Local A"));
+    step(app.press("id:organization-name-sheet >> text:Cancel"));
+    step(app.wait_for_gone(EDITOR, Duration::from_secs(5)));
+    step(app.back());
+    step(app.press("id:organization-screen >> text:Close"));
+    step(app.wait_for_gone("id:organization-screen", Duration::from_secs(5)));
+
+    settings_menu(app);
+    wait(app, "Enter parental PIN");
 }
 
 #[test]

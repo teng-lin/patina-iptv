@@ -96,6 +96,15 @@ impl MenuPort for FakeMenuPort {
         Box::pin(async { Err(()) })
     }
 
+    fn reset_channel_name(
+        &self,
+        _source: SourceId,
+        _incarnation: String,
+        _id: String,
+    ) -> BoxFuture<Result<(), ()>> {
+        Box::pin(async { Err(()) })
+    }
+
     fn organization_changed(&self, _source: SourceId) {}
 
     fn listing_text(&self, _schedule: &dyn Schedule, _channel: usize, _program: Program) -> String {

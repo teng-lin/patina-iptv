@@ -139,6 +139,12 @@ pub(crate) trait MenuPort {
         preference: GroupPreference,
     ) -> BoxFuture<Result<(), ()>>;
     fn reset_group_name(&self, source: SourceId, id: String) -> BoxFuture<Result<(), ()>>;
+    fn reset_channel_name(
+        &self,
+        source: SourceId,
+        incarnation: String,
+        id: String,
+    ) -> BoxFuture<Result<(), ()>>;
     fn organization_changed(&self, source: SourceId);
     fn listing_text(&self, schedule: &dyn Schedule, channel: usize, program: Program) -> String;
     fn save_playlist_sort(&self, value: &'static str)
@@ -264,7 +270,8 @@ fn label(item: MenuItem, favorite: bool, blocked: bool) -> &'static str {
         Description => tr("Details"),
         ToggleFavorite if favorite => tr("Remove from favorites"),
         ToggleFavorite => tr("Add to favorites"),
-        RenameChannel => tr("Rename"),
+        RenameChannel => tr("Rename channel name"),
+        ResetChannelName => tr("Restore channel name"),
         BlockChannel if blocked => tr("Unblock channel"),
         BlockChannel => tr("Block channel"),
         BlockGroup if blocked => tr("Unblock group"),
@@ -622,16 +629,21 @@ impl MenuStore {
     fn channel_rows(&self, origin: Origin, list: &ListId, current: bool) -> Vec<Row> {
         let port = self.port();
         let hooks = self.hooks();
+        let schedule = port.schedule();
         let new_window = (port.player_popups_supported() && self.surface == 0)
             .then(|| (hooks.can_open_player_window)(origin.channel));
         let scope = list
-            .resolve(&*port.schedule())
+            .resolve(&*schedule)
             .and_then(|_| self.channel_scope(list));
+        let name_overridden = (hooks.stored_channel)(origin.channel)
+            .is_some()
+            .then(|| schedule.channel_name_overridden(origin.channel));
         let mut rows = channel_menu(
             current
                 .then(|| (hooks.recording_channel_action)(origin))
                 .flatten(),
             new_window,
+            name_overridden,
             |item| {
                 if item == MenuItem::ReorderChannels {
                     self.can_reorder_channels(list, scope.as_ref())
@@ -643,17 +655,6 @@ impl MenuStore {
             },
         );
         leave_out_main_window_only(&mut rows, self.surface);
-        if (hooks.stored_channel)(origin.channel).is_none() {
-            rows.retain(|row| {
-                !matches!(
-                    row,
-                    Row::Action {
-                        item: MenuItem::RenameChannel,
-                        ..
-                    }
-                )
-            });
-        }
         if !current {
             for row in &mut rows {
                 if let Row::Action {
@@ -1766,22 +1767,25 @@ impl MenuStore {
                 }
             }
             MenuItem::RenameChannel => {
-                let Some(expected) = channel.and_then(|ch| (hooks.stored_channel)(ch)) else {
-                    return;
-                };
-                let store = *self;
-                (hooks.settings_guarded)(Box::new(move || {
-                    let hooks = store.hooks();
-                    let Some(channel) = store.menu_channel(&target) else {
-                        return;
-                    };
-                    if (hooks.stored_channel)(channel).as_ref() == Some(&expected) {
-                        (hooks.organization_action)(MenuOrgAction::RenameChannel {
-                            channel: expected,
-                            name: store.port().schedule().channel_name(channel),
-                        });
-                    }
-                }));
+                if let Some(channel) = channel
+                    && let Some(id) = (hooks.stored_channel)(channel)
+                {
+                    (hooks.organization_action)(MenuOrgAction::RenameChannel {
+                        channel: id,
+                        name: port.schedule().channel_name(channel),
+                    });
+                }
+            }
+            MenuItem::ResetChannelName => {
+                if let Some(channel) = channel
+                    && port.schedule().channel_name_overridden(channel)
+                    && let Some(id) = (hooks.stored_channel)(channel)
+                    && let (Some(source), Some(incarnation)) = (id.source, id.incarnation())
+                {
+                    let source = SourceId(source);
+                    let fut = port.reset_channel_name(source, incarnation.to_owned(), id.content);
+                    self.spawn_org_save(source, fut);
+                }
             }
             MenuItem::HideChannel => {
                 if let Some(t) = channel.and_then(|ch| (hooks.live_target)(ch)) {
