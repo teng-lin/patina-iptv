@@ -1294,15 +1294,32 @@ async fn seeded_soak_fresh_random_seed() {
 
 #[tokio::test(start_paused = true)]
 async fn live_hls_recovers_when_a_late_playlist_reload_fails() {
+    check_late_playlist_failure(PlaylistAfterFailure::Rolled).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_hls_retry_stops_polling_at_the_original_deadline() {
+    check_late_playlist_failure(PlaylistAfterFailure::Unchanged).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaylistAfterFailure {
+    Rolled,
+    Unchanged,
+}
+
+async fn check_late_playlist_failure(after_failure: PlaylistAfterFailure) {
     let _inline = use_inline_relay_runtime();
     let mut provider = Listener::bind(1);
     let (reload_held, held) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
+    let (retried, retry_seen) = tokio::sync::oneshot::channel();
     let fresh = make_filler_packet(0, 2);
     let server = tokio::spawn(async move {
         const UNAVAILABLE: &[u8] =
             b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let mut hold = Some((reload_held, released));
+        let mut retried = Some(retried);
         let mut offline = false;
         let origin = Instant::now();
         while let Ok(mut socket) = provider.accept().await {
@@ -1312,12 +1329,18 @@ async fn live_hls_recovers_when_a_late_playlist_reload_fails() {
                 socket.write_all(UNAVAILABLE).await.unwrap();
                 continue;
             }
+            if path == "/live.m3u8"
+                && hold.is_none()
+                && let Some(retried) = retried.take()
+            {
+                let _ = retried.send(());
+            }
             let body = match path.as_str() {
-                "/live.m3u8" if hold.is_none() => {
+                "/live.m3u8" if hold.is_none() && after_failure == PlaylistAfterFailure::Rolled => {
                     // A long advertised target must not keep retrying a failed request.
                     b"#EXTM3U\n#EXT-X-TARGETDURATION:3600\n#EXT-X-MEDIA-SEQUENCE:2\n#EXTINF:4,\nseg2.ts\n#EXTINF:4,\nseg3.ts\n".to_vec()
                 }
-                "/live.m3u8" if origin.elapsed() >= Duration::from_secs(28) => {
+                "/live.m3u8" if hold.is_some() && origin.elapsed() >= Duration::from_secs(28) => {
                     let (held, released) = hold.take().unwrap();
                     held.send(()).unwrap();
                     released.await.unwrap();
@@ -1353,6 +1376,19 @@ async fn live_hls_recovers_when_a_late_playlist_reload_fails() {
     tokio::time::advance(Duration::from_secs(3)).await;
     assert!(input.is_running());
     release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), retry_seen)
+        .await
+        .expect("the live input requests the playlist again after the late 503")
+        .unwrap();
+    if after_failure == PlaylistAfterFailure::Unchanged {
+        let ended = tokio::time::timeout(Duration::from_secs(3), reader.next())
+            .await
+            .expect("the in-flight retry respects the last media's publication deadline");
+        assert_eq!(ended, Err(Failure::Network));
+        input.shutdown().await;
+        stop_provider(server).await;
+        return;
+    }
     let chunk = tokio::time::timeout(Duration::from_secs(3), reader.next())
         .await
         .expect("the next playlist publishes fresh media")

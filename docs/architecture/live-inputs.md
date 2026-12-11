@@ -119,12 +119,13 @@ input's first segment (or a progressive TS stream's first packets) passed its
 checks, the ingestor retries for up to 30 seconds after its last media, while
 players play what they hold. A late live HLS failure can still recover within
 the publication allowance in effect when the last media arrived, with up to
-30 seconds of retries after the first failed request. Live HLS resumes about
-once a second at the segment it needed next (or after one cut short, whose
-whole packets were already sent). A progressive TS stream reopens immediately
-after a sustained response or about once a second otherwise, discarding any
-torn trailing packet. A first segment that fails or an HLS playlist marked
-complete still ends the input at once.
+30 seconds of retries after the first failed request. The earlier of those
+deadlines bounds an in-flight late retry until fresh media arrives. Live HLS
+resumes about once a second at the segment it needed next (or after one cut
+short, whose whole packets were already sent). A progressive TS stream reopens
+immediately after a sustained response or about once a second otherwise,
+discarding any torn trailing packet. A first segment that fails or an HLS
+playlist marked complete still ends the input at once.
 
 A late capture starts at the current cursor, with at most 512 KiB of exact TS
 pre-roll from the most recently received PAT start. That interval is used only

@@ -376,11 +376,38 @@ async fn receive_with_retries_using(
 ) -> Result<(), Failure> {
     let mut received = 0;
     let mut failing_since = None;
+    let mut late_retry_deadline = None;
     let mut out_of_window_reopen_used = false;
     let started_at = tokio::time::Instant::now();
     loop {
         let attempt_started = tokio::time::Instant::now();
-        let result = upstream.receive(sink, state).await;
+        let recovery = late_retry_deadline
+            .take()
+            .map(|deadline| (deadline, sink.shared.clone()));
+        let result = {
+            let receive = upstream.receive(sink, state);
+            if let Some((deadline, shared)) = recovery {
+                if attempt_started >= deadline {
+                    return Err(Failure::Network);
+                }
+                tokio::pin!(receive);
+                tokio::select! {
+                    biased;
+                    _ = tokio::time::sleep_until(deadline) => {
+                        // A retry can become a steady live read. New whole packets
+                        // make the original recovery deadline irrelevant.
+                        let recovered = shared.lock().received > received;
+                        if !recovered {
+                            return Err(Failure::Network);
+                        }
+                        receive.await
+                    }
+                    result = &mut receive => result,
+                }
+            } else {
+                receive.await
+            }
+        };
         let (now, last_media_at, last_media_gap) = {
             let buffer = sink.shared.lock();
             (buffer.received, buffer.last_media_at, buffer.last_media_gap)
@@ -395,14 +422,19 @@ async fn receive_with_retries_using(
         let quiet_for = failed_at - last_media_at.unwrap_or(started_at);
         let failing_since = *failing_since.get_or_insert(failed_at);
         let rate_aborted = state.take_rate_aborted();
-        // A late HLS reload can fail after the generic retry window while
-        // still within the last media's publication allowance. Honor that
-        // allowance, but cap time spent retrying once a request has failed.
-        let within_window = quiet_for < RETRY_WINDOW
-            || (state.is_live_hls()
-                && quiet_for < last_media_gap
-                && failed_at - failing_since < RETRY_WINDOW);
+        let within_window = quiet_for < RETRY_WINDOW;
         let out_of_window_reopen = !within_window && rate_aborted && !out_of_window_reopen_used;
+        // A late HLS reload can fail within the last media's publication
+        // allowance. Any extra retry must deliver media before that allowance
+        // or the consecutive failure budget runs out.
+        if !within_window && !rate_aborted && state.is_live_hls() {
+            let remaining = last_media_gap
+                .saturating_sub(quiet_for)
+                .min(RETRY_WINDOW.saturating_sub(failed_at - failing_since));
+            if !remaining.is_zero() {
+                late_retry_deadline = Some(failed_at + remaining);
+            }
+        }
         let retry = matches!(result, Err(Failure::Network | Failure::Gap))
             // A first segment that fails ends the input, so its strikes can
             // send the stream to the provider's own transport.
@@ -412,7 +444,7 @@ async fn receive_with_retries_using(
             // playlist wait (which can be close to RETRY_WINDOW); reset only
             // when whole media packets arrive so repeated prefix-then-trickle
             // attempts cannot retry forever.
-            && (within_window || out_of_window_reopen);
+            && (within_window || out_of_window_reopen || late_retry_deadline.is_some());
         if !retry {
             return result;
         }
@@ -446,8 +478,12 @@ async fn receive_with_retries_using(
         } else if immediate {
             log::info!("iptv live input {port}: the provider ended the response; reopening");
         } else {
+            let retry_at = tokio::time::Instant::now() + RETRY_DELAY;
+            if late_retry_deadline.is_some_and(|deadline| deadline <= retry_at) {
+                return result;
+            }
             log::info!("iptv live input {port}: a provider request failed; retrying");
-            tokio::time::sleep(RETRY_DELAY).await;
+            tokio::time::sleep_until(retry_at).await;
         }
     }
 }
