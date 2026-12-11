@@ -26,7 +26,10 @@ pub(crate) fn build_multiview_store(owner: Owner) -> MultiviewStore {
         }),
         is_local_muted: Rc::new(move || crate::root::media::is_local_muted(owner)),
         channel_number: Rc::new(move |ch| crate::guide::lists::shown_number(owner, ch)),
-        channel_name: Rc::new(crate::channel_name),
+        channel_name: Rc::new(move |ch| {
+            crate::root::shared::data_version(owner);
+            crate::channel_name(ch)
+        }),
         surface_status: Rc::new(move |surface| {
             let now = crate::root::shared::now_ms(owner);
             crate::root::player::try_player(owner).map_or(SurfaceStatusFact::Playing, |p| {

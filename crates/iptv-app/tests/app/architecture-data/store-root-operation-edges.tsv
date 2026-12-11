@@ -657,6 +657,7 @@ root/menu.rs	root::organization::open_group_reorder
 root/menu.rs	root::organization::open_mode
 root/menu.rs	root::organization::open_playlist_reorder
 root/menu.rs	root::organization::open_sort
+root/menu.rs	root::organization::rename_channel
 root/menu.rs	root::organization::rename_group
 root/menu.rs	root::organization::set_block
 root/menu.rs	root::player::playing_untracked
@@ -835,6 +836,7 @@ root/play_bar.rs	root::recordings::recording_active
 root/play_bar.rs	root::recordings::remember
 root/play_bar.rs	root::recordings::toggle_current
 root/play_bar.rs	root::search::open
+root/play_bar.rs	root::shared::data_version
 root/play_bar.rs	root::shared::favorites_contains
 root/play_bar.rs	root::shared::guide_data
 root/play_bar.rs	root::shared::list_version

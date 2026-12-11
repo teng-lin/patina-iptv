@@ -25,6 +25,7 @@ pub(crate) fn build_menu_store(
     rt: Rc<Runtime>,
     surface: usize,
 ) -> MenuStore {
+    let catalog = Rc::clone(&rt);
     let hooks = MenuHooks {
         sports_rows: Rc::new(move |panel| {
             crate::root::sports::store(ui).and_then(|store| store.panel_rows(panel))
@@ -81,6 +82,11 @@ pub(crate) fn build_menu_store(
             crate::playback::archive_playback::select(ui, list, ch, program, playing_context);
         }),
         live_target: Rc::new(move |ch| crate::root::live_tune::live_target(ui, ch)),
+        stored_channel: Rc::new(move |ch| {
+            catalog
+                .search_channel_identity(&*catalog.schedule(), ch)
+                .filter(|id| id.incarnation().is_some())
+        }),
         shown_source: Rc::new(move || crate::root::shared::library_shown_untracked(ui)),
         is_favorite: Rc::new(move |ch| crate::root::shared::favorites_contains(ui, ch)),
         recording_channel_action: Rc::new(move |origin| {
@@ -182,6 +188,9 @@ pub(crate) fn build_menu_store(
             }
             MenuOrgAction::RenameGroup { source, id } => {
                 crate::root::organization::rename_group(ui, source, id);
+            }
+            MenuOrgAction::RenameChannel { channel, name } => {
+                crate::root::organization::rename_channel(ui, channel, name);
             }
             MenuOrgAction::OpenPlaylistReorder(preferred) => {
                 crate::root::organization::open_playlist_reorder(ui, preferred);

@@ -71,6 +71,11 @@ impl crate::Runtime {
             }
             if !schedule.channel_hidden(channel) {
                 channels.add_key(channel, &schedule.channel_number(channel).to_string());
+                if let Some(alias) = iptv_guide::combined::epg_channel(schedule, channel)
+                    .and_then(|(source, local)| source.provider_name_alias(local))
+                {
+                    channels.add_name(channel, alias);
+                }
             }
         }
         *self.search.indexes.borrow_mut() = Indexes {
@@ -303,7 +308,15 @@ mod identity_tests {
                 "#EXTINF:-1,Generated {name}\nhttp://stream.example.test/{name}\n"
             ));
         }
-        let catalog = iptv_providers::m3u::parse_m3u(&text);
+        schedule_from_playlist(source, incarnation, &text)
+    }
+
+    fn schedule_from_playlist(
+        source: i64,
+        incarnation: &str,
+        playlist: &str,
+    ) -> Rc<iptv_guide::EpgSchedule> {
+        let catalog = iptv_providers::m3u::parse_m3u(playlist);
         Rc::new(
             iptv_guide::EpgSchedule::from_catalog(
                 &catalog.groups,
@@ -317,6 +330,62 @@ mod identity_tests {
                 config(source),
             )))),
         )
+    }
+
+    #[test]
+    fn search_keeps_the_provider_name_after_a_channel_rename() {
+        let owner = crate::Runtime::default();
+        let source = schedule_from_playlist(
+            1,
+            "generated-first",
+            "#EXTM3U\n\
+             #EXTINF:-1,Generated A\nhttp://stream.example.test/a\n\
+             #EXTINF:-1,[UK] Generated B\nhttp://stream.example.test/b\n",
+        );
+        let same_name = source.channel_key(0).unwrap();
+        let renamed = source.channel_key(1).unwrap();
+        source.set_organization(iptv_guide::Organization {
+            channels: vec![
+                (same_name, "Generated A".into(), false),
+                (renamed.clone(), "Local Viewing Room".into(), false),
+            ],
+            renamed_channels: [renamed].into(),
+            ..Default::default()
+        });
+        let all = iptv_guide::combined::CombinedSchedule::new(
+            vec![
+                iptv_guide::combined::SourceSchedule {
+                    id: 2,
+                    name: "Synthetic other playlist".into(),
+                    schedule: schedule(2, "generated-other", &["Z"]),
+                },
+                iptv_guide::combined::SourceSchedule {
+                    id: 1,
+                    name: "Synthetic playlist".into(),
+                    schedule: source.clone(),
+                },
+            ],
+            1_800_000_000,
+        );
+        for (version, schedule) in [(1, &*source as &dyn Schedule), (2, &all)] {
+            owner.prepare_search_channels(version, schedule);
+            for query in [
+                "Generated B",
+                "GeneratedB",
+                "UK Generated B",
+                "Local Viewing Room",
+            ] {
+                let hits = owner.search_channels(query, &Default::default(), Default::default());
+                assert_eq!(hits.len(), 1, "{query}");
+                assert_eq!(schedule.channel_name(hits[0].channel), "Local Viewing Room");
+                assert!(schedule.channel_name_overridden(hits[0].channel));
+            }
+            let unchanged =
+                owner.search_channels("Generated A", &Default::default(), Default::default());
+            assert_eq!(unchanged.len(), 1);
+            assert!(!schedule.channel_name_overridden(unchanged[0].channel));
+        }
+        assert!(!all.channel_name_overridden(0));
     }
 
     #[test]

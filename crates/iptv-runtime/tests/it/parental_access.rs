@@ -16,6 +16,7 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
     let source = store
         .add_source(&common::m3u_source("Generated parental fixture"))
         .unwrap();
+    let incarnation = store.source_incarnation(source).unwrap();
     let other = store
         .add_source(&common::m3u_source("Generated separate playlist"))
         .unwrap();
@@ -155,14 +156,37 @@ fn channel_category_movie_settings_and_restart_enforce_authority() {
     assert!(!owner.parental_settings_allowed());
     owner.parental_unblocked_channel_played();
     assert!(support::block_on(owner.parental_check(&channel)).is_err());
-    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
-        .unwrap();
-    assert!(owner.parental_settings_allowed());
     let group = Target {
         source: source.0,
         kind: ContentKind::Group,
         id: catalog.groups[0].id.as_str().into(),
     };
+    support::block_on(commands::rename_channel(
+        &owner,
+        source,
+        incarnation,
+        public.id.clone(),
+        "Generated alias".into(),
+    ))
+    .unwrap();
+    support::block_on(commands::rename_organization_item(
+        &owner,
+        source,
+        iptv_library::OrganizationScope::Groups,
+        group.id.clone(),
+        "Generated group name".into(),
+    ))
+    .unwrap();
+    support::block_on(iptv_runtime::data::rename(
+        &owner,
+        source,
+        "Generated playlist name",
+    ))
+    .unwrap();
+    assert!(!owner.parental_settings_allowed());
+    support::block_on(owner.parental_authorize(Target::settings(), Pin::parse("2468").unwrap()))
+        .unwrap();
+    assert!(owner.parental_settings_allowed());
     support::block_on(owner.parental_set_blocked(group.clone(), false)).unwrap();
     owner.parental_lock();
     assert!(support::block_on(owner.parental_check(&channel)).is_ok());

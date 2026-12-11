@@ -129,18 +129,6 @@ fn favorite_provider_order_native(
     services.catalog().favorite_provider_order(source, keys)
 }
 
-fn rename_organization_item_native(
-    services: &Services,
-    source: SourceId,
-    kind: Kind,
-    id: String,
-    text: String,
-) -> impl Future<Output = Result<(), StoreError>> + use<> {
-    services
-        .catalog()
-        .rename_organization_item(source, kind, id, text)
-}
-
 fn load_search_history_native(
     services: &Services,
     legacy: std::path::PathBuf,
@@ -551,7 +539,27 @@ pub fn rename_organization_item(
 ) -> impl Future<Output = Result<(), crate::Error>> + use<> {
     let services = owner.services();
     async move {
-        rename_organization_item_native(&services, source, kind, id, text)
+        services
+            .catalog()
+            .rename_organization_item(source, kind, id, text, None)
+            .await
+            .map_err(crate::Error::from)
+    }
+}
+
+/// Changes the display name of a channel in the selected playlist incarnation.
+pub fn rename_channel(
+    owner: &crate::Runtime,
+    source: SourceId,
+    incarnation: String,
+    id: String,
+    text: String,
+) -> impl Future<Output = Result<(), crate::Error>> + use<> {
+    let services = owner.services();
+    async move {
+        services
+            .catalog()
+            .rename_organization_item(source, Kind::Channels, id, text, Some(incarnation))
             .await
             .map_err(crate::Error::from)
     }

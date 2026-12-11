@@ -240,6 +240,7 @@ root/organization.rs	open_group_reorder	entry-point	Both windows bind menu effec
 root/organization.rs	open_mode	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/organization.rs	open_playlist_reorder	feature-operation	-
 root/organization.rs	open_sort	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
+root/organization.rs	rename_channel	forwarder	-
 root/organization.rs	rename_group	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/organization.rs	set_block	entry-point	Both windows bind menu effects and hooks with their own Owner. The production entry must handle an absent or closed store.
 root/panels.rs	backspace_digit	entry-point	-
