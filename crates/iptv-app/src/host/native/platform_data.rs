@@ -9,6 +9,41 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 static ANDROID_FILES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+struct TuiDemoProfile {
+    directory: PathBuf,
+    key: iptv_runtime::model::DatabaseKey,
+}
+
+static TUI_DEMO_PROFILE: std::sync::OnceLock<TuiDemoProfile> = std::sync::OnceLock::new();
+
+/// Reserve a fresh profile with a process-local key for the terminal demo.
+pub fn prepare_tui_demo_profile(
+    directory: PathBuf,
+) -> io::Result<iptv_runtime::model::DatabaseKey> {
+    if !directory.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    let key = iptv_runtime::model::DatabaseKey::from_bytes(bytes);
+    std::fs::create_dir(&directory)?;
+    protect_directory(&directory)?;
+    TUI_DEMO_PROFILE
+        .set(TuiDemoProfile {
+            directory,
+            key: key.clone(),
+        })
+        .map_err(|_| io::ErrorKind::AlreadyExists)?;
+    Ok(key)
+}
+
+pub(super) fn tui_demo_key(directory: &Path) -> Option<iptv_runtime::model::DatabaseKey> {
+    TUI_DEMO_PROFILE
+        .get()
+        .filter(|profile| profile.directory == directory)
+        .map(|profile| profile.key.clone())
+}
+
 /// Explicit process-local storage handle used only by native synthetic tests.
 #[cfg(feature = "test-support")]
 struct TestDirectory {
@@ -53,6 +88,9 @@ pub fn install_test_data_dir(directory: PathBuf) -> io::Result<()> {
 }
 
 pub(crate) fn resolve_data_dir() -> io::Result<PathBuf> {
+    if let Some(profile) = TUI_DEMO_PROFILE.get() {
+        return Ok(profile.directory.clone());
+    }
     #[cfg(feature = "test-support")]
     {
         let mut state = TEST_DIRECTORY
@@ -198,6 +236,9 @@ pub fn host_stop_flush(limit: std::time::Duration) -> bool {
 /// Called before opening settings, the database, restore state, or any worker.
 /// The restrictive process mask also covers SQLite WAL/SHM and temporary files.
 pub(crate) fn initialize() -> io::Result<PathBuf> {
+    if TUI_DEMO_PROFILE.get().is_some() {
+        return resolve_data_dir();
+    }
     exit_background_recorder_launch();
     #[cfg(windows)]
     if crate::host::native::recording_host::activate_existing() {
