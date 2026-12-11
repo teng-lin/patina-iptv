@@ -524,6 +524,8 @@ impl Runtime {
                 let mut pending_episodes = Vec::new();
                 let mut episode_read_started = None;
                 let mut backdrop = None;
+                // Provider trailer link for the details screen's Trailer control.
+                let mut trailer = None;
                 let emby_read_started = crate::time::Instant::now();
                 match &config {
                     SourceConfig::Emby(credentials) => {
@@ -683,6 +685,7 @@ impl Runtime {
                                 item.rating_x10 = details.item.rating_x10.or(item.rating_x10);
                                 item.duration_secs =
                                     details.item.duration_secs.or(item.duration_secs);
+                                trailer = details.trailer.filter(|t| !t.trim().is_empty());
                                 if matches!(&details.item.stream,
 StreamLocator::Url{
 url,
@@ -865,6 +868,7 @@ url,
                 Ok::<_, Error>(Details {
                     item,
                     backdrop,
+                    trailer,
                     episodes,
                     resume_episode,
                     incarnation,

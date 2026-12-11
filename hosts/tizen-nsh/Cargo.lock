@@ -2737,6 +2737,7 @@ dependencies = [
  "iptv-providers",
  "iptv-search",
  "iptv-settings",
+ "url",
  "zeroize",
 ]
 

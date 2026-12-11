@@ -91,6 +91,63 @@ fn series_actions_follow_the_visible_row_and_vertical_moves_reach_episodes() {
     assert_eq!(s.control, Control::Play);
 }
 #[test]
+fn movie_actions_include_trailer_only_for_an_openable_link() {
+    let mut screen = Screen::default();
+    for (trailer, offered) in [
+        (None, false),
+        (Some("https://"), false),
+        (Some("https:///trailer"), false),
+        (Some("https://bad host/trailer"), false),
+        (Some("http://example.test:broken/trailer"), false),
+        (Some("ftp://example.test/trailer"), false),
+        (Some("https://example.test/trailer"), true),
+        (Some(" fakeVideo01 "), true),
+    ] {
+        let mut details = series_details(0);
+        details.item.key.kind = Kind::Movie;
+        details.trailer = trailer.map(str::to_owned);
+        screen.show_details(details);
+        assert_eq!(screen.trailer_url().is_some(), offered, "{trailer:?}");
+        screen.detail_horizontal(1);
+        assert_eq!(screen.control, Control::Restart);
+        screen.detail_horizontal(1);
+        if offered {
+            assert_eq!(screen.control, Control::Trailer);
+            screen.detail_horizontal(1);
+        }
+        assert_eq!(screen.control, Control::Block);
+    }
+}
+
+#[test]
+fn trailer_url_accepts_urls_and_bare_youtube_ids_only() {
+    assert_eq!(
+        trailer_url("https://www.youtube.com/watch?v=fakeVideo01").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo01")
+    );
+    assert_eq!(
+        trailer_url("HTTP://example.test/trailer.mp4").as_deref(),
+        Some("http://example.test/trailer.mp4")
+    );
+    assert_eq!(
+        trailer_url(" fakeVideo01 ").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo01")
+    );
+    assert_eq!(
+        trailer_url("fakeVideo0_").as_deref(),
+        Some("https://www.youtube.com/watch?v=fakeVideo0_")
+    );
+    // Other shapes are ignored so the control stays hidden.
+    assert_eq!(trailer_url(""), None);
+    assert_eq!(trailer_url("   "), None);
+    assert_eq!(trailer_url("youtube.com/watch?v=fakeVideo01"), None);
+    assert_eq!(trailer_url("fakeVideo0"), None);
+    assert_eq!(trailer_url("fakeVideo01!"), None);
+    assert_eq!(trailer_url("watch trailers online"), None);
+    assert_eq!(trailer_url("ftp://example.test/trailer"), None);
+}
+
+#[test]
 fn movie_vertical_keys_keep_the_action_row_and_retry_is_horizontal() {
     let mut s = Screen::default();
     let mut details = series_details(0);
@@ -136,6 +193,7 @@ fn revoked_metadata_is_removed_from_the_preview_and_catalog() {
         g,
         Details {
             backdrop: None,
+            trailer: None,
             incarnation: "generated".into(),
             item: item.clone(),
             episodes: vec![],
@@ -154,6 +212,7 @@ fn preview_metadata_cannot_replace_another_title_or_a_newer_query() {
     s.publish(g, vec![card("a"), card("b")], false, false);
     let details = |id| Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: card(id),
         episodes: vec![],
@@ -392,6 +451,7 @@ fn back_from_details_returns_to_the_same_shelf_title() {
     s.publish(g, cards.clone(), false, false);
     s.show_details(Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: cards[1].clone(),
         episodes: vec![],
@@ -420,6 +480,7 @@ fn series_details(episodes: usize) -> Details {
     let item = keyed(1, Kind::Series, "generated-series");
     Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         episodes: (1..=episodes as u32)
             .map(|number| Episode {
@@ -600,6 +661,7 @@ fn retry_after_playback_fails_plays_the_same_episode_and_restart() {
     // A movie keeps its own identity.
     let movie = Details {
         backdrop: None,
+        trailer: None,
         item: keyed(2, Kind::Movie, "generated-film"),
         episodes: vec![],
         ..details
@@ -636,6 +698,7 @@ fn retried_playback_never_rebinds_to_a_recreated_or_edited_playlist() {
     s.begin_operation();
     let recreated = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated-recreated".into(),
         ..details.clone()
     };
@@ -807,6 +870,7 @@ fn play_resumes_the_chosen_episode_not_the_series_record() {
     film.progress = Progress::observed(30_000, Some(120_000), false);
     s.show_details(Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: film,
         episodes: vec![],
@@ -1603,6 +1667,7 @@ fn series_resume_keeps_the_last_watched_episode_and_advances_after_completion() 
     let sixth = episodes[5].key.clone();
     let mut details = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item,
         episodes,
@@ -1708,6 +1773,7 @@ fn back_from_a_played_movie_shows_its_progress_on_the_list() {
     s.publish(g, vec![card("a"), card("b")], false, false);
     let mut details = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: card("b"),
         episodes: vec![],
