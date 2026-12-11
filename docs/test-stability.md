@@ -168,6 +168,17 @@ sweeps.
 - **Preferred:** Give the synthetic airing a short remaining duration that stays clear of the recorder's one-hour fallback. Keep the real space check and verify the stored job uses the airing's end.
 - **Reproduction:** Run the Sports recording scenario with its `TMPDIR` on a private temporary volume that fits the short airing and cannot fit an hour at the recorder's estimated rate.
 
+### 10. OS resource teardown races in packaging
+
+- A macOS disk image can stay registered with DiskImages after the creating
+  command returns. A later command that needs the backing file can fail or
+  wait on a lock that the registered device still holds.
+- Detach the image's backing device, confirm it has disappeared from
+  `hdiutil info`, and check the backing lock before handing the image off.
+  Release failed lock probes before collecting diagnostics or polling.
+- Reproduce the lifecycle with a fake delaying deregistration and a native
+  synthetic image held open by DiskImages.
+
 ---
 
 ## Automated Guardrails & Verification

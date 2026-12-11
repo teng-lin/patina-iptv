@@ -1,23 +1,13 @@
 #!/usr/bin/env python3
-"""Verify, and optionally attach, a DMG while no other process can lock it.
-
-hdiutil opens an image with a shared, non-blocking lock. While any other
-process holds an exclusive lock on the file, every hdiutil call fails at once
-with "unable to recognize ... as a disk image. (Resource temporarily
-unavailable)" (EAGAIN); an exclusive flock(2) on a finished image reproduces
-exactly that message. Master run 46646355560 failed four verification retries
-over seven seconds that way: retrying hdiutil only raced the holder.
-
-So this script takes the same shared lock first. It waits up to WAIT seconds
-for an exclusive holder to close the image, naming the process (lsof) as soon
-as there is one, and fails with its name if it never lets go. It then keeps
-its shared lock while hdiutil verifies and attaches, so no process can take
-the image exclusively between those checks.
-"""
+"""Finish DiskImages teardown, then verify and optionally mount a DMG."""
 import argparse
 import contextlib
+import errno
 import fcntl
 import os
+from pathlib import Path
+import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -26,63 +16,132 @@ WAIT = 60
 POLL = 0.5
 
 
+def run(*arguments, text=True):
+    return subprocess.run(arguments, env=dict(os.environ, LC_ALL="C"),
+                          capture_output=True, text=text, check=False)
+
+
 def holders(image):
     """The processes that have the image open, as lsof lists them."""
+    if not image.exists():
+        return "(the image file is absent)"
     try:
-        result = subprocess.run(["lsof", "--", image], env=dict(os.environ, LC_ALL="C"),
-                                capture_output=True, text=True, check=False)
+        result = run("lsof", "-nP", image)
     except OSError as error:
         return f"(lsof unavailable: {error})"
-    return result.stdout.strip() or "(lsof names no process with the image open)"
+    return result.stdout.strip() or result.stderr.strip() or "(lsof names no process with the image open)"
+
+
+def attached_devices(image):
+    result = run("hdiutil", "info", "-plist", text=False)
+    if result.returncode:
+        raise SystemExit(f"hdiutil could not list attached images:\n{os.fsdecode(result.stderr).rstrip()}")
+    devices = []
+    for entry in plistlib.loads(result.stdout)["images"]:
+        path = entry.get("image-path")
+        if not path or Path(path).resolve() != image:
+            continue
+        # The backing disk comes first, before its partitions and any synthesized APFS disk.
+        for entity in entry["system-entities"]:
+            device = entity.get("dev-entry", "")
+            if re.fullmatch(r"/dev/disk[0-9]+", device):
+                devices.append(device)
+                break
+        else:
+            raise SystemExit(f"No whole disk device for attached image {image}: {entry['system-entities']}")
+    return devices
+
+
+def detach_image(image, deadline):
+    devices = attached_devices(image)
+    if not devices:
+        return
+    for device in devices:
+        # A device can disappear before detach sees it and still be listed by info.
+        result = hdiutil("detach", device)
+        device_gone = result.returncode == errno.ENOENT or "No such file or directory" in result.stderr
+        if result.returncode and not device_gone and device in attached_devices(image):
+            raise SystemExit(f"hdiutil could not detach {device} for {image}\nOpen by:\n{holders(image)}")
+    while remaining := attached_devices(image):
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"{image} stayed attached for {WAIT}s ({', '.join(remaining)})\nOpen by:\n{holders(image)}")
+        time.sleep(POLL)
 
 
 @contextlib.contextmanager
-def shared_lock(image, wait=WAIT):
-    with open(image, "rb") as handle:
-        start = time.monotonic()
-        contended = False
-        while True:
+def image_lock(image, mode, deadline):
+    start = time.monotonic()
+    contended = False
+    reason = "locked exclusively" if mode == fcntl.LOCK_SH else "locked"
+    while True:
+        with open(image, "rb") as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                break
+                fcntl.flock(handle, mode | fcntl.LOCK_NB)
             except BlockingIOError:
-                if not contended:
-                    contended = True
-                    print(f"{image} is locked exclusively by another process; waiting up to {wait}s "
-                          f"for it to close the image:\n{holders(image)}", file=sys.stderr, flush=True)
-                if time.monotonic() - start >= wait:
-                    raise SystemExit(f"{image} stayed locked exclusively for {wait}s; "
-                                     f"open by:\n{holders(image)}") from None
-                time.sleep(POLL)
-        if contended:
-            print(f"{image} was released after {time.monotonic() - start:.1f}s", file=sys.stderr, flush=True)
-        # Closing the handle releases the lock.
-        yield
+                pass
+            else:
+                if contended:
+                    print(f"{image} was released after {time.monotonic() - start:.1f}s", file=sys.stderr, flush=True)
+                # Closing the handle releases the lock.
+                yield
+                return
+        # Failed probes must leave no open descriptor during diagnostics or the wait.
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"{image} stayed {reason} for {WAIT}s; open by:\n{holders(image)}")
+        if not contended:
+            contended = True
+            print(f"{image} is {reason} by another process; waiting for it to close the image:\n{holders(image)}",
+                  file=sys.stderr, flush=True)
+        time.sleep(POLL)
 
 
 def hdiutil(*arguments):
-    result = subprocess.run(["hdiutil", *arguments], env=dict(os.environ, LC_ALL="C"),
-                            capture_output=True, text=True, check=False)
+    result = run("hdiutil", *arguments)
     print(result.stdout, end="", flush=True)
     print(result.stderr, end="", file=sys.stderr, flush=True)
-    return result.returncode
+    return result
+
+
+def release_image(image, deadline):
+    detach_image(image, deadline)
+    # DiskImages can unregister a device before closing the backing file.
+    if image.exists():
+        with image_lock(image, fcntl.LOCK_EX, deadline):
+            pass
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image")
-    parser.add_argument("--attach", metavar="MOUNTPOINT",
-                        help="after verification, attach the image read-only at MOUNTPOINT")
+    parser.add_argument("image", type=Path)
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--attach", metavar="MOUNTPOINT",
+                           help="after verification, attach the image read-only at MOUNTPOINT")
+    operation.add_argument("--detach", action="store_true", help="detach the image and wait for its backing lock to clear")
     args = parser.parse_args(argv)
-    with shared_lock(args.image):
-        print(f"Verifying {args.image}", flush=True)
-        status = hdiutil("verify", args.image)
-        if status:
-            print(f"hdiutil could not verify the image; open by:\n{holders(args.image)}", file=sys.stderr, flush=True)
-            return status
-        if args.attach:
-            return hdiutil("attach", args.image, "-readonly", "-nobrowse", "-mountpoint", args.attach)
-    return 0
+    image = args.image.resolve()
+    deadline = time.monotonic() + WAIT
+    if args.detach:
+        release_image(image, deadline)
+        return 0
+    # hdiutil create can return with its write-once image still registered. Waiting
+    # on a lock alone cannot release an attachment that needs to be ejected.
+    detach_image(image, deadline)
+    # hdiutil's reader takes a shared lock. Retain ours from successful probe
+    # through verify and attach to keep another process from taking it exclusively.
+    attach_status = 0
+    with image_lock(image, fcntl.LOCK_SH, deadline):
+        print(f"Verifying {image}", flush=True)
+        verify_status = hdiutil("verify", image).returncode
+        if verify_status == 0 and args.attach:
+            attach_status = hdiutil("attach", image, "-readonly", "-nobrowse", "-mountpoint", args.attach).returncode
+    if verify_status:
+        print(f"hdiutil could not verify the image; open by:\n{holders(image)}", file=sys.stderr, flush=True)
+        return verify_status
+    if attach_status:
+        # A failed mount can still have attached the device. Release our shared
+        # lock before cleanup, and let the caller handle the mount directory.
+        release_image(image, deadline)
+    return attach_status
 
 
 if __name__ == "__main__":

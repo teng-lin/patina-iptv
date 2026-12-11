@@ -9,9 +9,11 @@ for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_APP_PASSWORD; do
     exit 1
   fi
 done
+dmg="$PWD/dist/Patina-$VERSION-macos-arm64.dmg"
 mount=$(mktemp -d "${RUNNER_TEMP:-$PWD/target}/patina-smoke.XXXXXX")
-hdiutil attach "$PWD/dist/Patina-$VERSION-macos-arm64.dmg" -readonly -nobrowse -mountpoint "$mount"
-trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+trap 'rmdir "$mount"' EXIT
+python3 tools/ci/verify-macos-dmg.py --attach "$mount" "$dmg"
+trap 'python3 tools/ci/verify-macos-dmg.py --detach "$dmg" && rmdir "$mount" || exit 1' EXIT
 app="$mount/Patina.app"
 codesign --verify --deep --strict "$app"
 python3 tools/ci/check-notices.py "$app" mpv-runtime/components.json
