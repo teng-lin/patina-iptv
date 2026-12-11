@@ -185,6 +185,8 @@ fn library_from_0_1_8(path: &Path) {
     conn.pragma_update(None, "foreign_keys", false).unwrap();
     conn.execute_batch(&format!(
         "DELETE FROM schema_migrations WHERE version>=28;
+         DROP TABLE catalog_group_order;
+         DROP INDEX groups_by_source_position;
          DROP TABLE sports_fixture_approvals;
          DROP TABLE sports_reminder_deliveries;
          DROP TABLE sports_reminders;

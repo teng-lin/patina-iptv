@@ -8,7 +8,7 @@ use iptv_providers::model::{Channel, Group, Series, Source, VodItem};
 use iptv_providers::{ContentId, GroupId, SecretUrl};
 use rusqlite::types::Value;
 
-use crate::catalog::{self, DELETE_CATALOG};
+use crate::catalog::{self, DELETE_CATALOG, GroupOrder, GroupOrderKey};
 use crate::catalog_stage::{CatalogStage, STAGE_TABLES};
 use crate::replacement::{
     self, ChannelCursor, Meter, Progress, Step, channel_slice_end, delete_some,
@@ -119,7 +119,12 @@ enum Phase {
     Index {
         after: Option<ChannelCursor>,
     },
+    GroupOrder(GroupOrder, Option<GroupOrderKey>),
     Commit,
+}
+
+impl Phase {
+    const BEGIN_GROUP_ORDER: Self = Self::GroupOrder(GroupOrder::Prune, None);
 }
 
 /// A catalog replacement that runs until a row budget is spent and is
@@ -363,6 +368,7 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
                     after,
                 } => self.insert(meter, part, at, member, after)?,
                 Phase::Index { after } => self.index(meter, after)?,
+                Phase::GroupOrder(order, after) => self.update_group_order(meter, order, after)?,
                 Phase::Commit => return self.commit().map(Step::Done),
             }
         }
@@ -492,7 +498,7 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
             } else if store.fts_index {
                 Phase::Index { after: None }
             } else {
-                Phase::Commit
+                Phase::BEGIN_GROUP_ORDER
             }
         };
         match &self.input {
@@ -618,7 +624,7 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
         let conn = &self.store().conn;
         if meter.unlimited() && after.is_none() {
             search::index_source(conn, true, source)?;
-            self.phase = Phase::Commit;
+            self.phase = Phase::BEGIN_GROUP_ORDER;
             return Ok(());
         }
         match channel_slice_end(conn, source.0, after, meter.limit())? {
@@ -627,7 +633,29 @@ impl<'a, S: BorrowMut<Store>> CatalogReplacement<'a, S> {
                 meter.spend(n.max(1));
                 self.phase = Phase::Index { after: Some(last) };
             }
-            None => self.phase = Phase::Commit,
+            None => self.phase = Phase::BEGIN_GROUP_ORDER,
+        }
+        Ok(())
+    }
+
+    fn update_group_order(
+        &mut self,
+        meter: &mut Meter,
+        order: GroupOrder,
+        after: Option<GroupOrderKey>,
+    ) -> Result<()> {
+        let source = self.source;
+        let (next, written) =
+            order.update(&self.store().conn, source, after.as_ref(), meter.limit())?;
+        if next.is_some() {
+            meter.spend(meter.take(usize::MAX));
+            self.phase = Phase::GroupOrder(order, next);
+        } else {
+            meter.spend(written);
+            self.phase = match order {
+                GroupOrder::Prune => Phase::GroupOrder(GroupOrder::Append, None),
+                GroupOrder::Append => Phase::Commit,
+            };
         }
         Ok(())
     }

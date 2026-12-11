@@ -561,6 +561,8 @@ http://streams.example.com/56789.ts\n\
         db.pragma_update(None, "foreign_keys", false).unwrap();
         db.execute_batch(&format!(
             "DELETE FROM schema_migrations WHERE version>=27;
+             DROP TABLE catalog_group_order;
+             DROP INDEX groups_by_source_position;
              DROP TABLE sports_fixture_approvals;
              DROP TABLE sports_reminder_deliveries;
              DROP TABLE sports_reminders;

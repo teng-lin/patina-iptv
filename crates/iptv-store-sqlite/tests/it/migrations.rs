@@ -40,6 +40,26 @@ fn latest_snapshot_is_the_fresh_schema() {
 }
 
 #[test]
+fn upgrading_keeps_the_existing_guide_group_order_through_the_next_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("guide-group-order.db");
+    build_old_file(&path, HISTORY.iter().find(|v| v.version == 33).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute("UPDATE group_overlays SET position=NULL", [])
+        .unwrap();
+    drop(conn);
+    let mut store = Store::open(&path).unwrap();
+
+    let initial = store.guide_groups(SRC).unwrap();
+    let mut refreshed = store.groups(SRC, Some(ContentKind::Live)).unwrap();
+    refreshed.reverse();
+    store
+        .replace_catalog(SRC, &refreshed, &[], &[], &[])
+        .unwrap();
+    assert_eq!(store.guide_groups(SRC).unwrap(), initial);
+}
+
+#[test]
 fn guide_preferences_survive_reopening_a_v21_store() {
     use iptv_core::organization::Sort;
     use iptv_library::OrganizationScope;
@@ -1202,6 +1222,45 @@ const HISTORY: &[Version] = &[
             "data_v31.sql",
             "data_v32.sql",
             "data_v33.sql",
+        ],
+    },
+    Version {
+        version: 34,
+        data: &[
+            "data_v1.sql",
+            "data_v2.sql",
+            "data_v3.sql",
+            "data_v4.sql",
+            "data_v5.sql",
+            "data_v6.sql",
+            "data_v7.sql",
+            "data_v8.sql",
+            "data_v9.sql",
+            "data_v10.sql",
+            "data_v11.sql",
+            "data_v12.sql",
+            "data_v13.sql",
+            "data_v14.sql",
+            "data_v15.sql",
+            "data_v16.sql",
+            "data_v17.sql",
+            "data_v18.sql",
+            "data_v19.sql",
+            "data_v20.sql",
+            "data_v21.sql",
+            "data_v22.sql",
+            "data_v23.sql",
+            "data_v24.sql",
+            "data_v25.sql",
+            "data_v26.sql",
+            "data_v27.sql",
+            "data_v28.sql",
+            "data_v29.sql",
+            "data_v30.sql",
+            "data_v31.sql",
+            "data_v32.sql",
+            "data_v33.sql",
+            "data_v34.sql",
         ],
     },
 ];
