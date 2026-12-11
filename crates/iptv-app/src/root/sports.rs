@@ -18,7 +18,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::i18n::tr;
 use crate::root::sports_tune::{
-    SportsPlaybackAction, can_add_to_multiview, cancel as cancel_playback, playing_action, select,
+    SportsPlaybackAction, can_add_to_multiview, cancel as cancel_playback, playing_action,
     select_multiview,
 };
 use crate::stores::sports::{
@@ -78,11 +78,24 @@ pub(crate) fn visible(ui: Owner) -> bool {
         && crate::root::chrome::mode(ui) == crate::ViewMode::Guide
 }
 
+/// Back from full screen: to the Sports hub, with the video carrying on
+/// in its preview, while the hub is open or a game started from it plays
+/// (`sports_watch`). The hub focuses the game playing.
 pub(crate) fn restore_preview(ui: Owner) -> bool {
-    if !store(ui).is_some_and(|store| store.is_open()) {
+    let Some(store) = store(ui) else {
         return false;
+    };
+    let playing = crate::root::sports_watch::returns_to_hub(ui);
+    if !store.is_open() {
+        if playing.is_none() || !offered(ui) {
+            return false;
+        }
+        open(ui);
     }
     restore_preview_mode(ui);
+    if let Some(event) = playing {
+        store.focus_event(None, &event);
+    }
     true
 }
 
@@ -284,13 +297,14 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             };
             let choice = find_choice(index, &option);
             if watch_enabled && let Some(choice) = choice {
-                select(
+                crate::root::sports_watch::watch(
                     ui,
                     choice,
                     match action {
                         PlaybackIntent::Live => SportsPlaybackAction::WatchLive,
                         PlaybackIntent::StartOver => SportsPlaybackAction::StartOver,
                     },
+                    crate::root::sports_watch::From::Hub,
                     rejected,
                 );
             } else {
@@ -396,6 +410,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         open_guide: Rc::new(move || crate::root::search::close(ui)),
         dismiss: Rc::new(move |option| {
+            // "Not this game" also takes back a Yes given on this TV.
+            crate::root::sports_watch::unconfirm(ui, &option.event, &option.channel);
             let runtime = Rc::clone(&dismiss_runtime);
             let choice = find_choice(index, &option);
             Box::pin(async move {
@@ -405,6 +421,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     false
                 }
             })
+        }),
+        confirmed: Rc::new(move |option| {
+            crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
         }),
         refresh_guide: Rc::new(move || {
             if !iptv_runtime::data::update_guide_now(&guide_runtime, Box::new(|| {})) {
@@ -446,6 +465,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }),
         organization: None,
+        watch: Rc::new(move |option, action| {
+            watch_now(ui, owner, index, watch_enabled, option, action);
+        }),
+        open_panel: Rc::new(move |panel| crate::root::menu::open_sports(ui, panel)),
+        close_panel: Rc::new(move || crate::root::menu::close_sports(ui)),
         fullscreen: Rc::new(move || {
             if untracked(|| crate::root::player::can_return(ui)) {
                 cancel_playback(ui);
@@ -473,6 +497,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let store = SportsStore::new(hooks, now, today, window);
     owner.with(|value| *value = Some(store));
     provide_context(store);
+    // After the store: the games over video read it.
+    crate::root::sports_watch::provide(ui);
     effect({
         let runtime = Rc::clone(&runtime);
         move || {
@@ -749,6 +775,10 @@ fn publish_snapshot(
             in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
             start_over: watch_enabled && runtime.sports_can_start_over(choice, now),
             dismissible: choice.can_dismiss(),
+            number: runtime
+                .sports_option_current_row(choice)
+                .map(|row| runtime.schedule().channel_number(row)),
+            listing: choice.listing_title().map(str::to_owned),
         })
         .collect();
     store.publish(Some(Snapshot {
@@ -779,6 +809,16 @@ fn publish_snapshot(
             })
             .collect(),
         follows: snapshot.follows.clone(),
+        directory: iptv_core::sports::leagues::LEAGUES
+            .iter()
+            .map(|league| iptv_core::sports::LeagueKey(league.key.to_owned()))
+            .filter(|league| iptv_runtime::sports::league_enabled(&league.0))
+            .map(|league| {
+                let teams = iptv_runtime::sports::listed_teams(&league);
+                (league, teams)
+            })
+            .filter(|(_, teams)| !teams.is_empty())
+            .collect(),
     }));
     index.set(Some(Rc::new(snapshot)));
 }
@@ -824,6 +864,72 @@ fn apply_reminder_edit(
             crate::kit::toast::notify(message);
         }
     }
+}
+
+/// The published choice behind `option`, with its evidence, for
+/// admission (`sports_tune`). None once a newer snapshot dropped it.
+pub(crate) fn choice_for(ui: Owner, option: &WatchOption) -> Option<SportsOption> {
+    let SearchIndex(index) = ui.run(use_context::<SearchIndex>)?;
+    untracked(|| find_choice(index, option))
+}
+
+/// Watches a panel's channel row full screen at once, through the one
+/// path a game takes (`sports_watch`): a verified airing goes through the
+/// Sports admission; a channel that may be showing the game tunes like any
+/// Live TV channel, PIN and all, and the "Is this…?" card asks about it.
+fn watch_now(
+    ui: Owner,
+    owner: Stored<Option<SportsStore>>,
+    index: Signal<Option<Rc<SportsSnapshot>>>,
+    watch_enabled: bool,
+    option: WatchOption,
+    action: PlaybackIntent,
+) {
+    use crate::root::sports_watch::{From, watch, watch_possible};
+    let Some(choice) = find_choice(index, &option).filter(|_| watch_enabled) else {
+        return;
+    };
+    if option.status == WatchStatus::Confirmed || action == PlaybackIntent::StartOver {
+        let key = option.event.clone();
+        watch(
+            ui,
+            choice,
+            match action {
+                PlaybackIntent::Live => SportsPlaybackAction::WatchLive,
+                PlaybackIntent::StartOver => SportsPlaybackAction::StartOver,
+            },
+            From::Panel,
+            move || {
+                if let Some(Some(store)) = owner.try_with(|value| *value) {
+                    store.show_details(key, true);
+                    store.reload();
+                }
+            },
+        );
+        return;
+    }
+    watch_possible(ui, option, From::Panel);
+}
+
+/// Opens a game's panel over whatever is showing, video included. Returns
+/// `false` when Sports is off or the game is no longer listed.
+///
+/// The full-screen Sports controls call this for the playing game.
+pub(crate) fn open_game_panel(ui: Owner, event: &EventKey) -> bool {
+    let Some(store) = store(ui) else {
+        return false;
+    };
+    if store.event(event).is_none() {
+        return false;
+    }
+    crate::root::menu::open_sports(
+        ui,
+        iptv_presentation::sports::Panel::Game {
+            event: event.clone(),
+            team: None,
+        },
+    );
+    crate::root::menu::is_menu_open(ui)
 }
 
 fn find_choice(

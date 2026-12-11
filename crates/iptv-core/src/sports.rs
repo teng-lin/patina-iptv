@@ -1,5 +1,6 @@
 //! Sports fixtures and local airing evidence. Hosts own provider requests and playback admission.
 
+pub mod confirmations;
 pub mod editions;
 mod evidence;
 pub mod identity;
@@ -9,7 +10,7 @@ pub mod reminders;
 
 pub use evidence::{
     Access, AiringIdentity, AiringKind, Evidence, FIXTURE_AIRING_TOLERANCE_SECONDS, StationTrust,
-    TimingTrust, classify, classify_fixture_airing,
+    TimingTrust, classify, classify_fixture_airing, kickoff_aligned,
 };
 
 /// Patina's identity for one fixture, stable across verified corrections.

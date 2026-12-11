@@ -98,6 +98,19 @@ fn fullscreen_timeout_ms(s: &Settings, form_factor: FormFactor) -> u64 {
     }
 }
 
+/// `guide.switch_delay`, in ms: how long a choice waits before it tunes,
+/// so a quick run of choices tunes only the last.
+fn switch_delay(s: &Settings) -> u64 {
+    s.duration_ms(keys::SWITCH_DELAY, &iptv_settings::Target::Global)
+        .max(0) as u64
+}
+
+/// The switch delay a choice in the guide waits ([`Policy::delay_ms`]):
+/// a game chosen in the Sports hub waits the same (`sports_tune`).
+pub(crate) fn switch_delay_ms(owner: Owner) -> u64 {
+    switch_delay(&crate::wiring::settings_wiring::read(owner))
+}
+
 fn policy(owner: Owner, surface: Option<Surface>) -> Policy {
     let s = crate::wiring::settings_wiring::read(owner);
     let at = &iptv_settings::Target::Global;
@@ -110,7 +123,7 @@ fn policy(owner: Owner, surface: Option<Surface>) -> Policy {
         autoplay: surface != Some(Surface::Player)
             && s.bool(keys::AUTOPLAY, at)
             && autoplay_supported(host),
-        delay_ms: s.duration_ms(keys::SWITCH_DELAY, at).max(0) as u64,
+        delay_ms: switch_delay(&s),
         fullscreen_ms: if surface == Some(Surface::Player) {
             0
         } else {

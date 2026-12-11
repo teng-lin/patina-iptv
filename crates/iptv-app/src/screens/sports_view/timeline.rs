@@ -11,8 +11,8 @@ use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::event_time;
-use crate::stores::sports::{Pane, SportsStore};
-use crate::theme::BRIGHT_TEXT;
+use crate::stores::sports::{Pane, SportsControl, SportsStore};
+use crate::theme::{BRIGHT_TEXT, with_alpha};
 
 const TEAM_WIDTH: f32 = 310.0;
 const MAX_TEAM_WIDTH_FRACTION: f32 = 0.48;
@@ -21,6 +21,8 @@ const VIEW_SECONDS: f32 = 4.0 * 60.0 * 60.0;
 const TICK_STEP: i64 = 30 * MINUTE;
 const TICK_LABEL_WIDTH: f32 = 72.0;
 const DRAG_SLOP: f32 = 8.0;
+/// A game narrower than this on screen shows as an edge chip.
+const CHIP_BELOW: f32 = 150.0;
 const WHEEL_PAD: f32 = 20_000.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,17 +38,42 @@ struct TeamRow {
     initials: Option<String>,
     cells: Vec<Cell>,
     lanes: usize,
+    /// A team with no game in view: its bye week.
+    bye: bool,
+    /// The nearest game before and after the visible hours (or too narrow
+    /// to read), shown as a chip at that edge.
+    chips: [Option<Event>; 2],
 }
 
 impl TeamRow {
-    fn build(store: SportsStore, events: &[Event]) -> Vec<Self> {
+    /// `shown` says whether a game is wide enough on screen to read; the
+    /// others become chips at the edge nearer them (`middle` divides).
+    fn build(
+        store: SportsStore,
+        events: &[Event],
+        byes: &[iptv_core::sports::Team],
+        shown: impl Fn(&Event) -> bool,
+        middle: i64,
+    ) -> Vec<Self> {
         store
-            .rows(events)
+            .rows(events, byes)
             .into_iter()
             .map(|row| {
+                let bye = row.is_bye();
+                let (visible, hidden): (Vec<&Event>, Vec<&Event>) =
+                    row.events.iter().copied().partition(|event| shown(event));
+                let before = hidden
+                    .iter()
+                    .filter(|event| event.interval.is_some_and(|i| i.start() < middle))
+                    .max_by_key(|event| event.interval.map(Interval::start))
+                    .map(|event| (*event).clone());
+                let after = hidden
+                    .iter()
+                    .filter(|event| event.interval.is_some_and(|i| i.start() >= middle))
+                    .min_by_key(|event| event.interval.map(Interval::start))
+                    .map(|event| (*event).clone());
                 let mut ends = Vec::new();
-                let cells = row
-                    .events
+                let cells = visible
                     .into_iter()
                     .enumerate()
                     .map(|(at, event)| {
@@ -71,6 +98,8 @@ impl TeamRow {
                     initials: row.team.map(|team| team.initials.clone()),
                     cells,
                     lanes,
+                    bye,
+                    chips: [before, after],
                 }
             })
             .collect()
@@ -120,6 +149,16 @@ impl Viewport {
 
     fn scale(self) -> f32 {
         self.width.get() / VIEW_SECONDS
+    }
+
+    /// The instant `x` points into the visible hours.
+    fn instant_at(self, x: f32) -> i64 {
+        self.projection.with(|projection| {
+            let scale = self.scale().max(f32::EPSILON);
+            projection
+                .instant(((self.offset.get() + x) / scale) as i64)
+                .unwrap_or_else(|| projection.window().start())
+        })
     }
 
     fn position(self, at: i64) -> Option<f32> {
@@ -176,21 +215,31 @@ pub(super) fn grid(
         })
     });
     let viewport = Viewport::new(projection, size);
+    let byes = computed(move || group.with(|group| store.byes(group)));
     let rows = computed(move || {
         let width = viewport.width.get();
         let gap = size.of(look::CELL_GAP);
-        events.with(|events| {
-            let visible = events
+        let readable = size.of(CHIP_BELOW);
+        let events = events.with(|events| {
+            events
                 .iter()
-                .filter(|event| {
-                    event.interval.map_or(width / 3.0 > gap, |interval| {
-                        viewport.timed_cell(interval, width, gap).1 > 0.0
-                    })
-                })
+                .filter(|event| event.interval.is_some() || width / 3.0 > gap)
                 .cloned()
-                .collect::<Vec<_>>();
-            TeamRow::build(store, &visible)
-        })
+                .collect::<Vec<_>>()
+        });
+        let middle = viewport.instant_at(width / 2.0);
+        // The focused game stays a cell, however little of it shows.
+        let focused = store.focus().event;
+        let shown = |event: &Event| {
+            Some(&event.key) == focused.as_ref()
+                || event.interval.is_none_or(|interval| {
+                    // A short game that shows whole stays a cell.
+                    let whole = interval.duration() as f32 * viewport.scale() - gap;
+                    let seen = viewport.timed_cell(interval, width, gap).1;
+                    seen > 0.0 && seen + 1.0 >= readable.min(whole)
+                })
+        };
+        byes.with(|byes| TeamRow::build(store, &events, byes, shown, middle))
     });
     let list_ref = element_ref();
     let previous = stored(None);
@@ -510,6 +559,11 @@ fn team_row(
 ) -> View {
     let key = row.key.clone();
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
+    let (bye, chips, chip_row) = (row.bye, row.chips.clone(), row.key.clone());
+    let bye_team = match &row.key {
+        RowKey::Team(team) => Some(team.clone()),
+        _ => None,
+    };
     let name = row.name;
     let team = stored(match &row.key {
         RowKey::Team(team) => Some(team.clone()),
@@ -606,7 +660,167 @@ fn team_row(
                         index,
                         cell,
                     )
+                }))
+                .child(bye.then(|| bye_cell(store, kit, touch, size, selected, bye_team.clone())))
+                .child(chips.iter().any(Option::is_some).then(|| {
+                    // Chips sit at the row's ends, over its first lane.
+                    let [before, after] = chips;
+                    let end = |event: Option<Event>, after: bool| match event {
+                        Some(event) => {
+                            edge_chip(store, kit, touch, size, chip_row.clone(), event, after)
+                        }
+                        None => view(),
+                    };
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .w(move || px(viewport.width.get()))
+                        .h(move || px(size.whole(ROW)))
+                        .px(move || size.px(4.0))
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .child(end(before, false))
+                        .child(end(after, true))
                 })),
+        )
+}
+
+/// A bye week's row: a transparent cell with an ink-alt outline saying
+/// so, and when the team plays next.
+fn bye_cell(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    row_selected: Memo<bool>,
+    team: Option<TeamKey>,
+) -> View {
+    let team = stored(team);
+    let focused = computed(move || {
+        row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
+    });
+    let words = move || {
+        team.with(|team| {
+            team.as_ref()
+                .map_or_else(|| tr("Bye week").to_owned(), |team| store.bye_text(team))
+        })
+    };
+    let inset = move || px(((size.whole(ROW) - size.whole(look::CELL_H)) / 2.0).floor());
+    view()
+        .test_id("sports-bye")
+        .role(AccessibilityRole::Button)
+        .label(words)
+        .accessibility_state(move || AccessibilityState {
+            selected: focused.get(),
+            ..Default::default()
+        })
+        .absolute()
+        .top(inset)
+        .bottom(inset)
+        .left(move || size.px(4.0))
+        .right(move || size.px(4.0))
+        .px(move || size.px(12.0))
+        .justify_center()
+        .rounded(move || size.px(look::CELL_RADIUS))
+        .border(px(1.0))
+        .border_color(move || {
+            if focused.get() {
+                rgb(crate::theme::FOCUSED_CELL)
+            } else {
+                rgb(kit.with_theme(|t| t.background.alt))
+            }
+        })
+        .bg(move || {
+            if focused.get() {
+                rgba(with_alpha(crate::theme::FOCUSED_CELL, 0xFF))
+            } else {
+                rgba(0)
+            }
+        })
+        .on_press(move || {
+            touch.notify();
+            if let Some(team) = team.with(|team| team.clone()) {
+                store.activate_team(&team);
+            }
+        })
+        .child(
+            text(words)
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_overflow(nsh_core::EllipsizeMode::Tail)
+                .text_size(move || size.text_px(RULER))
+                .text_color(move || {
+                    if focused.get() {
+                        rgb(crate::theme::FOCUSED_TEXT)
+                    } else {
+                        rgba(
+                            look::colors(
+                                Look::Rest,
+                                false,
+                                &kit.with_theme(|t| t.guide()),
+                                0,
+                                None,
+                            )
+                            .1,
+                        )
+                    }
+                }),
+        )
+}
+
+/// A game outside the visible hours, at that edge: "Sun 4:05 PM ›". A
+/// press focuses it and brings it into view.
+fn edge_chip(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    row: RowKey,
+    event: Event,
+    after: bool,
+) -> View {
+    let when = event.interval.map_or_else(String::new, |interval| {
+        let start = interval.start();
+        let today = crate::kit::clock::date_only(store.now());
+        let date = crate::kit::clock::date_only(start);
+        let time = crate::kit::clock::time_only(start);
+        if date == today {
+            time
+        } else {
+            format!("{date} {time}")
+        }
+    });
+    let label = if after {
+        format!("{when} ›")
+    } else {
+        format!("‹ {when}")
+    };
+    let spoken = format!("{} · {when}", super::display_title(store, &event));
+    let key = event.key.clone();
+    view()
+        .test_id("sports-edge-chip")
+        .role(AccessibilityRole::Button)
+        .label(spoken)
+        .h(move || px(size.whole(look::CELL_H)))
+        .px(move || size.px(10.0))
+        .justify_center()
+        .rounded(move || size.px(look::CELL_RADIUS))
+        .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
+        .on_press(move || {
+            touch.notify();
+            if store.focus_event(Some(&row), &key) {
+                store.control(SportsControl::Next(key.clone()));
+            }
+        })
+        .child(
+            text(label)
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_size(move || size.text_px(crate::kit::fonts::CAPTION))
+                .text_color(rgb(crate::theme::LIST_TEXT)),
         )
 }
 
@@ -702,7 +916,7 @@ fn game(
     let press = move || click(store, touch, &row, &key);
     let options = move || {
         touch.notify();
-        if store.focus_event(&context_row, &event_for_menu) {
+        if store.focus_event(Some(&context_row), &event_for_menu) {
             store.show_details(event_for_menu.clone(), false);
         }
     };
@@ -727,7 +941,7 @@ fn game(
         .bg(move || rgba(color.get().0))
         .on_mouse_enter(move |_: &MouseEvent| {
             if matches!(store.pane(), Pane::Grid) {
-                store.focus_event(&hover_row, &hover_key);
+                store.focus_event(Some(&hover_row), &hover_key);
             }
         })
         .on_press(press)
@@ -760,7 +974,7 @@ fn game(
 
 fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     touch.notify();
-    if store.focus_event(row, key) {
+    if store.focus_event(Some(row), key) {
         store.activate_focused();
     }
 }

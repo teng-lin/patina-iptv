@@ -51,6 +51,10 @@ pub enum Icon {
     ChannelNext,
     /// Skip to the previous channel (|◀, as Ch−).
     ChannelPrevious,
+    /// Two screens side by side on one stand, the left one live (a filled
+    /// dot): the live games strip (Sports). Patina's own drawing, unlike
+    /// multiview's four tiles.
+    LiveGames,
 }
 
 const SEARCH: &str = "<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5.5 5.5'/>";
@@ -157,6 +161,11 @@ fn body(icon: Icon) -> &'static str {
         }
         Icon::ChannelPrevious => {
             "<path fill='currentColor' stroke='none' d='M6 6h2v12H6zM9.5 12L18 6v12z'/>"
+        }
+        Icon::LiveGames => {
+            "<rect x='2' y='5' width='9' height='11' rx='1.5'/><rect x='13' y='5' width='9' height='11' rx='1.5'/>\
+             <path d='M8 20h8M12 16v4'/>\
+             <circle fill='currentColor' stroke='none' cx='6.5' cy='10.5' r='1.6'/>"
         }
     }
 }

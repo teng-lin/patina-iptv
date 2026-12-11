@@ -34,6 +34,7 @@ pub(crate) mod settings_screen;
 pub(crate) mod shared;
 pub(crate) mod sports;
 pub(crate) mod sports_tune;
+pub(crate) mod sports_watch;
 pub(crate) mod updates;
 pub(crate) mod vod;
 pub(crate) mod wizard;

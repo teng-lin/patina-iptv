@@ -241,16 +241,107 @@ iptv-runtime/src/recordings/shared.rs	worker refused source
 iptv-runtime/src/recordings/shared.rs	worker reply received
 # Markup: icons drawn as SVG.
 iptv-app/src/kit/content_image.rs	data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M3 12h18M12 3v18M5.6 5.6c6.1 1 11.8 6.7 12.8 12.8M18.4 5.6c-1 6.1-6.7 11.8-12.8 12.8'/>
+
+
+
+
+
+
+
+# (store_service open_store); its sliced publishes refuse with store errors
+# A host-kept store (the browser's) fails to open as the native store does
+# Data directory initialization logs the cause and shows a generic storage notice.
+# File-writer replies stay inside the runtime (settings, last-channel, teardown).
+# HTTP protocol header name, never a display label.
+# Inline recording action dispatch keys; labels are translated in rows.rs.
+# Internal staged-evidence read failures become typed inspection errors.
+# Internal store refusal classes: the shell logs the reason and presents a
+# Native repair cache adapter errors become portable Storage; never rendered verbatim.
+# Only the thread-affinity assertion uses these operation names; they never
+# Original SVG icon geometry.
+# Original recording status drawings, not text.
+# Persistence Display text is diagnostic only: settings::set logs SaveError and
+# Physical keyboard code prefixes used by the Android remote decoder.
+# Probe errors become typed inspection failures before reaching the UI.
+# Reasons and marks kept for the log, and messages for the platform.
+# Retiring earlier versions' login and wake registrations: their identities.
+# Sleep inhibitors while recording: D-Bus methods and the reasons the OS shows.
+# The debug overlay (IPTV_DEBUG).
+# The product's name and its files.
+# VOD native reasons are replaced with shell-owned translated messages; headers are wire names.
+# What an edit or an effect is called in the log.
+# emits typed SettingsSaveFailed; the shell translates both publication outcomes.
+# enter a result, RuntimeEvent, or visible notice.
+# is only logged.
+# that imports and guide updates turn into typed failures; the restored size
+# translated generic edit failure; a superseded guide reply is never displayed.
+iptv-app/src/guide/header.rs	keys {} · {} µs (max {})
+iptv-app/src/host/backup_documents.rs	Patina.patinabackup
+iptv-app/src/host/library_key.rs	locked Secret Service keyring for a new library
+iptv-app/src/host/library_key.rs	no Secret Service keyring for a new library
+iptv-app/src/host/native/android_transport.rs	Playback transport unavailable
+iptv-app/src/host/native/credential_key.rs	Patina catalog key
+iptv-app/src/host/native/credential_key.rs	cannot inspect existing database
+iptv-app/src/host/native/credential_key.rs	cannot lock the credential broker
+iptv-app/src/host/native/credential_key.rs	database key is missing from the platform credential broker
+iptv-app/src/host/native/credential_key.rs	no platform credential broker for this target
+iptv-app/src/host/native/credential_key.rs	platform credential broker could not be opened
+iptv-app/src/host/native/credential_key.rs	platform credential broker could not save the database key
+iptv-app/src/host/native/credential_key.rs	platform credential broker is locked or unavailable
+iptv-app/src/host/native/credential_key.rs	platform database key has an invalid encoding
+iptv-app/src/host/native/credential_key.rs	platform database key has an invalid length
+iptv-app/src/host/native/credential_key.rs	secure random generator failed
+iptv-app/src/host/native/credential_key.rs	synthetic database key was not installed
+iptv-app/src/host/native/credential_key/android.rs	Android Keystore is unavailable
+iptv-app/src/host/native/credential_key/file_key.rs	secure random generator failed
+iptv-app/src/host/native/keep_awake.rs	Close
+iptv-app/src/host/native/keep_awake.rs	Inhibit
+iptv-app/src/host/native/keep_awake.rs	Patina
+iptv-app/src/host/native/keep_awake.rs	Patina is recording a TV program
+iptv-app/src/host/native/keep_awake.rs	PreventUserIdleSystemSleep
+iptv-app/src/host/native/keep_awake.rs	Recording a TV program
+iptv-app/src/host/native/platform_data.rs	Android host has not initialized private storage
+iptv-app/src/host/native/platform_data.rs	App data base must be an absolute directory; refusing temporary storage
+iptv-app/src/host/native/platform_data.rs	Could not exclude private storage from OS backup
+iptv-app/src/host/native/platform_data.rs	Expected absolute files directory
+iptv-app/src/host/native/platform_data.rs	Files directory changed in one process
+iptv-app/src/host/native/platform_data.rs	Library/Application Support/iptv-rs
+iptv-app/src/host/native/platform_data.rs	Patina
+iptv-app/src/host/native/platform_data.rs	Storage path is not UTF-8
+iptv-app/src/host/native/recording_host/startup.rs	Library/LaunchAgents/com.hantekllc.patina.recorder.plist
+iptv-app/src/host/native/recording_host/startup.rs	Patina Recorder
+iptv-app/src/host/native/recording_host/startup.rs	\n$ErrorActionPreference = 'Stop'\ntry {\n    $scheduler = New-Object -ComObject 'Schedule.Service'\n    $scheduler.Connect()\n    $folder = $scheduler.GetFolder('\\')\n    try {\n        $folder.DeleteTask($env:PATINA_RECORDING_TASK, 0)\n    } catch {\n        $failure = $_.Exception\n        while ($null -ne $failure.InnerException) { $failure = $failure.InnerException }\n        if ($failure.HResult -ne -2147024894) { throw }\n    }\n    exit 0\n} catch { exit 1 }\n
+iptv-app/src/host/native/recording_host/windows.rs	Patina
+iptv-app/src/host/playlist_files/android.rs	the document could not be opened
+iptv-app/src/host/playlist_files/android.rs	the document host is unavailable
+iptv-app/src/host/web.rs	this device has no key store
+iptv-app/src/host/web/store.rs	stored chunk {index} is missing
+iptv-app/src/host/web/store.rs	the TV's storage could not be read
+iptv-app/src/host/web/store.rs	{size} bytes restored
+iptv-app/src/kit/fonts.rs	the page's
+iptv-app/src/kit/startup.rs	guide shown
+iptv-app/src/kit/ui_kit.rs	<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M15 4.5L7.5 12l7.5 7.5'/></svg>
+iptv-app/src/kit/ui_kit.rs	Patina
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5.5 5.5'/>
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='3.5'/><path d='M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8'/>
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='6' fill='currentColor' stroke='none'/>
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='8'/><circle cx='12' cy='12' r='3' fill='currentColor'/>
 iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M12 11v6'/><circle fill='currentColor' stroke='none' cx='12' cy='7.5' r='1.3'/>
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M12 6v6l4 2'/>
+iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M3 12h18M12 3v18M5.6 5.6c6.1 1 11.8 6.7 12.8 12.8M18.4 5.6c-1 6.1-6.7 11.8-12.8 12.8'/>
 iptv-app/src/kit/ui_kit/icons.rs	<circle fill='currentColor' stroke='none' cx='5' cy='12' r='2'/><circle fill='currentColor' stroke='none' cx='12' cy='12' r='2'/><circle fill='currentColor' stroke='none' cx='19' cy='12' r='2'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M7 9V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2'/><rect x='3' y='9' width='14' height='11' rx='2'/><path d='M3 13h14'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3L2 21h20zM12 9v5'/><circle cx='12' cy='17.5' r='1' fill='currentColor'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3a9 9 0 1 1-8.5 6'/><path d='M10 8.5v7l5.5-3.5z'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M3 4h18v5H3zM5 9v11h14V9m-9 5h4'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M3 7.5V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4'/><path d='M3 11a9 9 0 0 1 9 9M3 15.5a4.5 4.5 0 0 1 4.5 4.5'/><circle cx='3' cy='20' r='1.25' fill='currentColor' stroke='none'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M7 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/><path fill='currentColor' stroke-width='1' d='M12 14l5 6.5H7z'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 12l5 5L20 6'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 6h16M4 12h11M4 18h6'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M6 6l12 12M18 6L6 18'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M7 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/><path fill='currentColor' stroke-width='1' d='M12 14l5 6.5H7z'/>
+iptv-app/src/kit/ui_kit/icons.rs	<path d='M7 9V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2'/><rect x='3' y='9' width='14' height='11' rx='2'/><path d='M3 13h14'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M8 6.5h13M8 12h13M8 17.5h13'/><circle fill='currentColor' stroke='none' cx='4' cy='6.5' r='1.3'/><circle fill='currentColor' stroke='none' cx='4' cy='12' r='1.3'/><circle fill='currentColor' stroke='none' cx='4' cy='17.5' r='1.3'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path fill='currentColor' d='M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z'/>
@@ -265,146 +356,25 @@ iptv-app/src/kit/ui_kit/icons.rs	<path fill='currentColor' stroke='none' d='M7 4
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='2' y='4' width='20' height='16' rx='2'/><path d='M16 15L9 8M9 13V8h5'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='2' y='4' width='20' height='16' rx='2'/><path d='M5 12h3l2-4 3 8 2-4h4'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='2' y='4' width='20' height='16' rx='2'/><rect x='12' y='11' width='8' height='7' rx='1' fill='currentColor'/>
+iptv-app/src/kit/ui_kit/icons.rs	<rect x='2' y='5' width='9' height='11' rx='1.5'/><rect x='13' y='5' width='9' height='11' rx='1.5'/><path d='M8 20h8M12 16v4'/><circle fill='currentColor' stroke='none' cx='6.5' cy='10.5' r='1.6'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='2.5' y='5' width='19' height='14' rx='2'/><path d='M6 11V8.5h3M18 13v2.5h-3'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M3 9h18M3 14.5h18M9 9v11M15 14.5V20'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='4' width='8' height='7' rx='1.5'/><rect x='13' y='4' width='8' height='7' rx='1.5'/><rect x='3' y='13' width='8' height='7' rx='1.5'/><rect x='13' y='13' width='8' height='7' rx='1.5'/>
-iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M7 12h3M12 12h5M7 15.5h7M16 15.5h1'/>
-iptv-app/src/kit/ui_kit/icons.rs	<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{}</svg>
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5.5 5.5'/>
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='3.5'/><path d='M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8'/>
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='8'/><circle cx='12' cy='12' r='3' fill='currentColor'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3a9 9 0 1 1-8.5 6'/><path d='M10 8.5v7l5.5-3.5z'/>
-iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='9' width='18' height='12' rx='1.5'/><path d='M3 9l2-6h17l-2 6M7 3l4 6M14 3l4 6M3 14h18'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='5' width='18' height='12' rx='2'/><path d='M8 21h8'/>
+iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='5' width='18' height='14' rx='2'/><path d='M7 12h3M12 12h5M7 15.5h7M16 15.5h1'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='7' width='13' height='13' rx='2'/><path d='M19 2v7M15.5 5.5h7'/>
 iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='7' width='18' height='13' rx='2'/><path d='M8 3l4 4 4-4'/>
+iptv-app/src/kit/ui_kit/icons.rs	<rect x='3' y='9' width='18' height='12' rx='1.5'/><path d='M3 9l2-6h17l-2 6M7 3l4 6M14 3l4 6M3 14h18'/>
+iptv-app/src/kit/ui_kit/icons.rs	<rect x='5' y='5' width='14' height='14' rx='1' fill='currentColor' stroke='none'/>
 iptv-app/src/kit/ui_kit/icons.rs	<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'>{body}</svg>
-iptv-app/src/kit/ui_kit.rs	<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M15 4.5L7.5 12l7.5 7.5'/></svg>
-# Persistence Display text is diagnostic only: settings::set logs SaveError and
-# emits typed SettingsSaveFailed; the shell translates both publication outcomes.
-# File-writer replies stay inside the runtime (settings, last-channel, teardown).
-iptv-runtime/src/file_writer.rs	could not write ({kind})
-iptv-runtime/src/file_writer.rs	written, but not synced ({kind})
-iptv-runtime/src/model.rs	Could not save settings ({kind})
-iptv-runtime/src/model.rs	Settings updated, but saving safely could not be confirmed ({kind})
-# Reasons and marks kept for the log, and messages for the platform.
-iptv-app/src/host/native/android_transport.rs	Playback transport unavailable
-iptv-app/src/host/library_key.rs	locked Secret Service keyring for a new library
-iptv-app/src/host/library_key.rs	no Secret Service keyring for a new library
-iptv-app/src/host/native/credential_key/file_key.rs	secure random generator failed
-iptv-app/src/host/native/credential_key.rs	cannot inspect existing database
-iptv-app/src/host/native/credential_key.rs	cannot lock the credential broker
-iptv-app/src/host/native/credential_key.rs	database key is missing from the platform credential broker
-iptv-app/src/host/native/credential_key.rs	no platform credential broker for this target
-iptv-app/src/host/native/credential_key.rs	platform credential broker could not be opened
-iptv-app/src/host/native/credential_key.rs	platform credential broker could not save the database key
-iptv-app/src/host/native/credential_key.rs	platform credential broker is locked or unavailable
-iptv-app/src/host/native/credential_key.rs	platform database key has an invalid encoding
-iptv-app/src/host/native/credential_key.rs	platform database key has an invalid length
-iptv-app/src/host/native/credential_key.rs	secure random generator failed
-iptv-app/src/host/native/credential_key.rs	synthetic database key was not installed
-iptv-app/src/host/native/credential_key/android.rs	Android Keystore is unavailable
-iptv-app/src/host/native/credential_key.rs	Patina catalog key
-iptv-app/src/host/web.rs	this device has no key store
-# Data directory initialization logs the cause and shows a generic storage notice.
-iptv-app/src/host/native/platform_data.rs	Android host has not initialized private storage
-iptv-app/src/host/native/platform_data.rs	App data base must be an absolute directory; refusing temporary storage
-iptv-runtime/src/storage.rs	App storage contains a reparse point
-iptv-runtime/src/storage.rs	App storage contains a symbolic link
-iptv-app/src/host/native/platform_data.rs	Could not exclude private storage from OS backup
-iptv-app/src/host/native/platform_data.rs	Expected absolute files directory
-iptv-app/src/host/native/platform_data.rs	Files directory changed in one process
-iptv-app/src/host/native/platform_data.rs	Library/Application Support/iptv-rs
-iptv-app/src/host/native/platform_data.rs	Patina
-iptv-app/src/host/native/platform_data.rs	Storage path is not UTF-8
-iptv-runtime/src/backup/error.rs	{} (library: {class})
-iptv-runtime/src/credential_store.rs	cannot inspect existing database
-iptv-runtime/src/credential_store.rs	pending restore cannot be read
-iptv-runtime/src/credential_store.rs	secure random generator failed
-iptv-runtime/src/store_service/favorites_repo.rs	recent favorite edits are not saved
-iptv-runtime/src/imports.rs	cannot create document identity
-iptv-runtime/src/imports.rs	import blocked by parental controls
-iptv-runtime/src/imports.rs	import superseded
-iptv-runtime/src/imports.rs	private document cannot be saved
-iptv-runtime/src/file_host/documents.rs	the playlist file could not be copied: {error}
-iptv-runtime/src/file_host/documents.rs	the playlist file is unavailable
-iptv-app/src/host/playlist_files/android.rs	the document could not be opened
-iptv-app/src/host/playlist_files/android.rs	the document host is unavailable
-iptv-runtime/src/private_files.rs	cannot create private document directory
-iptv-runtime/src/private_files.rs	cannot read picked document
-iptv-runtime/src/picked_files.rs	invalid private document path
-iptv-runtime/src/picked_files.rs	private document directory cannot be created
-iptv-runtime/src/picked_files.rs	the copy could not be saved
-iptv-runtime/src/picked_files.rs	the copy stopped
-iptv-runtime/src/picked_files.rs	the playlist's copy is not a private document
-# Probe errors become typed inspection failures before reaching the UI.
-iptv-runtime/src/inspection/probe.rs	probe identity unavailable
-iptv-runtime/src/inspection/probe.rs	probe inspection stopped
-iptv-runtime/src/inspection/probe.rs	probe snapshot cannot be parsed
-# HTTP protocol header name, never a display label.
-iptv-runtime/src/inspection/probe.rs	User-Agent
-iptv-runtime/src/library.rs	library is loading
-iptv-runtime/src/opening.rs	{bound} channels, {kib} KiB in {} ms
-iptv-runtime/src/opening.rs	{n} in {} ms
-iptv-runtime/src/opening.rs	{} channels, {kib} KiB in {} ms
-iptv-runtime/src/private_files.rs	Document exceeds buffering limit
-iptv-runtime/src/private_files.rs	Private document is unavailable
-iptv-runtime/src/private_files.rs	cannot finish private document
-iptv-runtime/src/private_files.rs	cannot inspect private documents
-iptv-runtime/src/private_files.rs	cannot read legacy document
-iptv-runtime/src/private_files.rs	cannot recover private document
-iptv-runtime/src/private_files.rs	cannot seal private document
-iptv-runtime/src/private_files.rs	document byte budget exceeded
-iptv-runtime/src/private_files.rs	invalid private document path
-iptv-runtime/src/private_files.rs	linked private documents are refused
-iptv-runtime/src/private_files.rs	total document deadline exceeded
-iptv-runtime/src/store_service/mod.rs	cannot create data directory
-iptv-runtime/src/store_service/mod.rs	credential storage is temporarily unavailable
-iptv-runtime/src/store_service/mod.rs	recursive store request
-iptv-runtime/src/store_service/mod.rs	request belongs to a closed application
-iptv-runtime/src/store_service/mod.rs	store reply lost
-iptv-runtime/src/store_service/mod.rs	store worker stopped
-# A host-kept store (the browser's) fails to open as the native store does
-# (store_service open_store); its sliced publishes refuse with store errors
-# that imports and guide updates turn into typed failures; the restored size
-# is only logged.
-iptv-app/src/host/web/store.rs	stored chunk {index} is missing
-iptv-app/src/host/web/store.rs	the TV's storage could not be read
-iptv-app/src/host/web/store.rs	{size} bytes restored
-iptv-runtime/src/imports.rs	the catalog publish did not finish
-iptv-runtime/src/imports.rs	the catalog publish started twice
-iptv-runtime/src/imports.rs	the catalog publish was not prepared
-iptv-runtime/src/publish.rs	a sliced publish needs a store host
-iptv-runtime/src/publish.rs	request belongs to a closed application
-iptv-runtime/src/publish.rs	store reply lost
-iptv-runtime/src/publish.rs	the application closed during a publish
-iptv-runtime/src/publish.rs	the publish copy is gone
-iptv-runtime/src/publish.rs	the publish was canceled
-iptv-runtime/src/stored.rs	the guide publish did not finish
-iptv-runtime/src/stored.rs	the guide publish started twice
-iptv-app/src/kit/startup.rs	guide shown
-iptv-app/src/kit/fonts.rs	the page's
-iptv-app/src/wiring/performance_probe.rs	guide frame
-iptv-core/src/import_limits.rs	decoded byte budget exceeded
-iptv-core/src/import_limits.rs	import {:?} limit exceeded ({})
-iptv-core/src/add_playlist.rs	SecretText(***)
-iptv-core/src/add_playlist.rs	UrlText({})
-iptv-core/src/add_playlist.rs	address contains whitespace
-iptv-core/src/add_playlist.rs	address has an invalid host
-iptv-core/src/add_playlist.rs	address has an invalid port
-iptv-core/src/add_playlist.rs	address is missing its scheme
-iptv-core/src/add_playlist.rs	address uses an unsupported scheme
-# The debug overlay (IPTV_DEBUG).
-iptv-app/src/guide/header.rs	keys {} · {} µs (max {})
-# The product's name and its files.
-iptv-app/src/host/backup_documents.rs	Patina.patinabackup
-iptv-app/src/shell/desktop.rs	Patina
+iptv-app/src/kit/ui_kit/icons.rs	<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{}</svg>
 iptv-app/src/main.rs	Patina
-iptv-app/src/kit/ui_kit.rs	Patina
-iptv-app/src/playback/player_windows.rs	Patina
 iptv-app/src/playback/pip_window.rs	Patina
-# What an edit or an effect is called in the log.
-iptv-app/src/stores/playlists.rs	choose file {}
+iptv-app/src/playback/player_windows.rs	Patina
+iptv-app/src/shell/desktop.rs	Patina
+iptv-app/src/shell/input/keys.rs	Digit
+iptv-app/src/shell/input/keys.rs	Key
+iptv-app/src/shell/input/keys.rs	Numpad
 iptv-app/src/stores/epg_sources.rs	add (named {})
 iptv-app/src/stores/epg_sources.rs	move {} by {step}
 iptv-app/src/stores/epg_sources.rs	new link for {}
@@ -412,71 +382,102 @@ iptv-app/src/stores/epg_sources.rs	shift {} to {m} min
 iptv-app/src/stores/guide_assign.rs	a guide channel
 iptv-app/src/stores/guide_assign.rs	no guide
 iptv-app/src/stores/playlists.rs	User-Agent of {}: set {}
+iptv-app/src/stores/playlists.rs	choose file {}
 iptv-app/src/stores/playlists.rs	custom groups {}
 iptv-app/src/stores/playlists.rs	details of {}
 iptv-app/src/stores/playlists.rs	guide sources of {}
 iptv-app/src/stores/playlists.rs	movie and series import of {}
 iptv-app/src/stores/playlists.rs	playlist order
 iptv-app/src/stores/playlists.rs	playlist policy {}
-iptv-app/src/stores/playlists.rs	reorder playlist {}
 iptv-app/src/stores/playlists.rs	refresh all
+iptv-app/src/stores/playlists.rs	reorder playlist {}
 iptv-app/src/stores/playlists.rs	show all playlists
 iptv-app/src/stores/playlists.rs	try new details of {}
-# Internal store refusal classes: the shell logs the reason and presents a
-# translated generic edit failure; a superseded guide reply is never displayed.
-iptv-runtime/src/store_service/catalog_repo.rs	favorites use their ordered writer
-iptv-runtime/src/stored.rs	the guide download was superseded
-# Only the thread-affinity assertion uses these operation names; they never
-# enter a result, RuntimeEvent, or visible notice.
-iptv-runtime/src/store_service/mod.rs	blocking store read
-iptv-runtime/src/store_service/mod.rs	blocking store request
-# Internal staged-evidence read failures become typed inspection errors.
+iptv-app/src/wiring/performance_probe.rs	guide frame
+iptv-core/src/add_playlist.rs	SecretText(***)
+iptv-core/src/add_playlist.rs	UrlText({})
+iptv-core/src/add_playlist.rs	address contains whitespace
+iptv-core/src/add_playlist.rs	address has an invalid host
+iptv-core/src/add_playlist.rs	address has an invalid port
+iptv-core/src/add_playlist.rs	address is missing its scheme
+iptv-core/src/add_playlist.rs	address uses an unsupported scheme
+iptv-core/src/import_limits.rs	decoded byte budget exceeded
+iptv-core/src/import_limits.rs	import {:?} limit exceeded ({})
+iptv-runtime/src/backup/error.rs	{} (library: {class})
+iptv-runtime/src/credential_store.rs	cannot inspect existing database
+iptv-runtime/src/credential_store.rs	pending restore cannot be read
+iptv-runtime/src/credential_store.rs	secure random generator failed
+iptv-runtime/src/file_host/documents.rs	the playlist file could not be copied: {error}
+iptv-runtime/src/file_host/documents.rs	the playlist file is unavailable
+iptv-runtime/src/file_writer.rs	could not write ({kind})
+iptv-runtime/src/file_writer.rs	written, but not synced ({kind})
+iptv-runtime/src/imports.rs	cannot create document identity
+iptv-runtime/src/imports.rs	import blocked by parental controls
+iptv-runtime/src/imports.rs	import superseded
+iptv-runtime/src/imports.rs	private document cannot be saved
+iptv-runtime/src/imports.rs	the catalog publish did not finish
+iptv-runtime/src/imports.rs	the catalog publish started twice
+iptv-runtime/src/imports.rs	the catalog publish was not prepared
+iptv-runtime/src/inspection/probe.rs	User-Agent
 iptv-runtime/src/inspection/probe.rs	probe channel inspection stopped
 iptv-runtime/src/inspection/probe.rs	probe channel limit exceeded
+iptv-runtime/src/inspection/probe.rs	probe identity unavailable
+iptv-runtime/src/inspection/probe.rs	probe inspection stopped
 iptv-runtime/src/inspection/probe.rs	probe integrity failed
 iptv-runtime/src/inspection/probe.rs	probe integrity inspection stopped
-
-# Native repair cache adapter errors become portable Storage; never rendered verbatim.
+iptv-runtime/src/inspection/probe.rs	probe snapshot cannot be parsed
+iptv-runtime/src/library.rs	library is loading
+iptv-runtime/src/model.rs	Could not save settings ({kind})
+iptv-runtime/src/model.rs	Settings updated, but saving safely could not be confirmed ({kind})
+iptv-runtime/src/opening.rs	{bound} channels, {kib} KiB in {} ms
+iptv-runtime/src/opening.rs	{n} in {} ms
+iptv-runtime/src/opening.rs	{} channels, {kib} KiB in {} ms
+iptv-runtime/src/picked_files.rs	invalid private document path
+iptv-runtime/src/picked_files.rs	private document directory cannot be created
+iptv-runtime/src/picked_files.rs	the copy could not be saved
+iptv-runtime/src/picked_files.rs	the copy stopped
+iptv-runtime/src/picked_files.rs	the playlist's copy is not a private document
+iptv-runtime/src/private_files.rs	Document exceeds buffering limit
+iptv-runtime/src/private_files.rs	Private document is unavailable
+iptv-runtime/src/private_files.rs	cannot create private document directory
+iptv-runtime/src/private_files.rs	cannot finish private document
+iptv-runtime/src/private_files.rs	cannot inspect private documents
+iptv-runtime/src/private_files.rs	cannot read legacy document
+iptv-runtime/src/private_files.rs	cannot read picked document
+iptv-runtime/src/private_files.rs	cannot recover private document
+iptv-runtime/src/private_files.rs	cannot seal private document
+iptv-runtime/src/private_files.rs	document byte budget exceeded
+iptv-runtime/src/private_files.rs	invalid private document path
+iptv-runtime/src/private_files.rs	linked private documents are refused
+iptv-runtime/src/private_files.rs	total document deadline exceeded
+iptv-runtime/src/publish.rs	a sliced publish needs a store host
+iptv-runtime/src/publish.rs	request belongs to a closed application
+iptv-runtime/src/publish.rs	store reply lost
+iptv-runtime/src/publish.rs	the application closed during a publish
+iptv-runtime/src/publish.rs	the publish copy is gone
+iptv-runtime/src/publish.rs	the publish was canceled
+iptv-runtime/src/storage.rs	App storage contains a reparse point
+iptv-runtime/src/storage.rs	App storage contains a symbolic link
+iptv-runtime/src/store_service/catalog_repo.rs	favorites use their ordered writer
 iptv-runtime/src/store_service/epg_repo.rs	guide repair commit is missing
 iptv-runtime/src/store_service/epg_repo.rs	guide repair was superseded
-
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='6' fill='currentColor' stroke='none'/>
-
-# Retiring earlier versions' login and wake registrations: their identities.
-iptv-app/src/host/native/recording_host/startup.rs	\n$ErrorActionPreference = 'Stop'\ntry {\n    $scheduler = New-Object -ComObject 'Schedule.Service'\n    $scheduler.Connect()\n    $folder = $scheduler.GetFolder('\\')\n    try {\n        $folder.DeleteTask($env:PATINA_RECORDING_TASK, 0)\n    } catch {\n        $failure = $_.Exception\n        while ($null -ne $failure.InnerException) { $failure = $failure.InnerException }\n        if ($failure.HResult -ne -2147024894) { throw }\n    }\n    exit 0\n} catch { exit 1 }\n
-iptv-app/src/host/native/recording_host/startup.rs	Library/LaunchAgents/com.hantekllc.patina.recorder.plist
-iptv-app/src/host/native/recording_host/startup.rs	Patina Recorder
-iptv-app/src/host/native/recording_host/windows.rs	Patina
-# Sleep inhibitors while recording: D-Bus methods and the reasons the OS shows.
-iptv-app/src/host/native/keep_awake.rs	Close
-iptv-app/src/host/native/keep_awake.rs	Inhibit
-iptv-app/src/host/native/keep_awake.rs	Patina
-iptv-app/src/host/native/keep_awake.rs	Patina is recording a TV program
-iptv-app/src/host/native/keep_awake.rs	PreventUserIdleSystemSleep
-iptv-app/src/host/native/keep_awake.rs	Recording a TV program
-# VOD native reasons are replaced with shell-owned translated messages; headers are wire names.
+iptv-runtime/src/store_service/favorites_repo.rs	recent favorite edits are not saved
+iptv-runtime/src/store_service/mod.rs	blocking store read
+iptv-runtime/src/store_service/mod.rs	blocking store request
+iptv-runtime/src/store_service/mod.rs	cannot create data directory
+iptv-runtime/src/store_service/mod.rs	credential storage is temporarily unavailable
+iptv-runtime/src/store_service/mod.rs	recursive store request
+iptv-runtime/src/store_service/mod.rs	request belongs to a closed application
+iptv-runtime/src/store_service/mod.rs	store reply lost
+iptv-runtime/src/store_service/mod.rs	store worker stopped
+iptv-runtime/src/stored.rs	the guide download was superseded
+iptv-runtime/src/stored.rs	the guide publish did not finish
+iptv-runtime/src/stored.rs	the guide publish started twice
 iptv-runtime/src/vod.rs	On-demand content unavailable; refresh the playlist and try again
 iptv-runtime/src/vod.rs	Playlist changed
 iptv-runtime/src/vod.rs	Playlist disabled
 iptv-runtime/src/vod.rs	Referer
 iptv-runtime/src/vod.rs	User-Agent
-
-# Physical keyboard code prefixes used by the Android remote decoder.
-iptv-app/src/shell/input/keys.rs	Digit
-iptv-app/src/shell/input/keys.rs	Key
-iptv-app/src/shell/input/keys.rs	Numpad
-
-# Inline recording action dispatch keys; labels are translated in rows.rs.
-
-# Original SVG icon geometry.
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'/>
-iptv-app/src/kit/ui_kit/icons.rs	<rect x='5' y='5' width='14' height='14' rx='1' fill='currentColor' stroke='none'/>
-
-# Original recording status drawings, not text.
-iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M12 6v6l4 2'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3L2 21h20zM12 9v5'/><circle cx='12' cy='17.5' r='1' fill='currentColor'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 12l5 5L20 6'/>
-iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 6h16M4 12h11M4 18h6'/>
 # Execution and entropy port failures are diagnostics; operations report typed errors.
 iptv-runtime/src/execution.rs	OS can't spawn worker thread:
 iptv-runtime/src/execution.rs	the task ended without an output

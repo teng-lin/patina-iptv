@@ -30,7 +30,7 @@ fn label(item: RailItem) -> &'static str {
     match item {
         RailItem::Search => tr("Search"),
         RailItem::Tv => tr("Live TV"),
-        RailItem::Sports => tr("Sports"),
+        RailItem::Sports => tr("Sports hub"),
         RailItem::Continue => tr("Continue watching"),
         RailItem::Recent => tr("Recently added"),
         RailItem::Movies => tr("Movies"),

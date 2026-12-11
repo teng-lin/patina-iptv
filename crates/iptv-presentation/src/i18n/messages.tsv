@@ -2064,3 +2064,51 @@ Current-time line	Línea de la hora actual	Ligne de l’heure actuelle	Linie fü
 In the time bar	En la barra de tiempo	Dans la barre horaire	In der Zeitleiste	Nella barra del tempo	Na barra de tempo	На шкале времени	在时间栏中	在時間列中	時間バーに表示	시간 표시줄에 표시
 Across the grid	En toda la cuadrícula	Sur toute la grille	Über das gesamte Raster	Su tutta la griglia	Em toda a grelha	Через всю сетку	贯穿整个网格	貫穿整個網格	グリッド全体に表示	격자 전체에 표시
 Choose where the current-time line appears in the guide.	Elige dónde aparece la línea de la hora actual en la guía.	Choisissez où la ligne de l’heure actuelle s’affiche dans le guide.	Wähle, wo die Linie für die aktuelle Uhrzeit im Programmführer erscheint.	Scegli dove mostrare la linea dell’ora attuale nella guida.	Escolhe onde aparece a linha da hora atual no guia.	Выберите, где в телегиде отображается линия текущего времени.	选择当前时间线在节目指南中的显示位置。	選擇目前時間線在節目指南中的顯示位置。	ガイドで現在時刻の線を表示する場所を選びます。	가이드에서 현재 시각 표시선을 표시할 위치를 선택합니다.
+Live games	Partidos en directo	Matchs en direct	Live-Spiele	Partite in diretta	Jogos em direto	Матчи в эфире	直播比赛	直播比賽	ライブ中の試合	라이브 경기
+Not verified	Sin verificar	Non vérifié	Nicht bestätigt	Non verificato	Não verificado	Не проверено	未验证	未驗證	未確認	확인되지 않음
+Confirmed on this TV	Confirmado en este televisor	Confirmé sur ce téléviseur	Auf diesem Fernseher bestätigt	Confermato su questa TV	Confirmado nesta TV	Подтверждено на этом телевизоре	已在此电视上确认	已在此電視上確認	このテレビで確認済み	이 TV에서 확인됨
+NOT VERIFIED	SIN VERIFICAR	NON VÉRIFIÉ	NICHT BESTÄTIGT	NON VERIFICATO	NÃO VERIFICADO	НЕ ПРОВЕРЕНО	未验证	未驗證	未確認	확인 안 됨
+OK: play bar, with Live games	OK: barra de reproducción, con Partidos en directo	OK : barre de lecture, avec Matchs en direct	OK: Wiedergabeleiste mit Live-Spielen	OK: barra di riproduzione, con Partite in diretta	OK: barra de reprodução, com Jogos em direto	OK: панель воспроизведения с матчами в эфире	OK：播放栏，含直播比赛	OK：播放列，含直播比賽	OK：再生バー（ライブ中の試合あり）	OK: 재생 막대(라이브 경기 포함)
+Right: back to {game}	Derecha: volver a {game}	Droite : revenir à {game}	Rechts: zurück zu {game}	Destra: torna a {game}	Direita: voltar a {game}	Вправо: назад к {game}	右：返回 {game}	右：返回 {game}	右：{game} に戻る	오른쪽: {game}(으)로 돌아가기
+Is this {game}?	¿Es {game}?	Est-ce {game} ?	Ist das {game}?	È {game}?	É {game}?	Это {game}?	这是 {game} 吗？	這是 {game} 嗎？	これは {game} ですか？	{game} 경기인가요?
+This channel's guide says only “{listing}”. Your answer lists the game on this channel, on this TV only.	La guía de este canal solo dice «{listing}». Tu respuesta asigna el partido a este canal, solo en este televisor.	Le guide de cette chaîne indique seulement « {listing} ». Votre réponse associe le match à cette chaîne, sur ce téléviseur uniquement.	Der Programmführer dieses Senders sagt nur „{listing}“. Deine Antwort ordnet das Spiel diesem Sender zu, nur auf diesem Fernseher.	La guida di questo canale dice solo «{listing}». La tua risposta associa la partita a questo canale, solo su questa TV.	O guia deste canal diz apenas «{listing}». A sua resposta associa o jogo a este canal, apenas nesta TV.	В программе этого канала указано только «{listing}». Ваш ответ привяжет матч к этому каналу только на этом телевизоре.	此频道的节目指南只写着“{listing}”。您的回答会将这场比赛标记在此频道上，仅限此电视。	此頻道的節目表只寫著「{listing}」。您的回答會將這場比賽標記在此頻道上，僅限此電視。	このチャンネルの番組表には「{listing}」としか書かれていません。回答すると、このテレビでのみ、この試合がこのチャンネルに登録されます。	이 채널의 편성표에는 "{listing}"만 표시됩니다. 답하면 이 TV에서만 이 경기가 이 채널에 등록됩니다.
+This channel's guide doesn't name the game. Your answer lists the game on this channel, on this TV only.	La guía de este canal no nombra el partido. Tu respuesta asigna el partido a este canal, solo en este televisor.	Le guide de cette chaîne ne nomme pas le match. Votre réponse associe le match à cette chaîne, sur ce téléviseur uniquement.	Der Programmführer dieses Senders nennt das Spiel nicht. Deine Antwort ordnet das Spiel diesem Sender zu, nur auf diesem Fernseher.	La guida di questo canale non indica la partita. La tua risposta associa la partita a questo canale, solo su questa TV.	O guia deste canal não indica o jogo. A sua resposta associa o jogo a este canal, apenas nesta TV.	В программе этого канала матч не назван. Ваш ответ привяжет матч к этому каналу только на этом телевизоре.	此频道的节目指南没有写明是哪场比赛。您的回答会将这场比赛标记在此频道上，仅限此电视。	此頻道的節目表沒有寫明是哪場比賽。您的回答會將這場比賽標記在此頻道上，僅限此電視。	このチャンネルの番組表には試合名がありません。回答すると、このテレビでのみ、この試合がこのチャンネルに登録されます。	이 채널의 편성표에는 경기 이름이 없습니다. 답하면 이 TV에서만 이 경기가 이 채널에 등록됩니다.
+Not sure yet	Aún no lo sé	Pas encore sûr	Noch unsicher	Non ancora sicuro	Ainda não sei	Пока не уверен	还不确定	還不確定	まだわからない	아직 모르겠음
+Yes, keep watching	Sí, seguir viendo	Oui, continuer à regarder	Ja, weiterschauen	Sì, continua a guardare	Sim, continuar a ver	Да, смотреть дальше	是，继续观看	是，繼續觀看	はい、このまま見る	예, 계속 시청
+No, try {channel}	No, probar {channel}	Non, essayer {channel}	Nein, {channel} versuchen	No, prova {channel}	Não, experimentar {channel}	Нет, попробовать {channel}	不是，试试 {channel}	不是，試試 {channel}	いいえ、{channel} を試す	아니요, {channel} 시도
+No, it isn't	No, no lo es	Non, ce n'est pas ça	Nein, ist es nicht	No, non lo è	Não, não é	Нет, это не он	不是	不是	いいえ、違います	아니요, 아닙니다
+Saved on this TV: {game} is on {channel}. Undo it in Program details.	Guardado en este televisor: {game} está en {channel}. Puedes deshacerlo en Detalles del programa.	Enregistré sur ce téléviseur : {game} est sur {channel}. Annulez-le dans Détails du programme.	Auf diesem Fernseher gespeichert: {game} läuft auf {channel}. Rückgängig machen in Sendungsdetails.	Salvato su questa TV: {game} è su {channel}. Puoi annullarlo in Dettagli del programma.	Guardado nesta TV: {game} está em {channel}. Pode anular em Detalhes do programa.	Сохранено на этом телевизоре: {game} идёт на {channel}. Отменить можно в разделе «О передаче».	已保存在此电视上：{game} 在 {channel} 播出。可在“节目详情”中撤销。	已儲存在此電視上：{game} 在 {channel} 播出。可在「節目詳細資料」中復原。	このテレビに保存しました：{game} は {channel} で放送中です。「番組の詳細」で元に戻せます。	이 TV에 저장됨: {game}은(는) {channel}에서 방송 중입니다. 프로그램 상세정보에서 실행 취소할 수 있습니다.
+None of these channels is showing this game. Your provider may not carry it. Live games has the others.	Ninguno de estos canales emite este partido. Puede que tu proveedor no lo ofrezca. En Partidos en directo están los demás.	Aucune de ces chaînes ne diffuse ce match. Votre fournisseur ne le propose peut-être pas. Les autres sont dans Matchs en direct.	Keiner dieser Sender zeigt dieses Spiel. Dein Anbieter hat es vielleicht nicht. Die anderen findest du unter Live-Spiele.	Nessuno di questi canali trasmette questa partita. Il tuo fornitore potrebbe non offrirla. Le altre sono in Partite in diretta.	Nenhum destes canais está a transmitir este jogo. O seu fornecedor pode não o disponibilizar. Os outros estão em Jogos em direto.	Ни один из этих каналов не показывает этот матч. Возможно, ваш провайдер его не транслирует. Остальные — в разделе «Матчи в эфире».	这些频道都没有播出这场比赛。您的提供商可能没有提供。其他比赛在“直播比赛”中。	這些頻道都沒有播出這場比賽。您的供應商可能沒有提供。其他比賽在「直播比賽」中。	これらのチャンネルではこの試合を放送していません。プロバイダが配信していない可能性があります。ほかの試合は「ライブ中の試合」にあります。	이 채널들 중 이 경기를 방송하는 채널이 없습니다. 제공업체에서 제공하지 않을 수 있습니다. 다른 경기는 라이브 경기에 있습니다.
+{game} has started on {channel}	{game} ha empezado en {channel}	{game} a commencé sur {channel}	{game} hat auf {channel} begonnen	{game} è iniziata su {channel}	{game} começou em {channel}	Матч {game} начался на канале {channel}	{game} 已在 {channel} 开始	{game} 已在 {channel} 開始	{game} が {channel} で始まりました	{game} 경기가 {channel}에서 시작되었습니다
+Your team	Tu equipo	Votre équipe	Dein Team	La tua squadra	A sua equipa	Ваша команда	您的球队	您的球隊	あなたのチーム	내 팀
+{home} versus {away}	{home} contra {away}	{home} contre {away}	{home} gegen {away}	{home} contro {away}	{home} contra {away}	{home} против {away}	{home} 对 {away}	{home} 對 {away}	{home} 対 {away}	{home} 대 {away}
+Now playing {game} on {channel}	Reproduciendo {game} en {channel}	Lecture de {game} sur {channel}	{game} auf {channel} wird abgespielt	In riproduzione {game} su {channel}	A reproduzir {game} em {channel}	Сейчас идёт {game} на {channel}	正在播放 {channel} 上的 {game}	正在播放 {channel} 上的 {game}	{channel} で {game} を再生中	{channel}에서 {game} 재생 중
+{count, plural, one {# more live game isn't on your channels} other {# more live games aren't on your channels}}	{count, plural, one {# partido en directo más no está en tus canales} other {# partidos en directo más no están en tus canales}}	{count, plural, one {# autre match en direct n'est pas sur vos chaînes} other {# autres matchs en direct ne sont pas sur vos chaînes}}	{count, plural, one {# weiteres Live-Spiel ist nicht auf deinen Sendern} other {# weitere Live-Spiele sind nicht auf deinen Sendern}}	{count, plural, one {# altra partita in diretta non è sui tuoi canali} other {# altre partite in diretta non sono sui tuoi canali}}	{count, plural, one {Mais # jogo em direto não está nos seus canais} other {Mais # jogos em direto não estão nos seus canais}}	{count, plural, one {Ещё # матч в эфире не на ваших каналах} few {Ещё # матча в эфире не на ваших каналах} many {Ещё # матчей в эфире не на ваших каналах} other {Ещё # матча в эфире не на ваших каналах}}	{count, plural, other {另有 # 场直播比赛不在您的频道上}}	{count, plural, other {另有 # 場直播比賽不在您的頻道上}}	{count, plural, other {あなたのチャンネルにないライブ中の試合：あと#試合}}	{count, plural, other {내 채널에 없는 라이브 경기 #개 더}}
+Live games, then recently watched	Partidos en directo y luego vistos recientemente	Matchs en direct, puis regardés récemment	Live-Spiele, dann zuletzt angesehen	Partite in diretta, poi viste di recente	Jogos em direto e depois vistos recentemente	Матчи в эфире, затем недавние	直播比赛，然后是最近观看	直播比賽，然後是最近觀看	ライブ中の試合、次に最近見たもの	라이브 경기, 그다음 최근 시청
+Sports hub
+Not sure which channel
+Not on your channels
+Bye week
+Verified
+Where to watch
+Not sure which channel. These might be showing it
+More
+OK to choose · Back to close
+None of your channels lists this game. Your provider may not carry it.
+Channel
+Channel {number}
+Guide says “{title}”
+OK to watch this channel now
+OK to watch full screen
+Watch from kickoff
+Replay on {channel}
+Not this game on {channel}
+Hide the score
+Show the score
+Only this game
+No game in the next two weeks
+The hub order and reminders change for everyone who uses this TV.
+Keep {name}
+Remove {name} from Favorites?
+Next game {when} vs {team} on {channel}
+Next game {when} vs {team}

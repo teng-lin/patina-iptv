@@ -26,6 +26,20 @@ pub(crate) fn build_menu_store(
     surface: usize,
 ) -> MenuStore {
     let hooks = MenuHooks {
+        sports_rows: Rc::new(move |panel| {
+            crate::root::sports::store(ui).and_then(|store| store.panel_rows(panel))
+        }),
+        sports_closed: Rc::new(move || {
+            if let Some(store) = crate::root::sports::store(ui) {
+                store.panel_closed();
+            }
+        }),
+        sports_choose: Rc::new(move |panel, item| {
+            crate::root::sports::store(ui)
+                .map_or(iptv_presentation::sports::PanelOutcome::Close, |store| {
+                    store.panel_choose(panel, item)
+                })
+        }),
         clock_text: Rc::new(crate::clock),
         guide_context: Rc::new(move || {
             let focus = crate::root::guide::focus(ui);
@@ -195,11 +209,28 @@ pub(crate) fn bind(owner: Owner, store: MenuStore) {
         crate::root::player_windows::subscribe(owner);
         crate::root::multiview::subscribe(owner);
         crate::root::recordings::subscribe(owner);
+        store.track_sports();
         untracked(|| {
             store.on_external_changed();
             store.sync_rows();
         });
     });
+}
+
+/// Opens a Sports panel as this window's context menu.
+pub(crate) fn open_sports(owner: Owner, panel: iptv_presentation::sports::Panel) {
+    if let Some(s) = store(owner) {
+        s.open_sports(panel);
+    }
+}
+
+/// Closes the context menu if it shows a Sports panel.
+pub(crate) fn close_sports(owner: Owner) {
+    if let Some(s) = store(owner)
+        && s.sports_panel().is_some()
+    {
+        s.close_silent();
+    }
 }
 
 pub(crate) fn is_menu_open(owner: Owner) -> bool {

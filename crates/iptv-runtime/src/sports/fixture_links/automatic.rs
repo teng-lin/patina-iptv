@@ -1,9 +1,7 @@
 //! Positive ESPN observations matched against independently verified local airings.
 
 use super::{SportsFixtureApproval, SportsOption, directory, fixtures};
-use iptv_core::sports::{
-    Event, EventKey, EventStatus, FIXTURE_AIRING_TOLERANCE_SECONDS, TeamKey, WatchStatus,
-};
+use iptv_core::sports::{Event, EventKey, EventStatus, TeamKey, WatchStatus};
 use iptv_library::inspection::SportsFixtureRef;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,8 +25,10 @@ pub(in crate::sports) fn applies(record: &fixtures::FixtureRecord) -> bool {
         && record.event.interval.is_some()
 }
 
-pub(in crate::sports) fn kickoff_matches(first: i64, second: i64) -> bool {
-    first.abs_diff(second) <= FIXTURE_AIRING_TOLERANCE_SECONDS
+/// Whether a listing starting at `listing` fits a fixture's `kickoff`
+/// (see [`iptv_core::sports::kickoff_aligned`]).
+pub(in crate::sports) fn kickoff_matches(kickoff: i64, listing: i64) -> bool {
+    iptv_core::sports::kickoff_aligned(kickoff, listing)
 }
 
 pub(in crate::sports) fn local_pair(event: &Event) -> Option<Pair> {

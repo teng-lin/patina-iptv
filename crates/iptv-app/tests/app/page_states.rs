@@ -114,13 +114,40 @@ fn sports_guide_scores_displays_the_live_score_on_mount() {
 }
 
 #[test]
-fn sports_guide_details_opens_the_game_drawer_on_mount() {
+fn sports_guide_details_opens_the_game_panel_on_mount() {
     let Some(_home) = isolated!() else { return };
     let mut app = open(
         "sports-guide-details",
-        "id:sports-details >> text:Northport – Lake City",
+        "id:menu-panel >> text:Northport – Lake City",
     );
-    app.wait_for("id:sports-details >> role:button[Watch on Local feed 1]")
+    app.wait_for(
+        "id:menu-panel >> role:menuitem[Arena 1 · Guide says “Northport at Lake City” · Verified]",
+    )
+    .unwrap();
+}
+
+#[test]
+fn sports_guide_bye_keeps_the_saved_teams_row_first_with_its_next_game() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open(
+        "sports-guide-bye",
+        "id:sports-bye >> text:/^Bye week · Next game .* vs Bayview on Arena 9$/",
+    );
+    let first = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter(|node| node.test_id.as_deref() == Some("sports-team-name"))
+        .filter_map(|node| node.text.map(|text| text.text.text.clone()))
+        .next();
+    assert_eq!(
+        first.as_deref(),
+        Some("Harbor City"),
+        "the saved team comes first"
+    );
+    app.press("id:sports-bye").unwrap();
+    app.wait_for("id:menu-panel >> text:Harbor City").unwrap();
+    app.wait_for("id:menu-panel >> text:/^Next game .* vs Bayview on Arena 9$/")
         .unwrap();
 }
 

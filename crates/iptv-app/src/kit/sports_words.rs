@@ -55,7 +55,7 @@ pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
 pub(crate) fn watch_label(status: WatchStatus) -> &'static str {
     match status {
         WatchStatus::Confirmed => tr("On your channels"),
-        WatchStatus::Possible => tr("Possible feed"),
+        WatchStatus::Possible => tr("Not sure which channel"),
         WatchStatus::Stale => tr("Airing needs verification"),
         WatchStatus::Restricted => tr("Restricted"),
     }
@@ -69,5 +69,16 @@ pub(crate) fn league_name(league: &LeagueKey) -> &str {
         tr("Other sports")
     } else {
         &league.0
+    }
+}
+
+/// A Sports group's name in the hub's list of groups.
+pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String {
+    use iptv_presentation::sports::GroupKey;
+    match group {
+        GroupKey::Today => tr("Today").to_owned(),
+        GroupKey::Following => tr("Favorites").to_owned(),
+        GroupKey::League(league) => league_name(league).to_owned(),
+        GroupKey::Edition(edition) => edition.clone(),
     }
 }

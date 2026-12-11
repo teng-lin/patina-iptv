@@ -197,3 +197,54 @@ fn canceled_and_postponed_fixtures_revoke_admission() {
         );
     }
 }
+
+#[test]
+fn listings_on_the_half_hour_before_kickoff_match_and_later_or_earlier_ones_do_not() {
+    const HALF: i64 = 30 * 60;
+    let on_the_hour = 1_800_000_000 - 1_800_000_000 % HALF;
+    let minutes = |count: i64| on_the_hour + count * 60;
+    // 4:05 and 1:25 kickoffs listed on the half hour before them.
+    assert!(kickoff_aligned(minutes(5), on_the_hour));
+    assert!(kickoff_aligned(minutes(25), on_the_hour));
+    assert!(kickoff_aligned(minutes(55), minutes(30)));
+    // Within the usual allowance either way.
+    assert!(kickoff_aligned(minutes(25), minutes(30)));
+    assert!(kickoff_aligned(on_the_hour, minutes(15)));
+    // Half an hour or more early is another program (a pregame show).
+    assert!(!kickoff_aligned(minutes(30), on_the_hour));
+    assert!(!kickoff_aligned(minutes(40), on_the_hour));
+    // Off the half hour, the usual allowance applies.
+    assert!(!kickoff_aligned(minutes(25), minutes(2)));
+    // A listing after kickoff gets no extra room.
+    assert!(!kickoff_aligned(on_the_hour, minutes(20)));
+}
+
+#[test]
+fn a_fixture_kicking_off_at_25_past_confirms_its_listing_on_the_hour() {
+    const HALF: i64 = 30 * 60;
+    let (event, evidence) = include_str!("../watch-corpus.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(corpus_case)
+        .find(|(_, event, evidence, expected)| {
+            *expected == WatchStatus::Confirmed
+                && classify_fixture_airing(event, evidence, evidence.option.airing.start())
+                    == WatchStatus::Confirmed
+        })
+        .map(|(_, event, evidence, _)| (event, evidence))
+        .expect("a confirmed generated observation");
+    let listed = 1_800_000_000 - 1_800_000_000 % HALF;
+    let place = |kickoff_minutes: i64, listing: i64| {
+        let mut event = event.clone();
+        let mut evidence = evidence.clone();
+        let kickoff = listed + kickoff_minutes * 60;
+        event.interval = Some(Interval::new(kickoff, kickoff + 3 * 3_600).unwrap());
+        evidence.option.airing = Interval::new(listing, listing + 4 * 3_600).unwrap();
+        evidence.fresh_until = Some(kickoff + 3_600);
+        classify_fixture_airing(&event, &evidence, kickoff + 60)
+    };
+    assert_eq!(place(25, listed), WatchStatus::Confirmed);
+    assert_eq!(place(5, listed), WatchStatus::Confirmed);
+    assert_eq!(place(35, listed), WatchStatus::Possible);
+    assert_eq!(place(25, listed + 7 * 60), WatchStatus::Possible);
+}

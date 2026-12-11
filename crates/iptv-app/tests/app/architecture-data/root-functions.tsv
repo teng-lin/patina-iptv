@@ -173,6 +173,7 @@ root/menu.rs	catalog_changed	feature-operation	-
 root/menu.rs	close	feature-operation	-
 root/menu.rs	close_description	entry-point	Both windows build panels; an absent or closed window needs its original answer.
 root/menu.rs	close_silent	feature-operation	-
+root/menu.rs	close_sports	builder-or-workflow	-
 root/menu.rs	empty_group_settings_available	entry-point	Both windows install guide hooks; guide and layout evaluation use the originating Owner.
 root/menu.rs	has_group_options	entry-point	Main and secondary both build the channel-list hooks.
 root/menu.rs	has_horizontal_stepper	entry-point	-
@@ -192,6 +193,7 @@ root/menu.rs	open_empty_group_settings	entry-point	-
 root/menu.rs	open_group_options	entry-point	-
 root/menu.rs	open_playlist_options	entry-point	A Main-owned Settings hook may resume after an asynchronous PIN/host step.
 root/menu.rs	open_playlist_order	entry-point	Main PlaylistStore hook retains an owner; the existing absence/close pin explicitly calls this operation.
+root/menu.rs	open_sports	forwarder	-
 root/menu.rs	open_timeline_context	entry-point	-
 root/multiview.rs	audible_surface	feature-operation	-
 root/multiview.rs	begin_pick	feature-operation	-
@@ -421,6 +423,7 @@ root/shared.rs	settings_version	entry-point	-
 root/shared.rs	share_from	builder-or-workflow	-
 root/shared.rs	theme_facts	builder-or-workflow	-
 root/shared.rs	with_favorites	builder-or-workflow	-
+root/sports.rs	choice_for	forwarder	-
 root/sports.rs	explore	builder-or-workflow	-
 root/sports.rs	exploring	entry-point	-
 root/sports.rs	fixture_explore_offered	builder-or-workflow	-
@@ -428,6 +431,7 @@ root/sports.rs	install	builder-or-workflow	-
 root/sports.rs	offered	builder-or-workflow	-
 root/sports.rs	open	builder-or-workflow	-
 root/sports.rs	open_event	builder-or-workflow	-
+root/sports.rs	open_game_panel	builder-or-workflow	-
 root/sports.rs	open_reminder	builder-or-workflow	-
 root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	search_matches	forwarder	-
@@ -447,7 +451,29 @@ root/sports_tune.rs	provide	builder-or-workflow	-
 root/sports_tune.rs	retry	builder-or-workflow	-
 root/sports_tune.rs	select	forwarder	-
 root/sports_tune.rs	select_multiview	forwarder	-
+root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
+root/sports_watch.rs	answer	builder-or-workflow	-
+root/sports_watch.rs	asking	forwarder	-
+root/sports_watch.rs	confirm	forwarder	-
+root/sports_watch.rs	hide	forwarder	-
+root/sports_watch.rs	is_confirmed	builder-or-workflow	-
+root/sports_watch.rs	key	builder-or-workflow	-
+root/sports_watch.rs	kickoff	feature-operation	-
+root/sports_watch.rs	live_games	builder-or-workflow	-
+root/sports_watch.rs	on_screen	builder-or-workflow	-
+root/sports_watch.rs	open_hub	builder-or-workflow	-
+root/sports_watch.rs	pick	builder-or-workflow	-
+root/sports_watch.rs	playing	forwarder	-
+root/sports_watch.rs	previous	builder-or-workflow	-
+root/sports_watch.rs	provide	builder-or-workflow	-
+root/sports_watch.rs	question	builder-or-workflow	-
+root/sports_watch.rs	returns_to_hub	forwarder	-
+root/sports_watch.rs	unconfirm	forwarder	-
+root/sports_watch.rs	unverified_tag	builder-or-workflow	-
+root/sports_watch.rs	watch	builder-or-workflow	-
+root/sports_watch.rs	watch_possible	builder-or-workflow	-
+root/sports_watch.rs	watch_unsure	builder-or-workflow	-
 root/updates.rs	back	entry-point	-
 root/updates.rs	dismiss_notice	entry-point	-
 root/updates.rs	hooks	builder-or-workflow	-

@@ -4,6 +4,8 @@
 //! shows (number and name, program, progress). The time line is the
 //! program's progress live and the seek bar in a replay
 //! (`iptv_presentation::panels::Line`): the card owns it, nothing else draws one.
+//! A game (Sports) adds to both: the matchup as the title, its state, the
+//! channel and how sure Patina is that it shows the game.
 
 use iptv_core::guide::{Airing, Program};
 use iptv_presentation::panels::Line;
@@ -18,6 +20,7 @@ use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::stores::panels::PanelsStore;
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
+use iptv_presentation::sports::watching::{GameOnScreen, GameState, Sure};
 
 const LOGO_W: f32 = 112.0;
 const LOGO_H: f32 = 63.0;
@@ -199,6 +202,9 @@ pub(super) fn info_card(
     let catalog_title = hooks.catalog.clone();
     let on_demand_next = hooks.on_demand_active.clone();
     let catalog_next_listing = hooks.catalog.clone();
+    let game_title = hooks.game.clone();
+    let game_hook = hooks.game.clone();
+    let game_line = computed(move || game_hook());
     view()
         .test_id("player-card")
         .flex_row()
@@ -248,6 +254,9 @@ pub(super) fn info_card(
                 )
                 .child(
                     text(move || {
+                        if let Some(game) = game_title() {
+                            return game.title;
+                        }
                         recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
                             crate::kit::listing_labels::listing(
                                 catalog_title().listing(channel(), now()),
@@ -259,6 +268,18 @@ pub(super) fn info_card(
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE)),
                 )
+                .child(when(
+                    move || game_line.with(Option::is_some),
+                    move || {
+                        text(move || {
+                            game_line.with(|g| g.as_ref().map(where_line).unwrap_or_default())
+                        })
+                        .test_id("player-card-game")
+                        .number_of_lines(1)
+                        .text_size(px(OSD_DETAIL))
+                        .text_color(rgb(WHITE))
+                    },
+                ))
                 .child(time_line(store, kit))
                 .child(
                     text(move || {
@@ -309,12 +330,30 @@ fn rates_line(store: PanelsStore) -> Option<String> {
 }
 
 /// The channel-change banner: number and name, the program on now, its
-/// progress and minutes left, in one compact panel.
+/// progress and minutes left, in one compact panel. For a game (Sports):
+/// its state, the matchup, the channel and how sure Patina is, and on a
+/// remote one hint line (Right back to the game before, after a switch).
 pub(super) fn banner(
     store: PanelsStore,
     kit: Kit,
     panel: impl Fn() -> Rgba + Copy + 'static,
 ) -> impl IntoElement {
+    let hooks = store.hooks();
+    let game_hook = hooks.game.clone();
+    let game = computed(move || game_hook());
+    let keys_shown = hooks.keys_shown.clone();
+    view()
+        .child(when(
+            move || game.with(Option::is_some),
+            move || game_view(store, kit, panel, game, keys_shown.clone()),
+        ))
+        .child(when(
+            move || game.with(Option::is_none),
+            move || channel_banner(store, kit, panel),
+        ))
+}
+
+fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
     let catalog = store.hooks().catalog.clone();
     let channel = move || program(store).0;
     view()
@@ -349,6 +388,87 @@ pub(super) fn banner(
                 ),
         )
         .child(time_line(store, kit))
+}
+
+/// The game's state now: Live, Final, or still to come. Scores never show.
+fn state_word(game: &GameOnScreen) -> &'static str {
+    match game.state {
+        GameState::Live => crate::kit::i18n::tr("Live"),
+        GameState::Final => crate::kit::i18n::tr("Final"),
+        GameState::Upcoming => crate::kit::i18n::tr("Upcoming"),
+    }
+}
+
+/// "Local B · On your channels": the channel and how sure Patina is.
+fn where_line(game: &GameOnScreen) -> String {
+    let sure = match game.sure {
+        Sure::Verified => crate::kit::i18n::tr("On your channels"),
+        Sure::Confirmed => crate::kit::i18n::tr("Confirmed on this TV"),
+        Sure::Unsure => crate::kit::i18n::tr("Not verified"),
+    };
+    format!("{} · {} · {sure}", state_word(game), game.channel)
+}
+
+/// The remote's hint under a game's banner: OK opens the play bar with
+/// Live games; after a switch, Right returns to the game before.
+fn hint(game: &GameOnScreen) -> String {
+    let ok = crate::kit::i18n::tr("OK: play bar, with Live games");
+    match &game.back_to {
+        Some(back) => format!(
+            "{ok} · {}",
+            crate::kit::i18n::trf("Right: back to {game}", &[("game", back.into())])
+        ),
+        None => ok.to_owned(),
+    }
+}
+
+fn game_view(
+    store: PanelsStore,
+    kit: Kit,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+    game: Memo<Option<GameOnScreen>>,
+    keys_shown: std::rc::Rc<dyn Fn() -> bool>,
+) -> View {
+    let read = move |f: fn(&GameOnScreen) -> String| {
+        move || game.with(|g| g.as_ref().map(f).unwrap_or_default())
+    };
+    view()
+        .test_id("player-banner")
+        .accessible(true)
+        .label(read(|game| {
+            format!("{} · {}", game.title, where_line(game))
+        }))
+        .gap(px(4.0))
+        .px(px(20.0))
+        .py(px(12.0))
+        .rounded(px(RADIUS_LARGE))
+        .bg(panel)
+        .child(
+            text(read(|game| game.title.clone()))
+                .test_id("player-banner-game")
+                .number_of_lines(1)
+                .text_size(px(OSD_TEXT))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(WHITE)),
+        )
+        .child(
+            text(read(where_line))
+                .test_id("player-banner-where")
+                .number_of_lines(1)
+                .text_size(px(OSD_DETAIL))
+                .text_color(rgb(WHITE)),
+        )
+        .child(time_line(store, kit))
+        .child(when(
+            move || keys_shown(),
+            move || {
+                text(read(hint))
+                    .test_id("player-banner-hint")
+                    .number_of_lines(1)
+                    .text_size(px(OSD_DETAIL))
+                    .text_color(secondary())
+            },
+        ))
 }
 
 /// Stream badge `index` (resolution class, frame rate, audio layout), once

@@ -99,6 +99,22 @@ pub fn classify(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
 /// Largest permitted difference between an exact guide start and fixture kickoff.
 pub const FIXTURE_AIRING_TOLERANCE_SECONDS: u64 = 15 * 60;
 
+const HALF_HOUR_SECONDS: i64 = 30 * 60;
+
+/// Whether a guide listing starting at `listing_start` fits a fixture's
+/// `kickoff`: within [`FIXTURE_AIRING_TOLERANCE_SECONDS`] either way, or a
+/// listing on the half hour before a kickoff that falls inside that half
+/// hour (a 1:25 kickoff listed at 1:00, a 4:05 kickoff at 4:00).
+///
+/// Guides round a broadcast's start down to the half hour; a later
+/// listing, or one more than half an hour early, is another program.
+pub fn kickoff_aligned(kickoff: i64, listing_start: i64) -> bool {
+    kickoff.abs_diff(listing_start) <= FIXTURE_AIRING_TOLERANCE_SECONDS
+        || (listing_start.rem_euclid(HALF_HOUR_SECONDS) == 0
+            && listing_start <= kickoff
+            && kickoff - listing_start < HALF_HOUR_SECONDS)
+}
+
 /// Classifies schedule-backed evidence with a small guide-to-kickoff time allowance.
 ///
 /// Supply a current fixture with independently established, unique participant identity.
@@ -139,8 +155,12 @@ fn classify_aligned(event: &Event, evidence: &Evidence, now: i64, tolerance: u64
         AiringIdentity::Unknown | AiringIdentity::Conflicting => false,
     };
     let aligned = event.interval.is_some_and(|scheduled| {
-        scheduled.start().abs_diff(option.airing.start()) <= tolerance
-            && scheduled.overlaps(option.airing)
+        let starts = if tolerance == 0 {
+            scheduled.start() == option.airing.start()
+        } else {
+            kickoff_aligned(scheduled.start(), option.airing.start())
+        };
+        starts && scheduled.overlaps(option.airing)
     });
     if !identity_matches
         || !aligned

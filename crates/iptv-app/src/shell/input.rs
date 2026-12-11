@@ -79,12 +79,14 @@ struct Nav {
     back_in: Option<u64>,
 }
 
-/// What takes the keys: a PIN prompt (which one) or the remote editor
-/// waiting for a key.
+/// What takes the keys: a PIN prompt (which one), the remote editor
+/// waiting for a key, or the "Is this…?" card over a game (Sports), which
+/// holds the arrows and OK while it shows.
 #[derive(Clone, PartialEq)]
 enum Capture {
     Pin(crate::stores::parental::Prompt),
     Editor,
+    GameCheck,
 }
 
 /// What takes the keys now, if anything (tracked).
@@ -99,6 +101,7 @@ fn capture(ui: nsh_core::prelude::Owner) -> Option<Capture> {
                 .is_some_and(|store| store.capturing())
                 .then_some(Capture::Editor)
         })
+        .or_else(|| crate::root::sports_watch::asking(ui).then_some(Capture::GameCheck))
 }
 
 /// What owns input, finer than the keymap's [`Context`]: the info card and
@@ -686,6 +689,19 @@ fn key_event(
                     if let Some(store) = ui.run(crate::stores::window::WindowSet::lookup).parental()
                     {
                         store.remote(key);
+                    }
+                } else if capture == Capture::GameCheck {
+                    // A key held as the card opened was cut short above
+                    // and does nothing until released: only a fresh press
+                    // reaches the card.
+                    let action = match key {
+                        RemoteKey::Left => Some(Action::MoveLeft),
+                        RemoteKey::Right => Some(Action::MoveRight),
+                        RemoteKey::Ok => Some(Action::Select),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        crate::root::sports_watch::key(ui, action);
                     }
                 } else if let Some(store) = ui
                     .run(crate::stores::window::WindowSet::lookup)

@@ -1134,6 +1134,7 @@ fn ui_layers(
             move || bar_bottom(8.0),
         ))
         .child(player_panels::layer(panels, kit, touch))
+        .child(crate::playback::game_check::layer(ui, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
         .child(channels_view::layer(channels_list, kit, touch))
         .child(multiview_picker::layer(multiview, kit, touch, move || {

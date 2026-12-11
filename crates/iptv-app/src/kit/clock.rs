@@ -107,10 +107,11 @@ pub(crate) fn sports_windows(
     };
     let start = midnight(local_midnight)?;
     let today = Interval::new(start, midnight(local_midnight.checked_add(DAY)?)?)?;
-    let week = Interval::new(
-        midnight(local_midnight.checked_sub(DAY)?)?,
-        midnight(local_midnight.checked_add(7 * DAY)?)?,
-    )?;
+    // Yesterday through two weeks ahead: a bye week's row names the team's
+    // next game. A fixture request covers at most 14 days, DST included.
+    let from = midnight(local_midnight.checked_sub(DAY)?)?;
+    let until = midnight(local_midnight.checked_add(13 * DAY)?)?.min(from.checked_add(14 * DAY)?);
+    let week = Interval::new(from, until)?;
     Some((today, week))
 }
 

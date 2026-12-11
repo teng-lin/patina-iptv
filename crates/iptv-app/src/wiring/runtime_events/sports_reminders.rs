@@ -1,4 +1,6 @@
-//! Native foreground delivery of durable Sports reminder preferences.
+//! Foreground delivery of durable Sports reminder preferences: a native
+//! notification before kickoff, and once the game has started on a channel
+//! that carries it, an in-app notice whose Watch plays it.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -159,6 +161,39 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         } else {
             title
         };
+        // Started, on a channel that verifiably carries it: the in-app
+        // notice, whose Watch starts it through the game's one path. It
+        // never takes focus from what the viewer is doing.
+        if now >= alarm.kickoff
+            && let Ok(snapshot) = owner
+                .query_sports(window, now, InspectionControl::default())
+                .await
+            && let Some(choice) = snapshot.options.iter().find(|choice| {
+                choice.option.confirms_live(&event.key, now)
+                    && owner.sports_option_in_current_schedule(choice)
+            })
+            && ui.is_live()
+            && crate::host::sports_enabled(&owner.settings())
+        {
+            let choice = choice.clone();
+            let option = choice.option.clone();
+            let text = crate::kit::i18n::trf(
+                "{game} has started on {channel}",
+                &[
+                    ("game", (&title).into()),
+                    ("channel", (&option.name).into()),
+                ],
+            );
+            ui.run(|| {
+                crate::kit::toast::notify_action_on(
+                    0,
+                    &text,
+                    crate::kit::i18n::tr("Watch"),
+                    move || crate::root::sports_watch::kickoff(ui, choice),
+                )
+            });
+            return;
+        }
         let kickoff = crate::kit::clock::label(alarm.kickoff, now);
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);

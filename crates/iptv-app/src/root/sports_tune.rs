@@ -148,7 +148,7 @@ pub(crate) fn retry(ui: Owner, surface: usize, choice: SportsOption, playback: P
     } else {
         Destination::ExistingTile(surface)
     };
-    choose(ui, choice, action, destination, true, move || {
+    choose(ui, choice, action, destination, true, true, move || {
         if let Some(store) = crate::root::sports::store(ui) {
             store.show_details(event, true);
             store.reload();
@@ -254,7 +254,8 @@ pub(crate) fn playing_action(ui: Owner, choice: &SportsOption) -> Option<SportsP
     })
 }
 
-/// Runs a selected airing through the regular main player. Focus and guide
+/// Runs a selected airing through the regular main player after the
+/// guide's switch delay, as a choice in the guide waits. Focus and guide
 /// autoplay never enter this path.
 pub(crate) fn select(
     ui: Owner,
@@ -262,7 +263,28 @@ pub(crate) fn select(
     action: SportsPlaybackAction,
     rejected: impl FnOnce() + 'static,
 ) {
-    choose(ui, choice, action, Destination::Main, false, rejected);
+    choose(ui, choice, action, Destination::Main, false, true, rejected);
+}
+
+/// [`select`] without the switch delay: a game picked over full-screen
+/// video (the strip, the previous channel, a kickoff message) starts at
+/// once, as a channel picked there does (`live_tune::play_recent`). The
+/// same evidence, PIN and capacity admission applies.
+pub(crate) fn select_now(
+    ui: Owner,
+    choice: SportsOption,
+    action: SportsPlaybackAction,
+    rejected: impl FnOnce() + 'static,
+) {
+    choose(
+        ui,
+        choice,
+        action,
+        Destination::Main,
+        false,
+        false,
+        rejected,
+    );
 }
 
 /// Whether this choice can be offered as another tile. Admission still
@@ -284,6 +306,7 @@ pub(crate) fn select_multiview(ui: Owner, choice: SportsOption, rejected: impl F
         SportsPlaybackAction::WatchLive,
         Destination::NewTile,
         false,
+        true,
         rejected,
     );
 }
@@ -294,6 +317,7 @@ fn choose(
     action: SportsPlaybackAction,
     destination: Destination,
     force_reopen: bool,
+    delayed: bool,
     rejected: impl FnOnce() + 'static,
 ) {
     let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0) else {
@@ -334,13 +358,12 @@ fn choose(
 
     crate::root::player::command(ui, crate::root::player::PlayerCommand::CancelPendingZap);
     crate::playback::external_player::cancel_pending(ui);
-    let settings = crate::wiring::settings_wiring::read(ui);
-    let delay_ms = settings
-        .duration_ms(
-            iptv_settings::keys::SWITCH_DELAY,
-            &iptv_settings::Target::Global,
-        )
-        .max(0) as u64;
+    // The guide's switch delay (`browse_playback`): one setting for both.
+    let delay_ms = if delayed {
+        crate::playback::browse_playback::switch_delay_ms(ui)
+    } else {
+        0
+    };
     // Promotion rechecks evidence too. An already-ready player need not wait
     // through the delay intended for opening a different stream.
     let likely_promotion =

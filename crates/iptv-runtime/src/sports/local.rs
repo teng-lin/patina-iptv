@@ -73,7 +73,7 @@ pub(super) fn project_with_fixtures<E>(
                         && *local_kind == AiringKind::FirstRun
                         && kind == AiringKind::FirstRun
                         && automatic::applies(record)
-                        && automatic::kickoff_matches(airing.from, kickoff.start())
+                        && automatic::kickoff_matches(kickoff.start(), airing.from)
                         && automatic::same_pair(event, record)
                 });
                 let proof = FixtureProof {

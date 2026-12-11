@@ -10,7 +10,7 @@ use iptv_core::{
     },
 };
 use iptv_nav::Action;
-use iptv_presentation::sports::{GroupKey, RowKey};
+use iptv_presentation::sports::{GroupKey, PanelOutcome, RowKey};
 use iptv_runtime::sports::GuideCoverage;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -18,6 +18,10 @@ use nsh_core::prelude::*;
 use crate::{
     kit::facts::{Kit, TouchHook},
     screens::sports_view::{self, Preview},
+    shell::menu_view,
+    shell::ports::{LiveNoticePort, LiveTaskPort},
+    stores::fakes::menu::{FakeMenuPort, hooks as menu_hooks},
+    stores::menu::{MenuHooks, MenuStore},
     stores::sports::{Choice, Hooks, Snapshot, SportsControl, SportsStore},
 };
 
@@ -33,7 +37,34 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     let window = interval(NOW - 90 * 60, NOW + 3 * DAY + 4 * HOUR);
     let today = interval(NOW - HOUR, NOW + 6 * HOUR);
     let owner = Owner::current();
+    let sports = stored(None::<SportsStore>);
+    let menu = MenuStore::new(
+        0,
+        FakeMenuPort::default(),
+        LiveTaskPort,
+        LiveNoticePort,
+        MenuHooks {
+            sports_rows: Rc::new(move |panel| sports.get()?.panel_rows(panel)),
+            sports_closed: Rc::new(move || {
+                if let Some(store) = sports.get() {
+                    store.panel_closed();
+                }
+            }),
+            sports_choose: Rc::new(move |panel, item| {
+                sports
+                    .get()
+                    .map_or(PanelOutcome::Close, |store| store.panel_choose(panel, item))
+            }),
+            ..menu_hooks()
+        },
+    );
     let hooks = Hooks {
+        open_panel: Rc::new(move |panel| menu.open_sports(panel)),
+        close_panel: Rc::new(move || {
+            if menu.sports_panel().is_some() {
+                menu.close_silent();
+            }
+        }),
         agenda: crate::kit::layout::sports_agenda,
         rail_items: Rc::new(|| {
             iptv_presentation::browse::rail_items_with_sports(
@@ -51,6 +82,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         ..Hooks::default()
     };
     let store = SportsStore::new(hooks, NOW, today, window);
+    sports.replace(Some(store));
     let fixture = [
         (
             "northport-lake",
@@ -131,6 +163,8 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             in_schedule: true,
             start_over: status == EventStatus::Live,
             dismissible: true,
+            number: Some(100 + snapshot.options.len() as u32),
+            listing: Some(format!("{} at {}", home.0, away.0)),
         });
     }
     if matches!(state, State::SportsLogos) {
@@ -143,6 +177,48 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             status: EventStatus::Live,
         }));
     }
+    if matches!(state, State::SportsBye) {
+        // A saved team with no game this week, and its next game after it.
+        let harbor = team(("Harbor City", "HC"));
+        let key = EventKey("harbor-bayview".to_owned());
+        let kickoff = interval(NOW + 5 * DAY, NOW + 5 * DAY + 3 * HOUR);
+        snapshot.events.push(Event {
+            key: key.clone(),
+            league: league.clone(),
+            participants: vec![harbor.clone(), team(("Bayview", "BV"))],
+            interval: Some(kickoff),
+            scores: None,
+            status: EventStatus::Scheduled,
+        });
+        snapshot.options.push(Choice {
+            option: WatchOption {
+                event: key,
+                channel: Identity {
+                    source: 1,
+                    incarnation: "fixture".to_owned(),
+                    channel: "Arena 9".to_owned(),
+                },
+                airing: kickoff,
+                revision: "fixture".to_owned(),
+                name: "Arena 9".to_owned(),
+                status: WatchStatus::Confirmed,
+            },
+            source: "Fixture".to_owned(),
+            in_schedule: true,
+            start_over: false,
+            dismissible: true,
+            number: Some(109),
+            listing: Some("Harbor City at Bayview".to_owned()),
+        });
+        let mut teams: Vec<Team> = snapshot
+            .events
+            .iter()
+            .flat_map(|event| event.participants.iter().cloned())
+            .collect();
+        teams.dedup_by(|a, b| a.key == b.key);
+        snapshot.directory = [(league.clone(), teams)].into();
+        snapshot.follows.teams = [harbor.key].into();
+    }
     store.publish(Some(snapshot));
     store.show();
     if matches!(state, State::SportsScores) {
@@ -150,7 +226,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     }
     store.select_group(GroupKey::League(league));
     store.focus_event(
-        &RowKey::Team(TeamKey("nba/northport".to_owned())),
+        Some(&RowKey::Team(TeamKey("nba/northport".to_owned()))),
         &EventKey("northport-lake".to_owned()),
     );
     if matches!(state, State::SportsDetails) {
@@ -166,9 +242,19 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         ("enter", Action::Select),
         ("m", Action::ShowMenu),
     ] {
-        on_key(key, move |_| store.key(action));
+        on_key(key, move |_| {
+            if menu.is_menu_open() {
+                menu.key_menu(action);
+            } else {
+                store.key(action);
+            }
+        });
     }
-    sports_view::layer(
+    effect(move || {
+        menu.track_sports();
+        untracked(|| menu.sync_rows());
+    });
+    let sports_layer = sports_view::layer(
         store,
         kit,
         touch,
@@ -188,7 +274,20 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             ),
         },
         || false,
-    )
+    );
+    view()
+        .absolute()
+        .inset_0()
+        .child(sports_layer)
+        .child(menu_view::layer(
+            menu,
+            kit,
+            touch,
+            || false,
+            || false,
+            || false,
+            || 8.0,
+        ))
 }
 
 fn generated_logo(team: &TeamKey) -> Option<ImageSrc> {

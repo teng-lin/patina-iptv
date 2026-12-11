@@ -1967,6 +1967,11 @@ pub fn previous_channel(ui: nsh_core::prelude::Owner) {
         return;
     };
     crate::guide::lists::show_channel(ui, channel);
+    // A game its channel played comes back as a game, through the game's
+    // own path (its banner shows once it plays).
+    if crate::root::sports_watch::previous(ui, &key) {
+        return;
+    }
     crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
         && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)

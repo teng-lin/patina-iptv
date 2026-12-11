@@ -92,6 +92,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         channel_name: Rc::new(|i| format!("Channel {i}")),
         takes_swipes: Rc::new(|| false),
         touch_zap_apply: Rc::new(|_, _| {}),
+        game: Rc::new(|| None),
     }
 }
 

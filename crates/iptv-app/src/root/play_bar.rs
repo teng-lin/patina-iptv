@@ -164,7 +164,17 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 // A channel plays live, as from the recently watched
                 // list; TV Guide opens the guide over the video, as the
                 // Guide key; Clear empties the list it shows, no more.
+                live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
+                game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
                 strip_picked: Rc::new(move |pick| match pick {
+                    StripPick::Hub => {
+                        log::info!("iptv recent strip: sports hub");
+                        crate::root::sports_watch::open_hub(owner);
+                    }
+                    StripPick::Game(event) => {
+                        log::info!("iptv recent strip: game");
+                        crate::root::sports_watch::pick(owner, &event);
+                    }
                     StripPick::Channel(channel) => {
                         log::info!("iptv recent strip: channel");
                         crate::root::live_tune::play_recent(owner, channel);
@@ -286,6 +296,8 @@ impl PlayBarCoord {
                 crate::root::panels::enabled(ui, iptv_presentation::panels::Control::Record)
             }
             Control::Favorite | Control::Details => crate::root::player::playing(ui).is_some(),
+            // Only while a game plays: Sports is opt-in already.
+            Control::LiveGames => crate::root::sports_watch::playing(ui),
             Control::Tracks => {
                 !crate::root::cast::is_remote(ui)
                     && crate::root::player::try_player(ui)
@@ -390,6 +402,13 @@ impl PlayBarCoord {
     }
 
     fn details(self) {
+        // A game's details are its panel: where else it shows, the score,
+        // and "Not this game on …" to take back a Yes.
+        if let Some(game) = untracked(|| crate::root::sports_watch::on_screen(self.0))
+            && crate::root::sports::open_game_panel(self.0, &game.event)
+        {
+            return;
+        }
         let (channel, p) = untracked(|| self.program());
         crate::root::recordings::remember(
             self.0,
@@ -555,6 +574,7 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
             | Control::Pip
             | Control::Multiview
             | Control::Guide
+            | Control::LiveGames
             | Control::Search
             | Control::Volume
     ) {
@@ -642,6 +662,11 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
         }
         Control::NewWindow => crate::playback::player_windows::open_window(owner),
         Control::Guide => crate::playback::player_keys::press_quick(owner, QuickAction::Guide),
+        // The strip, with its live games first, in the bar's place.
+        Control::LiveGames => {
+            log::info!("iptv recent strip: open from Live games");
+            coord.show(PlayBarCommand::OpenStrip);
+        }
         Control::Search => crate::root::search::open(owner),
         Control::Fullscreen => {
             let Some(window) = target_window else {

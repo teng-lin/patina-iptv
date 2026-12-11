@@ -1,7 +1,9 @@
 //! The recently watched strip (#770): on a TV, a long press of OK over
 //! full-screen live video shows it where the play bar shows. In order:
 //! TV Guide, the live channels watched before this one (newest first),
-//! then Clear, which empties that list.
+//! then Clear, which empties that list. While a game is live (Sports),
+//! a live games section comes first: the Sports hub, then the games the
+//! viewer can watch. The play bar's Live games opens the same strip.
 //!
 //! The runtime owns the list (`iptv_core::favorites::Recent`: live
 //! channels only, newest first, kept across restarts). The strip shows the
@@ -24,9 +26,13 @@ pub fn channels(recent: &[usize], current: Option<usize>) -> Vec<usize> {
         .collect()
 }
 
-/// An item of the strip; a channel by its key.
+/// An item of the strip; a channel by its key, a game by its event key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Item {
+    /// The Sports hub (first while the live games section shows).
+    Hub,
+    /// A live game (Sports), by its event key.
+    Game(String),
     /// The guide over the video.
     #[default]
     Guide,
@@ -38,17 +44,32 @@ pub enum Item {
 /// What OK on the strip does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
+    /// The Sports hub.
+    Hub,
+    /// The game at this place among the strip's games.
+    Game(usize),
     Guide,
     /// The channel at this place among the strip's channels.
     Channel(usize),
     Clear,
 }
 
-/// The strip's channels by key, in order, and whether Clear has a list
-/// to empty.
+/// The strip's games and channels by key, in order, and whether Clear has
+/// a list to empty.
+///
+/// While a game is live (Sports), a live games section comes first: the
+/// Sports hub, then the games ([`Row::with_games`]). TV Guide, the
+/// channels and Clear follow, as without it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub keys: Vec<String>,
+    /// The live games section's games, by event key, in order.
+    pub games: Vec<String>,
+    /// The game playing now, if it is among `games`: the strip opens on
+    /// the first game that is not this one.
+    pub playing: Option<String>,
+    /// Whether the live games section shows (the Sports hub first).
+    pub hub: bool,
     clearable: bool,
 }
 
@@ -60,7 +81,22 @@ impl Row {
         Row {
             clearable: history || !keys.is_empty(),
             keys,
+            ..Row::default()
         }
+    }
+
+    /// The row with its live games section first: the Sports hub, then
+    /// `games`, `playing` among them marked as the one on screen.
+    pub fn with_games(mut self, games: Vec<String>, playing: Option<String>) -> Self {
+        self.hub = true;
+        self.playing = playing.filter(|key| games.contains(key));
+        self.games = games;
+        self
+    }
+
+    /// TV Guide's place: after the live games section, when it shows.
+    pub fn guide_at(&self) -> usize {
+        if self.hub { 1 + self.games.len() } else { 0 }
     }
 }
 
@@ -70,12 +106,15 @@ pub fn clear_enabled(row: &Row) -> bool {
     row.clearable
 }
 
-/// The item at `at`, a place in `row`: TV Guide first, the channels,
-/// Clear last.
+/// The item at `at`, a place in `row`: the Sports hub and the games when
+/// they show, then TV Guide, the channels, Clear last.
 fn item_at(at: usize, row: &Row) -> Item {
+    let guide = row.guide_at();
     match at {
-        0 => Item::Guide,
-        at if at <= row.keys.len() => Item::Channel(row.keys[at - 1].clone()),
+        0 if row.hub => Item::Hub,
+        at if at < guide => Item::Game(row.games[at - 1].clone()),
+        at if at == guide => Item::Guide,
+        at if at <= guide + row.keys.len() => Item::Channel(row.keys[at - guide - 1].clone()),
         _ => Item::Clear,
     }
 }
@@ -83,7 +122,21 @@ fn item_at(at: usize, row: &Row) -> Item {
 /// The last place the remote reaches: Clear, or the last channel (TV
 /// Guide without channels) when Clear has nothing to clear.
 fn last(row: &Row) -> usize {
-    row.keys.len() + usize::from(clear_enabled(row))
+    row.guide_at() + row.keys.len() + usize::from(clear_enabled(row))
+}
+
+/// Where the strip opens: on the first game that is not playing, or on
+/// the Sports hub with none; without games, on the channel watched before
+/// this one, or on TV Guide when there is none.
+fn opening(row: &Row) -> usize {
+    if row.hub {
+        row.games
+            .iter()
+            .position(|key| Some(key) != row.playing.as_ref())
+            .map_or(0, |at| at + 1)
+    } else {
+        usize::from(!row.keys.is_empty())
+    }
 }
 
 /// The remote's focus on the strip.
@@ -93,11 +146,11 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// The strip as it opens: on the channel watched before this one, or
-    /// on TV Guide when there is none.
+    /// The strip as it opens: on the first live game not playing, else the
+    /// Sports hub; without games, on the first channel, else TV guide.
     pub fn open(row: &Row) -> Self {
         Strip {
-            focus: item_at(usize::from(!row.keys.is_empty()), row),
+            focus: item_at(opening(row), row),
         }
     }
 
@@ -109,17 +162,24 @@ impl Strip {
     /// there: what OK acts on and a move starts from. A strip that changed
     /// under the focus never makes OK act on another item.
     pub fn exact(&self, row: &Row) -> Option<usize> {
+        let guide = row.guide_at();
         match &self.focus {
-            Item::Guide => Some(0),
-            Item::Channel(key) => row.keys.iter().position(|k| k == key).map(|at| at + 1),
-            Item::Clear => clear_enabled(row).then_some(row.keys.len() + 1),
+            Item::Hub => row.hub.then_some(0),
+            Item::Game(key) => row.games.iter().position(|k| k == key).map(|at| at + 1),
+            Item::Guide => Some(guide),
+            Item::Channel(key) => row
+                .keys
+                .iter()
+                .position(|k| k == key)
+                .map(|at| guide + at + 1),
+            Item::Clear => clear_enabled(row).then_some(guide + row.keys.len() + 1),
         }
     }
 
     /// Where the focus shows: its item's place, or, when that left the
-    /// strip, the first channel (TV Guide without channels).
+    /// strip, where the strip opens.
     pub fn index(&self, row: &Row) -> usize {
-        self.exact(row).unwrap_or(usize::from(!row.keys.is_empty()))
+        self.exact(row).unwrap_or_else(|| opening(row))
     }
 
     /// The focus takes the item it shows on ([`Self::index`]). Returns
@@ -144,9 +204,12 @@ impl Strip {
 
     /// What OK does on the focused item, if it is still in the strip.
     pub fn pick(&self, row: &Row) -> Option<Pick> {
+        let guide = row.guide_at();
         match self.exact(row)? {
-            0 => Some(Pick::Guide),
-            at if at <= row.keys.len() => Some(Pick::Channel(at - 1)),
+            0 if row.hub => Some(Pick::Hub),
+            at if at < guide => Some(Pick::Game(at - 1)),
+            at if at == guide => Some(Pick::Guide),
+            at if at <= guide + row.keys.len() => Some(Pick::Channel(at - guide - 1)),
             _ => Some(Pick::Clear),
         }
     }
@@ -272,5 +335,49 @@ mod tests {
         assert_eq!(strip.focus(), &channel("c"));
         assert_eq!(strip.press(Item::Guide, &row), Some(Pick::Guide));
         assert_eq!(strip.press(channel("gone"), &row), None);
+    }
+
+    fn games(row: Row, games: &[&str], playing: Option<&str>) -> Row {
+        row.with_games(
+            games.iter().map(|game| (*game).to_owned()).collect(),
+            playing.map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn live_games_come_first_and_it_opens_on_the_first_game_not_playing() {
+        let row = games(keys(&["b"]), &["g1", "g2"], Some("g1"));
+        let mut strip = Strip::open(&row);
+        assert_eq!(strip.focus(), &Item::Game("g2".into()));
+        assert_eq!(strip.pick(&row), Some(Pick::Game(1)));
+        strip.step(-2, &row);
+        assert_eq!(strip.focus(), &Item::Hub);
+        assert_eq!(strip.pick(&row), Some(Pick::Hub));
+        strip.step(3, &row);
+        assert_eq!(strip.focus(), &Item::Guide);
+        assert_eq!(strip.index(&row), 3);
+        strip.step(1, &row);
+        assert_eq!(strip.pick(&row), Some(Pick::Channel(0)));
+        strip.step(9, &row);
+        assert_eq!(strip.pick(&row), Some(Pick::Clear));
+        // Only the game playing: the strip opens on the Sports hub.
+        let alone = games(keys(&[]), &["g1"], Some("g1"));
+        assert_eq!(Strip::open(&alone).focus(), &Item::Hub);
+    }
+
+    #[test]
+    fn a_game_that_ends_under_the_focus_never_takes_an_ok() {
+        let row = games(keys(&["b"]), &["g1", "g2"], None);
+        let mut strip = Strip::open(&row);
+        assert_eq!(strip.focus(), &Item::Game("g1".into()));
+        let ended = games(keys(&["b"]), &["g2"], None);
+        assert_eq!(strip.pick(&ended), None);
+        assert!(strip.settle(&ended));
+        assert_eq!(strip.focus(), &Item::Game("g2".into()));
+        // The section gone: the hub and its games are out of reach.
+        let none = keys(&["b"]);
+        assert_eq!(strip.press(Item::Hub, &none), None);
+        assert!(strip.settle(&none));
+        assert_eq!(strip.focus(), &channel("b"));
     }
 }

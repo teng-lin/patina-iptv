@@ -140,6 +140,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             channel_name: Rc::new(crate::channel_name),
             takes_swipes: Rc::new(move || touch_zap_takes_swipes(owner)),
             touch_zap_apply: Rc::new(move |outcome, y| touch_zap_apply(owner, outcome, y)),
+            game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
         },
     );
     store.bind_auto_hide();
