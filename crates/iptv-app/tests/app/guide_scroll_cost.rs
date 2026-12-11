@@ -149,7 +149,7 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     };
     let engine = Counting::default();
     let counts = engine.clone();
-    let mut app = Headless::start_with_text_engine(config, move || engine).unwrap();
+    let mut app = Headless::start_controlled_with_text_engine(config, move || engine).unwrap();
     let mounted: Arc<Mutex<Mounted>> = Arc::default();
     let into = mounted.clone();
     app.observe(move |_, batch| {
@@ -180,15 +180,14 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     step(app.press("text:Choose a file…"));
     step(app.wait_for("text:synthetic.m3u"));
     step(app.press("text:Add playlist"));
-    step(app.wait_for_within("text:Playlist added", IMPORT));
+    step(app.wait_for_import("text:Playlist added"));
     step(app.press("text:Watch"));
     step(app.wait_for_within("text:Program 1-12", IMPORT));
-    // Keys from here (the press above was a touch), down to where the
-    // list scrolls with the focus.
+    // Key steps settle with the clock paused, so the guide cannot count a
+    // minute tick as scroll work. Warm up the recycled rows before counting.
     for _ in 0..WARM {
         step(app.press_key("down"));
     }
-    step(app.wait(Duration::from_secs(1)));
 
     mounted.lock().unwrap().counting = true;
     let (prepared, laid_out) = (
@@ -198,7 +197,6 @@ fn a_down_press_mounts_little_and_the_guide_draws_no_empty_cells_or_layers() {
     for _ in 0..PRESSES {
         step(app.press_key("down"));
     }
-    step(app.wait(Duration::from_secs(1)));
     assert!(
         app.shows(&format!("Test Channel {:03}", 1 + WARM + PRESSES)),
         "the focus scrolled the list: {:?}",
