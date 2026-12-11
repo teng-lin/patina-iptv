@@ -34,6 +34,7 @@ use iptv_presentation::guide::Pane;
 use iptv_presentation::lists::ListView;
 use iptv_presentation::lists::{FAVORITES, RECENT};
 use nsh_core::prelude::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::kit::fonts::CHANNEL;
@@ -158,14 +159,41 @@ pub(crate) fn guide(
                                     (row == at.index()).then_some(selected)
                                 })
                             });
-                            // Keep the catalog and list that made this row together.
-                            // Its position can follow recycling within that snapshot.
+                            // A slot can recycle while its list stays the same. Keep
+                            // its snapshot current without remounting on scroll, but
+                            // give a changed identity its own snapshot so a queued
+                            // press cannot observe the replacement before unmount.
+                            let snapshot = Rc::new(RefCell::new((
+                                Rc::new(RefCell::new((store.hooks().list_view)())),
+                                0_u64,
+                            )));
+                            let previous = snapshot.clone();
                             each(
-                                move || vec![(store.list_rc(), (store.hooks().data_version)())],
-                                |(list, revision)| (Rc::as_ptr(list) as usize, *revision),
+                                move || {
+                                    // A list update can outlive the recycled row's owner.
+                                    if channel.try_get().is_none() {
+                                        return Vec::new();
+                                    }
+                                    let _ = store.list_rc();
+                                    (store.hooks().data_version)();
+                                    let current = (store.hooks().list_view)();
+                                    let index = untracked(|| at.index());
+                                    let mut previous = previous.borrow_mut();
+                                    if previous.0.borrow().channel_key(index)
+                                        != current.channel_key(index)
+                                    {
+                                        previous.0 = Rc::new(RefCell::new(current));
+                                        previous.1 += 1;
+                                    } else {
+                                        *previous.0.borrow_mut() = current;
+                                    }
+                                    vec![previous.1]
+                                },
+                                |generation| *generation,
                                 move |_, _| {
-                                    let snapshot = (store.hooks().list_view)();
-                                    let key = computed(move || snapshot.channel_key(at.index()));
+                                    let snapshot = snapshot.borrow().0.clone();
+                                    let key =
+                                        computed(move || snapshot.borrow().channel_key(at.index()));
                                     row(
                                         store,
                                         kit,
@@ -584,6 +612,55 @@ mod tap_tests {
         assert_eq!(tapped_row(&removed, Some(&key)), None);
     }
 
+    struct VersionedSchedule(u64);
+
+    impl Schedule for VersionedSchedule {
+        fn channel_count(&self) -> usize {
+            SyntheticSchedule.channel_count()
+        }
+        fn group_count(&self) -> usize {
+            SyntheticSchedule.group_count()
+        }
+        fn group_start(&self, group: usize) -> usize {
+            SyntheticSchedule.group_start(group)
+        }
+        fn program_at(&self, channel: usize, minute: i32) -> iptv_core::guide::Program {
+            SyntheticSchedule.program_at(channel, minute)
+        }
+        fn programs_between(
+            &self,
+            channel: usize,
+            from: i32,
+            minutes: i32,
+        ) -> Vec<iptv_core::guide::Program> {
+            SyntheticSchedule.programs_between(channel, from, minutes)
+        }
+        fn catchup_days(&self, channel: usize) -> u8 {
+            SyntheticSchedule.catchup_days(channel)
+        }
+        fn channel_name(&self, channel: usize) -> String {
+            format!("Version {} Channel {}", self.0, channel + 1)
+        }
+        fn group_label(&self, group: usize) -> iptv_core::guide::GroupName {
+            SyntheticSchedule.group_label(group)
+        }
+        fn listing(
+            &self,
+            channel: usize,
+            program: iptv_core::guide::Program,
+        ) -> Option<iptv_core::guide::Listing> {
+            SyntheticSchedule.listing(channel, program)
+        }
+        fn channel_key(&self, channel: usize) -> Option<String> {
+            Some(format!("synthetic:{}:{channel}", self.0))
+        }
+        fn find_channel(&self, key: &str) -> Option<usize> {
+            key.strip_prefix(&format!("synthetic:{}:", self.0))?
+                .parse()
+                .ok()
+        }
+    }
+
     #[component]
     fn StaleRowFixture() -> impl IntoElement {
         use crate::kit::facts::{InputFacts, ThemeFacts};
@@ -654,6 +731,49 @@ mod tap_tests {
             .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
     }
 
+    #[component]
+    fn CatalogRowFixture() -> impl IntoElement {
+        use crate::kit::facts::{InputFacts, ThemeFacts};
+        use crate::stores::guide::GuideHooks;
+        let list = signal(Rc::new(ChannelList::new(0, vec![0])));
+        let watched = signal(None::<usize>);
+        let version = signal(0_u64);
+        let holder = stored(None::<GuideStore>);
+        let store = GuideStore::new(
+            list.get_untracked(),
+            GuideHooks {
+                catalog: Rc::new(move || Rc::new(VersionedSchedule(version.get()))),
+                list_view: Rc::new(move || {
+                    ListView::new(Rc::new(VersionedSchedule(version.get())), list.get())
+                }),
+                data_version: Rc::new(move || version.get()),
+                guide_data: Rc::new(move || version.get()),
+                watch_focused: Rc::new(move || {
+                    let row = holder.with(|s| s.unwrap().focus_untracked().channel);
+                    watched.set(list.get_untracked().channel(row));
+                }),
+                ..Default::default()
+            },
+        );
+        holder.with(|s| *s = Some(store));
+        let kit = Kit::new(
+            ThemeFacts::new(signal(crate::theme::Theme::default())),
+            InputFacts::new(signal(crate::Input::Pointer)),
+        );
+        view()
+            .w(px(1280.))
+            .h(px(720.))
+            .child(text("Publish catalog").on_press(move || {
+                watched.set(None);
+                version.set(1);
+            }))
+            .child(text(move || match watched.get() {
+                Some(ch) => format!("Watched {ch}"),
+                None => "Not watched".to_owned(),
+            }))
+            .child(guide(store, kit, TouchHook::new(|| {}), element_ref()))
+    }
+
     #[test]
     fn a_press_on_a_replaced_row_never_selects_its_successor() {
         use nsh_core::{EventKind, EventPayload};
@@ -710,5 +830,29 @@ mod tap_tests {
         assert!(app.screen().shows("Not watched"));
         app.press("label:Channel 4").unwrap();
         app.wait_for("text:Watched 3").unwrap();
+    }
+    #[test]
+    fn a_catalog_only_republication_invalidates_old_row_events() {
+        use nsh_core::{EventKind, EventPayload};
+        let config =
+            nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<CatalogRowFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("label:Version 0 Channel 1").unwrap();
+        let old = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|n| n.test_id.as_deref() == Some("guide-channel"))
+            .unwrap()
+            .id;
+        app.press("text:Publish catalog").unwrap();
+        app.wait_for("label:Version 1 Channel 1").unwrap();
+        app.engine()
+            .control()
+            .dispatch_event(old, EventKind::Press, EventPayload::None);
+        app.settle();
+        assert!(app.screen().shows("Not watched"));
+        app.press("label:Version 1 Channel 1").unwrap();
+        app.wait_for("text:Watched 0").unwrap();
     }
 }
