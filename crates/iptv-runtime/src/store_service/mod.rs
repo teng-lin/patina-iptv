@@ -448,7 +448,7 @@ impl Service {
         self.drain_on_shutdown_with(|| {})
     }
 
-    #[cfg(any(test, feature = "native"))]
+    #[cfg(all(test, feature = "native"))]
     pub(crate) fn drain_on_shutdown_with(self: &Arc<Self>, after_writer: impl FnOnce()) -> bool {
         self.drain_on_shutdown_until(Instant::now() + self.drain_limit(), after_writer)
     }
@@ -458,7 +458,7 @@ impl Service {
         deadline: Instant,
         after_writer: impl FnOnce(),
     ) -> bool {
-        self.drain_on_shutdown_with_deadline(deadline, after_writer)
+        self.drain_on_shutdown_with_deadline(Some(deadline), after_writer)
     }
 
     pub(crate) fn drain_limit(&self) -> std::time::Duration {
@@ -577,14 +577,15 @@ impl Service {
         limit: std::time::Duration,
         after_writer: impl FnOnce(),
     ) -> bool {
-        self.drain_on_shutdown_with_deadline(Instant::now() + limit, after_writer)
+        self.drain_on_shutdown_with_deadline(Some(Instant::now() + limit), after_writer)
     }
 
     fn drain_on_shutdown_with_deadline(
         self: &Arc<Self>,
-        deadline: Instant,
+        deadline: Option<Instant>,
         after_writer: impl FnOnce(),
     ) -> bool {
+        let limit = || deadline.map(remaining);
         let epoch = self.epochs.active.load(Ordering::SeqCst);
         // No new work may enter now. Queries observe owner closure immediately,
         // while queued writer jobs retain their epoch until the FIFO barrier.
@@ -602,10 +603,10 @@ impl Service {
                 // The other native lanes may already own connections even
                 // though the writer never started. Retire those handles with
                 // whatever remains of the same shutdown deadline.
-                self.reader.barrier(remaining(deadline), |connection| {
+                self.reader.barrier(limit(), |connection| {
                     *connection = Connection::default();
                 });
-                self.analysis.barrier(remaining(deadline), |connection| {
+                self.analysis.barrier(limit(), |connection| {
                     *connection = Connection::default();
                 });
                 return false;
@@ -621,7 +622,7 @@ impl Service {
         // The writer first: once it closed the epoch, a late read cannot open
         // the reader's connection again.
         let owner = self.clone();
-        let writer = self.writer.barrier(remaining(deadline), move |connection| {
+        let writer = self.writer.barrier(limit(), move |connection| {
             // Release SQLite handles before a new app instance opens or restores
             // its library in the same process.
             owner.epochs.close(epoch);
@@ -631,10 +632,10 @@ impl Service {
         });
         // Queued writes have acknowledged before transient read/probe cancellation.
         after_writer();
-        let reader = self.reader.barrier(remaining(deadline), |connection| {
+        let reader = self.reader.barrier(limit(), |connection| {
             *connection = Connection::default();
         });
-        let analysis = self.analysis.barrier(remaining(deadline), |connection| {
+        let analysis = self.analysis.barrier(limit(), |connection| {
             *connection = Connection::default();
         });
         let drained = writer && reader && analysis;
@@ -747,7 +748,10 @@ impl Services {
 
     #[cfg(feature = "native")]
     pub(crate) fn service_retire(&self) -> bool {
-        let drained = self.service.drain_on_shutdown_with(|| {});
+        // The recorder publishes shutdown completion when its store closes.
+        // Losing the barrier reply to a deadline would strand its generation,
+        // even if the queued store work finishes while a caller still waits.
+        let drained = self.service.drain_on_shutdown_with_deadline(None, || {});
         self.service.retire();
         drained
     }
@@ -1421,7 +1425,7 @@ impl Lane {
     /// not finish in time.
     fn barrier(
         &self,
-        limit: std::time::Duration,
+        limit: impl Into<Option<Duration>>,
         job: impl FnOnce(&mut Connection) + Send + 'static,
     ) -> bool {
         let lane = self.jobs.get();
@@ -1438,7 +1442,7 @@ impl Lane {
         if lane.is_current() {
             return false;
         }
-        lane.run(self.job(Box::new(job)), Some(limit))
+        lane.run(self.job(Box::new(job)), limit.into())
     }
 }
 

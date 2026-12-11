@@ -2488,9 +2488,6 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
         ..EngineConfig::new(Root::of::<iptv_app::App>())
     })
     .unwrap();
-    app.on_pick(|_| vec![PickedFile::new("Second.m3u", "audio/x-mpegurl", ImageData::new(
-        b"#EXTM3U\n#EXTINF:-1 group-title=\"News\",Second channel\nhttp://stream.example.test/second\n".to_vec()
-    ))]);
     step(app.wait_for_within("text:Previous original guide", Duration::from_secs(20)));
     if manual_guide {
         step(app.open_guide_groups());
@@ -2535,8 +2532,21 @@ fn exercise_previous_guide_handoff(home: &super::isolated::Home, action: Previou
     step(app.press("id:wizard-source-type"));
     step(app.wait_for("text:Playlist file"));
     step(app.press("text:Playlist file"));
-    step(app.wait_for("text:Choose a file…"));
-    step(app.press("text:Choose a file…"));
+    app.answer_picks_myself();
+    step(app.press("id:wizard-field-PlaylistFile"));
+    step(app.wait_until(
+        "the next playlist file picker",
+        Duration::from_secs(5),
+        |screen| !screen.picks().is_empty(),
+    ));
+    step(app.answer_pick(vec![PickedFile::new(
+        "Second.m3u",
+        "audio/x-mpegurl",
+        ImageData::new(
+            b"#EXTM3U\n#EXTINF:-1 group-title=\"News\",Second channel\nhttp://stream.example.test/second\n"
+                .to_vec(),
+        ),
+    )]));
     step(app.wait_for("text:Second.m3u"));
     step(app.press("text:Add playlist"));
     step(app.wait_for_import("text:Playlist added"));

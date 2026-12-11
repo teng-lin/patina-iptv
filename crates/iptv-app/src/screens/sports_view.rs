@@ -19,8 +19,7 @@ use crate::kit::scale::Scale;
 use crate::kit::sports_words::{event_time, league_name, sport_title, watch_label};
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
-    FixtureConsent, FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl,
-    SportsStore,
+    FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
 };
 use crate::theme::{BRIGHT_TEXT, RADIUS, TEXT_SECONDARY_ALPHA};
 use crate::tint;
@@ -229,7 +228,8 @@ fn preview_card(
     } = preview;
     let idle = move || !playing();
     let fixture_art = fixture.is_some();
-    view()
+    let can_open = move || playing() && !fixture_art;
+    let video = view()
         .test_id("sports-preview")
         .w(move || px(layout().preview.0))
         .h(move || px(layout().preview.1))
@@ -237,7 +237,18 @@ fn preview_card(
         .rounded(px(10.0))
         .items_center()
         .justify_center()
-        .flex_shrink_0()
+        .role(AccessibilityRole::Button)
+        .label(|| tr("Back to the player"))
+        .accessibility_state(move || AccessibilityState {
+            disabled: !can_open(),
+            ..Default::default()
+        })
+        .on_press(move || {
+            if can_open() {
+                touch.notify();
+                store.key(iptv_nav::Action::ReturnToPlayer);
+            }
+        })
         .bg(move || {
             if idle() {
                 rgb(kit.with_theme(|t| t.guide().cell))
@@ -257,43 +268,6 @@ fn preview_card(
         .child(when(idle, move || {
             secondary(size, || tr("Nothing playing").to_owned())
         }))
-        .child(
-            round_back(
-                TOUCH,
-                0.0,
-                move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
-                || tr("Back"),
-                move || {
-                    touch.notify();
-                    store.back();
-                },
-            )
-            .test_id("sports-corner-back")
-            .focusable(true)
-            .absolute()
-            .left(px(20.0 - PREVIEW_MARGIN))
-            .top(px(16.0 - PREVIEW_MARGIN)),
-        )
-        .child(when(
-            move || playing() && !fixture_art,
-            move || {
-                ui_kit::round_button(
-                    || TOUCH,
-                    move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
-                    || rgb(BRIGHT_TEXT),
-                    ui_kit::icons::Icon::FullScreen,
-                    || tr("Full screen").to_owned(),
-                    move || {
-                        touch.notify();
-                        store.key(iptv_nav::Action::ReturnToPlayer);
-                    },
-                )
-                .test_id("sports-preview-fullscreen")
-                .absolute()
-                .right(px(8.0))
-                .top(px(8.0))
-            },
-        ))
         .child(when(playing, move || {
             view()
                 .absolute()
@@ -303,6 +277,7 @@ fn preview_card(
                 .px(move || size.px(10.0))
                 .py(move || size.px(4.0))
                 .bg(tint(0, 170))
+                .pointer_events(PointerEvents::None)
                 .child(
                     secondary(size, move || {
                         if store.scores() == Scores::Hidden && !fixture_art {
@@ -313,7 +288,24 @@ fn preview_card(
                     })
                     .number_of_lines(1),
                 )
-        }))
+        }));
+    view().flex_shrink_0().child(video).child(
+        round_back(
+            TOUCH,
+            0.0,
+            move || tint(kit.with_theme(|theme| theme.background.panel), 0xE0),
+            || tr("Back"),
+            move || {
+                touch.notify();
+                store.back();
+            },
+        )
+        .test_id("sports-corner-back")
+        .focusable(true)
+        .absolute()
+        .left(px(20.0 - PREVIEW_MARGIN))
+        .top(px(16.0 - PREVIEW_MARGIN)),
+    )
 }
 
 fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
@@ -620,7 +612,7 @@ fn fixture_consent(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, 
                     touch,
                     || tr("Enable fixture data").to_owned(),
                     move || at == 1,
-                    move || store.fixture_consent(FixtureConsent::OptedIn),
+                    move || store.enable_fixtures(),
                 )),
         )
 }
@@ -637,7 +629,9 @@ fn control(
     view()
         .min_h(move || {
             let height = size.px(40.0);
-            if crate::kit::layout::sports_agenda() {
+            if crate::kit::layout::sports_agenda()
+                || crate::wiring::device::handheld(crate::wiring::device::host().form_factor)
+            {
                 height.max(px(TOUCH))
             } else {
                 height
@@ -706,27 +700,15 @@ fn display_title(store: SportsStore, event: &Event) -> String {
 
 fn control_label(control: &SportsControl, store: SportsStore) -> String {
     match control {
-        SportsControl::Details => tr("Game details"),
         SportsControl::Now => tr("Now"),
         SportsControl::Search => tr("Search"),
         SportsControl::Scores if store.scores() == Scores::Visible => tr("Hide scores"),
         SportsControl::Scores => tr("Show scores"),
-        SportsControl::Fixtures if store.fixtures().enabled => tr("Disable fixture data"),
-        SportsControl::Fixtures => tr("Enable fixture data"),
         SportsControl::AddPlaylist => tr("Add a playlist"),
+        SportsControl::Settings => tr("Settings"),
         SportsControl::Refresh if store.exploring() => tr("Update fixtures"),
         SportsControl::Refresh => tr("Update guide"),
-        SportsControl::Next(key) => {
-            return store.event(key).map_or_else(
-                || tr("Now").to_owned(),
-                |event| {
-                    trf(
-                        "Next game · {event}",
-                        &[("event", display_title(store, &event).as_str().into())],
-                    )
-                },
-            );
-        }
+        SportsControl::Next(_) => tr("Next game"),
     }
     .to_owned()
 }

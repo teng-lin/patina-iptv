@@ -320,13 +320,22 @@ pub static VOD: &[Setting] = &[
     ),
 ];
 
-pub static SPORTS: &[Setting] = &[Setting::new(
-    Section::Sports,
-    "",
-    crate::keys::SPORTS_ENABLED.as_str(),
-    boolean(false),
-    key("Show Sports. ESPN schedules and team logos are on by default."),
-)];
+pub static SPORTS: &[Setting] = &[
+    Setting::new(
+        Section::Sports,
+        "",
+        crate::keys::SPORTS_ENABLED.as_str(),
+        boolean(false),
+        key("Show Sports. ESPN schedules and team logos are on by default."),
+    ),
+    Setting::new(
+        Section::Sports,
+        "",
+        crate::keys::SPORTS_ESPN_FIXTURES.as_str(),
+        boolean(true),
+        key("Sports schedules and scores use league and date queries."),
+    ),
+];
 
 #[cfg(test)]
 mod tests {

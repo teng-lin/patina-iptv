@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use iptv_settings::{Settings, Target, Value, keys::SPORTS_ENABLED};
 use nsh_core::{
-    Checked, Size,
+    Checked, EventKind, EventPayload, PayloadValue, Size,
     platform::{Idiom, Os},
     prelude::px,
 };
@@ -79,7 +79,12 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
     assert!(!has_text(screen, "sports-team-name", "Other sports"));
     assert!(!has_text(screen, "sports-team-name", "Summit"));
     assert!(screen.matches("id:sports-time-gap").unwrap());
-    let next = "role:button[Next game · East Bay – Milltown City Mariners]";
+    assert!(
+        !screen
+            .matches("id:sports-screen >> role:button[Game details]")
+            .unwrap()
+    );
+    let next = "role:button[Next game]";
     assert!(screen.matches(next).unwrap());
     let nodes = screen.layout_nodes();
     let name = nodes
@@ -112,6 +117,53 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         "East Bay – Milltown City Mariners",
     );
     wait_text(&mut app, "sports-team-name", "Milltown City Mariners");
+}
+
+#[test]
+fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open_state(Idiom::Desktop, "sports-guide-overlap");
+    wait_text(&mut app, "sports-team-name", "Northport");
+    let nodes = app.screen().layout_nodes();
+    let name = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some("sports-team-name")
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text == "Northport")
+        })
+        .unwrap();
+    let column = nodes.iter().find(|node| node.id == name.parent).unwrap();
+    let programs = nodes
+        .iter()
+        .find(|node| {
+            node.parent == column.parent && node.test_id.as_deref() == Some("sports-team-programs")
+        })
+        .unwrap();
+    let games: Vec<_> = nodes
+        .iter()
+        .filter(|node| node.parent == programs.id && !node.hidden)
+        .collect();
+    let [first, second] = games.as_slice() else {
+        panic!("the Northport row should contain exactly two games");
+    };
+    assert_eq!(column.bounds.origin.y, programs.bounds.origin.y);
+    assert_eq!(column.bounds.size.height, programs.bounds.size.height);
+    assert!(first.bounds.origin.y + first.bounds.size.height <= second.bounds.origin.y);
+    assert!(second.bounds.origin.x < first.bounds.origin.x + first.bounds.size.width);
+
+    step(app.press_key("right"));
+    wait_text(&mut app, "sports-focused-event", "Lake City – Northport");
+    step(app.press_key("left"));
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    app.engine().control().dispatch_event(
+        second.id,
+        EventKind::AccessibilityAction,
+        EventPayload::Map(vec![("actionName", PayloadValue::Str("longpress".into()))]),
+    );
+    wait_text(&mut app, "sports-details-title", "Lake City – Northport");
 }
 
 #[test]
@@ -439,6 +491,11 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     );
     wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
     step(app.wait_for("id:sports-screen >> role:button[Add a playlist]"));
+    assert!(
+        !app.screen()
+            .matches("id:sports-agenda-actions >> role:button[/^(Enable|Disable) fixture data$/]")
+            .unwrap()
+    );
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.press(game));
     assert!(!app.screen().matches("id:sports-fixture-consent").unwrap());
@@ -452,40 +509,40 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     step(app.press("id:sports-details >> role:button[Back]"));
     step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
 
-    step(app.press("id:sports-preview >> role:button[Back]"));
+    step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-sports"));
     crate::device_signals::report(&mut app, "tablet", false, false);
     assert!(app.screen().matches("id:wizard-welcome-sports").unwrap());
+
+    step(app.press("id:wizard-welcome-sports"));
+    step(app.press("id:sports-screen >> role:button[Settings]"));
+    let setting = "id:settings-content >> role:switch[/^Fixture data/]";
+    step(app.wait_for(setting));
+    assert_eq!(
+        app.screen().accessibility_state(setting).unwrap().checked,
+        Some(Checked::True)
+    );
     let blocked = home.data_dir().join("settings.json.tmp");
     std::fs::create_dir(&blocked).unwrap();
-    step(app.press("id:wizard-welcome-sports"));
-    step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
-    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
+    step(app.press(setting));
     step(
         app.wait_for("text:Settings could not be saved. Check storage permissions and try again."),
     );
-    std::fs::remove_dir(&blocked).unwrap();
-    step(app.press("id:wizard-welcome-sports"));
-    let opt_in = "id:sports-fixture-consent >> role:button[Enable fixture data]";
-    step(app.press(opt_in));
-    // The agenda actions can move when the fixture response changes the focus.
-    wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
-    step(app.press("id:sports-screen >> role:button[Disable fixture data]"));
-    step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
-    let path = home.data_dir().join("settings.json");
-    step(
-        app.wait_outside("saved ESPN off preference", Duration::from_secs(3), || {
-            std::fs::read_to_string(&path).ok().is_some_and(|json| {
-                !iptv_settings::Settings::from_json(&json).unwrap().0.bool(
-                    iptv_settings::keys::SPORTS_ESPN_FIXTURES,
-                    &iptv_settings::Target::Global,
-                )
-            })
-        }),
+    assert_eq!(
+        app.screen().accessibility_state(setting).unwrap().checked,
+        Some(Checked::False)
     );
+    std::fs::remove_dir(&blocked).unwrap();
+
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone("id:settings-screen", Duration::from_secs(3)));
+    let cancel = "id:sports-fixture-consent >> role:button[Cancel]";
+    step(app.press(cancel));
+    step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
-    step(app.wait_for(opt_in));
+    step(app.press("id:sports-fixture-consent >> role:button[Enable fixture data]"));
+    wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
 }
 
 #[test]
@@ -563,7 +620,7 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.wait_for(game));
     assert!(app.screen().accessibility_state(game).unwrap().selected);
-    step(app.press("id:sports-preview >> role:button[Back]"));
+    step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
     step(app.wait_for("id:wizard-welcome-add"));
 }
@@ -591,6 +648,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     const TAB: &str = "id:navigation-rail >> role:tab[Sports]";
     const SETTINGS: &str = "id:navigation-rail >> role:tab[Settings]";
     const SWITCH: &str = "id:settings-content >> role:switch[/^Sports Hub/]";
+    const FIXTURES: &str = "id:settings-content >> role:switch[/^Fixture data/]";
     const CLOSE: &str = "id:settings-content >> role:button[Close]";
     const WAIT: Duration = Duration::from_secs(5);
 
@@ -599,23 +657,24 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
         step(app.press("id:settings-content >> role:tab[Sports]"));
         step(app.wait_for(SWITCH));
     };
-    let toggle = |app: &mut Headless, enabled| {
-        step(app.press(SWITCH));
+    let toggle = |app: &mut Headless, switch: &str, key: &str, enabled| {
+        step(app.press(switch));
         let expected = if enabled {
             Checked::True
         } else {
             Checked::False
         };
-        step(app.wait_until("Sports Hub toggle state", WAIT, |screen| {
-            screen
-                .accessibility_state(SWITCH)
-                .is_ok_and(|state| state.checked == Some(expected))
-        }));
-        step(app.wait_outside("saved Sports Hub setting", WAIT, || {
+        step(
+            app.wait_until("Sports settings toggle state", WAIT, |screen| {
+                screen
+                    .accessibility_state(switch)
+                    .is_ok_and(|state| state.checked == Some(expected))
+            }),
+        );
+        step(app.wait_outside("saved Sports setting", WAIT, || {
             std::fs::read_to_string(&path).ok().is_some_and(|json| {
                 Settings::from_json(&json).is_ok_and(|(settings, _)| {
-                    settings.stored(SPORTS_ENABLED.as_str(), &Target::Global)
-                        == Some(&Value::Bool(enabled))
+                    settings.stored(key, &Target::Global) == Some(&Value::Bool(enabled))
                 })
             })
         }));
@@ -637,18 +696,40 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
         Some(Checked::False)
     );
 
-    toggle(app, true);
+    toggle(app, SWITCH, SPORTS_ENABLED.as_str(), true);
     open_rail(app);
     step(app.press(TAB));
     step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
     step(app.wait_for("id:sports-screen >> text:Schedule only · No verified local channel"));
-    step(app.wait_for("id:sports-screen >> role:button[Disable fixture data]"));
+    assert!(
+        !app.screen()
+            .matches("id:sports-screen >> role:button[/^(Enable|Disable) fixture data$/]")
+            .unwrap()
+    );
     assert!(!app.screen().matches("id:sports-fixture-consent").unwrap());
 
-    step(app.press("id:sports-preview >> role:button[Back]"));
+    step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
     open_setting(app);
-    toggle(app, false);
+    toggle(
+        app,
+        FIXTURES,
+        iptv_settings::keys::SPORTS_ESPN_FIXTURES.as_str(),
+        false,
+    );
+    open_rail(app);
+    step(app.press(TAB));
+    step(app.wait_for("id:sports-empty >> text:/^(No sports airings listed on your channels|Sports guide coverage is unavailable)$/"));
+    assert!(
+        !app.screen()
+            .matches("id:sports-screen >> text:Northport – Lake City")
+            .unwrap()
+    );
+
+    step(app.press("id:sports-corner-back"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    open_setting(app);
+    toggle(app, SWITCH, SPORTS_ENABLED.as_str(), false);
     open_rail(app);
     step(app.wait_for_gone(TAB, WAIT));
 }

@@ -1102,9 +1102,15 @@ async fn native_host_stop_joins_an_in_flight_account_refresh_and_closes_its_stor
         ShutdownPhase::StartupRefreshAccounts
     );
     let host = state.host.lock().unwrap().as_ref().unwrap().clone();
+    // A caller can exhaust its wait budget while a store request is still
+    // running. The host must acknowledge shutdown when that request leaves.
+    host.hooks.set_drain_limit(Some(Duration::ZERO));
+    let admission_closed = host.hooks.observe_admission_close();
     let stopping = state.clone();
     let diag = tokio::task::spawn_blocking(move || {
-        stopping.stop_with_limit_diagnostics(Duration::from_millis(100))
+        let generation = stopping.request_shutdown().unwrap();
+        assert!(admission_closed.wait_entered(Duration::from_secs(5)));
+        stopping.wait_for_shutdown(generation, Duration::from_millis(100))
     })
     .await
     .unwrap();
@@ -1116,6 +1122,7 @@ async fn native_host_stop_joins_an_in_flight_account_refresh_and_closes_its_stor
         diag.canceled_generation > diag.completed_generation,
         "{diag:?}"
     );
+    assert_eq!(diag.phase, ShutdownPhase::RetiringService.as_str());
     refresh.release();
     assert!(
         tokio::task::spawn_blocking(move || state.stop())

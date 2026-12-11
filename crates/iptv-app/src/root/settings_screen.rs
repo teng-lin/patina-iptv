@@ -132,6 +132,15 @@ pub(crate) fn open(owner: Owner) {
     }
 }
 
+pub(crate) fn open_sports(owner: Owner) {
+    if let Some(s) = store(owner) {
+        s.open();
+        if let Some(page) = s.shown_pages().iter().position(|&page| page == "sports") {
+            s.tap_page(page);
+        }
+    }
+}
+
 pub(crate) fn close(owner: Owner) {
     if let Some(s) = store(owner) {
         s.close();

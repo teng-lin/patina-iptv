@@ -46,7 +46,7 @@ sweeps.
 
 ---
 
-## The Eight Recurring Flake Categories
+## Recurring Flake Categories
 
 ### 1. Container or action mounts before async data / state settles (`iptv-app`)
 - **Symptom:** `press(...)` or `assert!` fails immediately after `open_rail_item`, `right_click`, `drag`, or `scroll` because the shell mounted synchronously while SQLite/EPG/menu state was still loading on a worker thread.
@@ -162,6 +162,11 @@ sweeps.
   - **Finite mock trickles & tight `accept()` / `elapsed()` bounds:** Keep trickling servers open until aborted/closed; cancel idle mock listeners via a `watch` channel with a `biased;` final drain rather than a 350 ms `accept()` timeout; leave adequate CI scheduling headroom on wall-clock bounds.
   - **Ephemeral port bind-and-drop TOCTOU:** Dropping a `127.0.0.1:0` listener/UDP socket and rebinding/connecting to that port races parallel tests. Prefer port `0` or an owned bound-but-not-listening socket.
 - **Historical examples:** `crates/iptv-runtime/src/recordings/shared_tests.rs`, `crates/iptv-runtime/src/recordings/tests.rs`, `crates/iptv-runtime/src/store_service/mod.rs`, `crates/iptv-net/src/live/soak_tests.rs`, `crates/iptv-net/src/playback.rs`, `crates/iptv-cast/src/airplay/tests.rs`.
+
+### 9. Recording fixtures size admission for the runner's temporary volume
+- **Symptom:** A record-now test times out waiting for a durable job because an hour-long fixture exceeds the free space estimated for the capture on the runner's temporary volume.
+- **Preferred:** Give the synthetic airing a short remaining duration that stays clear of the recorder's one-hour fallback. Keep the real space check and verify the stored job uses the airing's end.
+- **Reproduction:** Run the Sports recording scenario with its `TMPDIR` on a private temporary volume that fits the short airing and cannot fit an hour at the recorder's estimated rate.
 
 ---
 

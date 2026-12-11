@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use iptv_presentation::browse::{Columns, Outcome, RailItem};
+use iptv_presentation::browse::{Columns, Outcome};
 use iptv_presentation::browse_playback::{BrowsePlayback, Effect as BrowseEffect, PanAnchor};
 use iptv_presentation::guide::{Focus, Pane};
 use iptv_presentation::lists::{ChannelList, ListView};
@@ -17,7 +17,6 @@ fn hooks(owner: Owner) -> GuideHooks {
     GuideHooks {
         rail_items: Rc::new(move || crate::guide::lists::rail(owner)),
         tap_rail: Rc::new(move |index| crate::guide::lists::tap_rail(owner, index)),
-        open_sports: Rc::new(move || crate::guide::lists::open(owner, RailItem::Sports)),
         guide_header: Rc::new(guide_header_now),
         surface_bg: Rc::new(move |color| crate::root::chrome::surface(owner, color)),
         overlay_alpha_setting: Rc::new(move || {

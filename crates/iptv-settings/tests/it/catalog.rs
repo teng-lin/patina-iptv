@@ -210,7 +210,6 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
         ("appearance.animated_scrolling", boolean(true), GL, ""),
         ("appearance.animated_transitions", boolean(true), GL, ""),
         // Guide.
-        ("guide.espn_fixtures", boolean(true), GL, ""),
         (
             "guide.visible_minutes",
             int(60, 360, 30, IntUnit::None, 150),
@@ -453,6 +452,7 @@ fn documented() -> Vec<(&'static str, ValueType, Scope, &'static str)> {
         ("vod.autoplay_next_episode", boolean(true), GL, ""),
         // Sports.
         ("sports.enabled", boolean(false), GL, ""),
+        ("guide.espn_fixtures", boolean(true), GL, ""),
     ]
 }
 

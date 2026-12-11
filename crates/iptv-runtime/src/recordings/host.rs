@@ -184,7 +184,13 @@ impl State {
             run(services.clone(), state.clone(), shutdown).await;
             state.set_shutdown_phase(ShutdownPhase::RetiringService);
             let closed = if state.background() {
-                services.service_retire()
+                let retiring = services.clone();
+                services
+                    .spawn_blocking(move || retiring.service_retire())
+                    .await
+                    // If the OS refuses another worker, the existing store
+                    // lanes can still drain from this task.
+                    .unwrap_or_else(|_| services.service_retire())
             } else {
                 true
             };

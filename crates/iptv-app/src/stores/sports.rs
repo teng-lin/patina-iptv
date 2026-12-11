@@ -20,7 +20,7 @@ use iptv_presentation::{
     sports::{self, Focus, GroupKey, RowKey, Scores},
 };
 use iptv_runtime::sports::SportsFollows;
-pub(crate) use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureCoverage};
+pub(crate) use iptv_runtime::sports::fixtures::FixtureCoverage;
 pub(crate) use iptv_runtime::sports::{FollowState, GuideCoverage, SportsFollow};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -91,18 +91,13 @@ pub(crate) enum PlaybackIntent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SportsControl {
-    Details,
     Now,
     Search,
     Scores,
-    Fixtures,
     AddPlaylist,
+    Settings,
     Refresh,
     Next(EventKey),
-}
-
-impl SportsControl {
-    const ALL: [Self; 4] = [Self::Details, Self::Now, Self::Search, Self::Scores];
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,7 +190,7 @@ pub(crate) struct Hooks {
     pub open_guide: Rc<dyn Fn()>,
     pub dismiss: Rc<dyn Fn(WatchOption) -> BoxFuture<bool>>,
     pub refresh_guide: Rc<dyn Fn()>,
-    pub fixture_consent: Rc<dyn Fn(FixtureConsent) -> bool>,
+    pub fixture_consent: Rc<dyn Fn() -> bool>,
     pub add_playlist: Rc<dyn Fn()>,
     pub fullscreen: Rc<dyn Fn()>,
     pub agenda: fn() -> bool,
@@ -229,7 +224,7 @@ impl Default for Hooks {
             open_guide: Rc::new(|| {}),
             dismiss: Rc::new(|_| Box::pin(async { false })),
             refresh_guide: Rc::new(|| {}),
-            fixture_consent: Rc::new(|_| true),
+            fixture_consent: Rc::new(|| true),
             add_playlist: Rc::new(|| {}),
             fullscreen: Rc::new(|| {}),
             agenda: || false,
@@ -400,6 +395,13 @@ impl SportsStore {
         }
         batch(|| {
             self.fixture_enabled.set(enabled);
+            if self.exploring() {
+                if !enabled {
+                    self.panel.set(Pane::FixtureConsent(0));
+                } else if matches!(self.panel.get_untracked(), Pane::FixtureConsent(_)) {
+                    self.panel.set(Pane::Grid);
+                }
+            }
             if !enabled {
                 // Never expose revoked fixture render data while the local query reloads.
                 let follows = self
@@ -423,28 +425,29 @@ impl SportsStore {
         }
     }
 
-    pub(crate) fn fixture_consent(self, consent: FixtureConsent) {
+    pub(crate) fn enable_fixtures(self) {
         let save = self.hooks.with(|hooks| hooks.fixture_consent.clone());
-        if !save(consent) {
+        if !save() {
             return;
         }
-        self.configure_fixtures(
-            self.fixture_supported.get_untracked(),
-            consent == FixtureConsent::OptedIn,
-        );
-        if consent == FixtureConsent::Disabled && self.exploring() {
-            self.close();
-        } else {
-            self.panel.set(Pane::Grid);
-            self.reload();
-        }
+        self.configure_fixtures(self.fixture_supported.get_untracked(), true);
+        self.panel.set(Pane::Grid);
+        self.reload();
     }
 
     pub(crate) fn controls(self) -> Vec<SportsControl> {
         let focus = self.focus();
-        let mut controls = SportsControl::ALL.to_vec();
+        let mut controls = vec![
+            SportsControl::Now,
+            SportsControl::Search,
+            SportsControl::Scores,
+        ];
         if focus.event.is_none() {
-            controls[0] = SportsControl::Refresh;
+            controls.insert(0, SportsControl::Refresh);
+        }
+        let exploring = self.exploring();
+        if exploring {
+            controls.push(SportsControl::Settings);
         }
         if let Some(event) = self
             .group_events(&focus.group)
@@ -458,10 +461,7 @@ impl SportsStore {
                 controls.push(SportsControl::Next(event.key));
             }
         }
-        if self.fixture_supported() {
-            controls.push(SportsControl::Fixtures);
-        }
-        if self.exploring() {
+        if exploring {
             controls.push(SportsControl::AddPlaylist);
         }
         controls
@@ -776,11 +776,6 @@ impl SportsStore {
 
     pub(crate) fn control(self, control: SportsControl) {
         match control {
-            SportsControl::Details => {
-                if let Some(event) = self.focus.get_untracked().event {
-                    self.show_details(event, false);
-                }
-            }
             SportsControl::Now => batch(|| {
                 let group = self.focus.get_untracked().group;
                 let events = self.group_events(&group);
@@ -794,13 +789,13 @@ impl SportsStore {
                     Scores::Visible => Scores::Hidden,
                 };
             }),
-            SportsControl::Fixtures if self.fixture_enabled() => {
-                self.fixture_consent(FixtureConsent::Disabled)
-            }
-            SportsControl::Fixtures => self.panel.set(Pane::FixtureConsent(0)),
             SportsControl::AddPlaylist => {
                 self.close();
                 self.hooks.with(|hooks| (hooks.add_playlist)());
+            }
+            SportsControl::Settings => {
+                let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_destination));
+                open(RailItem::Settings);
             }
             SportsControl::Refresh if self.exploring() => self.reload(),
             SportsControl::Refresh => self.refresh_guide(),
@@ -1101,8 +1096,7 @@ impl SportsStore {
                 self.panel.set(Pane::Grid);
             }
             Pane::StartOver(option, _, true) => self.show_details(option.event, false),
-            Pane::FixtureConsent(_) if self.exploring() => self.close(),
-            Pane::FixtureConsent(_) => self.panel.set(Pane::Grid),
+            Pane::FixtureConsent(_) => self.close(),
         }
     }
 
@@ -1125,7 +1119,11 @@ impl SportsStore {
                 Action::MoveRight => self.move_game(Move::Right),
                 Action::MoveUp | Action::PageUp => self.move_game(Move::Up),
                 Action::MoveDown | Action::PageDown => self.move_game(Move::Down),
-                Action::ShowMenu => self.control(SportsControl::Details),
+                Action::ShowMenu => {
+                    if let Some(event) = self.focus.get_untracked().event {
+                        self.show_details(event, false);
+                    }
+                }
                 Action::Select => self.activate_focused(),
                 Action::ShowGroups | Action::ToggleGroups => self.panel.set(Pane::Groups),
                 _ => {}
@@ -1239,7 +1237,7 @@ impl SportsStore {
                     neighbor(at, 2, action == Action::MoveRight),
                 )),
                 Action::Select if at == 0 => self.back(),
-                Action::Select => self.fixture_consent(FixtureConsent::OptedIn),
+                Action::Select => self.enable_fixtures(),
                 _ => {}
             },
         }
