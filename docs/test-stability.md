@@ -31,6 +31,7 @@ sweeps.
 4. **Never wait on controls or text already mounted before the action.**
    - Wait for the previous overlay/spinner/toast to disappear (`wait_for_gone`), or for a unique post-transition identity, text, or count.
    - Beware permanent wrapper IDs (e.g. `id:parental-layer` stays mounted while its visibility toggles; wait for `id:parental-layer >> text:Enter parental PIN` or `id:parental-card` to leave instead).
+   - When a keyboard scenario verifies that a specific field scrolls into view, advance toward that control with a bounded number of key presses and stop on its visible focus state. Assert exact navigation order in scenarios that explicitly test that order.
 5. **Use level-triggered latches over fixed sleeps, timed holds, or edge-triggered notifies.**
    - Prefer `iptv_app::hold_writer()` (`TestGate`) over `occupy_writer(Duration)`.
    - Prefer `tokio::sync::watch::channel(false)` over `tokio::sync::Notify::notify_waiters()` (which loses wakeups if the receiver is mid-`.await` or between `select!` blocks).

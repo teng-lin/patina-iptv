@@ -684,6 +684,22 @@ fn modal_back_restores_channel_identity_after_reordering_and_recovery_can_cancel
     exposure.selected_channel(app, "Local B");
 }
 
+fn press_down_to_wizard_control(app: &mut crate::headless::Headless, control: &str) {
+    // Wizard fields and the optional-details disclosure use an opaque focus fill.
+    for _ in 0..8 {
+        step(app.press_key("down"));
+        let fill = app
+            .screen()
+            .view_style(control)
+            .unwrap()
+            .and_then(|style| style.background_color);
+        if fill.is_some_and(|color| color as u8 == iptv_app::theme::FOCUS_ALPHA) {
+            return;
+        }
+    }
+    panic!("Down did not focus {control} within the wizard form");
+}
+
 #[test]
 fn first_run_large_text_exposes_source_choices_and_scrolls_focused_fields() {
     let Some(home) = isolated!() else { return };
@@ -714,7 +730,7 @@ fn first_run_large_text_exposes_source_choices_and_scrolls_focused_fields() {
         step(app.press_key("down"));
     }
     step(app.press_key("enter"));
-    step(app.wait_for("id:wizard-form"));
+    step(app.wait_for("role:button[Source type · Stalker portal]"));
     let viewport = app
         .screen()
         .layout_nodes()
@@ -726,9 +742,9 @@ fn first_run_large_text_exposes_source_choices_and_scrolls_focused_fields() {
     assert!(viewport.origin.x.0 + viewport.size.width.0 <= 960.0);
     assert!(viewport.origin.y.0 + viewport.size.height.0 <= 540.0);
     assert!(!app.screen().matches("id:wizard-field-EpgUrl").unwrap());
-    for key in ["down", "down", "enter", "down", "down"] {
-        step(app.press_key(key));
-    }
+    press_down_to_wizard_control(&mut app, "id:wizard-options");
+    step(app.press_key("enter"));
+    press_down_to_wizard_control(&mut app, "id:wizard-field-EpgUrl");
     step(app.wait_until(
         "last field scrolls into view",
         Duration::from_secs(3),
