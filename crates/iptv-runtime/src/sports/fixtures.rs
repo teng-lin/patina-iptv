@@ -34,6 +34,12 @@ pub(super) fn espn_league(key: &str) -> Option<&'static iptv_core::sports::leagu
     iptv_core::sports::leagues::league(key)
         .filter(|league| league.espn.is_some_and(|espn| espn.discovery_enabled))
 }
+
+#[cfg(feature = "native")]
+fn espn_discovery_league(key: &str) -> Option<&'static iptv_core::sports::leagues::League> {
+    espn_league(key).filter(|_| super::league_enabled(key))
+}
+
 #[cfg(any(feature = "native", test, feature = "test-support"))]
 const MAX_BODY: usize = 1024 * 1024;
 

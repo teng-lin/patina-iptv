@@ -92,7 +92,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
             }
         }
     });
-    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
+    app.on_pick(|_| crate::support::picked(PLAYLIST.to_owned()));
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
 
     // First run: add the playlist from a file.
@@ -539,7 +539,7 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         nsh_core::platform::Os::Android
     };
     let mut app = Headless::start(config).unwrap();
-    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
+    app.on_pick(|_| crate::support::picked(PLAYLIST.to_owned()));
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
     step(app.wait_for("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));

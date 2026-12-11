@@ -1,6 +1,6 @@
 //! One bounded, owner-local schedule file per ESPN league.
 use super::{Cache, CachedRecord, Entry, FixtureCoverage, FixtureWindow, RETENTION, Services};
-use crate::sports::fixtures::{MAX_RECORDS, espn_league, relevant};
+use crate::sports::fixtures::{MAX_RECORDS, espn_discovery_league, relevant};
 use iptv_core::sports::{Interval, LeagueKey, leagues::LEAGUES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -72,7 +72,7 @@ impl Cache {
                     {
                         return None;
                     }
-                    espn_league(&window.league().0)?;
+                    espn_discovery_league(&window.league().0)?;
                     let path = path(services, &window.league().0)?;
                     state
                         .disk

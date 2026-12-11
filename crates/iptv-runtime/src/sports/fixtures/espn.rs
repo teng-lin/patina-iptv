@@ -6,7 +6,7 @@ use super::scoreboard::{
 };
 use super::{
     FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
-    MAX_BODY, MAX_RECORDS, espn_league, relevant,
+    MAX_BODY, MAX_RECORDS, espn_discovery_league, relevant,
 };
 use crate::network::{Client, NetFuture, Network};
 use crate::store_service::Services;
@@ -345,13 +345,13 @@ impl FixtureProvider for Espn {
     fn leagues(&self) -> Vec<LeagueKey> {
         LEAGUES
             .iter()
-            .filter(|league| espn_league(league.key).is_some())
+            .filter(|league| espn_discovery_league(league.key).is_some())
             .map(|league| LeagueKey(league.key.to_owned()))
             .collect()
     }
 
     fn supports(&self, key: &LeagueKey) -> bool {
-        espn_league(&key.0).is_some()
+        espn_discovery_league(&key.0).is_some()
     }
 
     fn clear_observations(&self) {
@@ -368,7 +368,8 @@ impl FixtureProvider for Espn {
         cancel: CancelToken,
     ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
         Box::pin(async move {
-            let configured = espn_league(&window.league().0).ok_or(FixtureError::Unsupported)?;
+            let configured =
+                espn_discovery_league(&window.league().0).ok_or(FixtureError::Unsupported)?;
             let endpoint = configured.espn.as_ref().ok_or(FixtureError::Unsupported)?;
             // Leave time for the owner to accept observed records before its
             // hard deadline, even if another league holds the HTTP permits.
@@ -502,7 +503,7 @@ mod tests {
         let now = Instant::now();
         for league in LEAGUES
             .iter()
-            .filter(|league| espn_league(league.key).is_some())
+            .filter(|league| league.espn.is_some_and(|espn| espn.discovery_enabled))
         {
             for offset in 0..MAX_DAYS as u64 {
                 let date = first.checked_add_days(Days::new(offset)).unwrap();

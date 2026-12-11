@@ -421,10 +421,10 @@ fn match_offer(channel: &Channel<'_>, alias: &Label, offer: &Offer) -> Option<Ra
     })
 }
 
-pub(in crate::sports) fn collect(
+pub(in crate::sports) fn collect<'a>(
     games: Vec<Game>,
     rows: &[SportsChannel],
-    choices: &[SportsOption],
+    choices: impl IntoIterator<Item = &'a SportsOption>,
 ) -> Vec<Suggestions> {
     if !games.iter().any(|game| game.upcoming_or_live) {
         return Vec::new();
@@ -479,7 +479,7 @@ pub(in crate::sports) fn collect(
         }
     }
     let mut by_channel = BTreeMap::<(i64, &str), Vec<&SportsOption>>::new();
-    for choice in choices.iter().filter(|choice| choice.can_dismiss()) {
+    for choice in choices.into_iter().filter(|choice| choice.can_dismiss()) {
         let channel = &choice.option.channel;
         by_channel
             .entry((channel.source, &channel.channel))

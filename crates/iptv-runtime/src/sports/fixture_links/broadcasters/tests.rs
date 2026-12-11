@@ -83,6 +83,7 @@ fn an_affiliate_and_a_named_slot_can_suggest_feeds_but_a_rematch_makes_the_slot_
             "Premier League 8: Generated Rovers vs Generated City",
         ),
         channel("unnamed-slot", "KQZX-TV Event 9"),
+        channel("paused-slot", "KQZX-TV NHL 1"),
         channel(
             "replay",
             "Replay | Premier League: Generated Rovers vs Generated City",

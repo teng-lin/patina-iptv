@@ -55,6 +55,12 @@ const SYNTHETIC_NFL_TEAMS: &[Entry] = &[
     team!("new-harbor", "New Harbor", "NH"),
 ];
 
+#[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_MLB_TEAMS: &[Entry] = &[
+    team!("copper-coast", "Copper Coast", "CC"),
+    team!("pine-island", "Pine Island", "PI"),
+];
+
 fn teams(key: &str) -> impl Iterator<Item = Entry> {
     let directory = league(key)
         .and_then(|league| league.team_aliases)
@@ -76,6 +82,7 @@ fn teams(key: &str) -> impl Iterator<Item = Entry> {
         match key {
             "nba" => SYNTHETIC_NBA_TEAMS,
             "nfl" => SYNTHETIC_NFL_TEAMS,
+            "mlb" => SYNTHETIC_MLB_TEAMS,
             _ => &[],
         }
         .iter()
@@ -297,9 +304,46 @@ pub(super) fn category_league(category: &str) -> Option<GuideLeague> {
         .map(GuideLeague::Competition)
 }
 
+pub(super) fn has_paused_competition(
+    title: &str,
+    sub_title: Option<&str>,
+    category: &str,
+    league_enabled: impl Fn(&str) -> bool,
+) -> bool {
+    let paused = |label| match label {
+        GuideLeague::CollegeBasketball => !league_enabled("ncaab") && !league_enabled("ncaawb"),
+        // A generic soccer label can accompany a specific competition.
+        GuideLeague::Competition(league) => league.key != "soccer" && !league_enabled(league.key),
+    };
+    let paused_title = |text: &str| {
+        let folded = fold_matchup(text);
+        let title = strip_new_league_prefix(strip_title_markers(&folded));
+        title_league(title).is_some_and(|(label, _)| paused(label))
+    };
+    paused_title(title)
+        || sub_title.is_some_and(paused_title)
+        || category_league(&iptv_search::fold(category)).is_some_and(paused)
+}
+
 fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, &'a str)> {
     let category_league = category_league(category);
     if let Some((title_league, body)) = title_league(title) {
+        // Guide feeds may use Soccer on either field alongside a specific league.
+        let soccer_competition =
+            |entry: &League| entry.espn.is_some_and(|espn| espn.sport == "soccer");
+        match (title_league, category_league) {
+            (GuideLeague::Competition(title), Some(GuideLeague::Competition(category)))
+                if title.key == "soccer" && soccer_competition(category) =>
+            {
+                return Some((category.key, body));
+            }
+            (GuideLeague::Competition(title), Some(GuideLeague::Competition(category)))
+                if category.key == "soccer" && soccer_competition(title) =>
+            {
+                return Some((title.key, body));
+            }
+            _ => {}
+        }
         if category_league.is_some_and(|category| !title_league.compatible(category)) {
             return Some((OTHER, title));
         }

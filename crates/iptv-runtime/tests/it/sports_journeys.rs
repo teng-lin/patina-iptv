@@ -1,7 +1,7 @@
 //! Guide-backed Sports publication, proof and persistence through the runtime entry points.
 use crate::{common, support::block_on};
 use iptv_core::organization::BlockKind;
-use iptv_core::sports::{Interval, TeamKey, WatchStatus};
+use iptv_core::sports::{Interval, LeagueKey, TeamKey, WatchStatus};
 use iptv_epg::{Broadcast, ChannelKey, EpgRef, FeedId, MatchKind, ProgramData, StoreOptions};
 use iptv_guide::EpgSchedule;
 use iptv_import::{EpgImport, EpgSourceConfig, GuideSink, ListedChannel};
@@ -300,16 +300,29 @@ fn ordinary_programs_do_not_crowd_out_games_on_later_guide_channels() {
 }
 
 #[test]
-fn world_cup_is_omitted_from_sports_guide_search_and_follows() {
+fn paused_leagues_are_omitted_from_sports_guide_search_and_follows() {
     let mut app = App::new();
-    app.store
-        .set_sports_follow(
-            &iptv_library::inspection::SportsPreference::League("world-cup".into()),
-            true,
-        )
-        .unwrap();
+    for league in ["nba", "mlb", "nhl", "world-cup", "soccer", "other-sports"] {
+        app.store
+            .set_sports_follow(
+                &iptv_library::inspection::SportsPreference::League(league.into()),
+                true,
+            )
+            .unwrap();
+    }
 
+    let followed = [LeagueKey("nba".into())].into();
     for (title, category, sub_title) in [
+        ("MLB: Copper Coast vs Pine Island", "Sports", None),
+        ("NHL: Copper Coast vs Pine Island", "Sports", None),
+        ("PGA Tour: Copper Coast Open", "Sports", None),
+        (
+            "College basketball: Copper Coast vs Pine Island",
+            "Sports",
+            None,
+        ),
+        ("Copper Coast vs Pine Island", "Sports", None),
+        ("Soccer: Copper Coast vs Pine Island", "Soccer", None),
         (
             "FIFA World Cup: Copper Coast vs Pine Island",
             "Soccer",
@@ -337,7 +350,7 @@ fn world_cup_is_omitted_from_sports_guide_search_and_follows() {
             &[AiringMetadata {
                 channel: ARENA[1],
                 sub_title,
-                description: Some("Generated soccer fixture"),
+                description: Some("Generated sports fixture"),
                 category: Some(category),
                 broadcast: Broadcast::Unknown,
             }],
@@ -348,14 +361,56 @@ fn world_cup_is_omitted_from_sports_guide_search_and_follows() {
         assert!(snapshot.search("copper coast").is_empty(), "{title}");
         assert_eq!(snapshot.events.len(), 1, "{title}");
         assert_eq!(snapshot.options.len(), 1, "{title}");
-        assert!(snapshot.follows.leagues.is_empty());
+        assert_eq!(snapshot.follows.leagues, followed);
     }
-    assert!(
-        block_on(app.owner.list_sports_follows())
-            .unwrap()
-            .leagues
-            .is_empty()
+    assert_eq!(
+        block_on(app.owner.list_sports_follows()).unwrap().leagues,
+        followed
     );
+    assert_eq!(app.store.sports_follows().unwrap().len(), 6);
+}
+
+#[test]
+fn enabled_leagues_keep_local_guide_listings() {
+    let mut app = App::new();
+    for (title, category, league) in [
+        (FIRST, "Basketball", "nba"),
+        (NFL_FOOTBALL, "American football", "nfl"),
+        (
+            "College football: Copper Coast vs Pine Island",
+            "Football",
+            "ncaaf",
+        ),
+        (
+            "Premier League: Copper Coast vs Pine Island",
+            "Soccer",
+            "premier-league",
+        ),
+        (
+            "Soccer: Copper Coast vs Pine Island",
+            "Premier League",
+            "premier-league",
+        ),
+    ] {
+        app.publish_with_guide(
+            &[(ARENA[0], NOW, Some(NOW + 2 * HOUR), title)],
+            [MatchKind::TvgId; 2],
+            NOW,
+            None,
+            &[AiringMetadata {
+                channel: ARENA[0],
+                sub_title: None,
+                description: None,
+                category: Some(category),
+                broadcast: Broadcast::Live,
+            }],
+        );
+
+        let snapshot = app.query(NOW + 1);
+        assert_eq!(snapshot.events.len(), 1, "{title} / {category}");
+        assert_eq!(snapshot.events[0].league.0, league, "{title} / {category}");
+        assert_eq!(snapshot.options.len(), 1, "{title} / {category}");
+    }
 }
 
 #[test]
@@ -824,6 +879,7 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
         ("away", "Generated Cast Away HD", None),
         ("conflicting-game", "Generated Conflict HD", None),
         ("conflicting-copy", "Generated Conflict SD", None),
+        ("paused-game", "Generated Baseball HD", None),
         ("verified-copy", "Generated First Run UHD", None),
         (
             "local-market",
@@ -863,15 +919,29 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
         .unwrap();
 
     let kickoff = NOW + 15 * 60;
-    app.publish(
+    app.publish_with_guide(
         &[
             (ARENA[0], kickoff, Some(NOW + 2 * HOUR), FIRST),
             ("affiliate-hd", NOW, Some(kickoff), NON_SPORT),
             ("named-event-slot", NOW, Some(kickoff), NON_SPORT),
             ("conflicting-game", kickoff, Some(NOW + 2 * HOUR), NEXT),
+            (
+                "paused-game",
+                kickoff,
+                Some(NOW + 2 * HOUR),
+                "MLB: Copper Coast vs Pine Island",
+            ),
         ],
         std::iter::repeat_n(MatchKind::TvgId, stations.len()),
         NOW,
+        None,
+        &[AiringMetadata {
+            channel: "paused-game",
+            sub_title: None,
+            description: None,
+            category: Some("Baseball"),
+            broadcast: Broadcast::Live,
+        }],
     );
     let league = LeagueKey("nba".into());
     let key = EventKey("generated-broadcast-game".into());
@@ -914,6 +984,7 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
             ("Generated Dual", None, "es", "National"),
             ("Generated Cast", None, "en", "Home"),
             ("Generated Conflict", None, "en", "National"),
+            ("Generated Baseball", None, "en", "National"),
             ("Generated First Run", None, "en", "National"),
             ("Generated Local", None, "en", "United States"),
         ]
@@ -940,6 +1011,13 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
     block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
 
     let snapshot = app.query(now);
+    assert!(snapshot.events.iter().all(|event| event.league.0 == "nba"));
+    assert!(
+        snapshot
+            .options
+            .iter()
+            .all(|choice| choice.option.channel.channel != "paused-game")
+    );
     let event = snapshot.links.canonical(&key).unwrap();
     let choices: Vec<_> = snapshot
         .options
