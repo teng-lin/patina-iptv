@@ -159,6 +159,7 @@ menu	player_popups_supported
 menu	playlist_sort_choice
 menu	playlists
 menu	playlists_by_hand
+menu	reset_channel_name
 menu	reset_group_name
 menu	save_playlist_sort
 menu	schedule

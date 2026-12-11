@@ -28,6 +28,8 @@ pub enum MenuItem {
     Description,
     // Channel.
     ToggleFavorite,
+    RenameChannel,
+    ResetChannelName,
     BlockChannel,
     BlockGroup,
     HideChannel,
@@ -301,6 +303,7 @@ const CHANNEL_ORDER_ACTIONS: [MenuItem; 2] = [MenuItem::ReorderChannels, MenuIte
 pub fn channel_menu(
     recording: Option<MenuItem>,
     new_window: Option<bool>,
+    name_overridden: Option<bool>,
     can_order: impl Fn(MenuItem) -> bool,
 ) -> Vec<Row> {
     use MenuItem::*;
@@ -309,6 +312,15 @@ pub fn channel_menu(
         enabled: true,
     };
     let mut rows = vec![action(ToggleFavorite)];
+    if let Some(enabled) = name_overridden {
+        rows.extend([
+            action(RenameChannel),
+            Row::Action {
+                item: ResetChannelName,
+                enabled,
+            },
+        ]);
+    }
     rows.extend(recording.map(action));
     if let Some(enabled) = new_window {
         rows.push(Row::Action {
@@ -451,7 +463,9 @@ mod tests {
 
     #[test]
     fn standalone_menus_focus_the_first_applicable_action() {
-        let rows = channel_menu(Some(RecordNow), Some(false), |item| item == ReorderChannels);
+        let rows = channel_menu(Some(RecordNow), Some(false), Some(true), |item| {
+            item == ReorderChannels
+        });
         let mut menu = Menu::new(
             rows,
             Target::Channel {
@@ -475,6 +489,10 @@ mod tests {
             ],
         );
         assert_eq!(menu.focused(), Some(ToggleFavorite));
+        menu.move_focus(1);
+        assert_eq!(menu.focused(), Some(RenameChannel));
+        menu.move_focus(1);
+        assert_eq!(menu.focused(), Some(ResetChannelName));
         menu.move_focus(1);
         assert_eq!(menu.focused(), Some(RecordNow));
         menu.move_focus(1);

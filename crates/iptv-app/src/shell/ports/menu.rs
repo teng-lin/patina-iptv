@@ -110,6 +110,22 @@ impl MenuPort for LiveMenuPort {
         Box::pin(async move { fut.await.map_err(|_| ()) })
     }
 
+    fn reset_channel_name(
+        &self,
+        source: SourceId,
+        incarnation: String,
+        id: String,
+    ) -> BoxFuture<Result<(), ()>> {
+        let fut = iptv_runtime::commands::rename_channel(
+            &self.runtime,
+            source,
+            incarnation,
+            id,
+            String::new(),
+        );
+        Box::pin(async move { fut.await.map_err(|_| ()) })
+    }
+
     fn organization_changed(&self, source: SourceId) {
         rt_data::organization_changed(&self.runtime, source);
     }

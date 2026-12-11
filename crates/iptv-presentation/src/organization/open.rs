@@ -21,6 +21,9 @@ pub enum Placement {
     RenameGroup {
         restore_name: bool,
     },
+    RenameChannel {
+        incarnation: String,
+    },
     Groups,
     Guide {
         list: ListId,

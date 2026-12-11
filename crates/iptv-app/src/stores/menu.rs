@@ -16,6 +16,7 @@ use iptv_presentation::menu::{
 use iptv_presentation::organization::{Mode, Scope};
 use iptv_runtime::data::Playlist;
 use iptv_runtime::model::SourceId;
+use iptv_search::ChannelId;
 use nsh_core::prelude::*;
 
 use crate::kit::i18n::{group_label, tr, trf};
@@ -108,6 +109,10 @@ pub(crate) enum MenuOrgAction {
         source: SourceId,
         id: String,
     },
+    RenameChannel {
+        channel: ChannelId,
+        name: String,
+    },
     OpenPlaylistReorder(Option<SourceId>),
 }
 
@@ -134,6 +139,12 @@ pub(crate) trait MenuPort {
         preference: GroupPreference,
     ) -> BoxFuture<Result<(), ()>>;
     fn reset_group_name(&self, source: SourceId, id: String) -> BoxFuture<Result<(), ()>>;
+    fn reset_channel_name(
+        &self,
+        source: SourceId,
+        incarnation: String,
+        id: String,
+    ) -> BoxFuture<Result<(), ()>>;
     fn organization_changed(&self, source: SourceId);
     fn listing_text(&self, schedule: &dyn Schedule, channel: usize, program: Program) -> String;
     fn save_playlist_sort(&self, value: &'static str)
@@ -174,6 +185,7 @@ pub(crate) struct MenuHooks {
     pub(crate) open_player_window: Rc<dyn Fn(usize)>,
     pub(crate) select_archive: Rc<dyn Fn(ListId, usize, Program, bool)>,
     pub(crate) live_target: Rc<dyn Fn(usize) -> Option<ParentalTarget>>,
+    pub(crate) stored_channel: Rc<dyn Fn(usize) -> Option<ChannelId>>,
     pub(crate) shown_source: Rc<dyn Fn() -> Option<SourceId>>,
     pub(crate) is_favorite: Rc<dyn Fn(usize) -> bool>,
     pub(crate) recording_channel_action: Rc<dyn Fn(Origin) -> Option<MenuItem>>,
@@ -258,6 +270,8 @@ fn label(item: MenuItem, favorite: bool, blocked: bool) -> &'static str {
         Description => tr("Details"),
         ToggleFavorite if favorite => tr("Remove from favorites"),
         ToggleFavorite => tr("Add to favorites"),
+        RenameChannel => tr("Rename channel name"),
+        ResetChannelName => tr("Restore channel name"),
         BlockChannel if blocked => tr("Unblock channel"),
         BlockChannel => tr("Block channel"),
         BlockGroup if blocked => tr("Unblock group"),
@@ -615,16 +629,21 @@ impl MenuStore {
     fn channel_rows(&self, origin: Origin, list: &ListId, current: bool) -> Vec<Row> {
         let port = self.port();
         let hooks = self.hooks();
+        let schedule = port.schedule();
         let new_window = (port.player_popups_supported() && self.surface == 0)
             .then(|| (hooks.can_open_player_window)(origin.channel));
         let scope = list
-            .resolve(&*port.schedule())
+            .resolve(&*schedule)
             .and_then(|_| self.channel_scope(list));
+        let name_overridden = (hooks.stored_channel)(origin.channel)
+            .is_some()
+            .then(|| schedule.channel_name_overridden(origin.channel));
         let mut rows = channel_menu(
             current
                 .then(|| (hooks.recording_channel_action)(origin))
                 .flatten(),
             new_window,
+            name_overridden,
             |item| {
                 if item == MenuItem::ReorderChannels {
                     self.can_reorder_channels(list, scope.as_ref())
@@ -1745,6 +1764,27 @@ impl MenuStore {
             MenuItem::ToggleFavorite => {
                 if let Some(channel) = channel {
                     port.toggle_favorite(channel);
+                }
+            }
+            MenuItem::RenameChannel => {
+                if let Some(channel) = channel
+                    && let Some(id) = (hooks.stored_channel)(channel)
+                {
+                    (hooks.organization_action)(MenuOrgAction::RenameChannel {
+                        channel: id,
+                        name: port.schedule().channel_name(channel),
+                    });
+                }
+            }
+            MenuItem::ResetChannelName => {
+                if let Some(channel) = channel
+                    && port.schedule().channel_name_overridden(channel)
+                    && let Some(id) = (hooks.stored_channel)(channel)
+                    && let (Some(source), Some(incarnation)) = (id.source, id.incarnation())
+                {
+                    let source = SourceId(source);
+                    let fut = port.reset_channel_name(source, incarnation.to_owned(), id.content);
+                    self.spawn_org_save(source, fut);
                 }
             }
             MenuItem::HideChannel => {

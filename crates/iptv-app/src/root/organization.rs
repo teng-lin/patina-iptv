@@ -41,6 +41,12 @@ pub(crate) fn rename_group(owner: Owner, source: SourceId, id: String) {
     }
 }
 
+pub(crate) fn rename_channel(owner: Owner, channel: iptv_search::ChannelId, name: String) {
+    if let Some(s) = store(owner) {
+        s.rename_channel(channel, name);
+    }
+}
+
 pub(crate) fn open_playlist_reorder(owner: Owner, preferred: Option<SourceId>) {
     if let Some(s) = store(owner) {
         s.open_playlist_reorder(preferred);

@@ -96,6 +96,15 @@ impl MenuPort for FakeMenuPort {
         Box::pin(async { Err(()) })
     }
 
+    fn reset_channel_name(
+        &self,
+        _source: SourceId,
+        _incarnation: String,
+        _id: String,
+    ) -> BoxFuture<Result<(), ()>> {
+        Box::pin(async { Err(()) })
+    }
+
     fn organization_changed(&self, _source: SourceId) {}
 
     fn listing_text(&self, _schedule: &dyn Schedule, _channel: usize, _program: Program) -> String {
@@ -144,6 +153,7 @@ pub(crate) fn hooks() -> MenuHooks {
         open_player_window: Rc::new(|_| {}),
         select_archive: Rc::new(|_, _, _, _| {}),
         live_target: Rc::new(|_| None),
+        stored_channel: Rc::new(|_| None),
         shown_source: Rc::new(|| None),
         is_favorite: Rc::new(|_| false),
         recording_channel_action: Rc::new(|_| None),

@@ -301,6 +301,10 @@ impl Schedule for CombinedSchedule {
             .map(|(s, c)| s.schedule.channel_name(c))
             .unwrap_or_default()
     }
+    fn channel_name_overridden(&self, channel: usize) -> bool {
+        self.channel_source(channel)
+            .is_some_and(|(source, local)| source.schedule.channel_name_overridden(local))
+    }
     fn channel_playlist(&self, c: usize) -> Option<&str> {
         self.channel_source(c).map(|(s, _)| s.name.as_str())
     }
