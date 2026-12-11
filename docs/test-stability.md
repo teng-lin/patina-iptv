@@ -122,7 +122,7 @@ sweeps.
 ### 4. Stale-state waits & premature baselines (`iptv-app`)
 - **Symptom:** Waiting on a selector already visible before the action (`id:app-update-notice` sitting underneath a PIN modal) or snapshotting a counter (`let detour = opens(3)`) before an in-flight async transition completes.
 - **Preferred:** Wait for the previous overlay/control to disappear (`wait_for_gone("id:parental-layer >> text:Enter parental PIN", ...)`), or wait for the in-flight transition's post-condition before sampling the baseline.
-- **Historical examples:** `app_updates.rs`, `multiview_heard.rs`.
+- **Historical examples:** `app_updates.rs`, `multiview_heard.rs`, and the Cast picker in `casting.rs` (the handoff clears before the picker closes on screen).
 
 ### 5. State a test recorded itself, read without a wait (`iptv-app`)
 - **Symptom:** A batch observer (`app.observe`) or a fake records state (`tv.player` mounts, `source` props, cast events), and the test reads it right after an action, or after a wait on a neighboring fact. An observer records only when the test applies the app's batches. `player_opens(n)` and `player_has_source(n)` count on the engine thread before the batch with the new `source` reaches the observer. A fake that clears a flag and then records its event can be caught between the two.
