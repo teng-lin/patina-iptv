@@ -1654,6 +1654,7 @@ VERSION_REPOSITORY = {
     "crates/iptv-app/nsh.json": '{\n  "app": {\n    "version": "0.1.4"\n  },\n  "version": "0.1.4",\n  "schemes": []\n}\n',
     "hosts/tizen-nsh/Cargo.toml": '[package]\nname = "patina-tizen"\nversion = "0.1.4"\n\n[dependencies]\nx = { version = "0.1.4" }\n',
     "CHANGELOG.md": "# Changelog\n",
+    v.COVERAGE_FLOORS: "a = 90.0\n",
     "crates/a/src/lib.rs": "pub fn a() {}\n",
 }
 
@@ -1685,6 +1686,18 @@ class VersionBump(unittest.TestCase):
 
     def test_a_bump_and_its_changelog_are_version_only(self):
         self.assertTrue(v.version_bump_only(self.base, self.bump(), self.repo.root))
+
+    def test_a_bump_with_raised_coverage_floors_keeps_the_narrow_plan(self):
+        for floors, narrow in (("a = 90.5\n", True), ("a = 89.9\n", False), ("a = 91.0\nb = 80.0\n", False)):
+            with self.subTest(floors=floors):
+                self.repo.git("reset", "-q", "--hard", self.base)
+                head = self.bump(**{v.COVERAGE_FLOORS: floors})
+                version_only = v.version_bump_only(self.base, head, self.repo.root)
+                self.assertEqual(version_only, narrow)
+                paths = self.repo.git("diff", "--name-only", self.base, head).splitlines()
+                plan = v.select(paths, version_only=version_only)
+                self.assertEqual(plan["windows"], not narrow)
+                self.assertFalse(plan["coverage"])
 
     def test_any_other_change_is_not(self):
         cases = {
@@ -1723,12 +1736,19 @@ class VersionBump(unittest.TestCase):
         needs = Aggregate.successful_needs(plan)
         self.assertEqual(v.gate(plan, needs), [])
         self.assertEqual(v.select(paths, draft=True, version_only=True)["deferred"], [])
-        for corrupt in ({"windows": True}, {"macos_host": "host"}, {"version_only": "yes"}, {"tier": "full"}):
+        for corrupt in ({"windows": True}, {"macos_host": "host"}, {"version_only": "yes"}, {"tier": "full"}, {"host": False}):
             with self.subTest(corrupt=corrupt):
                 self.assertIn("version-only selection is missing or invalid", v.gate({**plan, **corrupt}, needs))
         for paths, options in ((["crates/a/src/lib.rs"], {}), (["Cargo.toml"], {"tier": "full"})):
             with self.subTest(paths=paths), self.assertRaises(ValueError):
                 v.select(paths, version_only=True, **options)
+
+    def test_a_version_only_ready_run_can_reuse_the_drafts_linux_checks(self):
+        evidence = {"run_id": 1, "attempt": 1, "head_sha": "a" * 40, "lanes": ["host-linux"]}
+        plan = v.select(["Cargo.toml", v.COVERAGE_FLOORS], version_only=True, draft_reuse=evidence)
+        self.assertFalse(plan["host"])
+        self.assertEqual(plan["draft_reused"], evidence)
+        self.assertEqual(v.gate(plan, Aggregate.successful_needs(plan)), [])
 
     def test_lookup_uses_the_whole_pull_request_and_fails_toward_the_ordinary_plan(self):
         head = self.bump()

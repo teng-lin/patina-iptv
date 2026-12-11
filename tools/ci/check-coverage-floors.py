@@ -1,35 +1,15 @@
 #!/usr/bin/env python3
-"""Check source-line coverage floors for library and application crates."""
+"""Check or raise the Linux source-line coverage floors."""
+import argparse
 from collections import defaultdict
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 
-FLOORS = {
-    "iptv-core": 94.0,
-    "iptv-cast": 95.0,
-    "iptv-presentation": 94.0,
-    "iptv-nav": 97.0,
-    "iptv-settings": 97.0,
-    "iptv-epg": 93.0,
-    "iptv-providers": 93.0,
-    "iptv-guide": 89.0,
-    "iptv-import": 88.0,
-    "iptv-net": 90.0,
-    "iptv-store-sqlite": 92.0,
-    "iptv-sqlcipher-init": 85.0,
-    "iptv-search": 94.0,
-    "iptv-player-mpv": 94.0,
-    "iptv-library": 98.0,
-    "iptv-runtime": 90.0,
-    "iptv-sync": 80.0,
-    "iptv-app": 90.0,
-    "iptv-tui": 80.0,
-    # The wasm-only host bindings (exports and imports) run on the TV only.
-    "iptv-web": 80.0,
-    "nsh-tv": 90.0,
-}
+FLOOR_PATH = Path("tools/ci/coverage-floors.toml")
+MARGIN_TENTHS = 5
 
 EXEMPTIONS = {
     "iptv-test-headless": (
@@ -39,7 +19,7 @@ EXEMPTIONS = {
 }
 
 
-def validate_inventory(root, floors=FLOORS, exemptions=EXEMPTIONS):
+def validate_inventory(root, floors, exemptions=EXEMPTIONS):
     workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
     crates = {tomllib.loads((root / member / "Cargo.toml").read_text())["package"]["name"] for member in workspace}
     policy = set(floors) | set(exemptions)
@@ -47,67 +27,131 @@ def validate_inventory(root, floors=FLOORS, exemptions=EXEMPTIONS):
             or any(not isinstance(reason, str) or not reason.strip() for reason in exemptions.values())):
         raise ValueError(f"coverage inventory mismatch: missing={sorted(crates - policy)}, "
                          f"stale={sorted(policy - crates)}; exemptions need nonempty reasons and no floor")
+    for crate, floor in floors.items():
+        if type(floor) not in (int, float) or not 0 <= floor <= 100 or round(floor, 1) != floor:
+            raise ValueError(f"{crate}: coverage floor must be a percentage with at most one decimal")
 
 
-def parse_summary(summary_text):
+def parse_summary(summary_text, floors):
     totals = defaultdict(lambda: [0, 0])
     for line in summary_text.splitlines():
         # llvm-cov shortens paths to their common root; hosted output can
         # start at the crate name rather than include the workspace's crates/.
-        m = re.search(r"(?:^|[/\\])(iptv-[a-z0-9_-]+|nsh-tv)[/\\]src[/\\]", line)
-        if not m:
+        parts = line.rsplit(maxsplit=12)
+        if len(parts) < 13:
             continue
-        crate = m.group(1)
-        if crate not in FLOORS:
+        path = re.split(r"[/\\]", parts[0])
+        crate = next((parent for parent, child in zip(path, path[1:]) if child == "src" and parent in floors), None)
+        if crate is None:
             continue
-        parts = line.split()
-        if len(parts) >= 10:
-            try:
-                lines_total = int(parts[-6])
-                lines_missed = int(parts[-5])
-                totals[crate][0] += lines_total
-                totals[crate][1] += lines_missed
-            except ValueError:
-                pass
+        lines_total, lines_missed = int(parts[-6]), int(parts[-5])
+        if not 0 <= lines_missed <= lines_total:
+            raise ValueError(f"{crate}: invalid coverage line counts ({lines_missed}/{lines_total} missed)")
+        totals[crate][0] += lines_total
+        totals[crate][1] += lines_missed
     return totals
 
 
-def evaluate(totals, floors=FLOORS):
-    results = {}
-    failed = []
-    for crate, floor in sorted(floors.items()):
-        tot, miss = totals.get(crate, [0, 0])
-        if tot == 0:
-            cov = 0.0
-            failed.append((crate, cov, floor))
-            results[crate] = (cov, floor, False, 0, 0)
+def read_floors(root):
+    floors = tomllib.loads((root / FLOOR_PATH).read_text(encoding="utf-8"))
+    validate_inventory(root, floors)
+    return floors
+
+
+def ratchet(root, summary):
+    # Lock a stable sidecar because replacing the policy changes its inode.
+    lock = root / "target/coverage-floors.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a+b") as stream:
+        if sys.platform == "win32":
+            import msvcrt
+
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
         else:
-            cov = 100.0 * (tot - miss) / tot
-            passed = cov >= floor
-            if not passed:
-                failed.append((crate, cov, floor))
-            results[crate] = (cov, floor, passed, tot - miss, tot)
-    return results, failed
+            import fcntl
+
+            fcntl.flock(stream, fcntl.LOCK_EX)
+        return ratchet_locked(root, summary)
 
 
-def main(summary_path="target/coverage/summary.txt"):
-    validate_inventory(Path(__file__).resolve().parents[2])
-    text = Path(summary_path).read_text(encoding="utf-8")
-    totals = parse_summary(text)
-    results, failed = evaluate(totals)
+def ratchet_locked(root, summary):
+    floors = read_floors(root)
+    if not summary.rstrip().rsplit("\n", 1)[-1].startswith("TOTAL "):
+        raise ValueError("incomplete coverage summary (missing TOTAL row)")
+    totals = parse_summary(summary, floors)
+    missing = sorted(crate for crate in floors if not totals.get(crate, (0, 0))[0])
+    if missing:
+        raise ValueError(f"no measured lines for {', '.join(missing)}")
+
+    raised = {}
+    for crate, floor in floors.items():
+        total, missed = totals[crate]
+        # In tenths of a percentage point, truncation and subtracting 5 commute.
+        candidate = ((total - missed) * 1000 // total - MARGIN_TENTHS) / 10
+        if candidate > floor:
+            raised[crate] = candidate
+
+    if raised:
+        path = root / FLOOR_PATH
+        # Replace only the values that went up so any comments stay with their floors.
+        updated = path.read_text(encoding="utf-8")
+        for crate, floor in raised.items():
+            updated, count = re.subn(rf"^({re.escape(crate)}[ \t]*=[ \t]*)[^\s#]+",
+                                     rf"\g<1>{floor:.1f}", updated, flags=re.MULTILINE)
+            if count != 1:
+                raise ValueError(f"{crate}: expected one bare key with a decimal coverage floor")
+        with TemporaryDirectory(dir=path.parent) as temporary:
+            replacement = Path(temporary) / path.name
+            replacement.write_text(updated, encoding="utf-8")
+            replacement.replace(path)
+    return raised
+
+
+def check(totals, floors):
+    failures = []
     print(f"{'Crate':<20} {'Covered':<10} {'Floor':<10} {'Status'}")
     print("-" * 50)
-    for crate, (cov, floor, passed, covered, total) in sorted(results.items()):
+    for crate, floor in sorted(floors.items()):
+        total, missed = totals.get(crate, (0, 0))
+        covered = total - missed
+        # The floors have one decimal, so truncating to hundredths preserves the comparison.
+        hundredths = covered * 10000 // total if total else 0
+        percent = f"{hundredths // 100}.{hundredths % 100:02d}%" if total else "-"
+        passed = total > 0 and hundredths >= round(floor * 100)
         status = "OK" if passed else "FAILED"
-        print(f"{crate:<20} {cov:5.2f}%    {floor:5.1f}%     {status} ({covered}/{total} lines)")
-    if failed:
+        print(f"{crate:<20} {percent:<10} {floor:5.1f}%     {status} ({covered}/{total} lines)")
+        if not passed:
+            reason = f"{percent} < floor {floor:.1f}% ({covered}/{total} lines)" if total else "no measured lines"
+            failures.append(f"  {crate}: {reason}")
+    if failures:
         print("\nCoverage floor check failed for:", file=sys.stderr)
-        for crate, cov, floor in failed:
-            print(f"  {crate}: {cov:.2f}% < floor {floor:.1f}%", file=sys.stderr)
-        sys.exit(1)
+        print("\n".join(failures), file=sys.stderr)
+        return 1
     print("\nAll measured crates met or exceeded their coverage floors.")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ratchet", action="store_true", help="raise floors with at least 0.5 points of headroom")
+    parser.add_argument("summary", type=Path, nargs="?", default=Path("target/coverage/summary.txt"))
+    arguments = parser.parse_args(argv)
+    root = Path(__file__).resolve().parents[2]
+    try:
+        summary = arguments.summary.read_text(encoding="utf-8")
+        if arguments.ratchet:
+            raised = ratchet(root, summary)
+            for crate, floor in raised.items():
+                print(f"{crate}: raised floor to {floor:.1f}%")
+            if not raised:
+                print("Coverage floors are up to date.")
+            return 0
+        floors = read_floors(root)
+        return check(parse_summary(summary, floors), floors)
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"error: {error}\n")
 
 
 if __name__ == "__main__":
-    path = sys.argv[1] if len(sys.argv) > 1 else "target/coverage/summary.txt"
-    main(path)
+    sys.exit(main())

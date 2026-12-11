@@ -110,6 +110,7 @@ SCOPED_CI = {
 # Every file a workspace version bump rewrites (docs/release.md).
 VERSION_FILES = ("Cargo.toml", "Cargo.lock", "crates/iptv-app/nsh.json", "fuzz/Cargo.lock",
                  "hosts/tizen-nsh/Cargo.toml", "hosts/tizen-nsh/Cargo.lock", "tools/ci/package.Cargo.lock")
+COVERAGE_FLOORS = "tools/ci/coverage-floors.toml"
 # Rust compiled only into tests: integration test directories and #[cfg(test)]
 # module files (test-validation-plan.py checks each one's declaration).
 TEST_ONLY = re.compile(r"crates/[^/]+/tests/.*|crates/.*/(?:tests|[^/]*_tests)\.rs")
@@ -268,7 +269,7 @@ def select(paths, tier="pr", root=ROOT, candidate_build=False, draft=False, reus
     if tier not in ("pr", "full", "release"):
         raise ValueError(f"unknown validation tier: {tier}")
     if type(version_only) is not bool or (version_only and (tier != "pr" or incremental is not None or not all(
-            path in VERSION_FILES or documentation(path) for path in paths))):
+            path in VERSION_FILES or path == COVERAGE_FLOORS or documentation(path) for path in paths))):
         raise ValueError("a version-only plan selects from version files of a whole pull request")
     if master is not None:
         master_record(master)
@@ -632,10 +633,6 @@ def gate(plan, needs):
             errors.append(str(error))
         if tier != "pr":
             errors.append("only pull request validation can plan from an earlier ready run")
-    if "version_only" in plan and (plan["version_only"] is not True or tier != "pr" or "incremental" in plan
-                                   or plan["host"] is not True or macos_host != "skip"
-                                   or any(plan.get(lane) for lane in LANES if lane != "host")):
-        errors.append("version-only selection is missing or invalid")
     if "master" in plan:
         try:
             record = master_record(plan["master"])
@@ -679,6 +676,10 @@ def gate(plan, needs):
         if "host-linux" in from_draft and macos_host == "skip" and plan["host"] is not False:
             errors.append("host checks reused from the draft run are still selected")
         reused = [*reused, *from_draft]
+    if "version_only" in plan and (plan["version_only"] is not True or tier != "pr" or "incremental" in plan
+                                   or (plan["host"] is not True and "host-linux" not in reused) or macos_host != "skip"
+                                   or any(plan.get(lane) for lane in LANES if lane != "host")):
+        errors.append("version-only selection is missing or invalid")
     for lane in LANES:
         if (lane == "fuzz" and not isinstance(plan[lane], list)) or (lane != "fuzz" and type(plan[lane]) is not bool):
             errors.append(f"invalid selection for {lane}")
@@ -1144,10 +1145,10 @@ def bumped_everywhere(head, old, new, cwd=None):
 
 
 def version_bump_only(base, head, cwd=None):
-    """Whether `head` changes `base` only by the workspace version and prose."""
+    """Whether `head` changes only the workspace version, prose, and raises coverage floors."""
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, cwd=cwd).split("\0")[:-1]
     code = [path for path in paths if not documentation(path)]
-    if "Cargo.toml" not in code or not set(code) <= set(VERSION_FILES):
+    if "Cargo.toml" not in code or not set(code) <= {*VERSION_FILES, COVERAGE_FLOORS}:
         return False
     try:
         old, new = workspace_version(base, cwd), workspace_version(head, cwd)
@@ -1158,12 +1159,19 @@ def version_bump_only(base, head, cwd=None):
                 before, after = git("show", f"{base}:{path}", cwd=cwd), git("show", f"{head}:{path}", cwd=cwd)
             except subprocess.CalledProcessError:
                 return False  # Added or deleted: not a version bump.
+            if path == COVERAGE_FLOORS:
+                old_floors, new_floors = tomllib.loads(before), tomllib.loads(after)
+                if old_floors.keys() != new_floors.keys() or any(
+                        type(new_floors[crate]) not in (int, float) or not floor <= new_floors[crate] <= 100
+                        for crate, floor in old_floors.items()):
+                    return False
+                continue
             if not version_lines_only(path, before, after, old, new):
                 return False
             if path.endswith(".json") and {**json.loads(before), "version": new} != json.loads(after):
                 return False
         return bumped_everywhere(head, old, new, cwd)
-    except (ValueError, KeyError, AttributeError):
+    except (ValueError, KeyError, AttributeError, TypeError):
         return False  # Unparsable JSON or TOML, or no workspace version: plan it normally.
 
 
@@ -1178,7 +1186,8 @@ def lookup_version_only(environment, cwd=None):
         print(f"::warning::Not treating this pull request as a version bump: {error}", file=sys.stderr)
         return False
     if version_only:
-        report = ("Version bump: only workspace version strings and prose changed. Linux host checks and helpers "
+        report = ("Version bump: changes are limited to workspace version strings, prose, and coverage floor increases. "
+                  "Linux host checks and helpers "
                   "run here; the merge to master builds and fully validates the release candidate.")
         print(report, file=sys.stderr)
         if summary := environment.get("GITHUB_STEP_SUMMARY"):

@@ -321,7 +321,10 @@ previous stable tag, so its section restates what its betas shipped.
    `target/release-notes/<version>.json` (compact: number, title, labels,
    `release_note`, `changelog_lines` and the start of the body) and
    `<version>.full.json` (whole bodies, URLs, commits), and prints the compact
-   path. It writes no prose.
+   path. It also ratchets coverage floors using the newest master coverage
+   artifact from the past seven days that includes the current floor policy
+   and is in the release's history. If the report is unavailable or incomplete,
+   preparation prints why it skipped the ratchet and continues.
 3. Read the compact JSON. `release_note` is `null` when absent and `"none"`
    when the author said so; `changelog_lines` are the `CHANGELOG.md` lines the
    PR's merge added; `unreleased` holds any entries still under
@@ -338,13 +341,13 @@ previous stable tag, so its section restates what its betas shipped.
    skip line is malformed, a bullet has no citation or no visible text, the
    section is missing, duplicated or has no bullets, or `## [Unreleased]`
    still has entries.
-6. Commit the bump and the section together and open a draft PR titled
-   `Prepare <version>` from the `release/v<version>` branch. Only a
-   `release/v<version>` branch of this repository may change `CHANGELOG.md`:
-   the `helpers` job of every PR runs the base branch's copy of
+6. Commit the bump, the section and any coverage floor increases together.
+   Open a draft PR titled `Prepare <version>` from the `release/v<version>`
+   branch. Only a `release/v<version>` branch of this repository may change
+   `CHANGELOG.md`. The `helpers` job of every PR runs the base branch's copy of
    `changelog-sources.py guard`, which fails any other PR that does and
-   checks this one's coverage (below). A bump plus prose plans as a version
-   bump ([narrow PR plans](ci.md#narrow-pr-plans)).
+   checks this one's coverage (below). A bump can include prose and coverage
+   floor increases under the [narrow PR plan](ci.md#narrow-pr-plans).
 7. Merge it. Master Validation then builds and seals the release candidate
    for the merge commit. This costs one master CI run per release.
 8. Tag that merge commit `v<version>` and push the tag. The Release workflow
