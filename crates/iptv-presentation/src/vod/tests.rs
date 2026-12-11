@@ -136,6 +136,7 @@ fn revoked_metadata_is_removed_from_the_preview_and_catalog() {
         g,
         Details {
             backdrop: None,
+            trailer: None,
             incarnation: "generated".into(),
             item: item.clone(),
             episodes: vec![],
@@ -154,6 +155,7 @@ fn preview_metadata_cannot_replace_another_title_or_a_newer_query() {
     s.publish(g, vec![card("a"), card("b")], false, false);
     let details = |id| Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: card(id),
         episodes: vec![],
@@ -392,6 +394,7 @@ fn back_from_details_returns_to_the_same_shelf_title() {
     s.publish(g, cards.clone(), false, false);
     s.show_details(Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: cards[1].clone(),
         episodes: vec![],
@@ -420,6 +423,7 @@ fn series_details(episodes: usize) -> Details {
     let item = keyed(1, Kind::Series, "generated-series");
     Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         episodes: (1..=episodes as u32)
             .map(|number| Episode {
@@ -600,6 +604,7 @@ fn retry_after_playback_fails_plays_the_same_episode_and_restart() {
     // A movie keeps its own identity.
     let movie = Details {
         backdrop: None,
+        trailer: None,
         item: keyed(2, Kind::Movie, "generated-film"),
         episodes: vec![],
         ..details
@@ -636,6 +641,7 @@ fn retried_playback_never_rebinds_to_a_recreated_or_edited_playlist() {
     s.begin_operation();
     let recreated = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated-recreated".into(),
         ..details.clone()
     };
@@ -807,6 +813,7 @@ fn play_resumes_the_chosen_episode_not_the_series_record() {
     film.progress = Progress::observed(30_000, Some(120_000), false);
     s.show_details(Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: film,
         episodes: vec![],
@@ -1603,6 +1610,7 @@ fn series_resume_keeps_the_last_watched_episode_and_advances_after_completion() 
     let sixth = episodes[5].key.clone();
     let mut details = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item,
         episodes,
@@ -1708,6 +1716,7 @@ fn back_from_a_played_movie_shows_its_progress_on_the_list() {
     s.publish(g, vec![card("a"), card("b")], false, false);
     let mut details = Details {
         backdrop: None,
+        trailer: None,
         incarnation: "generated".into(),
         item: card("b"),
         episodes: vec![],

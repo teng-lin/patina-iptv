@@ -58,6 +58,8 @@ pub enum Control {
     Seasons,
     Episodes,
     Next,
+    /// Opens the provider trailer in a browser or the platform's video app.
+    Trailer,
     Block,
     /// Shown with an error: runs the failed operation again.
     Retry,

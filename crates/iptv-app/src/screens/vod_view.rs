@@ -35,6 +35,7 @@ fn format_message(message: VodMessage) -> &'static str {
             "No provider connection available while recording; stop a recording or check Streams at once",
         ),
         VodMessage::ReadyForNext => tr("Ready for the next episode"),
+        VodMessage::TrailerUnavailable => tr("No app on this device can open the trailer link."),
     }
 }
 
@@ -346,6 +347,20 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
             )
         },
     );
+    let trailer = when(
+        move || store.details().trailer.is_some(),
+        move || {
+            button(
+                store,
+                kit,
+                touch,
+                size,
+                Control::Trailer,
+                tr("Trailer"),
+                move || store.open_trailer(),
+            )
+        },
+    );
     let actions = view()
         .flex_row()
         .flex_wrap()
@@ -368,6 +383,7 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
         .child(play_button)
         .child(restart)
         .child(next)
+        .child(trailer)
         .child(button(
             store,
             kit,
@@ -409,6 +425,7 @@ fn details(store: VodStore, kit: Kit, touch: TouchHook, size: Scale) -> impl Int
                         | Control::Play
                         | Control::Restart
                         | Control::Next
+                        | Control::Trailer
                         | Control::Block
                 )
             }))

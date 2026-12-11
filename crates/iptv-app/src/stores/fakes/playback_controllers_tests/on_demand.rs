@@ -47,6 +47,7 @@ fn sample_vod(title: &str) -> (Playing, PlaySource) {
             progress: Progress::default(),
             details: Details {
                 backdrop: None,
+                trailer: None,
                 incarnation: "inc-1".to_owned(),
                 item: crate::stores::fakes::vod::card("m-1"),
                 episodes: vec![],

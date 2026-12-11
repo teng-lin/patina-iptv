@@ -350,6 +350,7 @@ updates	verified_instructions_supported
 vod	autoplay_next_episode
 vod	discovery_cancel
 vod	list
+vod	open_trailer
 vod	parental_allowed
 vod	parental_check
 vod	parental_content_closed
