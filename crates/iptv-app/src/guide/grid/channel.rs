@@ -313,6 +313,7 @@ pub(super) fn cell(
                         if super::closed_columns(store) {
                             return;
                         }
+                        (store.hooks().forgo_preview)();
                         let view = (store.hooks().list_view)();
                         if let Some(key) = key
                             .get_untracked()

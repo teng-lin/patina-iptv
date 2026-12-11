@@ -225,12 +225,12 @@ fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
         (Idiom::Pad, Os::Android, 800.0, 1000.0),
         (Idiom::Phone, Os::Android, 360.0, 792.0),
     ] {
+        // Both headless resize steps settle the engine before returning.
         step(app.set_environment("device layout", |env| {
             env.idiom = idiom;
             env.os = os;
         }));
         step(app.set_viewport(Size::new(px(width), px(height))));
-        step(app.wait_for(star));
         let bounds = |selector| {
             let screen = app.screen();
             let id = screen.id(selector).unwrap();
@@ -263,6 +263,42 @@ fn tapping_a_favorite_star_removes_the_row_and_undo_restores_its_place() {
     step(app.wait_for("id:guide-row >> nth=2 >> label:Local C"));
     step(app.wait_for_gone("id:toast-action", Duration::from_secs(5)));
     assert!(selected(&app), "Undo keeps the selected channel");
+}
+
+#[test]
+fn tapping_a_star_preserves_the_visible_list_during_a_deferred_group_preview() {
+    let Some(home) = isolated!() else { return };
+    // Keep the startup catalog refresh from rebuilding the list during the preview.
+    let opening = boundary_delay::hold_next("stored_opening", "guide_window");
+    let mut app = launch(&home, &[opens_on_favorites()], &[0, 1]);
+    let favorites = "role:grid[Favorites]";
+    let star = "role:button[Remove Local B from favorites]";
+    step(
+        app.wait_outside("startup guide window held", Duration::from_secs(5), || {
+            opening.is_entered()
+        }),
+    );
+    step(app.wait_for(favorites));
+    step(app.open_guide_groups());
+    step(app.press_key("down"));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the group preview is deferred"
+    );
+
+    step(app.press(star));
+    step(app.wait_for("id:toast-action"));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the star edits the list on screen"
+    );
+    step(app.run_for(Duration::from_millis(300)));
+    assert!(
+        app.screen().matches(favorites).unwrap(),
+        "the old preview never replaces Favorites"
+    );
+    step(app.press("id:toast-action"));
+    step(app.wait_for("role:grid[Favorites] >> id:guide-row >> nth=1 >> label:Local B"));
 }
 
 #[test]
