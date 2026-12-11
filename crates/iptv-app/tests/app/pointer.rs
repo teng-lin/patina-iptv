@@ -16,11 +16,8 @@ use std::{
 };
 
 use crate::headless::Headless;
-use nsh_core::picker::PickedFile;
 use nsh_core::platform::Idiom;
-use nsh_core::{
-    EventKind, EventPayload, ImageData, MountItem, Point, Size, element::Root, prelude::*,
-};
+use nsh_core::{EventKind, EventPayload, MountItem, Point, Size, element::Root, prelude::*};
 use nsh_engine::EngineConfig;
 
 const PLAYLIST: &str = "#EXTM3U
@@ -95,13 +92,7 @@ fn clicks_reach_the_guide_under_the_hidden_layers() {
             }
         }
     });
-    app.on_pick(|_| {
-        vec![PickedFile::new(
-            "synthetic.m3u",
-            "audio/x-mpegurl",
-            ImageData::new(PLAYLIST.as_bytes().to_vec()),
-        )]
-    });
+    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
 
     // First run: add the playlist from a file.
@@ -548,13 +539,7 @@ fn back_navigation_with_mode(home: &crate::isolated::Home, device: Idiom, overla
         nsh_core::platform::Os::Android
     };
     let mut app = Headless::start(config).unwrap();
-    app.on_pick(|_| {
-        vec![PickedFile::new(
-            "synthetic.m3u",
-            "audio/x-mpegurl",
-            ImageData::new(PLAYLIST.as_bytes().to_vec()),
-        )]
-    });
+    crate::browse_fixture::pick_playlist(&mut app, home.path(), PLAYLIST);
     let step = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
     step(app.wait_for("id:wizard-welcome"));
     step(app.press("id:wizard-welcome-add"));

@@ -32,6 +32,13 @@ pub fn bind_ok_to_info_card(settings: &mut Settings) {
         .unwrap();
 }
 
+/// Give a navigation scenario a real playlist path through the host dialog.
+pub fn pick_playlist(app: &mut crate::Headless, home: &std::path::Path, playlist: &str) {
+    let path = home.join("synthetic.m3u");
+    std::fs::write(&path, playlist).unwrap();
+    app.on_pick_paths(vec![path]).unwrap();
+}
+
 /// From the guide, open the rail beside the groups and tap one of its items.
 #[track_caller]
 pub fn open_rail_item(app: &mut crate::Headless, label: &str) {
