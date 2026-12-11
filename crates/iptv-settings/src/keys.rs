@@ -173,6 +173,7 @@ pub const ALL: &[(&str, &str)] = &[
     (VOD_AUTOPLAY_NEXT_EPISODE.0, "bool"),
     (GUIDE_SHOW_LOGOS.0, "bool"),
     (GUIDE_AFTER_CHOOSING.0, "enum"),
+    (GUIDE_NOW_LINE.0, "enum"),
     (GUIDE_STAY_ON_GUIDE.0, "bool"),
     (GUIDE_STAY_ON_LIST.0, "bool"),
 ];
@@ -347,6 +348,9 @@ impl BindingsKey {
 }
 
 pub const GUIDE_AFTER_CHOOSING: EnumKey = EnumKey("guide.after_choosing");
+
+/// The guide's current-time indicator placement.
+pub const GUIDE_NOW_LINE: EnumKey = EnumKey("guide.now_line");
 
 pub const GUIDE_STAY_ON_GUIDE: BoolKey = BoolKey("guide.stay_on_guide");
 

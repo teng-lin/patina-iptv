@@ -49,6 +49,51 @@ fn width(app: &Headless, id: &str) -> f32 {
         .width
         .0
 }
+
+#[test]
+fn the_current_time_line_can_be_kept_in_the_time_bar_or_hidden() {
+    const LINE: &str = "id:guide-now-line";
+    const MARKER: &str = "id:guide-now-marker";
+    const WAIT: Duration = Duration::from_secs(5);
+    let Some(home) = isolated!() else { return };
+    let mut fixture = start(home, Settings::new(), true);
+    let path = fixture.path.with_file_name("settings.json");
+    let app = &mut fixture.app;
+    step(app.wait_for(LINE));
+    step(app.wait_for(MARKER));
+
+    for (label, value) in [
+        ("In the time bar", "time_bar"),
+        ("Hidden", "hidden"),
+        ("Across the grid", "grid"),
+    ] {
+        crate::browse_fixture::open_rail_item(app, "Settings");
+        step(app.press("id:settings-content >> role:tab[Appearance]"));
+        step(app.press("id:settings-content >> text:Current-time line"));
+        step(app.press(&format!("id:settings-editor >> text:/{label}/")));
+        step(app.close_settings());
+        if value == "grid" {
+            step(app.wait_for(LINE));
+        } else {
+            step(app.wait_for_gone(LINE, WAIT));
+        }
+        if value == "hidden" {
+            step(app.wait_for_gone(MARKER, WAIT));
+        } else {
+            step(app.wait_for(MARKER));
+        }
+        step(app.wait_for("id:guide-program"));
+        step(app.wait_outside("saved current-time line mode", WAIT, || {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| Settings::from_json(&text).ok())
+                .is_some_and(|(settings, _)| {
+                    settings.stored("guide.now_line", &iptv_settings::Target::Global)
+                        == Some(&iptv_settings::Value::choice(value))
+                })
+        }));
+    }
+}
 #[test]
 fn appearance_controls_apply_live_persist_and_change_actual_guide_geometry() {
     let Some(home) = isolated!() else { return };

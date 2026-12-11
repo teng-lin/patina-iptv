@@ -20,6 +20,8 @@ use iptv_presentation::lists::{ChannelList, ListId, ListView, Opening, VisibleEn
 use iptv_presentation::organization::Scope as OrganizationScope;
 use nsh_core::prelude::*;
 
+use crate::kit::guide_appearance::NowLine;
+
 /// Read-only projection of one window's guide state.
 #[derive(Clone, Copy)]
 pub(crate) struct GuideFacts {
@@ -175,6 +177,7 @@ pub(crate) struct GuideHooks {
     pub(crate) open_rail: Rc<dyn Fn()>,
     pub(crate) show_channel_logos: Rc<dyn Fn() -> bool>,
     pub(crate) show_channel_numbers: Rc<dyn Fn() -> bool>,
+    pub(crate) now_line: Rc<dyn Fn() -> NowLine>,
     pub(crate) font_factor: Rc<dyn Fn() -> f32>,
     pub(crate) playing_channel: Rc<dyn Fn() -> Option<usize>>,
     pub(crate) recording_badge: Rc<dyn Fn(usize, Program) -> &'static str>,
@@ -254,6 +257,7 @@ impl Default for GuideHooks {
             open_rail: Rc::new(|| {}),
             show_channel_logos: Rc::new(|| false),
             show_channel_numbers: Rc::new(|| false),
+            now_line: Rc::new(|| NowLine::Grid),
             font_factor: Rc::new(|| 1.0),
             playing_channel: Rc::new(|| None),
             recording_badge: Rc::new(|_, _| ""),

@@ -192,6 +192,12 @@ pub static GUIDE: &[Setting] = &[
         boolean(true),
         key("Show channel logos in the guide column."),
     ),
+    guide(
+        "content",
+        "guide.now_line",
+        choice(&GUIDE_NOW_LINE, "grid"),
+        key("Choose where the current-time line appears in the guide."),
+    ),
     // default: observed (07) — the guide opened in preview mode
     guide(
         "browsing",
@@ -286,7 +292,7 @@ pub static GUIDE: &[Setting] = &[
         key("How on-air programs are emphasized: plain, tinted, or only by their progress bar."),
     )
     .depends(&[visible_if(&[when("guide.highlight_now", Test::IsTrue)])]),
-    // default: ours
+    // Retired: keep explicit values loadable for adoption into guide.now_line.
     guide(
         "emphasis",
         "guide.now_line_full_height",

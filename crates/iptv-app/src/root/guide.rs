@@ -8,6 +8,7 @@ use iptv_presentation::guide::{Focus, Pane};
 use iptv_presentation::lists::{ChannelList, ListView};
 use nsh_core::prelude::*;
 
+use crate::kit::guide_appearance::NowLine;
 pub(crate) use crate::stores::guide::{
     FocusStep, GuideCommand, GuideFacts, GuideHooks, GuideStore,
 };
@@ -74,6 +75,17 @@ fn hooks(owner: Owner) -> GuideHooks {
         open_rail: Rc::new(move || crate::guide::lists::open_rail(owner, None)),
         show_channel_logos: Rc::new(move || show_channel_logos(owner)),
         show_channel_numbers: Rc::new(move || crate::guide::lists::numbers_shown(owner)),
+        now_line: Rc::new(move || {
+            let settings = crate::wiring::settings_wiring::read(owner);
+            match settings.choice(
+                iptv_settings::keys::GUIDE_NOW_LINE,
+                &iptv_settings::Target::Global,
+            ) {
+                "hidden" => NowLine::Hidden,
+                "time_bar" => NowLine::TimeBar,
+                _ => NowLine::Grid,
+            }
+        }),
         font_factor: Rc::new(crate::wiring::settings::font_factor),
         playing_channel: Rc::new(move || crate::root::player::playing(owner)),
         recording_badge: Rc::new(move |ch, p| crate::root::recordings::badge(owner, ch, p)),
