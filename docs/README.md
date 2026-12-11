@@ -21,7 +21,7 @@ link to it instead of repeating it.
 | Interface languages and translation | [Localization](localization.md) |
 
 Subsystem ownership means responsibility for its contract and regression
-evidence. The [development map](development.md) identifies the code boundary;
-[CODEOWNERS](../.github/CODEOWNERS) identifies review ownership. Before handing
-off, record the candidate commit, targeted checks, unresolved device limitations
-and any data migration or rollback constraints in the change description.
+evidence. The [development map](development.md) identifies the code boundary.
+Before handing off, record the candidate commit, targeted checks, unresolved
+device limitations and any data migration or rollback constraints in the change
+description.
