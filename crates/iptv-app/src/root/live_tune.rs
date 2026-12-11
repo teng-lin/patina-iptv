@@ -57,8 +57,9 @@ impl LiveTuneEpoch {
         ticket
     }
 
-    /// [`advance`](Self::advance) for a tune resuming an earlier one (after
-    /// its PIN or a capacity wait): it keeps that tune's origin.
+    /// [`advance`](Self::advance) within a tune already begun (its
+    /// admission, or resuming after its PIN or a capacity wait): it keeps
+    /// that tune's origin.
     fn resume(self) -> u64 {
         self.next()
     }
@@ -82,12 +83,13 @@ impl LiveTuneEpoch {
             && self.origin.try_with(|origin| *origin) == Some(ticket)
     }
 
-    /// The ticket of the newest tune on this surface (0 before any).
-    pub(crate) fn current(self) -> u64 {
+    /// The ticket of the tune under way on this surface, which its
+    /// admission and resumptions continue (0 before any).
+    pub(crate) fn origin(self) -> u64 {
         if !self.owner.is_live() {
             return 0;
         }
-        self.epoch.try_with(|epoch| *epoch).unwrap_or(0)
+        self.origin.try_with(|origin| *origin).unwrap_or(0)
     }
 
     pub(crate) fn is_current(self, ticket: u64) -> bool {
@@ -395,7 +397,8 @@ pub(crate) fn admit_and_reserve_for_play(
     can_wait: bool,
 ) -> PlayAdmission {
     let tune_epoch = LiveTuneEpoch::of(ui);
-    let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
+    // Part of the tune that called it: a new ticket, the same origin.
+    let ticket = tune_epoch.map(LiveTuneEpoch::resume).unwrap_or(0);
     let owner = crate::wiring::runtime_owner::runtime();
     let target = live_target(ui, channel);
 
@@ -710,6 +713,28 @@ mod tests {
         fn set_blocked(&self, _target: Target, _blocked: bool) -> BoxFuture<Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    /// A tune's admission and its resumption after a PIN or a capacity wait
+    /// continue it; only a new tune ends it.
+    #[test]
+    fn live_tune_epoch_continues_a_tune_through_its_admission_and_pin() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_owner, epoch) = create_root(|| LiveTuneEpoch::new(0));
+        let tune = epoch.advance();
+        let admission = epoch.resume();
+        assert_eq!(epoch.origin(), tune);
+        assert!(epoch.continues(tune));
+        assert!(!epoch.is_current(tune));
+        let after_pin = epoch.resume();
+        epoch.resume();
+        assert!(epoch.continues(tune));
+        assert!(!epoch.is_current(admission) && !epoch.is_current(after_pin));
+        let newer = epoch.advance();
+        assert!(!epoch.continues(tune));
+        assert!(epoch.continues(newer));
+        assert!(!epoch.continues(0));
     }
 
     #[test]

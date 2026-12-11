@@ -320,9 +320,10 @@ fn start(ui: Owner, pending: Pending, tune: impl FnOnce()) {
         tune();
         return;
     }
+    watch.taken.with(|taken| *taken = None);
     watch.pending.with(|slot| *slot = Some(pending));
     tune();
-    let ticket = crate::root::live_tune::LiveTuneEpoch::of(ui).map_or(0, |epoch| epoch.current());
+    let ticket = crate::root::live_tune::LiveTuneEpoch::of(ui).map_or(0, |epoch| epoch.origin());
     watch.pending.with(|slot| {
         if let Some(pending) = slot.as_mut().filter(|pending| pending.ticket == 0) {
             pending.ticket = ticket;

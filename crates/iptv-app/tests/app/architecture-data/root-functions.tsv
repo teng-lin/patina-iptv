@@ -139,10 +139,10 @@ root/guide.rs	visible_rows	entry-point	The input scope and dispatch handles are 
 root/guide.rs	visible_rows_untracked	feature-operation	-
 root/live_tune.rs	LiveTuneEpoch::advance	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::continues	builder-or-workflow	-
-root/live_tune.rs	LiveTuneEpoch::current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::is_current	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::new	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::of	builder-or-workflow	-
+root/live_tune.rs	LiveTuneEpoch::origin	builder-or-workflow	-
 root/live_tune.rs	LiveTuneEpoch::provide	forwarder	-
 root/live_tune.rs	admit_and_reserve_for_play	builder-or-workflow	-
 root/live_tune.rs	admitted	builder-or-workflow	-
