@@ -155,6 +155,10 @@ fn sports_text(app: &Headless) -> Vec<String> {
                 "Abbotsleigh",
                 "Next match",
                 "No match",
+                "No league",
+                "No replay",
+                "incomplete",
+                "Loading matches",
                 "Play from",
                 "Notify",
                 "Full time",
@@ -253,6 +257,45 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
     selected(app, "role:button[No match in the next two weeks]");
     step(app.press(CLUB));
     step(app.wait_for("id:menu-panel >> text:Patina looks two weeks ahead."));
+    assert!(!app.screen().matches(REMIND).unwrap());
+}
+
+#[test]
+fn without_a_fixture_a_partial_horizon_stays_uncertain() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartialMissing;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:sports-groups >> role:tab[Premier League]"));
+    // A different club's fixture shows the partial response has been published.
+    step(app.wait_for("role:cell[/Thornwick City.*Saltmarsh Town/]"));
+    let words = "Fixture coverage is incomplete or out of date";
+    let status = format!("{CLUB} >> text:{words}");
+    let unqualified = format!("{CLUB} >> text:No match in the next two weeks");
+    step(app.wait_until(
+        "the fixture response settles the club row",
+        WAIT,
+        |screen| screen.matches(&status).unwrap() || screen.matches(&unqualified).unwrap(),
+    ));
+    assert!(
+        app.screen().matches(&status).unwrap(),
+        "expected uncertainty in the row, got {:?}",
+        sports_text(app)
+    );
+    step(app.press(CLUB));
+    let panel_status = format!("id:menu-panel >> text:{words}");
+    step(app.wait_for(&panel_status));
+    assert!(!app.screen().matches(REMIND).unwrap());
+    step(app.back());
+    step(app.wait_for_gone(&panel_status, WAIT));
+    step(app.set_environment("portrait touch", |env| env.idiom = Idiom::Pad));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{words}")));
+    assert!(!app.shows("No match in the next two weeks"));
     assert!(!app.screen().matches(REMIND).unwrap());
 }
 

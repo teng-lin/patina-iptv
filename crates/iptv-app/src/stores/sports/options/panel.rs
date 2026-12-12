@@ -1137,10 +1137,23 @@ impl SportsStore {
             );
         }
         let status = if next.is_none() && self.cup_airing(absence).is_none() {
-            tr(match noun {
-                GameNoun::Game => "No game in the next two weeks",
-                GameNoun::Match => "No match in the next two weeks",
-            })
+            let schedule = Schedule::for_league(&absence.league.0);
+            let certified = self.club_look_ahead(schedule).is_some_and(|horizon| {
+                self.snapshot.with(|snapshot| {
+                    covers(
+                        snapshot.complete_fixture_windows.get(&absence.league),
+                        horizon,
+                    )
+                })
+            });
+            if certified {
+                tr(match noun {
+                    GameNoun::Game => "No game in the next two weeks",
+                    GameNoun::Match => "No match in the next two weeks",
+                })
+            } else {
+                tr("Fixture coverage is incomplete or out of date")
+            }
         } else if self.certified_club_week(absence) {
             tr(match noun {
                 GameNoun::Game => "No league game this week",
@@ -1267,11 +1280,19 @@ impl SportsStore {
         })
     }
 
+    fn club_look_ahead(self, schedule: Schedule) -> Option<Interval> {
+        let now = self.now();
+        let (_, request) = crate::kit::clock::sports_windows(now, schedule)?;
+        Interval::new(now, request.end())
+    }
+
     fn next_game(self, absence: &Absence) -> Option<Event> {
         let now = self.now();
         let schedule = Schedule::for_league(&absence.league.0);
-        let (_, look_ahead) = crate::kit::clock::sports_windows(now, schedule)?;
-        let end = look_ahead.end().min(self.window.get().end());
+        let end = self
+            .club_look_ahead(schedule)?
+            .end()
+            .min(self.window.get().end());
         let first = if schedule.next_fixture_for_idle_club {
             now
         } else {

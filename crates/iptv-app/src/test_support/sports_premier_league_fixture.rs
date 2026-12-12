@@ -36,6 +36,8 @@ pub enum PremierLeagueScenario {
     Break,
     /// The same break with partial coverage, which cannot certify an absence.
     BreakPartial,
+    /// A partial slate with another club's match and no Thornwick United fixture.
+    BreakPartialMissing,
     /// The `pl-break-long` schedule with every next fixture outside two weeks.
     BreakLong,
     /// The `pl-messy` matchday, with long channel names and five verified feeds.
@@ -51,6 +53,7 @@ impl PremierLeagueScenario {
             Self::Playing => "pl-playing",
             Self::Break => "pl-break",
             Self::BreakPartial => "pl-break-partial",
+            Self::BreakPartialMissing => "pl-break-partial-missing",
             Self::BreakLong => "pl-break-long",
             Self::Messy => "pl-messy",
         }
@@ -63,6 +66,7 @@ impl PremierLeagueScenario {
             Self::Playing,
             Self::Break,
             Self::BreakPartial,
+            Self::BreakPartialMissing,
             Self::BreakLong,
             Self::Messy,
         ]
@@ -77,11 +81,14 @@ impl PremierLeagueScenario {
     }
 
     fn is_break(self) -> bool {
-        matches!(self, Self::Break | Self::BreakPartial | Self::BreakLong)
+        matches!(
+            self,
+            Self::Break | Self::BreakPartial | Self::BreakPartialMissing | Self::BreakLong
+        )
     }
 
     pub(super) fn provider(self, now: i64) -> SyntheticProvider {
-        let coverage = if self == Self::BreakPartial {
+        let coverage = if matches!(self, Self::BreakPartial | Self::BreakPartialMissing) {
             FixtureCoverage::Partial
         } else {
             FixtureCoverage::Complete
@@ -339,14 +346,17 @@ fn records(scenario: PremierLeagueScenario, now: i64) -> Vec<FixtureRecord> {
     let teams = teams();
     let slot = scenario.kickoff(now);
     if scenario.is_break() {
-        let days = if scenario == PremierLeagueScenario::BreakLong {
-            16
-        } else {
-            12
+        let days = match scenario {
+            PremierLeagueScenario::BreakLong => 16,
+            PremierLeagueScenario::BreakPartialMissing => 2,
+            _ => 12,
         };
         let now = now.div_euclid(MINUTE) * MINUTE;
         return BREAK_MATCHES
             .iter()
+            .filter(|clubs| {
+                scenario != PremierLeagueScenario::BreakPartialMissing || !clubs.contains(&"THU")
+            })
             .map(|&clubs| {
                 Game::new(clubs[0], clubs, days * DAY_MINUTES, Scheduled, None).record(&teams, now)
             })
