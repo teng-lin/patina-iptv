@@ -873,6 +873,10 @@ the number only while **Channel numbers** is on. Clear is an icon whose
 accessible name is "Clear recently watched". There is no History item, because
 Right held is that list.
 
+While Sports scores are hidden, a saved channel whose name contains an
+explicit score uses a score-safe channel label in Recently watched, including
+after a restart. The label is used both on screen and by screen readers.
+
 | Key | Tap | Hold |
 |---|---|---|
 | Left / Right | The previous or next item, stopping at TV guide and at Clear | Repeats |

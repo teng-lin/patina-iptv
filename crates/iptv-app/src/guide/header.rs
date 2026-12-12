@@ -225,7 +225,10 @@ fn details(
             || (String::new(), String::new()),
             |channel| {
                 single_playlist.with(|playlist| {
-                    channel_labels(&*(store.hooks().catalog)(), channel, playlist.as_deref())
+                    let hooks = store.hooks();
+                    let (name, source) =
+                        channel_labels(&*(hooks.catalog)(), channel, playlist.as_deref());
+                    ((hooks.channel_label)(name), source)
                 })
             },
         )

@@ -3,14 +3,14 @@ callback	root/cast.rs	hooks	13
 callback	root/channels_list.rs	build_channels_list_store	16
 callback	root/chooser.rs	build_chooser_store	8
 callback	root/chrome.rs	build_chrome_store	5
-callback	root/favorites_editor.rs	build_favorites_editor_store	2
-callback	root/guide.rs	hooks	69
+callback	root/favorites_editor.rs	build_favorites_editor_store	3
+callback	root/guide.rs	hooks	70
 callback	root/live_tune.rs	admitted	1
 callback	root/live_tune.rs	enforce	1
 callback	root/live_tune.rs	prompt_for_tune	2
 callback	root/media.rs	build_media_store	4
 callback	root/menu.rs	build_menu_store	37
-callback	root/multiview.rs	build_multiview_store	29
+callback	root/multiview.rs	build_multiview_store	30
 callback	root/organization.rs	drag_callbacks	2
 callback	root/organization.rs	group_column_order_open	1
 callback	root/organization.rs	guide_order_accessible	1

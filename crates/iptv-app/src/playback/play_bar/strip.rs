@@ -302,12 +302,16 @@ fn channel(
     let number = computed(move || number(channel()));
     let channel_name = hooks.channel_name.clone();
     let label_number = hooks.channel_number.clone();
-    let protect = hooks.history_score_privacy.clone();
+    let scores_hidden = hooks.history_scores_hidden.clone();
     let safe_title = computed(move || {
         let title = channel_name(channel());
-        (iptv_presentation::sports::looks_scored(&title) && entry.with(|(_, key)| protect(key)))
-            .then(|| crate::kit::sports_words::score_safe_channel(&title, || Some(number.get())))
-            .map_or((title, false), |label| (label, true))
+        if scores_hidden()
+            && let Some(label) =
+                crate::kit::sports_words::history_channel_label(&title, || Some(number.get()))
+        {
+            return (label, true);
+        }
+        (title, false)
     });
     let catalog = hooks.catalog.clone();
     let logo = computed(move || crate::kit::content_image::channel_logo(&*catalog(), channel()));

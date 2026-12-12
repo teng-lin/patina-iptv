@@ -13,17 +13,20 @@ use crate::stores::ports::BoxFuture;
 /// Live implementation of [`ChooserPort`] backed by an explicit [`Runtime`].
 pub(crate) struct LiveChooserPort {
     runtime: Rc<Runtime>,
-    history_score_privacy: Rc<dyn Fn(&str) -> bool>,
+    history_scores_hidden: Rc<dyn Fn() -> bool>,
+    protect_history_listing: Rc<dyn Fn(&str) -> bool>,
 }
 
 impl LiveChooserPort {
     pub(crate) fn new(
         runtime: Rc<Runtime>,
-        history_score_privacy: Rc<dyn Fn(&str) -> bool>,
+        history_scores_hidden: Rc<dyn Fn() -> bool>,
+        protect_history_listing: Rc<dyn Fn(&str) -> bool>,
     ) -> Self {
         Self {
             runtime,
-            history_score_privacy,
+            history_scores_hidden,
+            protect_history_listing,
         }
     }
 }
@@ -44,6 +47,7 @@ impl ChooserPort for LiveChooserPort {
         let schedule = self.runtime.schedule();
         let recent = self.runtime.recent_channels();
         let history = iptv_presentation::favorites::history(recent, playing);
+        let scores_hidden = (self.history_scores_hidden)();
         let items = history
             .channels
             .iter()
@@ -54,8 +58,13 @@ impl ChooserPort for LiveChooserPort {
                     listing: schedule.listing(ch, p),
                     key: schedule.channel_key(ch).unwrap_or_default(),
                 };
-                if (self.history_score_privacy)(&item.key) {
-                    item.name = crate::kit::sports_words::score_safe_channel(&item.name, || None);
+                if scores_hidden
+                    && let Some(label) =
+                        crate::kit::sports_words::history_channel_label(&item.name, || None)
+                {
+                    item.name = label;
+                }
+                if (self.protect_history_listing)(&item.key) {
                     item.listing = crate::kit::listing_labels::score_safe_listing(item.listing);
                 }
                 item

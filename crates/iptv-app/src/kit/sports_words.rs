@@ -14,7 +14,67 @@ pub(crate) fn score_safe_channel(name: &str, number: impl FnOnce() -> Option<u32
     if !looks_scored(name) {
         return name.to_owned();
     }
-    number().map_or_else(
+    unnamed_channel(number())
+}
+
+/// History can contain any channel name. Require a numeric result before
+/// letting the score detector replace a name in this list.
+pub(crate) fn history_channel_label(
+    name: &str,
+    number: impl FnOnce() -> Option<u32>,
+) -> Option<String> {
+    let digit = |ch: char| ch.is_ascii_digit();
+    let paired = name
+        .match_indices(['-', '–', '—', ':'])
+        .any(|(at, separator)| {
+            name[..at].trim_end().ends_with(digit)
+                && name[at + separator.len()..].trim_start().starts_with(digit)
+        });
+    let headed = || {
+        use iptv_core::sports::profile::COMPATIBILITY_GRAMMAR;
+        name.split_once(':').is_some_and(|(heading, result)| {
+            COMPATIBILITY_GRAMMAR
+                .result_headings
+                .iter()
+                .any(|cue| cue.eq_ignore_ascii_case(heading.trim()))
+                && result
+                    .split(|ch| !digit(ch))
+                    .filter(|word| !word.is_empty())
+                    .nth(1)
+                    .is_some()
+        })
+    };
+    ((paired || headed()) && looks_scored(name)).then(|| unnamed_channel(number()))
+}
+
+#[cfg(test)]
+#[test]
+fn history_labels_only_replace_explicit_scores() {
+    crate::kit::i18n::in_language("en", || {
+        for name in [
+            "Generated Sports 2-1",
+            "Generated Sports 2 – 1",
+            "Generated Sports 2:1",
+            "FT: Thornwick United 2 Calderby Rovers 1",
+        ] {
+            assert_eq!(
+                history_channel_label(name, || Some(5)).as_deref(),
+                Some("Channel 5")
+            );
+        }
+        for name in [
+            "Local C",
+            "How to Draw Animals 2 and 3",
+            "News at 10-30",
+            "Season 2026-27 Archive",
+        ] {
+            assert_eq!(history_channel_label(name, || Some(5)), None, "{name}");
+        }
+    });
+}
+
+fn unnamed_channel(number: Option<u32>) -> String {
+    number.map_or_else(
         || tr("Channel").to_owned(),
         |number| trf("Channel {number}", &[("number", number.into())]),
     )

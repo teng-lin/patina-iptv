@@ -162,8 +162,8 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 score_privacy: Rc::new(move || {
                     crate::root::sports_watch::protects_playback_labels(owner)
                 }),
-                history_score_privacy: Rc::new(move |key| {
-                    crate::root::sports_watch::protects_history_label(owner, key)
+                history_scores_hidden: Rc::new(move || {
+                    crate::root::sports_watch::history_scores_hidden(owner)
                 }),
                 // The shared list version moves as any window plays a
                 // channel or history is cleared (favorites republished).

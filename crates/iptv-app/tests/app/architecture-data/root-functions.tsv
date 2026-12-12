@@ -479,6 +479,7 @@ root/sports_watch.rs	channel_name	feature-operation	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	details_event	feature-operation	-
 root/sports_watch.rs	hide	forwarder	-
+root/sports_watch.rs	history_scores_hidden	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
 root/sports_watch.rs	kickoff	builder-or-workflow	-
@@ -489,7 +490,7 @@ root/sports_watch.rs	pending_live_ticket	builder-or-workflow	-
 root/sports_watch.rs	pick	builder-or-workflow	-
 root/sports_watch.rs	playing	forwarder	-
 root/sports_watch.rs	previous	builder-or-workflow	-
-root/sports_watch.rs	protects_history_label	builder-or-workflow	-
+root/sports_watch.rs	protects_history_listing	builder-or-workflow	-
 root/sports_watch.rs	protects_playback_labels	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-

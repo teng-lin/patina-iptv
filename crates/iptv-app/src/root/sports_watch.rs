@@ -864,7 +864,12 @@ pub(crate) fn protects_playback_labels(ui: Owner) -> bool {
 }
 
 /// History can outlive the Sports playback that added a channel to it.
-pub(crate) fn protects_history_label(ui: Owner, key: &str) -> bool {
+pub(crate) fn history_scores_hidden(ui: Owner) -> bool {
+    crate::root::sports::store(ui)
+        .is_none_or(|store| store.scores() == iptv_presentation::sports::Scores::Hidden)
+}
+
+pub(crate) fn protects_history_listing(ui: Owner, key: &str) -> bool {
     protects_playback_labels(ui)
         || state(ui).is_some_and(|watch| {
             channel_identity(ui, key).is_some_and(|channel| {

@@ -545,6 +545,7 @@ root/channels_list.rs	root::player::command
 root/channels_list.rs	root::player::playing
 root/channels_list.rs	root::player::playing_untracked
 root/channels_list.rs	root::shared::data_version
+root/channels_list.rs	root::sports_watch::history_scores_hidden
 root/channels_list.rs	root::sports_watch::protects_playback_labels
 root/channels_list.rs	stores::channels_list::ChannelRowFact
 root/channels_list.rs	stores::channels_list::ChannelsListHooks
@@ -562,7 +563,8 @@ root/chooser.rs	root::live_tune::play_recent
 root/chooser.rs	root::panels::touch_zap_touched
 root/chooser.rs	root::player::playing_untracked
 root/chooser.rs	root::shared::data_version
-root/chooser.rs	root::sports_watch::protects_history_label
+root/chooser.rs	root::sports_watch::history_scores_hidden
+root/chooser.rs	root::sports_watch::protects_history_listing
 root/chooser.rs	stores::cast::LocalAction
 root/chooser.rs	stores::chooser::CastAction
 root/chooser.rs	stores::chooser::CastQuery
@@ -589,6 +591,7 @@ root/external_player.rs	stores::window::WindowSet
 root/external_player.rs	stores::window::WindowSet.external_player
 root/favorites_editor.rs	root::guide::list_rc_untracked
 root/favorites_editor.rs	root::shared::with_favorites
+root/favorites_editor.rs	root::sports_watch::history_scores_hidden
 root/favorites_editor.rs	stores::favorites_editor::FavoritesEditorHooks
 root/favorites_editor.rs	stores::favorites_editor::FavoritesEditorStore
 root/favorites_editor.rs	stores::window::WindowSet
@@ -622,6 +625,7 @@ root/guide.rs	root::shared::guide_pages
 root/guide.rs	root::shared::library_shown
 root/guide.rs	root::shared::library_version
 root/guide.rs	root::shared::now_ms
+root/guide.rs	root::sports_watch::history_scores_hidden
 root/guide.rs	stores::guide::FocusStep
 root/guide.rs	stores::guide::GuideCommand
 root/guide.rs	stores::guide::GuideFacts
@@ -728,6 +732,7 @@ root/multiview.rs	root::shared::data_version
 root/multiview.rs	root::shared::guide_data
 root/multiview.rs	root::shared::list_version
 root/multiview.rs	root::shared::now_ms
+root/multiview.rs	root::sports_watch::history_scores_hidden
 root/multiview.rs	root::sports_watch::protects_playback_labels
 root/multiview.rs	stores::multiview::MultiviewCommand
 root/multiview.rs	stores::multiview::MultiviewHooks
@@ -881,12 +886,12 @@ root/play_bar.rs	root::shared::list_version
 root/play_bar.rs	root::sports::open_game_panel
 root/play_bar.rs	root::sports_watch::asking
 root/play_bar.rs	root::sports_watch::details_event
+root/play_bar.rs	root::sports_watch::history_scores_hidden
 root/play_bar.rs	root::sports_watch::live_games
 root/play_bar.rs	root::sports_watch::on_screen
 root/play_bar.rs	root::sports_watch::open_hub
 root/play_bar.rs	root::sports_watch::pick
 root/play_bar.rs	root::sports_watch::playing
-root/play_bar.rs	root::sports_watch::protects_history_label
 root/play_bar.rs	root::sports_watch::protects_playback_labels
 root/play_bar.rs	root::sports_watch::replay_labels
 root/play_bar.rs	root::vod::returns_to

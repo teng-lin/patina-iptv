@@ -52,10 +52,11 @@ pub(crate) fn build_chooser_store(ui: nsh_core::prelude::Owner, rt: Rc<Runtime>)
         }),
         touch_zap: Rc::new(move || crate::root::panels::touch_zap_touched(ui)),
     };
-    let protect_history =
-        move |key: &str| crate::root::sports_watch::protects_history_label(ui, key);
+    let scores_hidden = move || crate::root::sports_watch::history_scores_hidden(ui);
+    let protect_listing =
+        move |key: &str| crate::root::sports_watch::protects_history_listing(ui, key);
     ChooserStore::new(
-        LiveChooserPort::new(rt, Rc::new(protect_history)),
+        LiveChooserPort::new(rt, Rc::new(scores_hidden), Rc::new(protect_listing)),
         LiveTaskPort,
         hooks,
     )

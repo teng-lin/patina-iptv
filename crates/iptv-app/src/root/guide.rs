@@ -64,6 +64,15 @@ fn hooks(owner: Owner) -> GuideHooks {
                 .map(|playlist| playlist.name)
         }),
         catalog: Rc::new(crate::wiring::runtime_owner::schedule),
+        channel_label: Rc::new(move |name| {
+            if list_entry(owner) == iptv_presentation::lists::RECENT
+                && crate::root::sports_watch::history_scores_hidden(owner)
+                && let Some(label) = crate::kit::sports_words::history_channel_label(&name, || None)
+            {
+                return label;
+            }
+            name
+        }),
         list_view: Rc::new(move || crate::guide::lists::view(owner)),
         favorites_contains: Rc::new(move |ch| crate::root::shared::favorites_contains(owner, ch)),
         remove_favorite: Rc::new(move |key| {
