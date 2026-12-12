@@ -11,7 +11,9 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
-use crate::root::sports_watch::{Answer, Question, answer, question, unverified_tag};
+use crate::root::sports_watch::{
+    Answer, Question, answer, answer_button, question, unverified_tag,
+};
 use crate::theme::{LIST_TEXT, RADIUS};
 use crate::tint;
 
@@ -62,12 +64,14 @@ fn card(
     let field = move |read: fn(&Question) -> String| {
         move || question.with(|q| q.as_ref().map(read).unwrap_or_default())
     };
-    let button = move |which: Answer, label: fn(Option<String>) -> String| {
+    let button = move |which: Answer| {
         ui_kit::button_kit(
             kit,
             touch,
             size,
-            move || label(question.with(|q| q.as_ref().and_then(|q| q.next.clone()))),
+            move || {
+                question.with(|q| answer_button(which, q.as_ref().and_then(|q| q.next.as_deref())))
+            },
             move || question.with(|q| q.as_ref().map(|q| q.focus)) == Some(which),
             move || answer(ui, which),
         )
@@ -87,7 +91,11 @@ fn card(
         .pointer_events(PointerEvents::Auto)
         .child(
             ui_kit::caption(size, move || {
-                format!("{} · {}", field(|q| q.channel.clone())(), tr("Not verified"))
+                format!(
+                    "{} · {}",
+                    field(|q| q.channel.clone())(),
+                    tr("Not verified")
+                )
             })
             .text_size(move || tv_hint_size(size.text_px(16.0))),
         )
@@ -101,14 +109,22 @@ fn card(
             ui_kit::body(size, move || {
                 question.with(|q| match q.as_ref().and_then(|q| q.listing.as_ref()) {
                     Some(listing) => trf(
-                        "This channel's guide says only “{listing}”. Your answer lists the game on this channel, on this TV only.",
+                        "This channel's guide says only “{listing}”.",
                         &[("listing", listing.into())],
                     ),
-                    None => tr(
-                        "This channel's guide doesn't name the game. Your answer lists the game on this channel, on this TV only.",
-                    )
-                    .to_owned(),
+                    None => tr("This channel's guide doesn't name the game.").to_owned(),
                 })
+            })
+            .text_size(move || tv_hint_size(size.text_px(18.0)))
+            .text_color(rgb(LIST_TEXT)),
+        )
+        .child(
+            ui_kit::body(size, || {
+                if crate::kit::scale::tv() {
+                    tr("Yes saves this channel for this game on this TV. You can undo it.")
+                } else {
+                    tr("Yes saves this channel for this game on this device. You can undo it.")
+                }
             })
             .text_size(move || tv_hint_size(size.text_px(18.0)))
             .text_color(rgb(LIST_TEXT)),
@@ -120,20 +136,8 @@ fn card(
                 .flex_row()
                 .flex_wrap()
                 .gap(move || size.px(10.0))
-                .child(
-                    button(Answer::Later, |_| tr("Not sure yet").to_owned())
-                        .test_id("game-check-later"),
-                )
-                .child(
-                    button(Answer::Yes, |_| tr("Yes, keep watching").to_owned())
-                        .test_id("game-check-yes"),
-                )
-                .child(
-                    button(Answer::No, |next| match next {
-                        Some(next) => trf("No, try {channel}", &[("channel", (&next).into())]),
-                        None => tr("No, it isn't").to_owned(),
-                    })
-                    .test_id("game-check-no"),
-                ),
+                .child(button(Answer::Later).test_id("game-check-later"))
+                .child(button(Answer::Yes).test_id("game-check-yes"))
+                .child(button(Answer::No).test_id("game-check-no")),
         )
 }

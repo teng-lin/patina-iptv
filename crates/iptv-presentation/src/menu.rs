@@ -91,6 +91,8 @@ pub enum SportsItem {
     /// Sets a reminder for the game's kickoff.
     Remind,
     CancelReminder,
+    /// Requests or restores permission to deliver a saved reminder.
+    EnableReminderNotifications,
     /// Watches one channel full screen.
     Watch(u64),
     /// Watches a finished or live game from kickoff, where catch-up has it.

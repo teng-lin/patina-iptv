@@ -1,6 +1,7 @@
 //! Coordinates the main-window Sports destination with runtime and player services.
 
 mod artwork;
+mod reminder_permission;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -263,6 +264,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     };
     let owner = stored(None::<SportsStore>);
     let reminders = signal(Vec::<Reminder>::new());
+    let reminder_permission = reminder_permission::Permission::new(ui, preference.enabled);
     let editing_reminder = stored(false);
     let reminder_revision = stored(0_u64);
     let cancel = Rc::new(RefCell::new(None::<CancelToken>));
@@ -358,6 +360,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         reminders: Rc::new(move || reminders.get()),
         reminder_delivery: Rc::new(move || delivery_runtime.sports_reminder_delivery()),
+        reminder_permission: Rc::new(move || reminder_permission.status()),
+        enable_reminder_notifications: Rc::new(move || reminder_permission.enable(ui)),
         edit_reminder: Rc::new(move |edit| {
             if editing_reminder.with(|busy| std::mem::replace(busy, true)) {
                 return;
@@ -369,7 +373,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     ReminderEdit::Add(event, game) => runtime
                         .upsert_sports_reminder(event, REMINDER_LEAD_MINUTES * 60, game, now_unix())
                         .await
-                        .map(ReminderOutcome::Added),
+                        .map(|reminder| {
+                            let time = game.start() - i64::from(reminder.lead_seconds);
+                            ReminderOutcome::Added(reminder, time)
+                        }),
                     ReminderEdit::Cancel(key) => runtime
                         .cancel_sports_reminder(key.clone())
                         .await
@@ -380,7 +387,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 }
                 ui.run(|| {
                     editing_reminder.with(|busy| *busy = false);
-                    apply_reminder_edit(ui, reminders, saved);
+                    apply_reminder_edit(ui, reminders, reminder_permission, saved);
                 });
             });
         }),
@@ -848,29 +855,26 @@ fn publish_snapshot(
 }
 
 enum ReminderOutcome {
-    Added(Reminder),
+    Added(Reminder, i64),
     Canceled(iptv_core::sports::reminders::ReminderKey),
 }
 
 fn apply_reminder_edit(
     ui: Owner,
     reminders: Signal<Vec<Reminder>>,
+    permission: reminder_permission::Permission,
     saved: Result<ReminderOutcome, iptv_runtime::Error>,
 ) {
-    use crate::wiring::runtime_events::sports_reminders::{close, refresh, request_permission};
+    use crate::wiring::runtime_events::sports_reminders::{close, refresh};
 
     match saved {
-        Ok(ReminderOutcome::Added(reminder)) => {
-            if ui
-                .run(use_context::<SportsPreference>)
-                .is_some_and(|pref| pref.enabled.get_untracked())
-            {
-                request_permission();
-            }
+        Ok(ReminderOutcome::Added(reminder, time)) => {
+            let key = reminder.key.clone();
             reminders.update(|prefs| {
                 prefs.retain(|pref| pref.key != reminder.key);
                 prefs.push(reminder);
             });
+            permission.saved(ui, reminders, key, time);
             refresh(ui);
         }
         Ok(ReminderOutcome::Canceled(key)) => {

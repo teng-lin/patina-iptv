@@ -138,13 +138,6 @@ fn reminder_key(id: &str) -> Option<ReminderKey> {
         .then(|| ReminderKey(key.to_owned()))
 }
 
-/// Asks once after an explicit request to save a reminder.
-pub(crate) fn request_permission() {
-    crate::wiring::tasks::spawn_in_app(async {
-        let _ = request_notification_permission().await;
-    });
-}
-
 /// Closes the canceled preference's native and in-app notices.
 pub(crate) fn close(key: &ReminderKey) {
     close_notification(notification_id(key));

@@ -853,11 +853,18 @@ pub(crate) fn key(ui: Owner, action: iptv_nav::Action) {
 
 /// An answer's button text, as the card shows it.
 pub(crate) fn answer_label(ui: Owner, answer: Answer) -> String {
+    answer_button(
+        answer,
+        untracked(|| question(ui)).and_then(|q| q.next).as_deref(),
+    )
+}
+
+pub(crate) fn answer_button(answer: Answer, next: Option<&str>) -> String {
     match answer {
         Answer::Later => tr("Not sure yet").to_owned(),
         Answer::Yes => tr("Yes, keep watching").to_owned(),
-        Answer::No => match untracked(|| question(ui)).and_then(|q| q.next) {
-            Some(next) => trf("No, try {channel}", &[("channel", (&next).into())]),
+        Answer::No => match next {
+            Some(next) => trf("Try {channel}", &[("channel", next.into())]),
             None => tr("No, it isn't").to_owned(),
         },
     }
@@ -884,27 +891,40 @@ pub(crate) fn answer(ui: Owner, answer: Answer) {
             let (event, channel) = (game.event.clone(), game.option.channel.clone());
             confirm(ui, &event, &channel, game.option.airing.end());
             let surface = crate::root::player::surface(ui).unwrap_or(0);
-            crate::kit::toast::notify_action_on(
-                surface,
-                &trf(
+            let channel_name = channel_name(ui, &game.option);
+            let fields = &[
+                ("game", (&game.title).into()),
+                ("channel", (&channel_name).into()),
+            ];
+            let message = if crate::kit::scale::tv() {
+                trf(
                     "Saved on this TV: {game} is on {channel}. Undo it in Program details.",
-                    &[
-                        ("game", (&game.title).into()),
-                        ("channel", (&channel_name(ui, &game.option)).into()),
-                    ],
-                ),
-                tr("Undo"),
-                move || unconfirm(ui, &event, &channel),
-            );
+                    fields,
+                )
+            } else {
+                trf(
+                    "Saved on this device: {game} is on {channel}. Undo it in Program details.",
+                    fields,
+                )
+            };
+            crate::kit::toast::notify_action_on(surface, &message, tr("Undo"), move || {
+                unconfirm(ui, &event, &channel)
+            });
         }
         Answer::No => {
             hide(ui);
             if let Some((at, _)) = next_candidate(ui, &game) {
                 watch_unsure(ui, game.candidates, at, From::Player);
             } else {
-                crate::kit::toast::notify(tr(
-                    "None of these channels is showing this game. Your provider may not carry it. Live games has the others.",
-                ));
+                let surface = crate::root::player::surface(ui).unwrap_or(0);
+                crate::kit::toast::notify_action_on(
+                    surface,
+                    tr(
+                        "None of these channels is showing this game. Your provider may not carry it.",
+                    ),
+                    tr("Live games"),
+                    move || crate::root::play_bar::open_live_games(ui),
+                );
             }
         }
     }

@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::Follow;
+use nsh_core::notifications::NotificationPermission;
 
 use super::*;
 use crate::kit::i18n::{tr, trf};
@@ -284,7 +285,7 @@ impl SportsStore {
                 }
                 .to_owned(),
             ),
-            wraps: false,
+            wraps: true,
         }
     }
 
@@ -302,10 +303,37 @@ impl SportsStore {
                 wraps: true,
                 ..PanelLine::default()
             },
-            DetailsAction::Reminder(ReminderEdit::Cancel(_)) => PanelLine {
-                title: tr("Cancel reminder").to_owned(),
-                ..PanelLine::default()
-            },
+            DetailsAction::Reminder(ReminderEdit::Cancel(key)) => {
+                let permission = self.hooks.with(|hooks| (hooks.reminder_permission)());
+                let text = match permission {
+                    Some(NotificationPermission::Granted) => self.hooks.with(|hooks| {
+                        let lead = (hooks.reminders)()
+                            .into_iter()
+                            .find(|reminder| &reminder.key == key)?
+                            .lead_seconds;
+                        let time = event.interval?.start() - i64::from(lead);
+                        Some(crate::kit::sports_words::reminder_set_for(time))
+                    }),
+                    Some(_) => Some(tr("Notifications are off").to_owned()),
+                    None => None,
+                };
+                if let Some(text) = text {
+                    rows.note(&text);
+                }
+                if matches!(
+                    permission,
+                    Some(NotificationPermission::Default | NotificationPermission::Denied)
+                ) {
+                    rows.titled(
+                        SportsItem::EnableReminderNotifications,
+                        tr("Enable notifications").to_owned(),
+                    );
+                }
+                PanelLine {
+                    title: tr("Cancel reminder").to_owned(),
+                    ..PanelLine::default()
+                }
+            }
             DetailsAction::FromKickoff(option) => PanelLine {
                 title: tr("Watch from kickoff").to_owned(),
                 subtitle: trf(
@@ -386,6 +414,11 @@ impl SportsStore {
     }
 
     fn game_choose(self, key: &EventKey, item: SportsItem) -> PanelOutcome {
+        if item == SportsItem::EnableReminderNotifications {
+            self.hooks
+                .with(|hooks| (hooks.enable_reminder_notifications)());
+            return PanelOutcome::Stay;
+        }
         let Some(action) = self
             .details_actions(key)
             .into_iter()
@@ -478,7 +511,9 @@ impl SportsStore {
 
     fn bye_choose(self, team: &TeamKey, item: SportsItem) -> PanelOutcome {
         match item {
-            SportsItem::Remind | SportsItem::CancelReminder => {
+            SportsItem::Remind
+            | SportsItem::CancelReminder
+            | SportsItem::EnableReminderNotifications => {
                 if let Some(event) = self.next_game(team) {
                     return self.game_choose(&event.key, item);
                 }

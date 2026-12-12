@@ -415,7 +415,7 @@ fn state_word(game: &GameOnScreen) -> &'static str {
 fn where_line(game: &GameOnScreen) -> String {
     let sure = match game.sure {
         Sure::Verified => crate::kit::i18n::tr("On your channels"),
-        Sure::Confirmed => crate::kit::i18n::tr("Confirmed on this TV"),
+        Sure::Confirmed => crate::kit::sports_words::channel_confirmed(),
         Sure::Unsure => crate::kit::i18n::tr("Not verified"),
     };
     format!("{} · {} · {sure}", state_word(game), game.channel)

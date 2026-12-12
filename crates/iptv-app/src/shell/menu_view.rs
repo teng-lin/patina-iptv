@@ -219,6 +219,13 @@ fn heading_band(
                         store.back();
                     },
                 )
+                .size(move || {
+                    px(if ui_kit::touch_surface() {
+                        ui_kit::TOUCH
+                    } else {
+                        36.0
+                    })
+                })
                 .test_id("menu-back")
             },
         ))
@@ -290,7 +297,7 @@ fn menu_row(
             Some(r) if r.enabled => mark().text(),
             _ => mark().disabled(),
         });
-    list_rows::row_minimum(
+    let content = list_rows::row_minimum(
         size,
         move || {
             if subtitle().is_empty() {
@@ -372,20 +379,22 @@ fn menu_row(
     .child(when(
         move || !subtitle().is_empty(),
         move || ui_kit::caption(size, subtitle).text_color(move || mark().secondary()),
-    ))
-    .on_press(move || {
-        touch.notify();
-        if let Some(item) = item {
+    ));
+    if let Some(item) = item {
+        content.on_press(move || {
+            touch.notify();
             store.perform(item);
-        }
-    })
+        })
+    } else {
+        content.focusable(false)
+    }
 }
 
 fn tag_text(tag: PanelTag) -> &'static str {
     match tag {
         PanelTag::Verified => tr("Verified"),
         PanelTag::NotVerified => tr("Not verified"),
-        PanelTag::Confirmed => tr("Confirmed on this TV"),
+        PanelTag::Confirmed => crate::kit::sports_words::channel_confirmed(),
     }
 }
 

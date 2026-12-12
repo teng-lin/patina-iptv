@@ -172,6 +172,7 @@ playback/external_player.rs	root::player::surface
 playback/game_check.rs	root::sports_watch::Answer
 playback/game_check.rs	root::sports_watch::Question
 playback/game_check.rs	root::sports_watch::answer
+playback/game_check.rs	root::sports_watch::answer_button
 playback/game_check.rs	root::sports_watch::question
 playback/game_check.rs	root::sports_watch::unverified_tag
 playback/interruption.rs	root::multiview::MultiviewCommand
@@ -1035,6 +1036,7 @@ root/sports_watch.rs	root::panels::show_playing
 root/sports_watch.rs	root::panels::shown
 root/sports_watch.rs	root::play_bar::captures
 root/sports_watch.rs	root::play_bar::hide
+root/sports_watch.rs	root::play_bar::open_live_games
 root/sports_watch.rs	root::play_bar::strip_open
 root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::playing
@@ -1191,6 +1193,7 @@ shell/app.rs	root::sports::offered
 shell/app.rs	root::sports::open
 shell/app.rs	root::sports::store
 shell/app.rs	root::sports::visible
+shell/app.rs	root::sports_watch::asking
 shell/app.rs	root::updates::hooks
 shell/app.rs	root::vod::source_vods
 shell/app.rs	root::vod::where_watched

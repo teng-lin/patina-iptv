@@ -296,6 +296,7 @@ root/play_bar.rs	hover	feature-operation	-
 root/play_bar.rs	keep_until	builder-or-workflow	-
 root/play_bar.rs	key	builder-or-workflow	-
 root/play_bar.rs	label	builder-or-workflow	-
+root/play_bar.rs	open_live_games	builder-or-workflow	-
 root/play_bar.rs	overflow	builder-or-workflow	-
 root/play_bar.rs	pointer_moved	feature-operation	-
 root/play_bar.rs	release_hold	builder-or-workflow	-
@@ -447,6 +448,10 @@ root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::source	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::update	builder-or-workflow	-
+root/sports/reminder_permission.rs	Permission::enable	builder-or-workflow	-
+root/sports/reminder_permission.rs	Permission::new	builder-or-workflow	-
+root/sports/reminder_permission.rs	Permission::saved	builder-or-workflow	-
+root/sports/reminder_permission.rs	Permission::status	builder-or-workflow	-
 root/sports_tune.rs	can_add_to_multiview	forwarder	-
 root/sports_tune.rs	cancel	forwarder	-
 root/sports_tune.rs	fullscreen	builder-or-workflow	-
@@ -459,7 +464,8 @@ root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
 root/sports_watch.rs	answer	builder-or-workflow	-
-root/sports_watch.rs	answer_label	forwarder	-
+root/sports_watch.rs	answer_button	feature-operation	-
+root/sports_watch.rs	answer_label	builder-or-workflow	-
 root/sports_watch.rs	asking	forwarder	-
 root/sports_watch.rs	channel_name	feature-operation	-
 root/sports_watch.rs	confirm	forwarder	-

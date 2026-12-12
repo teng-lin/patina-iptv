@@ -46,13 +46,14 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 back_controls: Rc::new(move || crate::root::chrome::back_controls(owner)),
                 keys_shown: Rc::new(move || crate::root::chrome::keys_shown(owner)),
                 layer_accessibility_hidden: Rc::new(move || {
-                    crate::wiring::navigation::overlay_open(owner, |overlay| {
-                        !matches!(
-                            overlay,
-                            crate::kit::overlay::Overlay::Chooser
-                                | crate::kit::overlay::Overlay::Description
-                        )
-                    })
+                    crate::root::sports_watch::asking(owner)
+                        || crate::wiring::navigation::overlay_open(owner, |overlay| {
+                            !matches!(
+                                overlay,
+                                crate::kit::overlay::Overlay::Chooser
+                                    | crate::kit::overlay::Overlay::Description
+                            )
+                        })
                 }),
                 back_destination: Rc::new(move || {
                     if crate::playback::multiview::detour(owner) {
@@ -564,6 +565,11 @@ fn open_more(owner: Owner, controls: Vec<Control>, target_window: Option<WindowR
 #[cfg(test)]
 pub(crate) use more_tests::open_more_for_test;
 
+pub(crate) fn open_live_games(owner: Owner) {
+    log::info!("iptv recent strip: open from Live games");
+    PlayBarCoord(owner).show(PlayBarCommand::OpenStrip);
+}
+
 pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<WindowRef>) {
     let coord = PlayBarCoord(owner);
     coord.command(PlayBarCommand::Used);
@@ -680,10 +686,7 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
         Control::NewWindow => crate::playback::player_windows::open_window(owner),
         Control::Guide => crate::playback::player_keys::press_quick(owner, QuickAction::Guide),
         // The strip, with its live games first, in the bar's place.
-        Control::LiveGames => {
-            log::info!("iptv recent strip: open from Live games");
-            coord.show(PlayBarCommand::OpenStrip);
-        }
+        Control::LiveGames => open_live_games(owner),
         Control::Search => crate::root::search::open(owner),
         Control::Fullscreen => {
             let Some(window) = target_window else {

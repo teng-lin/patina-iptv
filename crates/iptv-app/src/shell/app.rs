@@ -1126,15 +1126,22 @@ fn ui_layers(
             )
             .otherwise(move || video_catcher(ui, panels, false, gesture)),
         )
-        .child(touch_zap::layer(panels, kit))
-        .child(player_panels::status(
-            panels,
-            kit,
-            touch,
-            move || cast.interrupted() && !cast.is_busy(),
-            move || bar_bottom(8.0),
-        ))
-        .child(player_panels::layer(panels, kit, touch))
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .accessibility_elements_hidden(move || crate::root::sports_watch::asking(ui))
+                .child(touch_zap::layer(panels, kit))
+                .child(player_panels::status(
+                    panels,
+                    kit,
+                    touch,
+                    move || cast.interrupted() && !cast.is_busy(),
+                    move || bar_bottom(8.0),
+                ))
+                .child(player_panels::layer(panels, kit, touch)),
+        )
         .child(crate::playback::game_check::layer(ui, kit, touch))
         .child(multiview_view::layer(multiview, kit, touch))
         .child(channels_view::layer(channels_list, kit, touch))
@@ -1278,20 +1285,33 @@ fn ui_layers(
                 )
             },
         ))
-        .child(toast::layer(
-            move || {
-                if updates.overlay_open() || updates.notice_open() {
-                    toast::Placement::Top
-                } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
-                    toast::Placement::BottomBeside(menu_view::panel_width(size))
-                } else if crate::root::play_bar::shows(ui) {
-                    toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
-                } else {
-                    toast::Placement::Bottom
-                }
-            },
-            move || !crate::wiring::navigation::any_overlay_open(ui),
-        ))
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .accessibility_elements_hidden(move || crate::root::sports_watch::asking(ui))
+                .child(toast::layer(
+                    move || {
+                        if updates.overlay_open()
+                            || updates.notice_open()
+                            || crate::root::sports_watch::asking(ui)
+                        {
+                            toast::Placement::Top
+                        } else if crate::kit::scale::tv() && menu.sports_panel().is_some() {
+                            toast::Placement::BottomBeside(menu_view::panel_width(size))
+                        } else if crate::root::play_bar::shows(ui) {
+                            toast::Placement::BottomAbove(crate::root::play_bar::height(ui))
+                        } else {
+                            toast::Placement::Bottom
+                        }
+                    },
+                    move || {
+                        !crate::wiring::navigation::any_overlay_open(ui)
+                            && !crate::root::sports_watch::asking(ui)
+                    },
+                )),
+        )
         .child(exit_confirmation::layer(chrome))
 }
 
@@ -1401,6 +1421,7 @@ fn video_catcher(
         .accessibility_elements_hidden(move || {
             !fullscreen()
                 || crate::wiring::navigation::any_overlay_open(ui)
+                || crate::root::sports_watch::asking(ui)
                 || multiview::is_open(ui)
         })
         .absolute()
