@@ -370,14 +370,16 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             continue;
         }
         // Local proof keeps the original listing order for existing approvals.
-        // Change only the published local slots, keeping each team's score and role with it.
+        // Only the published home-first view may change the order of those slots.
         let order = matchup_for(&event.league.0).display_order;
-        let roles = snapshot.venue_roles.get(&key).copied().unwrap_or_default();
-        let matchup = event.matchup(&roles);
-        if local_events.contains(&key)
-            && (order == MatchupOrder::HomeFirst || matchup.venue_order().is_some())
-            && let [left, right] = matchup.teams()
-            && Matchup::reverse_for_display(order, [&left.key, &right.key], roles)
+        if order == MatchupOrder::HomeFirst
+            && local_events.contains(&key)
+            && let [left, right] = event.matchup(&[]).teams()
+            && Matchup::reverse_for_display(
+                order,
+                [&left.key, &right.key],
+                snapshot.venue_roles.get(&key).copied().unwrap_or_default(),
+            )
         {
             event.participants.swap(0, 1);
             if let Some(scores) = &mut event.scores {

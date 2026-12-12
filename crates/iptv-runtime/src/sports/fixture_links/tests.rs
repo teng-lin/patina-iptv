@@ -436,7 +436,7 @@ fn reobserving_a_retained_logo_at_capacity_preserves_other_fallbacks() {
 }
 
 #[test]
-fn reviewed_matchups_reorder_roles_scores_and_logos_together() {
+fn reviewed_matchups_keep_roles_scores_and_logos_in_the_display_pair() {
     check_reviewed_order("premier-league", "soccer", ["calderby", "thornwick"], 0);
     check_reviewed_order("nba", "basketball", ["thornwick", "calderby"], 1);
 }
@@ -509,7 +509,7 @@ fn check_reviewed_order(league: &str, sport: &str, names: [&str; 2], home_index:
     };
     let pair = event
         .matchup(snapshot.venue_roles(&event.key))
-        .pair()
+        .display_pair()
         .unwrap();
     let (home, away) = (pair[home_index], pair[1 - home_index]);
     assert_eq!(event.key, listed.key);
