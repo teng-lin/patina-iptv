@@ -698,6 +698,7 @@ mod tap_tests {
                 let next = Rc::new(ChannelList::new(0, vec![1, 2, 0]));
                 list.set(next.clone());
                 store.command(GuideCommand::ReplaceList {
+                    game_guide: None,
                     list: next.clone(),
                     entry: 0,
                     owed: false,
@@ -711,6 +712,7 @@ mod tap_tests {
                 let next = Rc::new(ChannelList::new(0, vec![3, 2]));
                 list.set(next.clone());
                 store.command(GuideCommand::ReplaceList {
+                    game_guide: None,
                     list: next.clone(),
                     entry: 0,
                     owed: false,
@@ -724,6 +726,7 @@ mod tap_tests {
                 let next = Rc::new(ChannelList::new(0, vec![1, 2]));
                 list.set(next.clone());
                 store.command(GuideCommand::ReplaceList {
+                    game_guide: None,
                     list: next.clone(),
                     entry: 0,
                     owed: false,

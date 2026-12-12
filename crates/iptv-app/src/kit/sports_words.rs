@@ -230,6 +230,61 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
     }
 }
 
+/// A short, local state line for the fixed game heading.
+pub(crate) fn panel_state(event: &Event, now: i64) -> String {
+    use crate::kit::clock::{date_only, time_only};
+    let start = event.interval.map(|interval| interval.start());
+    match (event.status, start) {
+        (EventStatus::Live, Some(start)) => trf(
+            "Live · started {time}",
+            &[("time", time_only(start).as_str().into())],
+        ),
+        (EventStatus::Live, None) => tr("Live").to_owned(),
+        (EventStatus::Final, _) => tr("Final").to_owned(),
+        (EventStatus::Postponed, _) => tr("Postponed").to_owned(),
+        (EventStatus::Canceled, _) => tr("Canceled").to_owned(),
+        (_, Some(start)) if date_only(start) == date_only(now) => trf(
+            "Today {time}",
+            &[("time", time_only(start).as_str().into())],
+        ),
+        (_, Some(start)) => format!("{} {}", date_only(start), time_only(start)),
+        _ => tr("Time to be announced").to_owned(),
+    }
+}
+
+pub(crate) fn look_for_game(event: &Event) -> String {
+    let sport = leagues::league(&event.league.0)
+        .and_then(|league| league.espn)
+        .map_or_else(
+            || league_name(&event.league),
+            |espn| match espn.sport {
+                "basketball" => tr("Basketball"),
+                "football" => tr("American football"),
+                "soccer" => tr("Soccer"),
+                "baseball" => tr("Baseball"),
+                "hockey" => tr("Hockey"),
+                _ => league_name(&event.league),
+            },
+        );
+    event.interval.map_or_else(
+        || tr("Open Live TV guide").to_owned(),
+        |interval| {
+            trf(
+                "Look for it: {sport} on your channels at {time}",
+                &[
+                    ("sport", sport.into()),
+                    (
+                        "time",
+                        crate::kit::clock::time_only(interval.start())
+                            .as_str()
+                            .into(),
+                    ),
+                ],
+            )
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use iptv_core::sports::{EventKey, Team, TeamKey, VenueRole};

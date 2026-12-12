@@ -133,6 +133,8 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
     let chip = "id:sports-edge-chip";
     let screen = app.screen();
     assert!(screen.matches(chip).unwrap());
+    assert!(screen.matches("id:sports-edge-chip >> text:›").unwrap());
+
     assert!(
         screen
             .matches("role:button[/^Northport – Summit · /]")
@@ -389,7 +391,7 @@ fn the_compact_rail_reveals_remote_focus_and_team_options_preserve_game_details(
     step(app.press_key("right"));
     step(app.press(options));
     wait_text(&mut app, "menu-title", "Northport – Summit");
-    let team = "id:menu-panel >> role:menuitem[More options for Northport]";
+    let team = "id:menu-panel >> role:menuitem[Team options]";
     step(app.press(team));
     let hide = "id:menu-panel >> role:menuitem[Hide team]";
     step(app.wait_for(hide));

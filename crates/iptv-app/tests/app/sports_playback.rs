@@ -1148,9 +1148,10 @@ fn adding_a_team_to_favorites_updates_the_group_and_persists_the_exact_team() {
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    let follow = "id:menu-panel >> role:menuitem[Add Northport to Favorites]";
-    let unfollow = "id:menu-panel >> role:menuitem[Remove Northport from Favorites]";
-    step(app.press_key("m"));
+    let follow = "id:menu-panel >> role:menuitem[Add to Favorites]";
+    let unfollow = "id:menu-panel >> role:menuitem[Remove from Favorites]";
+    step(app.long_press("role:button[Northport]"));
+    step(app.press("id:menu-panel >> role:menuitem[Game details]"));
     step(app.press(follow));
     step(app.wait_for(unfollow));
     let follows = || {
@@ -1161,6 +1162,8 @@ fn adding_a_team_to_favorites_updates_the_group_and_persists_the_exact_team() {
     };
     assert_eq!(follows(), [SportsPreference::Team("nba:northport".into())]);
 
+    step(app.press_key("escape"));
+    wait_text(app, "menu-title", "Northport");
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:menu-title", WAIT));
     let following = "id:sports-groups >> role:tab[Favorites]";
@@ -1296,7 +1299,7 @@ fn record_verified_game(test: &str, fullscreen: bool) {
         step(app.press_key("m"));
     }
     let opens = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[Record now on Local B]"));
+    step(app.press("id:menu-panel >> role:menuitem[Record now]"));
 
     let jobs = || {
         open_database(&fixture.path)
@@ -1367,7 +1370,7 @@ fn hold_ok_and_menu_open_the_game_panel_and_its_channel_row_watches_full_screen(
     step(app.remote_tap(RemoteKey::Menu));
     step(app.run_for(Duration::from_millis(400)));
     wait_text(app, "menu-title", CURRENT_GAME);
-    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local B · .* · Verified$/]"));
+    step(app.wait_for("id:menu-panel >> role:menuitem[Local B · Verified]"));
     step(app.remote_tap(RemoteKey::Ok));
     step(app.run_for(Duration::from_millis(400)));
     wait_open(app, before);

@@ -140,6 +140,8 @@ pub struct SportsSnapshot {
     pub links: EventLinks,
     /// Profile follows at the time of this snapshot.
     pub follows: SportsFollows,
+    plays: std::collections::BTreeMap<ChannelRef, u32>,
+    sports_listings: Vec<(iptv_core::live::Identity, String, Interval, String)>,
     search: HashMap<iptv_core::sports::EventKey, Vec<String>>,
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
@@ -152,6 +154,37 @@ pub struct SportsSnapshot {
 }
 
 impl SportsSnapshot {
+    /// Plays from the same saved history used by Recently watched.
+    pub fn channel_plays(&self, channel: &iptv_core::live::Identity) -> u32 {
+        self.plays
+            .get(&ChannelRef {
+                source: SourceId(channel.source),
+                content: iptv_providers::ContentId::from_stored(&channel.channel),
+            })
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Listings at the kickoff in the accepted Sports guide read. Their
+    /// category identifies a sport without proving this particular matchup.
+    pub fn sports_guide_options(&self, event: &Event) -> Vec<WatchOption> {
+        let Some(kickoff) = event.interval.map(Interval::start) else {
+            return Vec::new();
+        };
+        self.sports_listings
+            .iter()
+            .filter(|(_, _, airing, _)| airing.contains(kickoff))
+            .map(|(channel, name, airing, revision)| WatchOption {
+                revision: revision.clone(),
+                event: event.key.clone(),
+                channel: channel.clone(),
+                name: name.clone(),
+                airing: *airing,
+                status: WatchStatus::Possible,
+            })
+            .collect()
+    }
+
     /// Canonical event keys with an observed fixture record in the accepted window.
     pub fn fixture_event_keys(&self) -> &BTreeSet<EventKey> {
         &self.fixture_events
@@ -503,10 +536,53 @@ impl Runtime {
                     Ok(evidence) => evidence,
                     Err(error) => return Ok(Err(error)),
                 };
+                let sports_listings = evidence
+                    .airings
+                    .iter()
+                    .filter(|airing| directory::is_sports_listing(&airing.title, &airing.category))
+                    .filter_map(|airing| {
+                        Some((
+                            iptv_core::live::Identity {
+                                source: airing.channel.source.0,
+                                incarnation: airing.source_incarnation.clone(),
+                                channel: airing.channel.content.to_string(),
+                            },
+                            airing.channel_name.clone(),
+                            Interval::new(airing.from, airing.to)?,
+                            airing.revision.clone(),
+                        ))
+                    })
+                    .collect();
                 let (mut snapshot, hints) =
                     project_guide(evidence, window, now, &retrieval, broadcasts, |dismissal| {
                         store.sports_dismissed(dismissal)
                     })?;
+                snapshot.sports_listings = sports_listings;
+                let matching_channels = snapshot
+                    .options
+                    .iter()
+                    .chain(
+                        hints
+                            .iter()
+                            .flat_map(|group| &group.options)
+                            .map(|option| &option.choice),
+                    )
+                    .map(|choice| &choice.option.channel);
+                for channel in matching_channels
+                    .chain(snapshot.sports_listings.iter().map(|(channel, ..)| channel))
+                {
+                    let key = ChannelRef {
+                        source: SourceId(channel.source),
+                        content: iptv_providers::ContentId::from_stored(&channel.channel),
+                    };
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        snapshot.plays.entry(key)
+                    {
+                        let key = entry.key();
+                        let count = store.live_play_count(key.source, &key.content)?;
+                        entry.insert(count);
+                    }
+                }
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
@@ -529,6 +605,15 @@ impl Runtime {
                         ),
                     })
                     .collect();
+                channels.extend(
+                    snapshot
+                        .sports_listings
+                        .iter()
+                        .map(|(channel, ..)| ChannelRef {
+                            source: SourceId(channel.source),
+                            content: iptv_providers::ContentId::from_stored(&channel.channel),
+                        }),
+                );
                 channels.sort();
                 channels.dedup();
                 channels
@@ -756,16 +841,8 @@ impl Runtime {
         schedule: &dyn Schedule,
         choice: &SportsOption,
     ) -> InspectionResult<usize> {
-        let combined = schedule
-            .as_any()
-            .is_some_and(|value| value.is::<iptv_guide::combined::CombinedSchedule>());
-        if combined != self.catalog.combined() {
-            return Err(InspectionError::ChannelMissing);
-        }
-        let channel = &choice.option.channel;
-        let identity = ChannelId::in_source(channel.source, &channel.incarnation, &channel.channel);
         let row = self
-            .resolve_search_channel(&identity, schedule)
+            .sports_guide_channel(&choice.option, schedule)
             .ok_or(InspectionError::ChannelMissing)?;
         if schedule.channel_hidden(row)
             || schedule.channel_block(row) != iptv_core::organization::Block::None
@@ -773,6 +850,23 @@ impl Runtime {
             return Err(InspectionError::PermissionDenied);
         }
         Ok(row)
+    }
+
+    /// Resolves a guide candidate without supplying evidence of the matchup.
+    pub fn sports_guide_channel(
+        &self,
+        option: &WatchOption,
+        schedule: &dyn Schedule,
+    ) -> Option<usize> {
+        let combined = schedule
+            .as_any()
+            .is_some_and(|value| value.is::<iptv_guide::combined::CombinedSchedule>());
+        if combined != self.catalog.combined() {
+            return None;
+        }
+        let channel = &option.channel;
+        let identity = ChannelId::in_source(channel.source, &channel.incarnation, &channel.channel);
+        self.resolve_search_channel(&identity, schedule)
     }
 
     /// Checks the original exact option on the analysis lane, without switching playlists

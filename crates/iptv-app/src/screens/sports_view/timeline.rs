@@ -836,11 +836,7 @@ fn edge_chip(
             format!("{date} {time}")
         }
     });
-    let label = if after {
-        format!("{when} ›")
-    } else {
-        format!("‹ {when}")
-    };
+    let label = if after { "›" } else { "‹" };
     let spoken = format!("{} · {when}", super::display_title(store, &event));
     let key = event.key.clone();
     view()
@@ -863,6 +859,7 @@ fn edge_chip(
         })
         .child(
             text(label)
+                .accessible(false)
                 .font_family(SANS)
                 .number_of_lines(1)
                 .text_size(move || tv_hint_size(size.text_px(crate::kit::fonts::CAPTION)))

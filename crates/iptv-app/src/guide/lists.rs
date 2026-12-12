@@ -182,11 +182,136 @@ pub(crate) fn visible_entries(owner: Owner) -> VisibleEntries {
     entries_in(owner, &*crate::wiring::runtime_owner::schedule())
 }
 
+/// Opens the existing guide on the sports listings at the game's kickoff.
+pub(crate) fn look_for_game(
+    ui: Owner,
+    event: iptv_core::sports::Event,
+    options: Vec<iptv_core::sports::WatchOption>,
+) {
+    let Some(store) = crate::root::guide::store(ui) else {
+        return;
+    };
+    let Some(kickoff) = event.interval.map(iptv_core::sports::Interval::start) else {
+        return;
+    };
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let schedule = runtime.schedule();
+    let minute = crate::kit::clock::minute_of(&*schedule, kickoff);
+    let guide = Rc::new(crate::stores::guide::GameGuide {
+        title: crate::kit::sports_words::sport_title(&event),
+        event: event.key,
+        kickoff,
+        options,
+    });
+    let list = Rc::new(game_list(&runtime, &*schedule, &guide));
+    let view = ListView::new(schedule, list.clone());
+    batch(|| {
+        store.command(GuideCommand::ReplaceList {
+            list,
+            game_guide: Some(guide),
+            entry: ALL,
+            owed: false,
+            keep_scroll: false,
+            row: Some(0),
+            view,
+        });
+        store.command(GuideCommand::RestorePlace {
+            channel: 0,
+            cursor: minute,
+            window: iptv_presentation::guide::home_window(minute),
+        });
+        store.command(GuideCommand::CloseColumns { clear_hint: true });
+        forgo_preview(ui);
+    });
+}
+
+fn game_list(
+    runtime: &iptv_runtime::Runtime,
+    schedule: &dyn Schedule,
+    guide: &crate::stores::guide::GameGuide,
+) -> ChannelList {
+    let eligible: std::collections::BTreeSet<_> = guide
+        .options
+        .iter()
+        .filter_map(|option| runtime.sports_guide_channel(option, schedule))
+        .filter(|&row| !schedule.channel_hidden(row))
+        .collect();
+    ChannelList::new(
+        ALL,
+        schedule
+            .playlist_order()
+            .into_iter()
+            .filter(|row| eligible.contains(row))
+            .collect(),
+    )
+}
+
+pub(crate) fn game_guide_option(
+    ui: Owner,
+    channel: usize,
+    program: iptv_core::guide::Program,
+) -> Option<iptv_core::sports::WatchOption> {
+    let store = crate::root::guide::store(ui)?;
+    let guide = untracked(|| store.facts().game_guide)?;
+    let runtime = crate::wiring::runtime_owner::runtime();
+    let schedule = runtime.schedule();
+    let start = iptv_core::guide::unix_of(&*schedule, program.start);
+    let end = iptv_core::guide::unix_of(&*schedule, program.end);
+    guide
+        .options
+        .iter()
+        .find(|option| {
+            runtime.sports_guide_channel(option, &*schedule) == Some(channel)
+                && start <= guide.kickoff
+                && guide.kickoff < end
+                && start.abs_diff(option.airing.start()) < 60
+                && end.abs_diff(option.airing.end()) < 60
+        })
+        .cloned()
+}
+
+fn game_guide(ui: Owner) -> Option<Rc<crate::stores::guide::GameGuide>> {
+    let store = crate::root::guide::store(ui)?;
+    untracked(|| store.facts().game_guide)
+}
+
+pub(crate) fn refresh_game_guide(ui: Owner, snapshot: &iptv_runtime::sports::SportsSnapshot) {
+    let Some(guide) = game_guide(ui) else {
+        return;
+    };
+    let key = snapshot
+        .links
+        .canonical(&guide.event)
+        .unwrap_or(&guide.event);
+    let Some(event) = snapshot.events.iter().find(|event| &event.key == key) else {
+        return;
+    };
+    let options = snapshot.sports_guide_options(event);
+    if event.interval.map(iptv_core::sports::Interval::start) == Some(guide.kickoff) {
+        if options != guide.options {
+            let updated = Rc::new(crate::stores::guide::GameGuide {
+                options,
+                ..(*guide).clone()
+            });
+            rebuild_in(ui, true, None, false, Some(updated));
+        }
+    } else {
+        look_for_game(ui, event.clone(), options);
+    }
+}
+
+pub(crate) fn leave_game_guide(ui: Owner) {
+    if game_guide(ui).is_some() {
+        rebuild_in(ui, false, None, false, None);
+        crate::root::guide::command(ui, GuideCommand::JumpToNow);
+    }
+}
+
 /// Builds the list of the selected entry. With `keep`, the focus stays on
 /// its channel (the content changed under it); a newly selected list
 /// starts where the core put the focus (its top).
 pub fn rebuild(ui: nsh_core::prelude::Owner, keep: bool) {
-    rebuild_in(ui, keep, None, false);
+    rebuild_in(ui, keep, None, false, game_guide(ui));
 }
 
 fn rebuild_in(
@@ -194,6 +319,7 @@ fn rebuild_in(
     keep: bool,
     explicit_entry: Option<usize>,
     keep_scroll: bool,
+    game_guide: Option<Rc<crate::stores::guide::GameGuide>>,
 ) {
     // A groups column step still owed (`navigate`): its list shows from the
     // top at now, as a step shown at once does, not at the place the list
@@ -217,12 +343,16 @@ fn rebuild_in(
         let group = crate::root::guide::focus(ui).group;
         entries.retain_selection(group, &*catalog, key.as_deref())
     });
-    let list = ChannelList::build(
-        entry,
-        &*catalog,
-        &crate::guide::favorites::favorite_channels(),
-        &crate::guide::favorites::recent_channels(),
-    );
+    let list = if let Some(game) = &game_guide {
+        game_list(&crate::wiring::runtime_owner::runtime(), &*catalog, game)
+    } else {
+        ChannelList::build(
+            entry,
+            &*catalog,
+            &crate::guide::favorites::favorite_channels(),
+            &crate::guide::favorites::recent_channels(),
+        )
+    };
     let list = Rc::new(list);
     let view = ListView::new(catalog, list.clone());
     let row = key.and_then(|k| view.find_channel(&k));
@@ -231,6 +361,7 @@ fn rebuild_in(
             ui,
             GuideCommand::ReplaceList {
                 list,
+                game_guide,
                 entry,
                 owed,
                 keep_scroll: keep_scroll
@@ -258,7 +389,13 @@ pub fn favorites_changed(ui: nsh_core::prelude::Owner) {
     // The list shown, and the one a groups column step still owes.
     let shown = crate::root::guide::list_entry_untracked(ui);
     if follows(shown) || follows(crate::root::guide::focus_untracked(ui).group) {
-        rebuild_in(ui, true, None, !crate::root::chrome::keys_shown(ui));
+        rebuild_in(
+            ui,
+            true,
+            None,
+            !crate::root::chrome::keys_shown(ui),
+            game_guide(ui),
+        );
     }
 }
 
@@ -338,14 +475,30 @@ pub(crate) fn restore(ui: nsh_core::prelude::Owner, mut kept: Kept, catalog: Rc<
     // picked, each one that loads may bring the first favorites.
     let shown = catalog.all_channels_label() != GroupName::AllPlaylists
         && (0..catalog.channel_count()).any(|channel| !catalog.channel_hidden(channel));
-    let (mut focus, list) = restored_list(
-        kept,
-        catalog.clone(),
-        &favorites,
-        &crate::guide::favorites::recent_channels(),
-        now,
-        entries,
-    );
+    let game =
+        crate::root::guide::store(ui).and_then(|store| untracked(|| store.facts().game_guide));
+    let (mut focus, list) = if let Some(game) = game {
+        let runtime = crate::wiring::runtime_owner::runtime();
+        let list = Rc::new(game_list(&runtime, &*catalog, &game));
+        let view = ListView::new(catalog.clone(), list.clone());
+        let cursor = crate::kit::clock::minute_of(&*catalog, game.kickoff);
+        let row = kept.key.and_then(|key| view.find_channel(&key));
+        let mut focus = Focus::at(now);
+        focus.visible = kept.focus.visible;
+        focus.channel = row.unwrap_or_default();
+        focus.cursor = cursor;
+        focus.window = iptv_presentation::guide::home_window(cursor);
+        (focus, list)
+    } else {
+        restored_list(
+            kept,
+            catalog.clone(),
+            &favorites,
+            &crate::guide::favorites::recent_channels(),
+            now,
+            entries,
+        )
+    };
     focus.retain_rail(&rail_untracked(ui));
     let view = ListView::new(catalog, list.clone());
     let next_default_row = defaulted && view.channel_count() > 0;
@@ -479,7 +632,7 @@ fn listed(ui: nsh_core::prelude::Owner, channel: usize) -> usize {
     let entry = group_of(&*catalog, channel).map_or(ALL, |g| Entry::Group(g).index());
     // A direct selection (for example from Search) can reach an ungrouped
     // channel through the aggregate even when its category tab is hidden.
-    rebuild_in(ui, false, Some(entry), false);
+    rebuild_in(ui, false, Some(entry), false, None);
     crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
         .unwrap_or(0)
@@ -553,7 +706,7 @@ fn into_resume_list(ui: nsh_core::prelude::Owner, channel: usize, group: Option<
     forgo_preview(ui);
     if crate::root::guide::focus_untracked(ui).group != entry {
         crate::root::guide::command(ui, GuideCommand::SelectGroup(entry));
-        rebuild_in(ui, false, explicit_entry, false);
+        rebuild_in(ui, false, explicit_entry, false, None);
     }
     if crate::root::guide::list_rc_untracked(ui)
         .row_of(channel)
@@ -716,6 +869,10 @@ pub fn ok(ui: nsh_core::prelude::Owner) {
 
 /// Back on the guide screen; `false` where Back leaves the app.
 pub fn back(ui: nsh_core::prelude::Owner) -> bool {
+    if game_guide(ui).is_some() {
+        leave_game_guide(ui);
+        return true;
+    }
     let o = step(ui, FocusStep::Back);
     follow(ui, o);
     o != Outcome::Leave
@@ -723,6 +880,9 @@ pub fn back(ui: nsh_core::prelude::Owner) -> bool {
 
 /// Shows the groups column (the Groups key or the guide's corner Back control).
 pub fn open_groups(owner: Owner) {
+    if game_guide(owner).is_some() {
+        rebuild_in(owner, false, None, false, None);
+    }
     crate::root::guide::command(owner, GuideCommand::OpenGroups);
 }
 
@@ -769,7 +929,9 @@ pub fn tap_rail(ui: nsh_core::prelude::Owner, index: usize) {
 
 fn follow(ui: nsh_core::prelude::Owner, outcome: Outcome) {
     match outcome {
-        Outcome::Preview => rebuild(ui, false),
+        Outcome::Preview => {
+            rebuild_in(ui, false, None, false, None);
+        }
         Outcome::Committed if crate::root::guide::focus_untracked(ui).hint => arm_hint(ui),
         Outcome::Watch => crate::root::live_tune::watch_focused(ui),
         Outcome::ReturnToPlayer

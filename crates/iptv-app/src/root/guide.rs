@@ -49,6 +49,9 @@ fn hooks(owner: Owner) -> GuideHooks {
         show_playing_panel: Rc::new(move || crate::root::panels::show_playing(owner)),
         now_ms: Rc::new(move || crate::root::shared::now_ms(owner)),
         guide_data: Rc::new(move || crate::root::shared::guide_data(owner)),
+        game_guide_includes: Rc::new(move |channel, program| {
+            crate::guide::lists::game_guide_option(owner, channel, program).is_some()
+        }),
         guide_pages: Rc::new(move || crate::root::shared::guide_pages(owner)),
         data_version: Rc::new(move || crate::root::shared::data_version(owner)),
         library_version: Rc::new(move || crate::root::shared::library_version(owner)),
@@ -211,7 +214,7 @@ pub(crate) fn rail_width(owner: Owner) -> f32 {
     store(owner).map_or(0.0, crate::guide::rail::width)
 }
 
-fn store(owner: Owner) -> Option<GuideStore> {
+pub(crate) fn store(owner: Owner) -> Option<GuideStore> {
     owner.run(WindowSet::lookup).guide()
 }
 

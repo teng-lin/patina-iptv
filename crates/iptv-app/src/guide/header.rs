@@ -247,6 +247,21 @@ fn details(
         // (the header grows for the channel, title and times).
         .overflow_hidden()
         .gap(move || size.px(DETAILS_GAP))
+        .child(when(
+            move || store.facts().game_guide.is_some(),
+            move || {
+                crate::kit::ui_kit::body(size, move || {
+                    store
+                        .facts()
+                        .game_guide
+                        .map(|guide| guide.title.clone())
+                        .unwrap_or_default()
+                })
+                .test_id("guide-game-title")
+                .number_of_lines(1)
+                .role(AccessibilityRole::Header)
+            },
+        ))
         .child(
             view()
                 .flex_row()
@@ -437,8 +452,11 @@ pub(crate) fn header(store: GuideStore, kit: Kit, touch: TouchHook) -> impl Into
         let view = (store.hooks().list_view)();
         let f = store.focus();
         let p = f.program(&view);
-        view.channel(f.channel)
-            .map(|ch| (version, f.now, f.channel, ch, p))
+        let channel = view.channel(f.channel)?;
+        if store.facts().game_guide.is_some() && !(store.hooks().game_guide_includes)(channel, p) {
+            return None;
+        }
+        Some((version, f.now, f.channel, channel, p))
     });
     // A compact portrait window stacks the program under a preview as wide
     // as the window (`GuideHeader::stacked`); the player under the preview

@@ -101,8 +101,9 @@ pub enum SportsItem {
     Switch(u64),
     Multiview(u64),
     Record(u64),
-    /// This channel isn't showing the game.
-    NotThisGame(u64),
+    ChannelInfo(u64),
+    ShowMoreChannels,
+    ForgetAnswer,
     /// Adds a team or a league to Favorites, or asks before removing it.
     Favorite(u64),
     TeamOptions(u64),

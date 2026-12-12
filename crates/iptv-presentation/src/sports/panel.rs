@@ -13,7 +13,10 @@ pub enum Panel {
     Game {
         event: EventKey,
         team: Option<TeamKey>,
+        expanded: bool,
     },
+    /// A viewer-confirmed airing in a game panel.
+    ChannelAnswer { event: EventKey, channel: u64 },
     /// A team with a certified absence in the displayed window.
     Absence(Absence),
     /// The question before removing a team or a league from Favorites.
@@ -47,6 +50,35 @@ pub enum PanelTag {
     Confirmed,
 }
 
+/// Viewer preferences for ordering a game's matching channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChannelRank {
+    pub trusted: bool,
+    pub favorite: bool,
+    pub plays: u32,
+    pub number: Option<u32>,
+}
+
+/// Orders trusted airings first, then favorites, play frequency and channel number.
+pub fn rank_channels<T>(channels: &mut [T], rank: impl Fn(&T) -> ChannelRank) {
+    use std::cmp::Reverse;
+    channels.sort_by_cached_key(|channel| {
+        let ChannelRank {
+            trusted,
+            favorite,
+            plays,
+            number,
+        } = rank(channel);
+        (
+            !trusted,
+            !favorite,
+            Reverse(plays),
+            number.is_none(),
+            number,
+        )
+    });
+}
+
 /// One row's text in a panel another feature supplies.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelLine {
@@ -71,6 +103,11 @@ pub struct PanelRows {
     pub kicker: String,
     /// The panel's title.
     pub title: String,
+    /// The short state line and any explicitly revealed score.
+    pub state: Option<String>,
+    pub score: Option<String>,
+    /// Preferred initial action, when it differs from the first action.
+    pub initial: Option<crate::menu::SportsItem>,
     /// The rows in order, each with its text.
     pub rows: Vec<(Row, PanelLine)>,
 }
@@ -84,6 +121,46 @@ pub enum PanelOutcome {
     Stay,
     /// Another panel opens; Back returns to this one.
     Open(Panel),
+    /// Expands the existing panel and focuses the first newly shown action.
+    Expand(Panel, Option<crate::menu::SportsItem>),
     /// Returns to the panel this one was opened from.
     Back,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sports_channels_rank_by_trust_favorites_play_count_then_number() {
+        // The viewer's confirmed channel receives the same trust as guide evidence.
+        let rank = |trusted, favorite, plays, number| ChannelRank {
+            trusted,
+            favorite,
+            plays,
+            number,
+        };
+        let mut entries = [
+            ("unverified favorite", rank(false, true, 20, Some(1))),
+            ("unverified", rank(false, false, 30, Some(2))),
+            ("number 22", rank(true, false, 4, Some(22))),
+            ("without a number", rank(true, false, 4, None)),
+            ("number 18", rank(true, false, 4, Some(18))),
+            ("frequently played", rank(true, false, 6, Some(29))),
+            ("favorite", rank(true, true, 0, Some(36))),
+        ];
+        rank_channels(&mut entries, |(_, rank)| *rank);
+        assert_eq!(
+            entries.map(|(name, _)| name),
+            [
+                "favorite",
+                "frequently played",
+                "number 18",
+                "number 22",
+                "without a number",
+                "unverified favorite",
+                "unverified",
+            ]
+        );
+    }
 }

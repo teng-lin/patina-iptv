@@ -167,7 +167,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             source: "Fixture".to_owned(),
             in_schedule: true,
             start_over: status == EventStatus::Live,
-            dismissible: true,
+            plays: 0,
             number: Some(100 + snapshot.options.len() as u32),
             listing: Some(format!("{} at {}", home.0, away.0)),
         });
@@ -211,7 +211,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             source: "Fixture".to_owned(),
             in_schedule: true,
             start_over: false,
-            dismissible: true,
+            plays: 0,
             number: Some(109),
             listing: Some("Harbor City at Bayview".to_owned()),
         });

@@ -701,7 +701,7 @@ fn a_candidate_switch_explains_yes_and_labels_the_other_channel() {
 }
 
 #[test]
-fn large_text_keeps_both_candidate_names_and_the_full_instruction() {
+fn large_text_keeps_channel_labels_and_evidence_inside_their_rows() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch_prepared(
@@ -718,25 +718,29 @@ fn large_text_keeps_both_candidate_names_and_the_full_instruction() {
     );
     let app = &mut fixture.app;
     open_candidate_panel(app);
-    for words in [
-        "Not sure which channel. These might be showing it",
-        "Local A",
-        "Local C",
-    ] {
-        let selector = format!("id:menu-panel >> text:{words}");
+    for words in ["Local A", "Local C"] {
+        let selector = format!("id:menu-panel >> role:menuitem[/^{words}.*Not verified$/]");
         step(app.wait_for(&selector));
-        let id = app.screen().id(&selector).unwrap();
-        let text = app
-            .screen()
-            .layout_nodes()
-            .into_iter()
-            .find(|node| node.id == id)
-            .unwrap()
-            .text
-            .unwrap()
-            .text;
-        assert_eq!(text.max_lines, 0, "{words} needs room to wrap");
-        assert!(!text.no_wrap, "{words} should wrap");
+        let row = app.screen().layout(&selector).unwrap().unwrap().bounds;
+        for label in [
+            format!("{selector} >> text:{words}"),
+            format!("{selector} >> text:/^Guide says/"),
+        ] {
+            let id = app.screen().id(&label).unwrap();
+            let node = app
+                .screen()
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.id == id)
+                .unwrap();
+            assert_eq!(node.text.unwrap().text.max_lines, 1, "{label}");
+            assert!(node.bounds.origin.y.0 >= row.origin.y.0, "{label}");
+            assert!(
+                node.bounds.origin.y.0 + node.bounds.size.height.0
+                    <= row.origin.y.0 + row.size.height.0,
+                "{label} overlaps the next row"
+            );
+        }
     }
 }
 
@@ -750,7 +754,7 @@ fn the_game_panel_exposes_static_headings_and_hides_the_hub() {
     let game = "id:sports-game >> text:Northport – Summit >> nth=0";
     step(app.long_press(game));
     wait_text(app, "menu-title", OTHER_GAME);
-    let heading = "role:header[Not sure which channel. These might be showing it]";
+    let heading = "role:header[Where to watch]";
     step(app.wait_for(heading));
     for selector in [heading, "role:header[More]"] {
         assert!(app.screen().matches(selector).unwrap());
@@ -995,10 +999,9 @@ fn exhausting_candidates_offers_live_games_without_switching_or_taking_focus() {
 }
 
 /// After a Yes, the game's details (Info again) are its game panel: the
-/// channel reads Confirmed on this TV, and "Not this game on …" takes the
-/// Yes back.
+/// channel reads Confirmed by you and its options can take the Yes back.
 #[test]
-fn program_details_open_the_game_panel_where_not_this_game_takes_a_yes_back() {
+fn program_details_open_the_game_panel_where_channel_options_take_a_yes_back() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, false, &[]);
@@ -1015,9 +1018,17 @@ fn program_details_open_the_game_panel_where_not_this_game_takes_a_yes_back() {
     );
     step(app.press_key("i"));
     wait_text(app, "menu-title", OTHER_GAME);
-    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C.*Confirmed on this TV$/]"));
-    step(app.press("id:menu-panel >> role:menuitem[/^Not this game on Local C/]"));
-    step(app.wait_for_gone("role:menuitem[/Confirmed on this TV$/]", WAIT));
+    let confirmed = "id:menu-panel >> role:menuitem[/^Local C.*Confirmed by you$/]";
+    step(app.wait_for(confirmed));
+    let forget = "id:menu-panel >> role:menuitem[Forget my answer]";
+    step(app.press_key("m"));
+    step(app.wait_for(forget));
+    step(app.back());
+    step(app.wait_for(confirmed));
+    step(app.long_press(confirmed));
+    step(app.press(forget));
+    step(app.wait_for("id:menu-panel >> role:menuitem[/^Local C.*Not verified$/]"));
+    assert!(!app.screen().matches(confirmed).unwrap());
 }
 
 #[test]
@@ -1187,4 +1198,95 @@ fn a_verified_game_stays_with_its_channel_reached_another_way() {
     }
     step(app.wait_for("id:player-banner >> text:/Local B/"));
     wait_text(app, "player-banner-game", CURRENT_GAME);
+}
+
+#[test]
+fn the_missing_channel_opens_a_sports_guide_and_asks_before_confirming() {
+    fn here() {}
+    play_from_the_sports_guide(std::any::type_name_of_val(&here), false);
+}
+
+#[test]
+fn replay_from_the_sports_guide_program_menu_asks_before_confirming() {
+    fn here() {}
+    play_from_the_sports_guide(std::any::type_name_of_val(&here), true);
+}
+
+fn play_from_the_sports_guide(test: &str, archive: bool) {
+    let Some(home) = crate::isolated::run_with_env(
+        test,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let guide = iptv_app::generated_sports_guide(crate::support::now())
+        .replace("Northport vs Lake City", "NBA Basketball");
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        archive,
+        guide,
+        |path, _| {
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+                    .unwrap();
+            settings
+                .set("guide.espn_fixtures", iptv_settings::Value::Bool(true))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.long_press("id:sports-game >> text:Northport – Lake City >> nth=0"));
+    let look = "role:menuitem[/^Look for it: Basketball on your channels at /]";
+    step(app.wait_for(look));
+    // Pointer input focused this fixture. Reopen it with Menu to check remote focus.
+    step(app.press_key("m"));
+    step(app.wait_for_gone(look, WAIT));
+    step(app.press_key("m"));
+    step(app.wait_for(look));
+    assert!(app.screen().accessibility_state(look).unwrap().selected);
+    step(app.press_key("enter"));
+    wait_text(app, "guide-game-title", CURRENT_GAME);
+    let listing = "id:guide-ui >> role:cell[/NBA Basketball/]";
+    step(app.wait_for(listing));
+    assert!(
+        !app.screen()
+            .matches("id:guide-ui >> role:cell[Generated live]")
+            .unwrap()
+    );
+    let opens = iptv_app::player_opens(0);
+    if archive {
+        step(app.press_key("m"));
+        step(app.press("role:menuitem[More options]"));
+        step(app.press("role:menuitem[Play from the beginning]"));
+    } else {
+        step(app.press(listing));
+    }
+    wait_open(app, opens);
+    step(app.wait_for("id:game-check-yes"));
+    step(app.wait_for("id:game-check >> text:Local B · Not verified"));
+    step(app.press("id:game-check-yes"));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
+    step(app.press_key("i"));
+    if !archive {
+        wait_text(
+            app,
+            "player-card-game",
+            "Live · Local B · Confirmed on this TV",
+        );
+    }
+    step(app.press_key("i"));
+    let answered = "id:menu-panel >> role:menuitem[/^Local B.*Confirmed by you$/]";
+    step(app.wait_for(answered));
+    step(app.long_press(answered));
+    step(app.press("role:menuitem[Forget my answer]"));
+    step(app.wait_for(look));
 }

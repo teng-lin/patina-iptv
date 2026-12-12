@@ -754,8 +754,9 @@ fn key_event(
         if phase == Phase::Down {
             nav.keymap = crate::shell::keymap::keymap();
             if key == RemoteKey::Ok
-                && matches!(here.1, InputOwner::SettingsPlaylist(..))
                 && !crate::shell::keymap::overridden(ctx, key)
+                && (matches!(here.1, InputOwner::SettingsPlaylist(..))
+                    || ctx == Context::Menu && crate::root::menu::has_focused_channel_answer(ui))
             {
                 nav.keymap.set_override(iptv_nav::Binding {
                     context: Some(ctx),

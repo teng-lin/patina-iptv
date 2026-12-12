@@ -297,7 +297,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let organization_runtime = Rc::clone(&runtime);
     let guide_runtime = Rc::clone(&runtime);
     let switch_runtime = Rc::clone(&runtime);
-    let dismiss_runtime = Rc::clone(&runtime);
+    let favorite_runtime = Rc::clone(&runtime);
+    let guide_runtime_for_answers = Rc::clone(&runtime);
     let fixture_runtime = Rc::clone(&runtime);
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
@@ -438,7 +439,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         return_rail: Rc::new(move || {
             crate::guide::lists::open_rail(ui, Some(iptv_presentation::browse::RailItem::Sports));
         }),
-        open_guide: Rc::new(move || {
+        open_guide: Rc::new(move |event| {
             crate::root::search::close(ui);
             // From a game's panel over full-screen video: the guide over
             // the video, as the play bar's TV guide opens it.
@@ -448,32 +449,56 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     iptv_presentation::panels::QuickAction::Guide,
                 );
             }
-        }),
-        dismiss: Rc::new(move |option| {
-            // "Not this game" also takes back a Yes given on this TV; a
-            // channel only the viewer vouched for has nothing else to undo.
-            let answered = untracked(|| {
-                crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
+            let options = index.with(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.sports_guide_options(&event))
+                    .unwrap_or_default()
             });
+            crate::guide::lists::look_for_game(ui, event, options);
+        }),
+        forget_answer: Rc::new(move |option| {
             crate::root::sports_watch::unconfirm(ui, &option.event, &option.channel);
-            let runtime = Rc::clone(&dismiss_runtime);
-            let choice = find_choice(index, &option);
-            Box::pin(async move {
-                match choice {
-                    Some(choice) if choice.can_dismiss() => {
-                        let dismissed = runtime.dismiss_sports_option(&choice).await.is_ok();
-                        if dismissed && ui.is_live() {
-                            ui.run(|| {
-                                crate::root::sports_watch::forget(ui, &option);
-                                if let Some(store) = store(ui) {
-                                    store.reload();
-                                }
-                            });
+        }),
+        favorite_channel: Rc::new(move |option| {
+            crate::root::shared::with_favorites(ui, |_| ());
+            favorite_runtime.sports_channel_favorite(&option.channel)
+        }),
+        confirmed_guide_channels: Rc::new(move |event| {
+            let runtime = &guide_runtime_for_answers;
+            let schedule = runtime.schedule();
+            index.with(|snapshot| {
+                let Some(snapshot) = snapshot.as_ref() else {
+                    return Vec::new();
+                };
+                snapshot
+                    .sports_guide_options(event)
+                    .into_iter()
+                    .filter_map(|option| {
+                        if !crate::root::sports_watch::is_confirmed(
+                            ui,
+                            &option.event,
+                            &option.channel,
+                        ) {
+                            return None;
                         }
-                        dismissed
-                    }
-                    _ => answered,
-                }
+                        let row = runtime.sports_guide_channel(&option, &*schedule)?;
+                        if schedule.channel_hidden(row)
+                            || schedule.channel_block(row) != iptv_core::organization::Block::None
+                        {
+                            return None;
+                        }
+                        Some(Choice {
+                            number: Some(schedule.channel_number(row)),
+                            plays: snapshot.channel_plays(&option.channel),
+                            option,
+                            source: String::new(),
+                            in_schedule: true,
+                            start_over: false,
+                            listing: None,
+                        })
+                    })
+                    .collect()
             })
         }),
         confirmed: Rc::new(move |option| {
@@ -565,6 +590,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     if enabled != preference.enabled.get_untracked() {
                         preference.enabled.set(enabled);
                         if !enabled {
+                            crate::guide::lists::leave_game_guide(ui);
                             crate::root::sports_watch::cancel_pending(ui);
                             if store.is_open() {
                                 store.close();
@@ -579,6 +605,12 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     }
                 })
             });
+        }
+    });
+
+    effect(move || {
+        if let Some(snapshot) = index.get() {
+            untracked(|| crate::guide::lists::refresh_game_guide(ui, &snapshot));
         }
     });
 
@@ -831,7 +863,7 @@ fn publish_snapshot(
             source: choice.source_name().to_owned(),
             in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
             start_over: watch_enabled && runtime.sports_can_start_over(choice, now),
-            dismissible: choice.can_dismiss(),
+            plays: snapshot.channel_plays(&choice.option.channel),
             number: runtime
                 .sports_option_current_row(choice)
                 .map(|row| runtime.schedule().channel_number(row)),
@@ -948,7 +980,22 @@ fn watch_now(
     action: PlaybackIntent,
 ) {
     use crate::root::sports_watch::{From, watch, watch_possible};
-    let Some(choice) = find_choice(index, &option).filter(|_| watch_enabled) else {
+    if !watch_enabled {
+        return;
+    }
+    let Some(choice) = find_choice(index, &option) else {
+        // A viewer's answer to a guide listing doesn't create guide proof.
+        if action == PlaybackIntent::Live
+            && option.airing.contains(now_unix())
+            && untracked(|| {
+                crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
+            })
+        {
+            let runtime = crate::wiring::runtime_owner::runtime();
+            if let Some(row) = runtime.sports_guide_channel(&option, &*runtime.schedule()) {
+                crate::root::sports_watch::watch_guide_listing(ui, option, row, None);
+            }
+        }
         return;
     };
     // Before kickoff by the fixture, as the panel says ("OK to watch this
@@ -1015,6 +1062,7 @@ pub(crate) fn open_game_panel(ui: Owner, event: &EventKey) -> bool {
         iptv_presentation::sports::Panel::Game {
             event: event.clone(),
             team: None,
+            expanded: false,
         },
         true,
     )
