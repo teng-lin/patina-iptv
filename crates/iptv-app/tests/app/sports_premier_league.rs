@@ -285,7 +285,7 @@ fn premier_league_replay_after_kickoff_labels_the_programme_start() {
     ));
     open_panel(app, MAIN);
     let before = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff/]"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Start from beginning/]"));
     wait_open(app, before);
     let utc = format!("utc={}", scenario.kickoff(now) + 5 * 60);
     sources.wait(

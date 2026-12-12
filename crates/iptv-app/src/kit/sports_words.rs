@@ -2,7 +2,7 @@
 
 use iptv_core::sports::leagues::{self, FinishedLabel, GameNoun};
 use iptv_core::sports::{
-    Event, EventStatus, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
+    Event, EventStatus, Interval, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
 };
 use iptv_presentation::sports::{Scores, event_title, looks_scored, matchup_title};
 
@@ -50,6 +50,7 @@ pub(crate) enum StartWording {
     Kickoff,
     TipOff,
     Generic,
+    Programme,
 }
 
 impl StartWording {
@@ -64,6 +65,18 @@ impl StartWording {
             .unwrap_or(Self::Generic)
     }
 
+    pub(crate) fn for_replay(event: Option<&Event>, airing: Interval, now: i64) -> Self {
+        event
+            .filter(|event| leagues::ReplayProfile::for_league(&event.league.0).from_fixture_start)
+            .filter(|event| {
+                event.interval.is_some_and(|interval| {
+                    let kickoff = interval.start();
+                    kickoff <= now && airing.contains(kickoff)
+                })
+            })
+            .map_or(Self::Programme, |event| Self::for_league(&event.league))
+    }
+
     pub(crate) fn remind_me(self, minutes: u32) -> String {
         trf(
             if self == Self::TipOff {
@@ -76,19 +89,19 @@ impl StartWording {
     }
 
     pub(crate) fn replay(self) -> &'static str {
-        tr(if self == Self::TipOff {
-            "Watch from tip-off"
-        } else {
-            "Watch from kickoff"
+        tr(match self {
+            Self::TipOff => "Watch from tip-off",
+            Self::Kickoff | Self::Generic => "Watch from kickoff",
+            Self::Programme => "Start from beginning",
         })
     }
 
     pub(crate) fn replay_on(self, channel: &str) -> String {
         trf(
-            if self == Self::TipOff {
-                "Watch from tip-off on {channel}"
-            } else {
-                "Watch from kickoff on {channel}"
+            match self {
+                Self::TipOff => "Watch from tip-off on {channel}",
+                Self::Kickoff | Self::Generic => "Watch from kickoff on {channel}",
+                Self::Programme => "Start from beginning on {channel}",
             },
             &[("channel", channel.into())],
         )
@@ -99,7 +112,7 @@ impl StartWording {
             match self {
                 Self::Kickoff => "Kickoff — {game} has started on {channel}",
                 Self::TipOff => "Tip-off — {game} has started on {channel}",
-                Self::Generic => "{game} has started on {channel}",
+                Self::Generic | Self::Programme => "{game} has started on {channel}",
             },
             &[("game", game.into()), ("channel", channel.into())],
         )
@@ -217,13 +230,6 @@ fn event_time_with_finish(event: &Event, scores: Scores, finish: FinishedLabel) 
     } else {
         format!("{status} · {when}{score}")
     }
-}
-
-pub(crate) fn watch_from_start_label(event: Option<Event>) -> &'static str {
-    event.map_or_else(
-        || tr("Watch from kickoff"),
-        |event| StartWording::for_league(&event.league).replay(),
-    )
 }
 
 pub(crate) fn candidate_status(count: usize) -> String {

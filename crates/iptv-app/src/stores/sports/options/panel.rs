@@ -270,7 +270,7 @@ impl SportsStore {
             DetailsAction::FromKickoff(_) if finished => false,
             DetailsAction::Multiview(_) | DetailsAction::Record(_) if finished => false,
             DetailsAction::FromKickoff(option) => {
-                let wording = StartWording::for_league(&event.league);
+                let wording = StartWording::for_replay(Some(&event), option.airing, now);
                 let title = if channels
                     .first()
                     .is_some_and(|choice| choice.option.channel == option.channel)
@@ -422,7 +422,7 @@ impl SportsStore {
     }
 
     fn archive_line(self, event: &Event, choice: &Choice, primary: bool) -> PanelLine {
-        let wording = StartWording::for_league(&event.league);
+        let wording = StartWording::for_replay(Some(event), choice.option.airing, self.now());
         let name = self.channel_label(&choice.option);
         let time = crate::kit::clock::time_only(choice.option.airing.start());
         let trusted = self.trusted(choice);

@@ -233,7 +233,7 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
     step(app.press_key("enter"));
-    let start = "id:sports-start-over >> role:button[Watch from tip-off]";
+    let start = "id:sports-start-over >> role:button[Start from beginning]";
     step(app.wait_for(start));
     step(app.press(start));
     step(app.run_for(DELAY));
@@ -282,7 +282,7 @@ fn an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay() 
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
     step(app.press_key("enter"));
-    step(app.press("id:sports-start-over >> role:button[Watch from tip-off]"));
+    step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
     step(app.run_for(DELAY));
     wait_open(app, before);
     step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
@@ -764,7 +764,7 @@ fn play_late_join_choice(test: &str, replay: bool) {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
     if replay {
-        step(app.press("id:sports-start-over >> role:button[Watch from tip-off]"));
+        step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
     } else {
         let watch_live = "id:sports-start-over >> role:button[Watch live]";
         step(app.wait_for(watch_live));

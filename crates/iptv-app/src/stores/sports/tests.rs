@@ -1179,7 +1179,7 @@ fn a_finished_games_panel_offers_the_replay_first() {
             iptv_presentation::menu::Row::Action {
                 item: iptv_presentation::menu::MenuItem::Sports(item),
                 enabled: true,
-            } if line.title == "Watch from kickoff" => Some(*item),
+            } if line.title == "Start from beginning" => Some(*item),
             _ => None,
         });
         assert!(replay.is_some());
@@ -1224,6 +1224,17 @@ fn a_finished_games_panel_offers_only_replays_and_focuses_the_first_one() {
                 );
                 let first = rows.initial.expect("the replay receives focus");
                 assert!(matches!(first, SportsItem::FromKickoff(_)), "{league}");
+                let expected = if league == "premier-league" {
+                    "Watch from kickoff"
+                } else {
+                    "Start from beginning"
+                };
+                assert!(
+                    lines
+                        .iter()
+                        .any(|(item, label)| *item == Some(first) && label == expected),
+                    "{league} replay label: {lines:?}"
+                );
                 let replay_actions = lines
                     .iter()
                     .filter_map(|(item, _)| *item)
@@ -1928,7 +1939,7 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
             let actions = panel_lines(store, &panel);
             for expected in [
                 "Record now",
-                "Watch from tip-off on Regional 1",
+                "Start from beginning on Regional 1",
                 "Add to Favorites",
                 "Team options",
             ] {
@@ -2098,6 +2109,7 @@ fn check_followed_final_cutoff(next_start: i64, cutoff: i64) {
                 key: TeamKey(format!("{league}:generated-cedar")),
                 name: "Cedar".into(),
                 initials: "CE".into(),
+                short_name: None,
             };
             let row = super::RowKey::Team(team.key.clone());
             let mut finished = event("generated-final", -3_800, EventStatus::Final);

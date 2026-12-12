@@ -362,9 +362,10 @@ use the guide's context menu.
   shows the next page and focuses its first channel. Each page shows at
   most three channels. **Previous channels** goes back one page. Closing
   the panel resets the list.
-- **Watch from kickoff** (**Watch from tip-off** for NBA) offers the
-  highest-ranked channel with catch-up and names it when a different
-  channel ranks first. An upcoming game's reminder and a finished game's
+- The replay action offers the highest-ranked channel with catch-up and names
+  it when a different channel ranks first. **Watch from kickoff** appears when
+  replay starts at the fixture's kickoff. **Start from beginning** opens the
+  programme start. An upcoming game's reminder and a finished game's
   replay keep their usual initial focus.
   **More** offers **Record now** when the top channel can record, one
   **Add to Favorites** or **Remove from Favorites** action, and **Team
