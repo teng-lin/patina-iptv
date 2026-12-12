@@ -54,6 +54,7 @@ pub(super) fn project_with_fixtures<E>(
                 event.key.clone()
             }
         });
+        let mut prior_matchup = None;
         let found = retrieval.find(
             &airing.title,
             airing.sub_title.as_deref(),
@@ -76,6 +77,16 @@ pub(super) fn project_with_fixtures<E>(
                 else {
                     continue;
                 };
+                prior_matchup = local
+                    .as_ref()
+                    .filter(|(event, kind, _)| {
+                        event.league == record.event.league
+                            && *kind == AiringKind::FirstRun
+                            && event.participants.len() == 2
+                            && directory::matchup_teams(event)
+                                == directory::matchup_teams(&record.event)
+                    })
+                    .map(|(event, _, _)| event.key.clone());
                 let profile = matchup_for(&record.event.league.0);
                 let independent = local.as_ref().filter(|(event, local_kind, _)| {
                     names == NameEvidence::Title
@@ -173,6 +184,7 @@ pub(super) fn project_with_fixtures<E>(
         let proof = LocalProof {
             dismissal,
             prior_dismissal,
+            prior_matchup,
             title: airing.title.clone(),
             sub_title: airing.sub_title.clone(),
             category: airing.category.clone(),

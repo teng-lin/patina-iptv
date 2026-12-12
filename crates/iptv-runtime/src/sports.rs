@@ -144,10 +144,12 @@ pub struct SportsSnapshot {
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
+    suppressed_fixtures: Vec<Event>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
     venue_roles: HashMap<EventKey, [VenueRole; 2]>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
+    reminder_projections: Vec<(EventKey, EventKey)>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
 }
 
@@ -157,6 +159,12 @@ impl SportsSnapshot {
         &self.fixture_events
     }
 
+    /// Fixture observations hidden by a schedule conflict. Their participants
+    /// still have a scheduled game for purposes of absence certification.
+    pub fn suppressed_fixtures(&self) -> &[Event] {
+        &self.suppressed_fixtures
+    }
+
     /// Exact intervals with complete, current fixture coverage, by league.
     pub fn complete_fixture_windows(&self) -> &BTreeMap<LeagueKey, Interval> {
         &self.complete_fixture_windows
@@ -164,7 +172,7 @@ impl SportsSnapshot {
 
     /// A provider's bounded display title for a non-team event.
     pub fn fixture_event_label(&self, event: &EventKey) -> Option<&str> {
-        let key = self.links.canonical(event).unwrap_or(event);
+        let key = self.links.projected(event).unwrap_or(event);
         self.fixture_event_labels.get(key).map(String::as_str)
     }
 
@@ -242,6 +250,7 @@ struct FixtureProof {
 struct LocalProof {
     dismissal: SportsDismissal,
     prior_dismissal: Option<SportsDismissal>,
+    prior_matchup: Option<EventKey>,
     title: String,
     sub_title: Option<String>,
     category: String,
@@ -511,6 +520,7 @@ impl Runtime {
                 if include_fixtures {
                     snapshot.fixture_approvals = store.sports_fixture_approvals()?;
                 }
+                snapshot.reminder_projections = store.sports_reminder_projections()?;
                 Ok(Ok((snapshot, hints)))
             },
             |(snapshot, hints)| {

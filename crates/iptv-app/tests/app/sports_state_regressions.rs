@@ -113,7 +113,7 @@ fn an_unverified_game_can_be_confirmed_after_background_retry_recovers() {
     let opens = iptv_app::player_opens(0);
     step(app.run_for(Duration::from_millis(policy.background_delay_ms)));
     wait_open(app, opens);
-    step(app.wait_for("id:game-check >> text:Is this Northport – Summit?"));
+    step(app.wait_for("id:game-check >> text:Is this Red Valley – Summit?"));
 }
 
 #[test]
@@ -547,13 +547,13 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
     // existing playback still carries the original game's association.
     let guide = iptv_app::generated_sports_guide(crate::support::now())
         .replace("Northport vs Summit", "Generated upcoming")
-        .replace("Northport vs Lake City", "Northport vs Summit");
+        .replace("Northport vs Lake City", "Red Valley vs Summit");
     std::fs::write(fixture.home.path().join("sports.xml"), guide).unwrap();
     open_rail_item(app, "Settings");
     step(app.press("id:settings-content >> role:tab[TV guide data]"));
     step(app.press("id:settings-content >> text:Guide sources"));
     step(app.press("id:guide-sources-screen >> text:Update the guide now"));
-    step(app.wait_for("id:guide-timeline >> text:/Northport vs Summit/"));
+    step(app.wait_for("id:guide-timeline >> text:/Red Valley vs Summit/"));
     step(app.back());
     step(app.press("id:settings-content >> role:button[Close]"));
     step(app.wait_for_gone("id:settings-screen", WAIT));
@@ -569,7 +569,7 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
             .unwrap()
     );
     step(app.press("id:menu-panel >> role:menuitem[/^Local B/]"));
-    let replacement = "id:menu-title >> text:Northport – Summit";
+    let replacement = "id:menu-title >> text:Red Valley – Summit";
     step(
         app.wait_until("Sports rejects the corrected listing", WAIT, |screen| {
             screen.texts().into_iter().any(|text| {
