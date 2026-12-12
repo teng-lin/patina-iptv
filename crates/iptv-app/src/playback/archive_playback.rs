@@ -217,6 +217,44 @@ pub(crate) fn select(
     }
 }
 
+/// Authorizes a Sports guide replay against the same occurrence checks as
+/// an ordinary guide choice. Sports starts the internal player so its
+/// confirmation card can follow the admitted replay.
+pub(crate) fn authorize_sports_listing(
+    ui: nsh_core::prelude::Owner,
+    channel: usize,
+    program: Program,
+    play: impl FnOnce(usize, Program) + 'static,
+) {
+    let schedule = crate::wiring::runtime_owner::schedule();
+    let list = ListId::of(crate::root::guide::list_entry_untracked(ui), &*schedule);
+    let Some(choice) = Choice::capture(&*schedule, list, channel, program, false).map(Rc::new)
+    else {
+        return;
+    };
+    crate::playback::external_player::cancel_pending(ui);
+    let ticket = crate::root::external_player::request_untracked(ui);
+    let check = Rc::clone(&choice);
+    let current = move || {
+        ui.is_live()
+            && crate::root::external_player::request_untracked(ui) == ticket
+            && check.resolve(ui).is_some()
+    };
+    let before_play = current.clone();
+    let play = move || {
+        if before_play()
+            && let Some((channel, program)) = choice.resolve(ui)
+        {
+            play(channel, program);
+        }
+    };
+    if let Some(target) = crate::root::live_tune::live_target(ui, channel) {
+        crate::wiring::navigation::request_if(ui, target, current, play);
+    } else {
+        play();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

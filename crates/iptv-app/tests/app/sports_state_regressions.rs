@@ -261,7 +261,7 @@ fn the_recent_strip_hides_a_relocked_game_in_the_cached_snapshot() {
 }
 
 #[test]
-fn dismissing_the_playing_game_clears_its_banner_and_refreshes_details() {
+fn verified_channels_offer_no_answer_to_forget_and_keep_playing() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, true, &[]);
@@ -288,13 +288,11 @@ fn dismissing_the_playing_game_clears_its_banner_and_refreshes_details() {
     wait_text(app, "player-card-game", "Live · Local B · On your channels");
     step(app.press_key("i"));
     wait_text(app, "menu-title", CURRENT_GAME);
-    let dismiss = "id:menu-panel >> role:menuitem[/^Not this game on Local B/]";
-    step(app.press(dismiss));
-    step(app.wait_for_gone(dismiss, WAIT));
-    step(app.back());
+    let channel = "id:menu-panel >> role:menuitem[/^Local B.*Verified$/]";
+    step(app.wait_for(channel));
+    step(app.press_key("m"));
     step(app.wait_for_gone("id:menu-title >> text:Northport – Lake City", WAIT));
-    step(app.wait_for("id:player-card >> text:/Local B/"));
-    assert!(!app.screen().matches("id:player-card-game").unwrap());
+    wait_text(app, "player-card-game", "Live · Local B · On your channels");
     assert_eq!(iptv_app::player_opens(0), opens);
     assert!(iptv_app::player_has_source(0));
 }
