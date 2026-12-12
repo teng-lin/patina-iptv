@@ -782,7 +782,33 @@ fn kickoff_test_home(name: &str) -> Option<Home> {
 
 fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     use nsh_core::{Command, element::Root, notifications::NotificationCommand, time::Clock};
-    use std::time::UNIX_EPOCH;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::UNIX_EPOCH,
+    };
+
+    struct Refreshes(AtomicUsize);
+    impl log::Log for Refreshes {
+        fn enabled(&self, meta: &log::Metadata<'_>) -> bool {
+            meta.target() == "iptv_runtime::data::library"
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata())
+                && record
+                    .args()
+                    .to_string()
+                    .starts_with("iptv data: refreshed ")
+            {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        fn flush(&self) {}
+    }
+    static REFRESHES: Refreshes = Refreshes(AtomicUsize::new(0));
+    log::set_logger(&REFRESHES).expect("this process's only logger");
+    log::set_max_level(log::LevelFilter::Info);
 
     let now = crate::support::now().div_euclid(60) * 60;
     let kickoff = now + 3_600;
@@ -813,6 +839,7 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     step(app.wait_for("id:menu-panel >> role:menuitem[Cancel reminder]"));
     drop(app);
 
+    let completed = REFRESHES.0.load(Ordering::Relaxed);
     let mut config = nsh_engine::EngineConfig::new(Root::of::<iptv_app::App>());
     config.clock = clock(60);
     config.viewport = Size::new(px(390.0), px(740.0));
@@ -836,6 +863,13 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
         "the advance notification reached the host",
         WAIT,
         |titles| titles.iter().any(|title| title == OTHER_GAME),
+    );
+    // An earlier guide frame can still be followed by a startup publication
+    // that supersedes Watch's admission. This report follows the final swap.
+    step(
+        app.wait_outside("the relaunched source finished publishing", WAIT, || {
+            REFRESHES.0.load(Ordering::Relaxed) > completed
+        }),
     );
     step(app.fast_forward(Duration::from_secs(61)));
     step(app.wait_for(&format!(

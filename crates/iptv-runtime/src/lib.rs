@@ -89,7 +89,10 @@ mod organization;
 
 pub use guide_checks::GuideWork;
 pub(crate) mod state;
-pub use events::{RuntimeEvent, ScheduleCause};
+pub use events::ScheduleCause;
+
+/// Application results, including the verified Sports kickoff payload, sent to the shell.
+pub type RuntimeEvent = events::RuntimeEvent<sports::Kickoff>;
 
 use iptv_core::guide::Schedule;
 use iptv_epg::GuideStore;
