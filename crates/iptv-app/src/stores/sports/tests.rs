@@ -1496,3 +1496,35 @@ fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
         assert_eq!(store.focus().event, Some(game.key));
     });
 }
+
+#[test]
+fn a_failed_refresh_keeps_the_display_order_of_the_retained_game() {
+    use crate::kit::{i18n::in_language, sports_words::strip_matchup};
+    use iptv_core::sports::VenueRole;
+
+    with_store(Hooks::default(), |store| {
+        let mut game = event("retained-game", -300, EventStatus::Live);
+        game.league = LeagueKey("premier-league".into());
+        game.participants
+            .insert(0, team("generated-red-valley", "Red Valley"));
+        let key = game.key.clone();
+        store.publish(Some(Snapshot {
+            events: vec![game],
+            venue_roles: [(key.clone(), [VenueRole::Home, VenueRole::Away])].into(),
+            ..Snapshot::default()
+        }));
+        store.publish(None);
+
+        let snapshot = store.snapshot();
+        let retained = snapshot
+            .events
+            .iter()
+            .find(|event| event.key == key)
+            .unwrap();
+        let roles = snapshot.venue_roles.get(&key).unwrap();
+        assert_eq!(
+            in_language("en", || strip_matchup(retained.matchup(roles))),
+            "Red Valley versus Juniper"
+        );
+    });
+}
