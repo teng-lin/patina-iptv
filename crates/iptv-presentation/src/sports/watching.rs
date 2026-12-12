@@ -54,6 +54,8 @@ pub struct LiveGame {
     pub spoken_title: String,
     /// The teams' short marks, "NPT · LKC".
     pub codes: String,
+    /// The one-line matchup shown when this tile has focus.
+    pub focused_title: String,
     /// The channel it plays on (the first verified one, else a candidate).
     pub channel: String,
     /// How sure Patina is that the channel shows it.
