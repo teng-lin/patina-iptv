@@ -91,8 +91,9 @@ fn configuration(
 }
 
 impl Engine {
-    /// Wait only for the two TCP listeners. The caller must verify the peer's
-    /// decrypted DNS query and HTTP response before collecting measurements.
+    /// Spawn the worker without dialing either tunnel. Listeners bind asynchronously.
+    /// The caller must bound its warmup request and verify the peer's decrypted
+    /// DNS query and HTTP response before collecting measurements.
     pub fn start(
         peer_port: u16,
         private_key: &str,
@@ -133,31 +134,42 @@ impl Engine {
         drop((domain, canary));
         let (worker, stop) =
             clash_lib::start_scaffold_instance(opts).map_err(|_| "engine startup failed")?;
-        let engine = Engine {
+        Ok(Self {
             worker: Some(worker),
             stop,
             domain: addresses[0],
             canary: addresses[1],
-        };
+        })
+    }
+
+    // Only for the standalone linkage sample and tests. Even an empty TCP
+    // connection can trigger real DNS and handshake work on the peer.
+    fn connect(&self, addr: SocketAddr) -> Result<TcpStream> {
         let deadline = Instant::now() + Duration::from_secs(10);
-        for addr in addresses {
-            loop {
-                if engine.worker.as_ref().is_none_or(JoinHandle::is_finished) {
-                    return Err("engine stopped during startup");
+        loop {
+            if self.worker.as_ref().is_none_or(JoinHandle::is_finished) {
+                return Err("engine stopped during startup");
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("tunnel listener startup timed out");
+            }
+            match TcpStream::connect_timeout(&addr, remaining.min(Duration::from_millis(200))) {
+                Ok(stream) => return Ok(stream),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::ConnectionRefused | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) =>
+                {
+                    thread::sleep(
+                        Duration::from_millis(10)
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    );
                 }
-                if Instant::now() >= deadline {
-                    return Err("tunnel listener startup timed out");
-                }
-                match TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
-                    Ok(_) => break,
-                    Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
-                        thread::park_timeout(Duration::from_millis(10));
-                    }
-                    Err(_) => return Err("tunnel listener unavailable"),
-                }
+                Err(_) => return Err("tunnel listener unavailable"),
             }
         }
-        Ok(engine)
     }
 
     pub fn domain_addr(&self) -> SocketAddr {
@@ -192,13 +204,31 @@ impl Drop for Engine {
 pub(super) fn lifecycle() -> Result<()> {
     let peer = UdpSocket::bind((LOCAL, 0)).map_err(|_| "UDP bind failed")?;
     let canary = reserve()?;
-    Engine::start(
+    let engine = Engine::start(
         peer.local_addr().map_err(|_| "no UDP address")?.port(),
         &STANDARD.encode([1; 32]),
         &STANDARD.encode([2; 32]),
         address(&canary)?.port(),
-    )?
-    .shutdown()
+    )?;
+    let _domain = engine.connect(engine.domain_addr())?;
+    let _numeric = engine.connect(engine.canary_addr())?;
+    peer.set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|_| "UDP timeout unavailable")?;
+    let mut message = [0; 2048];
+    let size = peer
+        .recv(&mut message)
+        .map_err(|_| "no WireGuard initiation")?;
+    if size != 148 || message[..4] != [1, 0, 0, 0] {
+        return Err("unexpected WireGuard initiation");
+    }
+    engine.shutdown()?;
+    canary
+        .set_nonblocking(true)
+        .map_err(|_| "canary setup failed")?;
+    match canary.accept() {
+        Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(()),
+        _ => Err("unexpected direct connection or canary failure"),
+    }
 }
 
 #[cfg(test)]
@@ -249,7 +279,10 @@ mod tests {
         assert_eq!(config.proxies.len(), 2);
         assert!(config.proxies.contains_key("REJECT"));
         assert!(config.proxy_names.iter().all(|name| name != "DIRECT"));
-        assert!(!config.dns.enable);
+        assert!(!config.dns.enable && !config.tun.enable);
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(config.rules[0].to_string(), "MATCH");
+        assert_eq!(config.rules[0].target(), "REJECT");
         assert!(!config.profile.store_selected && !config.dns.store_fake_ip);
         assert!(config.general.controller.external_controller.is_none());
         assert!(config.general.controller.external_controller_ipc.is_none());
@@ -259,11 +292,16 @@ mod tests {
                 common_opts,
                 network,
                 proxy,
-                ..
+                target,
             } = listener
             else {
                 panic!("unexpected listener");
             };
+            match common_opts.port {
+                3 => assert_eq!(target, "stream.test:8080"),
+                4 => assert_eq!(target, "127.0.0.1:2"),
+                _ => panic!("unexpected tunnel port"),
+            }
             assert_eq!(common_opts.listen.0, LOCAL);
             assert!(!common_opts.allow_lan);
             assert_eq!(network, &["tcp"]);
@@ -271,12 +309,17 @@ mod tests {
         }
         let wg = wireguard(&mut config);
         assert_eq!(wg.common_opts.server, LOCAL.to_string());
+        assert_eq!(wg.ip, "10.73.5.2/32");
+        assert_eq!(
+            wg.allowed_ips.as_deref().unwrap(),
+            ["10.73.5.1/32", "127.0.0.1/32"]
+        );
         assert_eq!(wg.remote_dns_resolve, Some(true));
         assert_eq!(wg.dns.as_deref().unwrap(), ["10.73.5.1"]);
     }
 
     #[test]
-    fn listener_lifecycle_and_rejection_of_missing_handler() {
+    fn handshake_and_rejection_of_missing_handler() {
         assert_eq!(crate::patina_clash_probe(), 0);
 
         let peer = UdpSocket::bind((LOCAL, 0)).unwrap();
@@ -297,7 +340,7 @@ mod tests {
         // discards the outbound because it requires a valid IPv4 CIDR.
         wireguard(&mut config).ip = "invalid".into();
         let engine = Engine::launch(config, domain, canary).unwrap();
-        let mut stream = TcpStream::connect(engine.canary_addr()).unwrap();
+        let mut stream = engine.connect(engine.canary_addr()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
