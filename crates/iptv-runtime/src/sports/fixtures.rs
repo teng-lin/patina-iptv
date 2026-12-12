@@ -17,6 +17,8 @@ pub use artwork::{
 };
 pub(super) use artwork::{TeamLogoObservation, TeamLogoSource};
 pub(crate) use cache::Cache;
+#[cfg(test)]
+pub(super) use scoreboard::parse_scoreboard_for;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
 

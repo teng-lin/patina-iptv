@@ -76,6 +76,10 @@ def teams():
                 yield Team(league, key, folded(name), folded(code), frozenset(filter(None, map(folded, aliases.split("|")))))
 
 
+def school_root(place):
+    return re.sub(r" (?:a m|fl|oh|st|state)$", "", place)
+
+
 def collision(first, second):
     if first.name == second.name:
         return "same-name"
@@ -83,6 +87,9 @@ def collision(first, second):
         return "near-name"
     if first.place and first.place == second.place:
         return "shared-place"
+    if first.league == second.league == "ncaaf" and first.place and second.place:
+        if school_root(first.place) == school_root(second.place):
+            return "shared-place"
     if first.mascot == second.mascot:
         return "shared-mascot"
     first_names = {first.name, first.code} | first.aliases
@@ -119,6 +126,9 @@ def render():
     directory = sorted(teams(), key=lambda team: (team.league, team.key))
     for first, second in itertools.combinations(directory, 2):
         within_league = first.league == second.league
+        # Keep the original cross-league corpus frozen when adding the FBS roster.
+        if not within_league and "ncaaf" in (first.league, second.league):
+            continue
         kind = collision(first, second)
         if kind is None:
             continue
@@ -165,6 +175,34 @@ def render():
             )
     if not rows:
         raise ValueError("no collisions found in the Patina team tables")
+    # Known-team cases exercise the upstream aliases that can reintroduce a
+    # partial school name, a shared code, a suffix or a mascot.
+    for case, fixture_team, partial in (
+        ("regional-campuses", "Briarport (Coast) Glimmers|Briarport (OH)|Briarport (OH)|Glimmers|BCG|990001", "Briarport"),
+        ("shared-initials", "Thistlewick Glimmers|Thistlewick University|Thistlewick University|Glimmers|TU|990007", "TU"),
+        ("state-prefix", "Quillgate State Rimebirds|Quillgate St|Quillgate State|Rimebirds|QSR|990003", "Quillgate"),
+        ("state-suffix", "Quillgate State Rimebirds|Quillgate State|Quillgate State|Rimebirds|QSR|990003", "State"),
+        ("am-suffix", "Driftmere A&M Gales|Driftmere A&M|Driftmere A&M|Gales|DMA|990005", "A&M"),
+        ("shared-football-mascot", "Briarport (Coast) Glimmers|Briarport Coast|Briarport (OH)|Glimmers|BCG|990001", "Glimmers"),
+        ("shared-basketball-mascot", "Rimebrook Thrumwings|Rimebrook|Rimebrook|Thrumwings|RBT|990008", "Thrumwings"),
+    ):
+        rows.append(
+            "\t".join(
+                (
+                    f"within-ncaaf-{case}",
+                    "abstain",
+                    "ordinary",
+                    "ncaaf",
+                    "Fablewick A&M Lanterns|||||990006",
+                    fixture_team,
+                    "Generated Collision Feed",
+                    f"College Football: {partial} at Fablewick A&M Lanterns",
+                    "",
+                    "0",
+                    "live",
+                )
+            )
+        )
     return HEADER + "\n".join(sorted(rows)) + "\n"
 
 

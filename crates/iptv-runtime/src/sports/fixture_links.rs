@@ -1,7 +1,7 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
-use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey, leagues::matchup_for};
+use iptv_core::sports::{EventKey, EventStatus, FixtureRef, Team, TeamKey, leagues::matchup_for};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -212,6 +212,39 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                 });
             }
         }
+    }
+    let mut guide_aliases = BTreeMap::<EventKey, Option<VerifiedLink>>::new();
+    for option in &snapshot.options {
+        let Ok(proof) = option.proof() else {
+            continue;
+        };
+        if let Some(fixture) = &proof.fixture
+            && let Some(guide_event) = &fixture.guide_event
+            && proof.initially_confirmed
+        {
+            guide_aliases
+                .entry(guide_event.clone())
+                .and_modify(|linked| {
+                    if linked
+                        .as_ref()
+                        .is_some_and(|link| link.second != fixture.event)
+                    {
+                        *linked = None;
+                    }
+                })
+                .or_insert_with(|| {
+                    Some(VerifiedLink {
+                        first: guide_event.clone(),
+                        second: fixture.event.clone(),
+                        authority: LinkAuthority::FixtureAlias(fixture.identity.clone()),
+                        revision: proof.dismissal.revision.clone(),
+                    })
+                });
+        }
+    }
+    for alias in guide_aliases.into_values().flatten() {
+        originals.entry(alias.first.clone()).or_default();
+        verified.push(alias);
     }
     let originals: Vec<_> = originals
         .into_iter()

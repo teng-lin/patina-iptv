@@ -1,6 +1,6 @@
 //! Durable approval provenance for fixture identities. Fixture schedules and scores stay disposable.
 use crate::{Result, Store, StoreError};
-use iptv_core::sports::leagues::league;
+use iptv_core::sports::{TeamKey, leagues::league};
 use iptv_library::SourceId;
 use iptv_library::inspection::{
     ChannelRef, SportsDismissal, SportsFixtureApproval, SportsFixtureRef,
@@ -44,7 +44,8 @@ impl Store {
                         event: row.get(7)?,
                         revision: row.get(8)?,
                     },
-                    fixture_teams: [row.get(9)?, row.get(10)?],
+                    fixture_teams: [TeamKey(row.get(9)?), TeamKey(row.get(10)?)]
+                        .map(|key| key.into_canonical().0),
                     review_revision: row.get(11)?,
                     persisted_at: row.get(12)?,
                 })

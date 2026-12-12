@@ -209,7 +209,7 @@ pub fn parse_scoreboard(
     parse_scoreboard_for(bytes, window, GENERATED_PROVIDER, true)
 }
 
-pub(super) fn parse_scoreboard_for(
+pub(in crate::sports) fn parse_scoreboard_for(
     bytes: &[u8],
     window: &FixtureWindow,
     provider: &str,

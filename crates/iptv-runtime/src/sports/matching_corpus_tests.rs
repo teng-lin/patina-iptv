@@ -249,18 +249,23 @@ fn timestamp(seconds: i64) -> String {
 }
 
 fn competitor(spec: &str, role: &str) -> Value {
-    let mut names = spec.split('|');
-    let display = names.next().unwrap();
-    let id = iptv_search::fold(display).replace(' ', "-");
+    let mut fields = spec.split('|');
+    let [display, short, location, mascot, abbreviation, id] =
+        std::array::from_fn(|_| fields.next());
+    let display = display.unwrap();
+    let id = id.map_or_else(
+        || iptv_search::fold(display).replace(' ', "-"),
+        str::to_owned,
+    );
     json!({
         "homeAway": role,
         "team": {
             "id": id,
             "displayName": display,
-            "shortDisplayName": names.next(),
-            "location": names.next(),
-            "name": names.next(),
-            "abbreviation": names.next()
+            "shortDisplayName": short,
+            "location": location,
+            "name": mascot,
+            "abbreviation": abbreviation
         }
     })
 }
@@ -298,7 +303,16 @@ fn fixture_record(
             }]
         }]
     });
-    let result = fixtures::parse_scoreboard(data.to_string().as_bytes(), &scope).unwrap();
+    let bytes = data.to_string();
+    let result = if [away, home]
+        .iter()
+        .any(|team| team.split('|').nth(5).is_some())
+    {
+        fixtures::parse_scoreboard_for(bytes.as_bytes(), &scope, "espn", false)
+    } else {
+        fixtures::parse_scoreboard(bytes.as_bytes(), &scope)
+    }
+    .unwrap();
     let [mut fixture]: [fixtures::FixtureRecord; 1] = result.records.try_into().unwrap();
     // These are generated observations presented at the existing live
     // provider adapter boundary, which also gates legacy linking and hints.
@@ -537,6 +551,185 @@ fn title_grammar_matches_labels_or_documents_gaps() {
     println!("Title grammar: {score:#?}");
     assert!(score.eligible > 0 && score.abstentions > 0);
     assert!(wrong_outcomes.is_empty(), "{}", wrong_outcomes.join("\n"));
+}
+
+fn ncaaf_case() -> Case<'static> {
+    cases(GRAMMAR)
+        .find(|case| case.id == "ncaaf-qualified-local-aliases")
+        .unwrap()
+}
+
+#[test]
+fn ncaaf_exact_guide_aliases_share_identity_and_preserve_saved_follows() {
+    let case = ncaaf_case();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let followed =
+        iptv_core::sports::TeamKey("fixture:espn:football:college-football:990001".into());
+    let evidence = || {
+        let mut evidence = case.evidence(now);
+        evidence
+            .follows
+            .push(crate::inspection::SportsPreference::Team(
+                followed.legacy_college_football().unwrap(),
+            ));
+        let mut alternate = evidence.airings[0].clone();
+        alternate.channel.content = ContentId::from_stored("Generated Alternate Feed");
+        alternate.title = "NCAAF: Quillgate St vs Briarport (Coast) Glimmers".into();
+        alternate.sub_title = Some("Quillgate State at Briarport Coast".into());
+        evidence.airings.push(alternate);
+        evidence
+    };
+    let (fixture_key, observed) = case.fixtures(window);
+    let offline = super::retrieval::Retrieval::new([]);
+    let scheduled = super::retrieval::Retrieval::new(observed.fresh_records());
+
+    for (retrieval, expected_key) in [(&offline, None), (&scheduled, Some(&fixture_key))] {
+        let (snapshot, _, _) = local::project_with_fixtures(
+            evidence(),
+            window,
+            now,
+            retrieval,
+            super::league_enabled,
+            |_| Ok::<_, Infallible>(false),
+        )
+        .unwrap();
+        assert!(snapshot.follows.teams.contains(&followed));
+        let key = expected_key.unwrap_or(&snapshot.options[0].option.event);
+        for choice in &snapshot.options {
+            assert!(
+                choice
+                    .proof()
+                    .unwrap()
+                    .event
+                    .participants
+                    .iter()
+                    .any(|team| team.key == followed)
+            );
+        }
+        if expected_key.is_none() {
+            assert_eq!(snapshot.events.len(), 1);
+        }
+        assert_eq!(snapshot.options.len(), 2);
+        assert!(snapshot.options.iter().all(|choice| {
+            &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
+        }));
+    }
+}
+
+#[test]
+fn ncaaf_reminder_key_stays_resolvable_when_the_schedule_arrives() {
+    let mut case = ncaaf_case();
+    case.offset = -(KICKOFF % (30 * MINUTE)) / MINUTE;
+    let now = case.start() - MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (fixture_key, observed) = case.fixtures(window);
+    let project = |observed: fixtures::Observations| {
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let (mut snapshot, _, _) = local::project_with_fixtures(
+            case.evidence(now),
+            window,
+            now,
+            &retrieval,
+            super::league_enabled,
+            |_| Ok::<_, Infallible>(false),
+        )
+        .unwrap();
+        fixture_links::project(&mut snapshot, observed, now);
+        snapshot
+    };
+    let offline = project(fixtures::Observations::default());
+    let saved_key = *offline.reminder_event_keys().iter().next().unwrap();
+    let legacy_key = crate::inspection::sports_observation_key([
+        "fixture-v1",
+        "ncaaf",
+        "fixture:espn:football:ncaaf:990001",
+        "fixture:espn:football:ncaaf:990003",
+        &case.start().to_string(),
+    ]);
+    assert_eq!(saved_key.0, legacy_key);
+    let scheduled = project(observed);
+    assert_eq!(scheduled.links.canonical(saved_key), Some(&fixture_key));
+    assert!(scheduled.reminder_event_keys().contains(&fixture_key));
+    assert!(scheduled.events.iter().all(|event| &event.key != saved_key));
+}
+
+#[test]
+fn ncaaf_directory_pair_does_not_hide_a_competing_reused_name() {
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let original = fixture_record(
+        "ncaaf",
+        "original",
+        KICKOFF,
+        "Briarport (Coast) Glimmers|||||990001",
+        "Quillgate State Rimebirds|||||990003",
+        window,
+    );
+    let replacement = fixture_record(
+        "ncaaf",
+        "replacement",
+        KICKOFF,
+        "Briarport (Coast) Glimmers|Briarport Coast||||990009",
+        "Quillgate State Rimebirds|Quillgate State||||990003",
+        window,
+    );
+    let title = "NCAAF: #7 Briarport Coast vs #3 Quillgate State";
+    for records in [vec![&replacement], vec![&original, &replacement]] {
+        let retrieval = super::retrieval::Retrieval::new(records);
+        assert!(matches!(
+            retrieval.find(title, None, "", "", None, KICKOFF),
+            super::retrieval::Match::Abstain
+        ));
+        assert!(matches!(
+            retrieval.find("Generated Sports Live", Some(title), "", "", None, KICKOFF),
+            super::retrieval::Match::Abstain
+        ));
+    }
+}
+
+#[test]
+fn ncaaf_exact_identity_preserves_saved_airing_dismissals() {
+    let case = ncaaf_case();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (fixture, observed) = case.fixtures(window);
+    let scheduled = super::retrieval::Retrieval::new(observed.fresh_records());
+    let offline = super::retrieval::Retrieval::new([]);
+    let channel = case.channel_ref();
+    let listing = crate::inspection::sports_observation_key([
+        "listing-v1",
+        INCARNATION,
+        channel.content.as_str(),
+        case.title,
+        &case.start().to_string(),
+    ]);
+    let revision = format!("generated-airing-{}", case.id);
+    for (retrieval, event) in [
+        (&offline, listing.as_str()),
+        (&scheduled, listing.as_str()),
+        (&scheduled, fixture.0.as_str()),
+    ] {
+        let (snapshot, _, _) = local::project_with_fixtures(
+            case.evidence(now),
+            window,
+            now,
+            retrieval,
+            super::league_enabled,
+            |dismissal| {
+                Ok::<_, Infallible>(
+                    dismissal.event == event
+                        && dismissal.channel == channel
+                        && dismissal.source_incarnation == INCARNATION
+                        && dismissal.revision == revision,
+                )
+            },
+        )
+        .unwrap();
+        let [choice] = snapshot.options.as_slice() else {
+            panic!("expected one scoped watch option");
+        };
+        assert_eq!(choice.option.status, WatchStatus::Restricted);
+    }
 }
 
 #[test]
