@@ -7,8 +7,8 @@ use super::{
 };
 use crate::inspection::SportsDescriptionInput;
 use iptv_core::sports::{
-    AiringKind, EventStatus, Interval,
-    leagues::{LEAGUES, league, matchup_for},
+    AiringKind, EventStatus, Interval, Team, TeamKey,
+    leagues::{LEAGUES, League, league, matchup_for},
     profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, KickoffTiming, MatchupOrder},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +48,24 @@ impl Scheduled<'_> {
     }
 }
 
+fn conflicting_provider_pair(league: &League, first: &Team, second: &Team) -> Option<[TeamKey; 2]> {
+    let roster = league
+        .roster
+        .filter(|roster| roster.has_seasonal_provider_ids())?;
+    let roster_key = |team: &Team| {
+        roster.namespace.id(league.key, &team.key)?;
+        Some(
+            directory::team_from_name(league.key, &team.name)
+                .map_or_else(|| team.key.clone(), |named| named.key),
+        )
+    };
+    let mut names = [roster_key(first)?, roster_key(second)?];
+    names.sort_unstable();
+    let mut ids = [&first.key, &second.key];
+    ids.sort_unstable();
+    (names[0] != names[1] && [&names[0], &names[1]] != ids).then_some(names)
+}
+
 // Candidate discovery keeps the broader compatibility search and includes any
 // extension of the league's verification window.
 fn search_padding(timing: KickoffTiming) -> (i64, i64) {
@@ -76,6 +94,7 @@ pub(super) struct Retrieval<'a> {
     title_side_names: BTreeSet<String>,
     by_free_name: BTreeMap<String, Vec<usize>>,
     kickoffs: Vec<i64>,
+    provider_conflicts: BTreeMap<&'static str, BTreeMap<[TeamKey; 2], Vec<i64>>>,
     search_padding: (i64, i64),
 }
 
@@ -121,6 +140,7 @@ impl<'a> Retrieval<'a> {
         let mut title_side_names = BTreeSet::new();
         let mut by_free_name = BTreeMap::<String, Vec<usize>>::new();
         let mut roster_aliases = BTreeMap::new();
+        let mut provider_conflicts = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
         let mut padding = (EARLY_SECONDS, LATE_SECONDS);
         for record in records {
             let [first, second] = record.matchup().teams() else {
@@ -133,12 +153,22 @@ impl<'a> Retrieval<'a> {
                 continue;
             }
             let scope = record.event.league.0.as_str();
+            if let Some(competition) = league(scope)
+                && let Some(pair) = conflicting_provider_pair(competition, first, second)
+            {
+                provider_conflicts
+                    .entry(competition.key)
+                    .or_default()
+                    .entry(pair)
+                    .or_default()
+                    .push(interval.start());
+            }
             let (early, late) = search_padding(timing_for(scope));
             padding = (padding.0.max(early), padding.1.max(late));
             let scoped = matchup_for(scope).scoped_roster_aliases;
             let owners = roster_aliases.entry(scope).or_insert_with(|| {
                 let entries = league(scope).into_iter().flat_map(directory::teams);
-                directory::alias_owners(entries, |name| name_variants(name, scope))
+                directory::alias_owners(scope, entries, |name| name_variants(name, scope))
             });
             let mut team_names = |index: usize, team: &iptv_core::sports::Team| {
                 let entry = directory::participant_entry(scope, team);
@@ -252,6 +282,7 @@ impl<'a> Retrieval<'a> {
             title_side_names,
             by_free_name,
             kickoffs,
+            provider_conflicts,
             search_padding: padding,
         }
     }
@@ -499,6 +530,22 @@ impl<'a> Retrieval<'a> {
         let allows = |key: &str| {
             station_allows(key) && matchup.allows_with(sub_matchup, key, channel_gender)
         };
+        // A fresh, aligned fixture with these names and different IDs
+        // contradicts the guide-only roster pair.
+        if self.provider_conflicts.iter().any(|(&key, pairs)| {
+            allows(key)
+                && self
+                    .guide_pair(&matchup, key)
+                    .and_then(|pair| pairs.get(&pair))
+                    .is_some_and(|kickoffs| {
+                        let timing = self.timing(key);
+                        kickoffs
+                            .iter()
+                            .any(|&kickoff| timing.aligns(kickoff, start))
+                    })
+        }) {
+            return Match::Abstain;
+        }
         let explicit = guide_league.or_else(|| sub_matchup.and_then(Matchup::competition));
         let in_scope = |game: &&Scheduled<'_>| allows(&game.record.event.league.0);
         let (mut candidates, evidence) = if let Some((text, subtitle)) = subtitle {
@@ -1138,7 +1185,7 @@ impl LeagueHint {
                 .is_some_and(|espn| espn.sport == sport),
             Self::Football => league(key)
                 .and_then(|entry| entry.espn)
-                .is_some_and(|espn| matches!(espn.sport, "football" | "soccer")),
+                .is_some_and(|espn| COMPATIBILITY_GRAMMAR.football_sports.contains(&espn.sport)),
             Self::League(label) => label.accepts(key),
             Self::Conflict => false,
         }
@@ -1158,6 +1205,22 @@ impl LeagueHint {
         category: &str,
     ) -> Self {
         let category = Self::for_category(category);
+        if let Some(GuideLeague::Competition(league)) = title
+            && let Some(sport) = league.matchup.guide_scope.generic_sport()
+        {
+            let sport_hint = Self::Sport(sport);
+            return match category {
+                Self::Unspecified => sport_hint,
+                Self::Football if COMPATIBILITY_GRAMMAR.football_sports.contains(&sport) => {
+                    sport_hint
+                }
+                hint if hint == sport_hint => sport_hint,
+                Self::League(GuideLeague::Competition(entry)) if sport_hint.accepts(entry.key) => {
+                    category
+                }
+                _ => Self::Conflict,
+            };
+        }
         match title {
             Some(GuideLeague::CollegeBasketball) => match category {
                 Self::Unspecified
@@ -1172,16 +1235,6 @@ impl LeagueHint {
                 }
                 _ => Self::Conflict,
             },
-            Some(GuideLeague::Competition(title)) if title.key == "soccer" => {
-                let soccer = Self::Sport("soccer");
-                match category {
-                    Self::Unspecified | Self::Football | Self::Sport("soccer") => soccer,
-                    Self::League(GuideLeague::Competition(entry)) if soccer.accepts(entry.key) => {
-                        category
-                    }
-                    _ => Self::Conflict,
-                }
-            }
             Some(GuideLeague::Competition(title)) if !category.accepts(title.key) => Self::Conflict,
             Some(title) => Self::League(title),
             None => {
@@ -1573,9 +1626,12 @@ mod tests {
             namespace: TeamKeyNamespace::LocalSlug,
             season: None,
             expected_teams: 2,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         };
-        let owners =
-            directory::alias_owners(roster.active_entries(), |name| name_variants(name, "ncaaf"));
+        let owners = directory::alias_owners("ncaaf", roster.active_entries(), |name| {
+            name_variants(name, "ncaaf")
+        });
         assert_eq!(owners.get("generated brook"), Some(&None));
         assert_eq!(owners.get("generated brook fl"), Some(&Some("a")));
         assert_eq!(owners.get("generated brook owls"), Some(&Some("a")));
