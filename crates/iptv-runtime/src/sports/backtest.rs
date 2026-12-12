@@ -318,7 +318,7 @@ fn eligible_kickoff(
 ) -> bool {
     window.contains(kickoff)
         && timing
-            .listing_bounds(kickoff)
+            .attribution_horizon(kickoff)
             .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
 }
 

@@ -155,7 +155,9 @@ pub fn hold(ui: nsh_core::prelude::Owner) {
 /// start" (#453).
 fn policy_for(ui: nsh_core::prelude::Owner, target: Option<&Target>) -> Policy {
     let mut p = policy(ui, target.map(|t| t.surface));
-    if !crate::root::shared::library_catalog_shown(ui) {
+    if !crate::root::shared::library_catalog_shown(ui)
+        || crate::root::guide::store(ui).is_some_and(|store| store.facts().game_guide.is_some())
+    {
         p.autoplay = false;
     }
     let key = target.map(|t| t.key.clone());

@@ -83,6 +83,29 @@ impl KickoffTiming {
         Some((first, last))
     }
 
+    /// Inclusive bounds containing every kickoff that could compete for a listing
+    /// of this fixture, allowing for a published interval that contains kickoff.
+    pub fn attribution_horizon(self, kickoff: i64) -> Option<(i64, i64)> {
+        let (first_listing, last_listing) = self.listing_bounds(kickoff)?;
+        let first = first_listing.checked_sub(i64::from(self.tolerance))?;
+        let last = last_listing.checked_add(
+            self.kickoff_allowance(last_listing)
+                .max(self.early_seconds()),
+        )?;
+        // An earlier rounded listing can reach further than the final listing.
+        let last = if let Some(rounding) = self.rounding() {
+            let rounded = last_listing.checked_sub(last_listing.rem_euclid(rounding))?;
+            if rounded >= first_listing {
+                last.max(rounded.checked_add(self.kickoff_allowance(rounded))?)
+            } else {
+                last
+            }
+        } else {
+            last
+        };
+        Some((first, last))
+    }
+
     /// Inclusive bounds containing every guide start that could list this kickoff.
     pub fn listing_bounds(self, kickoff: i64) -> Option<(i64, i64)> {
         let tolerance = i64::from(self.tolerance);

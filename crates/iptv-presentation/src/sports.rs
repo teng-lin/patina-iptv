@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use iptv_core::sports::{Event, Interval, LeagueKey, Team, TeamKey};
 
 pub use focus::Focus;
-pub use panel::{Follow, Panel, PanelLine, PanelOutcome, PanelRows, PanelTag};
+pub use panel::{
+    ChannelRank, Follow, Panel, PanelLine, PanelOutcome, PanelRows, PanelTag, rank_channels,
+};
 pub use timeline::{Coverage, Timeline};
 
 /// A Sports destination whose identity survives changes in labels or ordering.

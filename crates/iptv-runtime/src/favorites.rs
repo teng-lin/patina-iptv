@@ -143,6 +143,8 @@ pub(crate) struct State {
     /// Identity of this list's owner since the last reset.
     epoch: Rc<()>,
     recent: Recent,
+    /// Each cooperative clear tracks playback since it was queued.
+    recent_clears: Vec<Weak<RecentClear>>,
     history_revision: u64,
     /// The catalog on screen, by key.
     index: KeyIndex,
@@ -164,6 +166,11 @@ pub(crate) struct State {
     /// them by hand. It outlives a reset.
     #[cfg(test)]
     retry_clock: Option<RetryClock>,
+}
+
+struct RecentClear {
+    sources: Vec<SourceId>,
+    watched: std::cell::RefCell<BTreeSet<FavoriteKey>>,
 }
 
 #[cfg(test)]
@@ -1313,19 +1320,19 @@ pub(crate) fn vod_availability(owner: &super::Runtime) -> (bool, bool) {
 }
 
 pub fn publish(owner: &super::Runtime) {
-    let (set, has_vod, any_vod) = owner.organization.favorites().with(|s| {
-        let s = s.borrow();
-        (
-            s.channels().into_iter().collect::<BTreeSet<_>>(),
-            s.has_vod,
-            s.any_vod,
-        )
-    });
-    owner.emit(super::RuntimeEvent::FavoritesChanged {
-        channels: set,
-        has_vod,
-        any_vod,
-    });
+    let event = owner
+        .organization
+        .favorites()
+        .with(|s| changed_event(&s.borrow()));
+    owner.emit(event);
+}
+
+fn changed_event(state: &State) -> super::RuntimeEvent {
+    super::RuntimeEvent::FavoritesChanged {
+        channels: state.channels().into_iter().collect::<BTreeSet<_>>(),
+        has_vod: state.has_vod,
+        any_vod: state.any_vod,
+    }
 }
 
 /// The favorites on screen as catalog channels, in their order.
@@ -1474,7 +1481,19 @@ pub fn played(owner: &super::Runtime, key: &str) {
     let source = owner.organization.favorites().with(|s| {
         let mut s = s.borrow_mut();
         s.recent.played(key);
-        s.owner_of(key)
+        let source = s.owner_of(key);
+        s.recent_clears.retain(|clear| {
+            let Some(clear) = clear.upgrade() else {
+                return false;
+            };
+            if let Some(key) = &source
+                && clear.sources.contains(&key.0)
+            {
+                clear.watched.borrow_mut().insert(key.clone());
+            }
+            true
+        });
+        source
     });
     if let Some((source, key)) = source {
         owner
@@ -1630,16 +1649,98 @@ pub fn clear_recent(owner: &super::Runtime) -> impl std::future::Future<Output =
         .watch_sort_dirty()
         .borrow_mut()
         .extend(sources.iter().copied());
-    send(owner, Write::ClearRecent(sources));
-    let (tx, rx) = futures_channel::oneshot::channel();
-    send(owner, Write::Barrier(tx));
+    owner.organization.favorites().borrow_mut().history_revision += 1;
+    let completion: std::pin::Pin<Box<dyn std::future::Future<Output = bool>>> =
+        if owner.services().has_workers() {
+            let (tx, rx) = futures_channel::oneshot::channel();
+            send(owner, Write::ClearRecent(sources));
+            send(owner, Write::Barrier(tx));
+            owner.organization.favorites().borrow_mut().recent = Recent::default();
+            publish(owner);
+            Box::pin(async move { rx.await.unwrap_or(false) })
+        } else {
+            clear_recent_cooperatively(owner, sources)
+        };
+    completion
+}
+
+/// The cooperative lane drops failed writes. Leave those rows available to
+/// retry until this particular clear succeeds, preserving any later playback.
+fn clear_recent_cooperatively(
+    owner: &super::Runtime,
+    sources: Vec<SourceId>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool>>> {
+    let state = owner.organization.favorites();
+    let scoped_sources = if sources.is_empty() && state.borrow().synthetic() {
+        vec![SYNTHETIC]
+    } else {
+        sources.clone()
+    };
+    let clear = Rc::new(RecentClear {
+        sources: scoped_sources,
+        watched: Default::default(),
+    });
+    let tracker = Rc::downgrade(&clear);
     owner.organization.favorites().with(|state| {
         let mut state = state.borrow_mut();
-        state.history_revision += 1;
-        state.recent = Recent::default();
+        state
+            .recent_clears
+            .retain(|clear| clear.strong_count() != 0);
+        state.recent_clears.push(tracker.clone());
     });
-    publish(owner);
-    async move { rx.await.unwrap_or(false) }
+    let services = owner.services();
+    let favorites = Rc::downgrade(state);
+    let emit = owner.bound_events();
+    let saved = services.favorites().clear_recent(sources, counted(owner));
+    let completed = async move {
+        let saved = saved.await;
+        if let Err(error) = &saved {
+            log::warn!("iptv favorites: could not save ({error})");
+        } else if services.is_current()
+            && let Some(state) = favorites.upgrade()
+        {
+            let event = {
+                let mut state = state.borrow_mut();
+                if let Some(at) = state
+                    .recent_clears
+                    .iter()
+                    .position(|pending| pending.ptr_eq(&tracker))
+                {
+                    state.recent_clears.remove(at);
+                    let watched = clear.watched.borrow();
+                    let recent = Recent::from_keys(
+                        state
+                            .recent
+                            .keys()
+                            .iter()
+                            .filter(|key| {
+                                state.owner_of(key).is_none_or(|key| {
+                                    !clear.sources.contains(&key.0) || watched.contains(&key)
+                                })
+                            })
+                            .cloned(),
+                    );
+                    let changed = state.recent != recent;
+                    state.recent = recent;
+                    changed.then(|| changed_event(&state))
+                } else {
+                    None
+                }
+            };
+            if let Some(event) = event {
+                emit(event);
+            }
+        }
+        saved.is_ok()
+    };
+    if !owner.has_tasks() {
+        return Box::pin(completed);
+    }
+    let (done, reply) = futures_channel::oneshot::channel();
+    owner.spawn(async move {
+        let _ = done.send(completed.await);
+    });
+    Box::pin(async move { reply.await.unwrap_or(false) })
 }
 
 /// Resolves once the watch history written so far is saved.
@@ -2794,6 +2895,103 @@ mod start_tests {
     }
 
     #[test]
+    fn failed_cooperative_recent_clear_keeps_rows_and_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let (owner, source) = cooperative(directory.path());
+        owner.catalog.set_shown_source(Some(source));
+        let keys = || {
+            owner
+                .organization
+                .favorites()
+                .borrow()
+                .recent
+                .keys()
+                .to_vec()
+        };
+        let saved_count = || {
+            owner
+                .services()
+                .blocking(move |store| store.recent(Some(source), Some(ContentKind::Live), 10))
+                .unwrap()
+                .len()
+        };
+
+        played(&owner, "synthetic-a");
+        assert_eq!(saved_count(), 1);
+        let raw = rusqlite::Connection::open(directory.path().join("iptv.sqlite")).unwrap();
+        let key = "5c".repeat(32);
+        raw.pragma_update(None, "key", format!("x'{key}'")).unwrap();
+        raw.execute_batch(
+            "CREATE TRIGGER generated_clear_failure BEFORE DELETE ON watch_history
+             BEGIN SELECT RAISE(ABORT, 'synthetic clear failure'); END;",
+        )
+        .unwrap();
+        let failed = owner.clear_recent_channels();
+        played(&owner, "synthetic-b");
+        assert_eq!(saved_count(), 2);
+        assert_eq!(poll(std::pin::pin!(failed).as_mut()), Some(false));
+        assert_eq!(keys(), ["synthetic-b", "synthetic-a"]);
+
+        raw.execute_batch("DROP TRIGGER generated_clear_failure")
+            .unwrap();
+        let retried = owner.clear_recent_channels();
+        played(&owner, "synthetic-a");
+        assert_eq!(saved_count(), 1);
+        assert_eq!(poll(std::pin::pin!(retried).as_mut()), Some(true));
+        assert_eq!(keys(), ["synthetic-a"]);
+    }
+
+    #[test]
+    fn cooperative_clear_reconciles_recent_rows_after_combined_membership_changes() {
+        use iptv_guide::combined::qualified_key;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (owner, source) = cooperative(directory.path());
+        let owner = Rc::new(owner);
+        let added = owner
+            .services()
+            .blocking(move |store| {
+                let mut other = store.source(source)?.unwrap().source;
+                other.name = "Synthetic second playlist".into();
+                store.add_source(&other)
+            })
+            .unwrap();
+        owner.catalog.set_shown_source(None);
+        owner.imports.status.with(|status| {
+            let mut status = status.borrow_mut();
+            status.combined = true;
+            status.enabled = vec![source];
+        });
+        owner.organization.favorites().with(|state| {
+            let mut state = state.borrow_mut();
+            state.source = None;
+            state.combined_sources = vec![source];
+            state.load = Load::Loaded;
+        });
+        played(&owner, &qualified_key(source.0, "synthetic-old"));
+        owner.services().blocking(|_| Ok(())).unwrap();
+
+        let mut prepare = std::pin::pin!(prepare_combined(&owner));
+        assert!(poll(prepare.as_mut()).is_none(), "read queued");
+        owner.services().blocking_read(|_| Ok(())).unwrap();
+        let install = poll(prepare.as_mut())
+            .flatten()
+            .expect("catalog preparation");
+        let saved = owner.clear_recent_channels();
+        install();
+        let later = qualified_key(source.0, "synthetic-later");
+        let unrelated = qualified_key(added.0, "synthetic-unrelated");
+        played(&owner, &later);
+        played(&owner, &unrelated);
+        owner.services().blocking(|_| Ok(())).unwrap();
+        assert_eq!(poll(std::pin::pin!(saved).as_mut()), Some(true));
+        assert_eq!(
+            owner.organization.favorites().borrow().recent.keys(),
+            [unrelated, later],
+        );
+    }
+
+    #[test]
     fn reset_retires_the_writer_and_keeps_counting_previous_writes() {
         let owner = crate::Runtime::default();
         let (writer, inbox) = mpsc::channel();
@@ -3610,4 +3808,15 @@ mod store_tests {
             assert_eq!(saved(&owner).await, [key(alpha, "a1")]);
         });
     }
+}
+
+/// Membership in the viewer's shared Favorites, across playlists.
+pub(crate) fn sports_favorite(owner: &super::Runtime, channel: &iptv_core::live::Identity) -> bool {
+    owner.organization.favorites().with(|state| {
+        let state = state.borrow();
+        let source = SourceId(channel.source);
+        !state.leaving.contains(&source)
+            && state.uids.get(&source) == Some(&channel.incarnation)
+            && state.list.contains(&(source, channel.channel.clone()))
+    })
 }

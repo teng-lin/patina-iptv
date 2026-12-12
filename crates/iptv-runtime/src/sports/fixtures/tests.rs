@@ -932,6 +932,7 @@ fn reopening_sports_cannot_restore_expired_live_proof_authority() {
         FixtureCoverage::Stale
     );
     owner.set_sports_fixtures_visible(true);
+    owner.preserve_sports_fixture_handoff(std::slice::from_ref(&scope), next_minute);
     assert_eq!(
         cache.get(&scope, next_minute).coverage,
         FixtureCoverage::Stale

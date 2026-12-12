@@ -463,6 +463,23 @@ mod tests {
     }
 
     #[test]
+    fn focus_starts_on_the_first_bye_when_the_group_has_no_games() {
+        let byes = [bye("alder"), bye("birch")];
+        let bye_rows = crate::sports::rows_with_absences(&[], &byes);
+        let mut focus = Focus::new(GroupKey::Following, 100);
+
+        focus.reconcile(&bye_rows);
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[0].key));
+        assert_eq!(focus.event, None);
+        assert!(focus.step(&bye_rows, Move::Down));
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[1].key));
+
+        focus.now(&bye_rows, 200);
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[0].key));
+        assert_eq!(focus.anchor, 200);
+    }
+
+    #[test]
     fn a_bye_weeks_row_takes_focus_from_the_rows_beside_it() {
         let events = [
             game("first", &["alder"], 100, EventStatus::Scheduled),

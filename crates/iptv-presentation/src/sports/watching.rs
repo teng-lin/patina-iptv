@@ -24,6 +24,10 @@ pub enum GameState {
     Live,
     /// Over.
     Final,
+    /// Rescheduled without a current playable time.
+    Postponed,
+    /// Called off.
+    Canceled,
 }
 
 /// The game on screen over full-screen video, for the info card, the
@@ -190,7 +194,7 @@ mod tests {
 
     #[test]
     fn recognizes_score_separators_with_optional_spaces() {
-        for score in ["24-17", "24–17", "24 — 17"] {
+        for score in ["24-17", "24–17", "24 — 17", "24:17"] {
             assert!(looks_scored(&format!("Local Sports {score}")), "{score}");
         }
         assert!(!looks_scored("Local Sports 24 — After the game"));

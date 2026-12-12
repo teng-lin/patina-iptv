@@ -1,6 +1,6 @@
 use super::*;
 use crate::inspection::{ChannelRef, SportsDismissal};
-use crate::sports::{LocalProof, WatchOption};
+use crate::sports::{FixtureProof, LocalProof, WatchOption, retrieval::NameEvidence};
 use iptv_core::live::Identity;
 use iptv_core::sports::{Event, EventKey, Interval, LeagueKey, WatchStatus};
 use iptv_library::SourceId;
@@ -127,6 +127,28 @@ fn display_enriches_a_partial_matchup_with_ordered_venue_roles() {
     assert_eq!(snapshot.events[0].participants, complete.participants);
     assert_eq!(snapshot.venue_roles(&partial.key), roles);
     assert!(snapshot.venue_roles(&complete.key).is_empty());
+}
+
+#[test]
+fn replay_kickoff_prefers_the_fixture_to_the_listing_start() {
+    let mut choice = option(
+        "generated-primary",
+        game("generated-local", ["local-a", "local-b"]),
+    );
+    let fixture = artwork_fixture("generated-fixture", Vec::new(), Vec::new());
+    assert_eq!(choice.kickoff(), Some(10_000));
+    choice.proof.as_mut().unwrap().fixture = Some(FixtureProof {
+        identity: fixture.identity,
+        event: fixture.event.key,
+        kickoff: Interval::new(10_300, 20_000).unwrap(),
+        teams: [TeamKey("local-a".into()), TeamKey("local-b".into())],
+        names: NameEvidence::Title,
+        direct: true,
+        guide_event: None,
+    });
+
+    assert_eq!(choice.option.airing.start(), 10_000);
+    assert_eq!(choice.kickoff(), Some(10_300));
 }
 
 #[test]

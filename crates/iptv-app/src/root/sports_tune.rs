@@ -732,6 +732,7 @@ fn prepare(
                 crate::test_support::playback::record_tune_request(stage.surface);
                 if stage.surface == 0 {
                     player::start_sports_admitted(ui, selected.0, selected.1, prepared);
+                    crate::root::sports_watch::admitted(ui, &request.choice.option, request.ticket);
                 } else {
                     player::start_sports_tile(ui, stage.surface, selected.0, prepared);
                 }

@@ -464,7 +464,6 @@ const SYSTEM_CLOCK_HEADLESS_START_FILES: &[&str] = &[
     "guide_nav.rs",
     "guide_pages.rs",
     "guide_player_windows.rs",
-    "guide_scroll_cost.rs",
     "headless.rs",
     "headless_contract.rs",
     "isolated.rs",

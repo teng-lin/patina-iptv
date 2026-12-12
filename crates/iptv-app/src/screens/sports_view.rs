@@ -110,17 +110,18 @@ fn wide_content(
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         when(
-                            move || {
-                                let group = store.focus().group;
-                                !store.group_events(&group).is_empty()
-                                    || !store.absences(&group).is_empty()
-                            },
+                            move || has_timeline_content(store),
                             move || timeline::grid(store, kit, touch, size),
                         )
                         .otherwise(move || empty(store, size)),
                     ),
                 ),
         )
+}
+
+fn has_timeline_content(store: SportsStore) -> bool {
+    let group = store.focus().group;
+    !store.group_events(&group).is_empty() || !store.absences(&group).is_empty()
 }
 
 fn navigation(
@@ -557,6 +558,7 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     |event| display_title(store, &event),
                                 )
                             })
+                            .number_of_lines(3)
                             .test_id("sports-details-title"),
                         )
                         .child(secondary(size, || {
@@ -573,14 +575,16 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     touch,
                                     || tr("Start from beginning").to_owned(),
                                     move || at == 0,
-                                    move || store.play(option.clone(), PlaybackIntent::StartOver),
+                                    move || {
+                                        store.play(option.clone(), PlaybackIntent::StartOver, true)
+                                    },
                                 ))
                                 .child(control(
                                     size,
                                     touch,
                                     || tr("Watch live").to_owned(),
                                     move || at == 1,
-                                    move || store.play(live.clone(), PlaybackIntent::Live),
+                                    move || store.play(live.clone(), PlaybackIntent::Live, true),
                                 )),
                         )
                         .child(control(
@@ -729,4 +733,39 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
         SportsControl::Next(_) => tr("Next game"),
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stores::sports::{Hooks, Snapshot};
+    use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
+    use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn wide_timeline_stays_visible_when_the_only_row_is_a_bye() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 7_200).unwrap();
+            let store = SportsStore::new(Hooks::default(), 3_600, window, window);
+            assert!(!has_timeline_content(store));
+
+            let team = Team {
+                key: TeamKey("generated-team".into()),
+                name: "Generated Team".into(),
+                initials: "GT".into(),
+            };
+            let league = LeagueKey("nfl".into());
+            let mut snapshot = Snapshot {
+                complete_fixture_windows: [(league.clone(), window)].into(),
+                directory: [(league, vec![team.clone()])].into(),
+                ..Snapshot::default()
+            };
+            snapshot.follows.teams.insert(team.key);
+            store.publish(Some(snapshot));
+            assert!(has_timeline_content(store));
+        });
+        owner.dispose();
+    }
 }

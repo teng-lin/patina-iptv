@@ -355,10 +355,39 @@ impl Runtime {
             self.catalog.set_account_streams(*limit);
             self.account_streams_reported(*limit);
         }
-        let sink = self.lifecycle.events().borrow().clone();
+        Self::dispatch_event(
+            self.lifecycle.events(),
+            event,
+            #[cfg(feature = "test-support")]
+            &self.store.hooks,
+        );
+    }
+
+    fn bound_events(&self) -> impl Fn(RuntimeEvent) + use<> {
+        let events = Rc::downgrade(self.lifecycle.events());
+        #[cfg(feature = "test-support")]
+        let store = self.store.clone();
+        move |event| {
+            if let Some(events) = events.upgrade() {
+                Self::dispatch_event(
+                    &events,
+                    event,
+                    #[cfg(feature = "test-support")]
+                    &store.hooks,
+                );
+            }
+        }
+    }
+
+    fn dispatch_event(
+        events: &RefCell<Option<EventSink>>,
+        event: RuntimeEvent,
+        #[cfg(feature = "test-support")] hooks: &workers::Hooks,
+    ) {
+        let sink = events.borrow().clone();
         if let Some(sink) = sink {
             #[cfg(feature = "test-support")]
-            self.store.hooks.record_ui_callback();
+            hooks.record_ui_callback();
             sink(event);
         }
     }

@@ -71,6 +71,17 @@ impl StartWording {
         })
     }
 
+    pub(crate) fn replay_on(self, channel: &str) -> String {
+        trf(
+            if self == Self::TipOff {
+                "Watch from tip-off on {channel}"
+            } else {
+                "Watch from kickoff on {channel}"
+            },
+            &[("channel", channel.into())],
+        )
+    }
+
     pub(crate) fn watch_notice(self, game: &str, channel: &str) -> String {
         trf(
             match self {
@@ -228,6 +239,79 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
         GroupKey::League(league) => league_name(league).to_owned(),
         GroupKey::Edition(edition) => edition.clone(),
     }
+}
+
+/// A short, local state line for the fixed game heading.
+pub(crate) fn panel_state(event: &Event, now: i64) -> String {
+    use crate::kit::clock::{date_only, time_only};
+    let start = event.interval.map(|interval| interval.start());
+    match (event.status, start) {
+        (EventStatus::Live, Some(start)) => trf(
+            "Live · started {time}",
+            &[("time", time_only(start).as_str().into())],
+        ),
+        (EventStatus::Live, None) => tr("Live").to_owned(),
+        (EventStatus::Final, _) => tr("Final").to_owned(),
+        (EventStatus::Postponed, _) => tr("Postponed").to_owned(),
+        (EventStatus::Canceled, _) => tr("Canceled").to_owned(),
+        (_, Some(start)) if date_only(start) == date_only(now) => trf(
+            "Today {time}",
+            &[("time", time_only(start).as_str().into())],
+        ),
+        (_, Some(start)) => format!("{} {}", date_only(start), time_only(start)),
+        _ => tr("Time to be announced").to_owned(),
+    }
+}
+
+fn sport_name(event: &Event) -> &str {
+    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
+        Some("basketball") => tr("Basketball"),
+        Some("football") => tr("American football"),
+        Some("soccer") => tr("Soccer"),
+        Some("baseball") => tr("Baseball"),
+        Some("hockey") => tr("Hockey"),
+        _ => league_name(&event.league),
+    }
+}
+
+pub(crate) fn game_guide_fallback(event: &Event, at: i64) -> String {
+    let time = crate::kit::clock::time_only(at);
+    trf(
+        "No listings for {sport}. Showing all sports at {time}.",
+        &[
+            ("sport", sport_name(event).into()),
+            ("time", time.as_str().into()),
+        ],
+    )
+}
+
+pub(crate) fn game_guide_empty(at: i64) -> String {
+    let time = crate::kit::clock::time_only(at);
+    trf(
+        "No sports listings at {time}.",
+        &[("time", time.as_str().into())],
+    )
+}
+
+pub(crate) fn look_for_game(event: &Event, now: i64) -> String {
+    event.interval.map_or_else(
+        || tr("Open Live TV guide").to_owned(),
+        |interval| {
+            let at = if event.status == EventStatus::Live {
+                now
+            } else {
+                interval.start()
+            };
+            let time = crate::kit::clock::time_only(at);
+            trf(
+                "Look for it: {sport} on your channels at {time}",
+                &[
+                    ("sport", sport_name(event).into()),
+                    ("time", time.as_str().into()),
+                ],
+            )
+        },
+    )
 }
 
 #[cfg(test)]

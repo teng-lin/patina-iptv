@@ -1,9 +1,27 @@
 use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
+use iptv_presentation::sports::Follow;
 use iptv_runtime::sports::{league_enabled, team_enabled};
 
 use super::*;
 
 mod panel;
+
+fn panel_follow(follow: SportsFollow) -> Follow {
+    match follow {
+        SportsFollow::Team(team) => Follow::Team(team),
+        SportsFollow::League(league) => Follow::League(league),
+    }
+}
+
+impl Snapshot {
+    fn known_team(&self, key: &TeamKey) -> Option<&Team> {
+        self.events
+            .iter()
+            .flat_map(|event| &event.participants)
+            .chain(self.directory.values().flatten())
+            .find(|team| &team.key == key)
+    }
+}
 
 /// What a team's, a group's or the hidden items' panel offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,31 +90,19 @@ impl SportsStore {
 
     fn team_name(self, key: &TeamKey) -> String {
         self.snapshot.with(|snapshot| {
-            snapshot
-                .events
-                .iter()
-                .flat_map(|event| &event.participants)
-                .find(|team| &team.key == key)
-                .or_else(|| {
-                    snapshot
-                        .directory
-                        .values()
-                        .flatten()
-                        .find(|team| &team.key == key)
-                })
-                .map_or_else(
-                    || {
-                        self.organization.with(|preferences| {
-                            preferences
-                                .as_ref()
-                                .and_then(|preferences| preferences.hidden_teams.get(key).cloned())
-                                .unwrap_or_else(|| {
-                                    key.0.rsplit([':', '/']).next().unwrap_or(&key.0).to_owned()
-                                })
-                        })
-                    },
-                    |team| team.name.clone(),
-                )
+            snapshot.known_team(key).map_or_else(
+                || {
+                    self.organization.with(|preferences| {
+                        preferences
+                            .as_ref()
+                            .and_then(|preferences| preferences.hidden_teams.get(key).cloned())
+                            .unwrap_or_else(|| {
+                                key.0.rsplit([':', '/']).next().unwrap_or(&key.0).to_owned()
+                            })
+                    })
+                },
+                |team| team.name.clone(),
+            )
         })
     }
 
@@ -245,7 +251,10 @@ impl SportsStore {
                     actions.push(ManageHidden);
                 }
             }
-            Panel::Game { .. } | Panel::Absence(_) | Panel::Unfollow(_) => {}
+            Panel::Game { .. }
+            | Panel::ChannelAnswer { .. }
+            | Panel::Absence(_)
+            | Panel::Unfollow(_) => {}
         }
         actions
     }
@@ -280,13 +289,20 @@ impl SportsStore {
             return None;
         }
         match action {
+            Favorite(follow, FollowState::Unfollowed) => {
+                return Some(Panel::Unfollow(panel_follow(follow)));
+            }
             Favorite(follow, state) => self.follow(follow, state),
             GameDetails(event) => {
                 let team = match target {
                     Panel::Team { team, .. } => Some(team.clone()),
                     _ => None,
                 };
-                return Some(Panel::Game { event, team });
+                return Some(Panel::Game {
+                    event,
+                    team,
+                    channel_page: 0,
+                });
             }
             ManageHidden => return Some(Panel::Hidden),
             _ => self.edit_organization(target.clone(), action),
