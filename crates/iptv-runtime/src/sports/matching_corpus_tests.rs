@@ -650,6 +650,32 @@ fn generated_collisions_never_confirm() {
 }
 
 #[test]
+#[ignore = "Pre-existing across leagues: verification checks the raw station name but not a shifted display alias."]
+fn a_shifted_display_alias_does_not_verify_as_the_live_match() {
+    let case = cases(CORPUS).find(|case| case.id == "control-nfl").unwrap();
+    let now = case.kickoff + MINUTE;
+    let window = Interval::new(case.kickoff - DAY, case.kickoff + DAY).unwrap();
+    for (display, expected) in [(case.channel, true), ("Generated Arena 02 +1", false)] {
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        evidence.channels[0].name = display.into();
+        evidence.airings[0].channel_name = display.into();
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let verified = snapshot
+            .options
+            .iter()
+            .any(|choice| choice.option.confirms_live(&target, now));
+        assert_eq!(verified, expected, "{display}");
+    }
+}
+
+#[test]
 fn title_grammar_matches_labels_or_documents_gaps() {
     let mut score = Score::default();
     let mut wrong_outcomes = Vec::new();
