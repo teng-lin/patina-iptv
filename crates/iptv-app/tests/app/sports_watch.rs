@@ -27,6 +27,9 @@ macro_rules! sports_home {
     }};
 }
 
+#[path = "sports_state_regressions.rs"]
+mod regressions;
+
 /// Both generated games live now: Northport – Lake City on Local B, and
 /// Northport – Summit on Local C. Without `verified`, Local C's listing
 /// lacks its live marker and nothing verifies that it shows the game.

@@ -169,6 +169,14 @@ pub fn hold_writer() -> iptv_runtime::TestGate {
         .expect("hold_writer needs a started app")
 }
 
+/// Pause queued analysis reads until the test drops the release sender.
+#[cfg(feature = "test-support")]
+pub fn hold_analysis() -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    host::host_handle()
+        .and_then(|owner| owner.hold_analysis())
+        .expect("hold_analysis needs a started app")
+}
+
 /// Hold the next source preparation for deterministic old-native-event tests.
 #[cfg(feature = "test-support")]
 pub fn hold_source_preparation() -> iptv_runtime::TestGate {

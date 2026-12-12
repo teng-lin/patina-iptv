@@ -25,6 +25,7 @@ use crate::stores::sports::{
     Choice, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit,
     SearchOrigin, Snapshot, SportsStore,
 };
+use crate::stores::window::WindowSet;
 
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
@@ -92,6 +93,8 @@ pub(crate) fn restore_preview(ui: Owner) -> bool {
         }
         open(ui);
     }
+    crate::root::sports_watch::cancel_pending(ui);
+    cancel_playback(ui);
     restore_preview_mode(ui);
     if let Some(event) = playing {
         store.focus_event(None, &event);
@@ -431,7 +434,16 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             Box::pin(async move {
                 match choice {
                     Some(choice) if choice.can_dismiss() => {
-                        runtime.dismiss_sports_option(&choice).await.is_ok()
+                        let dismissed = runtime.dismiss_sports_option(&choice).await.is_ok();
+                        if dismissed && ui.is_live() {
+                            ui.run(|| {
+                                crate::root::sports_watch::forget(ui, &option);
+                                if let Some(store) = store(ui) {
+                                    store.reload();
+                                }
+                            });
+                        }
+                        dismissed
                     }
                     _ => answered,
                 }
@@ -523,8 +535,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     let enabled = crate::host::sports_enabled(&runtime.settings());
                     if enabled != preference.enabled.get_untracked() {
                         preference.enabled.set(enabled);
-                        if !enabled && store.is_open() {
-                            store.close();
+                        if !enabled {
+                            crate::root::sports_watch::cancel_pending(ui);
+                            if store.is_open() {
+                                store.close();
+                            } else {
+                                cancel_playback(ui);
+                            }
                         }
                         crate::wiring::runtime_events::sports_reminders::refresh(ui);
                     }
@@ -598,7 +615,12 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     // Over video, the strip's live games and a game's banner read the same
     // snapshot: it stays fresh while a game plays or the strip is open.
     let over_video = computed(move || {
-        crate::root::sports_watch::playing(ui) || crate::root::play_bar::strip_open(ui)
+        crate::root::sports_watch::playing(ui)
+            || crate::root::play_bar::strip_open(ui)
+            || ui
+                .run(WindowSet::lookup)
+                .menu()
+                .is_some_and(|menu| menu.sports_panel().is_some())
     });
     let active = computed(move || {
         let browsing = visible(ui)
