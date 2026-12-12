@@ -440,7 +440,7 @@ impl std::fmt::Debug for SyncPhase {
     }
 }
 
-/// Snapshot of sync UI state emitted on [`crate::RuntimeEvent::SyncUpdated`].
+/// Snapshot of sync UI state emitted as `SyncUpdated` in [`crate::RuntimeEvent`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncStatus {
     pub phase: SyncPhase,

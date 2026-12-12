@@ -311,13 +311,31 @@ pub(crate) fn notify_on(surface: usize, text: &str) {
     show(surface, text, None);
 }
 
+/// A handle that can retire this particular notice even if another has replaced it.
+pub(crate) struct Dismissal {
+    notice: Notice,
+    shown: u64,
+}
+
+impl Dismissal {
+    pub(crate) fn dismiss(self) {
+        let Self { notice, shown } = self;
+        if notice.owner.is_live() && notice.shown.get_untracked() == shown {
+            batch(|| {
+                notice.action.replace(None);
+                notice.text.set(None);
+            });
+        }
+    }
+}
+
 /// Shows a timed notice with a one-shot action in the initiating window.
 pub(crate) fn notify_action_on(
     surface: usize,
     text: &str,
     label: &str,
     run: impl FnOnce() + 'static,
-) {
+) -> Option<Dismissal> {
     show(
         surface,
         text,
@@ -325,14 +343,12 @@ pub(crate) fn notify_action_on(
             label: label.to_owned(),
             run: Box::new(run),
         }),
-    );
+    )
 }
 
-fn show(surface: usize, text: &str, action: Option<Action>) {
+fn show(surface: usize, text: &str, action: Option<Action>) -> Option<Dismissal> {
     announce_for_accessibility(text);
-    let Some(notice) = notice_of(surface).or_else(|| notice_of(0)) else {
-        return;
-    };
+    let notice = notice_of(surface).or_else(|| notice_of(0))?;
     // A layer already gone (its window closed) shows nothing more.
     let duration = if action.is_some() {
         ACTION_FOR
@@ -348,18 +364,14 @@ fn show(surface: usize, text: &str, action: Option<Action>) {
         notice.shown.update(|n| *n = n.wrapping_add(1));
         Some(notice.shown.get_untracked())
     });
-    let Some(shown) = shown else { return };
+    let shown = shown?;
     // Under the layer's owner, not whatever runs now (a row that closes, a
     // task): NSH cancels the timer with its owner, so it neither stops early
     // nor writes the line after the layer is gone. Its handle is not needed.
     notice.owner.run(|| {
         drop(set_timeout(duration, move || {
-            if notice.shown.get_untracked() == shown {
-                batch(|| {
-                    notice.action.replace(None);
-                    notice.text.set(None);
-                });
-            }
+            Dismissal { notice, shown }.dismiss()
         }));
     });
+    Some(Dismissal { notice, shown })
 }

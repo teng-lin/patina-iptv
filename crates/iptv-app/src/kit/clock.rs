@@ -27,6 +27,10 @@ thread_local! {
 
 /// Unix seconds now.
 pub fn wall_unix() -> i64 {
+    #[cfg(feature = "test-support")]
+    if std::env::var_os("IPTV_TEST_USE_ENGINE_WALL_CLOCK").is_some() {
+        return (nsh_core::time::unix_ms() / 1_000.0).floor() as i64;
+    }
     crate::host::since_epoch().map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -107,8 +111,8 @@ pub(crate) fn sports_windows(
     };
     let start = midnight(local_midnight)?;
     let today = Interval::new(start, midnight(local_midnight.checked_add(DAY)?)?)?;
-    // Yesterday through two weeks ahead: a bye week's row names the team's
-    // next game. A fixture request covers at most 14 days, DST included.
+    // The fixture request includes yesterday and covers at most 14 days in
+    // total, DST included. A bye row can name the next game in that window.
     let from = midnight(local_midnight.checked_sub(DAY)?)?;
     let until = midnight(local_midnight.checked_add(13 * DAY)?)?.min(from.checked_add(14 * DAY)?);
     let week = Interval::new(from, until)?;

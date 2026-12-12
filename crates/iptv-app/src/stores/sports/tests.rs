@@ -1051,7 +1051,7 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
             assert!(
                 lines
                     .iter()
-                    .any(|(_, title)| title == "No game in the next two weeks"),
+                    .any(|(_, title)| title == "No games scheduled in this window"),
                 "{lines:?}"
             );
 

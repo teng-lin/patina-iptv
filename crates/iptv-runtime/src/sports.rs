@@ -30,6 +30,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use directory::listed_teams;
+pub use reminders::Kickoff;
 
 /// Whether the league participates in the current Sports Hub rollout.
 pub fn league_enabled(key: &str) -> bool {

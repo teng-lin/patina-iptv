@@ -307,3 +307,9 @@ fn the_half_hour_tolerance_bounds_both_directions() {
     assert!(!super::listings_covered(from_ten_to, noon));
     assert!(super::listings_covered(from_ten_to, noon + 10 * 60));
 }
+#[test]
+fn a_half_hour_floor_below_the_timestamp_range_is_uncovered() {
+    let covered = Interval::new(i64::MIN, i64::MIN + 4_000).unwrap();
+    assert!(!super::listings_covered(covered, i64::MIN));
+    assert!(super::listings_covered(covered, i64::MIN + 1_800));
+}
