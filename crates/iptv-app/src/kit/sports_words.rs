@@ -264,10 +264,14 @@ pub(crate) fn panel_state(event: &Event, now: i64) -> String {
 }
 
 fn sport_name(event: &Event) -> &str {
-    leagues::league(&event.league.0)
+    if let Some(league_label) = leagues::league(&event.league.0)
         .and_then(|league| league.espn)
         .and_then(leagues::EspnLeague::sport_name)
-        .map_or_else(|| league_name(&event.league), tr)
+    {
+        tr(league_label)
+    } else {
+        league_name(&event.league)
+    }
 }
 
 pub(crate) fn game_guide_fallback(event: &Event, at: i64) -> String {
