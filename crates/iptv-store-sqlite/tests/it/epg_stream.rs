@@ -268,6 +268,90 @@ fn overrides(chans: &[Channel]) -> Overrides {
     o
 }
 
+#[test]
+fn overlap_provenance_does_not_invalidate_an_airing_dismissal() {
+    use iptv_library::GuideSource;
+    use iptv_library::inspection::{Query, SportsDismissal, TimeWindow};
+
+    let (mut store, source, dir) = store();
+    store.set_clock(|| NOW);
+    let catalog = common::catalog(1, 1, "generated");
+    common::replace(&mut store, source, &catalog);
+    let epg_id = catalog.channels[0].epg_id.as_deref().unwrap();
+    let config = config(1, "sports.xml", 1, StoreOptions::default());
+    store
+        .set_guide_sources(
+            source,
+            &[GuideSource {
+                feed: config.id,
+                provider_index: None,
+                url: config.url.clone(),
+                name: None,
+                enabled: true,
+                shift_minutes: 0,
+            }],
+        )
+        .unwrap();
+    let configs = [config];
+    let overrides = Overrides::new();
+    let fingerprint = matching_fingerprint(&catalog.channels, &overrides);
+    let ingest = |store: &mut Store, stop| {
+        let xml = stream_support::xmltv(&[
+            El::Channel(epg_id, &["Generated sports"]),
+            El::Program(prog(epg_id, NOW, stop, "Generated matchup")),
+            El::Program(prog(epg_id, NOW + HOUR, Some(NOW + 3 * HOUR), "Postgame")),
+        ]);
+        let fetch = Feeds::new().serve("sports.xml", Serve::Bytes(xml.into_bytes()));
+        let mut stage = EpgStage::create_in_store(store, dir.path()).unwrap();
+        let result = block_on(import_epg(
+            &fetch,
+            &configs,
+            &catalog.channels,
+            &overrides,
+            NOW,
+            &mut stage,
+            &mut NoProgress,
+            &CancelToken::new(),
+        ))
+        .unwrap();
+        let feeds = EpgFeedMeta::from_import(&result, &configs, NOW);
+        store
+            .replace_epg(source, &mut stage, &result, &feeds, fingerprint)
+            .unwrap();
+        store
+            .sports_evidence(
+                &Query::source(source),
+                TimeWindow {
+                    from: NOW,
+                    to: NOW + HOUR,
+                },
+                NOW,
+                None,
+                |_, _, _, _| true,
+            )
+            .unwrap()
+            .unwrap()
+            .airings
+            .pop()
+            .unwrap()
+    };
+    let previous = ingest(&mut store, None);
+    assert!(!previous.overlap_trimmed);
+    let mut dismissal = SportsDismissal {
+        event: "generated-matchup".into(),
+        channel: previous.channel,
+        source_incarnation: previous.source_incarnation,
+        revision: previous.revision,
+    };
+    assert!(store.dismiss_sports_airing(&dismissal).unwrap());
+
+    let refreshed = ingest(&mut store, Some(NOW + 2 * HOUR));
+    assert!(refreshed.overlap_trimmed);
+    assert_eq!(refreshed.to, previous.to);
+    dismissal.revision = refreshed.revision;
+    assert!(store.sports_dismissed(&dismissal).unwrap());
+}
+
 fn check_equivalent(store_opts: StoreOptions) {
     let (one, two) = (feed_one(), feed_two());
     let configs = [

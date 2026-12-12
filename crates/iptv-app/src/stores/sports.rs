@@ -42,7 +42,7 @@ pub(crate) struct Choice {
 
 pub(crate) struct ChannelFacts {
     pub candidates: usize,
-    pub schedule_only: bool,
+    pub notice: Option<ChannelNotice>,
     pub finished: Option<String>,
     pub first: Option<(String, &'static str)>,
 }
@@ -139,6 +139,7 @@ pub(crate) struct HubHeader {
     pub absence_line: Option<String>,
     pub load: HubLoad,
     pub channel: Option<(String, &'static str)>,
+    pub channel_notice: Option<ChannelNotice>,
     pub candidate_count: usize,
     pub hint: Option<HubHint>,
     pub next_schedule: Option<(LeagueKey, Event)>,
@@ -163,6 +164,7 @@ pub(crate) struct HubLoad {
     pub reading_guide: bool,
     pub guide_failed: bool,
     pub fixtures_failed: bool,
+    pub empty_favorites: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,7 +195,7 @@ pub(crate) enum Pane {
     Controls(SportsControl),
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
-    StartOver(WatchOption, usize, bool),
+    StartOver(WatchOption, usize, bool, String),
     FixtureConsent(usize),
 }
 
@@ -242,6 +244,13 @@ pub(crate) enum AgendaAction {
 pub(crate) enum SearchOrigin {
     Library,
     Sports,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelNotice {
+    ListingEnded,
+    NoChannel,
+    Possible,
 }
 
 pub(crate) struct FixtureFacts {
@@ -591,7 +600,17 @@ impl SportsStore {
         self.reload();
     }
 
+    fn empty_favorites(self) -> bool {
+        self.focus().group == GroupKey::Following
+            && self.snapshot.with(|snapshot| {
+                snapshot.follows.teams.is_empty() && snapshot.follows.leagues.is_empty()
+            })
+    }
+
     pub(crate) fn controls(self) -> Vec<SportsControl> {
+        if self.empty_favorites() {
+            return vec![SportsControl::Search];
+        }
         let focus = self.focus();
         let mut controls = vec![
             SportsControl::Now,
@@ -895,6 +914,7 @@ impl SportsStore {
             guide_failed: self.failed.get()
                 || (self.focus().row.is_none() && self.failed_game.get().is_some()),
             fixtures_failed: self.fixture_failure(),
+            empty_favorites: self.empty_favorites(),
         }
     }
 
@@ -1100,13 +1120,45 @@ impl SportsStore {
         })
     }
 
-    fn schedule_only(self, key: &EventKey) -> bool {
+    fn channel_notice(self, event: &Event) -> Option<ChannelNotice> {
+        if event.status == EventStatus::Postponed {
+            return None;
+        }
+        let now = self.now();
         self.snapshot.with(|snapshot| {
-            let key = snapshot.canonical(key);
-            snapshot.fixture_events.contains(key)
-                && !snapshot.options.iter().any(|choice| {
-                    &choice.option.event == key && choice.option.status == WatchStatus::Confirmed
-                })
+            let key = snapshot.canonical(&event.key);
+            let mut choices = snapshot
+                .options
+                .iter()
+                .filter(|choice| &choice.option.event == key);
+            if event.status == EventStatus::Live {
+                let mut listings = choices.clone().filter_map(|choice| {
+                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
+                        .then_some(choice.option.airing)
+                });
+                if listings.clone().any(|airing| airing.end() <= now)
+                    && !listings.any(|airing| airing.contains(now))
+                {
+                    return Some(ChannelNotice::ListingEnded);
+                }
+            }
+            if !snapshot.fixture_events.contains(key)
+                || choices
+                    .clone()
+                    .any(|choice| choice.option.status == WatchStatus::Confirmed)
+            {
+                return None;
+            }
+            let possible = choices.any(|choice| {
+                choice.in_schedule
+                    && choice.option.status == WatchStatus::Possible
+                    && choice.option.airing.contains(now)
+            });
+            Some(if possible {
+                ChannelNotice::Possible
+            } else {
+                ChannelNotice::NoChannel
+            })
         })
     }
 
@@ -1537,6 +1589,7 @@ impl SportsStore {
             club: club.map(|absence| absence.team),
             load: self.load_state(),
             candidate_count: channels.as_ref().map_or(0, |channels| channels.candidates),
+            channel_notice: channels.as_ref().and_then(|channels| channels.notice),
             channel: channels.and_then(|channels| channels.first),
             hint,
             next_schedule: self.next_schedule_day(),
@@ -1868,8 +1921,12 @@ impl SportsStore {
     /// A game's title: the fixture's own label, else its teams.
     fn display_title(self, event: &Event) -> String {
         self.snapshot.with(|snapshot| {
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
             let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
-            crate::kit::sports_words::fixture_title(event, label)
+            crate::kit::sports_fit::full_title(event, roles, label)
         })
     }
 
@@ -2130,8 +2187,19 @@ impl SportsStore {
     fn choose_live(self, choice: &Choice, details: bool) {
         if self.offers_watch_question(choice) {
             self.cancel_playback();
+            let title = self.event(&choice.option.event).map_or_else(
+                || {
+                    choice
+                        .listing
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
+                        .to_owned()
+                },
+                |event| self.display_title(&event),
+            );
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 1, details));
+                .set(Pane::StartOver(choice.option.clone(), 1, details, title));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
@@ -2170,8 +2238,8 @@ impl SportsStore {
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
             Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
-            Pane::ClubGuide | Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true) => self.show_details(option.event, false),
+            Pane::ClubGuide | Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
+            Pane::StartOver(option, _, true, _) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) => self.close(),
         }
     }
@@ -2285,11 +2353,12 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details) => match action {
+            Pane::StartOver(option, at, details, title) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
                     option,
                     neighbor(at, 2, action == Action::MoveRight),
                     details,
+                    title,
                 )),
                 Action::Select => self.play(
                     option,

@@ -103,6 +103,8 @@ pub(super) enum Match<'a> {
     Unknown,
     /// The names occur in the schedule, but cannot establish a unique current game.
     Abstain,
+    /// A unique fixture confirms that this scheduled matchup was postponed.
+    Postponed,
     /// Both names and scope agree with one fixture.
     Unique(&'a FixtureRecord, NameEvidence),
 }
@@ -111,19 +113,27 @@ pub(super) enum Match<'a> {
 enum SearchTime {
     Start(i64),
     Airing(Interval),
+    Delayed(i64),
 }
 
 impl SearchTime {
     fn start(self) -> i64 {
         match self {
-            Self::Start(start) => start,
+            Self::Start(start) | Self::Delayed(start) => start,
             Self::Airing(interval) => interval.start(),
         }
     }
 
     fn includes(self, game: &Scheduled<'_>) -> bool {
-        game.near(self.start())
-            || matches!(self, Self::Airing(interval) if Self::long_lead(game, interval))
+        match self {
+            Self::Start(start) => game.near(start),
+            Self::Airing(interval) => {
+                game.near(interval.start()) || Self::long_lead(game, interval)
+            }
+            Self::Delayed(start) => (game.kickoff.saturating_sub(EARLY_SECONDS)
+                ..=game.kickoff.saturating_add(3_600))
+                .contains(&start),
+        }
     }
 
     fn long_lead(game: &Scheduled<'_>, interval: Interval) -> bool {
@@ -585,7 +595,7 @@ impl<'a> Retrieval<'a> {
     ) -> Match<'a> {
         let start = airing.start();
         let found = self.find(title, sub_title, category, station, description, start);
-        if matches!(found, Match::Unique(..))
+        if matches!(found, Match::Unique(..) | Match::Postponed)
             || !self
                 .schedule
                 .iter()
@@ -750,7 +760,7 @@ impl<'a> Retrieval<'a> {
                 || game.conflicting_team_id
                 || matches!(
                     game.record.event.status,
-                    EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
+                    EventStatus::Canceled | EventStatus::Unknown
                 )
                 || matching.is_some_and(|prior: &FixtureRecord| !self.same_game(prior, game.record))
             {
@@ -767,7 +777,43 @@ impl<'a> Retrieval<'a> {
             }
             matching = Some(game.record);
         }
-        matching.map_or(Match::Abstain, |record| Match::Unique(record, evidence))
+        match matching {
+            Some(record) if record.event.status == EventStatus::Postponed => Match::Postponed,
+            Some(record) => Match::Unique(record, evidence),
+            None => Match::Abstain,
+        }
+    }
+
+    /// Match both names of a later listing for display only. This has a wider
+    /// window than retrieval and grants no evidence for a tunable airing.
+    pub(super) fn delayed_display(
+        &self,
+        title: &str,
+        sub_title: Option<&str>,
+        category: &str,
+        station: &str,
+        league: &str,
+        start: i64,
+    ) -> Option<&'a FixtureRecord> {
+        let title = title.trim_end().strip_suffix(" +1").unwrap_or(title);
+        let matchup = self.guide_title(title, category).matchup();
+        if matchup.competition()? != league {
+            return None;
+        }
+        let Match::Unique(record, NameEvidence::Title) = self.find_for(
+            title,
+            sub_title,
+            category,
+            station,
+            None,
+            SearchTime::Delayed(start),
+        ) else {
+            return None;
+        };
+        let kickoff = record.event.interval?.start();
+        record.matchup().venue_order()?;
+        (record.event.league.0 == league && start.saturating_sub(kickoff) > LATE_SECONDS)
+            .then_some(record)
     }
 
     fn candidates(
@@ -1806,6 +1852,7 @@ mod tests {
                         key: TeamKey(format!("{league}:{}", iptv_search::fold(name))),
                         name: name.into(),
                         initials: String::new(),
+                        short_name: None,
                     })
                     .into(),
                 interval: Interval::new(KICKOFF, KICKOFF + 3_600),
@@ -1822,6 +1869,42 @@ mod tests {
             logos: Vec::new(),
             directory_logos: Vec::new(),
         }
+    }
+
+    #[test]
+    fn delayed_listing_uses_the_fixture_order_without_authorizing_the_airing() {
+        let league = "premier-league";
+        let title = "Premier League: Calderby Rovers v Thornwick United +1";
+        let mut record = fixture("game", league, ["Thornwick United", "Calderby Rovers"]);
+        record.roles = vec![Role::Home, Role::Away];
+        let start = KICKOFF + 3_600;
+        let lookup = Retrieval::new([&record]);
+        assert!(!matches!(
+            lookup.find(title, None, league, "", None, start),
+            Match::Unique(..)
+        ));
+        let delayed = lookup
+            .delayed_display(title, None, league, "", league, start)
+            .unwrap();
+        let pair = delayed.matchup().display_pair().unwrap();
+        assert_eq!(
+            pair.map(|side| side.team.name.as_str()),
+            ["Thornwick United", "Calderby Rovers"],
+        );
+        let contradiction = "Premier League: Wrenfield Wanderers v Eastmere Athletic";
+        assert!(
+            lookup
+                .delayed_display(title, Some(contradiction), league, "", league, start)
+                .is_none()
+        );
+        let mut rematch = fixture("rematch", league, ["Calderby Rovers", "Thornwick United"]);
+        rematch.roles = vec![Role::Home, Role::Away];
+        rematch.event.interval = Interval::new(start, start + 7_200);
+        assert!(
+            Retrieval::new([&record, &rematch])
+                .delayed_display(title, None, league, "", league, start)
+                .is_none()
+        );
     }
 
     #[test]

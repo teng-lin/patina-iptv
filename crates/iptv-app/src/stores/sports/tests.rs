@@ -1,7 +1,7 @@
 use super::{
-    Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, HubHint, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
-    SportsControl, SportsFollow, SportsFollows, SportsStore,
+    ChannelNotice, Choice, ChoiceOrder, DetailsAction, FixtureCoverage, FollowState, GroupKey,
+    GuideCoverage, Hooks, HubHint, HubLoad, OpenEventFrom, Pane, Panel, PlaybackIntent,
+    ReminderEdit, Scores, Snapshot, SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
 use iptv_core::{
@@ -36,6 +36,7 @@ fn event(id: &str, start: i64, status: EventStatus) -> Event {
             key: TeamKey("juniper".into()),
             name: "Juniper".into(),
             initials: "JU".into(),
+            short_name: None,
         }],
         interval: Some(interval(start, start + 3_600)),
         status,
@@ -87,6 +88,7 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
             key: TeamKey("generated-cedar".into()),
             name: "Cedar".into(),
             initials: "CE".into(),
+            short_name: None,
         };
         let followed_row = super::RowKey::Team(team.key.clone());
         let league = live.league.clone();
@@ -154,6 +156,7 @@ fn fresh_entry_waits_for_saved_team_order() {
             key: second_team.clone(),
             name: "Birch".into(),
             initials: "BI".into(),
+            short_name: None,
         }];
         store.publish(Some(Snapshot {
             events: vec![first.clone(), second.clone()],
@@ -276,14 +279,28 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             );
             assert!(store.details_actions(&next.key, None).contains(&remind));
             store.querying(super::FixtureRequests::default(), true);
-            assert!(store.load_state().reading_guide);
-            assert!(!store.load_state().guide_failed);
+            assert_eq!(
+                store.load_state(),
+                HubLoad {
+                    reading_guide: true,
+                    guide_failed: false,
+                    fixtures_failed: false,
+                    empty_favorites: false,
+                },
+            );
             store.publish(None);
-            assert!(!store.load_state().reading_guide);
-            assert!(store.load_state().guide_failed);
+            assert_eq!(
+                store.load_state(),
+                HubLoad {
+                    reading_guide: false,
+                    guide_failed: true,
+                    fixtures_failed: false,
+                    empty_favorites: false,
+                },
+            );
             assert_eq!(store.event(&live.key), Some(live.clone()));
             assert_eq!(store.event(&next.key), Some(next.clone()));
-            assert!(store.schedule_only(&live.key));
+            assert_eq!(store.channel_notice(&live), Some(ChannelNotice::NoChannel));
             assert_eq!(store.snapshot().guide, GuideCoverage::Stale);
             assert_eq!(store.snapshot().fixture_status, FixtureCoverage::Stale);
             assert!(store.snapshot().complete_fixture_windows.is_empty());
@@ -308,8 +325,15 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             store.details_action(watch_possible.clone());
 
             store.publish(Some(snapshot));
-            assert!(!store.load_state().reading_guide);
-            assert!(!store.load_state().guide_failed);
+            assert_eq!(
+                store.load_state(),
+                HubLoad {
+                    reading_guide: false,
+                    guide_failed: false,
+                    fixtures_failed: false,
+                    empty_favorites: false,
+                },
+            );
             assert!(store.details_actions(&live.key, None).contains(&watch));
             assert!(
                 store
@@ -456,7 +480,10 @@ fn the_live_hint_and_ok_choose_the_verified_feed_that_keeps_a_replay() {
             Some("Generated archive")
         );
         store.activate_focused();
-        assert_eq!(store.pane(), Pane::StartOver(archive.option, 1, false));
+        assert_eq!(
+            store.pane(),
+            Pane::StartOver(archive.option, 1, false, store.display_title(&live))
+        );
     });
 }
 
@@ -508,7 +535,7 @@ fn nfl_nba_and_college_choose_ranked_live_then_prefer_a_replay_after_ten_minutes
                     (
                         HubHint::WatchOrReplay,
                         archive.clone(),
-                        Pane::StartOver(archive.option, 1, false),
+                        Pane::StartOver(archive.option, 1, false, store.display_title(&live)),
                     )
                 };
                 assert_eq!(store.hub_header().hint, Some(hint), "{league} {elapsed}");
@@ -618,8 +645,25 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 1, false)
+                Pane::StartOver(airing.option.clone(), 1, false, store.display_title(&live))
             );
+            let title = store.display_title(&live);
+            store.publish(Some(Snapshot::default()));
+            store.key(Action::MoveLeft);
+            assert_eq!(
+                store.pane(),
+                Pane::StartOver(airing.option.clone(), 0, false, title.clone())
+            );
+            store.key(Action::MoveRight);
+            assert_eq!(
+                store.pane(),
+                Pane::StartOver(airing.option.clone(), 1, false, title)
+            );
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![airing.clone()],
+                ..Snapshot::default()
+            }));
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 
@@ -675,7 +719,7 @@ fn fixture_consent_uses_the_saved_result_and_disabling_hides_fixture_data() {
                 },
                 ..Snapshot::default()
             }));
-            assert!(store.schedule_only(&next.key));
+            assert_eq!(store.channel_notice(&next), Some(ChannelNotice::NoChannel));
             store.configure_fixtures(true, false);
             assert!(!store.fixture_enabled());
             assert_eq!(store.event(&next.key), None);
@@ -1120,6 +1164,30 @@ fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
 }
 
 #[test]
+fn a_finished_games_panel_offers_the_replay_first() {
+    with_store(Hooks::default(), |store| {
+        let done = event("done", -7_000, EventStatus::Final);
+        let mut replay = choice(&done, "Generated Local 2");
+        replay.start_over = true;
+        store.publish(Some(Snapshot {
+            events: vec![done.clone()],
+            options: vec![replay],
+            ..Snapshot::default()
+        }));
+        let rows = store.panel_rows(&game(&done)).unwrap();
+        let replay = rows.rows.iter().find_map(|(row, line)| match row {
+            iptv_presentation::menu::Row::Action {
+                item: iptv_presentation::menu::MenuItem::Sports(item),
+                enabled: true,
+            } if line.title == "Watch from kickoff" => Some(*item),
+            _ => None,
+        });
+        assert!(replay.is_some());
+        assert_eq!(rows.initial, replay);
+    });
+}
+
+#[test]
 fn a_finished_games_panel_offers_only_replays_and_focuses_the_first_one() {
     use iptv_presentation::menu::SportsItem;
 
@@ -1346,6 +1414,7 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
             key: TeamKey("nfl/generated-harbor".into()),
             name: "Harbor City".into(),
             initials: "HC".into(),
+            short_name: None,
         };
         store.publish(Some(Snapshot {
             complete_fixture_windows: [(league.clone(), store.window())].into(),
@@ -1394,6 +1463,7 @@ fn team(key: &str, name: &str) -> Team {
         key: TeamKey(key.into()),
         name: name.into(),
         initials: name[..2].to_uppercase(),
+        short_name: None,
     }
 }
 
@@ -1726,6 +1796,41 @@ fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
 }
 
 #[test]
+fn hub_preview_skips_ended_listings_for_live_games() {
+    with_store(Hooks::default(), |store| {
+        let game = event("overrunning-match", -1_800, EventStatus::Live);
+        let mut expired = choice(&game, "Crown Sports Football");
+        expired.option.airing = interval(-1_800, 0);
+        let mut snapshot = Snapshot {
+            events: vec![game.clone()],
+            options: vec![expired],
+            ..Snapshot::default()
+        };
+
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(
+            store.channel_facts(&game.key, ChoiceOrder::PANEL).first,
+            None
+        );
+        assert_eq!(
+            store.channel_notice(&game),
+            Some(ChannelNotice::ListingEnded)
+        );
+
+        snapshot.options.push(choice(&game, "Meridian Sport 1"));
+        store.publish(Some(snapshot));
+        assert_eq!(store.channel_notice(&game), None);
+        assert_eq!(
+            store.channel_facts(&game.key, ChoiceOrder::PANEL).first,
+            Some((
+                "Meridian Sport 1".into(),
+                crate::kit::sports_words::watch_label(WatchStatus::Confirmed)
+            )),
+        );
+    });
+}
+
+#[test]
 fn a_failed_refresh_keeps_the_display_order_of_the_retained_game() {
     use crate::kit::{i18n::in_language, sports_words::strip_matchup};
     use iptv_core::sports::VenueRole;
@@ -1928,6 +2033,7 @@ fn game_favorites_use_the_origin_then_the_followed_or_first_participant() {
             key: TeamKey("nba/generated-cedar".into()),
             name: "Cedar".into(),
             initials: "CE".into(),
+            short_name: None,
         });
         let first = live.participants[0].key.clone();
         let second = live.participants[1].key.clone();
@@ -1971,6 +2077,7 @@ fn matchday_club(league: &LeagueKey) -> Team {
         key: TeamKey::fixture("espn", "soccer", &league.0, "991001"),
         name: "Thornwick United".into(),
         initials: "THU".into(),
+        short_name: None,
     }
 }
 

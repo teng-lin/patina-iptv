@@ -13,7 +13,7 @@
 //! on this installation ([`confirm`], [`unconfirm`], [`is_confirmed`]).
 
 use iptv_core::sports::{
-    Event, EventKey, EventStatus, Matchup, VenueRole, WatchOption, WatchStatus,
+    Event, EventKey, EventStatus, Matchup, VenueRole, WatchOption, WatchStatus, leagues::GameNoun,
 };
 use iptv_core::{live::Identity, parental::Target};
 use iptv_presentation::playback_health::Phase;
@@ -57,6 +57,7 @@ struct Game {
     event: EventKey,
     title: String,
     speech: Option<SpokenMatchup>,
+    codes: Option<[String; 2]>,
     option: WatchOption,
     guide_reason: Option<GuideCandidateReason>,
     fixture_replay: bool,
@@ -68,7 +69,7 @@ struct Game {
 /// The "Is this…?" card's buttons, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
-    /// Hides the card; the corner tag stays (focused when it opens).
+    /// Hides the card; the badge stays (focused when it opens).
     Later,
     /// Saves "this game is on this channel", on this TV, with undo.
     Yes,
@@ -83,6 +84,7 @@ struct Asking {
     /// The playlist channel the card asks about.
     channel: Identity,
     focus: Answer,
+    overlap: bool,
     announced: bool,
 }
 
@@ -91,7 +93,9 @@ struct Asking {
 pub(crate) struct Question {
     pub title: String,
     pub channel: String,
-    /// The channel's own listing now, when the guide has one.
+    pub explanation: Option<String>,
+    pub overlaps: bool,
+    /// The channel's own wording when different from the matchup.
     pub listing: Option<String>,
     pub early_start: Option<i64>,
     pub guide_candidate: bool,
@@ -115,6 +119,7 @@ struct Pending {
     game: Game,
     /// Asks "Is this…?" once it plays.
     ask: bool,
+    overlap: bool,
     /// Goes full screen once it plays.
     fullscreen: Option<Fullscreen>,
     /// A replay (from kickoff): it plays from the archive, so it only goes
@@ -270,7 +275,14 @@ pub(crate) fn provide(ui: Owner) {
                 said = format!("{said}. {question}");
             }
             announce_for_accessibility(said);
-            if asking.is_none()
+            if crate::root::channels_list::is_open_untracked(ui) {
+                // An ordinary zap can show its banner before the remembered game is recognized.
+                if crate::root::panels::shown_untracked(ui)
+                    == iptv_presentation::panels::Shown::Banner
+                {
+                    crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+                }
+            } else if asking.is_none()
                 && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
             {
                 crate::root::panels::show_playing(ui);
@@ -412,6 +424,7 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
     let Pending {
         game,
         ask,
+        overlap,
         fullscreen,
         replay,
         ..
@@ -432,6 +445,7 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
             watch.asking.set(Some(Asking {
                 channel,
                 focus: Answer::Later,
+                overlap,
                 announced: false,
             }));
         } else if watch
@@ -716,6 +730,7 @@ pub(crate) fn on_screen(ui: Owner) -> Option<GameOnScreen> {
         state: game_state(ui, &game),
         event: game.event,
         title: game.title,
+        codes: game.codes,
         channel: channel_name(ui, &game.option),
         back_to,
         can_verify,
@@ -825,23 +840,32 @@ fn from_hub(ui: Owner, from: From) -> bool {
     }
 }
 
-fn titles(
+fn labels(
     ui: Owner,
     option: &WatchOption,
     matchup: Option<Matchup<'_>>,
-) -> (String, Option<SpokenMatchup>) {
+) -> (String, Option<SpokenMatchup>, Option<[String; 2]>) {
     if let Some(matchup) = matchup {
         let title = matchup_title(matchup);
         if !title.is_empty() {
-            return (title, SpokenMatchup::new(matchup));
+            let codes = matchup.display_pair().and_then(|pair| {
+                pair.iter()
+                    .all(|side| !side.team.initials.trim().is_empty())
+                    .then(|| pair.map(|side| side.team.initials.clone()))
+            });
+            return (title, SpokenMatchup::new(matchup), codes);
         }
     }
-    (channel_name(ui, option), None)
+    (channel_name(ui, option), None, None)
 }
 
-fn titled(ui: Owner, key: &EventKey, option: &WatchOption) -> (String, Option<SpokenMatchup>) {
+fn matchup_labels(
+    ui: Owner,
+    key: &EventKey,
+    option: &WatchOption,
+) -> (String, Option<SpokenMatchup>, Option<[String; 2]>) {
     let Some(store) = crate::root::sports::store(ui) else {
-        return titles(ui, option, None);
+        return labels(ui, option, None);
     };
     let snapshot = store.snapshot();
     let event = store.event(key);
@@ -853,7 +877,7 @@ fn titled(ui: Owner, key: &EventKey, option: &WatchOption) -> (String, Option<Sp
                 .map_or(&[], |roles| roles.as_slice()),
         )
     });
-    titles(ui, option, matchup)
+    labels(ui, option, matchup)
 }
 
 fn row_of(choice: &SportsOption) -> Option<(usize, String)> {
@@ -933,16 +957,18 @@ fn watch_choice(
             }
         }
     };
-    let (title, speech) = titled(ui, &event, &choice.option);
+    let (title, speech, codes) = matchup_labels(ui, &event, &choice.option);
     let ask = choice.option.status == WatchStatus::Possible
         && !untracked(|| is_confirmed(ui, &event, &choice.option.channel));
     let fixture_replay = action == SportsPlaybackAction::StartOver && event_for_replay(ui, &event);
     let guide_reason = choice.guide_candidate_reason();
+    let overlap = choice.listing_overlaps();
     let pending = Pending {
         game: Game {
             event,
             title,
             speech,
+            codes,
             option: choice.option,
             guide_reason,
             fixture_replay,
@@ -950,6 +976,7 @@ fn watch_choice(
             from_hub: from_hub(ui, from),
         },
         ask,
+        overlap,
         fullscreen: match from {
             From::Hub { fullscreen } => fullscreen.then_some(Fullscreen::WithPlayingPanel),
             _ => Some(Fullscreen::Direct),
@@ -996,7 +1023,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
         return false;
     };
     let event = option.event.clone();
-    let (title, speech) = titled(ui, &event, &option);
+    let (title, speech, codes) = matchup_labels(ui, &event, &option);
     let answered = untracked(|| is_confirmed(ui, &event, &option.channel));
     let guide_reason = choice.guide_candidate_reason();
     let pending = Pending {
@@ -1004,6 +1031,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             event,
             title,
             speech,
+            codes,
             option,
             guide_reason,
             fixture_replay: false,
@@ -1011,6 +1039,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             from_hub: from_hub(ui, from),
         },
         ask: !answered,
+        overlap: choice.listing_overlaps(),
         fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
@@ -1031,13 +1060,14 @@ pub(crate) fn watch_guide_listing(
     archive: Option<iptv_core::guide::Program>,
 ) {
     let event = option.event.clone();
-    let (title, speech) = titled(ui, &event, &option);
+    let (title, speech, codes) = matchup_labels(ui, &event, &option);
     let answered = untracked(|| is_confirmed(ui, &event, &option.channel));
     let pending = Pending {
         game: Game {
             event,
             title,
             speech,
+            codes,
             option,
             guide_reason: None,
             fixture_replay: false,
@@ -1045,6 +1075,7 @@ pub(crate) fn watch_guide_listing(
             from_hub: false,
         },
         ask: !answered,
+        overlap: false,
         fullscreen: Some(Fullscreen::Direct),
         replay: archive.is_some(),
         ticket: 0,
@@ -1118,6 +1149,7 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
             event,
             title: cup.title,
             speech: None,
+            codes: None,
             option,
             guide_reason: None,
             fixture_replay: false,
@@ -1125,6 +1157,7 @@ pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupA
             from_hub: true,
         },
         ask: false,
+        overlap: false,
         fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
@@ -1164,6 +1197,7 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
         let pending = Pending {
             game,
             ask: false,
+            overlap: false,
             fullscreen: None,
             replay: false,
             ticket: 0,
@@ -1260,17 +1294,17 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     // Anything opened above the video (a PIN, "Keep this picture mode?",
     // a menu) covers the card: it steps aside, keys and screen reader
     // included, and comes back when that closes.
-    // The TV's play bar, the strip, the player's panels and a channel
-    // number being typed own the keys the same way. On desktop, the card's
-    // buttons take priority over the pointer's play bar.
+    // Explicit player panels, the strip and channel entry can take over.
+    // A tap or pointer movement cannot raise the play bar over the question.
     if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
         || crate::shell::overlays::any_overlay_open(ui)
         || crate::root::multiview::is_open(ui)
-        || crate::root::play_bar::captures(ui)
         || crate::root::play_bar::strip_open(ui)
         || matches!(
             crate::root::panels::shown(ui),
-            iptv_presentation::panels::Shown::Card | iptv_presentation::panels::Shown::Controls
+            iptv_presentation::panels::Shown::Info
+                | iptv_presentation::panels::Shown::Card
+                | iptv_presentation::panels::Shown::Controls
         )
         || crate::root::panels::channel_number_active(ui)
     {
@@ -1294,20 +1328,25 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
             _ => None,
         }
     });
-    let choice = crate::root::sports::choice_for(ui, &game.option);
-    let reason = choice
-        .as_ref()
-        .and_then(SportsOption::guide_candidate_reason);
+    let reason = game.guide_reason;
     let early_start =
         (reason == Some(GuideCandidateReason::StartsTooEarly)).then(|| game.option.airing.start());
-    let listing = listing.filter(|title| {
-        !(reason.is_some() && replay_start(ui).is_some())
-            && !iptv_presentation::sports::looks_scored(title)
-    });
+    let listing = listing.filter(|_| !(reason.is_some() && replay_start(ui).is_some()));
+    let matchup = event(ui, &game.event);
+    let overlaps = asking.overlap && game.option.airing.contains(now());
+    let (explanation, listing) = question_copy(
+        &game.title,
+        matchup.as_ref(),
+        listing,
+        overlaps,
+        reason.is_some(),
+    );
     Some(Question {
         next: next_candidate(ui, &game).map(|(_, option)| channel_name(ui, &option)),
         channel: channel_name(ui, &game.option),
         title: game.title,
+        explanation,
+        overlaps,
         listing,
         early_start,
         guide_candidate: reason.is_some(),
@@ -1316,26 +1355,6 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
 }
 
 impl Question {
-    pub(crate) fn reason(&self) -> String {
-        if let Some(at) = self.early_start {
-            let time = crate::kit::clock::time_only(at);
-            return trf(
-                "The guide lists this game from {time}, before kickoff.",
-                &[("time", time.as_str().into())],
-            );
-        }
-        if let Some(listing) = &self.listing {
-            return trf(
-                "This channel's guide says only “{listing}”.",
-                &[("listing", listing.into())],
-            );
-        }
-        if self.guide_candidate {
-            return tr("The guide does not verify this game.").to_owned();
-        }
-        tr("This channel's guide doesn't name the game.").to_owned()
-    }
-
     pub(crate) fn button(&self, answer: Answer) -> String {
         if self.guide_candidate
             && answer == Answer::No
@@ -1347,25 +1366,76 @@ impl Question {
     }
 }
 
+fn question_copy(
+    title: &str,
+    event: Option<&Event>,
+    listing: Option<String>,
+    overlaps: bool,
+    guide_candidate: bool,
+) -> (Option<String>, Option<String>) {
+    let listing = listing.filter(|listing| !iptv_presentation::sports::looks_scored(listing));
+    let repeats_matchup = listing.as_deref().is_some_and(|listing| {
+        let listed = iptv_search::tokens(listing);
+        listed == iptv_search::tokens(title)
+            || event.is_some_and(|event| {
+                let [first, second] = event.participants.as_slice() else {
+                    return false;
+                };
+                [first, second].into_iter().all(|team| {
+                    let name = iptv_search::tokens(&team.name);
+                    !name.is_empty() && listed.windows(name.len()).any(|words| words == name)
+                })
+            })
+    });
+    let listing = listing.filter(|_| !repeats_matchup);
+    if overlaps {
+        return (
+            Some(tr("Two guide listings overlap on this channel.").to_owned()),
+            listing,
+        );
+    }
+    if repeats_matchup {
+        return (
+            Some(tr("The guide names the matchup but doesn't verify this airing.").to_owned()),
+            None,
+        );
+    }
+    let explanation = listing.map(|listing| {
+        trf(
+            if guide_candidate {
+                "This channel's guide says only “{listing}”."
+            } else {
+                "The guide only says “{listing}”."
+            },
+            &[("listing", (&listing).into())],
+        )
+    });
+    (explanation, None)
+}
+
 /// Whether the card shows and takes the arrows, OK and Back.
 pub(crate) fn asking(ui: Owner) -> bool {
     question(ui).is_some()
 }
 
-/// The small "not verified" tag in the corner: an unverified game plays
-/// and the card is hidden.
-pub(crate) fn unverified_tag(ui: Owner) -> Option<String> {
-    if crate::root::chrome::mode(ui) != ViewMode::Fullscreen || asking(ui) {
+/// The player's header badge follows the overlay's visibility.
+pub(crate) fn unverified_badge(ui: Owner) -> Option<String> {
+    if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
+        || crate::shell::overlays::any_overlay_open(ui)
+        || crate::root::play_bar::shows(ui)
+        || asking(ui)
+    {
         return None;
     }
     let (_, game) = checking_game(ui)?;
     (sure(ui, &game) == Sure::Unsure).then(|| {
-        let channel = channel_name(ui, &game.option);
+        let unverified = tr("Not verified");
         if game.guide_reason.is_some() {
+            let channel = channel_name(ui, &game.option);
             let question = trf("Is this {game}?", &[("game", (&game.title).into())]);
-            format!("{channel} · {} · {question}", tr("Not verified"))
+            format!("{channel} · {unverified} · {question}")
         } else {
-            format!("{channel} · {}", tr("Not verified"))
+            unverified.to_owned()
         }
     })
 }
@@ -1399,18 +1469,23 @@ fn next_candidate(ui: Owner, game: &Game) -> Option<(usize, WatchOption)> {
 }
 
 /// A key while the card shows: Left and Right move between its buttons,
-/// OK answers, Back hides it (the tag stays). Every other key does
+/// OK answers, Back hides it (the badge stays). Every other key does
 /// nothing while it shows.
 pub(crate) fn key(ui: Owner, action: iptv_nav::Action) {
     use iptv_nav::Action;
     let Some(watch) = state(ui) else { return };
     match action {
-        Action::MoveLeft | Action::MoveRight => {
+        Action::MoveLeft | Action::MoveRight | Action::MoveUp | Action::MoveDown => {
+            if matches!(action, Action::MoveUp | Action::MoveDown)
+                && !crate::playback::game_check::stacked(crate::kit::scale::now())
+            {
+                return;
+            }
             let before = watch.asking.with_untracked(|a| a.as_ref().map(|a| a.focus));
             watch.asking.update(|asking| {
                 if let Some(asking) = asking {
                     let at = ANSWERS.iter().position(|a| *a == asking.focus).unwrap_or(0);
-                    let to = if action == Action::MoveRight {
+                    let to = if matches!(action, Action::MoveRight | Action::MoveDown) {
                         (at + 1).min(ANSWERS.len() - 1)
                     } else {
                         at.saturating_sub(1)
@@ -1478,7 +1553,9 @@ pub(crate) fn verification_shortcut(ui: Owner) -> bool {
         iptv_presentation::panels::Shown::Banner => {
             crate::root::panels::command(ui, crate::stores::panels::PanelCommand::Hide);
             watch.asking.set(Some(Asking {
-                channel: game.option.channel,
+                channel: game.option.channel.clone(),
+                overlap: crate::root::sports::choice_for(ui, &game.option)
+                    .is_some_and(|choice| choice.listing_overlaps()),
                 focus: Answer::Later,
                 announced: false,
             }));
@@ -1488,7 +1565,7 @@ pub(crate) fn verification_shortcut(ui: Owner) -> bool {
     true
 }
 
-/// Hides the card; the corner tag stays and the card does not come back
+/// Hides the card; the badge stays and the card does not come back
 /// on its own.
 pub(crate) fn hide(ui: Owner) {
     if let Some(watch) = state(ui) {
@@ -1592,6 +1669,7 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
     let playing = on_screen_game(ui).map(|(_, game)| game);
     let mut games = Vec::new();
     let mut elsewhere = 0;
+    let mut elsewhere_matches = 0;
     for event in &snapshot.events {
         // Live by its status, or by its scheduled time while the source
         // has not said it finished, moved or was called off.
@@ -1650,6 +1728,8 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
         let Some((option, sure)) = best else {
             if !locked {
                 elsewhere += 1;
+                elsewhere_matches +=
+                    usize::from(GameNoun::for_league(&event.league.0) == GameNoun::Match);
             }
             continue;
         };
@@ -1669,12 +1749,17 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
                 event: event.key.clone(),
                 spoken_title: SpokenMatchup::new(matchup)
                     .map_or_else(|| matchup_title(matchup), |speech| speech.label()),
-                codes: matchup
-                    .teams()
-                    .iter()
-                    .map(|team| team.initials.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
+                codes: matchup.display_pair().map_or_else(
+                    || {
+                        matchup
+                            .teams()
+                            .iter()
+                            .map(|team| team.initials.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    },
+                    |pair| pair.map(|side| side.team.initials.as_str()).join(" · "),
+                ),
                 focused_title: crate::kit::sports_words::strip_matchup(matchup),
                 channel: channel_name(ui, option),
                 sure,
@@ -1696,6 +1781,11 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
     Some(LiveGames {
         games: games.into_iter().map(|(_, game)| game).collect(),
         elsewhere,
+        elsewhere_noun: if elsewhere_matches == elsewhere && elsewhere > 0 {
+            GameNoun::Match
+        } else {
+            GameNoun::Game
+        },
     })
 }
 
@@ -1798,7 +1888,7 @@ pub(crate) fn pick(ui: Owner, event: &EventKey) {
 /// The kickoff notice's Watch: the game through its one path, full
 /// screen. The admission rechecks its evidence, PIN and capacity.
 pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [VenueRole; 2]) {
-    let (title, speech) = titles(ui, &choice.option, Some(event.matchup(&roles)));
+    let (title, speech, codes) = labels(ui, &choice.option, Some(event.matchup(&roles)));
     let rejected = {
         let option = choice.option.clone();
         move || refused(ui, &option)
@@ -1819,6 +1909,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [Ven
             event: event.key,
             title,
             speech,
+            codes,
             option: choice.option,
             guide_reason: None,
             fixture_replay: false,
@@ -1826,6 +1917,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [Ven
             from_hub: from_hub(ui, From::Kickoff),
         },
         ask: false,
+        overlap: false,
         fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,

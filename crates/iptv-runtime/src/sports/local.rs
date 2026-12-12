@@ -178,6 +178,8 @@ pub(super) fn project_with_fixtures<E>(
                         });
                     (event, kind, Some(proof), roles)
                 }
+                // The fresh schedule already represents this slot as postponed.
+                Match::Postponed => continue 'airings,
                 Match::Abstain => {
                     let Some((event, _, roles)) = local.clone() else {
                         continue;
@@ -207,7 +209,38 @@ pub(super) fn project_with_fixtures<E>(
                     break 'airings;
                 }
                 if fixture.as_ref().is_none_or(|proof| !proof.direct) {
-                    insert(&mut events, &mut snapshot, event.clone(), roles);
+                    let mut display = event.clone();
+                    let mut displayed_roles = roles;
+                    if fixture.is_none()
+                        && let Some(record) = retrieval.delayed_display(
+                            &airing.title,
+                            airing.sub_title.as_deref(),
+                            &airing.category,
+                            airing.station_name.as_deref().unwrap_or_default(),
+                            &event.league.0,
+                            airing.from,
+                        )
+                    {
+                        if display.participants.is_empty() {
+                            display.participants.clone_from(&record.event.participants);
+                            displayed_roles = record.roles.as_slice().try_into().ok();
+                        } else if let Some([first, second]) = record.matchup().pair()
+                            && let [left, right] = display.participants.as_slice()
+                        {
+                            let canonical = |team: &iptv_core::sports::Team| {
+                                directory::roster_team_key(&display.league, team)
+                            };
+                            let aligned = canonical(first.team).zip(canonical(second.team));
+                            if let Some((first_key, second_key)) = aligned {
+                                if (&first_key, &second_key) == (&left.key, &right.key) {
+                                    displayed_roles = Some([first.role, second.role]);
+                                } else if (&second_key, &first_key) == (&left.key, &right.key) {
+                                    displayed_roles = Some([second.role, first.role]);
+                                }
+                            }
+                        }
+                    }
+                    insert(&mut events, &mut snapshot, display, displayed_roles);
                 }
             } else if kind != AiringKind::FirstRun
                 || event.participants.len() != 2
@@ -244,6 +277,7 @@ pub(super) fn project_with_fixtures<E>(
                 fresh_until: airing.fresh_until,
                 initially_confirmed: false,
                 listing_hidden: false,
+                overlap_trimmed: airing.overlap_trimmed,
             };
             let timing = retrieval.timing(&proof.event.league.0);
             let Some(option) = option(kind, &airing, proof, now, timing, &mut dismissed)? else {
@@ -752,6 +786,7 @@ mod tests {
             description: None,
             category: "NFL".into(),
             explicit_end: true,
+            overlap_trimmed: false,
             broadcast: Broadcast::Live,
             fresh_until: Some(START + 360 * 60),
             revision: "generated-revision".into(),

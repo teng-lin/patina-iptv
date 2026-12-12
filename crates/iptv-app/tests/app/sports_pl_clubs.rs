@@ -334,6 +334,21 @@ fn a_reminder_moves_with_the_fixture_and_is_cancelled_when_the_time_is_lost() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
+    check_postponed_reminder(home, || iptv_app::move_generated_club_fixture(None));
+}
+
+#[test]
+fn a_postponement_with_an_original_date_cancels_the_reminder() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    check_postponed_reminder(home, iptv_app::postpone_generated_club_fixture);
+}
+
+fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
+    let scenario = PremierLeagueScenario::ClubRows;
     let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
@@ -352,10 +367,11 @@ fn a_reminder_moves_with_the_fixture_and_is_cancelled_when_the_time_is_lost() {
     let moved = app.wait_for("text:/Reminder set · .*8:20 AM/");
     assert!(moved.is_ok(), "moved reminder: {:?}", sports_text(app));
 
-    iptv_app::move_generated_club_fixture(None);
+    postpone();
     step(app.fast_forward(Duration::from_secs(16 * 60)));
     step(app.press("role:button[Update guide]"));
     step(app.wait_for("text:Reminder cancelled · Time to be announced"));
+    step(app.wait_for("text:Postponed · New date pending"));
     step(
         app.wait_outside("obsolete reminder removed from storage", WAIT, || {
             open_database(&fixture.path)

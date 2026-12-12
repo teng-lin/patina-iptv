@@ -987,12 +987,20 @@ impl SportsStore {
     /// Current coverage and channel facts shared by the selected event and its row.
     pub(crate) fn channel_facts(self, key: &EventKey, order: ChoiceOrder) -> ChannelFacts {
         let candidates = self.candidate_count(key);
-        let schedule_only = self.schedule_only(key);
+        let event = self.event(key);
+        let live = event
+            .as_ref()
+            .is_some_and(|event| event.status == EventStatus::Live);
+        let now = self.now();
         let first = (order == ChoiceOrder::PANEL)
             .then(|| {
                 self.preferred_live_choice(key)
                     .filter(|choice| self.offers_watch_question(choice))
-                    .or_else(|| self.channel_rows(key).into_iter().next())
+                    .or_else(|| {
+                        self.channel_rows(key)
+                            .into_iter()
+                            .find(|choice| !live || choice.option.airing.contains(now))
+                    })
             })
             .flatten()
             .map(|choice| {
@@ -1006,7 +1014,7 @@ impl SportsStore {
             });
         ChannelFacts {
             candidates,
-            schedule_only,
+            notice: event.as_ref().and_then(|event| self.channel_notice(event)),
             first,
             finished: self.finished_row_text(key),
         }
@@ -1021,6 +1029,9 @@ impl SportsStore {
             let next = self
                 .next_game(absence)
                 .map(|event| self.club_next_game_text(absence, &event));
+            if next.is_none() && self.club_fixture_postponed(absence) {
+                return crate::kit::sports_words::postponed_pending().to_owned();
+            }
             let has_cup = self.cup_airing(absence).is_some();
             let certified = self.certified_club_week(absence);
             return match (next, has_cup, certified) {
@@ -1133,6 +1144,22 @@ impl SportsStore {
             ],
         );
         Some((label, cup.airing.contains(self.now())))
+    }
+
+    fn club_fixture_postponed(self, absence: &Absence) -> bool {
+        let now = self.now();
+        self.snapshot.with(|snapshot| {
+            snapshot.guide_events().any(|event| {
+                event.league == absence.league
+                    && event.status == EventStatus::Postponed
+                    && snapshot.fresh_fixture_events.contains(&event.key)
+                    && event.interval.is_none_or(|game| game.end() > now)
+                    && event
+                        .participants
+                        .iter()
+                        .any(|team| schedule_team_key(&event.league, team) == absence.team.key)
+            })
+        })
     }
 
     fn next_game(self, absence: &Absence) -> Option<Event> {

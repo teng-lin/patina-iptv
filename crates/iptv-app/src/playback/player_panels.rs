@@ -135,6 +135,9 @@ pub fn layer(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement
     let cards = move || shown.get() == Shown::Card;
     let controls = move || shown.get() == Shown::Controls;
     let any_overlay = hooks.any_overlay_open.clone();
+    let unverified_badge = hooks.unverified_badge.clone();
+    let badge = computed(move || if banner() { None } else { unverified_badge() });
+    let hide_top_bar = move || banner() || (hidden() && !badge.with(Option::is_some));
     let recorded_a = hooks.recorded_info.clone();
     let vod_a = hooks.vod_active.clone();
     let recorded_b = hooks.recorded_info.clone();
@@ -149,15 +152,21 @@ pub fn layer(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement
         .px(px(32.0))
         .pb(px(24.0))
         .test_id("player-panels")
-        .accessibility_elements_hidden(move || hidden() || any_overlay())
-        .opacity(move || if hidden() { 0.0_f32 } else { 1.0 })
+        .accessibility_elements_hidden(move || {
+            (hidden() && badge.with(Option::is_none)) || any_overlay()
+        })
+        .opacity(move || {
+            if hidden() && badge.with(Option::is_none) {
+                0.0_f32
+            } else {
+                1.0
+            }
+        })
         .pointer_events(move || events(hidden(), PointerEvents::BoxNone))
-        // The banner is compact: no top bar over it.
         .child(
-            top_bar(store, kit, panel)
-                .test_id("player-top-bar")
-                .accessibility_elements_hidden(banner)
-                .opacity(move || if banner() { 0.0_f32 } else { 1.0 }),
+            top_bar(store, kit, panel, hidden, badge)
+                .accessibility_elements_hidden(hide_top_bar)
+                .opacity(move || if hide_top_bar() { 0.0_f32 } else { 1.0 }),
         )
         .child(view().flex_1().pointer_events(PointerEvents::None))
         .child(
@@ -212,7 +221,46 @@ pub fn layer(store: PanelsStore, kit: Kit, touch: TouchHook) -> impl IntoElement
 
 /// The playing channel's group at the left; live state, sleep timer, date
 /// and time at the right.
-fn top_bar(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
+fn top_bar(
+    store: PanelsStore,
+    kit: Kit,
+    panel: impl Fn() -> Rgba + Copy + 'static,
+    badge_only: impl Fn() -> bool + Copy + 'static,
+    badge: Memo<Option<String>>,
+) -> View {
+    view()
+        .test_id("player-top-bar")
+        .mt(px(16.0))
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(14.0))
+        .px(move || px(if badge_only() { 0.0 } else { 20.0 }))
+        .py(move || px(if badge_only() { 0.0 } else { 10.0 }))
+        .rounded(px(RADIUS_LARGE))
+        .bg(move || if badge_only() { tint(0, 0) } else { panel() })
+        .child(
+            top_bar_details(store, kit)
+                .accessibility_elements_hidden(badge_only)
+                .opacity(move || if badge_only() { 0.0_f32 } else { 1.0 }),
+        )
+        .child(when(
+            move || badge.with(Option::is_some),
+            move || {
+                text(move || badge.get().unwrap_or_default())
+                    .test_id("game-unverified-tag")
+                    .flex_shrink_0()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(RADIUS))
+                    .bg(panel)
+                    .text_size(move || crate::kit::scale::tv_hint_size(px(OSD_DETAIL)))
+                    .text_color(rgb(WHITE))
+            },
+        ))
+}
+
+fn top_bar_details(store: PanelsStore, kit: Kit) -> View {
     let hooks = store.hooks();
     let is_paused = hooks.is_paused.clone();
     let live = move || !is_paused();
@@ -229,14 +277,11 @@ fn top_bar(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'stat
     let catalog = hooks.catalog.clone();
     let focus_now = hooks.focus_now.clone();
     view()
-        .mt(px(16.0))
+        .flex_1()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap(px(14.0))
-        .px(px(20.0))
-        .py(px(10.0))
-        .rounded(px(RADIUS_LARGE))
-        .bg(panel)
         .child(
             text(move || {
                 guide_data_group();

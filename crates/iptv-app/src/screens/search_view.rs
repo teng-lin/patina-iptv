@@ -5,14 +5,14 @@
 //! `Ui`, no `WindowSet`, and no direct runtime/settings access.
 
 use iptv_core::guide::Airing;
-use iptv_presentation::search::{Focus, Phase, ResultId, SearchAction, Tab};
+use iptv_presentation::search::{Focus, Phase, ResultId, SearchAction, SportsWatch, Tab};
 use iptv_search::ProgramHit;
 use nsh_base::input;
 use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CAPTION, CONDENSED, SANS};
+use crate::kit::fonts::{CAPTION, CONDENSED, LIST_ITEM, SANS, text_size_to_fit, text_width};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::list_rows::{self, Mark, ROW, ROW_TWO};
 use crate::kit::scale::Scale;
@@ -88,13 +88,17 @@ fn screen(
             .unwrap_or(true)
     });
     ui_kit::screen_kit(kit, size)
+        .bottom(move || {
+            let sports = store.read_screen(|s| s.state.tab() == Tab::Sports) == Some(true);
+            px(sports_keyboard_inset(sports, keyboard_height().0))
+        })
         .style_when(move || compact_header(size), move |s| s.px(size.px(16.0)))
         .test_id("search-screen")
         .accessibility_elements_hidden(covered)
         .child(header(store, kit, touch, size))
         .child(ui_kit::caption(size, move || hint(store, kit)))
         .child(
-            view().flex_1().child(
+            view().flex_1().min_h(px(0.0)).child(
                 when(move || idle.get(), move || history(store, kit, touch, size))
                     .otherwise(move || results(store, kit, touch, size)),
             ),
@@ -384,6 +388,7 @@ fn status(store: SearchStore) -> String {
 
 fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
     let list = element_ref();
+    let list_height = signal(0.0_f32);
     let count = move || {
         store
             .read_screen(|s| s.state.count(s.state.tab()))
@@ -395,7 +400,9 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             .find(|&i| store.result_at(i).map(|r| Focus::Result(r.0)).as_ref() == Some(&focus))
     });
     effect(move || {
+        let sports = store.read_screen(|s| s.state.tab() == Tab::Sports) == Some(true);
         if let Some(i) = focused_index.get()
+            && (!sports || list_height.get() > 0.0)
             && kit.keys_shown()
         {
             list.scroll_to_index(i as u32, percentage(0.5), px(0.0), false);
@@ -403,6 +410,7 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
     });
     view()
         .flex_1()
+        .min_h(px(0.0))
         .gap(move || size.px(8.0))
         .child(
             view()
@@ -456,6 +464,8 @@ fn results(store: SearchStore, kit: Kit, touch: TouchHook, size: Scale) -> impl 
             })
             .estimated_item_size(list_rows::pitch(size, ROW_TWO))
             .element_ref(&list)
+            .on_layout(move |bounds: &Bounds<Points>| list_height.set(bounds.size.height.0))
+            .min_h(px(0.0))
             .flex_1(),
         )
 }
@@ -470,6 +480,8 @@ fn result_row(
 ) -> impl IntoElement {
     let item = move || store.result_at(at.index());
     let sports = move || store.sports_result_at(at.index());
+    let is_sports = move || matches!(item(), Some((ResultId::Sports(_), _)));
+    let title_width = signal(0.0_f32);
     let family = move || match item() {
         Some((_, Some(_))) => CONDENSED,
         _ => SANS,
@@ -479,9 +491,11 @@ fn result_row(
     let line1 = move || match item() {
         Some((ResultId::Sports(_), _)) => sports()
             .map(|hit| {
-                hit.event_label
-                    .clone()
-                    .unwrap_or_else(|| crate::kit::sports_words::sport_title(&hit.event))
+                crate::kit::sports_fit::full_title(
+                    &hit.event,
+                    &hit.roles,
+                    hit.event_label.as_deref(),
+                )
             })
             .unwrap_or_default(),
         Some((ResultId::Channel(id), _)) => store
@@ -491,17 +505,36 @@ fn result_row(
         Some((_, Some(h))) => iptv_epg::fold_superscripts(&h.title).into_owned(),
         _ => String::new(),
     };
+    let visible_title = computed(move || {
+        let width = title_width.get();
+        if width > 0.0
+            && let Some(hit) = sports()
+            && hit.event.matchup(&hit.roles).display_pair().is_some()
+        {
+            let measure = text_width(size, LIST_ITEM, SANS, 400);
+            return iptv_presentation::sports::fit_matchup(
+                hit.event.matchup(&hit.roles),
+                true,
+                |text| text.lines().all(|line| measure(line) <= width),
+            );
+        }
+        line1()
+    });
     let line2 = move || match item() {
         Some((ResultId::Sports(_), _)) => sports()
             .map(|hit| {
-                format!(
-                    "{} · {}",
-                    crate::kit::sports_words::league_name(&hit.event.league),
-                    crate::kit::sports_words::event_time_for_league(
-                        &hit.event,
-                        iptv_presentation::sports::Scores::Hidden
-                    )
-                )
+                let league = crate::kit::sports_words::league_name(&hit.event.league);
+                let time = crate::kit::sports_words::event_time_for_league(
+                    &hit.event,
+                    iptv_presentation::sports::Scores::Hidden,
+                );
+                match sports_watch_label(hit.watch) {
+                    Some(watch) if hit.event.status == iptv_core::sports::EventStatus::Final => {
+                        format!("{league} · {time} · {watch}")
+                    }
+                    Some(watch) => format!("{watch} · {league} · {time}"),
+                    None => format!("{league} · {time}"),
+                }
             })
             .unwrap_or_default(),
         Some((ResultId::Channel(id), _))
@@ -515,18 +548,16 @@ fn result_row(
         _ => String::new(),
     };
     let marker = move || match item() {
-        Some((ResultId::Sports(_), _)) => sports().map_or_else(String::new, |hit| {
-            hit.watch
-                .map_or_else(
-                    || tr("Not on your channels"),
-                    crate::kit::sports_words::watch_label,
-                )
-                .to_owned()
-        }),
         Some((_, Some(h))) => badge(&h),
         _ => String::new(),
     };
     list_rows::row(size, ROW_TWO, mark)
+        .style_when(is_sports, move |style| {
+            let pitch = list_rows::pitch(size, ROW_TWO);
+            style
+                .h(nsh_core::geometry::auto())
+                .min_h(move || px(pitch().0 - 2.0 * size.whole(list_rows::GAP)))
+        })
         .test_id("search-result")
         .role(AccessibilityRole::Button)
         .accessible(true)
@@ -549,22 +580,65 @@ fn result_row(
         .child(
             view()
                 .flex_1()
+                .min_w(px(0.0))
+                .on_layout(move |bounds: &Bounds<Points>| title_width.set(bounds.size.width.0))
                 .accessibility_elements_hidden(true)
                 .child(
-                    list_rows::name(size, line1)
+                    list_rows::name(size, move || visible_title.get())
                         .font_family(family)
+                        .number_of_lines(move || if is_sports() { 2_u32 } else { 1 })
+                        .text_size(move || {
+                            if sports().is_some_and(|hit| hit.event.participants.len() == 2) {
+                                visible_title.with(|text| {
+                                    text_size_to_fit(
+                                        size,
+                                        LIST_ITEM,
+                                        SANS,
+                                        400,
+                                        text,
+                                        title_width.get(),
+                                    )
+                                })
+                            } else {
+                                size.text_px(LIST_ITEM)
+                            }
+                        })
                         .text_color(move || mark().text()),
                 )
-                .child(list_rows::second(size, line2, SANS).text_color(move || mark().secondary())),
+                .child(
+                    list_rows::second(size, line2, SANS)
+                        .number_of_lines(move || if is_sports() { 2_u32 } else { 1 })
+                        .text_color(move || mark().secondary()),
+                ),
         )
-        .child(
-            list_rows::small(size, marker, CAPTION)
-                .accessibility_elements_hidden(true)
-                .text_color(move || match item() {
-                    Some((_, Some(h))) if h.airing == Airing::Live && mark() != Mark::Focused => {
-                        rgb(kit.with_theme(|t| t.accent.light))
-                    }
-                    _ => mark().secondary(),
-                }),
-        )
+        .child(when(
+            move || !is_sports(),
+            move || {
+                list_rows::small(size, marker, CAPTION)
+                    .accessibility_elements_hidden(true)
+                    .text_color(move || match item() {
+                        Some((_, Some(h)))
+                            if h.airing == Airing::Live && mark() != Mark::Focused =>
+                        {
+                            rgb(kit.with_theme(|t| t.accent.light))
+                        }
+                        _ => mark().secondary(),
+                    })
+            },
+        ))
+}
+
+fn sports_watch_label(watch: SportsWatch) -> Option<&'static str> {
+    Some(match watch {
+        SportsWatch::Unlisted => tr("Not on your channels"),
+        SportsWatch::Unverified(watch) => crate::kit::sports_words::watch_label(watch),
+        SportsWatch::Live => tr("Watch live"),
+        SportsWatch::Replay => tr("Replay available"),
+        SportsWatch::Aired => tr("Previously aired"),
+        SportsWatch::Upcoming => return None,
+    })
+}
+
+fn sports_keyboard_inset(sports: bool, keyboard: f32) -> f32 {
+    if sports { keyboard.max(0.0) } else { 0.0 }
 }

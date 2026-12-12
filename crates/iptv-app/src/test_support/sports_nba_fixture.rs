@@ -188,6 +188,7 @@ fn record(game: &Game, now: i64, status: EventStatus, scores: Option<[u16; 2]>) 
                     key: TeamKey(format!("nba:{slug}")),
                     name: name.into(),
                     initials: initials.into(),
+                    short_name: None,
                 })
                 .into(),
             interval: Interval::new(start, start + 120 * MINUTE),

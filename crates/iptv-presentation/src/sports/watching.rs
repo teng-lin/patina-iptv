@@ -38,6 +38,8 @@ pub struct GameOnScreen {
     pub event: EventKey,
     /// The matchup, "Northport – Lake City".
     pub title: String,
+    /// Both team identifiers when the matchup has them, in display order.
+    pub codes: Option<[String; 2]>,
     /// The channel's name or its score-free channel label.
     pub channel: String,
     /// How sure Patina is that the channel shows it.
@@ -79,6 +81,8 @@ pub struct LiveGames {
     pub games: Vec<LiveGame>,
     /// Live games no channel of the viewer's lists.
     pub elsewhere: usize,
+    /// Wording for the unavailable games, using the shared noun for a mixed slate.
+    pub elsewhere_noun: iptv_core::sports::leagues::GameNoun,
 }
 
 pub use iptv_core::sports::looks_scored;

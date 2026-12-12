@@ -287,7 +287,11 @@ impl Runtime {
                 ReminderPolicy::for_league(&event.league.0).cancel_when_time_unknown
                     && snapshot.fresh_fixture_event_keys().contains(&event.key)
                     && (event.interval.is_none()
-                        || event.status == iptv_core::sports::EventStatus::Canceled)
+                        || matches!(
+                            event.status,
+                            iptv_core::sports::EventStatus::Canceled
+                                | iptv_core::sports::EventStatus::Postponed
+                        ))
             })
             .map(|event| event.key.clone())
             .collect();

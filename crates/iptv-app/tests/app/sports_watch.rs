@@ -16,16 +16,20 @@ use crate::{
 };
 
 macro_rules! sports_home {
-    () => {{
+    ($($fixtures:literal)?) => {{
         fn here() {}
         crate::isolated::run_with_env(
             std::any::type_name_of_val(&here),
-            &[("PATINA_SPORTS_HUB", "1")],
+            &[
+                ("PATINA_SPORTS_HUB", "1"),
+                $(("PATINA_TEST_SPORTS_FIXTURES", $fixtures),)?
+            ],
         )
     }};
 }
 
 const OTHER_GAME: &str = "Red Valley – Summit";
+const OTHER_GUIDE_TITLE: &str = "Red Valley vs Summit";
 
 #[path = "sports_state_regressions.rs"]
 mod regressions;
@@ -35,14 +39,13 @@ mod regressions;
 /// lacks its live marker and nothing verifies that it shows the game.
 fn two_live_games(now: i64, verified: bool) -> String {
     let now = now.div_euclid(60) * 60;
-    let title = "Red Valley vs Summit";
     let later = format!(
         "start=\"{}\" stop=\"{}\"><title>Northport vs Summit</title><category>NBA</category><live/>",
         iptv_epg::format_xmltv_time(now + 3_600),
         iptv_epg::format_xmltv_time(now + 9_000)
     );
     let live = format!(
-        "start=\"{}\" stop=\"{}\"><title>{title}</title><category>NBA</category>{}",
+        "start=\"{}\" stop=\"{}\"><title>{OTHER_GUIDE_TITLE}</title><category>NBA</category>{}",
         iptv_epg::format_xmltv_time(now - 1_800),
         iptv_epg::format_xmltv_time(now + 3_600),
         if verified { "<live/>" } else { "" }
@@ -283,6 +286,224 @@ fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
 }
 
 #[test]
+fn strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tv() {
+    let Some(home) = sports_home!("1") else {
+        return;
+    };
+    check_strip_channels(home, nsh_core::platform::Idiom::Tv);
+}
+
+#[test]
+fn strip_keeps_channel_suffixes_and_names_the_focused_feed_on_tablet() {
+    let Some(home) = sports_home!("1") else {
+        return;
+    };
+    check_strip_channels(home, nsh_core::platform::Idiom::Pad);
+}
+
+fn check_strip_channels(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    use std::fmt::Write as _;
+
+    use iptv_providers::{SecretUrl, model::ContentKind};
+    use iptv_settings::{Settings, Value};
+    use iptv_store_sqlite::GuideSource;
+    use nsh_core::{
+        ApproxTextEngine, EllipsizeMode, Size, TextEngine, platform::Idiom, prelude::px,
+    };
+
+    const LONG_CHANNEL: &str = "Pinnacle Network International Football Main Event HD Multi-Audio";
+    const COUNT: &str =
+        "Live games, then recently watched · 1 more live game isn't on your channels";
+    const SHORT_COUNT: &str = "1 more not on your channels";
+
+    let server = streams();
+    let now = crate::support::now();
+    let guide = home.path().join("strip.xml");
+    // The fixture for Northport – Lake City is live with no channel.
+    let guide_xml = two_live_games(now, true).replace(
+        "<title>Northport vs Lake City</title><category>NBA</category>",
+        "<title>Bayview vs Milltown</title><category>NBA</category>",
+    );
+    std::fs::write(&guide, guide_xml).unwrap();
+    let names = (1..=6)
+        .map(|n| format!("Matchday Extra {n} HD"))
+        .collect::<Vec<_>>();
+    let url = server.url("/a.m3u8");
+    let mut playlist = format!("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Local A\n{url}\n");
+    let lineup = [('b', names[0].as_str()), ('c', LONG_CHANNEL)]
+        .into_iter()
+        .chain(('d'..='h').zip(names[1..].iter().map(String::as_str)));
+    for (id, name) in lineup {
+        writeln!(
+            playlist,
+            "#EXTINF:-1 tvg-id=\"{id}\",{name}\n{url}?feed={id}"
+        )
+        .unwrap();
+    }
+    let mut settings = Settings::new();
+    for key in ["general.resume_last_channel", "guide.autoplay"] {
+        settings.set(key, Value::Bool(false)).unwrap();
+    }
+    settings
+        .set("guide.espn_fixtures", Value::Bool(true))
+        .unwrap();
+    let mut fixture = crate::personalization::launch_playlist(
+        home,
+        settings,
+        true,
+        &playlist,
+        |path, source| {
+            let mut store = crate::isolated::open_database(path).unwrap();
+            store
+                .set_guide_sources(
+                    source,
+                    &[GuideSource {
+                        feed: iptv_epg::FeedId(408),
+                        provider_index: None,
+                        url: SecretUrl::new(guide.to_string_lossy()),
+                        name: Some("Generated strip guide".into()),
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+            let lineup = iptv_providers::m3u::parse_m3u(&playlist);
+            for channel in &lineup.channels.items[3..] {
+                store
+                    .record_watch(source, &channel.id, ContentKind::Live, now, None)
+                    .unwrap();
+            }
+        },
+        |config| {
+            config.environment.idiom = idiom;
+            config.environment.os = nsh_core::platform::Os::Android;
+            config.viewport = if idiom == Idiom::Pad {
+                Size::new(px(740.0), px(900.0))
+            } else {
+                Size::new(px(960.0), px(540.0))
+            };
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    step(app.wait_for_within("id:guide-row >> text:/Bayview vs Milltown/", WAIT));
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
+    if idiom == Idiom::Pad {
+        step(app.press("role:button[More options for Bayview – Milltown]"));
+    } else {
+        step(app.long_press("id:sports-timeline >> role:cell[/^Bayview – Milltown/] >> nth=0"));
+    }
+    let opens = iptv_app::player_opens(0);
+    step(app.press(&format!("id:menu-panel >> role:menuitem[/^{} /]", names[0])));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    if idiom == Idiom::Pad {
+        step(app.press("label:Video"));
+    }
+    open_live_games(app);
+    wait_text(app, "recent-strip-game-matchup", OTHER_GAME);
+    step(
+        app.wait_until("the unwatchable games count", WAIT, |screen| {
+            has_text(screen, "recent-strip-games-summary", COUNT)
+                || has_text(screen, "recent-strip-games-summary", SHORT_COUNT)
+        }),
+    );
+
+    let font = ApproxTextEngine;
+    for scale in [1.3, 1.0] {
+        step(app.set_environment("strip font scale", |env| env.font_scale = scale));
+        let nodes = app.screen().layout_nodes();
+        for (index, name) in names.iter().enumerate() {
+            let card_id = if index == 0 {
+                "recent-strip-game"
+            } else {
+                "recent-strip-channel"
+            };
+            let label = nodes
+                .iter()
+                .find_map(|node| {
+                    let text = node.text.as_ref()?;
+                    (text.text.text == name.as_str()
+                        && nodes.iter().any(|parent| {
+                            parent.id == node.parent && parent.test_id.as_deref() == Some(card_id)
+                        }))
+                    .then_some(text)
+                })
+                .unwrap_or_else(|| panic!("missing {card_id} label {name} at {scale}"));
+            let natural = font.measure(&font.prepare(&label.text), None);
+            assert!(
+                natural.width > label.content.size.width,
+                "{name} should need an ellipsis"
+            );
+            assert_eq!(label.text.max_lines, 1);
+            assert_eq!(
+                label.text.ellipsize,
+                EllipsizeMode::Middle,
+                "{name} must retain its suffix"
+            );
+            // The six names share their prefix. Each one has space for its
+            // distinct ending in the retained half of a middle ellipsis.
+            let suffix = format!("{} HD", index + 1);
+            assert!(name.ends_with(&suffix));
+            let glyph = natural.width.0 / name.chars().count() as f32;
+            assert!(glyph * (2 * suffix.len() + 1) as f32 <= label.content.size.width.0);
+        }
+        let strip = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip"))
+            .unwrap();
+        let count = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip-games-summary"))
+            .and_then(|node| node.text.as_ref())
+            .expect("the unwatchable games count");
+        assert!(matches!(count.text.text.as_ref(), COUNT | SHORT_COUNT));
+        let count_size = font.measure(&font.prepare(&count.text), None);
+        assert!(
+            count_size.width <= count.content.size.width + px(1.0),
+            "{idiom:?} at {scale} cuts the count: {count_size:?} in {:?}",
+            count.content
+        );
+        assert!(count_size.height <= count.content.size.height + px(1.0));
+        assert!(count.content.is_contained_within(&strip.bounds));
+
+        let focused = nodes
+            .iter()
+            .find_map(|node| {
+                let text = node.text.as_ref()?;
+                (node.test_id.as_deref() == Some("recent-strip-focused-channel")
+                    && text.text.text == LONG_CHANNEL)
+                    .then_some(text)
+            })
+            .expect("focused game's full channel name in the strip heading");
+        let focused_size = font.measure(&font.prepare(&focused.text), None);
+        assert!(focused.content.size.width.0 > 0.0);
+        assert!(focused_size.width > focused.content.size.width);
+        assert_eq!(focused.text.ellipsize, EllipsizeMode::Middle);
+        assert_eq!(focused.text.max_lines, 1);
+        assert!(focused_size.height <= focused.content.size.height + px(1.0));
+        assert!(focused.content.is_contained_within(&strip.bounds));
+        assert!(!focused.content.intersects(&count.content));
+    }
+
+    if idiom == Idiom::Pad {
+        // At this width the full count fits by itself, but the gap leaves
+        // too little room to draw the focused channel's ellipsis.
+        wait_text(app, "recent-strip-games-summary", COUNT);
+        step(app.set_viewport(Size::new(px(612.0), px(900.0))));
+        assert_eq!(texts(app, "recent-strip-games-summary"), [SHORT_COUNT]);
+        let nodes = app.screen().layout_nodes();
+        let channel = nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some("recent-strip-focused-channel"))
+            .and_then(|node| node.text.as_ref())
+            .expect("the focused feed in the narrow header");
+        assert!(channel.content.size.width > px(40.0));
+    }
+}
+
+#[test]
 fn live_games_switch_games_and_right_and_back_return_with_the_game() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
@@ -295,7 +516,7 @@ fn live_games_switch_games_and_right_and_back_return_with_the_game() {
     assert!(has_text(
         app.screen(),
         "player-banner-where",
-        "Live · Local B · On your channels"
+        "Live · On your channels"
     ));
 
     let banner_hint = texts(app, "player-banner-hint");
@@ -549,7 +770,8 @@ fn the_multiview_grid_hides_the_game_question_after_the_picker_closes() {
     let server = streams();
     let mut fixture = launch(&server, home, false, &[]);
     let app = &mut fixture.app;
-    ask_about_summit(app);
+    let speech = record_announcements(app);
+    start_summit_before_ready(app);
     step(app.press_key("m"));
     step(app.wait_for("id:play-bar-layer"));
     if !app.screen().matches("id:play-bar-multiview").unwrap() {
@@ -560,6 +782,17 @@ fn the_multiview_grid_hides_the_game_question_after_the_picker_closes() {
     step(app.back());
     step(app.wait_for_gone("id:multiview-picker", WAIT));
     step(app.wait_for("id:multiview-ui"));
+    crate::cov_data_player::send(app, "state", serde_json::json!({"state": "ready"}));
+    speech.wait(
+        app,
+        "the game was admitted while multiview was open",
+        WAIT,
+        |texts| {
+            texts
+                .iter()
+                .any(|text| text.starts_with("Now playing Red Valley versus Summit on "))
+        },
+    );
     assert!(!app.screen().matches("id:game-check").unwrap());
 }
 
@@ -685,7 +918,8 @@ fn a_covered_game_question_is_announced_when_it_becomes_visible() {
         contains_question,
     );
 
-    open_channels(app);
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-card >> text:Red Valley – Summit"));
     step(app.wait_for_gone("id:game-check", WAIT));
     step(app.back());
     step(app.wait_for("id:game-check"));
@@ -732,7 +966,7 @@ fn play_locked_summit(app: &mut Headless) {
     ask_about_summit(app);
     step(app.back());
     step(app.wait_for_gone("id:game-check", WAIT));
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
 }
 
 fn leave_summit_and_try_right(app: &mut Headless) -> u64 {
@@ -754,10 +988,9 @@ fn resume_summit_after_pin(app: &mut Headless, before: u64) {
     unlock(app);
     step(app.wait_for_gone(PIN_PROMPT, WAIT));
     wait_open(app, before);
-    // The corner tag only appears over full-screen video. Returning via
-    // Right keeps the unverified game without reopening its question.
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    // Returning via Right keeps the unverified game without asking again.
     wait_text(app, "player-banner-game", OTHER_GAME);
+    wait_text(app, "player-banner-where", "Live · Not verified");
     assert!(!app.screen().matches("id:game-check").unwrap());
 }
 
@@ -851,13 +1084,19 @@ fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
     wait_open(app, opens);
     step(app.wait_for("id:game-check >> text:Is this Red Valley – Summit?"));
     let status = font(app, "id:game-check >> text:Local C · Not verified");
-    let explanation = font(app, "id:game-check >> text:/^This channel's guide says/");
+    let explanation = font(
+        app,
+        "id:game-check-explanation >> text:/^The guide names the matchup/",
+    );
 
     step(app.back());
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
-    let tag = font(app, "id:game-unverified-tag >> text:Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
+    let tag = font(
+        app,
+        "id:player-top-bar >> id:game-unverified-tag >> text:Not verified",
+    );
     step(app.press_key("i"));
-    wait_text(app, "player-card-game", "Live · Local C · Not verified");
+    wait_text(app, "player-card-game", "Live");
     step(app.press_key("i"));
     wait_text(app, "menu-title", OTHER_GAME);
     step(app.wait_for("id:menu-hint"));
@@ -1023,7 +1262,7 @@ fn a_stray_ok_on_the_unverified_game_card_saves_nothing() {
     // video keeps playing and the tag stays.
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:game-check", WAIT));
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
     assert_eq!(iptv_app::player_opens(0), opens);
     assert!(
         app.screen()
@@ -1032,7 +1271,7 @@ fn a_stray_ok_on_the_unverified_game_card_saves_nothing() {
             .is_some()
     );
     step(app.press_key("i"));
-    wait_text(app, "player-card-game", "Live · Local C · Not verified");
+    wait_text(app, "player-card-game", "Live");
 }
 
 #[test]
@@ -1069,7 +1308,7 @@ fn a_third_info_press_closes_sports_program_details() {
     let app = &mut fixture.app;
     watch_from_the_hub(app);
     step(app.press_key("i"));
-    wait_text(app, "player-card-game", "Live · Local B · On your channels");
+    wait_text(app, "player-card-game", "Live · On your channels");
     step(app.press_key("i"));
     wait_text(app, "menu-title", CURRENT_GAME);
     step(app.press_key("i"));
@@ -1133,9 +1372,15 @@ fn back_hides_the_unverified_game_card_and_keeps_the_tag() {
     let opens = ask_about_summit(app);
     step(app.back());
     step(app.wait_for_gone("id:game-check", WAIT));
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
     assert!(!app.screen().matches("id:sports-screen").unwrap());
     assert_eq!(iptv_app::player_opens(0), opens);
+
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-play-pause"));
+    step(app.press("id:play-bar-play-pause"));
+    step(app.wait_for("id:play-bar-layer >> text:PAUSED"));
+    step(app.wait_for("id:play-bar-layer >> text:NOT VERIFIED"));
 }
 
 #[test]
@@ -1155,7 +1400,7 @@ fn yes_saves_the_game_on_this_tv_with_undo() {
     assert_eq!(iptv_app::player_opens(0), opens, "the video keeps playing");
     // Undo takes the answer back.
     step(app.press("role:button[Undo]"));
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
 }
 
 #[test]
@@ -1231,11 +1476,7 @@ fn program_details_open_the_game_panel_where_channel_options_take_a_yes_back() {
     step(app.press_key("enter"));
     step(app.wait_for_gone("id:game-check", WAIT));
     step(app.press_key("i"));
-    wait_text(
-        app,
-        "player-card-game",
-        "Live · Local C · Confirmed on this TV",
-    );
+    wait_text(app, "player-card-game", "Live · Confirmed on this TV");
     step(app.press_key("i"));
     wait_text(app, "menu-title", OTHER_GAME);
     let confirmed = "id:menu-panel >> role:menuitem[/^Local C.*Confirmed by you$/]";
@@ -1310,7 +1551,7 @@ fn a_channel_reached_another_way_drops_its_unverified_game() {
     ask_about_summit(app);
     step(app.back());
     step(app.wait_for_gone("id:game-check", WAIT));
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
     // Right: the verified game on Local B, as a game.
     let opens = iptv_app::player_opens(0);
     step(app.press_key("right"));
@@ -1321,7 +1562,7 @@ fn a_channel_reached_another_way_drops_its_unverified_game() {
     let opens = iptv_app::player_opens(0);
     step(app.press_key("right"));
     wait_open(app, opens);
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "player-banner-where", "Live · Not verified");
     assert!(!app.screen().matches("id:game-check").unwrap());
     // Up then Down (Ch+ then Ch−) reaches Local C another way: a channel.
     for key in ["up", "down"] {
@@ -1337,8 +1578,6 @@ fn a_channel_reached_another_way_drops_its_unverified_game() {
     assert!(!app.screen().matches("id:player-banner-game").unwrap());
 }
 
-/// The play bar opened over the card owns the keys: the card steps aside
-/// (its arrows and OK go to the bar) and comes back when the bar closes.
 #[test]
 fn the_play_bar_over_the_card_owns_its_keys() {
     let Some(home) = sports_home!() else { return };
@@ -1357,6 +1596,228 @@ fn the_play_bar_over_the_card_owns_its_keys() {
     step(app.back());
     step(app.wait_for_gone("id:play-bar-live-games", WAIT));
     step(app.wait_for("id:game-check"));
+}
+
+#[test]
+fn the_game_question_keeps_playback_controls_hidden() {
+    use crate::AppHeadlessExt;
+    use nsh_tv::RemoteKey;
+
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    ask_about_summit(app);
+    step(app.remote_tap(RemoteKey::Menu));
+    assert!(app.screen().matches("id:game-check").unwrap());
+    assert!(!app.screen().matches("id:play-bar-layer").unwrap());
+
+    step(app.back());
+    step(app.wait_for_gone("id:game-check", WAIT));
+    step(app.remote_tap(RemoteKey::Menu));
+    step(app.wait_for("id:play-bar-live-games"));
+}
+
+#[test]
+fn portrait_game_question_stacks_answers_and_keeps_the_play_bar_hidden() {
+    use crate::AppHeadlessExt;
+    use nsh_core::{
+        Size,
+        platform::{Idiom, Os},
+        prelude::px,
+    };
+    use nsh_tv::RemoteKey;
+
+    let Some(home) = sports_home!() else { return };
+    iptv_app::use_remote_key_phases();
+    let server = streams();
+    let guide = two_candidates(crate::support::now());
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app: &mut Headless = &mut fixture.app;
+    open_candidate_panel(app);
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:menu-panel >> role:menuitem[/^Local C ·/]"));
+    wait_open(app, opens);
+    step(app.wait_for(&format!("id:game-check >> text:Is this {OTHER_GAME}?")));
+    step(app.set_environment("portrait Android tablet", |env| {
+        env.idiom = Idiom::Pad;
+        env.os = Os::Android;
+        env.font_scale = 1.3;
+    }));
+    step(app.set_viewport(Size::new(px(800.0), px(1280.0))));
+    step(app.press("id:video"));
+    assert!(!app.screen().matches("id:play-bar-layer").unwrap());
+
+    let bounds = |id: &str| {
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| !node.hidden && node.test_id.as_deref() == Some(id))
+            .unwrap()
+            .bounds
+    };
+    let [later, yes, no] = ["game-check-later", "game-check-yes", "game-check-no"].map(bounds);
+    let row = bounds("game-check-buttons");
+    assert!(later.origin.y < yes.origin.y && yes.origin.y < no.origin.y);
+    for answer in [later, yes, no] {
+        assert_eq!(answer.origin.x, row.origin.x);
+        assert_eq!(answer.size.width, row.size.width);
+    }
+
+    for key in [RemoteKey::Down, RemoteKey::Up, RemoteKey::Down] {
+        step(app.remote_tap(key));
+        assert!(!app.screen().matches("id:play-bar-layer").unwrap());
+    }
+    step(app.remote_tap(RemoteKey::Ok));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this device:/"));
+}
+
+#[test]
+fn an_overlapping_guide_listing_explains_the_question_without_repeating_the_matchup() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let now = crate::support::now().div_euclid(60) * 60;
+    let start = iptv_epg::format_xmltv_time(now + 1_800);
+    let stop = iptv_epg::format_xmltv_time(now + 6_000);
+    let overlap = format!(
+        "<programme channel=\"c\" start=\"{start}\" stop=\"{stop}\">\
+         <title>Generated postgame</title></programme>"
+    );
+    let guide = two_live_games(now, true).replace("</tv>", &format!("{overlap}</tv>"));
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app: &mut Headless = &mut fixture.app;
+    ask_about_summit(app);
+    step(app.wait_for("id:game-check >> text:Two guide listings overlap on this channel."));
+    assert!(
+        !app.screen()
+            .matches(&format!("id:game-check >> text:/{OTHER_GUIDE_TITLE}/"))
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_channel_list_retires_the_banner_and_stays_clear_when_playback_changes() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &[]);
+    let app = &mut fixture.app;
+    let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    step(app.press_key("left"));
+    step(app.wait_for("id:channel-list >> text:/Local B/"));
+    step(app.wait_for_gone("id:player-banner-game", WAIT));
+
+    step(app.back());
+    open_live_games(app);
+    step(app.press_key("enter"));
+    step(app.wait_outside("the next game is opening", WAIT, || {
+        iptv_app::player_opens(0) > opens
+    }));
+    step(app.press_key("left"));
+    step(
+        app.wait_until("the channel list has focus", WAIT, |screen| {
+            screen
+                .accessibility(Some("id:channel-list"))
+                .unwrap()
+                .is_some()
+        }),
+    );
+    wait_open(app, opens);
+    step(app.wait_for("id:channel-list >> text:/Local C.*▶/"));
+    assert!(
+        app.screen()
+            .accessibility(Some("id:channel-list"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(!app.screen().matches("id:player-banner").unwrap());
+}
+
+#[test]
+fn sports_info_wraps_the_title_and_lists_the_channel_once() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app = &mut fixture.app;
+    let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    let title = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("player-banner-game"))
+        .unwrap();
+    assert_eq!(title.text.unwrap().text.max_lines, 2);
+    wait_text(app, "player-banner-channel", "Local B");
+    wait_text(app, "player-banner-where", "Live · On your channels");
+
+    open_live_games(app);
+    step(app.press_key("enter"));
+    wait_open(app, opens);
+    step(app.wait_for("id:game-check"));
+    step(app.back());
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-top-bar >> id:game-unverified-tag"));
+    wait_text(app, "player-card-title", OTHER_GAME);
+    assert_eq!(
+        app.screen()
+            .count("id:player-card >> text:/Local C/")
+            .unwrap(),
+        1
+    );
+    let title = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("player-card-title"))
+        .unwrap();
+    assert_eq!(title.text.unwrap().text.max_lines, 2);
+    assert!(
+        !app.screen()
+            .matches("id:player-card >> text:/^Next/")
+            .unwrap()
+    );
+}
+
+#[test]
+fn portrait_sports_play_bar_keeps_live_games_both_team_codes_and_the_channel_number() {
+    use nsh_core::{
+        Size,
+        platform::{Idiom, Os},
+        prelude::px,
+    };
+
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let now = crate::support::now().div_euclid(60) * 60;
+    let start = iptv_epg::format_xmltv_time(now + 3_600);
+    let stop = iptv_epg::format_xmltv_time(now + 7_200);
+    let next = format!(
+        "<programme channel=\"b\" start=\"{start}\" stop=\"{stop}\">\
+         <title>Generated postgame</title></programme>"
+    );
+    let guide = two_live_games(now, true).replace("</tv>", &format!("{next}</tv>"));
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app: &mut Headless = &mut fixture.app;
+    watch_from_the_hub(app);
+    step(app.set_environment("portrait Android tablet", |env| {
+        env.idiom = Idiom::Pad;
+        env.os = Os::Android;
+        env.font_scale = 1.3;
+    }));
+    step(app.set_viewport(Size::new(px(650.0), px(1000.0))));
+    step(app.press("id:video"));
+    wait_text(app, "play-bar-live-games-label", "Live games");
+    assert_eq!(texts(app, "bar-channel-number"), ["2"]);
+    assert_eq!(texts(app, "bar-channel-name"), ["Local B"]);
+    assert_eq!(texts(app, "bar-title"), ["NP · LC"]);
+    assert!(!app.screen().matches("id:bar-next").unwrap());
+
+    step(app.set_viewport(Size::new(px(800.0), px(1280.0))));
+    step(app.wait_for("id:bar-next"));
+    assert!(texts(app, "bar-next")[0].ends_with("Generated postgame"));
+    assert_eq!(texts(app, "bar-channel-number"), ["2"]);
+    assert_eq!(texts(app, "bar-title"), ["NP · LC"]);
 }
 
 /// Stopped, then the same game again on the channel that played last: it
@@ -1544,7 +2005,7 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    step(app.long_press("id:sports-game >> text:Northport – Lake City >> nth=0"));
+    step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City ·/] >> nth=0"));
     let look = "role:menuitem[/^Look for it: Basketball on your channels at /]";
     step(app.wait_for(look));
     // Pointer input focused this fixture. Reopen it with Menu to check remote focus.
@@ -1635,11 +2096,7 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
     step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
     step(app.press_key("i"));
     if !archive {
-        wait_text(
-            app,
-            "player-card-game",
-            "Live · Local B · Confirmed on this TV",
-        );
+        wait_text(app, "player-card-game", "Live · Confirmed on this TV");
     }
     step(app.press_key("i"));
     let answered = "id:menu-panel >> role:menuitem[/^Local B.*Confirmed by you$/]";

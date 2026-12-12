@@ -419,14 +419,15 @@ fn verified_channels_offer_no_answer_to_forget_and_keep_playing() {
     let opens = iptv_app::player_opens(0);
     wait_text(app, "player-banner-game", CURRENT_GAME);
     step(app.press_key("i"));
-    wait_text(app, "player-card-game", "Live · Local B · On your channels");
+    wait_text(app, "player-card-game", "Live · On your channels");
     step(app.press_key("i"));
     wait_text(app, "menu-title", CURRENT_GAME);
     let channel = "id:menu-panel >> role:menuitem[/^Local B.*Verified$/]";
     step(app.wait_for(channel));
     step(app.press_key("m"));
     step(app.wait_for_gone("id:menu-title >> text:Northport – Lake City", WAIT));
-    wait_text(app, "player-card-game", "Live · Local B · On your channels");
+    wait_text(app, "player-card-game", "Live · On your channels");
+    step(app.wait_for("id:player-card >> text:/Local B$/"));
     assert_eq!(iptv_app::player_opens(0), opens);
     assert!(iptv_app::player_has_source(0));
 }
@@ -450,11 +451,7 @@ fn the_playing_tile_names_the_channel_selected_in_details() {
     let opens = iptv_app::player_opens(0);
     step(app.press("id:menu-panel >> role:menuitem[/^Local C/]"));
     wait_open(app, opens);
-    wait_text(
-        app,
-        "player-banner-where",
-        "Live · Local C · On your channels",
-    );
+    wait_text(app, "player-banner-where", "Live · On your channels");
     open_live_games(app);
     assert!(
         app.screen()
@@ -489,7 +486,7 @@ fn right_after_disabling_sports_shows_the_ordinary_channel_banner() {
     let app: &mut Headless = &mut fixture.app;
     ask_about_summit(app);
     step(app.back());
-    wait_text(app, "game-unverified-tag", "Local C · Not verified");
+    wait_text(app, "game-unverified-tag", "Not verified");
     let opens = iptv_app::player_opens(0);
     step(app.press_key("up"));
     step(app.run_for(DELAY));
@@ -829,6 +826,6 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
     }
     step(app.press_key("i"));
     step(app.wait_for("id:player-card >> text:Northport – Lake City"));
-    wait_text(app, "player-card-game", "Live · Local B · On your channels");
+    wait_text(app, "player-card-game", "Live · On your channels");
     assert_eq!(iptv_app::player_opens(0), opens);
 }

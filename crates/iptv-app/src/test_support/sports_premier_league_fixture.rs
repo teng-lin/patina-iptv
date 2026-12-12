@@ -122,10 +122,17 @@ pub(super) fn fixture_provider(
 
 static CLUB_DATE: OnceLock<i64> = OnceLock::new();
 static MOVED_BY: AtomicI64 = AtomicI64::new(0);
+const DATE_REMOVED: i64 = i64::MIN;
+const ORIGINAL_DATE_RETAINED: i64 = i64::MIN + 1;
 
 /// Moves the saved club's fixture in the synthetic club-row scenario.
 pub fn move_generated_club_fixture(seconds: Option<i64>) {
-    MOVED_BY.store(seconds.unwrap_or(i64::MIN), Ordering::SeqCst);
+    MOVED_BY.store(seconds.unwrap_or(DATE_REMOVED), Ordering::SeqCst);
+}
+
+/// Postpones the saved club's fixture while the schedule retains its old kickoff.
+pub fn postpone_generated_club_fixture() {
+    MOVED_BY.store(ORIGINAL_DATE_RETAINED, Ordering::SeqCst);
 }
 
 struct ClubRowsProvider(i64);
@@ -147,8 +154,10 @@ impl FixtureProvider for ClubRowsProvider {
                 .iter_mut()
                 .find(|record| record.event.key.0 == "generated/pl/moved")
             {
-                if moved_by == i64::MIN {
-                    record.event.interval = None;
+                if matches!(moved_by, DATE_REMOVED | ORIGINAL_DATE_RETAINED) {
+                    if moved_by == DATE_REMOVED {
+                        record.event.interval = None;
+                    }
                     record.event.status = Postponed;
                 } else {
                     record.event.interval = record.event.interval.and_then(|game| {

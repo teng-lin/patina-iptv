@@ -353,6 +353,7 @@ struct LocalProof {
     fresh_until: Option<i64>,
     initially_confirmed: bool,
     listing_hidden: bool,
+    overlap_trimmed: bool,
 }
 
 impl LocalProof {
@@ -416,6 +417,13 @@ impl SportsOption {
     /// The reason for offering an unverified guide listing on a scheduled fixture.
     pub fn guide_candidate_reason(&self) -> Option<GuideCandidateReason> {
         self.proof.as_ref()?.fixture.as_ref()?.candidate
+    }
+
+    /// Whether the guide cut this listing short where the next listing starts.
+    pub fn listing_overlaps(&self) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| proof.overlap_trimmed)
     }
 
     /// Scheduled fixture kickoff, or the locally identified game's start.

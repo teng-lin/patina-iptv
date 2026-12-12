@@ -24,7 +24,7 @@ use super::{WHITE, progress};
 /// Estimated single-line header height including vertical padding.
 pub(super) const ESTIMATED_HEIGHT: f32 = 30.0;
 const LIVE_BG: u32 = 0xA93D42;
-/// Minimum viewport width to show the inline "Next" preview.
+/// Minimum viewport width to show the "Next" preview.
 const NEXT_MIN_WIDTH: f32 = 720.0;
 /// Minimum viewport width to show secondary stream quality badges (resolution, fps).
 const QUALITY_MIN_WIDTH: f32 = 480.0;
@@ -32,11 +32,16 @@ const QUALITY_MIN_WIDTH: f32 = 480.0;
 #[derive(Clone, PartialEq, Eq)]
 struct ProgramInfo {
     channel: String,
+    channel_number: Option<u32>,
     title: String,
     next: Option<(String, String)>,
 }
 
-fn program_info(store: PlayBarStore, game: Option<&GameOnScreen>) -> Option<ProgramInfo> {
+fn program_info(
+    store: PlayBarStore,
+    game: Option<&GameOnScreen>,
+    compact: bool,
+) -> Option<ProgramInfo> {
     let hooks = store.hooks();
     if (hooks.on_demand_active)() || (hooks.playing_channel)().is_none() {
         return None;
@@ -62,12 +67,24 @@ fn program_info(store: PlayBarStore, game: Option<&GameOnScreen>) -> Option<Prog
     } else {
         None
     };
+    let number = (hooks.channel_number)(channel);
+    let name = (hooks.channel_name)(channel);
+    let (channel_number, display_channel) = if compact && number.is_some() {
+        let name = if looks_scored(&name) {
+            String::new()
+        } else {
+            name
+        };
+        (number, name)
+    } else {
+        (
+            None,
+            crate::kit::listing_labels::playback_channel(number, &name, channel_label),
+        )
+    };
     Some(ProgramInfo {
-        channel: crate::kit::listing_labels::playback_channel(
-            (hooks.channel_number)(channel),
-            &(hooks.channel_name)(channel),
-            channel_label,
-        ),
+        channel_number,
+        channel: display_channel,
         title: game.map_or_else(
             || {
                 let title = crate::kit::listing_labels::listing(catalog.listing(channel, program));
@@ -88,7 +105,22 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
     // verified shows a grey NOT VERIFIED in LIVE's place.
     let game_hook = hooks.game.clone();
     let game = computed(move || game_hook());
-    let program = computed(move || game.with(|game| program_info(store, game.as_ref())));
+    let compact_game = move || crate::kit::layout::sports_agenda() && game.with(Option::is_some);
+    let program = computed(move || {
+        let compact = compact_game();
+        game.with(|game| program_info(store, game.as_ref(), compact))
+    });
+    let codes = computed(move || {
+        if !compact_game() {
+            return None;
+        }
+        game.with(|game| game.as_ref()?.codes.as_ref().map(|codes| codes.join(" · ")))
+    });
+    let number = computed(move || {
+        program.with(|program| program.as_ref()?.channel_number.map(|n| n.to_string()))
+    });
+    let has_channel_name =
+        move || program.with(|p| p.as_ref().is_some_and(|p| !p.channel.is_empty()));
     let unsure = move || game.with(|g| g.as_ref().is_some_and(|g| g.sure == Sure::Unsure));
     let next = computed(move || program.with(|p| p.as_ref().and_then(|p| p.next.clone())));
     let video_size_a = hooks.video_size.clone();
@@ -99,8 +131,18 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
     let playback_kind = hooks.playback_kind.clone();
     let live = move || !is_paused_live() && playback_kind() == Playback::Live;
     let is_paused_badge = hooks.is_paused.clone();
+    let show_paused_verification = {
+        let is_paused_badge = is_paused_badge.clone();
+        move || is_paused_badge() && unsure() && program.with(Option::is_some)
+    };
     let show_quality = move || {
-        crate::kit::viewport::size().width.0 >= QUALITY_MIN_WIDTH && !crate::kit::scale::phone()
+        let width = crate::kit::viewport::size().width.0;
+        let minimum = if compact_game() {
+            crate::kit::scale::text_room(QUALITY_MIN_WIDTH)
+        } else {
+            QUALITY_MIN_WIDTH
+        };
+        width >= minimum && !crate::kit::scale::phone()
     };
     let show_next = move || {
         next.with(Option::is_some) && crate::kit::viewport::size().width.0 >= NEXT_MIN_WIDTH
@@ -126,7 +168,33 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
         OSD_COMPACT_DETAIL
     };
     let secondary = tint(WHITE, TEXT_SECONDARY_ALPHA);
-    view()
+    let full_title = move || {
+        on_demand_title_b()
+            .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
+            .filter(|title| !title.trim().is_empty())
+            .or_else(|| {
+                (!on_demand_active() && program.with(Option::is_none))
+                    .then(|| playing_channel().map(|ch| channel_name(ch)))
+                    .flatten()
+            })
+            .unwrap_or_default()
+    };
+    let accessible_title = full_title.clone();
+    let next_label = move || {
+        text(move || {
+            next.with(|p| {
+                p.as_ref().map_or_else(String::new, |(time, title)| {
+                    format!("{} {time} · {title}", tr("Next"))
+                })
+            })
+        })
+        .test_id("bar-next")
+        .number_of_lines(1)
+        .text_right()
+        .text_size(px(detail_size))
+        .text_color(secondary)
+    };
+    let row = view()
         .flex_row()
         .items_center()
         .gap(px(8.0))
@@ -140,21 +208,27 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                 .items_center()
                 .gap(px(6.0))
                 .child(when(
-                    move || program.with(Option::is_some),
+                    move || number.with(Option::is_some),
                     move || {
-                        text(move || {
-                            program.with(|p| {
-                                p.as_ref().map_or_else(String::new, |p| p.channel.clone())
-                            })
-                        })
-                        .flex_shrink(2.0)
-                        .min_w(px(0.0))
-                        .max_w(percentage(0.35))
-                        .number_of_lines(1)
-                        .text_size(px(detail_size))
-                        .text_color(secondary)
+                        text(move || number.get().unwrap_or_default())
+                            .test_id("bar-channel-number")
+                            .flex_shrink_0()
+                            .text_size(px(detail_size))
+                            .text_color(secondary)
                     },
                 ))
+                .child(when(has_channel_name, move || {
+                    text(move || {
+                        program.with(|p| p.as_ref().map_or_else(String::new, |p| p.channel.clone()))
+                    })
+                    .test_id("bar-channel-name")
+                    .flex_shrink(2.0)
+                    .min_w(px(0.0))
+                    .max_w(percentage(0.35))
+                    .number_of_lines(1)
+                    .text_size(px(detail_size))
+                    .text_color(secondary)
+                }))
                 .child(when(
                     move || program.with(Option::is_some) && has_title(),
                     move || {
@@ -165,24 +239,21 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                     },
                 ))
                 .child(
-                    text(move || {
-                        on_demand_title_b()
-                            .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
-                            .filter(|title| !title.trim().is_empty())
-                            .or_else(|| {
-                                (!on_demand_active() && program.with(Option::is_none))
-                                    .then(|| playing_channel().map(|ch| channel_name(ch)))
-                                    .flatten()
-                            })
-                            .unwrap_or_default()
-                    })
-                    .test_id("bar-title")
-                    .flex_shrink(1.0)
-                    .min_w(px(0.0))
-                    .number_of_lines(1)
-                    .text_size(px(title_size))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE)),
+                    text(move || codes.get().unwrap_or_else(&full_title))
+                        .test_id("bar-title")
+                        .label(accessible_title)
+                        .flex_shrink(move || -> f32 {
+                            if codes.with(Option::is_some) {
+                                0.0
+                            } else {
+                                1.0
+                            }
+                        })
+                        .min_w(px(0.0))
+                        .number_of_lines(1)
+                        .text_size(px(title_size))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(WHITE)),
                 )
                 .child(when(
                     move || program.with(Option::is_some),
@@ -213,6 +284,9 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                         )
                     },
                 ))
+                .child(when(show_paused_verification, move || {
+                    badge(|| tr("NOT VERIFIED").to_owned(), quality_bg)
+                }))
                 .child(when(
                     move || show_quality() && video_size_a().is_some(),
                     move || {
@@ -237,22 +311,19 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                     },
                 )),
         )
-        .child(when(show_next, move || {
-            text(move || {
-                next.with(|p| {
-                    p.as_ref().map_or_else(String::new, |(time, title)| {
-                        format!("{} {time} · {title}", tr("Next"))
-                    })
-                })
-            })
-            .flex_shrink(1.0)
-            .min_w(px(0.0))
-            .max_w(percentage(0.28))
-            .number_of_lines(1)
-            .text_right()
-            .text_size(px(detail_size))
-            .text_color(secondary)
-        }))
+        .child(when(
+            move || !compact_game() && show_next(),
+            move || {
+                next_label()
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .max_w(percentage(0.28))
+            },
+        ));
+    view().flex_col().child(row).child(when(
+        move || compact_game() && show_next(),
+        move || next_label().px(px(4.0)),
+    ))
 }
 
 fn quality_bg() -> Rgba {
