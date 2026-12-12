@@ -4,7 +4,6 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use iptv_presentation::menu::{Heading, Row, SportsItem};
-use iptv_presentation::sports::Follow;
 use nsh_core::notifications::NotificationPermission;
 
 use super::*;
@@ -30,10 +29,7 @@ fn channel_id(option: &WatchOption) -> u64 {
 }
 
 fn follow_id(follow: &SportsFollow) -> u64 {
-    match follow {
-        SportsFollow::Team(team) => id(&Follow::Team(team.clone())),
-        SportsFollow::League(league) => id(&Follow::League(league.clone())),
-    }
+    id(&panel_follow(follow.clone()))
 }
 
 fn to_follow(follow: &Follow) -> SportsFollow {
@@ -428,10 +424,7 @@ impl SportsStore {
         };
         match action {
             DetailsAction::Follow(follow, FollowState::Unfollowed) => {
-                PanelOutcome::Open(Panel::Unfollow(match follow {
-                    SportsFollow::Team(team) => Follow::Team(team),
-                    SportsFollow::League(league) => Follow::League(league),
-                }))
+                PanelOutcome::Open(Panel::Unfollow(panel_follow(follow)))
             }
             DetailsAction::TeamOptions(team) => PanelOutcome::Open(Panel::Team {
                 team,

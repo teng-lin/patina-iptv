@@ -1194,15 +1194,12 @@ impl MenuStore {
             self.show_menu(*parent);
             return;
         }
-        let sports = self.sports_panel().is_some();
         self.close();
-        if sports {
-            (self.hooks().sports_closed)();
-        }
     }
 
     pub(crate) fn close(&self) {
         let hooks = self.hooks();
+        let sports = self.sports_panel().is_some();
         let current_list = self.current_list();
         let origin = self
             .menu
@@ -1221,6 +1218,9 @@ impl MenuStore {
             && (hooks.guide_contains_channel)(origin.channel)
         {
             (hooks.guide_tap)(origin.channel, origin.program_start);
+        }
+        if sports {
+            (hooks.sports_closed)();
         }
     }
 
@@ -1337,7 +1337,9 @@ impl MenuStore {
         } else {
             None
         };
-        if next.as_ref() != Some(&menu) {
+        if sports && next.is_none() {
+            self.close();
+        } else if next.as_ref() != Some(&menu) {
             self.menu.set(next);
         }
     }
@@ -2229,6 +2231,65 @@ fn notify_save_error(port: &dyn MenuPort, error: iptv_runtime::model::SaveError)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sports_dismissal_notifies_once_but_silent_closure_does_not() {
+        use nsh_core::element::Root;
+
+        let config = nsh_engine::EngineConfig::new(Root::of::<SportsDismissalFixture>());
+        let mut app = crate::test_support::headless::Headless::start_controlled(config).unwrap();
+        app.wait_for("text:Sports dismissal checks finished")
+            .unwrap();
+    }
+
+    #[component]
+    fn SportsDismissalFixture() -> impl IntoElement {
+        use crate::shell::ports::{LiveNoticePort, LiveTaskPort};
+        use crate::stores::fakes::menu::{FakeMenuPort, hooks};
+        use iptv_presentation::sports::PanelRows;
+        use std::cell::Cell;
+
+        let closed = Rc::new(Cell::new(0));
+        let count = Rc::clone(&closed);
+        let available = Rc::new(Cell::new(true));
+        let has_rows = Rc::clone(&available);
+        let store = MenuStore::new(
+            0,
+            FakeMenuPort::default(),
+            LiveTaskPort,
+            LiveNoticePort,
+            MenuHooks {
+                sports_rows: Rc::new(move |_| has_rows.get().then(PanelRows::default)),
+                sports_closed: Rc::new(move || count.set(count.get() + 1)),
+                ..hooks()
+            },
+        );
+
+        assert!(store.open_sports(Panel::Hidden, false));
+        store.close_silent();
+        assert_eq!(closed.get(), 0);
+
+        assert!(store.open_sports(Panel::Hidden, false));
+        store.back();
+        assert_eq!(closed.get(), 1);
+
+        assert!(store.open_sports(Panel::Hidden, false));
+        store.close();
+        assert_eq!(closed.get(), 2);
+
+        assert!(store.open_sports(Panel::Hidden, false));
+        store.key_menu(Action::ShowMenu);
+        assert_eq!(closed.get(), 3);
+        assert!(!store.is_menu_open());
+
+        assert!(store.open_sports(Panel::Hidden, false));
+        available.set(false);
+        store.sync_rows();
+        assert!(!store.is_menu_open());
+        store.sync_rows();
+        assert_eq!(closed.get(), 4);
+        text("Sports dismissal checks finished")
+    }
 
     #[test]
     fn catch_up_is_available_only_on_the_primary_surface() {

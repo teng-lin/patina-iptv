@@ -24,6 +24,10 @@ pub enum GameState {
     Live,
     /// Over.
     Final,
+    /// Rescheduled without a current playable time.
+    Postponed,
+    /// Called off.
+    Canceled,
 }
 
 /// The game on screen over full-screen video, for the info card, the
@@ -80,10 +84,10 @@ pub struct LiveGames {
 /// Whether free-form text carries something like a score ("21-17").
 pub fn looks_scored(text: &str) -> bool {
     text.char_indices()
-        .filter(|&(_, dash)| matches!(dash, '-' | '–' | '—'))
-        .any(|(at, dash)| {
+        .filter(|&(_, separator)| matches!(separator, '-' | '–' | '—' | ':'))
+        .any(|(at, separator)| {
             let before = text[..at].trim_end();
-            let after = text[at + dash.len_utf8()..].trim_start();
+            let after = text[at + separator.len_utf8()..].trim_start();
             let digits_before = before.bytes().rev().take_while(u8::is_ascii_digit).count();
             let digits_after = after.bytes().take_while(u8::is_ascii_digit).count();
             (1..=3).contains(&digits_before) && (1..=3).contains(&digits_after)
@@ -96,7 +100,7 @@ mod tests {
 
     #[test]
     fn recognizes_score_separators_with_optional_spaces() {
-        for score in ["24-17", "24–17", "24 — 17"] {
+        for score in ["24-17", "24–17", "24 — 17", "24:17"] {
             assert!(looks_scored(&format!("Local Sports {score}")), "{score}");
         }
         assert!(!looks_scored("Local Sports 24 — After the game"));

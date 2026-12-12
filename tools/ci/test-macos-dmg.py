@@ -532,6 +532,38 @@ class SparkleConfiguration(unittest.TestCase):
                     self.assertNotEqual(missing.returncode, 0)
                     self.assertIn("missing macOS packaging prerequisite(s): pkgconf cargo-about cargo-deny", missing.stderr)
 
+    @unittest.skipUnless(shutil.which("bash"), "package-macos.sh requires Bash")
+    def test_local_package_macos_runs_nsh_found_on_a_relative_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "tools/ci").mkdir(parents=True)
+            (root / "tools/ci/locked-build-env.sh").touch()
+            script = root / "tools/package-macos.sh"
+            shutil.copy(Path(__file__).parents[2] / "tools/package-macos.sh", script)
+            (root / "crates/iptv-app").mkdir(parents=True)
+            (root / "target/mpv-runtime-macos/lib").mkdir(parents=True)
+            (root / "local bin").mkdir()
+            commands = {
+                "nsh": 'test "$PWD" = "$EXPECTED_APP_DIR" && exit 42\nexit 1',
+                "python3": "exit 0",
+                "pkg-config": 'printf "%s\\n" "$EXPECTED_MPV_LIB_DIR"',
+                "cargo-about": "exit 0",
+                "cargo-deny": "exit 0",
+            }
+            for name, body in commands.items():
+                executable = root / "local bin" / name
+                executable.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                executable.chmod(0o755)
+
+            result = subprocess.run(
+                ["bash", str(script)], cwd=root, capture_output=True, text=True,
+                env={"PATH": "local bin:/usr/bin:/bin", "NSH": "nsh",
+                     "PATINA_MPV_RUNTIME_ARCHIVE": "synthetic.tar.gz",
+                     "EXPECTED_APP_DIR": str(root / "crates/iptv-app"),
+                     "EXPECTED_MPV_LIB_DIR": str(root / "target/mpv-runtime-macos/lib")},
+            )
+            self.assertEqual(result.returncode, 42, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -214,6 +214,8 @@ impl Focus {
             .min_by_key(|(_, event)| distance(event, anchor));
         if let Some((row, event)) = nearest {
             self.set(row, event);
+        } else if let Some(row) = rows.iter().find(|row| row.is_bye()) {
+            self.set_row(row);
         } else {
             self.row = None;
             self.event = None;
@@ -436,6 +438,23 @@ mod tests {
             order(&events, &[], &["alder", "dogwood"], 90),
             ["dogwood", "alder", "elm", "fir", "cedar", "birch"]
         );
+    }
+
+    #[test]
+    fn focus_starts_on_the_first_bye_when_the_group_has_no_games() {
+        let byes = [team("alder"), team("birch")];
+        let bye_rows = crate::sports::rows_with_byes(&[], &byes);
+        let mut focus = Focus::new(GroupKey::Following, 100);
+
+        focus.reconcile(&bye_rows);
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[0].key));
+        assert_eq!(focus.event, None);
+        assert!(focus.step(&bye_rows, Move::Down));
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[1].key));
+
+        focus.now(&bye_rows, 200);
+        assert_eq!(focus.row.as_ref(), Some(&bye_rows[0].key));
+        assert_eq!(focus.anchor, 200);
     }
 
     #[test]

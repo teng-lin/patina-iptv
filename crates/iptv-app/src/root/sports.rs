@@ -3,14 +3,18 @@
 mod artwork;
 mod reminder_permission;
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use futures_util::{StreamExt, stream};
 use iptv_core::sports::reminders::Reminder;
 use iptv_core::sports::{EventKey, Interval, WatchOption, WatchStatus};
 use iptv_import::CancelToken;
 use iptv_presentation::search::SportsHit;
-use iptv_presentation::sports::{GroupKey, Scores};
+use iptv_presentation::sports::{GroupKey, Panel, Scores};
 use iptv_runtime::inspection::InspectionControl;
 use iptv_runtime::sports::fixtures::FixtureConsent;
 use iptv_runtime::sports::{SportsOption, SportsSnapshot};
@@ -606,26 +610,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         (interval, now_unix().div_euclid(interval))
     });
     let foreground = computed(|| lifecycle() != nsh_core::platform::Lifecycle::Background);
-    let fixture_visible = computed(move || {
-        visible(ui) && foreground.get() && !crate::root::settings_screen::is_open(ui)
-    });
-    let fixture_group = computed(move || store.focus().group);
-    // Overview groups only fetch their normal fixture scope while scores are hidden.
-    // Score opt-in can also refresh the focused game's league.
-    let score_league = computed(move || {
-        if store.scores() != Scores::Visible || matches!(fixture_group.get(), GroupKey::League(_)) {
-            return None;
-        }
-        let event = store.focus().event?;
-        store.event(&event).map(|event| event.league)
-    });
-    let search_open = computed(move || crate::root::search::is_open(ui));
-    if let Some(artwork) = artwork {
-        effect(move || {
-            let visible = fixture_visible.get() && !search_open.get();
-            artwork.update(store.fixtures().enabled, visible);
-        });
-    }
     // Over video, the strip's live games and a game's banner read the same
     // snapshot: it stays fresh while a game plays or the strip is open.
     let over_video = computed(move || {
@@ -636,6 +620,48 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .menu()
                 .is_some_and(|menu| menu.sports_panel().is_some())
     });
+    let fixture_visible = computed(move || {
+        (visible(ui) || over_video.get())
+            && foreground.get()
+            && !crate::root::settings_screen::is_open(ui)
+    });
+    // Video uses the overview scope, regardless of the last league browsed
+    // in the hub. A playing game or its open panel keeps its own league fresh.
+    let fixture_group = computed(move || visible(ui).then(|| store.focus().group));
+    let video_leagues = computed(move || {
+        let playing = crate::root::sports_watch::on_screen(ui).map(|game| game.event);
+        let details = ui
+            .run(WindowSet::lookup)
+            .menu()
+            .and_then(|menu| menu.sports_panel())
+            .and_then(|(panel, _)| match panel {
+                Panel::Game { event, .. }
+                | Panel::Team {
+                    game: Some(event), ..
+                } => Some(event),
+                _ => None,
+            });
+        playing
+            .into_iter()
+            .chain(details)
+            .filter_map(|key| store.event(&key).map(|event| event.league))
+            .collect::<BTreeSet<_>>()
+    });
+    // Score opt-in can also refresh the focused game's league in a hub overview.
+    let score_league = computed(move || match fixture_group.get()? {
+        GroupKey::League(_) => None,
+        _ if store.scores() == Scores::Visible => {
+            store.event(&store.focus().event?).map(|event| event.league)
+        }
+        _ => None,
+    });
+    let search_open = computed(move || crate::root::search::is_open(ui));
+    if let Some(artwork) = artwork {
+        effect(move || {
+            let visible = visible(ui) && fixture_visible.get() && !search_open.get();
+            artwork.update(store.fixtures().enabled, visible);
+        });
+    }
     let active = computed(move || {
         let browsing = visible(ui)
             || search_open.get() && !crate::root::search::picking(ui)
@@ -674,16 +700,21 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     let fixture_browse = RefCell::new(None);
     effect(move || {
-        let browse = (fixture_visible.get(), fixture_group.get());
+        let browse = (
+            fixture_visible.get(),
+            fixture_group.get(),
+            video_leagues.get(),
+        );
         if fixture_browse.replace(Some(browse.clone())).as_ref() != Some(&browse) {
-            // Retire the previous group's requests before preserving any
-            // still-fresh observations for this cycle.
+            // New fixture scopes must not queue behind the old requests.
+            // Retire them before preserving any still-fresh observations for
+            // this cycle. Completed observations remain in the owner cache.
             runtime.set_sports_fixtures_visible(false);
             if browse.0 {
                 runtime.set_sports_fixtures_visible(true);
             }
         }
-        let (fixture_visible, group) = browse;
+        let (fixture_visible, group, video_leagues) = browse;
         let is_active = active.get();
         if let Some(token) = cancel.borrow_mut().take() {
             token.cancel();
@@ -722,8 +753,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 .into_iter()
                 .filter(|scope| {
                     let league = scope.league();
+                    if video_leagues.contains(league) {
+                        return true;
+                    }
                     match &group {
-                        GroupKey::League(selected) => league == selected,
+                        Some(GroupKey::League(selected)) => league == selected,
                         _ => {
                             matches!(league.0.as_str(), "nba" | "nfl")
                                 || score_league.as_ref() == Some(league)
