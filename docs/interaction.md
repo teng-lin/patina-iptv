@@ -694,9 +694,10 @@ long names. Other cards show the teams' codes. Each shows its channel and
 **Playing**, **Your team**, **Not verified** (the channel
 reads "Local C?") or **Live**. Native channel labels in live games and
 recent tiles use a middle ellipsis when space is tight so the end of the
-name stays visible. The line above the tiles shows the focused game's full
-channel name beside the live-games summary. The summary counts games no
-channel of the viewer's lists shows and can shorten to fit the name.
+name stays visible. Above the tiles, the live-games summary gives priority
+to the count of games unavailable on the viewer's channels. It uses a shorter
+count sentence when space is tight. The focused game's channel takes the
+remaining width, with a middle ellipsis for a long name.
 The tile marked **Playing** names the channel actually playing. Scores never
 show. Focus opens on the first game
 not playing (else Sports Hub). OK on a game plays it through the game's path,
