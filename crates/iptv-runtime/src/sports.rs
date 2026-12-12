@@ -35,7 +35,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use directory::{listed_teams, roster_team_key};
-pub use reminders::Kickoff;
+pub use reminders::{Kickoff, ReminderNotice, ReminderTime};
 
 /// Whether the league participates in the current Sports Hub rollout.
 pub fn league_enabled(key: &str) -> bool {
@@ -146,6 +146,7 @@ pub struct SportsSnapshot {
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
     suppressed_fixtures: Vec<Event>,
+    reminder_fixtures: BTreeMap<EventKey, (Interval, iptv_core::sports::EventStatus)>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
     venue_roles: HashMap<EventKey, [VenueRole; 2]>,

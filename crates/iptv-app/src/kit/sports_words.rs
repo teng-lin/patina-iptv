@@ -42,14 +42,14 @@ pub(crate) enum StartWording {
 
 impl StartWording {
     pub(crate) fn for_league(league: &LeagueKey) -> Self {
-        const WORDING: &[(&str, StartWording)] = &[
-            ("nfl", StartWording::Kickoff),
-            ("nba", StartWording::TipOff),
-        ];
-        WORDING
-            .iter()
-            .find_map(|&(key, wording)| (key == league.0).then_some(wording))
-            .unwrap_or(Self::Generic)
+        match leagues::league(&league.0)
+            .map(|league| league.game_start)
+            .unwrap_or_default()
+        {
+            leagues::GameStart::Kickoff => Self::Kickoff,
+            leagues::GameStart::TipOff => Self::TipOff,
+            leagues::GameStart::Generic => Self::Generic,
+        }
     }
 
     pub(crate) fn remind_me(self, minutes: u32) -> String {
@@ -86,7 +86,7 @@ impl StartWording {
         if self == Self::TipOff {
             trf("Tip-off · {time}", &[("time", time.as_str().into())])
         } else {
-            time
+            trf("Kickoff at {time}", &[("time", time.as_str().into())])
         }
     }
 }

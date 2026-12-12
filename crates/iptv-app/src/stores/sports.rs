@@ -18,9 +18,9 @@ use iptv_presentation::{
     guide::Move,
     sports::{self, Absence, AbsenceReason, Focus, GroupKey, Panel, RowKey, Scores},
 };
-use iptv_runtime::sports::SportsFollows;
 pub(crate) use iptv_runtime::sports::fixtures::FixtureCoverage;
 pub(crate) use iptv_runtime::sports::{FollowState, GuideCoverage, SportsFollow};
+use iptv_runtime::sports::{ReminderTime, SportsFollows};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -49,6 +49,7 @@ pub(crate) struct Snapshot {
     pub fixture_leagues: BTreeSet<LeagueKey>,
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
+    pub official_reminder_times: BTreeMap<EventKey, Interval>,
     pub fixture_events: BTreeSet<EventKey>,
     pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
@@ -69,6 +70,7 @@ impl Default for Snapshot {
             fixture_leagues: BTreeSet::new(),
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
+            official_reminder_times: BTreeMap::new(),
             fixture_events: BTreeSet::new(),
             suppressed_fixtures: Vec::new(),
             fixture_labels: BTreeMap::new(),
@@ -82,6 +84,22 @@ impl Default for Snapshot {
 impl Snapshot {
     fn canonical<'a>(&'a self, original: &'a EventKey) -> &'a EventKey {
         self.links.projected(original).unwrap_or(original)
+    }
+
+    fn reminder_time(&self, event: &Event) -> Option<ReminderTime> {
+        self.official_reminder_times
+            .get(&event.key)
+            .copied()
+            .map(ReminderTime::Kickoff)
+            .or_else(|| event.interval.map(ReminderTime::Airing))
+    }
+
+    fn in_schedule(&self, event: &Event, league: &LeagueKey, interval: Interval) -> bool {
+        // Keep an unresolved date or a postponed game from becoming a bye claim.
+        &event.league == league
+            && self
+                .reminder_time(event)
+                .is_none_or(|time| time.interval().overlaps(interval))
     }
 
     fn guide_events(&self) -> impl Iterator<Item = &Event> {
@@ -151,7 +169,7 @@ pub(crate) enum DetailsAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ReminderEdit {
-    Add(EventKey, Interval),
+    Add(EventKey, LeagueKey, ReminderTime),
     Cancel(ReminderKey),
 }
 
@@ -648,6 +666,7 @@ impl SportsStore {
                     current.guide = GuideCoverage::Stale;
                     current.complete_fixture_windows.clear();
                     current.reminder_events.clear();
+                    current.official_reminder_times.clear();
                     if current.fixture_status == FixtureCoverage::Complete {
                         current.fixture_status = FixtureCoverage::Stale;
                     }
@@ -1041,32 +1060,40 @@ impl SportsStore {
         open(Panel::Game { event, team });
     }
 
-    fn open_absence(self) {
-        let focus = self.focus.get_untracked();
-        let Some(RowKey::Team(team)) = focus.row else {
-            return;
-        };
-        if let Some(absence) = self
-            .absences(&focus.group)
+    fn focused_absence(self) -> Option<Absence> {
+        let focus = self.focus();
+        if focus.event.is_some() {
+            return None;
+        }
+        let row = focus.row?;
+        self.absences(&focus.group)
             .into_iter()
-            .find(|absence| absence.team.key == team)
-        {
+            .find(|absence| absence.row_key() == row)
+    }
+
+    fn open_absence(self) {
+        if let Some(absence) = untracked(|| self.focused_absence()) {
             self.hooks.with(|hooks| (hooks.cancel_play)());
             let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
             open(Panel::Absence(absence));
         }
     }
 
-    fn press_absence(self, team: &TeamKey) {
+    fn press_absence(self, team: &TeamKey) -> bool {
         let group = self.focus.get_untracked().group;
         let events = self.group_events(&group);
         let absences = self.absences(&group);
-        if let Some(row) = self.rows(&events, &absences).into_iter().find(|row| {
-            matches!(&row.key, RowKey::Team(key) if key == team) && row.absence.is_some()
-        }) {
+        if let Some(row) = self
+            .rows(&events, &absences)
+            .into_iter()
+            .find(|row| row.key.team() == Some(team) && row.absence.is_some())
+        {
             self.entry_focus_pending.replace(false);
             self.focus.update(|focus| focus.select_row(&row));
             self.open_absence();
+            true
+        } else {
+            false
         }
     }
 
@@ -1094,7 +1121,7 @@ impl SportsStore {
             ) => true,
             _ => return Vec::new(),
         };
-        let interval = self.absence_window(group, league, schedule);
+        let interval = self.absence_window(group, schedule);
         let snapshot = self.snapshot();
         let preferences = self.organization.get();
         if !covers(snapshot.complete_fixture_windows.get(league), interval)
@@ -1109,15 +1136,11 @@ impl SportsStore {
         };
         let playing: BTreeSet<_> = snapshot
             .absence_evidence()
-            .filter(|event| in_schedule(event, league, interval))
+            .filter(|event| snapshot.in_schedule(event, league, interval))
             .flat_map(|event| &event.participants)
             .map(|team| schedule_team_key(league, team))
             .collect();
-        let reason = if league.0 == "nfl" {
-            AbsenceReason::CertifiedBye
-        } else {
-            AbsenceReason::NoGame
-        };
+        let reason = schedule.absence_reason;
         roster
             .iter()
             .filter(|team| {
@@ -1136,10 +1159,10 @@ impl SportsStore {
             .collect()
     }
 
-    fn absence_window(self, group: &GroupKey, league: &LeagueKey, schedule: Schedule) -> Interval {
-        // NBA off nights use the local day in Today. Other groups keep their
-        // browsing range, and the NFL keeps its week even in Today.
-        if league.0 == "nba" && *group == GroupKey::Today {
+    fn absence_window(self, group: &GroupKey, schedule: Schedule) -> Interval {
+        if schedule.absence_reason == AbsenceReason::NoGameTonight
+            && (*group == GroupKey::Today || self.agenda.get())
+        {
             self.today.get()
         } else {
             self.displayed_window(schedule)
@@ -1148,8 +1171,8 @@ impl SportsStore {
 
     fn absence_is_current(self, absence: &Absence) -> bool {
         let schedule = Schedule::for_league(&absence.league.0);
-        if self.absence_window(&self.focus.get().group, &absence.league, schedule)
-            != absence.interval
+        if self.absence_window(&self.focus.get().group, schedule) != absence.interval
+            || schedule.absence_reason != absence.reason
         {
             return false;
         }
@@ -1165,7 +1188,7 @@ impl SportsStore {
                     .get(&absence.league)
                     .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
                 && !snapshot.absence_evidence().any(|event| {
-                    in_schedule(event, &absence.league, absence.interval)
+                    snapshot.in_schedule(event, &absence.league, absence.interval)
                         && event
                             .participants
                             .iter()
@@ -1244,14 +1267,16 @@ impl SportsStore {
         if let Some(event) = &event {
             if let Some(reminder) = reminder {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Cancel(reminder.key)));
-            } else if is_upcoming(event, now)
-                && snapshot.reminder_events.contains(key)
+            } else if snapshot.reminder_events.contains(key)
                 && self.hooks.with(|hooks| (hooks.reminder_delivery)()) != Delivery::Unavailable
-                && let Some(game) = event.interval
+                && let Some(time) = snapshot.reminder_time(event)
+                && time.interval().start() >= now
+                && reminder_status_allows(event.status)
             {
                 actions.push(DetailsAction::Reminder(ReminderEdit::Add(
                     event.key.clone(),
-                    game,
+                    event.league.clone(),
+                    time,
                 )));
             }
         }
@@ -1641,22 +1666,22 @@ fn covers(covered: Option<&Interval>, interval: Interval) -> bool {
     })
 }
 
-fn in_schedule(event: &Event, league: &LeagueKey, interval: Interval) -> bool {
-    // Keep an unresolved date or a postponed game from becoming a bye claim.
-    &event.league == league && event.interval.is_none_or(|game| game.overlaps(interval))
-}
-
 fn schedule_team_key(league: &LeagueKey, team: &Team) -> TeamKey {
     iptv_runtime::sports::roster_team_key(league, team).unwrap_or_else(|| team.key.clone())
 }
 
-fn is_upcoming(event: &Event, now: i64) -> bool {
+fn reminder_status_allows(status: EventStatus) -> bool {
     !matches!(
-        event.status,
+        status,
         EventStatus::Canceled | EventStatus::Final | EventStatus::Postponed
-    ) && event
-        .interval
-        .is_some_and(|interval| interval.start() >= now)
+    )
+}
+
+fn is_upcoming(event: &Event, now: i64) -> bool {
+    reminder_status_allows(event.status)
+        && event
+            .interval
+            .is_some_and(|interval| interval.start() >= now)
 }
 
 #[cfg(test)]

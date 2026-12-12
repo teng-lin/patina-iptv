@@ -110,7 +110,11 @@ fn wide_content(
                 .child(
                     view().flex_1().min_w(px(0.0)).child(
                         when(
-                            move || !store.group_events(&store.focus().group).is_empty(),
+                            move || {
+                                let group = store.focus().group;
+                                !store.group_events(&group).is_empty()
+                                    || !store.absences(&group).is_empty()
+                            },
                             move || timeline::grid(store, kit, touch, size),
                         )
                         .otherwise(move || empty(store, size)),
@@ -305,6 +309,20 @@ fn preview_card(
 
 fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let focused = computed(move || store.focus().event.and_then(|key| store.event(&key)));
+    let absence = computed(move || {
+        let focus = store.focus();
+        if focus.event.is_some() {
+            return None;
+        }
+        let row = focus.row?;
+        store
+            .absences(&focus.group)
+            .into_iter()
+            .find(|absence| absence.row_key() == row)
+    });
+    let absence_words = computed(move || {
+        absence.with(|absence| absence.as_ref().map(|absence| store.absence_text(absence)))
+    });
     view()
         .flex_1()
         .min_w(px(0.0))
@@ -326,7 +344,14 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             title(size, move || {
                 focused.with(|event| {
                     event.as_ref().map_or_else(
-                        || group_label(&store.focus().group),
+                        || {
+                            absence.with(|absence| {
+                                absence.as_ref().map_or_else(
+                                    || group_label(&store.focus().group),
+                                    |absence| absence.team.name.clone(),
+                                )
+                            })
+                        },
                         |event| display_title(store, event),
                     )
                 })
@@ -336,9 +361,16 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         .child(
             secondary(size, move || {
                 focused.with(|event| {
-                    event
-                        .as_ref()
-                        .map_or_else(String::new, |event| event_time(event, store.scores()))
+                    event.as_ref().map_or_else(
+                        || {
+                            absence_words.with(|words| {
+                                words
+                                    .as_ref()
+                                    .map_or_else(String::new, |(status, _)| (*status).to_owned())
+                            })
+                        },
+                        |event| event_time(event, store.scores()),
+                    )
                 })
             })
             .test_id("sports-event-time"),
@@ -346,12 +378,22 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         .child(
             secondary(size, move || {
                 focused.with(|event| {
-                    event.as_ref().map_or_else(String::new, |event| {
-                        store.first_channel(&event.key).map_or_else(
-                            || tr("Not on your channels").to_owned(),
-                            |(channel, status)| format!("{channel} · {}", watch_label(status)),
-                        )
-                    })
+                    event.as_ref().map_or_else(
+                        || {
+                            absence_words.with(|words| {
+                                words
+                                    .as_ref()
+                                    .and_then(|(_, next)| next.clone())
+                                    .unwrap_or_default()
+                            })
+                        },
+                        |event| {
+                            store.first_channel(&event.key).map_or_else(
+                                || tr("Not on your channels").to_owned(),
+                                |(channel, status)| format!("{channel} · {}", watch_label(status)),
+                            )
+                        },
+                    )
                 })
             })
             .test_id("sports-watch-state"),
@@ -449,7 +491,9 @@ fn empty(store: SportsStore, size: Scale) -> View {
         .child(title(size, move || {
             let (loading, failed) = store.load_state();
             let snapshot = store.snapshot();
-            let text = if store.exploring()
+            let text = if matches!(store.pane(), Pane::FixtureConsent(_)) {
+                tr("Sports schedules and scores are off")
+            } else if store.exploring()
                 && store.fixtures().enabled
                 && snapshot.fixture_status == FixtureCoverage::Complete
             {

@@ -211,6 +211,18 @@ pub enum EmptyRows {
     ScheduledTeams,
 }
 
+/// What a covered schedule establishes about an idle team.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AbsenceReason {
+    /// The league identifies an empty browsing week as a bye.
+    CertifiedBye,
+    /// The day is covered and the team has no game tonight.
+    NoGameTonight,
+    /// The displayed window has no game for the team.
+    #[default]
+    NoGame,
+}
+
 /// Local-day horizons and empty-row policy for Sports browsing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
@@ -220,6 +232,8 @@ pub struct Schedule {
     pub look_ahead_days_from_today: u16,
     /// Teams eligible for a certified empty row.
     pub empty_rows: EmptyRows,
+    /// Wording and time scope for a covered agenda absence.
+    pub absence_reason: AbsenceReason,
 }
 
 impl Schedule {
@@ -228,6 +242,7 @@ impl Schedule {
         displayed_days_after_today: 6,
         look_ahead_days_from_today: 13,
         empty_rows: EmptyRows::ScheduledTeams,
+        absence_reason: AbsenceReason::NoGame,
     };
 
     /// The league's browsing policy, with shared horizons for unknown leagues.
@@ -255,6 +270,18 @@ impl Schedule {
     pub const MAX_QUERY_SECONDS: i64 = 14 * 86_400;
 }
 
+/// The league-specific term for a game's official start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameStart {
+    /// Football-style kickoff.
+    Kickoff,
+    /// Basketball tip-off.
+    TipOff,
+    /// Generic game start.
+    #[default]
+    Generic,
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -276,6 +303,8 @@ pub struct League {
     pub shape: EventShape,
     /// Matchup display, grammar and timing policy.
     pub matchup: MatchupProfile,
+    /// The localizable term for the official start.
+    pub game_start: GameStart,
 }
 
 impl League {
@@ -335,6 +364,7 @@ pub const WORLD_CUP: &str = "world-cup";
 pub const LEAGUES: &[League] = &[
     League {
         key: "nba",
+        game_start: GameStart::TipOff,
         name: key("NBA"),
         roster: Some(TeamRoster {
             tsv: include_str!("nba-teams-v1.tsv"),
@@ -351,6 +381,7 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         schedule: Schedule {
             empty_rows: EmptyRows::FollowedTeams,
+            absence_reason: AbsenceReason::NoGameTonight,
             ..Schedule::DEFAULT
         },
         typical_minutes: 135,
@@ -363,6 +394,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "nfl",
+        game_start: GameStart::Kickoff,
         name: key("NFL"),
         roster: Some(TeamRoster {
             tsv: include_str!("nfl-teams-v1.tsv"),
@@ -379,6 +411,7 @@ pub const LEAGUES: &[League] = &[
         hub: HubScope::DefaultOverview,
         schedule: Schedule {
             empty_rows: EmptyRows::AllTeams,
+            absence_reason: AbsenceReason::CertifiedBye,
             ..Schedule::DEFAULT
         },
         typical_minutes: 180,
@@ -391,6 +424,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "mlb",
+        game_start: GameStart::Generic,
         name: key("MLB"),
         roster: Some(TeamRoster {
             tsv: include_str!("mlb-teams-v1.tsv"),
@@ -412,6 +446,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaaf",
+        game_start: GameStart::Generic,
         name: key("College football"),
         roster: Some(TeamRoster {
             tsv: include_str!("ncaaf-teams-v1.tsv"),
@@ -450,6 +485,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "nhl",
+        game_start: GameStart::Generic,
         name: key("NHL"),
         roster: Some(TeamRoster {
             tsv: include_str!("nhl-teams-v1.tsv"),
@@ -471,6 +507,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "premier-league",
+        game_start: GameStart::Generic,
         name: key("Premier League"),
         roster: Some(TeamRoster {
             tsv: include_str!("premier-league-teams-v1.tsv"),
@@ -541,6 +578,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "champions-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Champions League"),
         roster: None,
         espn: Some(espn("soccer", "uefa.champions", true)),
@@ -555,6 +593,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: WORLD_CUP,
+        game_start: GameStart::Generic,
         name: key("FIFA World Cup"),
         roster: None,
         espn: Some(espn("soccer", "fifa.world", false)),
@@ -569,6 +608,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaab",
+        game_start: GameStart::Generic,
         name: key("Men's college basketball"),
         roster: None,
         espn: Some(EspnLeague {
@@ -595,6 +635,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaawb",
+        game_start: GameStart::Generic,
         name: key("Women's college basketball"),
         roster: None,
         espn: Some(EspnLeague {
@@ -621,6 +662,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "europa-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Europa League"),
         roster: None,
         espn: Some(espn("soccer", "uefa.europa", true)),
@@ -635,6 +677,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "conference-league",
+        game_start: GameStart::Generic,
         name: key("UEFA Conference League"),
         roster: None,
         espn: Some(espn("soccer", "uefa.europa.conf", true)),
@@ -653,6 +696,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ncaah",
+        game_start: GameStart::Generic,
         name: key("Men's college hockey"),
         roster: None,
         espn: Some(espn("hockey", "mens-college-hockey", true)),
@@ -673,6 +717,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "championship",
+        game_start: GameStart::Generic,
         name: key("EFL Championship"),
         roster: None,
         espn: Some(espn("soccer", "eng.2", true)),
@@ -691,6 +736,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "la-liga",
+        game_start: GameStart::Generic,
         name: key("La Liga"),
         roster: None,
         espn: Some(espn("soccer", "esp.1", true)),
@@ -705,6 +751,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "ligue-1",
+        game_start: GameStart::Generic,
         name: key("Ligue 1"),
         roster: None,
         espn: Some(espn("soccer", "fra.1", true)),
@@ -719,6 +766,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "bundesliga",
+        game_start: GameStart::Generic,
         name: key("Bundesliga"),
         roster: None,
         espn: Some(espn("soccer", "ger.1", true)),
@@ -733,6 +781,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "serie-a",
+        game_start: GameStart::Generic,
         name: key("Serie A"),
         roster: None,
         espn: Some(espn("soccer", "ita.1", true)),
@@ -747,6 +796,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "soccer",
+        game_start: GameStart::Generic,
         name: key("Soccer"),
         roster: None,
         espn: None,
@@ -761,6 +811,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "pga",
+        game_start: GameStart::Generic,
         name: key("PGA Tour"),
         roster: None,
         espn: Some(espn("golf", "pga", false)),
@@ -772,6 +823,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "f1",
+        game_start: GameStart::Generic,
         name: key("Formula 1"),
         roster: None,
         espn: Some(espn("racing", "f1", false)),
@@ -783,6 +835,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "atp",
+        game_start: GameStart::Generic,
         name: key("ATP Tour"),
         roster: None,
         espn: Some(espn("tennis", "atp", false)),
@@ -794,6 +847,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "wta",
+        game_start: GameStart::Generic,
         name: key("WTA Tour"),
         roster: None,
         espn: Some(espn("tennis", "wta", false)),
@@ -805,6 +859,7 @@ pub const LEAGUES: &[League] = &[
     },
     League {
         key: "olympics",
+        game_start: GameStart::Generic,
         name: key("Olympics"),
         roster: None,
         espn: None,

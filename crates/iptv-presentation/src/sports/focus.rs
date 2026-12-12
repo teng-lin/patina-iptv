@@ -56,7 +56,7 @@ impl Focus {
         now: i64,
     ) -> bool {
         for row in rows {
-            if !matches!(&row.key, RowKey::Team(team) if followed.contains(team)) {
+            if !row.key.team().is_some_and(|team| followed.contains(team)) {
                 continue;
             }
             let playable_times = row.events.iter().copied().filter_map(|event| {

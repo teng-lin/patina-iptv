@@ -8,13 +8,13 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use futures_util::{StreamExt, stream};
 use iptv_core::sports::leagues::Schedule;
 use iptv_core::sports::reminders::Reminder;
-use iptv_core::sports::{EventKey, Interval, WatchOption, WatchStatus};
+use iptv_core::sports::{EventKey, Interval, LeagueKey, WatchOption, WatchStatus};
 use iptv_import::CancelToken;
 use iptv_presentation::search::SportsHit;
 use iptv_presentation::sports::{GroupKey, Scores};
 use iptv_runtime::inspection::InspectionControl;
 use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureScope};
-use iptv_runtime::sports::{SportsOption, SportsSnapshot};
+use iptv_runtime::sports::{ReminderTime, SportsOption, SportsSnapshot};
 use iptv_settings::{Value, keys::SPORTS_ESPN_FIXTURES};
 use nsh_core::prelude::*;
 
@@ -75,6 +75,12 @@ pub(crate) fn explore(ui: Owner) {
 
 pub(crate) fn search_offered(ui: Owner) -> bool {
     offered(ui) || exploring(ui)
+}
+
+pub(crate) fn watch_notice_allowed(ui: Owner) -> bool {
+    use crate::stores::sports::Pane;
+    store(ui)
+        .is_some_and(|store| !matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)))
 }
 
 pub(crate) fn visible(ui: Owner) -> bool {
@@ -393,13 +399,15 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             let runtime = Rc::clone(&reminder_runtime);
             crate::wiring::tasks::spawn_in_app(async move {
                 let saved = match edit {
-                    ReminderEdit::Add(event, game) => runtime
-                        .upsert_sports_reminder(event, REMINDER_LEAD_MINUTES * 60, game, now_unix())
+                    ReminderEdit::Add(event, league, time) => runtime
+                        .upsert_sports_reminder(
+                            event,
+                            REMINDER_LEAD_MINUTES * 60,
+                            time.interval(),
+                            now_unix(),
+                        )
                         .await
-                        .map(|reminder| {
-                            let time = game.start() - i64::from(reminder.lead_seconds);
-                            ReminderOutcome::Added(reminder, time)
-                        }),
+                        .map(|reminder| ReminderOutcome::Added(reminder, league, time)),
                     ReminderEdit::Cancel(key) => {
                         let keys = index
                             .with(|snapshot| {
@@ -880,6 +888,14 @@ fn publish_snapshot(
             .into_iter()
             .cloned()
             .collect(),
+        official_reminder_times: snapshot
+            .events
+            .iter()
+            .filter_map(|event| match snapshot.reminder_time(event) {
+                Some(ReminderTime::Kickoff(time)) => Some((event.key.clone(), time)),
+                _ => None,
+            })
+            .collect(),
         fixture_events: snapshot.fixture_event_keys().clone(),
         suppressed_fixtures: snapshot.suppressed_fixtures().to_vec(),
         fixture_labels: snapshot
@@ -915,7 +931,7 @@ fn publish_snapshot(
 }
 
 enum ReminderOutcome {
-    Added(Reminder, i64),
+    Added(Reminder, LeagueKey, ReminderTime),
     Canceled(Vec<iptv_core::sports::reminders::ReminderKey>),
 }
 
@@ -928,13 +944,13 @@ fn apply_reminder_edit(
     use crate::wiring::runtime_events::sports_reminders::{close, refresh};
 
     match saved {
-        Ok(ReminderOutcome::Added(reminder, time)) => {
+        Ok(ReminderOutcome::Added(reminder, league, time)) => {
             let key = reminder.key.clone();
             reminders.update(|prefs| {
                 prefs.retain(|pref| pref.key != reminder.key);
                 prefs.push(reminder);
             });
-            permission.saved(ui, reminders, key, time);
+            permission.saved(ui, reminders, key, league, time);
             refresh(ui);
         }
         Ok(ReminderOutcome::Canceled(keys)) => {

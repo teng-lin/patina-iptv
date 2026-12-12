@@ -575,15 +575,11 @@ fn team_row(
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
     let (chips, chip_row) = (row.chips.clone(), row.key.clone());
     let name = row.name;
-    let team = stored(match &row.key {
-        RowKey::Team(team) => Some(team.clone()),
-        _ => None,
-    });
+    let action_row = stored(row.key.clone());
+    let team = stored(row.key.team().cloned());
     let select_team = move || {
         touch.notify();
-        if let Some(team) = team.with(|team| team.clone()) {
-            store.activate_team(&team);
-        }
+        action_row.with(|row| store.activate_team(row));
     };
     let team_options = move || {
         touch.notify();
@@ -591,8 +587,8 @@ fn team_row(
             store.open_team_options(team);
         }
     };
-    let logo = match (&row.key, row.initials) {
-        (RowKey::Team(team), Some(initials)) => Some(team_logo(store, kit, size, team, initials)),
+    let logo = match (row.key.team(), row.initials) {
+        (Some(team), Some(initials)) => Some(team_logo(store, kit, size, team, initials)),
         _ => None,
     };
     let fallback: fn() -> &'static str = if row.key == RowKey::Unscheduled {
@@ -747,20 +743,21 @@ fn absence_cell(
 ) -> View {
     let test_id = match absence.reason {
         AbsenceReason::CertifiedBye => "sports-bye",
-        AbsenceReason::NoGame => "sports-absence",
+        AbsenceReason::NoGame | AbsenceReason::NoGameTonight => "sports-absence",
     };
     let absence = stored(absence);
     let focused = computed(move || {
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
-    let words = move || absence.with(|absence| store.absence_text(absence));
+    let words = computed(move || absence.with(|absence| store.absence_text(absence)));
     let label = move || {
-        let words = words();
+        let (status, next) = words.get();
+        let text = next.map_or_else(|| status.to_owned(), |next| format!("{status} · {next}"));
         absence.with(|absence| {
-            if absence.league.0 == "nba" {
-                format!("{} · {words}", absence.team.name)
+            if absence.reason == AbsenceReason::NoGameTonight {
+                format!("{} · {text}", absence.team.name)
             } else {
-                words
+                text
             }
         })
     };
@@ -798,32 +795,37 @@ fn absence_cell(
         })
         .on_press(move || {
             touch.notify();
-            let team = absence.with(|absence| absence.team.key.clone());
-            store.activate_team(&team);
+            let row = absence.with(|absence| absence.row_key());
+            store.activate_team(&row);
         })
-        .child(
-            text(words)
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_size(move || tv_hint_size(size.text_px(RULER)))
-                .text_color(move || {
-                    if focused.get() {
-                        rgb(crate::theme::FOCUSED_TEXT)
-                    } else {
-                        rgba(
-                            look::colors(
-                                Look::Rest,
-                                false,
-                                &kit.with_theme(|t| t.guide()),
-                                0,
-                                None,
-                            )
-                            .1,
-                        )
-                    }
-                }),
-        )
+        .child(absence_line(kit, size, focused, move || {
+            words.with(|(status, _)| (*status).to_owned())
+        }))
+        .child(dynamic(move || {
+            words
+                .with(|(_, next)| next.clone())
+                .map(|next| absence_line(kit, size, focused, move || next.clone()))
+        }))
+}
+
+fn absence_line(
+    kit: Kit,
+    size: Scale,
+    focused: Memo<bool>,
+    words: impl Fn() -> String + 'static,
+) -> Text {
+    text(words)
+        .font_family(SANS)
+        .number_of_lines(1)
+        .text_overflow(nsh_core::EllipsizeMode::Tail)
+        .text_size(move || tv_hint_size(size.text_px(RULER)))
+        .text_color(move || {
+            if focused.get() {
+                rgb(crate::theme::FOCUSED_TEXT)
+            } else {
+                rgba(look::colors(Look::Rest, false, &kit.with_theme(|t| t.guide()), 0, None).1)
+            }
+        })
 }
 
 /// A game outside the visible hours, at that edge: "Sun 4:05 PM ›". A

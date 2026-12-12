@@ -246,7 +246,11 @@ fn heading_band(
                     ui_kit::title(size, heading)
                         .test_id("menu-title")
                         .role(AccessibilityRole::Header)
-                        .number_of_lines(move || if kicker().is_some() { 2_u32 } else { 1 }),
+                        .number_of_lines(move || match store.sports_panel() {
+                            Some((iptv_presentation::sports::Panel::Absence(_), _)) => 0_u32,
+                            _ if kicker().is_some() => 2_u32,
+                            _ => 1_u32,
+                        }),
                 ),
         )
 }

@@ -215,7 +215,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 .flex_1()
                 .bg(rgb(theme.background.window))
                 .child(page)
-                .child(toast::layer(|| Placement::Bottom, || true))
+                .child(toast::layer(|| Placement::Bottom, |_| true))
         })
 }
 

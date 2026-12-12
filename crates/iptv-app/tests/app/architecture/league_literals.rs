@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use syn::buffer::{Cursor, TokenBuffer};
 use syn::parse::Parser as _;
 use syn::visit::{self, Visit};
 use syn::{
@@ -9,7 +10,7 @@ use syn::{
     Pat, Token,
 };
 
-use super::files::{file_name, sources};
+use super::files::{app_sources_at, file_name, sources};
 use super::round_two::source::test_only;
 
 #[test]
@@ -253,4 +254,98 @@ fn league_literal_scanner_recognizes_wrappers_and_skips_tests_and_lookups() {
         .map(str::to_owned)
         .into()
     );
+}
+
+#[test]
+fn shipped_app_uses_league_metadata() {
+    let (root, paths) = app_sources_at(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let keys = iptv_core::sports::leagues::LEAGUES
+        .iter()
+        .map(|league| league.key)
+        .collect();
+    let fixture = syn::parse_file(
+        r#"
+        const _: () = { outer!(nested!("nfl")); };
+        #[cfg(test)] fn fixture() { ignored!("nba"); }
+    "#,
+    )
+    .unwrap();
+    let mut fixture_check = AppLeagueLiterals {
+        keys: &keys,
+        hits: BTreeSet::new(),
+    };
+    fixture_check.visit_file(&fixture);
+    assert_eq!(fixture_check.hits, BTreeSet::from(["nfl".to_owned()]));
+
+    let mut violations = Vec::new();
+    for path in paths {
+        let relative = file_name(&root, &path);
+        if relative.ends_with("/tests.rs") || relative.ends_with("_tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(path).unwrap();
+        let syntax = syn::parse_file(&source).unwrap_or_else(|error| panic!("{relative}: {error}"));
+        let mut check = AppLeagueLiterals {
+            keys: &keys,
+            hits: BTreeSet::new(),
+        };
+        check.visit_file(&syntax);
+        violations.extend(
+            check
+                .hits
+                .into_iter()
+                .map(|key| format!("{relative}: {key}")),
+        );
+    }
+    assert!(
+        violations.is_empty(),
+        "use league metadata in the app:\n{}",
+        violations.join("\n")
+    );
+}
+
+struct AppLeagueLiterals<'a> {
+    keys: &'a BTreeSet<&'static str>,
+    hits: BTreeSet<String>,
+}
+
+impl<'ast> Visit<'ast> for AppLeagueLiterals<'_> {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if !test_only(&module.attrs) {
+            visit::visit_item_mod(self, module);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        if !test_only(&function.attrs) {
+            visit::visit_item_fn(self, function);
+        }
+    }
+
+    fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+        let value = literal.value();
+        if self.keys.contains(value.as_str()) {
+            self.hits.insert(value);
+        }
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let tokens = TokenBuffer::new2(node.tokens.clone());
+        self.visit_tokens(tokens.begin());
+    }
+}
+
+impl AppLeagueLiterals<'_> {
+    fn visit_tokens(&mut self, mut cursor: Cursor<'_>) {
+        while let Some((_, next)) = cursor.token_tree() {
+            if let Some((group, _, _, _)) = cursor.any_group() {
+                self.visit_tokens(group);
+            } else if let Some((literal, _)) = cursor.literal()
+                && let Ok(string) = syn::parse_str::<syn::LitStr>(&literal.to_string())
+            {
+                self.visit_lit_str(&string);
+            }
+            cursor = next;
+        }
+    }
 }

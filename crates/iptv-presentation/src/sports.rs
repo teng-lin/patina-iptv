@@ -36,19 +36,24 @@ pub enum GroupKey {
 pub enum RowKey {
     /// Timed fixtures with a given canonical participant.
     Team(TeamKey),
+    /// A covered day without a game for a team that can also have future game rows.
+    IdleTeam(TeamKey),
     /// Timed fixtures whose participants do not resolve to canonical teams.
     Unresolved,
     /// Fixtures without a known start, shown outside the time grid.
     Unscheduled,
 }
 
-/// What a complete schedule establishes about an empty team row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AbsenceReason {
-    /// A covered NFL browsing window without a game for this team.
-    CertifiedBye,
-    /// No game in this covered window, with no established reason.
-    NoGame,
+pub use iptv_core::sports::leagues::AbsenceReason;
+
+impl RowKey {
+    /// The participant or idle team identified by this row.
+    pub fn team(&self) -> Option<&TeamKey> {
+        match self {
+            Self::Team(team) | Self::IdleTeam(team) => Some(team),
+            Self::Unresolved | Self::Unscheduled => None,
+        }
+    }
 }
 
 /// A roster team's absence in one league and exact displayed interval.
@@ -58,6 +63,17 @@ pub struct Absence {
     pub league: LeagueKey,
     pub interval: Interval,
     pub reason: AbsenceReason,
+}
+
+impl Absence {
+    /// The row identity for this absence, independent of future games.
+    pub fn row_key(&self) -> RowKey {
+        if self.reason == AbsenceReason::NoGameTonight {
+            RowKey::IdleTeam(self.team.key.clone())
+        } else {
+            RowKey::Team(self.team.key.clone())
+        }
+    }
 }
 
 /// Games arranged under a shared team in a particular group.
@@ -100,14 +116,13 @@ pub fn rows_with_absences<'a>(events: &'a [Event], absences: &'a [Absence]) -> V
     }
     for absence in absences {
         let team = &absence.team;
-        by_key
-            .entry(RowKey::Team(team.key.clone()))
-            .or_insert_with(|| Row {
-                key: RowKey::Team(team.key.clone()),
-                team: Some(team),
-                events: Vec::new(),
-                absence: Some(absence),
-            });
+        let key = absence.row_key();
+        by_key.entry(key.clone()).or_insert_with(|| Row {
+            key,
+            team: Some(team),
+            events: Vec::new(),
+            absence: Some(absence),
+        });
     }
 
     let mut rows: Vec<_> = by_key.into_values().collect();
@@ -131,7 +146,7 @@ pub fn rows_with_absences<'a>(events: &'a [Event], absences: &'a [Absence]) -> V
 /// both playing keep kickoff order between them.
 pub fn order_rows(rows: &mut [Row<'_>], favorites: &BTreeSet<TeamKey>, now: i64) {
     rows.sort_by_cached_key(|row| {
-        let favorite = matches!(&row.key, RowKey::Team(team) if favorites.contains(team));
+        let favorite = row.key.team().is_some_and(|team| favorites.contains(team));
         let live = row.events.iter().find(|event| {
             event.status != iptv_core::sports::EventStatus::Final
                 && event

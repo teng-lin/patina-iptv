@@ -1306,9 +1306,14 @@ fn ui_layers(
                             toast::Placement::Bottom
                         }
                     },
-                    move || {
-                        !crate::wiring::navigation::any_overlay_open(ui)
-                            && !crate::root::sports_watch::asking(ui)
+                    move |sports_watch| {
+                        use crate::kit::overlay::Overlay;
+                        let top = crate::wiring::navigation::top_overlay(ui);
+                        !crate::root::sports_watch::asking(ui)
+                            && (top.is_none()
+                                || (sports_watch
+                                    && top == Some(Overlay::Sports)
+                                    && crate::root::sports::watch_notice_allowed(ui)))
                     },
                 )),
         )

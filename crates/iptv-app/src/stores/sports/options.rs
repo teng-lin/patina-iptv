@@ -48,10 +48,12 @@ impl SportsStore {
         self.organization.with(|preferences| {
             if let Some(preferences) = preferences {
                 rows.retain(|row| {
-                    !matches!(&row.key, RowKey::Team(team) if preferences.hidden_teams.contains_key(team))
+                    !row.key
+                        .team()
+                        .is_some_and(|team| preferences.hidden_teams.contains_key(team))
                 });
                 rows.sort_by_cached_key(|row| {
-                    if let RowKey::Team(team) = &row.key {
+                    if let Some(team) = row.key.team() {
                         position(&preferences.team_order, team)
                     } else {
                         usize::MAX
@@ -59,6 +61,12 @@ impl SportsStore {
                 });
             }
         });
+        if self.agenda.get() {
+            rows.sort_by_key(|row| {
+                !row.absence
+                    .is_some_and(|absence| favorites.contains(&absence.team.key))
+            });
+        }
         rows
     }
 
@@ -69,6 +77,13 @@ impl SportsStore {
                 .iter()
                 .flat_map(|event| &event.participants)
                 .find(|team| &team.key == key)
+                .or_else(|| {
+                    snapshot
+                        .directory
+                        .values()
+                        .flatten()
+                        .find(|team| &team.key == key)
+                })
                 .map_or_else(
                     || {
                         self.organization.with(|preferences| {
@@ -85,25 +100,15 @@ impl SportsStore {
         })
     }
 
-    /// A team's short code, when a listed game names it.
-    fn team_initials(self, key: &TeamKey) -> Option<String> {
-        self.snapshot.with(|snapshot| {
-            snapshot
-                .events
-                .iter()
-                .flat_map(|event| &event.participants)
-                .find(|team| &team.key == key)
-                .map(|team| team.initials.clone())
-                .filter(|initials| !initials.is_empty())
-        })
-    }
-
     /// A press on a team: plays or opens its game, or its empty-row panel.
-    pub(crate) fn activate_team(self, team: &TeamKey) {
-        if self.focus_team(team).is_some() {
-            self.activate_focused();
-        } else {
+    pub(crate) fn activate_team(self, row: &RowKey) {
+        let Some(team) = row.team() else {
+            return;
+        };
+        if matches!(row, RowKey::IdleTeam(_)) || self.focus_team(team).is_none() {
             self.press_absence(team);
+        } else {
+            self.activate_focused();
         }
     }
 
@@ -345,12 +350,11 @@ impl SportsStore {
     fn team_keys(self) -> Vec<TeamKey> {
         let group = self.focus().group;
         let (events, absences) = (self.group_events(&group), self.absences(&group));
+        let mut seen = BTreeSet::new();
         self.rows(&events, &absences)
             .into_iter()
-            .filter_map(|row| match row.key {
-                RowKey::Team(team) => Some(team),
-                _ => None,
-            })
+            .filter_map(|row| row.key.team().cloned())
+            .filter(|team| seen.insert(team.clone()))
             .collect()
     }
 }
