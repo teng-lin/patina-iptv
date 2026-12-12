@@ -55,11 +55,8 @@ fn vod_loaded_opens_title_details() {
 #[test]
 fn vod_trailer_button_opens_the_link_and_reports_a_missing_handler() {
     let Some(_home) = isolated!() else { return };
-    let mut app = open("vod-trailer", VOD_TITLE);
-    app.press(VOD_TITLE).unwrap();
+    let mut app = open("vod-trailer", "text:Trailer");
     app.wait_for("text:Play from beginning").unwrap();
-    // The provider supplies a trailer, so the control is offered.
-    app.wait_for("text:Trailer").unwrap();
     // No handler takes the link on this fixture: the failure is reported.
     app.press("text:Trailer").unwrap();
     app.wait_for("text:No app on this device can open the trailer link.")
