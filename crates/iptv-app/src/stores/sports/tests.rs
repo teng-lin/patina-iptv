@@ -1174,6 +1174,36 @@ fn an_unlisted_upcoming_game_focuses_the_reminder_promised_by_the_hub() {
 }
 
 #[test]
+fn live_and_upcoming_panels_use_the_leagues_start_word() {
+    with_store(Hooks::default(), |store| {
+        for (league, word) in [
+            ("premier-league", "Kick-off"),
+            ("nfl", "Kickoff"),
+            ("nba", "Tip-off"),
+        ] {
+            for (status, start, label) in [
+                (EventStatus::Live, -60, "Live"),
+                (EventStatus::Scheduled, 600, "Upcoming"),
+            ] {
+                let mut fixture = event("generated-game", start, status);
+                fixture.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![fixture.clone()],
+                    ..Snapshot::default()
+                }));
+                let time = crate::kit::clock::time_only(NOW + start);
+                let expected = format!("{label} · {word} {time}");
+                assert_eq!(
+                    store.panel_rows(&game(&fixture)).unwrap().state.as_deref(),
+                    Some(expected.as_str()),
+                    "{league} {status:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
     with_store(
         Hooks {
@@ -2111,7 +2141,7 @@ fn the_game_panel_expands_ranked_channels_and_keeps_shared_actions_single() {
                 rows.state
                     .as_deref()
                     .unwrap()
-                    .starts_with("Live · started ")
+                    .starts_with("Live · Tip-off ")
             );
             assert_eq!(rows.score, None);
             let channels = |rows: &iptv_presentation::sports::PanelRows| {
