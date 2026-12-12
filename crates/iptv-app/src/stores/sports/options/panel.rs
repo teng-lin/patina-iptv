@@ -940,7 +940,7 @@ impl SportsStore {
         let first = (order == ChoiceOrder::PANEL)
             .then(|| {
                 self.preferred_live_choice(key)
-                    .filter(|choice| self.offers_watch_question(choice))
+                    .filter(|choice| self.watch_question_focus(choice).is_some())
                     .or_else(|| self.channel_rows(key).into_iter().next())
             })
             .flatten()

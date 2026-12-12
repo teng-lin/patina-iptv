@@ -437,10 +437,12 @@ fn reminder_deep_link_reaches_a_game_outside_today_and_uses_the_saved_key() {
 #[test]
 fn the_live_hint_and_ok_choose_the_verified_feed_that_keeps_a_replay() {
     with_store(Hooks::default(), |store| {
-        let live = event("mixed-archives", -660, EventStatus::Live);
+        let mut live = event("mixed-archives", -660, EventStatus::Live);
+        live.league = LeagueKey("premier-league".into());
         let linear = choice(&live, "Generated live only");
         let mut archive = choice(&live, "Generated archive");
         archive.start_over = true;
+        archive.number = Some(8);
         store.publish(Some(Snapshot {
             events: vec![live.clone()],
             options: vec![linear, archive.clone()],
@@ -464,7 +466,8 @@ fn watch_question_uses_ten_minutes_since_the_fixture_start() {
         for (elapsed, has_archive, asks) in
             [(599, true, false), (600, true, true), (601, false, false)]
         {
-            let live = event("live", -elapsed, EventStatus::Live);
+            let mut live = event("live", -elapsed, EventStatus::Live);
+            live.league = LeagueKey("premier-league".into());
             let mut airing = choice(&live, "Arena C");
             airing.option.airing = Interval::new(NOW - 3600, NOW + 3600).unwrap();
             airing.start_over = has_archive;
@@ -474,12 +477,95 @@ fn watch_question_uses_ten_minutes_since_the_fixture_start() {
                 ..Snapshot::default()
             }));
             assert_eq!(
-                store.offers_watch_question(&airing),
+                store.watch_question_focus(&airing).is_some(),
                 asks,
                 "elapsed {elapsed}s"
             );
         }
     });
+}
+
+#[test]
+fn other_leagues_keep_their_published_live_feed_and_immediately_offer_start_over() {
+    for league in ["nfl", "nba", "ncaaf", "ncaab"] {
+        with_store(Hooks::default(), |store| {
+            let mut live = event("legacy-live", -30, EventStatus::Live);
+            live.league = LeagueKey(league.into());
+            let mut linear = choice(&live, "Generated live only");
+            linear.number = Some(30);
+            let mut archive = choice(&live, "Generated archive");
+            archive.start_over = true;
+
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![linear.clone(), archive.clone()],
+                ..Snapshot::default()
+            }));
+            assert!(store.focus_event(None, &live.key), "{league}");
+            assert_eq!(store.hub_header().hint, Some(HubHint::Preview), "{league}");
+            assert_eq!(
+                store.preferred_live_choice(&live.key),
+                Some(linear),
+                "{league}"
+            );
+
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![archive.clone()],
+                ..Snapshot::default()
+            }));
+            assert!(store.focus_event(None, &live.key), "{league}");
+            assert_eq!(
+                store.hub_header().hint,
+                Some(HubHint::WatchOrReplay),
+                "{league}"
+            );
+            store.activate_focused();
+            assert_eq!(
+                store.pane(),
+                Pane::StartOver(archive.option, 0, false),
+                "{league}"
+            );
+        });
+    }
+}
+
+#[test]
+fn showing_scores_uses_the_live_preview_even_when_a_verified_feed_keeps_a_replay() {
+    let plays = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::clone(&plays);
+    with_store(
+        Hooks {
+            play: Rc::new(move |choice, intent, fullscreen| {
+                observed.borrow_mut().push((choice, intent, fullscreen));
+            }),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut live = event("showing-scores", -660, EventStatus::Live);
+            live.league = LeagueKey("premier-league".into());
+            live.scores = Some([1, 0]);
+            let mut archive = choice(&live, "Generated archive");
+            archive.start_over = true;
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![archive.clone()],
+                ..Snapshot::default()
+            }));
+            assert!(store.focus_event(None, &live.key));
+            assert_eq!(store.hub_header().hint, Some(HubHint::WatchOrReplay));
+
+            store.control(SportsControl::Scores);
+            assert_eq!(store.scores(), Scores::Visible);
+            assert_eq!(store.hub_header().hint, Some(HubHint::Preview));
+            store.activate_focused();
+            assert_eq!(store.pane(), Pane::Grid);
+            assert_eq!(
+                *plays.borrow(),
+                [(archive.option, PlaybackIntent::Live, false)]
+            );
+        },
+    );
 }
 
 #[test]
@@ -500,7 +586,7 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             ..Hooks::default()
         },
         |store| {
-            let live = event("live", -600, EventStatus::Live);
+            let live = event("live", -120, EventStatus::Live);
             let mut airing = choice(&live, "Arena C");
             airing.start_over = true;
             store.publish(Some(Snapshot {
@@ -538,13 +624,13 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 1, false)
+                Pane::StartOver(airing.option.clone(), 0, false)
             );
+            store.key(Action::MoveRight);
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 
             store.key(Action::Select);
-            store.key(Action::MoveLeft);
             store.key(Action::Select);
             assert_eq!(
                 *plays.borrow(),

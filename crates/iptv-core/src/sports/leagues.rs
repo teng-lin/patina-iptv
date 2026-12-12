@@ -279,6 +279,51 @@ impl ReplayProfile {
     }
 }
 
+/// The focused answer when opening the live watch question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchQuestionFocus {
+    /// Focus the archive answer when the question opens.
+    FromBeginning,
+    /// Focus the live answer when the question opens.
+    Live,
+}
+
+/// How the hub selects a verified live feed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveFeedOrder {
+    /// Use the first available feed in the published lineup.
+    Published,
+    /// Prefer a feed that can offer the question, with the channel panel's ranking.
+    PreferReplay,
+}
+
+/// League policy for the hub's live watch question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchQuestion {
+    /// The question's initial answer.
+    pub focus: WatchQuestionFocus,
+    /// Time from fixture start before the question is offered.
+    pub grace_seconds: Option<NonZeroU32>,
+    /// Use the league's replay action label in the question.
+    pub use_league_replay_label: bool,
+    /// How to select the live feed when more than one is verified.
+    pub feed_order: LiveFeedOrder,
+}
+
+impl WatchQuestion {
+    const DEFAULT: Self = Self {
+        focus: WatchQuestionFocus::FromBeginning,
+        grace_seconds: None,
+        use_league_replay_label: false,
+        feed_order: LiveFeedOrder::Published,
+    };
+
+    /// The league's watch question policy, with the shared default when unregistered.
+    pub fn for_league(key: &str) -> Self {
+        league(key).map_or(Self::DEFAULT, |entry| entry.watch_question)
+    }
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -298,6 +343,8 @@ pub struct League {
     pub typical_minutes: i64,
     /// Archive playback and panel policy.
     pub replay: ReplayProfile,
+    /// Live feed selection and watch question policy.
+    pub watch_question: WatchQuestion,
     /// Expected schedule structure.
     pub shape: EventShape,
     /// Matchup display, grammar and timing policy.
@@ -381,6 +428,7 @@ pub const LEAGUES: &[League] = &[
         },
         typical_minutes: 135,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
             "nba basketball",
@@ -410,6 +458,7 @@ pub const LEAGUES: &[League] = &[
         },
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
             "nfl football",
@@ -436,6 +485,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["mlb", "major league baseball"]),
     },
@@ -465,6 +515,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::COLLEGE,
@@ -497,6 +548,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["nhl", "national hockey league"]),
     },
@@ -542,6 +594,12 @@ pub const LEAGUES: &[League] = &[
         replay: ReplayProfile {
             from_fixture_start: true,
             only_after_final: true,
+        },
+        watch_question: WatchQuestion {
+            focus: WatchQuestionFocus::Live,
+            grace_seconds: NonZeroU32::new(10 * 60),
+            use_league_replay_label: true,
+            feed_order: LiveFeedOrder::PreferReplay,
         },
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -599,6 +657,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -614,6 +673,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -634,6 +694,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::CollegeBasketball { women: false },
@@ -661,6 +722,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::CollegeBasketball { women: true },
@@ -683,6 +745,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -698,6 +761,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -717,6 +781,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::COLLEGE_HOCKEY,
@@ -738,6 +803,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -757,6 +823,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -772,6 +839,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -787,6 +855,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -802,6 +871,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::SOCCER,
@@ -817,6 +887,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             guide_scope: GuideLeagueScope::Sport("soccer"),
@@ -832,6 +903,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 240,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["pga tour", "pga golf", "pga"]),
     },
@@ -844,6 +916,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::Race,
         matchup: MatchupProfile::compatibility(&["formula 1", "formula one", "f1"]),
     },
@@ -856,6 +929,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["atp tour", "atp tennis", "atp"]),
     },
@@ -868,6 +942,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["wta tour", "wta tennis", "wta"]),
     },
@@ -880,6 +955,7 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         replay: ReplayProfile::DEFAULT,
+        watch_question: WatchQuestion::DEFAULT,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["olympic games", "olympics"]),
     },

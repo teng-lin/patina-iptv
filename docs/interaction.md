@@ -337,15 +337,16 @@ use the guide's context menu.
   start falls outside today. A single OK hint describes the focused
   cell's preview, full-screen, channels, reminder or replay action.
   The preview label tells the viewer when a second OK fills the screen.
-- **Now:** OK on a live game previews it, and a second OK goes full
-  screen, as in the guide. Starting ten minutes after the fixture starts,
-  a live game with at least one verified catch-up feed opens **How would
-  you like to watch?** and uses that feed for either choice.
-  **Watch live** is focused in every league, including the NFL. Move Left
-  to **Watch from kickoff** (**Watch from tip-off** for NBA). Either named
-  choice goes full screen when its feed opens. Back returns to the game
-  in the hub while playback continues. OK on an unsure, unavailable,
-  upcoming or finished game opens
+- OK on a live game previews it, and a second OK goes full screen, as in the
+  guide. When scores are hidden and the chosen feed has catch-up, OK opens
+  **How would you like to watch?**. In the Premier League, the hub offers
+  that question from ten minutes after kick-off, choosing a verified feed
+  with catch-up when available. **Watch live** has focus and Left reaches
+  **Watch from kickoff**. Other leagues offer the question as soon as their
+  live feed has catch-up and focus **Start from beginning**. With scores
+  shown, OK previews live playback. Either named choice opens full screen.
+  Back returns to the game in the hub while playback continues. OK on an
+  unsure, unavailable, upcoming or finished game opens
   its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
   right-click, long press and **⋯** open the panel on any game. Back closes
   the game panel. Touch and pointer get a visible **‹ Back**, and a remote

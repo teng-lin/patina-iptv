@@ -222,15 +222,13 @@ pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
     }
 }
 
-pub(crate) fn past_watch_question_grace(kickoff: i64, now: i64) -> bool {
-    now.saturating_sub(kickoff) >= 10 * 60
-}
-
 pub(crate) fn watch_from_start_label(event: Option<Event>) -> &'static str {
-    event.map_or_else(
-        || tr("Watch from kickoff"),
-        |event| StartWording::for_league(&event.league).replay(),
-    )
+    event
+        .filter(|event| leagues::WatchQuestion::for_league(&event.league.0).use_league_replay_label)
+        .map_or_else(
+            || tr("Start from beginning"),
+            |event| StartWording::for_league(&event.league).replay(),
+        )
 }
 
 pub(crate) fn candidate_status(count: usize) -> String {

@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
-use iptv_core::sports::leagues::{EmptyRows, Schedule};
+use iptv_core::sports::leagues::{
+    EmptyRows, LiveFeedOrder, Schedule, WatchQuestion, WatchQuestionFocus,
+};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey, VenueRole,
@@ -1220,7 +1222,7 @@ impl SportsStore {
                 return HubHint::FullScreen;
             }
             if let Some(choice) = self.preferred_live_choice(&event.key) {
-                return if self.offers_watch_question(&choice) {
+                return if self.watch_question_focus(&choice).is_some() {
                     HubHint::WatchOrReplay
                 } else {
                     HubHint::Preview
@@ -1742,39 +1744,53 @@ impl SportsStore {
     /// The verified live choice used by the match's OK action and hint.
     fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
         let event = self.event(key)?;
-        let order = if iptv_core::sports::leagues::matchup_for(&event.league.0)
-            .guide_candidate_suffixes
-            .is_empty()
-        {
-            ChoiceOrder::SNAPSHOT
-        } else {
-            ChoiceOrder::PANEL
+        let feed_order = WatchQuestion::for_league(&event.league.0).feed_order;
+        let order = match feed_order {
+            LiveFeedOrder::Published => ChoiceOrder::SNAPSHOT,
+            LiveFeedOrder::PreferReplay => ChoiceOrder::PANEL,
         };
         let now = self.now();
-        self.choices(key, order)
+        let mut live = self
+            .choices(key, order)
             .into_iter()
-            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
-            .min_by_key(|choice| !self.offers_watch_question(choice))
+            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now));
+        match feed_order {
+            LiveFeedOrder::Published => live.next(),
+            LiveFeedOrder::PreferReplay => {
+                live.min_by_key(|choice| self.watch_question_focus(choice).is_none())
+            }
+        }
     }
 
     fn choose_live(self, choice: &Choice, details: bool) {
-        if self.offers_watch_question(choice) {
+        if let Some(focus) = self.watch_question_focus(choice) {
             self.cancel_playback();
+            let at = match focus {
+                WatchQuestionFocus::FromBeginning => 0,
+                WatchQuestionFocus::Live => 1,
+            };
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 1, details));
+                .set(Pane::StartOver(choice.option.clone(), at, details));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
     }
 
-    /// The same decision used by OK and its hint in the hub.
-    fn offers_watch_question(self, choice: &Choice) -> bool {
-        let kickoff = self
-            .event(&choice.option.event)
-            .and_then(|event| event.interval)
-            .map_or(choice.option.airing.start(), Interval::start);
-        choice.start_over
-            && crate::kit::sports_words::past_watch_question_grace(kickoff, self.now())
+    /// The question offered by both OK and the hub hint.
+    fn watch_question_focus(self, choice: &Choice) -> Option<WatchQuestionFocus> {
+        if !choice.start_over || self.scores() != Scores::Hidden {
+            return None;
+        }
+        let event = self.event(&choice.option.event);
+        let league = event.as_ref().map_or("", |event| event.league.0.as_str());
+        let profile = WatchQuestion::for_league(league);
+        let ready = profile.grace_seconds.is_none_or(|seconds| {
+            let kickoff = event
+                .and_then(|event| event.interval)
+                .map_or(choice.option.airing.start(), Interval::start);
+            self.now().saturating_sub(kickoff) >= i64::from(seconds.get())
+        });
+        ready.then_some(profile.focus)
     }
 
     fn open_finished_replay_panel(self, key: &EventKey) -> bool {
