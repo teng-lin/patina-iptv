@@ -245,6 +245,16 @@ fn mount_vod(state: State, tasks: FixtureTasks, kit: Kit, touch: TouchHook) -> i
         },
     );
     store.open(Kind::Movie);
+    if matches!(state, State::VodTrailer) {
+        let pending = stored(true);
+        effect(move || {
+            if let Some(card) = store.card_at(0)
+                && pending.with(std::mem::take)
+            {
+                untracked(|| store.select(card.key));
+            }
+        });
+    }
     vod_view::layer(store, kit, touch, || false)
 }
 
