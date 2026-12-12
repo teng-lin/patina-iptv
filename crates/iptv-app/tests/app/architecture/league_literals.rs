@@ -9,8 +9,8 @@ use syn::{
     Pat, Token,
 };
 
-use super::source::test_only;
-use crate::architecture::files::{file_name, sources};
+use super::files::{file_name, sources};
+use super::round_two::source::test_only;
 
 #[test]
 fn shipped_sports_matching_uses_league_metadata() {

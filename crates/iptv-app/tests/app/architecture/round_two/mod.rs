@@ -2,12 +2,11 @@
 
 #[cfg(test)]
 mod fixtures;
-mod league_literals;
 mod measure;
 mod model;
 mod report;
 mod scan;
-mod source;
+pub(super) mod source;
 mod walk;
 
 pub(super) use report::write_report;
