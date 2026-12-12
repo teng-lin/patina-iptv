@@ -5,10 +5,11 @@ use super::{
     fixture_links::automatic,
     fixtures::FixtureRecord,
 };
+use crate::inspection::SportsDescriptionInput;
 use iptv_core::sports::{
-    EventStatus,
+    AiringKind, EventStatus, Interval,
     leagues::{LEAGUES, league, matchup_for},
-    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, MatchupOrder},
+    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, KickoffTiming, MatchupOrder},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,7 @@ const MAX_DESCRIPTION_BYTES: usize = 1024;
 struct Scheduled<'a> {
     record: &'a FixtureRecord,
     kickoff: i64,
+    search_window: std::ops::RangeInclusive<i64>,
     names: [BTreeSet<String>; 2],
     provider_names: Option<[BTreeSet<String>; 2]>,
     conflicting_team_id: bool,
@@ -42,13 +44,31 @@ impl Scheduled<'_> {
     }
 
     fn near(&self, start: i64) -> bool {
-        (self.kickoff.saturating_sub(EARLY_SECONDS)..=self.kickoff.saturating_add(LATE_SECONDS))
-            .contains(&start)
+        self.search_window.contains(&start)
     }
+}
+
+// Candidate discovery keeps the broader compatibility search and includes any
+// extension of the league's verification window.
+fn search_padding(timing: KickoffTiming) -> (i64, i64) {
+    (
+        EARLY_SECONDS.max(timing.lead_padding()),
+        LATE_SECONDS.max(i64::from(timing.tolerance)),
+    )
+}
+
+pub(super) fn near_start(timing: KickoffTiming, kickoff: i64, start: i64) -> bool {
+    let (early, late) = search_padding(timing);
+    start_window(kickoff, early, late).contains(&start)
+}
+
+fn start_window(kickoff: i64, early: i64, late: i64) -> std::ops::RangeInclusive<i64> {
+    kickoff.saturating_sub(early)..=kickoff.saturating_add(late)
 }
 
 pub(super) struct Retrieval<'a> {
     grammar_for: fn(&str) -> &'static GuideGrammar,
+    timing_for: fn(&str) -> KickoffTiming,
     report_links: Option<&'a iptv_core::sports::identity::EventLinks>,
     schedule: Vec<Scheduled<'a>>,
     by_name: BTreeMap<String, Vec<usize>>,
@@ -56,6 +76,7 @@ pub(super) struct Retrieval<'a> {
     title_side_names: BTreeSet<String>,
     by_free_name: BTreeMap<String, Vec<usize>>,
     kickoffs: Vec<i64>,
+    search_padding: (i64, i64),
 }
 
 pub(super) enum Match<'a> {
@@ -77,15 +98,30 @@ pub(super) enum NameEvidence {
     Title,
     Subtitle,
     Description,
+    ScopedDescription,
+}
+
+impl NameEvidence {
+    pub(super) fn uses_description(self) -> bool {
+        matches!(self, Self::Description | Self::ScopedDescription)
+    }
 }
 
 impl<'a> Retrieval<'a> {
     pub(super) fn new(records: impl IntoIterator<Item = &'a FixtureRecord>) -> Self {
+        Self::with_timing(records, super::league_timing)
+    }
+
+    pub(super) fn with_timing(
+        records: impl IntoIterator<Item = &'a FixtureRecord>,
+        timing_for: fn(&str) -> KickoffTiming,
+    ) -> Self {
         let mut schedule = Vec::new();
         let mut by_name = BTreeMap::<String, Vec<usize>>::new();
         let mut title_side_names = BTreeSet::new();
         let mut by_free_name = BTreeMap::<String, Vec<usize>>::new();
         let mut roster_aliases = BTreeMap::new();
+        let mut padding = (EARLY_SECONDS, LATE_SECONDS);
         for record in records {
             let [first, second] = record.matchup().teams() else {
                 continue;
@@ -97,6 +133,8 @@ impl<'a> Retrieval<'a> {
                 continue;
             }
             let scope = record.event.league.0.as_str();
+            let (early, late) = search_padding(timing_for(scope));
+            padding = (padding.0.max(early), padding.1.max(late));
             let scoped = matchup_for(scope).scoped_roster_aliases;
             let owners = roster_aliases.entry(scope).or_insert_with(|| {
                 let entries = league(scope).into_iter().flat_map(directory::teams);
@@ -184,6 +222,7 @@ impl<'a> Retrieval<'a> {
             schedule.push(Scheduled {
                 record,
                 kickoff: interval.start(),
+                search_window: start_window(interval.start(), early, late),
                 names: [first_names, second_names],
                 provider_names: first_provider
                     .zip(second_provider)
@@ -205,6 +244,7 @@ impl<'a> Retrieval<'a> {
         kickoffs.dedup();
         Self {
             grammar_for: |key| matchup_for(key).grammar,
+            timing_for,
             report_links: None,
             schedule,
             by_name,
@@ -212,7 +252,12 @@ impl<'a> Retrieval<'a> {
             title_side_names,
             by_free_name,
             kickoffs,
+            search_padding: padding,
         }
+    }
+
+    pub(super) fn timing(&self, key: &str) -> KickoffTiming {
+        (self.timing_for)(key)
     }
 
     // Reporting recognizes verified aliases without dropping the names each supplies.
@@ -283,25 +328,35 @@ impl<'a> Retrieval<'a> {
             })
     }
 
-    pub(super) fn needs_description(
-        &self,
-        title: &str,
-        sub_title: Option<&str>,
-        category: &str,
-        start: i64,
-    ) -> bool {
-        if !self.has_near_kickoff(start) {
+    pub(super) fn wants_description(&self, listing: &SportsDescriptionInput<'_>) -> bool {
+        if !self.has_near_kickoff(listing.start) {
             return false;
         }
-        let title = self.guide_title(title, category);
-        if !title.has_delimiter() {
+        let title = self.guide_title(listing.title, listing.category);
+        let kind = directory::listing_kind(
+            &title.folded,
+            &title.context,
+            listing.broadcast,
+            title.grammar,
+        );
+        if matches!(
+            kind,
+            AiringKind::Replay | AiringKind::Studio | AiringKind::Placeholder
+        ) || listing
+            .sub_title
+            .is_some_and(|text| directory::subtitle_exclusion(text, title.grammar).is_some())
+        {
             return false;
         }
-        let subtitle = sub_title
-            .filter(|text| has_matchup_delimiter(text, title.grammar))
+        let has_delimiter = title.has_delimiter();
+        let subtitle = listing
+            .sub_title
             .map(|text| subtitle_matchup(text, title.grammar));
         let matchup = title.matchup();
-        let allows = |key: &str| matchup.allows_with(subtitle.as_ref(), key, None);
+        let station_gender = listing
+            .verified_station
+            .and_then(|station| directory::gender(station, &iptv_search::fold(station)));
+        let allows = |key: &str| matchup.allows_with(subtitle.as_ref(), key, station_gender);
         let explicit = matchup
             .competition()
             .or_else(|| subtitle.as_ref().and_then(Matchup::competition));
@@ -311,8 +366,67 @@ impl<'a> Retrieval<'a> {
         {
             return false;
         }
-        matches!(self.title_search(&matchup, start, &allows, explicit), TitleSearch::Missing(hints)
-            if matchup.sports_listing || hints.iter().any(|side| !side.is_empty()))
+        if let Some(scope) = self.description_scope(&matchup) {
+            return kind == AiringKind::FirstRun
+                && !directory::lists_multiple_games(listing.title, listing.sub_title)
+                && allows(scope)
+                && !listing
+                    .sub_title
+                    .zip(subtitle.as_ref())
+                    .is_some_and(|(text, subtitle)| {
+                        self.guide_pair(subtitle, scope).is_some()
+                            || self.subtitle_asserts_pair(text, subtitle, &allows, explicit)
+                    })
+                && listing.verified_station.is_some_and(|name| {
+                    !name.trim().is_empty() && !super::local::shifted_edition(name, matchup.grammar)
+                })
+                && listing
+                    .published_end
+                    .and_then(|end| Interval::new(listing.start, end))
+                    .is_some_and(|interval| {
+                        self.description_games(scope, listing.start).any(|game| {
+                            !matches!(
+                                game.record.event.status,
+                                EventStatus::Canceled
+                                    | EventStatus::Postponed
+                                    | EventStatus::Unknown
+                            ) && game.record.event.interval.is_some_and(|fixture| {
+                                fixture.overlaps(interval)
+                                    && self.timing(scope).aligns_airing(
+                                        game.kickoff,
+                                        interval.start(),
+                                        Some(interval),
+                                    )
+                            }) && self.unique_description_slot(scope, game)
+                        })
+                    });
+        }
+        has_delimiter
+            && matches!(self.title_search(&matchup, listing.start, &allows, explicit), TitleSearch::Missing(hints)
+                if matchup.sports_listing || hints.iter().any(|side| !side.is_empty()))
+            && self
+                .schedule
+                .iter()
+                .any(|game| game.near(listing.start) && allows(&game.record.event.league.0))
+    }
+
+    #[cfg(test)]
+    fn needs_description(
+        &self,
+        title: &str,
+        sub_title: Option<&str>,
+        category: &str,
+        start: i64,
+    ) -> bool {
+        self.wants_description(&SportsDescriptionInput {
+            title,
+            sub_title,
+            category,
+            broadcast: iptv_epg::Broadcast::Unknown,
+            start,
+            published_end: None,
+            verified_station: None,
+        })
     }
 
     fn guide_title<'t>(&self, title: &'t str, category: &'t str) -> GuideTitle<'t> {
@@ -337,7 +451,8 @@ impl<'a> Retrieval<'a> {
         start: i64,
     ) -> Match<'a> {
         let title = self.guide_title(title, category);
-        if !title.has_delimiter()
+        if description.is_none()
+            && !title.has_delimiter()
             && sub_title.is_none_or(|text| !has_matchup_delimiter(text, title.grammar))
         {
             return Match::Unknown;
@@ -391,12 +506,7 @@ impl<'a> Retrieval<'a> {
             let guide_pair = guide_league.and_then(|key| self.guide_pair(subtitle, key));
             let asserts_match = !games.is_empty()
                 || guide_pair.is_some()
-                || subtitle.pairs().next().is_some()
-                    && has_explicit_matchup_separator(text, subtitle.grammar)
-                || subtitle.pairs().any(|(first, second)| {
-                    !self.side_names(first, &allows, explicit).is_empty()
-                        && !self.side_names(second, &allows, explicit).is_empty()
-                });
+                || self.subtitle_asserts_pair(text, subtitle, &allows, explicit);
             if asserts_match && matchup.pairs().next().is_some() {
                 let mut title_games = self.paired_games(&matchup, &allows, explicit);
                 title_games.retain(in_scope);
@@ -488,6 +598,26 @@ impl<'a> Retrieval<'a> {
         allows: &impl Fn(&str) -> bool,
         explicit: Option<&str>,
     ) -> (Vec<&Scheduled<'a>>, NameEvidence) {
+        if let Some(scope) = self.description_scope(matchup) {
+            let candidates = description
+                .filter(|text| text.len() <= MAX_DESCRIPTION_BYTES)
+                .filter(|_| allows(scope))
+                .map_or_else(Vec::new, |text| {
+                    // Keep dashes distinct from explicit matchup words so
+                    // programme notes can follow a pair without adding one.
+                    let text = text
+                        .replace('@', " at ")
+                        .replace(" - ", "—")
+                        .replace('–', "—");
+                    let folded = text
+                        .split('—')
+                        .map(iptv_search::fold)
+                        .collect::<Vec<_>>()
+                        .join(" — ");
+                    self.scoped_description_candidates(matchup.grammar, scope, &folded, start)
+                });
+            return (candidates, NameEvidence::ScopedDescription);
+        }
         match self.title_search(matchup, start, allows, explicit) {
             TitleSearch::Resolved(candidates) => (candidates, NameEvidence::Title),
             TitleSearch::Missing(hints) => {
@@ -505,6 +635,124 @@ impl<'a> Retrieval<'a> {
         }
     }
 
+    fn description_scope(&self, matchup: &Matchup) -> Option<&'static str> {
+        let scope = matchup.description_scope()?;
+        let names_club = matchup.bodies.iter().any(|body| {
+            name_spans(body, &word_starts(body)).any(|(_, _, name)| self.name_in_scope(scope, name))
+        });
+        (!names_club).then_some(scope)
+    }
+
+    fn name_in_scope(&self, scope: &str, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(|indices| {
+            indices
+                .iter()
+                .any(|&index| self.schedule[index].record.event.league.0 == scope)
+        }) || directory::team_from_name(scope, name).is_some()
+    }
+
+    fn description_games<'r>(
+        &'r self,
+        scope: &'r str,
+        start: i64,
+    ) -> impl Iterator<Item = &'r Scheduled<'a>> {
+        self.schedule
+            .iter()
+            .filter(move |game| game.record.event.league.0 == scope && game.near(start))
+    }
+
+    fn unique_description_slot(&self, scope: &str, candidate: &Scheduled<'_>) -> bool {
+        // A league-only title leaves simultaneous fixtures indistinguishable.
+        self.description_games(scope, candidate.kickoff)
+            .all(|game| {
+                game.kickoff != candidate.kickoff || self.same_game(game.record, candidate.record)
+            })
+    }
+
+    fn scoped_description_candidates(
+        &self,
+        grammar: &GuideGrammar,
+        scope: &str,
+        description: &str,
+        start: i64,
+    ) -> Vec<&Scheduled<'a>> {
+        // A second explicit pairing can describe a game outside the fetched slate.
+        let pair_count = grammar
+            .separators
+            .iter()
+            .map(|separator| (separator.text, separator.venue_order.is_some()))
+            .chain(std::iter::once((" — ", true)))
+            .flat_map(|(separator, can_be_metadata)| {
+                description
+                    .match_indices(separator)
+                    .filter(move |&(at, token)| {
+                        if !can_be_metadata {
+                            return true;
+                        }
+                        let left = &description[..at];
+                        let right = &description[at + token.len()..];
+                        let paired_club = grammar
+                            .separators
+                            .iter()
+                            .map(|prior| prior.text)
+                            .chain(std::iter::once(" — "))
+                            .filter_map(|prior| left.rsplit_once(prior).map(|(_, tail)| tail))
+                            .min_by_key(|tail| tail.len());
+                        // A venue tail directly after an already named club is
+                        // part of that pair unless it starts with another club.
+                        if paired_club.is_some_and(|club| self.name_in_scope(scope, club))
+                            && !name_spans(right, &word_starts(right))
+                                .take_while(|(start, _, _)| *start == 0)
+                                .any(|(_, _, name)| self.name_in_scope(scope, name))
+                        {
+                            return false;
+                        }
+                        let mut preceding = left.split_whitespace().rev();
+                        match preceding.next() {
+                            Some(
+                                "live" | "kickoff" | "tipoff" | "coverage" | "start" | "starts",
+                            ) => false,
+                            Some("off") if preceding.next() == Some("kick") => false,
+                            Some(word)
+                                if separator == " — "
+                                    && word.starts_with(|c: char| c.is_ascii_digit()) =>
+                            {
+                                false
+                            }
+                            _ => venue_pair_words(left, right),
+                        }
+                    })
+            })
+            .take(2)
+            .count();
+        if pair_count > 1 || directory::has_phrase(description, "matches include") {
+            return Vec::new();
+        }
+        let mut candidates =
+            self.mentioned_games(description, |game| game.record.event.league.0 == scope);
+        let mut pairs = candidates.iter().filter_map(|game| {
+            let [first, second] = game.record.event.participants.as_slice() else {
+                return None;
+            };
+            let mut pair = [&first.key, &second.key];
+            pair.sort_unstable();
+            Some(pair)
+        });
+        if let Some(pair) = pairs.next()
+            && pairs.any(|other| other != pair)
+        {
+            return Vec::new();
+        }
+        candidates.retain(|game| game.near(start));
+        if candidates
+            .iter()
+            .any(|candidate| !self.unique_description_slot(scope, candidate))
+        {
+            return Vec::new();
+        }
+        candidates
+    }
+
     fn weak_in_scope(&self, name: &str, allows: &impl Fn(&str) -> bool) -> bool {
         self.weak_names
             .get(name)
@@ -519,6 +767,20 @@ impl<'a> Retrieval<'a> {
             .iter()
             .filter(|(_, scopes)| scopes.iter().any(|scope| allows(scope)))
             .map(|(name, _)| name.as_str())
+    }
+
+    fn subtitle_asserts_pair(
+        &self,
+        text: &str,
+        subtitle: &Matchup,
+        allows: &impl Fn(&str) -> bool,
+        explicit: Option<&str>,
+    ) -> bool {
+        subtitle.pairs().next().is_some() && has_explicit_matchup_separator(text, subtitle.grammar)
+            || subtitle.pairs().any(|(first, second)| {
+                !self.side_names(first, allows, explicit).is_empty()
+                    && !self.side_names(second, allows, explicit).is_empty()
+            })
     }
 
     fn paired_games(
@@ -606,8 +868,9 @@ impl<'a> Retrieval<'a> {
     }
 
     fn has_near_kickoff(&self, start: i64) -> bool {
-        let earliest = start.saturating_sub(LATE_SECONDS);
-        let latest = start.saturating_add(EARLY_SECONDS);
+        let (early, late) = self.search_padding;
+        let earliest = start.saturating_sub(late);
+        let latest = start.saturating_add(early);
         let next = self.kickoffs.partition_point(|kickoff| *kickoff < earliest);
         self.kickoffs
             .get(next)
@@ -622,7 +885,7 @@ impl<'a> Retrieval<'a> {
         allow_unnamed_side: bool,
     ) -> Vec<&Scheduled<'a>> {
         let allow_unnamed_side = allow_unnamed_side && hints.iter().all(Vec::is_empty);
-        self.mentioned_games(text, start)
+        self.mentioned_games(text, |game| game.near(start))
             .into_iter()
             .filter(|game| {
                 // Keep a team supplied by a recognizable half of the title even
@@ -637,45 +900,41 @@ impl<'a> Retrieval<'a> {
             .collect()
     }
 
-    fn mentioned_games(&self, text: &str, airing_start: i64) -> Vec<&Scheduled<'a>> {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices(' ').map(|(index, _)| index + 1));
-        starts.push(text.len() + 1);
+    fn mentioned_games(
+        &self,
+        text: &str,
+        accepts: impl Fn(&Scheduled<'_>) -> bool,
+    ) -> Vec<&Scheduled<'a>> {
         let mut hits = BTreeMap::<usize, [Option<(usize, usize)>; 2]>::new();
         let mut weak_until = BTreeMap::<&str, usize>::new();
-        for (word, &start) in starts[..starts.len() - 1].iter().enumerate() {
-            let limit = starts.len().min(word + 1 + MAX_DESCRIPTION_NAME_WORDS);
-            for &next in starts[word + 1..limit].iter().rev() {
-                let end = next - 1;
-                let name = &text[start..end];
-                // Longer spans come first. A shared phrase cannot provide
-                // evidence through a shorter alias contained within it.
-                for &scope in self.weak_names.get(name).into_iter().flatten() {
-                    let until = weak_until.entry(scope).or_default();
-                    *until = (*until).max(end);
+        for (start, end, name) in name_spans(text, &word_starts(text)) {
+            // Longer spans come first. A shared phrase cannot provide
+            // evidence through a shorter alias contained within it.
+            for &scope in self.weak_names.get(name).into_iter().flatten() {
+                let until = weak_until.entry(scope).or_default();
+                *until = (*until).max(end);
+            }
+            for &index in self.by_free_name.get(name).into_iter().flatten() {
+                let game = &self.schedule[index];
+                if !accepts(game)
+                    || weak_until
+                        .get(game.record.event.league.0.as_str())
+                        .is_some_and(|until| end <= *until)
+                {
+                    continue;
                 }
-                for &index in self.by_free_name.get(name).into_iter().flatten() {
-                    let game = &self.schedule[index];
-                    if !game.near(airing_start)
-                        || weak_until
-                            .get(game.record.event.league.0.as_str())
-                            .is_some_and(|until| end <= *until)
-                    {
-                        continue;
-                    }
-                    let [left, right] = &game.free_names;
-                    let side = match (left.contains(name), right.contains(name)) {
-                        (true, false) => 0,
-                        (false, true) => 1,
-                        _ => continue,
-                    };
-                    let before = &mut hits.entry(index).or_default()[side];
-                    // Latest start and earliest end let us test for two
-                    // non-overlapping mentions without retaining every hit.
-                    *before = Some(before.map_or((start, end), |(last_start, first_end)| {
-                        (last_start.max(start), first_end.min(end))
-                    }));
-                }
+                let [left, right] = &game.free_names;
+                let side = match (left.contains(name), right.contains(name)) {
+                    (true, false) => 0,
+                    (false, true) => 1,
+                    _ => continue,
+                };
+                let before = &mut hits.entry(index).or_default()[side];
+                // Latest start and earliest end let us test for two
+                // non-overlapping mentions without retaining every hit.
+                *before = Some(before.map_or((start, end), |(last_start, first_end)| {
+                    (last_start.max(start), first_end.min(end))
+                }));
             }
         }
         hits.into_iter()
@@ -766,6 +1025,29 @@ impl<'a> Retrieval<'a> {
         }
         candidates
     }
+}
+
+fn word_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    starts.extend(text.match_indices(' ').map(|(index, _)| index + 1));
+    starts.push(text.len() + 1);
+    starts
+}
+
+fn name_spans<'a>(
+    text: &'a str,
+    starts: &'a [usize],
+) -> impl Iterator<Item = (usize, usize, &'a str)> {
+    starts[..starts.len() - 1]
+        .iter()
+        .enumerate()
+        .flat_map(move |(word, &start)| {
+            let limit = starts.len().min(word + 1 + MAX_DESCRIPTION_NAME_WORDS);
+            starts[word + 1..limit].iter().rev().map(move |&next| {
+                let end = next - 1;
+                (start, end, &text[start..end])
+            })
+        })
 }
 
 // An explicit competition plus a second ordered name pair can corroborate venue.
@@ -950,8 +1232,10 @@ struct Matchup {
     folded_title: String,
     title_gender: Option<directory::Gender>,
     category_gender: Option<directory::Gender>,
+    category: String,
     bodies: Vec<String>,
     league: LeagueHint,
+    title_league: Option<GuideLeague>,
     sports_listing: bool,
 }
 
@@ -995,10 +1279,12 @@ impl Matchup {
             grammar,
             title_gender: directory::gender(title, &folded_title),
             category_gender: directory::gender(category, context),
+            category: context.to_owned(),
             folded_title,
             bodies,
             league,
             sports_listing,
+            title_league,
         }
     }
 
@@ -1017,7 +1303,14 @@ impl Matchup {
     }
 
     fn allows(&self, key: &str, station: Option<directory::Gender>) -> bool {
-        self.league.accepts(key) && self.gender_cues(station).all(|cue| cue.allows_league(key))
+        self.league.accepts(key)
+            && self.gender_cues(station).all(|cue| cue.allows_league(key))
+            && !directory::excludes_competition(
+                key,
+                &self.folded_title,
+                &self.category,
+                self.grammar,
+            )
     }
 
     fn allows_with(
@@ -1046,6 +1339,18 @@ impl Matchup {
     fn competition(&self) -> Option<&'static str> {
         match self.league {
             LeagueHint::League(GuideLeague::Competition(league)) => Some(league.key),
+            _ => None,
+        }
+    }
+
+    fn description_scope(&self) -> Option<&'static str> {
+        let scope = self.competition()?;
+        match self.title_league {
+            Some(GuideLeague::Competition(league))
+                if league.key == scope && self.pairs().next().is_none() =>
+            {
+                Some(scope)
+            }
             _ => None,
         }
     }
@@ -1087,28 +1392,31 @@ fn has_explicit_matchup_separator(text: &str, grammar: &GuideGrammar) -> bool {
     }
     // An at-sign between names can assert a matchup. A clock tail such
     // as "@ 17:47 UTC" is programme metadata.
-    text.split_once('@').is_some_and(|(left, right)| {
-        let mut words = right.split_whitespace();
-        let Some(first) = words.next() else {
-            return false;
-        };
-        let month = [
-            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-        ];
-        let is_date = first.as_bytes().get(..3).is_some_and(|prefix| {
-            month
-                .iter()
-                .any(|name| prefix.eq_ignore_ascii_case(name.as_bytes()))
-        }) && words
-            .next()
-            .is_some_and(|day| day.as_bytes().first().is_some_and(u8::is_ascii_digit));
-        left.chars().any(char::is_alphabetic)
-            && first.chars().next().is_some_and(char::is_alphabetic)
-            && !is_date
-            && !["kickoff", "tipoff", "noon", "midnight"]
-                .iter()
-                .any(|time| first.eq_ignore_ascii_case(time))
-    })
+    text.split_once('@')
+        .is_some_and(|(left, right)| venue_pair_words(left, right))
+}
+
+fn venue_pair_words(left: &str, right: &str) -> bool {
+    let mut words = right.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let month = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let is_date = first.as_bytes().get(..3).is_some_and(|prefix| {
+        month
+            .iter()
+            .any(|name| prefix.eq_ignore_ascii_case(name.as_bytes()))
+    }) && words
+        .next()
+        .is_some_and(|day| day.as_bytes().first().is_some_and(u8::is_ascii_digit));
+    left.chars().any(char::is_alphabetic)
+        && first.chars().next().is_some_and(char::is_alphabetic)
+        && !is_date
+        && !["kickoff", "tipoff", "noon", "midnight"]
+            .iter()
+            .any(|time| first.eq_ignore_ascii_case(time))
 }
 
 fn subtitle_team<'a, 'b>(

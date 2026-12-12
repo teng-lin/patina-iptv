@@ -5,8 +5,8 @@ use crate::{Store, StoreError};
 use iptv_epg::FeedId;
 use iptv_library::SourceId;
 use iptv_library::inspection::{
-    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel, SportsDismissal,
-    SportsEvidence, SportsPreference, TimeWindow,
+    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel,
+    SportsDescriptionInput, SportsDismissal, SportsEvidence, SportsPreference, TimeWindow,
 };
 use iptv_providers::ContentId;
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
@@ -44,13 +44,13 @@ impl Store {
             window,
             now,
             channel,
-            |_, _, _, _| true,
+            |_| true,
             |title, _, category, description, start| retain(title, category, description, start),
         )
     }
 
     /// Reads Sports candidates in one database snapshot on the analysis lane.
-    /// `wants_description` selects listings whose title, subtitle and category need a description lookup.
+    /// `wants_description` selects listings that need a description lookup.
     /// The start passed to both predicates includes the effective guide offset.
     pub fn sports_evidence_with_descriptions(
         &self,
@@ -58,7 +58,7 @@ impl Store {
         window: TimeWindow,
         now: i64,
         channel: Option<&ChannelRef>,
-        wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+        wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
         retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
     ) -> Result<SportsEvidence> {
         if !window.valid()
@@ -372,7 +372,7 @@ impl Store {
 
 type FeedEvidence = (Option<String>, Option<i64>);
 type AiringFilter<'a> = dyn Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool + 'a;
-type DescriptionFilter<'a> = dyn Fn(&str, Option<&str>, &str, i64) -> bool + 'a;
+type DescriptionFilter<'a> = dyn Fn(&SportsDescriptionInput<'_>) -> bool + 'a;
 struct Collect<'a> {
     store: &'a Store,
     window: TimeWindow,
@@ -596,12 +596,22 @@ impl Collect<'_> {
             }
             let sub_title: Option<String> = row.get(7)?;
             let sub_title = sub_title.filter(|value| !value.trim().is_empty());
-            let description =
-                if (self.wants_description)(&title, sub_title.as_deref(), &category, from) {
-                    self.store.sports_description_at(row.get(6)?, start)?
-                } else {
-                    None
-                };
+            let description = if (self.wants_description)(&SportsDescriptionInput {
+                title: &title,
+                sub_title: sub_title.as_deref(),
+                category: &category,
+                broadcast,
+                start: from,
+                published_end: explicit_end.then_some(to),
+                verified_station: selected
+                    .station_name
+                    .as_deref()
+                    .filter(|_| binding.verified),
+            }) {
+                self.store.sports_description_at(row.get(6)?, start)?
+            } else {
+                None
+            };
             if !(self.retain)(
                 &title,
                 sub_title.as_deref(),

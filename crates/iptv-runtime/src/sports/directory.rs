@@ -69,6 +69,13 @@ const SYNTHETIC_MLB_TEAMS: &[TeamEntry] = &[
 ];
 
 #[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_PREMIER_LEAGUE_TEAMS: &[TeamEntry] = &[
+    team!("thornwick-united", "Thornwick United", "THU"),
+    team!("calderby-rovers", "Calderby Rovers", "CAL"),
+    team!("west-halden-united", "West Halden United", "WHU"),
+];
+
+#[cfg(any(test, feature = "test-support"))]
 const SYNTHETIC_NCAAF_TEAMS: &[TeamEntry] = &[
     team!(
         "990001",
@@ -139,6 +146,7 @@ fn synthetic_teams(league: &League) -> &'static [TeamEntry] {
         "nfl" => SYNTHETIC_NFL_TEAMS,
         "mlb" => SYNTHETIC_MLB_TEAMS,
         "ncaaf" => SYNTHETIC_NCAAF_TEAMS,
+        "premier-league" => SYNTHETIC_PREMIER_LEAGUE_TEAMS,
         _ => &[],
     }
 }
@@ -293,6 +301,17 @@ pub fn roster_team_key(league: &LeagueKey, participant: &Team) -> Option<TeamKey
         return Some(participant.key.clone());
     }
     Some(team_value(scope, participant_entry(scope.key, participant)?).key)
+}
+
+pub(super) fn matchup_teams(event: &iptv_core::sports::Event) -> Vec<TeamKey> {
+    let mut teams: Vec<_> = event
+        .participants
+        .iter()
+        .map(|team| roster_team_key(&event.league, team).unwrap_or_else(|| team.key.clone()))
+        .collect();
+    teams.sort_unstable();
+    teams.dedup();
+    teams
 }
 
 pub(super) fn provider_roster_id<'a>(league: &str, key: &'a TeamKey) -> Option<&'a str> {
@@ -552,6 +571,35 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         })
 }
 
+pub(super) fn excludes_competition(
+    key: &str,
+    title: &str,
+    category: &str,
+    grammar: &GuideGrammar,
+) -> bool {
+    let exclusions = matchup_for(key).competition_exclusions;
+    if exclusions.is_empty() {
+        return false;
+    }
+    let title = strip_title_markers(title, grammar);
+    let title = strip_leading_word(title, grammar.new).unwrap_or(title);
+    let body = title_league(title)
+        .map(|(_, body)| body)
+        .or_else(|| {
+            std::iter::once("football")
+                .chain(grammar.generic_sports_categories.iter().copied())
+                .chain(grammar.sport_categories.iter().map(|&(label, _)| label))
+                .find_map(|prefix| title.strip_prefix(prefix)?.strip_prefix(' '))
+        })
+        .map(|body| strip_title_markers(body, grammar));
+    exclusions.iter().any(|label| {
+        std::iter::once(title).chain(body).any(|text| {
+            text.strip_prefix(label)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        }) || has_phrase(category, label)
+    })
+}
+
 pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
     let title = iptv_search::fold(title);
     let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
@@ -664,41 +712,49 @@ fn parse_folded(
     } else {
         league
     };
+    if excludes_competition(league, title, category, grammar) {
+        return None;
+    }
     let kind = listing_kind(title, category, broadcast, grammar);
     let body = strip_title_markers(body, grammar);
-    let identify_pair = |body: &str| {
+    let identify_teams = |body: &str| {
         grammar.separators.iter().find_map(|separator| {
-            let (left, right) = body.split_once(separator.text)?;
-            let left = team(league, left)?;
-            let right = team(league, right)?;
+            let (left_name, right_name) = body.split_once(separator.text)?;
+            let left = team(league, left_name);
+            let right = team(league, right_name);
             let order = separator.venue_order.unwrap_or(grammar.listing_order);
-            (left.key != right.key).then(|| {
-                (
-                    order.away_home(left, right),
+            match (left, right) {
+                (Some(left), Some(right)) if left.key != right.key => Some((
+                    Vec::from(order.away_home(left, right)),
                     separator.venue_order.is_some(),
-                )
-            })
+                )),
+                (Some(known), None) if right_name == grammar.placeholder_title => {
+                    Some((vec![known], false))
+                }
+                (None, Some(known)) if left_name == grammar.placeholder_title => {
+                    Some((vec![known], false))
+                }
+                _ => None,
+            }
         })
     };
     let gender_conflict = genders
         .into_iter()
         .flatten()
         .any(|hint| !hint.allows_league(league));
-    let pair = if gender_conflict {
+    let (teams, has_venue_order) = if gender_conflict {
         None
     } else {
-        identify_pair(body).or_else(|| {
+        identify_teams(body).or_else(|| {
             if broadcast != Broadcast::New {
                 return None;
             }
             strip_leading_word(body, grammar.new)
-                .and_then(identify_pair)
-                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_pair))
+                .and_then(identify_teams)
+                .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_teams))
         })
-    };
-    let (teams, has_venue_order) = pair
-        .map(|(teams, has_venue_order)| (Vec::from(teams), has_venue_order))
-        .unwrap_or_default();
+    }
+    .unwrap_or_default();
     Some(Listing {
         league: LeagueKey(league.to_owned()),
         kind: if teams.len() != 2 && kind == AiringKind::FirstRun {
@@ -790,6 +846,11 @@ pub(super) fn listing_kind(
     }
 }
 
+pub(super) fn lists_multiple_games(title: &str, subtitle: Option<&str>) -> bool {
+    let multiple = |text: &str| text.contains(['•', '∙', '·']);
+    multiple(title) || subtitle.is_some_and(multiple)
+}
+
 pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<AiringKind> {
     let title = fold_matchup(raw, grammar);
     // A tournament name can contain words such as classic.
@@ -804,7 +865,7 @@ pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<Ai
     }
 }
 
-fn has_phrase(title: &str, phrase: &str) -> bool {
+pub(super) fn has_phrase(title: &str, phrase: &str) -> bool {
     title.match_indices(phrase).any(|(start, _)| {
         let end = start + phrase.len();
         (start == 0 || title.as_bytes()[start - 1] == b' ')

@@ -153,7 +153,7 @@ where
                     window,
                     now,
                     Some(subject),
-                    |_, _, _, start| description_at == Some(start),
+                    |listing| description_at == Some(listing.start),
                     |_, _, _, _, _| true,
                 )? {
                     Ok(value) => value,
@@ -175,7 +175,7 @@ pub(crate) fn sports_guide_evidence(
     query: &Query,
     window: iptv_core::sports::Interval,
     now: i64,
-    wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+    wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
     retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
 ) -> iptv_store_sqlite::Result<InspectionResult<SportsEvidence>> {
     store.sports_evidence_with_descriptions(
@@ -232,7 +232,7 @@ impl SportsReportRead<'_> {
         query: &Query,
         window: iptv_core::sports::Interval,
         now: i64,
-        wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+        wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
         retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
     ) -> InspectionResult<SportsEvidence> {
         sports_guide_evidence(self.0, query, window, now, wants_description, retain)
