@@ -650,6 +650,32 @@ fn generated_collisions_never_confirm() {
 }
 
 #[test]
+#[ignore = "Pre-existing across leagues: verification checks the raw station name but not a shifted display alias."]
+fn a_shifted_display_alias_does_not_verify_as_the_live_match() {
+    let case = cases(CORPUS).find(|case| case.id == "control-nfl").unwrap();
+    let now = case.kickoff + MINUTE;
+    let window = Interval::new(case.kickoff - DAY, case.kickoff + DAY).unwrap();
+    for (display, expected) in [(case.channel, true), ("Generated Arena 02 +1", false)] {
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        evidence.channels[0].name = display.into();
+        evidence.airings[0].channel_name = display.into();
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let verified = snapshot
+            .options
+            .iter()
+            .any(|choice| choice.option.confirms_live(&target, now));
+        assert_eq!(verified, expected, "{display}");
+    }
+}
+
+#[test]
 fn title_grammar_matches_labels_or_documents_gaps() {
     let mut score = Score::default();
     let mut wrong_outcomes = Vec::new();
@@ -2089,6 +2115,110 @@ fn guide_candidates_are_removed_by_verified_coverage_for_the_event_or_channel() 
             assert_ne!(choice.option.event, target);
         }
     }
+}
+
+#[test]
+fn guide_candidate_survives_the_end_of_a_verified_listing() {
+    let candidate = Case {
+        id: "ongoing-guide-candidate",
+        eligible: false,
+        scenario: "ordinary",
+        league: "premier-league",
+        away: "Calderby Rovers",
+        home: "Thornwick United",
+        channel: "Matchday Extra 2",
+        title: "Live Premier League Football",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+    };
+    let short = Case {
+        id: "short-verified-listing",
+        channel: "Meridian Sport 1",
+        title: "Premier League: Thornwick United v Calderby Rovers",
+        stop_offset: Some(20),
+        ..candidate
+    };
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    for (elapsed, can_watch_live) in [(19, true), (20, false), (30, false)] {
+        let now = KICKOFF + elapsed * MINUTE;
+        let (target, observed) = candidate.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = candidate.evidence(now);
+        evidence.airings.extend(short.evidence(now).airings);
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let verified = snapshot
+            .options
+            .iter()
+            .find(|choice| {
+                choice.option.event == target && choice.option.status == WatchStatus::Confirmed
+            })
+            .expect("the ended listing still has fresh verified evidence");
+        assert_eq!(verified.option.confirms_live(&target, now), can_watch_live);
+        let ongoing_candidate = snapshot.options.iter().any(|choice| {
+            choice.option.event == target
+                && choice.option.airing.contains(now)
+                && choice.guide_candidate_reason() == Some(super::GuideCandidateReason::LeagueOnly)
+        });
+        assert_eq!(
+            ongoing_candidate, !can_watch_live,
+            "elapsed minutes: {elapsed}"
+        );
+    }
+}
+
+#[test]
+fn replay_subtitles_exclude_guide_candidates() {
+    let case = include_str!("fixture_links/matching-candidates.tsv")
+        .lines()
+        .find(|line| line.starts_with("league-only\t"))
+        .and_then(|line| line.rsplit_once('\t'))
+        .map(|(case, _)| Case::parse(case))
+        .unwrap();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let mut exposed = Vec::new();
+    for subtitle in [
+        "Main feed",
+        "Classics",
+        "Archives",
+        "Repeat",
+        "Delayed",
+        "Tape",
+    ] {
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        evidence.airings[0].sub_title = Some(subtitle.into());
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let listed = snapshot
+            .options
+            .iter()
+            .any(|choice| choice.option.event == target);
+        if subtitle == "Main feed" {
+            assert!(listed, "ordinary feed subtitle should retain the candidate");
+        } else if listed {
+            exposed.push(subtitle);
+        }
+    }
+    assert!(
+        exposed.is_empty(),
+        "replay subtitles offered as candidates: {exposed:?}"
+    );
 }
 
 #[test]

@@ -3,8 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use iptv_core::sports::leagues::{GameNoun, ReminderNotice, ReminderPolicy};
-use iptv_core::sports::profile::MatchupOrder;
+use iptv_core::sports::leagues::{GameNoun, ReminderNotice, ReminderPolicy, matchup_for};
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
 use nsh_core::{notifications::NotificationPermission, platform::Os};
@@ -189,8 +188,14 @@ impl SportsStore {
         let finished = event.status == EventStatus::Final;
         let channels = self.playing_channels(&event);
         let upcoming = is_upcoming(&event, now);
-        let guesses = self.candidate_count(key);
-        let only_guesses = guesses > 0 && channels.iter().all(|choice| !self.trusted(choice));
+        let profile = matchup_for(&event.league.0);
+        let candidates = self.candidate_count(key);
+        let guesses = if profile.show_guide_candidate_count {
+            candidates
+        } else {
+            0
+        };
+        let only_guesses = candidates > 0 && channels.iter().all(|choice| !self.trusted(choice));
         actions.retain(|action| {
             if matches!(action, DetailsAction::Reminder(_)) {
                 self.push_action(&mut rows, &event, action);
@@ -200,7 +205,7 @@ impl SportsStore {
             }
         });
         rows.heading(Heading::WhereToWatch);
-        if only_guesses && !finished {
+        if only_guesses && guesses > 0 && !finished {
             rows.heading(Heading::NotSure);
         }
         let initial = if finished {
@@ -210,7 +215,7 @@ impl SportsStore {
             channels
                 .first()
                 .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
-        } else if channels.is_empty() || only_guesses {
+        } else if channels.is_empty() || (only_guesses && profile.prefer_guide_for_candidates) {
             if channels.is_empty() {
                 rows.note(tr(match GameNoun::for_league(&event.league.0) {
                     GameNoun::Game => {
@@ -307,10 +312,7 @@ impl SportsStore {
         for action in actions {
             self.push_action(&mut rows, &event, &action);
         }
-        let score = if finished
-            && iptv_core::sports::leagues::matchup_for(&event.league.0).display_order
-                == MatchupOrder::HomeFirst
-        {
+        let score = if finished && profile.show_named_final_score {
             self.revealed_final_score(&event, scores)
         } else {
             scores
@@ -386,15 +388,6 @@ impl SportsStore {
 
     /// How many current guide channels can be tried when the game has no verified channel.
     fn candidate_count(self, key: &EventKey) -> usize {
-        let Some(event) = self.event(key) else {
-            return 0;
-        };
-        if iptv_core::sports::leagues::matchup_for(&event.league.0)
-            .guide_candidate_suffixes
-            .is_empty()
-        {
-            return 0;
-        }
         let choices = self.choices(key, ChoiceOrder::SNAPSHOT);
         if choices.iter().any(|choice| self.trusted(choice)) {
             return 0;
@@ -546,9 +539,8 @@ impl SportsStore {
                 unlocked && tag == PanelTag::NotVerified && (!hidden || !looks_scored(listing))
             })
             .map_or_else(String::new, |listing| {
-                if iptv_core::sports::leagues::matchup_for(&event.league.0)
-                    .guide_candidate_suffixes
-                    .is_empty()
+                if !iptv_core::sports::leagues::matchup_for(&event.league.0)
+                    .show_guide_listing_start
                 {
                     trf(
                         "Guide says “{title}”",
@@ -1024,8 +1016,11 @@ impl SportsStore {
 
     /// Current coverage and channel facts shared by the selected event and its row.
     pub(crate) fn channel_facts(self, key: &EventKey, order: ChoiceOrder) -> ChannelFacts {
-        let candidates = self.candidate_count(key);
         let event = self.event(key);
+        let candidates = event
+            .as_ref()
+            .filter(|event| matchup_for(&event.league.0).show_guide_candidate_count)
+            .map_or(0, |_| self.candidate_count(key));
         let live = event
             .as_ref()
             .is_some_and(|event| event.status == EventStatus::Live);

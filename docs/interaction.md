@@ -449,10 +449,9 @@ use the guide's context menu.
   timeline. The club panel explains the two-week horizon when there is no
   known next fixture. A first-run cup listing can have its own guide-only
   line. Right focuses it and OK plays its channel through Live TV's PIN and
-  capacity checks. The action leads with **Not verified** so its qualifier
-  survives narrow views. If a channel becomes locked, its cached listing no
-  longer appears. A saved club whose fixture request fails keeps its row and
-  offers **Try again**.
+  capacity checks. If a channel becomes locked, its cached listing no longer
+  appears. A saved club whose fixture request fails keeps its row and offers
+  **Try again**.
 - **Club reminders:** the club panel explains that delivery happens while
   Patina is open. A fresh next fixture can be saved with partial coverage.
   Saving closes the panel. On reopening, OK on the saved status leaves the

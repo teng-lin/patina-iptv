@@ -2,8 +2,8 @@
 
 use super::TeamKey;
 use super::profile::{
-    COMPATIBILITY_TIMING, GuideLeagueScope, KickoffTiming, MatchupOrder, MatchupProfile,
-    NameDecorations,
+    COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING, GuideGrammar, GuideLeagueScope, KickoffTiming,
+    MatchupOrder, MatchupProfile, NameDecorations,
 };
 use crate::message::key;
 use std::num::NonZeroU32;
@@ -709,7 +709,19 @@ pub const LEAGUES: &[League] = &[
                 early_allowance: NonZeroU32::new(60 * 60),
                 ..COMPATIBILITY_TIMING
             },
+            grammar: &GuideGrammar {
+                subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                ..COMPATIBILITY_GRAMMAR
+            },
             guide_candidate_suffixes: &["", "football", "soccer"],
+            allow_named_guide_candidates: true,
+            verified_failover: true,
+            anchor_live_guide_at_kickoff: true,
+            show_match_guide_context: true,
+            show_guide_candidate_count: true,
+            prefer_guide_for_candidates: true,
+            show_guide_listing_start: true,
+            show_named_final_score: true,
             guide_cup_competitions: &[
                 "FA Cup",
                 "Football Association Cup",
@@ -1207,6 +1219,56 @@ mod tests {
     }
 
     #[test]
+    fn league_guide_and_score_policies_preserve_each_leagues_defaults() {
+        for key in LEAGUES
+            .iter()
+            .map(|entry| entry.key)
+            .chain(["generated-league"])
+        {
+            let profile = matchup_for(key);
+            let premier_league = key == "premier-league";
+            let suffixes: &[&str] = if premier_league {
+                &["", "football", "soccer"]
+            } else {
+                &[]
+            };
+            assert_eq!(profile.guide_candidate_suffixes, suffixes, "{key}");
+            assert_eq!(
+                profile.allow_named_guide_candidates, premier_league,
+                "{key} allow_named_guide_candidates"
+            );
+            assert_eq!(
+                profile.verified_failover, premier_league,
+                "{key} verified_failover"
+            );
+            assert_eq!(
+                profile.anchor_live_guide_at_kickoff, premier_league,
+                "{key} anchor_live_guide_at_kickoff"
+            );
+            assert_eq!(
+                profile.show_match_guide_context, premier_league,
+                "{key} show_match_guide_context"
+            );
+            assert_eq!(
+                profile.show_guide_candidate_count, premier_league,
+                "{key} show_guide_candidate_count"
+            );
+            assert_eq!(
+                profile.prefer_guide_for_candidates, premier_league,
+                "{key} prefer_guide_for_candidates"
+            );
+            assert_eq!(
+                profile.show_guide_listing_start, premier_league,
+                "{key} show_guide_listing_start"
+            );
+            assert_eq!(
+                profile.show_named_final_score, premier_league,
+                "{key} show_named_final_score"
+            );
+        }
+    }
+
+    #[test]
     fn hub_rollout_and_espn_endpoint_budgets_are_independent() {
         use HubScope::{DefaultOverview, Disabled, OnDemand};
 
@@ -1314,14 +1376,16 @@ mod tests {
 
     #[test]
     fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
-        use crate::sports::profile::COMPATIBILITY_GRAMMAR;
-
         for entry in LEAGUES {
-            assert_eq!(
-                *entry.matchup.grammar, COMPATIBILITY_GRAMMAR,
-                "{}",
-                entry.key
-            );
+            let grammar = if entry.key == "premier-league" {
+                GuideGrammar {
+                    subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                    ..COMPATIBILITY_GRAMMAR
+                }
+            } else {
+                COMPATIBILITY_GRAMMAR
+            };
+            assert_eq!(*entry.matchup.grammar, grammar, "{}", entry.key);
             let timing = if entry.key == "premier-league" {
                 KickoffTiming {
                     earlier_rounding: None,

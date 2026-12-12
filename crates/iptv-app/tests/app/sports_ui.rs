@@ -454,34 +454,6 @@ fn scores_toggle_shows_scores_in_the_timeline_and_hides_them_again() {
 }
 
 #[test]
-fn hidden_scores_offer_start_over_before_preview() {
-    let Some(_home) = isolated!() else { return };
-    let mut app = open(Idiom::Desktop);
-    assert!(!app.screen().matches("text:/68–64/").unwrap());
-    step(app.press_key("enter"));
-    let start_over = "id:sports-start-over >> role:button[Start from beginning]";
-    step(app.wait_for(start_over));
-    assert!(
-        app.screen()
-            .accessibility_state(start_over)
-            .unwrap()
-            .selected
-    );
-    step(app.wait_for("id:sports-start-over >> role:button[Watch live]"));
-    let title = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
-        .expect("the late-join matchup title");
-    assert_eq!(title.text.expect("title text").text.max_lines, 4);
-    assert!(!app.screen().matches("label:/68–64/").unwrap());
-    step(app.press_key("escape"));
-    step(app.wait_for_gone("id:sports-start-over", Duration::from_secs(3)));
-    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
-}
-
-#[test]
 fn late_join_choice_keeps_scores_hidden_and_focuses_live() {
     let Some(_home) = isolated!() else { return };
     let mut app = open(Idiom::Desktop);

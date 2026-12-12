@@ -258,7 +258,7 @@ fn project_game_guide(
         .map(|candidate| candidate.option)
         .collect();
     Some(Rc::new(crate::stores::guide::GameGuide {
-        title: crate::kit::sports_words::game_guide_title(&event, at),
+        title: crate::kit::sports_words::game_guide_title(&event),
         event,
         at,
         notice,

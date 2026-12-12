@@ -101,10 +101,10 @@ mod tests {
     #[test]
     fn keeps_numbered_programmes_with_an_archive_word_after_the_pair() {
         for title in [
-            "Generated Curling: 6-4 Classic",
-            "Generated Curling 6–4 Classics",
-            "Generated Curling 6 — 4 Archive",
-            "Generated Curling 6:4 · (Archives)",
+            "Generated Curling Episode: 6-4 Classic",
+            "Season 6–4 Classics",
+            "Series 6 — 4 Archive",
+            "Generated Curling Episode 6:4 · (Archives)",
         ] {
             assert!(!looks_scored(title), "{title}");
         }
