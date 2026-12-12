@@ -710,7 +710,19 @@ fn premier_league_search_reads_full_time_on_a_finished_match() {
     let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _, _server) = launch_matchday(home, scenario, "THU");
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |guide, now| {
+        let start = iptv_epg::format_xmltv_time(now - 1_800);
+        let end = iptv_epg::format_xmltv_time(now + 3_600);
+        guide.replace(
+            "</tv>",
+            &format!(
+                "<channel id=\"pl-1\"><display-name>Generated Local 001</display-name></channel>\
+                 <programme channel=\"pl-1\" start=\"{start}\" stop=\"{end}\">\
+                 <title>Northport vs Lake City</title><category>NBA</category><live/>\
+                 </programme></tv>"
+            ),
+        )
+    });
     let app = &mut fixture.app;
     open_hub(app, MAIN);
     step(app.press("id:sports-screen >> role:button[Search]"));
@@ -718,6 +730,18 @@ fn premier_league_search_reads_full_time_on_a_finished_match() {
     step(app.run_for(Duration::from_millis(200)));
     let result = "id:search-screen >> role:button[Abbotsleigh – Kestrel Park Rangers]";
     step(app.wait_for(&format!("{result} >> text:/^Premier League · Full time ·/")));
+    step(app.wait_for(
+        "id:search-screen >> text:Open a fixture for match details and local watch options",
+    ));
+
+    step(app.press("id:search-screen >> role:button[Clear]"));
+    step(app.type_text("id:search-field", "North"));
+    step(app.run_for(Duration::from_millis(200)));
+    step(app.wait_for("id:search-screen >> role:button[Northport – Lake City]"));
+    step(app.wait_for("id:search-screen >> role:button[Dunmoor Forest – Northaven City]"));
+    step(app.wait_for(
+        "id:search-screen >> text:Open a fixture for game details and local watch options",
+    ));
 }
 
 #[test]
