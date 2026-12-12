@@ -137,6 +137,33 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
     let chip = "id:sports-edge-chip";
     let screen = app.screen();
     assert!(screen.matches(chip).unwrap());
+    assert!(screen.matches("id:sports-edge-chip >> text:›").unwrap());
+    let nodes = screen.layout_nodes();
+    let chips = nodes
+        .iter()
+        .filter(|node| !node.hidden && node.test_id.as_deref() == Some("sports-edge-chip"));
+    let mut same_lane = 0;
+    for chip in chips {
+        for game in nodes.iter().filter(|node| {
+            !node.hidden
+                && node.test_id.as_deref() == Some("sports-game")
+                && (node.bounds.origin.y.0 - chip.bounds.origin.y.0).abs() < 2.0
+        }) {
+            same_lane += 1;
+            assert!(
+                game.bounds.origin.x + game.bounds.size.width <= chip.bounds.origin.x
+                    || chip.bounds.origin.x + chip.bounds.size.width <= game.bounds.origin.x,
+                "the arrow and visible game must have separate boxes: {:?} and {:?}",
+                chip.bounds,
+                game.bounds,
+            );
+        }
+    }
+    assert!(
+        same_lane > 0,
+        "the fixture needs an arrow beside a visible game"
+    );
+
     assert!(
         screen
             .matches("role:button[/^Northport – Summit · /]")
@@ -161,10 +188,46 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
 }
 
 #[test]
+fn the_game_panel_scrolling_area_ends_above_its_footer_at_both_text_sizes() {
+    let Some(_home) = isolated!() else { return };
+    for font_scale in [1.0, 1.3] {
+        let mut config = EngineConfig {
+            viewport: Size::new(px(960.0), px(540.0)),
+            ..EngineConfig::new(iptv_app::mount_page_state("sports-guide-details").unwrap())
+        };
+        config.environment.idiom = Idiom::Tv;
+        config.environment.os = Os::Android;
+        config.environment.font_scale = font_scale;
+        let mut app = Headless::start_controlled(config).unwrap();
+        let score = "role:menuitem[/^Show the score/]";
+        for _ in 0..8 {
+            if app
+                .screen()
+                .accessibility_state(score)
+                .is_ok_and(|state| state.selected)
+            {
+                break;
+            }
+            step(app.press_key("down"));
+        }
+        let screen = app.screen();
+        assert!(screen.accessibility_state(score).unwrap().selected);
+        let row = screen.layout(score).unwrap().unwrap();
+        let viewport = screen.layout("id:menu-scroll-viewport").unwrap().unwrap();
+        let hint = screen.layout("id:menu-hint").unwrap().unwrap();
+        assert!(!row.hidden && !row.clipped && !hint.hidden);
+        assert!(row.bounds.origin.y + row.bounds.size.height <= hint.bounds.origin.y);
+        assert!(viewport.bounds.origin.y + viewport.bounds.size.height <= hint.bounds.origin.y);
+    }
+}
+
+#[test]
 fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
     let Some(_home) = isolated!() else { return };
     let mut app = open_state(Idiom::Desktop, "sports-guide-overlap");
+    step(app.set_environment("130% text", |env| env.font_scale = 1.3));
     wait_text(&mut app, "sports-team-name", "Northport");
+    step(app.wait_for("role:button[/^Northport – Pine Ridge · /]"));
     let nodes = app.screen().layout_nodes();
     let name = nodes
         .iter()
@@ -199,6 +262,31 @@ fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
     assert_eq!(first.bounds.origin.y, second.bounds.origin.y);
     assert!(second.bounds.origin.x < first.bounds.origin.x + first.bounds.size.width);
 
+    let chip = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some("sports-edge-chip")
+                && !node.hidden
+                && nodes.iter().any(|child| {
+                    child.parent == node.id
+                        && child
+                            .text
+                            .as_ref()
+                            .is_some_and(|text| text.text.text == "‹")
+                })
+                && nodes
+                    .iter()
+                    .any(|lane| lane.id == node.parent && lane.parent == programs.id)
+        })
+        .expect("the Northport row also offers its earlier game");
+    for game in [first, second] {
+        let overlap = chip.bounds.intersect(&game.bounds);
+        assert!(
+            overlap.size.width <= px(0.0) || overlap.size.height <= px(0.0),
+            "the earlier game chip must leave both visible games unobstructed"
+        );
+    }
+
     step(app.press_key("right"));
     wait_text(&mut app, "sports-focused-event", "Lake City – Northport");
     step(app.press_key("left"));
@@ -214,13 +302,11 @@ fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
 #[test]
 fn each_team_has_one_timeline_row_in_today_favorites_and_league() {
     let Some(_home) = isolated!() else { return };
-    let mut stacked = Vec::new();
-    for (state, league, teams, single_game) in [
+    for (state, league, teams) in [
         (
             "sports-guide-overlap-football",
             "NFL",
-            &["Northport", "Lake City"][..],
-            "Bayview",
+            &["Northport", "Lake City", "Bayview"][..],
         ),
         (
             "sports-guide-overlap-soccer",
@@ -229,8 +315,8 @@ fn each_team_has_one_timeline_row_in_today_favorites_and_league() {
                 "Eastmere Athletic",
                 "Thornwick United",
                 "Wrenfield Wanderers",
+                "Calderby Rovers",
             ][..],
-            "Calderby Rovers",
         ),
     ] {
         let mut app = mount_state(Idiom::Tv, state);
@@ -240,27 +326,29 @@ fn each_team_has_one_timeline_row_in_today_favorites_and_league() {
             step(app.wait_for(&format!("role:grid[{group}]")));
 
             let screen = app.screen();
-            let team_height = |name| {
-                let team = format!("id:sports-team-row >> role:button[{name}]");
-                assert_eq!(screen.count(&team).unwrap(), 1, "{name} in {group}");
-                screen.layout(&team).unwrap().unwrap().bounds.size.height
-            };
-            let row_height = team_height(single_game);
             for team in teams {
-                let height = team_height(team);
-                if height != row_height {
-                    stacked.push(format!(
-                        "{team} in {group} ({league}): {height:?} vs {row_height:?}"
-                    ));
+                let selector = format!("id:sports-team-row >> role:button[{team}]");
+                assert_eq!(screen.count(&selector).unwrap(), 1, "{team} in {group}");
+            }
+            // Edge chips may have a separate lane. The games themselves share one.
+            let nodes = screen.layout_nodes();
+            for programs in nodes.iter().filter(|node| {
+                !node.hidden && node.test_id.as_deref() == Some("sports-team-programs")
+            }) {
+                let mut games = nodes.iter().filter(|node| {
+                    node.parent == programs.id
+                        && !node.hidden
+                        && node.test_id.as_deref() == Some("sports-game")
+                });
+                if let Some(first) = games.next() {
+                    assert!(
+                        games.all(|game| game.bounds.origin.y == first.bounds.origin.y),
+                        "stacked games in {group} ({league})"
+                    );
                 }
             }
         }
     }
-    assert!(
-        stacked.is_empty(),
-        "Stacked team rows: {}",
-        stacked.join(", ")
-    );
 }
 
 #[test]
@@ -333,6 +421,13 @@ fn hidden_scores_offer_start_over_before_preview() {
             .selected
     );
     step(app.wait_for("id:sports-start-over >> role:button[Watch live]"));
+    let title = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
+        .expect("the late-join matchup title");
+    assert_eq!(title.text.expect("title text").text.max_lines, 4);
     assert!(!app.screen().matches("label:/68–64/").unwrap());
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:sports-start-over", Duration::from_secs(3)));
@@ -445,7 +540,7 @@ fn the_compact_rail_reveals_remote_focus_and_team_options_preserve_game_details(
     step(app.press_key("right"));
     step(app.press(options));
     wait_text(&mut app, "menu-title", "Northport – Summit");
-    let team = "id:menu-panel >> role:menuitem[More options for Northport]";
+    let team = "id:menu-panel >> role:menuitem[Team options]";
     step(app.press(team));
     let hide = "id:menu-panel >> role:menuitem[Hide team]";
     step(app.wait_for(hide));

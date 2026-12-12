@@ -61,6 +61,31 @@ impl Store {
         wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
         retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
     ) -> Result<SportsEvidence> {
+        self.sports_evidence_and_listings(
+            query,
+            window,
+            now,
+            channel,
+            (wants_description, retain, |_, _| false),
+        )
+        .map(|read| read.map(|(evidence, _)| evidence))
+    }
+
+    /// Reads matchup evidence and supplemental guide-only listings in one scan.
+    /// Each collection has its own cap. Supplemental listings cannot consume
+    /// the matchup quota or determine guide coverage.
+    pub fn sports_evidence_and_listings(
+        &self,
+        query: &Query,
+        window: TimeWindow,
+        now: i64,
+        channel: Option<&ChannelRef>,
+        (wants_description, retain, supplement): (
+            impl Fn(&SportsDescriptionInput<'_>) -> bool,
+            impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
+            impl Fn(&str, &str) -> bool,
+        ),
+    ) -> Result<(SportsEvidence, Vec<SportsAiring>)> {
         if !window.valid()
             || !query.text.is_empty()
             || query.cursor.is_some()
@@ -103,6 +128,7 @@ impl Store {
                     Vec::new()
                 },
             };
+            let mut additional_listings = Vec::new();
             let mut channels_examined = 0;
             let mut eligible = false;
             for source in ids {
@@ -130,6 +156,8 @@ impl Store {
                     output: &mut output,
                     wants_description: &wants_description,
                     retain: &retain,
+                    supplement: &supplement,
+                    additional_listings: &mut additional_listings,
                     program_query: &program_query,
                     eligible: &mut eligible,
                 };
@@ -148,7 +176,7 @@ impl Store {
                 }
             }
             output.complete &= eligible;
-            Ok(Ok(output))
+            Ok(Ok((output, additional_listings)))
         })
     }
 
@@ -384,6 +412,8 @@ struct Collect<'a> {
     output: &'a mut SportsEvidence,
     wants_description: &'a DescriptionFilter<'a>,
     retain: &'a AiringFilter<'a>,
+    supplement: &'a dyn Fn(&str, &str) -> bool,
+    additional_listings: &'a mut Vec<SportsAiring>,
     program_query: &'a str,
     eligible: &'a mut bool,
     hard_blocks: iptv_core::organization::Blocks,
@@ -612,13 +642,17 @@ impl Collect<'_> {
             } else {
                 None
             };
-            if !(self.retain)(
+            let retained = (self.retain)(
                 &title,
                 sub_title.as_deref(),
                 &category,
                 description.as_deref(),
                 from,
-            ) {
+            );
+            if !retained
+                && (self.additional_listings.len() == MAX_AIRINGS
+                    || !(self.supplement)(&title, &category))
+            {
                 continue;
             }
             let candidate = &binding.candidate;
@@ -640,7 +674,7 @@ impl Collect<'_> {
                 binding.verified.to_string(),
                 selected.station_name.clone().unwrap_or_default(),
             ]);
-            self.output.airings.push(SportsAiring {
+            let airing = SportsAiring {
                 channel: selected.key.clone(),
                 source_incarnation: self.incarnation.clone(),
                 source_name: self.source_name.clone(),
@@ -659,7 +693,12 @@ impl Collect<'_> {
                 broadcast,
                 fresh_until: binding.fresh_until,
                 revision,
-            });
+            };
+            if retained {
+                self.output.airings.push(airing);
+            } else {
+                self.additional_listings.push(airing);
+            }
         }
         self.output.complete &= cursor >= self.window.to;
         Ok(!listed)

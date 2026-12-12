@@ -197,6 +197,16 @@ fn panel_replay(store: PanelsStore) -> Option<crate::kit::listing_labels::Replay
     (hooks.replay_labels)()
 }
 
+fn panel_game(store: PanelsStore) -> Option<GameOnScreen> {
+    let hooks = store.hooks();
+    if let Some(pending) = (hooks.pending_channel)()
+        && (hooks.playing_channel)() != Some(pending)
+    {
+        return None;
+    }
+    (hooks.game)()
+}
+
 pub(super) fn info_card(
     store: PanelsStore,
     kit: Kit,
@@ -212,10 +222,11 @@ pub(super) fn info_card(
     let recorded_title = hooks.recorded_info.clone();
     let catalog_title = hooks.catalog.clone();
     let on_demand_next = hooks.on_demand_active.clone();
-    let game_title = hooks.game.clone();
-    let game_hook = hooks.game.clone();
-    let game_line = computed(move || game_hook());
+    let game_title = move || panel_game(store);
+    let game_line = computed(game_title);
     let replay = computed(move || panel_replay(store));
+    let replay_kickoff = hooks.replay_kickoff.clone();
+    let replay_kickoff = computed(move || replay_kickoff());
     let next = computed(move || {
         if on_demand_next() {
             return None;
@@ -337,7 +348,7 @@ pub(super) fn info_card(
                     })
                     .test_id("player-card-title")
                     .number_of_lines(move || {
-                        if game_line.with(Option::is_some) {
+                        if game_line.with(Option::is_some) || replay_kickoff.with(Option::is_some) {
                             2_u32
                         } else {
                             1
@@ -359,6 +370,17 @@ pub(super) fn info_card(
                         .text_color(rgb(WHITE))
                     },
                 ))
+                .child(dynamic(move || {
+                    replay_kickoff.get().map(|kickoff| {
+                        let start =
+                            crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
+                        text(format!("{} · {start}", crate::kit::i18n::tr("Start time")))
+                            .test_id("player-card-kickoff")
+                            .number_of_lines(1)
+                            .text_size(px(OSD_DETAIL))
+                            .text_color(secondary())
+                    })
+                }))
                 .child(time_line(store, kit))
                 .child(when(
                     move || next.with(Option::is_some),
@@ -404,8 +426,7 @@ pub(super) fn banner(
     panel: impl Fn() -> Rgba + Copy + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
-    let game_hook = hooks.game.clone();
-    let game = computed(move || game_hook());
+    let game = computed(move || panel_game(store));
     let keys_shown = hooks.keys_shown.clone();
     view()
         .child(when(
@@ -421,6 +442,9 @@ pub(super) fn banner(
 fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
     let hooks = store.hooks();
     let catalog = hooks.catalog.clone();
+    let keys_shown = hooks.keys_shown.clone();
+    let verified_live_listing = hooks.verified_live_listing.clone();
+    let live_games_hold = hooks.live_games_hold.clone();
     let replay = computed(move || panel_replay(store));
     let channel = move || program(store).0;
     view()
@@ -467,6 +491,10 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                 ),
         )
         .child(time_line(store, kit))
+        .child(when(
+            move || shows_game_hint(&*keys_shown) && live_games_hold() && verified_live_listing(),
+            move || game_hint_line(|| live_games_hint(true).to_owned()),
+        ))
 }
 
 /// The game's state now: Live, Final, or still to come. Scores never show.
@@ -475,6 +503,8 @@ fn state_word(game: &GameOnScreen) -> &'static str {
         GameState::Live => crate::kit::i18n::tr("Live"),
         GameState::Final => crate::kit::i18n::tr("Final"),
         GameState::Upcoming => crate::kit::i18n::tr("Upcoming"),
+        GameState::Postponed => crate::kit::i18n::tr("Postponed"),
+        GameState::Canceled => crate::kit::i18n::tr("Canceled"),
     }
 }
 
@@ -501,13 +531,17 @@ fn banner_status(game: &GameOnScreen) -> String {
     }
 }
 
-/// The remote's shortcut to Live games and, after a switch, the previous game.
-fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
-    let ok = if live_games_hold {
+fn live_games_hint(live_games_hold: bool) -> &'static str {
+    if live_games_hold {
         crate::kit::i18n::tr("Hold OK for Live games")
     } else {
         crate::kit::i18n::tr("OK: play bar, with Live games")
-    };
+    }
+}
+
+/// The remote's shortcut to Live games and, after a switch, the previous game.
+fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
+    let ok = live_games_hint(live_games_hold);
     match &game.back_to {
         Some(back) => format!(
             "{ok} · {}",
@@ -515,6 +549,19 @@ fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
         ),
         None => ok.to_owned(),
     }
+}
+
+fn shows_game_hint(keys_shown: &dyn Fn() -> bool) -> bool {
+    crate::kit::scale::tv() || keys_shown()
+}
+
+fn game_hint_line(words: impl Fn() -> String + 'static) -> impl IntoElement {
+    text(words)
+        .test_id("player-banner-hint")
+        .number_of_lines(1)
+        // Hints read from across the room: 16 points at least.
+        .text_size(px(OSD_TEXT))
+        .text_color(secondary())
 }
 
 fn game_view(
@@ -567,21 +614,16 @@ fn game_view(
         )
         .child(time_line(store, kit))
         .child(when(
-            move || crate::kit::scale::tv() || keys_shown(),
+            move || shows_game_hint(&*keys_shown),
             move || {
                 let live_games_hold = store.hooks().live_games_hold;
-                text(move || {
+                game_hint_line(move || {
                     game.with(|g| {
                         g.as_ref()
                             .map(|g| hint(g, live_games_hold()))
                             .unwrap_or_default()
                     })
                 })
-                .test_id("player-banner-hint")
-                .number_of_lines(1)
-                // Hints read from across the room: 16 points at least.
-                .text_size(px(OSD_TEXT))
-                .text_color(secondary())
             },
         ))
 }

@@ -87,6 +87,7 @@ pub(crate) struct PanelsHooks {
     pub(crate) mode: Rc<dyn Fn() -> ViewMode>,
     pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
     pub(crate) live_games_hold: Rc<dyn Fn() -> bool>,
+    pub(crate) verified_live_listing: Rc<dyn Fn() -> bool>,
     pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
     pub(crate) unverified_badge: Rc<dyn Fn() -> bool>,
     pub(crate) seek_keys_choice: Rc<dyn Fn() -> &'static str>,
@@ -134,6 +135,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
     /// Score-free fallbacks for a Sports replay.
     pub(crate) replay_labels: Rc<dyn Fn() -> Option<crate::kit::listing_labels::ReplayLabels>>,
+    /// The scheduled start of the current Sports replay.
+    pub(crate) replay_kickoff: Rc<dyn Fn() -> Option<i64>>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
@@ -384,6 +387,7 @@ mod tests {
             mode: Rc::new(|| ViewMode::Fullscreen),
             keys_shown: Rc::new(|| false),
             live_games_hold: Rc::new(|| false),
+            verified_live_listing: Rc::new(|| false),
             any_overlay_open: Rc::new(|| false),
             unverified_badge: Rc::new(|| false),
             seek_keys_choice: Rc::new(|| ""),
@@ -434,6 +438,7 @@ mod tests {
             touch_zap_apply: Rc::new(|_, _| {}),
             game: Rc::new(|| None),
             replay_labels: Rc::new(|| None),
+            replay_kickoff: Rc::new(|| None),
         }
     }
 

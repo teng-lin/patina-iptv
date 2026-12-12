@@ -159,6 +159,8 @@ fn a_new_provider_directory_resolves_restored_team_keys_and_approvals() {
         },
         season: Some(2026),
         expected_teams: 1,
+        ambiguous_names: &[],
+        legacy_guide_dismissals: false,
     };
     let after = League {
         roster: Some(roster),

@@ -15,7 +15,7 @@ fn home() -> std::path::PathBuf {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn main() {
+fn main() -> impl std::process::Termination {
     iptv_app::install_test_key([0x54; 32]);
     if std::env::args().any(|a| a == "seed") {
         use iptv_providers::{
@@ -202,7 +202,7 @@ fn main() {
         // tools/ui-shot.py reads this: a preview built before it could be
         // told its port would play from whatever listens on the old one.
         println!("seeded {origin}");
-        return;
+        std::process::exit(0);
     }
     env_logger::init();
     // A scripted capture (tools/ui-shot.py) must not look for cast devices
@@ -225,7 +225,7 @@ fn main() {
             size: (1280, 850),
             ..Default::default()
         },
-    );
+    )
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn main() {

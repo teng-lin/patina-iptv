@@ -239,9 +239,22 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             source: "Fixture".to_owned(),
             in_schedule: true,
             start_over: status == EventStatus::Live,
-            dismissible: true,
+            plays: 0,
             number: Some(100 + snapshot.options.len() as u32),
             listing: Some(format!("{}{listing_separator}{}", home.0, away.0)),
+        });
+    }
+    if matches!(state, State::SportsOverlap) {
+        snapshot.events.push(Event {
+            key: EventKey("northport-pine".to_owned()),
+            league: league.clone(),
+            participants: vec![
+                team(&league, ("Northport", "NP")),
+                team(&league, ("Pine Ridge", "PR")),
+            ],
+            interval: Some(interval(NOW - 90 * 60, NOW - 65 * 60)),
+            scores: None,
+            status: EventStatus::Final,
         });
     }
     if matches!(state, State::SportsLogos) {
@@ -283,7 +296,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             source: "Fixture".to_owned(),
             in_schedule: true,
             start_over: false,
-            dismissible: true,
+            plays: 0,
             number: Some(109),
             listing: Some("Harbor City at Bayview".to_owned()),
         });

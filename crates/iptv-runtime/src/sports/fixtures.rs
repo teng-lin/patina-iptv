@@ -22,6 +22,14 @@ pub(super) use scoreboard::parse_scoreboard_for;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
 
+#[cfg(test)]
+pub(super) fn parse_provider_test_scoreboard(
+    bytes: &[u8],
+    window: &FixtureWindow,
+) -> Result<FixtureBatch, FixtureError> {
+    scoreboard::parse_scoreboard_for(bytes, window, "espn", true)
+}
+
 use super::SportsFollows;
 use crate::Runtime;
 use crate::network::NetFuture;
@@ -87,6 +95,13 @@ pub enum FixtureScope<'a> {
         /// The profile's enabled league and team follows.
         follows: &'a SportsFollows,
     },
+    /// Keep leagues from the playing game or its open panel fresh.
+    WithVideo {
+        /// Scope of the visible group, or the overview over video.
+        browse: &'a FixtureScope<'a>,
+        /// Leagues required by playback or its panel.
+        leagues: &'a BTreeSet<LeagueKey>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -101,6 +116,13 @@ impl FixtureScope<'_> {
         use FixturePriority::*;
         match self {
             Self::League(selected) => (*selected == key).then_some(Requested),
+            Self::WithVideo { browse, leagues } => {
+                if leagues.contains(key) {
+                    Some(Requested)
+                } else {
+                    browse.priority(key)
+                }
+            }
             Self::Overview {
                 score_league,
                 follows,
@@ -494,6 +516,14 @@ impl Runtime {
             .await;
         #[cfg(not(feature = "native"))]
         let _ = (windows, now);
+    }
+
+    /// Lets still-fresh observations bridge the next scheduled refresh.
+    /// The browse owner calls this before awaiting the guide or fixture reads.
+    pub fn preserve_sports_fixture_handoff(&self, windows: &[FixtureWindow], now: i64) {
+        if self.services().is_current() {
+            self.sports_state().fixtures.preserve_handoff(windows, now);
+        }
     }
 
     /// Refreshes this exact fixture window through its owner-approved configured source.

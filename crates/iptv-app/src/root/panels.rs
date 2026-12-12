@@ -44,6 +44,9 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                         Press::Long,
                     ) == Some(Action::ShowRecent)
             }),
+            verified_live_listing: Rc::new(move || {
+                crate::root::sports::verified_live_listing(owner)
+            }),
             any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
             unverified_badge: Rc::new(move || crate::root::sports_watch::unverified_badge(owner)),
             seek_keys_choice: Rc::new(move || {
@@ -155,6 +158,7 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
             touch_zap_apply: Rc::new(move |outcome, y| touch_zap_apply(owner, outcome, y)),
             game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
             replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
+            replay_kickoff: Rc::new(move || crate::playback::player::sports_replay_kickoff(owner)),
         },
     );
     store.bind_auto_hide();

@@ -3,7 +3,7 @@
 use super::{fixture_links, fixtures, local};
 use crate::inspection::{CandidateRef, ChannelRef, SportsAiring, SportsChannel, SportsEvidence};
 use chrono::{DateTime, Utc};
-use iptv_core::sports::{EventKey, Interval, LeagueKey, WatchStatus, leagues::league};
+use iptv_core::sports::{EventKey, EventStatus, Interval, LeagueKey, WatchStatus, leagues::league};
 use iptv_epg::{FeedId, ParseOptions, format_xmltv_time, parse_xmltv};
 use iptv_library::SourceId;
 use iptv_providers::ContentId;
@@ -217,6 +217,7 @@ impl<'a> Case<'a> {
             self.away,
             self.home,
             window,
+            self.scenario,
         );
         let expected = main.event.key.clone();
         let alternate_away;
@@ -258,6 +259,8 @@ impl<'a> Case<'a> {
             }
             "reused-slot" => Some((self.league, self.kickoff - DAY, "Oldbridge", "Sands Reach")),
             "ordinary"
+            | "live-draw"
+            | "final-draw"
             | "conflicting-station"
             | "no-guide"
             | "missing-stop"
@@ -266,7 +269,7 @@ impl<'a> Case<'a> {
             _ => panic!("unknown fixture scenario for {}", self.id),
         };
         let alternatives = alternative.map(|(league, kickoff, away, home)| {
-            fixture_record(league, "alternate", kickoff, away, home, window)
+            fixture_record(league, "alternate", kickoff, away, home, window, "ordinary")
         });
         (
             expected,
@@ -287,17 +290,23 @@ fn timestamp(seconds: i64) -> String {
         .to_rfc3339()
 }
 
-fn competitor(spec: &str, role: &str) -> Value {
+fn competitor(league: &str, spec: &str, role: &str, score: Option<u16>) -> Value {
     let mut fields = spec.split('|');
     let [display, short, location, mascot, abbreviation, id] =
         std::array::from_fn(|_| fields.next());
     let display = display.unwrap();
-    let id = id.map_or_else(
-        || iptv_search::fold(display).replace(' ', "-"),
-        str::to_owned,
-    );
+    let id = match (id, league, display) {
+        (Some(id), _, _) => id.into(),
+        (None, "premier-league", "Quillhaven United") => "990001".into(),
+        (None, "premier-league", "Mossgate City") => "990002".into(),
+        (None, "premier-league", "Thornwick United") => "991001".into(),
+        (None, "premier-league", "Calderby Rovers") => "991005".into(),
+        (None, "premier-league", "West Halden United") => "991003".into(),
+        (_, _, _) => iptv_search::fold(display).replace(' ', "-"),
+    };
     json!({
         "homeAway": role,
+        "score": score,
         "team": {
             "id": id,
             "displayName": display,
@@ -316,6 +325,7 @@ fn fixture_record(
     away: &str,
     home: &str,
     window: Interval,
+    scenario: &str,
 ) -> fixtures::FixtureRecord {
     assert!(
         league(league_key).is_some(),
@@ -323,11 +333,14 @@ fn fixture_record(
     );
     let scope = fixtures::FixtureWindow::new(LeagueKey(league_key.into()), window).unwrap();
     let date = timestamp(kickoff);
+    let tied_score = matches!(scenario, "live-draw" | "final-draw").then_some(1);
+    let completed = scenario == "final-draw";
+    let state = if completed { "post" } else { "in" };
     let data = json!({
         "events": [{
             "id": id,
             "date": date,
-            "status": {"type": {"state": "in"}},
+            "status": {"type": {"state": state, "completed": completed}},
             "competitions": [{
                 "id": id,
                 "name": if home.is_empty() { Some(away) } else { None },
@@ -337,13 +350,18 @@ fn fixture_record(
                         json!({"athlete": {"displayName": away}}),
                         json!({"athlete": {"displayName": home}}),
                     ],
-                    _ => vec![competitor(away, "away"), competitor(home, "home")],
+                    _ => vec![
+                        competitor(league_key, away, "away", tied_score),
+                        competitor(league_key, home, "home", tied_score),
+                    ],
                 }
             }]
         }]
     });
     let bytes = data.to_string();
-    let result = if [away, home]
+    let result = if league_key == "premier-league" {
+        fixtures::parse_provider_test_scoreboard(bytes.as_bytes(), &scope)
+    } else if [away, home]
         .iter()
         .any(|team| team.split('|').nth(5).is_some())
     {
@@ -410,7 +428,11 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         score.abstentions += 1;
     }
     let window = Interval::new(case.kickoff - 2 * DAY, case.kickoff + 2 * DAY).unwrap();
-    let now = case.kickoff.max(case.start()) + MINUTE;
+    let now = if case.scenario == "final-draw" {
+        case.kickoff + 100 * MINUTE
+    } else {
+        case.kickoff.max(case.start()) + MINUTE
+    };
     let (target, observed) = case.fixtures(window);
     let expected_fixtures: Vec<_> = observed
         .records
@@ -481,6 +503,20 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         );
     }
     let target = snapshot.links.canonical(&target).unwrap_or(&target);
+    if matches!(case.scenario, "live-draw" | "final-draw") {
+        let event = snapshot
+            .events
+            .iter()
+            .find(|event| &event.key == target)
+            .unwrap();
+        assert_eq!(event.scores, Some([1, 1]), "{}", case.id);
+        let status = if case.scenario == "final-draw" {
+            EventStatus::Final
+        } else {
+            EventStatus::Live
+        };
+        assert_eq!(event.status, status, "{}", case.id);
+    }
     let wrong_before = score.wrong_confirmed.len();
     let mut confirmed_game = false;
     let mut exact_possible = false;
@@ -742,6 +778,7 @@ fn ncaaf_directory_pair_does_not_hide_a_competing_reused_name() {
         "Briarport (Coast) Glimmers|||||990001",
         "Quillgate State Rimebirds|||||990003",
         window,
+        "",
     );
     let replacement = fixture_record(
         "ncaaf",
@@ -750,6 +787,7 @@ fn ncaaf_directory_pair_does_not_hide_a_competing_reused_name() {
         "Briarport (Coast) Glimmers|Briarport Coast||||990009",
         "Quillgate State Rimebirds|Quillgate State||||990003",
         window,
+        "",
     );
     let title = "NCAAF: #7 Briarport Coast vs #3 Quillgate State";
     for records in [vec![&replacement], vec![&original, &replacement]] {
@@ -775,6 +813,7 @@ fn ncaaf_scoped_pair_keeps_the_off_slate_state_qualifier() {
         "Emberwick Blazes|Emberwick||||990010",
         "Quillgate State Rimebirds|Quillgate State||||990003",
         window,
+        "",
     );
     let retrieval = super::retrieval::Retrieval::new([&scheduled]);
     for qualifier in ["State", "St"] {
@@ -828,6 +867,157 @@ fn ncaaf_exact_identity_preserves_saved_airing_dismissals() {
             panic!("expected one scoped watch option");
         };
         assert_eq!(choice.option.status, WatchStatus::Restricted);
+    }
+}
+
+#[test]
+fn premier_league_home_first_aliases_share_exact_identity_without_a_schedule() {
+    let mut cases = cases(GRAMMAR).filter(|case| {
+        matches!(
+            case.id,
+            "premier-league-home-v-away" | "premier-league-home-vs-away-level"
+        )
+    });
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let mut evidence = cases.next().unwrap().evidence(now);
+    let mut alternate = cases.next().unwrap().evidence(now).airings.pop().unwrap();
+    alternate.channel.content = ContentId::from_stored("Generated Alternate Feed");
+    evidence.airings.push(alternate);
+    let (snapshot, _, _) = local::project_with_fixtures(
+        evidence,
+        window,
+        now,
+        &super::retrieval::Retrieval::new([]),
+        super::league_enabled,
+        |_| Ok::<_, Infallible>(false),
+    )
+    .unwrap();
+
+    let [event] = snapshot.events.as_slice() else {
+        panic!("expected one game from both guide titles");
+    };
+    assert_eq!(event.league.0, "premier-league");
+    let mut participants = event.participants.clone();
+    participants.sort_by(|left, right| left.key.cmp(&right.key));
+    let schedule = league(&event.league.0).unwrap().schedule;
+    assert_eq!(
+        participants,
+        super::listed_teams(&event.league, schedule.empty_rows)
+            .into_iter()
+            .filter(|team| matches!(team.name.as_str(), "Quillhaven United" | "Mossgate City"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(snapshot.options.len(), 2);
+    assert!(snapshot.options.iter().all(|choice| {
+        choice.option.event == event.key && choice.option.status == WatchStatus::Confirmed
+    }));
+}
+
+#[test]
+fn premier_league_exact_identity_preserves_saved_airing_dismissals() {
+    let case = cases(GRAMMAR)
+        .find(|case| case.id == "premier-league-home-v-away")
+        .unwrap();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (fixture, observed) = case.fixtures(window);
+    let scheduled = super::retrieval::Retrieval::new(observed.fresh_records());
+    let offline = super::retrieval::Retrieval::new([]);
+    let channel = case.channel_ref();
+    let listing_key = crate::inspection::sports_observation_key([
+        "listing-v1",
+        INCARNATION,
+        channel.content.as_str(),
+        case.title,
+        &case.start().to_string(),
+    ]);
+    let airing_revision = format!("generated-airing-{}", case.id);
+    for (retrieval, dismissed_key) in [
+        (&offline, listing_key.as_str()),
+        (&scheduled, listing_key.as_str()),
+        (&scheduled, fixture.0.as_str()),
+    ] {
+        let (snapshot, _, _) = local::project_with_fixtures(
+            case.evidence(now),
+            window,
+            now,
+            retrieval,
+            super::league_enabled,
+            |dismissal| {
+                Ok::<_, Infallible>(
+                    dismissal.event == dismissed_key
+                        && dismissal.channel == channel
+                        && dismissal.source_incarnation == INCARNATION
+                        && dismissal.revision == airing_revision,
+                )
+            },
+        )
+        .unwrap();
+        let [choice] = snapshot.options.as_slice() else {
+            panic!("expected one scoped watch option");
+        };
+        assert_eq!(
+            choice.option.status,
+            WatchStatus::Restricted,
+            "{dismissed_key}"
+        );
+    }
+}
+
+#[test]
+fn premier_league_reused_provider_name_cannot_confirm_a_guide_only_pair() {
+    let case = cases(GRAMMAR)
+        .find(|case| case.id == "premier-league-home-v-away")
+        .unwrap();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + 2 * DAY).unwrap();
+    let (_, mut observed) = case.fixtures(window);
+    let fixture = &mut observed.records[0];
+    let reused = fixture
+        .event
+        .participants
+        .iter_mut()
+        .find(|team| team.key.0.ends_with(":990001"))
+        .unwrap();
+    reused.key = iptv_core::sports::TeamKey::fixture("espn", "soccer", "premier-league", "990003");
+    let mut later = fixture.clone();
+    let kickoff = later.event.interval.unwrap();
+    later.event.interval = Interval::new(kickoff.start() + DAY, kickoff.end() + DAY);
+    let mut sponsored = fixture.clone();
+    let unchanged = sponsored
+        .event
+        .participants
+        .iter_mut()
+        .find(|team| team.key.0.ends_with(":990002"))
+        .unwrap();
+    unchanged.name = "Generated Sponsored Mossgate City".into();
+    let project = |retrieval: &super::retrieval::Retrieval<'_>| {
+        local::project_with_fixtures(
+            case.evidence(now),
+            window,
+            now,
+            retrieval,
+            super::league_enabled,
+            |_| Ok::<_, Infallible>(false),
+        )
+        .unwrap()
+        .0
+    };
+    let offline = project(&super::retrieval::Retrieval::new([]));
+    assert_eq!(offline.options[0].option.status, WatchStatus::Confirmed);
+    let proof = offline.options[0].proof().unwrap();
+    for (record, expected) in [
+        (&*fixture, WatchStatus::Possible),
+        (&sponsored, WatchStatus::Possible),
+        (&later, WatchStatus::Confirmed),
+    ] {
+        let retrieval = super::retrieval::Retrieval::new([record]);
+        assert_eq!(project(&retrieval).options[0].option.status, expected);
+        assert_eq!(
+            super::fixture_current(proof, &retrieval),
+            expected == WatchStatus::Confirmed
+        );
     }
 }
 
@@ -926,7 +1116,15 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
         (half_hour + 1_800, half_hour, false),
         (half_hour + 1_799, half_hour + 1, false),
     ] {
-        let fixture = fixture_record(case.league, case.id, kickoff, case.away, case.home, window);
+        let fixture = fixture_record(
+            case.league,
+            case.id,
+            kickoff,
+            case.away,
+            case.home,
+            window,
+            case.scenario,
+        );
         let fixtures = [fixture.event.clone()];
         let retrieval = Retrieval::new([&fixture]);
         let now = kickoff.max(listing) + MINUTE;
@@ -1236,6 +1434,7 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
         "Wrenfield Wanderers|Wrens",
         "Eastmere Athletic|Eastmere",
         window,
+        "",
     );
     let title = "Live Premier League Football";
     let pair = "Thornwick United at Calderby Rovers. Kick-off at 3:00pm.";
@@ -1283,6 +1482,7 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
         "Wrenfield Wanderers|Wrens",
         "Eastmere Athletic|Eastmere",
         window,
+        "",
     );
     let search = Retrieval::new([existing, &later]);
     let contradictory_title = "Live Premier League Football: Eastmere Athletic";
@@ -1341,7 +1541,15 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
     let leagues = BTreeSet::from([league.clone()]);
     let padded = report_schedule_window(window, &leagues, league_timing);
     let covered = BTreeMap::from([(league, padded)]);
-    let fixture = fixture_record(root.league, root.id, KICKOFF, root.away, root.home, padded);
+    let fixture = fixture_record(
+        root.league,
+        root.id,
+        KICKOFF,
+        root.away,
+        root.home,
+        padded,
+        "",
+    );
     let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
         .unwrap()
         .bind(1, INCARNATION)
@@ -1604,7 +1812,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             padded,
             league_timing(root.league)
         ));
-        let clipped = Interval::new(KICKOFF - 60 * MINUTE + 1, padded.end()).unwrap();
+        let clipped = Interval::new(KICKOFF - 75 * MINUTE + 1, padded.end()).unwrap();
         assert!(!eligible_event(
             &fixture.event,
             window,
@@ -1613,7 +1821,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
         ));
     }
     assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
-    assert_eq!(padded.end(), window.end() + 60 * MINUTE);
+    assert_eq!(padded.end(), window.end() + 75 * MINUTE);
 }
 
 #[test]
@@ -1636,6 +1844,7 @@ fn premier_league_scoped_description_is_rechecked_against_the_refreshed_slate() 
         "Wrenfield Wanderers",
         "Eastmere Athletic",
         window,
+        "",
     );
     let initial = Retrieval::new([first]);
     let snapshot = local::project_with_fixtures(

@@ -309,6 +309,17 @@ impl FavoritesRepo {
         }));
     }
 
+    pub(crate) fn clear_recent(
+        self,
+        sources: Vec<SourceId>,
+        counted: Counted,
+    ) -> impl Future<Output = Result<(), StoreError>> + use<> {
+        self.services.call(move |store| {
+            let _counted = counted;
+            persist(store, FavoriteWrite::ClearRecent(sources))
+        })
+    }
+
     /// Reads the whole favorites list on the writer lane, after every
     /// write queued before it.
     pub(crate) fn load(
