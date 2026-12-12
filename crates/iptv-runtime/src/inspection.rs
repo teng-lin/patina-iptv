@@ -170,6 +170,101 @@ where
     })
 }
 
+pub(crate) fn sports_guide_evidence(
+    store: &iptv_store_sqlite::Store,
+    query: &Query,
+    window: iptv_core::sports::Interval,
+    now: i64,
+    wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+    retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
+) -> iptv_store_sqlite::Result<InspectionResult<SportsEvidence>> {
+    store.sports_evidence_with_descriptions(
+        query,
+        TimeWindow {
+            from: window.start(),
+            to: window.end(),
+        },
+        now,
+        None,
+        wants_description,
+        retain,
+    )
+}
+
+/// A standalone, read-only connection for an aggregate Sports report.
+#[cfg(feature = "native")]
+pub(crate) struct SportsReportCatalog(iptv_store_sqlite::Store);
+
+#[cfg(feature = "native")]
+impl SportsReportCatalog {
+    pub(crate) fn open(
+        path: &std::path::Path,
+        key: &crate::model::DatabaseKey,
+    ) -> InspectionResult<Self> {
+        iptv_store_sqlite::Store::open_encrypted_reader(path, key)
+            .map(Self)
+            .map_err(|_| InspectionError::Storage)
+    }
+
+    pub(crate) fn read<T>(
+        &self,
+        unrestricted: bool,
+        read: impl FnOnce(SportsReportRead<'_>) -> InspectionResult<T>,
+    ) -> InspectionResult<T> {
+        let access = iptv_store_sqlite::InspectionAccess {
+            unrestricted,
+            grants: Vec::new(),
+        };
+        self.0
+            .inspection_with_access(access, |store| Ok(read(SportsReportRead(store))))
+            .map_err(|_| InspectionError::Storage)?
+    }
+}
+
+/// One shared read transaction with no session grants or writer access.
+#[cfg(feature = "native")]
+pub(crate) struct SportsReportRead<'a>(&'a iptv_store_sqlite::Store);
+
+#[cfg(feature = "native")]
+impl SportsReportRead<'_> {
+    pub(crate) fn guide(
+        &self,
+        query: &Query,
+        window: iptv_core::sports::Interval,
+        now: i64,
+        wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+        retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
+    ) -> InspectionResult<SportsEvidence> {
+        sports_guide_evidence(self.0, query, window, now, wants_description, retain)
+            .map_err(|_| InspectionError::Storage)?
+    }
+
+    pub(crate) fn dismissed(&self, dismissal: &SportsDismissal) -> InspectionResult<bool> {
+        self.0
+            .sports_dismissed(dismissal)
+            .map_err(|_| InspectionError::Storage)
+    }
+
+    pub(crate) fn approvals(&self) -> InspectionResult<Vec<SportsFixtureApproval>> {
+        self.0
+            .sports_fixture_approvals()
+            .map_err(|_| InspectionError::Storage)
+    }
+
+    pub(crate) fn sources(&self) -> InspectionResult<Vec<(iptv_library::SourceId, String)>> {
+        let collect = || -> iptv_store_sqlite::Result<_> {
+            let mut enabled = Vec::new();
+            for source in self.0.sources()? {
+                if self.0.source_policy(source.id)?.enabled {
+                    enabled.push((source.id, self.0.source_incarnation(source.id)?));
+                }
+            }
+            Ok(enabled)
+        };
+        collect().map_err(|_| InspectionError::Storage)
+    }
+}
+
 fn query<T: Send + 'static, F>(
     owner: &Runtime,
     control: InspectionControl,

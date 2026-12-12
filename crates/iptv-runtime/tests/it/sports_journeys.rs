@@ -2067,3 +2067,143 @@ fn fixture_matching_uses_subtitles_and_revalidates_them() {
             .all(|choice| choice.option.status != WatchStatus::Confirmed)
     );
 }
+
+#[test]
+fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
+    use chrono::{DateTime, Utc};
+    use iptv_runtime::sports::coverage::report_fixture_batches;
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureWindow, SyntheticProvider, parse_scoreboard,
+    };
+    use serde_json::json;
+
+    let mut app = App::new();
+    app.catalog.channels[1].name = "Generated Arena Delayed".into();
+    common::replace(&mut app.store, app.source, &app.catalog);
+    let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
+    let padded = Interval::new(NOW - 1_800, window.end() + 900).unwrap();
+    let first = NOW + 600;
+    let second = NOW + HOUR;
+    let third = NOW + HOUR + 600;
+    let league = LeagueKey("nba".into());
+    let scope = FixtureWindow::new(league.clone(), padded).unwrap();
+    let generated_event = |id: &str, start, away, home| {
+        let date = DateTime::<Utc>::from_timestamp(start, 0)
+            .unwrap()
+            .to_rfc3339();
+        json!({
+            "id": id,
+            "date": date,
+            "status": {"type": {"state": "pre"}},
+            "competitions": [{
+                "id": id,
+                "competitors": [
+                    {"homeAway": "away", "team": {"id": format!("{id}-away"), "displayName": away}},
+                    {"homeAway": "home", "team": {"id": format!("{id}-home"), "displayName": home}}
+                ]
+            }]
+        })
+    };
+    let scoreboard = json!({
+        "events": [
+            generated_event("generated-first", first, "Northport", "Lake City"),
+            generated_event("generated-second", second, "Copperville", "Brine County"),
+            generated_event("generated-third", third, "Mossbridge", "Fableport")
+        ]
+    });
+    let mut batch = parse_scoreboard(scoreboard.to_string().as_bytes(), &scope).unwrap();
+    for record in &mut batch.records {
+        record.identity.provider = "espn".into();
+    }
+
+    app.publish(
+        &[
+            (ARENA[0], NOW - 300, Some(second), FIRST),
+            (ARENA[1], NOW - 300, Some(second), FIRST),
+            (
+                ARENA[1],
+                second,
+                Some(third),
+                "NBA: Copperville vs Brine County",
+            ),
+            (
+                ARENA[0],
+                third,
+                Some(window.end()),
+                "NBA: Clay Hills vs Redwood Harbor",
+            ),
+            (ARENA[1], third, Some(window.end()), "Soccer"),
+        ],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let another = app
+        .store
+        .add_source(&common::m3u_source("Generated empty lineup"))
+        .unwrap();
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            batch.records.clone(),
+            FixtureCoverage::Partial,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    block_on(
+        app.owner
+            .refresh_sports_fixtures(FixtureWindow::new(league.clone(), window).unwrap(), NOW),
+    )
+    .unwrap();
+
+    let before = app.query(NOW);
+    let approvals = app.store.sports_fixture_approvals().unwrap();
+    let output = report_fixture_batches(
+        &app.directory.path().join("iptv.sqlite"),
+        &DatabaseKey::from_bytes(KEY),
+        window,
+        padded,
+        NOW,
+        [(league, batch)],
+    )
+    .unwrap();
+    assert_eq!(approvals, app.store.sports_fixture_approvals().unwrap());
+    assert_eq!(before, app.query(NOW));
+
+    let rows: Vec<_> = output
+        .lines()
+        .skip(2)
+        .map(|row| row.split('\t').collect::<Vec<_>>())
+        .collect();
+    assert_eq!(rows.len(), 3, "{output}");
+    assert_eq!(rows[0][0], app.source.0.to_string());
+    assert_eq!(
+        &rows[0][4..],
+        ["observed", "3", "2", "1", "1", "1", "1"],
+        "{output}"
+    );
+    assert_eq!(rows[2][0], another.0.to_string());
+    assert_eq!(
+        &rows[2][4..],
+        ["observed", "3", "0", "0", "0", "3", "0"],
+        "{output}"
+    );
+    assert_eq!(
+        &rows[1][1..],
+        [
+            "unattributed",
+            "partial",
+            "partial",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            "1"
+        ],
+        "{output}"
+    );
+    assert!(!output.contains("Generated"));
+    assert!(!output.contains("https://"));
+    print!("{output}");
+}

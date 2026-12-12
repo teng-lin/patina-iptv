@@ -36,7 +36,7 @@ impl State {
 /// One owner's effective settings, shared with its workers.
 pub(crate) type Shared = RwLock<Option<Arc<Settings>>>;
 
-const FILE: &str = "settings.json";
+pub(crate) const FILE: &str = "settings.json";
 
 const UNREADABLE: &str = "settings.unreadable.json";
 

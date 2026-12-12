@@ -15,6 +15,48 @@ Each row passes a generated guide listing through the XMLTV parser and generated
 | [Title grammar](../crates/iptv-runtime/src/sports/fixture_links/matching-grammar.tsv) | Independently labeled match and abstain cases. Any unrecorded failure or change to a recorded failure fails the test. |
 | [Core watch corpus](../crates/iptv-core/src/sports/watch-corpus.tsv) | Separate portable watch-status cases, run with `cargo test --locked -p iptv-core`. |
 
+## Report coverage from a local profile
+
+From the repository root on Linux, run:
+
+```sh
+cargo run --locked -p iptv-app --example sports_coverage -- nba nfl ncaaf premier-league
+```
+
+Omit the league keys to include every team-match league supported by the
+fixture adapter, including paused leagues. League keys filter the printed
+rows while all supported fixtures still participate in matching. The command
+reads the default
+desktop profile with its usual credential broker. To choose another profile,
+pass `--profile DIRECTORY` before the league keys.
+
+The report reads the saved guide and fetches only the public fixture schedule.
+It covers the next four days in UTC. Each enabled playlist is identified by
+its local numeric source ID. The three Watch columns count games once, with
+Confirmed taking precedence over Possible. These columns use the existing
+Sports projection with the fresh fixture sample, the saved parental policy,
+and no session unlocks. Paused leagues can have explained
+games even though Sports publishes no Watch options for them. Unresolved counts
+listings. Listings with no established league appear on an `unattributed` row.
+
+An `observed` schedule is a sample of fixtures returned by the public
+scoreboard. Omitted fixtures or unsuccessful daily requests can reduce this
+denominator. A dash marks an unavailable schedule. A `partial` guide may
+have stale, missing or bounded listings, so zero explained games in that row
+does not establish that the source carried zero games. A `partial` Watch
+input means the all-source Sports projection could omit options, for example
+when a playlist exhausts its global read budget. Explanations and unresolved
+listings are relative to the observed schedule sample. An in-window game can
+be explained by a matching listing that starts up to 15 minutes before the
+window. Unresolved listings are counted by their in-window starts.
+
+To run the report against generated inputs:
+
+```sh
+cargo test --locked -p iptv-runtime --features test-support --test it \
+  coverage_report_counts_games_without_changing_the_sports_snapshot -- --nocapture
+```
+
 ## Regenerate the collisions
 
 ```sh

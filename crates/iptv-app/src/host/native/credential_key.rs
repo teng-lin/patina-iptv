@@ -49,6 +49,30 @@ pub(super) fn broker(
     }
 }
 
+/// Reads a provisioned key without opening the catalog's key lock or creating an entry.
+#[cfg(target_os = "linux")]
+pub(super) fn existing_database_key(directory: &Path) -> Result<DatabaseKey, Error> {
+    #[cfg(feature = "test-support")]
+    {
+        database_key(&directory.join("iptv.sqlite"))
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        if let Some(key) = file_key::read(directory)? {
+            return Ok(key);
+        }
+        let secret = Entry::new(
+            "org.iptv-rs.database",
+            "catalog-v1",
+            "Patina catalog key".to_owned(),
+        )
+        .and_then(|entry| entry.get_secret())
+        .map(zeroize::Zeroizing::new)
+        .map_err(|_| Error::key_unavailable("the provisioned database key could not be read"))?;
+        decode_key(&secret)
+    }
+}
+
 /// Platform credential port. The runtime owns opening and migrating the store.
 #[cfg(any(not(target_os = "linux"), feature = "test-support"))]
 pub(crate) fn database_key(path: &Path) -> Result<DatabaseKey, Error> {
@@ -183,6 +207,14 @@ fn platform_key(
             ));
         }
     };
+    decode_key(&secret)
+}
+
+#[cfg(all(
+    not(feature = "test-support"),
+    any(target_os = "linux", target_os = "macos", target_os = "ios", windows)
+))]
+fn decode_key(secret: &[u8]) -> Result<DatabaseKey, Error> {
     let mut bytes = [0; 32];
     if secret.len() != bytes.len() * 2 {
         return Err(Error::key_unavailable(

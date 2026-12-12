@@ -281,3 +281,42 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
             .all(|row| { row.explained == 0 && row.contradicted == 0 && row.ambiguous == 0 })
     );
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
+    let profile = profile();
+    let league = LeagueKey("demo-league".into());
+    let [north, lake, bay] = ["demo:north", "demo:lake", "demo:bay"].map(|id| TeamKey(id.into()));
+    let fixtures = [fixture(&league, "demo-game", 5_400, [&north, &lake])];
+    let covered = BTreeMap::from([(league.clone(), Interval::new(3_200, 16_000).unwrap())]);
+    let schedule = BacktestSchedule {
+        window: Interval::new(5_000, 15_000).unwrap(),
+        covered: &covered,
+        fixtures: &fixtures,
+    };
+    let channel = Identity {
+        source: 7,
+        incarnation: "demo-v1".into(),
+        channel: "demo-channel".into(),
+    };
+    let claim = claim(4_800, &[]);
+    let listings = [[&north, &lake], [&north, &bay]].map(|pair| BacktestClaim {
+        channel: &channel,
+        listed_start: 4_800,
+        claim: &claim,
+        league: Some(&league),
+        participants: Some(pair),
+        channel_team: None,
+    });
+    assert_eq!(evaluate(&profile, schedule, listings).coverage.explained, 0);
+    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    assert_eq!(
+        report.coverage,
+        FixtureCoverage {
+            eligible: 1,
+            explained: 1
+        }
+    );
+    assert_eq!(report.unresolved_airings, 0);
+}
