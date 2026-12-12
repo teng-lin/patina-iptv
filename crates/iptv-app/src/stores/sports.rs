@@ -693,12 +693,16 @@ impl SportsStore {
 
     /// The visible schedule range and its latest navigation request.
     pub(crate) fn timeline_facts(self) -> TimelineFacts {
-        let (pan_generation, pan_target) = self.reset_pan.get();
+        let (pan_generation, pan_target) = self.pan_reset();
         TimelineFacts {
             window: self.window(),
             pan_generation,
             pan_target,
         }
+    }
+
+    fn pan_reset(self) -> (u64, Option<i64>) {
+        self.reset_pan.get()
     }
 
     fn request_pan(self, instant: Option<i64>) {
@@ -750,12 +754,10 @@ impl SportsStore {
             self.now.set(now);
             self.today.set(today);
             self.window.set(window);
-            if !self.open.get_untracked() {
+            if !kept_final {
                 return;
             }
-            if kept_final {
-                self.focus_after_next_kickoff(&before);
-            }
+            self.focus_after_next_kickoff(&before);
             if day_changed {
                 self.reconcile();
                 let focus = self.focus.get_untracked();
@@ -1256,7 +1258,26 @@ impl SportsStore {
         if let Some((row, event)) = selected_final {
             focus.select(row, event);
         } else if !focus.select_followed(&rows, &snapshot.follows.teams, now) {
-            return false;
+            let Some((row, event)) = rows.iter().find_map(|row| {
+                let RowKey::Team(team) = &row.key else {
+                    return None;
+                };
+                let schedule = Schedule::for_league(team.league()?);
+                if !snapshot.follows.teams.contains(team)
+                    || !schedule.followed_matchday
+                    || schedule.keep_final_until_next_start
+                {
+                    return None;
+                }
+                row.events
+                    .iter()
+                    .copied()
+                    .find(|event| event.status == EventStatus::Final)
+                    .map(|event| (row, event))
+            }) else {
+                return false;
+            };
+            focus.select(row, event);
         }
         let loading = focus.event.is_none()
             && absences.iter().any(|row| {

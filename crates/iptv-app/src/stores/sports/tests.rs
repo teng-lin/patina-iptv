@@ -104,20 +104,20 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
         assert!(store.focus().event.is_none());
 
-        // The saved team's final holds focus until the next game begins.
+        // When the same team has a game tomorrow, enter its row in Following.
         finished.league = live.league.clone();
         finished.participants = vec![team.clone()];
         let mut next = event("generated-next", 8_000, EventStatus::Scheduled);
         next.league = live.league.clone();
         next.participants = vec![team.clone()];
-        snapshot.events.extend([finished.clone(), next.clone()]);
+        snapshot.events.extend([finished, next.clone()]);
         store.close();
         store.publish(Some(snapshot.clone()));
         store.show(true);
-        assert_eq!(store.focus().group, GroupKey::Today);
+        assert_eq!(store.focus().group, GroupKey::Following);
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
-        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
-        assert_eq!(store.timeline_facts().pan_target, Some(NOW - 3_800));
+        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert_eq!(store.pan_reset().1, Some(NOW + 8_000));
 
         // A live game on that row takes precedence over the next kickoff.
         let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);
@@ -1972,6 +1972,57 @@ fn matchday_club(league: &LeagueKey) -> Team {
         name: "Thornwick United".into(),
         initials: "THU".into(),
     }
+}
+
+#[test]
+fn premier_league_entry_keeps_the_followed_final_until_tomorrows_start() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club = matchday_club(&league);
+        let row = super::RowKey::Team(club.key.clone());
+        let mut finished = event("generated-club-final", -3_800, EventStatus::Final);
+        finished.league = league.clone();
+        finished.participants = vec![club.clone()];
+        let mut next = event("generated-club-next", 8_000, EventStatus::Scheduled);
+        next.league = league;
+        next.participants = vec![club.clone()];
+        let mut snapshot = Snapshot {
+            events: vec![finished.clone(), next.clone()],
+            follows: SportsFollows {
+                teams: [club.key].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        store.close();
+        store.publish(Some(snapshot.clone()));
+        store.show(true);
+        assert_eq!(store.focus().group, GroupKey::Today);
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
+
+        let tomorrow = interval(7_200, 7_200 + 86_400);
+        let window = interval(7_200, 7_200 + 2 * 86_400);
+        store.set_time(NOW + 7_500, tomorrow, window);
+        snapshot.events.remove(0);
+        store.publish(Some(snapshot));
+        assert_eq!(store.focus().group, GroupKey::Today);
+        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
+        let events = store.group_events(&GroupKey::Today);
+        let rows = store.rows(&events, &[]);
+        assert!(rows.iter().any(|entry| {
+            entry.key == row && entry.events.iter().any(|event| event.key == finished.key)
+        }));
+
+        store.set_time(NOW + 8_000, tomorrow, window);
+        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert!(
+            !store
+                .group_events(&GroupKey::Today)
+                .iter()
+                .any(|event| event.key == finished.key)
+        );
+    });
 }
 
 #[test]
