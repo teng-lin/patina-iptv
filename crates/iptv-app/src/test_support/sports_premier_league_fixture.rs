@@ -112,6 +112,12 @@ pub(super) fn fixture_provider(
     if scenario == PremierLeagueScenario::ClubRows {
         return Arc::new(ClubRowsProvider(*CLUB_DATE.get_or_init(|| now)));
     }
+    // Keep the partial schedule's kickoff fixed when a journey relaunches.
+    let now = if scenario == PremierLeagueScenario::BreakPartial {
+        *PARTIAL_BREAK_DATE.get_or_init(|| now)
+    } else {
+        now
+    };
     let provider = scenario.provider(now);
     if std::env::var_os("PATINA_TEST_PL_HUB_CONTROL").is_some() {
         Arc::new(ControlledProvider(provider))
@@ -121,6 +127,7 @@ pub(super) fn fixture_provider(
 }
 
 static CLUB_DATE: OnceLock<i64> = OnceLock::new();
+static PARTIAL_BREAK_DATE: OnceLock<i64> = OnceLock::new();
 static MOVED_BY: AtomicI64 = AtomicI64::new(0);
 const DATE_REMOVED: i64 = i64::MIN;
 const ORIGINAL_DATE_RETAINED: i64 = i64::MIN + 1;

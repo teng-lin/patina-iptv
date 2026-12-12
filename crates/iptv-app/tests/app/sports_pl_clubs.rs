@@ -387,6 +387,43 @@ fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
 }
 
 #[test]
+fn a_saved_clubs_partial_fixture_reminder_fires_in_live_tv_after_relaunch() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartial;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (fixture, _server, now) = launch(home, scenario, "THU", false);
+    let Fixture {
+        mut app,
+        home: _home,
+        ..
+    } = fixture;
+    open_rail_item(&mut app, "Sports hub");
+    selected(&mut app, "role:button[/^Next match.*Calderby Rovers/]");
+    assert!(!app.shows("No league match this week"));
+    step(app.press_key("enter"));
+    step(app.press(REMIND));
+    step(app.wait_for("id:sports-club-reminder-status"));
+    drop(app);
+
+    let kickoff = now + 12 * DAY;
+    let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>());
+    config.environment.idiom = Idiom::Tv;
+    config.environment.notifications = true;
+    config.clock =
+        nsh_core::time::Clock::manual(UNIX_EPOCH + Duration::from_secs((kickoff - 9 * 60) as u64));
+    let mut app = Headless::start_controlled(config).unwrap();
+    let opens = iptv_app::player_opens(0);
+    step(app.wait_for_within(
+        "id:app-notice >> text:/Thornwick United.*Calderby Rovers.*Kick-off/",
+        WAIT,
+    ));
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
+    assert_eq!(iptv_app::player_opens(0), opens);
+}
+
+#[test]
 fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;

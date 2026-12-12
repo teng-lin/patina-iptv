@@ -1,5 +1,5 @@
 //! Durable kickoff preferences and owner-bound foreground notification scheduling.
-use super::{SportsOption, SportsSnapshot};
+use super::{SportsOption, SportsSnapshot, roster_team_key};
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::leagues::ReminderPolicy;
@@ -566,17 +566,22 @@ impl SportsSnapshot {
             .collect();
         keys.extend(self.events.iter().filter_map(|event| {
             let game = event.interval?;
-            let policy = ReminderPolicy::for_league(&event.league.0);
-            let eligible = if policy.allow_fresh_fixture {
-                self.fresh_fixture_event_keys().contains(&event.key)
-            } else {
-                self.fixture_event_keys().contains(&event.key)
-                    && self
-                        .complete_fixture_windows()
-                        .get(&event.league)
-                        .is_some_and(|covered| covered.contains(game.start()))
-            };
-            eligible.then_some(&event.key)
+            let certified = self.fixture_event_keys().contains(&event.key)
+                && self
+                    .complete_fixture_windows()
+                    .get(&event.league)
+                    .is_some_and(|covered| covered.contains(game.start()));
+            // A saved participant's league is warmed on the next launch.
+            let fresh_for_saved_team = ReminderPolicy::for_league(&event.league.0)
+                .allow_fresh_fixture
+                && self.fresh_fixture_event_keys().contains(&event.key)
+                && event.participants.iter().any(|team| {
+                    let key = roster_team_key(&event.league, team);
+                    self.follows
+                        .teams
+                        .contains(key.as_ref().unwrap_or(&team.key))
+                });
+            (certified || fresh_for_saved_team).then_some(&event.key)
         }));
         keys
     }
@@ -861,6 +866,51 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::task::{Context, Waker};
+
+    #[test]
+    fn partial_fixture_reminders_require_a_saved_participant() {
+        use iptv_core::sports::{LeagueKey, Team, TeamKey};
+
+        let league = LeagueKey("premier-league".into());
+        let team = |id: &str, name: &str| Team {
+            key: TeamKey::fixture("espn", "soccer", &league.0, id),
+            name: name.into(),
+            initials: String::new(),
+            short_name: None,
+        };
+        let home = team("991001", "Thornwick United");
+        let away = team("991002", "Calderby Rovers");
+        let unrelated = team("991003", "Eastmere Athletic");
+        let key = EventKey("generated-partial-fixture".into());
+        let kickoff = Interval::new(3_600, 10_800).unwrap();
+        let mut snapshot = SportsSnapshot {
+            events: vec![Event {
+                key: key.clone(),
+                league: league.clone(),
+                participants: vec![home, away.clone()],
+                interval: Some(kickoff),
+                status: EventStatus::Scheduled,
+                scores: None,
+            }],
+            fixture_events: [key.clone()].into(),
+            fresh_fixture_events: [key.clone()].into(),
+            fixture_coverage: crate::sports::fixtures::FixtureCoverage::Partial,
+            ..Default::default()
+        };
+
+        assert!(!snapshot.reminder_event_keys().contains(&key));
+        snapshot.follows.leagues.insert(league.clone());
+        snapshot.follows.teams.insert(unrelated.key);
+        assert!(!snapshot.reminder_event_keys().contains(&key));
+
+        snapshot.follows.teams.insert(away.key.clone());
+        assert!(snapshot.reminder_event_keys().contains(&key));
+        snapshot.follows.teams.remove(&away.key);
+        assert!(!snapshot.reminder_event_keys().contains(&key));
+
+        snapshot.complete_fixture_windows.insert(league, kickoff);
+        assert!(snapshot.reminder_event_keys().contains(&key));
+    }
 
     #[test]
     #[cfg(feature = "native")]
