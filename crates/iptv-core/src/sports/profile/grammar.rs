@@ -333,6 +333,22 @@ pub struct MatchupProfile {
     pub competition_exclusions: &'static [&'static str],
     /// Folded suffixes allowed after the league name on an unnamed guide candidate.
     pub guide_candidate_suffixes: &'static [&'static str],
+    /// Offer plausibly matched guide airings that fall short of verification.
+    pub allow_named_guide_candidates: bool,
+    /// Offer a different verified live channel when playback fails.
+    pub verified_failover: bool,
+    /// Open the match's live guide search at the fixture start.
+    pub anchor_live_guide_at_kickoff: bool,
+    /// Show the matchup, search time and Back hint above the match's guide.
+    pub show_match_guide_context: bool,
+    /// Show the number of possible channels for an unverified match.
+    pub show_guide_candidate_count: bool,
+    /// Focus guide lookup before unverified channel choices in the match panel.
+    pub prefer_guide_for_candidates: bool,
+    /// Include the airing start time when quoting an unverified listing.
+    pub show_guide_listing_start: bool,
+    /// Show both club names on the revealed final score line.
+    pub show_named_final_score: bool,
     /// Cup competitions eligible for a guide-only listing for a followed club.
     pub guide_cup_competitions: &'static [&'static str],
     pub names: NameDecorations,
@@ -353,6 +369,14 @@ impl MatchupProfile {
             prefixes,
             competition_exclusions: &[],
             guide_candidate_suffixes: &[],
+            allow_named_guide_candidates: false,
+            verified_failover: false,
+            anchor_live_guide_at_kickoff: false,
+            show_match_guide_context: false,
+            show_guide_candidate_count: false,
+            prefer_guide_for_candidates: false,
+            show_guide_listing_start: false,
+            show_named_final_score: false,
             guide_cup_competitions: &[],
             names: NameDecorations::PLAIN,
             guide_scope: GuideLeagueScope::Competition,

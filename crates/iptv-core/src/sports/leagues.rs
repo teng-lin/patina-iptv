@@ -665,6 +665,14 @@ pub const LEAGUES: &[League] = &[
                 ..COMPATIBILITY_GRAMMAR
             },
             guide_candidate_suffixes: &["", "football", "soccer"],
+            allow_named_guide_candidates: true,
+            verified_failover: true,
+            anchor_live_guide_at_kickoff: true,
+            show_match_guide_context: true,
+            show_guide_candidate_count: true,
+            prefer_guide_for_candidates: true,
+            show_guide_listing_start: true,
+            show_named_final_score: true,
             guide_cup_competitions: &[
                 "FA Cup",
                 "Football Association Cup",
@@ -1127,6 +1135,56 @@ mod tests {
                     close_club_panel_on_edit: premier_league,
                 },
                 "{key}",
+            );
+        }
+    }
+
+    #[test]
+    fn league_guide_and_score_policies_preserve_each_leagues_defaults() {
+        for key in LEAGUES
+            .iter()
+            .map(|entry| entry.key)
+            .chain(["generated-league"])
+        {
+            let profile = matchup_for(key);
+            let premier_league = key == "premier-league";
+            let suffixes: &[&str] = if premier_league {
+                &["", "football", "soccer"]
+            } else {
+                &[]
+            };
+            assert_eq!(profile.guide_candidate_suffixes, suffixes, "{key}");
+            assert_eq!(
+                profile.allow_named_guide_candidates, premier_league,
+                "{key} allow_named_guide_candidates"
+            );
+            assert_eq!(
+                profile.verified_failover, premier_league,
+                "{key} verified_failover"
+            );
+            assert_eq!(
+                profile.anchor_live_guide_at_kickoff, premier_league,
+                "{key} anchor_live_guide_at_kickoff"
+            );
+            assert_eq!(
+                profile.show_match_guide_context, premier_league,
+                "{key} show_match_guide_context"
+            );
+            assert_eq!(
+                profile.show_guide_candidate_count, premier_league,
+                "{key} show_guide_candidate_count"
+            );
+            assert_eq!(
+                profile.prefer_guide_for_candidates, premier_league,
+                "{key} prefer_guide_for_candidates"
+            );
+            assert_eq!(
+                profile.show_guide_listing_start, premier_league,
+                "{key} show_guide_listing_start"
+            );
+            assert_eq!(
+                profile.show_named_final_score, premier_league,
+                "{key} show_named_final_score"
             );
         }
     }

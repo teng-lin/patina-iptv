@@ -139,9 +139,7 @@ impl SearchTime {
     fn long_lead(game: &Scheduled<'_>, interval: Interval) -> bool {
         !game.near(interval.start())
             && interval.contains(game.kickoff)
-            && !matchup_for(&game.record.event.league.0)
-                .guide_candidate_suffixes
-                .is_empty()
+            && matchup_for(&game.record.event.league.0).allow_named_guide_candidates
     }
 }
 

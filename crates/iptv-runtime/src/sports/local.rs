@@ -652,8 +652,8 @@ fn option<E>(
     );
     let profile = matchup_for(&proof.event.league.0);
     if option.status == WatchStatus::Possible
-        && !profile.guide_candidate_suffixes.is_empty()
         && let Some(fixture) = proof.fixture.as_mut()
+        && (fixture.names == NameEvidence::LeagueOnly || profile.allow_named_guide_candidates)
     {
         let kickoff = fixture.kickoff.start();
         let before_allowance = airing.from < kickoff
