@@ -43,6 +43,10 @@ fn program_info(store: PlayBarStore, game: Option<&GameOnScreen>) -> Option<Prog
     }
     let (channel, program) = progress::program(store);
     let catalog = (hooks.catalog)();
+    let replay = (hooks.replay_labels)();
+    let channel_label = game
+        .map(|game| game.channel.as_str())
+        .or_else(|| replay.as_ref().map(|replay| replay.channel.as_str()));
     let next = if (hooks.playback_kind)() == Playback::Live {
         let next = catalog.program_at(channel, program.end);
         match catalog.listing(channel, next) {
@@ -62,10 +66,16 @@ fn program_info(store: PlayBarStore, game: Option<&GameOnScreen>) -> Option<Prog
         channel: crate::kit::listing_labels::playback_channel(
             (hooks.channel_number)(channel),
             &(hooks.channel_name)(channel),
-            game.map(|game| game.channel.as_str()),
+            channel_label,
         ),
         title: game.map_or_else(
-            || crate::kit::listing_labels::listing(catalog.listing(channel, program)),
+            || {
+                let title = crate::kit::listing_labels::listing(catalog.listing(channel, program));
+                match &replay {
+                    Some(replay) => replay.listing(title),
+                    None => title,
+                }
+            },
             |game| game.title.clone(),
         ),
         next,

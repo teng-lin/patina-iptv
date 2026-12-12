@@ -189,6 +189,14 @@ fn number_and_name(store: PanelsStore, channel: usize, game_channel: Option<&str
     )
 }
 
+fn panel_replay(store: PanelsStore) -> Option<crate::kit::listing_labels::ReplayLabels> {
+    let hooks = store.hooks();
+    if (hooks.pending_channel)().is_some_and(|pending| (hooks.playing_channel)() != Some(pending)) {
+        return None;
+    }
+    (hooks.replay_labels)()
+}
+
 pub(super) fn info_card(
     store: PanelsStore,
     kit: Kit,
@@ -209,6 +217,7 @@ pub(super) fn info_card(
     let game_title = hooks.game.clone();
     let game_hook = hooks.game.clone();
     let game_line = computed(move || game_hook());
+    let replay = computed(move || panel_replay(store));
     view()
         .test_id("player-card")
         .flex_row()
@@ -250,11 +259,17 @@ pub(super) fn info_card(
                         .child(
                             text(move || {
                                 game_line.with(|game| {
-                                    number_and_name(
-                                        store,
-                                        channel(),
-                                        game.as_ref().map(|game| game.channel.as_str()),
-                                    )
+                                    replay.with(|replay| {
+                                        let label = game
+                                            .as_ref()
+                                            .map(|game| game.channel.as_str())
+                                            .or_else(|| {
+                                                replay
+                                                    .as_ref()
+                                                    .map(|replay| replay.channel.as_str())
+                                            });
+                                        number_and_name(store, channel(), label)
+                                    })
                                 })
                             })
                             .flex_1()
@@ -270,9 +285,13 @@ pub(super) fn info_card(
                             return game.title;
                         }
                         recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
-                            crate::kit::listing_labels::listing(
+                            let title = crate::kit::listing_labels::listing(
                                 catalog_title().listing(channel(), now()),
-                            )
+                            );
+                            replay.with(|replay| match replay {
+                                Some(replay) => replay.listing(title),
+                                None => title,
+                            })
                         })
                     })
                     .number_of_lines(1)
@@ -302,7 +321,9 @@ pub(super) fn info_card(
                         let title = crate::kit::listing_labels::listing(
                             catalog_next_listing().listing(channel(), p),
                         );
-                        if game_line.with(Option::is_some) && looks_scored(&title) {
+                        if (game_line.with(Option::is_some) || replay.with(Option::is_some))
+                            && looks_scored(&title)
+                        {
                             return String::new();
                         }
                         crate::kit::i18n::trf(
@@ -366,7 +387,9 @@ pub(super) fn banner(
 }
 
 fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
-    let catalog = store.hooks().catalog.clone();
+    let hooks = store.hooks();
+    let catalog = hooks.catalog.clone();
+    let replay = computed(move || panel_replay(store));
     let channel = move || program(store).0;
     view()
         .test_id("player-banner")
@@ -381,17 +404,29 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                 .items_center()
                 .gap(px(14.0))
                 .child(
-                    text(move || number_and_name(store, channel(), None))
-                        .number_of_lines(1)
-                        .text_size(px(OSD_TEXT))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(WHITE)),
+                    text(move || {
+                        replay.with(|replay| {
+                            number_and_name(
+                                store,
+                                channel(),
+                                replay.as_ref().map(|replay| replay.channel.as_str()),
+                            )
+                        })
+                    })
+                    .number_of_lines(1)
+                    .text_size(px(OSD_TEXT))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE)),
                 )
                 .child(
                     text(move || {
-                        crate::kit::listing_labels::listing(
+                        let title = crate::kit::listing_labels::listing(
                             catalog().listing(channel(), program(store).1),
-                        )
+                        );
+                        replay.with(|replay| match replay {
+                            Some(replay) => replay.listing(title),
+                            None => title,
+                        })
                     })
                     .flex_1()
                     .number_of_lines(1)

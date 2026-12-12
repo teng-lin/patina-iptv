@@ -15,7 +15,7 @@ use crate::kit::i18n::tr;
 use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, league_name, sport_title, watch_label};
+use crate::kit::sports_words::{event_time, league_name, watch_label};
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
     FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
@@ -667,12 +667,9 @@ pub(super) fn group_label(group: &GroupKey) -> String {
 }
 
 fn display_title(store: SportsStore, event: &Event) -> String {
-    store
-        .snapshot()
-        .fixture_labels
-        .get(&event.key)
-        .cloned()
-        .unwrap_or_else(|| sport_title(event))
+    let snapshot = store.snapshot();
+    let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
+    crate::kit::sports_words::fixture_title(event, label)
 }
 
 fn control_label(control: &SportsControl, store: SportsStore) -> String {

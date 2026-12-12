@@ -917,6 +917,75 @@ fn the_playlist_switch_label_obeys_the_games_score_setting() {
 }
 
 #[test]
+fn sports_details_mask_colon_scores_and_keep_clock_and_date_labels() {
+    with_store(Hooks::default(), |store| {
+        let live = event("generated-live", -120, EventStatus::Live);
+        let mut scored = choice(&live, "Generated Arena 2:1");
+        scored.listing = Some("Generated match 2:1".into());
+        let mut timed = choice(&live, "Generated Sport 19:30");
+        timed.listing = Some("Generated schedule 12-12".into());
+        let mut elsewhere = choice(&live, "Generated feed 3:2");
+        elsewhere.option.channel.source = 2;
+        elsewhere.in_schedule = false;
+        elsewhere.number = None;
+        elsewhere.source = "Generated playlist 3:2".into();
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            options: vec![scored, timed, elsewhere],
+            ..Snapshot::default()
+        }));
+        let panel = game(&live);
+        let rows = store.panel_rows(&panel).unwrap();
+        let hidden = format!("{rows:?}");
+        for spoiler in [
+            "Generated Arena 2:1",
+            "Generated match 2:1",
+            "Generated feed 3:2",
+            "Generated playlist 3:2",
+        ] {
+            assert!(!hidden.contains(spoiler), "{spoiler}");
+        }
+        assert!(hidden.contains("Channel 7"));
+        assert!(hidden.contains("Generated Sport 19:30"));
+        assert!(hidden.contains("Generated schedule 12-12"));
+
+        choose(store, &panel, "Show the score");
+        let revealed = format!("{:?}", store.panel_rows(&panel).unwrap());
+        assert!(revealed.contains("Generated Arena 2:1"));
+        assert!(revealed.contains("Generated match 2:1"));
+    });
+}
+
+#[test]
+fn equal_finals_are_visible_only_after_a_score_reveal() {
+    with_store(Hooks::default(), |store| {
+        let mut first = event("generated-scoreless", -4_000, EventStatus::Final);
+        first.scores = Some([0, 0]);
+        let mut second = event("generated-tie", -5_000, EventStatus::Final);
+        second.scores = Some([2, 2]);
+        store.publish(Some(Snapshot {
+            events: vec![first.clone(), second.clone()],
+            ..Snapshot::default()
+        }));
+
+        let displays = |event: &Event, score: &str| {
+            format!("{:?}", store.panel_rows(&game(event)).unwrap()).contains(score)
+        };
+        assert!(!displays(&first, "0–0") && !displays(&second, "2–2"));
+        choose(store, &game(&first), "Show the score");
+        assert!(displays(&first, "0–0") && !displays(&second, "2–2"));
+        choose(store, &game(&first), "Hide the score");
+        assert!(!displays(&first, "0–0"));
+
+        store.control(SportsControl::Scores);
+        assert!(displays(&first, "0–0") && displays(&second, "2–2"));
+        store.close();
+        store.show(true);
+        assert!(!displays(&first, "0–0") && !displays(&second, "2–2"));
+    });
+}
+
+#[test]
 fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
     with_store(
         Hooks {

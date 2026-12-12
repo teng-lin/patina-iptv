@@ -352,6 +352,7 @@ pub(super) fn alias_words(league_key: &LeagueKey, participants: &[Team]) -> Vec<
 pub(super) struct Listing {
     pub league: LeagueKey,
     pub teams: Vec<Team>,
+    pub has_venue_order: bool,
     pub kind: AiringKind,
 }
 
@@ -611,7 +612,12 @@ fn parse_folded(
             let left = team(league, left)?;
             let right = team(league, right)?;
             let order = separator.venue_order.unwrap_or(grammar.listing_order);
-            (left.key != right.key).then(|| order.away_home(left, right))
+            (left.key != right.key).then(|| {
+                (
+                    order.away_home(left, right),
+                    separator.venue_order.is_some(),
+                )
+            })
         })
     };
     let gender_conflict = genders
@@ -630,7 +636,9 @@ fn parse_folded(
                 .or_else(|| strip_trailing_word(body, grammar.new).and_then(identify_pair))
         })
     };
-    let teams = pair.map_or_else(Vec::new, Vec::from);
+    let (teams, has_venue_order) = pair
+        .map(|(teams, has_venue_order)| (Vec::from(teams), has_venue_order))
+        .unwrap_or_default();
     Some(Listing {
         league: LeagueKey(league.to_owned()),
         kind: if teams.len() != 2 && kind == AiringKind::FirstRun {
@@ -639,6 +647,7 @@ fn parse_folded(
             kind
         },
         teams,
+        has_venue_order,
     })
 }
 

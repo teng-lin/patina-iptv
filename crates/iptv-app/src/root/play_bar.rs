@@ -170,6 +170,7 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 // Guide key; Clear empties the list it shows, no more.
                 live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
                 game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
+                replay_labels: Rc::new(move || crate::root::sports_watch::replay_labels(owner)),
                 strip_picked: Rc::new(move |pick| match pick {
                     StripPick::Hub => {
                         log::info!("iptv recent strip: sports hub");
