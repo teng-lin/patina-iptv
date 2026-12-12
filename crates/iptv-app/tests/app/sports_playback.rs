@@ -926,6 +926,7 @@ fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
         config.environment.app_settings = true;
         config.environment.idiom = Idiom::Pad;
         config.environment.os = nsh_core::platform::Os::Android;
+        config.environment.font_scale = 1.3;
     });
     let app = &mut fixture.app;
     let commands = crate::recorded::Recorded::<Vec<Command>>::default();
@@ -1005,6 +1006,14 @@ fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
     step(app.wait_for("id:app-notice >> text:Reminder saved"));
     step(app.wait_for(cancel));
     assert!(!app.screen().matches(scheduled).unwrap());
+    let bounds = |selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
+    let enable_row = bounds(enable);
+    let permission_status = bounds("id:menu-panel >> text:Android notifications are off");
+    assert!(
+        permission_status.origin.y + permission_status.size.height
+            <= enable_row.origin.y + enable_row.size.height
+    );
+    assert!(enable_row.origin.y + enable_row.size.height <= bounds(cancel).origin.y);
 
     step(app.press(enable));
     permission(app, false, "default");
