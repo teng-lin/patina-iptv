@@ -16,14 +16,15 @@ use iptv_core::sports::{
     Event, EventKey, EventStatus, Matchup, VenueRole, WatchOption, WatchStatus,
 };
 use iptv_core::{live::Identity, parental::Target};
-use iptv_presentation::playback_health::Phase;
+use iptv_presentation::playback::Outcome;
 use iptv_runtime::{Runtime, sports::SportsOption};
 use nsh_core::prelude::*;
 
 use crate::kit::i18n::{tr, trf};
 use crate::kit::sports_words::SpokenMatchup;
-use crate::playback::player::TuneGroup;
-use crate::root::live_tune::{LiveTuneEpoch, TuneId, tune_with_deferred_history};
+use crate::root::live_tune::{
+    TuneId, channel_identity, played_live_key, tune_with_deferred_history,
+};
 use crate::root::sports_tune::SportsPlaybackAction;
 use crate::stores::sports::ChoiceOrder;
 use crate::{Playback, ViewMode};
@@ -120,30 +121,22 @@ struct Selection {
     replay: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 struct Pending {
     id: TuneId,
     selection: Selection,
-    /// The session before choosing this game. Reuse is admitted explicitly.
-    prior_session: Option<u64>,
-    /// The native preview to restore if an ordinary tune displaces it.
+    /// Last live preview to which Back can return during a switch.
     prior_live: Option<(String, Identity)>,
-}
-
-impl Pending {
-    fn selected(&self, start: &MainStart) -> bool {
-        self.selection.game.option.channel == start.channel
-            && self.selection.replay != start.live
-            && self.prior_session != Some(start.session)
-    }
 }
 
 #[derive(Clone, Copy)]
 struct Watch {
     /// The game each playlist channel plays, newest last.
     games: Signal<Vec<Game>>,
-    pending: Stored<Option<Pending>>,
-    /// The game admitted for the current replay session, outside live history.
-    replay: Signal<Option<(u64, Game)>>,
+    // Replay labels also depend on pending metadata before Ready.
+    pending: Signal<Option<Pending>>,
+    /// Remember the selected archive listing across a seek to another offset.
+    replay: Signal<Option<(i64, Game)>>,
     /// The playlist channel last seen playing on the main player.
     last: Stored<Option<Identity>>,
     asking: Signal<Option<Asking>>,
@@ -155,6 +148,15 @@ struct Watch {
     access_tick: Signal<u64>,
 }
 
+impl Watch {
+    fn take(self, id: TuneId) -> Option<Selection> {
+        let mut pending = None;
+        self.pending
+            .update(|slot| pending = slot.take_if(|p| p.id == id));
+        pending.map(|p| p.selection)
+    }
+}
+
 fn state(ui: Owner) -> Option<Watch> {
     ui.run(use_context::<Watch>)
 }
@@ -163,7 +165,7 @@ fn state(ui: Owner) -> Option<Watch> {
 pub(crate) fn provide(ui: Owner) {
     let watch = Watch {
         games: signal(Vec::new()),
-        pending: stored(None),
+        pending: signal(None),
         replay: signal(None),
         last: stored(None),
         asking: signal(None),
@@ -177,12 +179,6 @@ pub(crate) fn provide(ui: Owner) {
             watch
                 .access_tick
                 .update(|tick| *tick = tick.wrapping_add(1));
-        }
-    });
-    let started = computed(move || main_start(ui));
-    effect(move || {
-        if let Some(start) = started.get() {
-            untracked(|| settle(ui, watch, start));
         }
     });
     let on_screen = computed(move || {
@@ -278,65 +274,47 @@ pub(crate) fn provide(ui: Owner) {
     });
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MainStart {
-    channel: Identity,
-    session: u64,
-    live: bool,
-    ready: bool,
-    failed: bool,
-}
-
-/// A new selection takes its game only after the native player reports
-/// playback for that session. An unchanged session needs explicit admission
-/// from `reused` before its game can change.
-fn settle(ui: Owner, watch: Watch, start: MainStart) {
-    let ours = watch.pending.with(|slot| {
-        let pending = slot.take()?;
-        if !current(ui, &pending) {
-            return None;
+/// A game belongs to the successful choice. A channel-only retry cannot
+/// answer an earlier game's question or promote its layout.
+pub(super) fn on_outcome(ui: Owner, outcome: Outcome<TuneId>) {
+    let Some(watch) = state(ui) else { return };
+    let selection = match outcome {
+        Outcome::Ended(id) => {
+            watch.take(id);
+            return;
         }
-        let selected = pending.selected(&start);
-        if selected && start.ready {
-            Some(pending)
-        } else {
-            if !selected || !start.failed {
-                *slot = Some(pending);
-            }
-            None
-        }
-    });
-    if !start.ready {
+        Outcome::Started(id) | Outcome::Reused(id) => watch.take(id),
+        Outcome::Recovered => None,
+    };
+    let Some(channel) = crate::root::live_tune::current_channel(ui) else {
         return;
-    }
-    if start.live {
-        let same = watch.last.with(|last| last.replace(start.channel.clone()));
-        if ours.is_none() && same.as_ref() != Some(&start.channel) {
-            settle_ordinary_channel(ui, watch, &start.channel);
+    };
+    let live = crate::root::player::playback(ui) == Playback::Live;
+    let selection = selection.filter(|selection| {
+        selection.game.option.channel == channel
+            && selection.replay != live
+            && crate::root::sports::store(ui).is_some()
+    });
+    if live {
+        let previous = watch.last.with(|last| last.replace(channel.clone()));
+        if selection.is_none() && previous.as_ref() != Some(&channel) {
+            ordinary_channel(ui, watch, &channel);
         }
     }
-    if let Some(pending) = ours {
-        commit(ui, watch, pending.selection);
-    } else {
-        watch.replay.update(|replay| {
-            if let Some((session, game)) = replay
-                && *session != start.session
-            {
-                if game.option.channel == start.channel
-                    && replay_start(ui) == Some(game.option.airing.start())
-                {
-                    *session = start.session;
-                } else {
-                    *replay = None;
-                }
-            }
-        });
+    if let Some(selection) = selection {
+        commit(ui, watch, selection);
+    } else if watch.replay.with_untracked(|replay| {
+        replay.as_ref().is_some_and(|(start, game)| {
+            game.option.channel != channel || replay_start(ui) != Some(*start)
+        })
+    }) {
+        watch.replay.set(None);
     }
 }
 
 /// A channel reached through ordinary Live TV keeps its remembered game
 /// only while the guide still verifies it. Back then belongs to Live TV.
-fn settle_ordinary_channel(ui: Owner, watch: Watch, channel: &Identity) {
+fn ordinary_channel(ui: Owner, watch: Watch, channel: &Identity) {
     let now = now();
     let store = crate::root::sports::store(ui);
     let verified = |game: &Game| {
@@ -372,37 +350,11 @@ pub(crate) fn admitted(ui: Owner, option: &WatchOption, id: TuneId) {
             pending.id == id
                 && pending.selection.game.option == *option
                 && pending.selection.fullscreen == Some(Fullscreen::WithPlayingPanel)
-                && current(ui, pending)
         })
     });
     if fullscreen {
         enter_fullscreen(ui);
     }
-}
-
-/// The verified admission accepted the existing native session for this
-/// airing, so there is no new playback state event to settle the start.
-pub(crate) fn reused(ui: Owner, option: &WatchOption, id: TuneId) {
-    let Some(watch) = state(ui) else { return };
-    let pending = watch.pending.with(|slot| {
-        if slot.as_ref().is_some_and(|pending| {
-            pending.id == id && pending.selection.game.option == *option && current(ui, pending)
-        }) {
-            slot.take()
-        } else {
-            None
-        }
-    });
-    if let Some(pending) = pending {
-        commit(ui, watch, pending.selection);
-    }
-}
-
-/// Whether `pending`'s tune is still the main player's newest (or resumed
-/// after its PIN or a capacity wait).
-fn current(ui: Owner, pending: &Pending) -> bool {
-    crate::root::sports::store(ui).is_some()
-        && LiveTuneEpoch::of(ui).is_some_and(|epoch| epoch.continues(pending.id))
 }
 
 fn commit(ui: Owner, watch: Watch, selection: Selection) {
@@ -416,8 +368,8 @@ fn commit(ui: Owner, watch: Watch, selection: Selection) {
     let channel = game.option.channel.clone();
     let allow_question = !replay || game.option.status == WatchStatus::Possible;
     if replay {
-        if let Some(start) = main_start(ui) {
-            watch.replay.set(Some((start.session, game)));
+        if let Some(start) = replay_start(ui) {
+            watch.replay.set(Some((start, game)));
         }
     } else {
         watch.replay.set(None);
@@ -452,73 +404,36 @@ fn commit(ui: Owner, watch: Watch, selection: Selection) {
 /// selected game as soon as admission allocates its ID, before dispatch.
 fn registration(ui: Owner, selection: Selection) -> impl FnOnce(TuneId) {
     let watch = state(ui);
-    let prior_session = crate::playback::player::main_session(ui);
     let prior_live = untracked(|| {
-        playing_key(ui)
+        played_live_key(ui)
             .and_then(|key| channel_identity(ui, &key).map(|channel| (key, channel)))
             .or_else(|| {
-                watch?.pending.with(|slot| {
-                    slot.as_ref()
-                        .filter(|pending| current(ui, pending))
-                        .and_then(|pending| pending.prior_live.clone())
-                })
+                watch?
+                    .pending
+                    .with(|slot| slot.as_ref()?.prior_live.clone())
             })
     });
     move |id| {
         if let Some(watch) = watch {
-            watch.pending.with(|slot| {
-                *slot = Some(Pending {
-                    id,
-                    selection,
-                    prior_session,
-                    prior_live,
-                })
-            });
+            watch.pending.set(Some(Pending {
+                id,
+                selection,
+                prior_live,
+            }));
         }
     }
 }
 
-pub(super) fn refused(ui: Owner, id: TuneId) {
-    if let Some(watch) = state(ui) {
-        watch.pending.with(|slot| {
-            if slot.as_ref().is_some_and(|pending| pending.id == id) {
-                *slot = None;
-            }
-        });
-    }
-}
-
-/// Retire an abandoned start and restore the preview it displaced.
+/// Disabling Sports may already have hidden its store. The window still
+/// owns the pending choice, and only that exact choice may be abandoned.
 pub(crate) fn cancel_pending(ui: Owner) {
     let Some(watch) = state(ui) else { return };
-    let Some(pending) = watch.pending.with(Option::take) else {
-        return;
-    };
-    let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.continues(pending.id)) else {
-        return;
-    };
-    let Some(start) = untracked(|| main_start(ui)).filter(|start| pending.selected(start)) else {
-        // A verified request that still owns only a reservation is canceled
-        // by sports_tune. Keep its epoch available so it can restore that stage.
-        if pending.selection.game.option.status != WatchStatus::Confirmed
-            && !pending.selection.replay
-        {
-            epoch.advance();
-        }
-        return;
-    };
-    epoch.advance();
-    if let Some((key, channel)) = pending.prior_live
-        && channel_identity(ui, &key).as_ref() == Some(&channel)
-        && channel_allowed(&crate::wiring::runtime_owner::runtime(), &channel)
-        && let Some(row) = crate::wiring::runtime_owner::schedule().find_channel(&key)
-    {
-        crate::playback::player::play(ui, row, Playback::Live, TuneGroup::Continue);
-    }
-    // A removed or blocked preview cannot be restored. Close the abandoned
-    // session so even an already-queued preparation cannot publish its source.
-    if crate::playback::player::main_session(ui) == Some(start.session) {
-        crate::playback::player::stop_surface(ui, 0);
+    let pending = watch.pending.with_untracked(|slot| {
+        let pending = slot.as_ref()?;
+        Some((pending.id, pending.prior_live.clone()))
+    });
+    if let Some((id, prior)) = pending {
+        crate::root::live_tune::cancel(ui, id, prior);
     }
 }
 
@@ -535,58 +450,6 @@ pub(crate) fn channel_name(ui: Owner, option: &WatchOption) -> String {
 
 fn now() -> i64 {
     crate::root::sports_tune::now()
-}
-
-/// Include the catalog's source incarnation. Single-playlist schedule keys
-/// can be identical for two unrelated provider channels.
-fn channel_identity(ui: Owner, key: &str) -> Option<Identity> {
-    crate::root::shared::data_version(ui);
-    let schedule = crate::wiring::runtime_owner::schedule();
-    let row = schedule.find_channel(key)?;
-    let authority = Runtime::playback_authority(&*schedule, row)?;
-    Some(Identity {
-        source: authority.source(),
-        incarnation: authority.incarnation().to_owned(),
-        channel: authority.channel().id.as_str().to_owned(),
-    })
-}
-
-fn main_start(ui: Owner) -> Option<MainStart> {
-    if crate::playback::on_demand::active(ui) || crate::root::player::playing(ui).is_none() {
-        return None;
-    }
-    let stream = crate::root::player::try_player(ui)?.main();
-    let channel = channel_identity(ui, &stream.key.get()?)?;
-    let live = crate::root::player::playback(ui) == Playback::Live;
-    let (session, playing, failed) = stream.health.with(|health| {
-        (
-            health.session(),
-            *health.phase() == Phase::Playing,
-            matches!(health.phase(), Phase::Failed(_)),
-        )
-    });
-    Some(MainStart {
-        channel,
-        session,
-        live,
-        ready: playing && stream.native_published(),
-        failed,
-    })
-}
-
-/// The live playlist channel that has played in the current session.
-fn playing_key(ui: Owner) -> Option<String> {
-    if crate::root::player::playback(ui) != Playback::Live
-        || crate::playback::on_demand::active(ui)
-        || crate::root::player::playing(ui).is_none()
-    {
-        return None;
-    }
-    let stream = crate::root::player::try_player(ui)?.main();
-    if !stream.health.with(|health| health.played()) {
-        return None;
-    }
-    stream.key.get()
 }
 
 fn game_on(ui: Owner, key: &str) -> Option<Game> {
@@ -608,15 +471,12 @@ fn checking_game(ui: Owner) -> Option<(String, Game)> {
     if let Some(game) = on_screen_game(ui) {
         return Some(game);
     }
-    let start = main_start(ui).filter(|start| start.ready && !start.live)?;
-    let watch = state(ui)?;
-    watch.replay.with(|replay| {
-        let (session, game) = replay.as_ref()?;
-        if *session != start.session || game.option.channel != start.channel {
-            return None;
-        }
-        let key = crate::root::player::try_player(ui)?.main().key.get()?;
-        Some((key, game.clone()))
+    let key = crate::root::live_tune::ready_replay_key(ui)?;
+    let channel = channel_identity(ui, &key)?;
+    let kickoff = replay_start(ui)?;
+    state(ui)?.replay.with(|replay| {
+        let (start, game) = replay.as_ref()?;
+        (*start == kickoff && game.option.channel == channel).then(|| (key, game.clone()))
     })
 }
 
@@ -627,7 +487,7 @@ pub(crate) fn details_event(ui: Owner) -> Option<EventKey> {
 /// The game on the main player's channel (tracked), while Sports is on.
 fn on_screen_game(ui: Owner) -> Option<(String, Game)> {
     crate::root::sports::store(ui)?;
-    let key = playing_key(ui)?;
+    let key = played_live_key(ui)?;
     let game = game_on(ui, &key)?;
     Some((key, game))
 }
@@ -682,12 +542,7 @@ fn postponed_and_canceled_games_keep_their_status_after_the_listing_starts() {
 /// (tracked): none for an ordinary channel.
 pub(crate) fn on_screen(ui: Owner) -> Option<GameOnScreen> {
     let (key, game) = on_screen_game(ui)?;
-    let back_to = crate::root::player::try_player(ui)
-        .and_then(|player| {
-            player
-                .history
-                .with(|history| history.previous().map(str::to_owned))
-        })
+    let back_to = crate::root::live_tune::previous_key(ui)
         .filter(|previous| *previous != key)
         .and_then(|previous| game_on(ui, &previous))
         .filter(|previous| previous.event != game.event)
@@ -718,26 +573,25 @@ pub(crate) fn replay_labels(ui: Owner) -> Option<crate::kit::listing_labels::Rep
     crate::root::sports::store(ui)?;
     let watch = state(ui)?;
     let kickoff = replay_start(ui)?;
-    let start = main_start(ui)?;
+    let channel = crate::root::live_tune::current_channel(ui)?;
     let labels = |game: &Game| crate::kit::listing_labels::ReplayLabels {
         title: game.title.clone(),
         channel: channel_name(ui, &game.option),
     };
 
-    // A catch-up seek opens a new native session for the same archive program.
     watch
         .replay
         .with(|replay| {
-            let (session, game) = replay.as_ref()?;
-            (game.option.channel == start.channel
-                && (*session == start.session || game.option.airing.start() == kickoff))
-                .then(|| labels(game))
+            let (start, game) = replay.as_ref()?;
+            (*start == kickoff && game.option.channel == channel).then(|| labels(game))
         })
         .or_else(|| {
             watch.pending.with(|pending| {
                 let pending = pending.as_ref()?;
-                (pending.selection.replay && pending.selected(&start) && current(ui, pending))
-                    .then(|| labels(&pending.selection.game))
+                (pending.selection.replay
+                    && pending.selection.game.option.channel == channel
+                    && crate::root::live_tune::starting(ui, pending.id))
+                .then(|| labels(&pending.selection.game))
             })
         })
 }
@@ -755,9 +609,7 @@ pub(super) fn live_game_playing_or_starting(ui: Owner) -> bool {
         || state(ui).is_some_and(|watch| {
             watch.pending.with(|slot| {
                 slot.as_ref().is_some_and(|pending| {
-                    current(ui, pending)
-                        && main_start(ui)
-                            .is_some_and(|start| start.live && pending.selected(&start))
+                    !pending.selection.replay && crate::root::live_tune::starting(ui, pending.id)
                 })
             })
         })
@@ -769,7 +621,7 @@ pub(crate) fn returns_to_hub(ui: Owner) -> Option<EventKey> {
     untracked(|| {
         let game = on_screen_game(ui).map(|(_, game)| game).or_else(|| {
             state(ui)?.pending.with(|slot| {
-                let pending = slot.as_ref().filter(|pending| current(ui, pending))?;
+                let pending = slot.as_ref()?;
                 let (key, channel) = pending.prior_live.as_ref()?;
                 if channel_identity(ui, key).as_ref() != Some(channel) {
                     return None;
@@ -782,7 +634,7 @@ pub(crate) fn returns_to_hub(ui: Owner) -> Option<EventKey> {
 }
 
 fn remember(ui: Owner, watch: Watch, game: Game) {
-    let playing = untracked(|| playing_key(ui).and_then(|key| channel_identity(ui, &key)));
+    let playing = untracked(|| played_live_key(ui).and_then(|key| channel_identity(ui, &key)));
     watch.games.update(|games| {
         games.retain(|old| old.option.channel != game.option.channel);
         games.push(game);
@@ -904,7 +756,7 @@ fn enter_fullscreen(ui: Owner) {
 }
 
 fn tune_listing(ui: Owner, channel: usize, playback: Playback, selection: Selection) {
-    tune_with_deferred_history(ui, channel, playback, registration(ui, selection), refused);
+    tune_with_deferred_history(ui, channel, playback, registration(ui, selection));
 }
 
 /// The one path a game on a channel nobody verified takes: the channel
@@ -970,12 +822,12 @@ pub(crate) fn watch_guide_listing(
         replay: archive.is_some(),
     };
     if archive.is_none()
-        && let Some(watch) = state(ui)
-        && main_start(ui).is_some_and(|start| {
-            start.live && start.ready && start.channel == selection.game.option.channel
-        })
+        && crate::root::live_tune::reuse_guide(
+            ui,
+            &selection.game.option.channel,
+            registration(ui, selection.clone()),
+        )
     {
-        commit(ui, watch, selection);
         return;
     }
     if let Some(program) = archive {

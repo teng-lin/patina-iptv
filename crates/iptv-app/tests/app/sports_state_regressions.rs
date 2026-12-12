@@ -659,6 +659,38 @@ fn back_restores_the_original_game_while_a_verified_source_is_loading() {
 }
 
 #[test]
+fn back_before_ready_retires_the_published_unverified_game() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch(&server, home, false, &[]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    start_summit_before_ready(app);
+    let summit = server.url("/c.m3u8");
+    let published = source.wait(app, "Local C published before Ready", WAIT, |s| {
+        s["url"] == summit && s["token"].is_u64()
+    });
+    let canceled = published["token"].as_u64().unwrap();
+
+    // Deliver the late Ready before the restored feed can replace Local C's token.
+    let restore = iptv_app::hold_source_preparation();
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.wait_outside("Local B is being restored", WAIT, || {
+        restore.wait_entered(Duration::ZERO)
+    }));
+    send(app, "state", json!({"state": "ready", "token": canceled}));
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
+
+    drop(restore);
+    ready_live_source(app, &source, Some(canceled), &server.url("/b.m3u8"));
+    assert_previous_stays_unchanged(app);
+    assert!(!app.screen().matches("id:game-check").unwrap());
+    assert!(!app.screen().matches("id:game-unverified-tag").unwrap());
+}
+
+#[test]
 fn right_returns_to_the_last_played_channel_while_a_game_loads() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
@@ -1153,4 +1185,102 @@ fn rejected_same_channel_game_leaves_the_original_game_on_screen() {
     step(app.wait_for("id:player-card >> text:Northport – Lake City"));
     wait_text(app, "player-card-game", "Live · On your channels");
     assert_eq!(iptv_app::player_opens(0), opens);
+}
+
+#[test]
+fn canceling_a_channel_pin_resumes_a_game_awaiting_reauthorization() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_during_channel_pin(home, false);
+}
+
+#[test]
+fn granting_a_channel_pin_replaces_a_game_awaiting_reauthorization() {
+    let Some(home) = sports_home!() else { return };
+    reauthorize_during_channel_pin(home, true);
+}
+
+fn reauthorize_during_channel_pin(home: crate::isolated::Home, grant: bool) {
+    let server = streams();
+    let mut fixture = launch(&server, home, true, &["Local C"]);
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    let game = source.wait(app, "game playing on Local B", WAIT, |s| {
+        s["url"] == server.url("/b.m3u8") && s["token"].is_u64()
+    });
+    let token = game["token"].as_u64().unwrap();
+
+    // Ch+ from Local B asks for a PIN for ordinary channel Local C.
+    step(app.press_key("up"));
+    step(app.run_for(DELAY));
+    step(app.wait_for(PIN_PROMPT));
+    send(app, "reauthorize", json!({"token": token, "allowed": true}));
+    if grant {
+        unlock(app);
+    } else {
+        step(app.press("id:parental-cancel"));
+    }
+    step(app.wait_for_gone(PIN_PROMPT, WAIT));
+    step(app.run_for(DELAY));
+    let expected = if grant { "/c.m3u8" } else { "/b.m3u8" };
+    ready_live_source(app, &source, Some(token), &server.url(expected));
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
+    if grant {
+        assert_live_plays(fixture, &["Local C", "Local B"]);
+    } else {
+        assert_live_plays(fixture, &["Local B"]);
+    }
+}
+
+#[test]
+fn back_restores_a_guide_channel_promoted_before_ready() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        true,
+        iptv_app::generated_sports_guide(crate::support::now()),
+        |_, _| {},
+        |_| {},
+    );
+    let app: &mut Headless = &mut fixture.app;
+    let source = record_live_source(app);
+    let channel = server.url("/a.m3u8");
+    let row = "id:guide-row >> label:Local A";
+    step(app.press(row));
+    step(app.run_for(DELAY));
+    let preview = source.wait(app, "Local A published before Ready", WAIT, |s| {
+        s["url"] == channel && s["token"].is_u64()
+    });
+    let token = preview["token"].as_u64().unwrap();
+    let opens = iptv_app::player_opens(0);
+
+    // Activating the same row promotes the loading preview without a new tune.
+    step(app.press(row));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    send(app, "state", json!({"state": "ready", "token": token}));
+    step(app.wait_for("id:player-banner >> text:/Local A/"));
+    leave_banner_for_guide(app);
+
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.press_key("enter"));
+    let watch_live = "id:sports-start-over >> role:button[Watch live]";
+    step(app.wait_for(watch_live));
+    step(app.press(watch_live));
+    step(app.run_for(DELAY));
+    let game = server.url("/b.m3u8");
+    let published = source.wait(app, "Local B published before Ready", WAIT, |s| {
+        s["url"] == game && s["token"].is_u64()
+    });
+    let canceled = published["token"].as_u64().unwrap();
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    // Back cancels the loading game and reopens the last channel that reached Ready.
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    ready_live_source(app, &source, Some(canceled), &channel);
+    assert_live_plays(fixture, &["Local A"]);
 }

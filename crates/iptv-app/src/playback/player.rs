@@ -481,31 +481,44 @@ impl Player {
         self.startup_channel.with_untracked(Option::is_some)
     }
 
-    pub(crate) fn request_selection(self, id: TuneId) {
-        self.selection.with(|selection| selection.request(id));
+    pub(crate) fn request_selection(self, id: TuneId) -> Option<Outcome<TuneId>> {
+        self.selection.with(|selection| selection.request(id))
     }
 
-    pub(crate) fn supersede_selection(self) {
-        self.selection.with(Selection::supersede);
+    pub(crate) fn supersede_selection(self) -> Option<Outcome<TuneId>> {
+        self.selection.with(Selection::supersede)
     }
 
-    pub(crate) fn cancel_selection(self, id: TuneId) {
-        self.selection.with(|selection| selection.cancel(id));
+    pub(crate) fn cancel_selection(self, id: TuneId) -> Option<Outcome<TuneId>> {
+        self.selection.with(|selection| selection.cancel(id))
     }
 
-    pub(crate) fn reuse_selection(self, ui: Owner, id: TuneId) -> bool {
+    fn stop_selection(self, ui: Owner) {
+        let outcome = self.selection.with(Selection::stop);
+        crate::root::live_tune::notify(ui, outcome);
+    }
+
+    pub(crate) fn reuse_selection(self, ui: Owner, id: TuneId, admitted: impl FnOnce()) -> bool {
         let session = self.main().health.with_untracked(Health::session);
         let decision = self
             .selection
             .with(|selection| selection.reuse(id, session));
-        let reused = decision.outcome == Some(Outcome::Reused(id));
+        if decision.outcome != Some(Outcome::Reused(id)) {
+            return false;
+        }
+        admitted();
         self.apply_selection(ui, decision);
-        reused
+        true
     }
 
     pub(crate) fn waiting_for_admission(self) -> bool {
         self.selection
             .with(|selection| selection.waiting().is_some())
+    }
+
+    pub(crate) fn abandoned(self, session: u64) -> bool {
+        self.selection
+            .with(|selection| selection.abandoned(session))
     }
 
     pub(crate) fn starting_selection(self) -> Option<TuneId> {
@@ -521,6 +534,7 @@ impl Player {
         {
             self.record_live_history(ui, history);
         }
+        crate::root::live_tune::notify(ui, decision.outcome);
     }
 
     // Health accepts or rejects the event first, including failures from
@@ -556,7 +570,7 @@ impl Player {
         {
             epoch.advance();
         }
-        self.selection.with(Selection::stop);
+        self.stop_selection(ui);
     }
 
     fn manual_tune(self) {
@@ -1029,7 +1043,7 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     let Some(native_player) = crate::root::player::try_player(ui) else {
         return;
     };
-    native_player.selection.with(Selection::stop);
+    native_player.stop_selection(ui);
     crate::playback::seek::cancel(ui);
     native_player.resume.set(Resume::Finished);
     native_player.early.set(None);
@@ -1192,7 +1206,7 @@ fn close(owner: Owner, player: Player, surface: usize) {
         return;
     }
     if surface == 0 {
-        player.selection.with(Selection::stop);
+        player.stop_selection(owner);
         player.finish_startup();
     }
     if let Some(epoch) = crate::root::live_tune::LiveTuneEpoch::of(owner)
@@ -2091,38 +2105,24 @@ fn resolve_link(
     });
 }
 
-/// Plays the channel before the current one (again: back).
-pub fn previous_channel(ui: nsh_core::prelude::Owner) {
-    let player = crate::root::player::player(ui);
-    let key = player.history.with_untracked(|history| {
-        let current = history.current();
-        let provisional = player.selection.with(|selection| {
-            selection
-                .provisional()
-                .is_some_and(|pending| Some(pending.key.as_str()) != current)
-        });
-        if provisional {
-            current
-        } else {
-            history.previous()
-        }
-        .map(str::to_owned)
-    });
-    let Some(key) = key else { return };
-    let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&key) else {
-        return;
-    };
-    crate::guide::lists::show_channel(ui, channel);
-    // A game its channel played comes back as a game, through the game's
-    // own path (its banner shows once it plays).
-    if crate::root::sports_watch::previous(ui, &key) {
-        return;
-    }
-    crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
-    if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
-        && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
-    {
-        crate::root::panels::show_playing(ui);
+impl Player {
+    /// While a live start is provisional, Previous means the last channel
+    /// that earned history. Otherwise use the one before it.
+    pub(crate) fn previous_key(self) -> Option<String> {
+        self.history.with(|history| {
+            let current = history.current();
+            let provisional = self.selection.with(|selection| {
+                selection
+                    .provisional()
+                    .is_some_and(|pending| Some(pending.key.as_str()) != current)
+            });
+            if provisional {
+                current
+            } else {
+                history.previous()
+            }
+            .map(str::to_owned)
+        })
     }
 }
 

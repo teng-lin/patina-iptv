@@ -84,7 +84,7 @@ fn terminal_failure_leaves_previous_available_and_retry_only_earns_history() {
 
     choices.rebind(10, 11, Reopen::Retry);
     let ready = choices.observe(11, &Phase::Playing);
-    assert_eq!(ready.outcome, None);
+    assert_eq!(ready.outcome, Some(Outcome::Recovered));
     assert_eq!(ready.history, Some("A"));
     no_effect(choices.observe(11, &Phase::Playing));
 }
@@ -169,4 +169,19 @@ fn stopping_drops_the_provisional_channel_and_retires_the_request() {
     assert_eq!(choices.stop(), None);
     assert_eq!(choices.provisional(), None);
     no_effect(choices.observe(10, &Phase::Playing));
+}
+
+#[test]
+fn a_third_choice_keeps_played_and_abandoned_sessions_distinct() {
+    let mut choices = loading();
+    choices.observe(10, &Phase::Playing);
+    choices.request(2);
+    assert!(!choices.abandoned(10));
+    no_effect(choices.bind(2, 20, OnFirstReady, Some("B")));
+    assert_eq!(choices.request(3), Some(Ended(2)));
+    assert!(choices.abandoned(20));
+    assert_eq!(choices.cancel(3), Some(Ended(3)));
+    no_effect(choices.observe(20, &Phase::Playing));
+    assert!(choices.abandoned(20));
+    assert!(!choices.abandoned(10));
 }

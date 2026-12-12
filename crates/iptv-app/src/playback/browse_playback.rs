@@ -170,8 +170,7 @@ fn policy_for(ui: nsh_core::prelude::Owner, target: Option<&Target>) -> Policy {
     }
     p
 }
-fn sync(ui: nsh_core::prelude::Owner) {
-    let target = current(ui);
+fn sync(ui: nsh_core::prelude::Owner, target: Option<Target>) {
     let p = policy_for(ui, target.as_ref());
     let now = crate::root::shared::now_ms(ui);
     crate::root::guide::command(
@@ -205,12 +204,17 @@ pub fn select(ui: nsh_core::prelude::Owner) {
 fn run(ui: nsh_core::prelude::Owner, selected: bool) {
     // Revalidate before using a queued identity. Making a choice retires an
     // earlier wait immediately, even if the new choice still has a delay.
-    sync(ui);
+    let target = current(ui);
     let tune_epoch = crate::root::live_tune::LiveTuneEpoch::of(ui);
+    if selected && let Some(epoch) = tune_epoch {
+        epoch.choose_live(
+            target
+                .as_ref()
+                .and_then(|t| crate::guide::favorites::channel_of(&t.key)),
+        );
+    }
+    sync(ui, target);
     if selected {
-        if let Some(epoch) = tune_epoch {
-            epoch.advance();
-        }
         crate::root::guide::command(
             ui,
             crate::root::guide::GuideCommand::BrowseSelect(crate::root::shared::now_ms(ui)),
@@ -223,8 +227,9 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
             fullscreen,
             chosen,
         }) => {
+            let channel = crate::guide::favorites::channel_of(&target.key);
             if let Some(epoch) = tune_epoch {
-                epoch.advance();
+                epoch.choose_live(channel);
             }
             let cancel_pending_zap = || {
                 crate::root::player::command(
@@ -232,7 +237,7 @@ fn run(ui: nsh_core::prelude::Owner, selected: bool) {
                     crate::root::player::PlayerCommand::CancelPendingZap,
                 );
             };
-            if let Some(channel) = crate::guide::favorites::channel_of(&target.key)
+            if let Some(channel) = channel
                 && crate::playback::player::allow_guide_channel(channel)
             {
                 if chosen && crate::playback::external_player::maybe_open(ui, channel, None) {

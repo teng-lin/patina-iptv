@@ -22,6 +22,13 @@ use crate::Playback;
 use crate::playback::player::TuneGroup;
 use crate::stores::window::WindowSet;
 
+mod selection;
+pub(super) use selection::{
+    cancel, channel_identity, current_channel, played_live_key, previous_key, ready_replay_key,
+    reuse_guide, starting,
+};
+pub(crate) use selection::{notify, previous_channel};
+
 /// Stable across admission, PIN and capacity waits. Tickets from a different
 /// window (including a replacement on the same surface) never match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +69,9 @@ pub(crate) struct LiveTuneEpoch {
     owner: Owner,
     epoch: Stored<u64>,
     auxiliary: Stored<u64>,
+    // A verified stream may need to reopen when a different channel's
+    // PIN is dismissed. The host sends the resume request only once.
+    deferred_reauthorization: Stored<Option<u64>>,
     /// The ticket of the tune the current one continues (itself, unless it
     /// resumed after a PIN or a capacity wait).
     origin: Stored<u64>,
@@ -74,6 +84,7 @@ impl LiveTuneEpoch {
             owner: Owner::current(),
             epoch: stored(0),
             auxiliary: stored(0),
+            deferred_reauthorization: stored(None),
             origin: stored(0),
             surface,
         }
@@ -95,12 +106,30 @@ impl LiveTuneEpoch {
             && self.owner.is_live()
             && let Some(player) = crate::root::player::try_player(self.owner)
         {
-            player.supersede_selection();
+            notify(self.owner, player.supersede_selection());
         }
         self.issue()
     }
 
+    /// A second OK can promote an already published preview before Ready.
+    /// Keep its choice alive, but still retire a different pending tune.
+    pub(crate) fn choose_live(self, channel: Option<usize>) {
+        if self.surface == 0
+            && let Some(channel) = channel
+            && crate::root::player::facts(self.owner)
+                .is_some_and(|facts| facts.is_playing_live_untracked(channel))
+            && crate::root::player::try_player(self.owner)
+                .and_then(|player| player.starting_selection())
+                .is_some_and(|id| self.continues(id))
+        {
+            return;
+        }
+        self.advance();
+    }
+
     fn issue(self) -> u64 {
+        self.deferred_reauthorization
+            .try_with(|deferred| *deferred = None);
         self.next_auxiliary();
         let ticket = self.next();
         self.origin.try_with(|origin| *origin = ticket);
@@ -147,7 +176,7 @@ impl LiveTuneEpoch {
         if self.surface == 0
             && let Some(player) = crate::root::player::try_player(self.owner)
         {
-            player.request_selection(id);
+            notify(self.owner, player.request_selection(id));
         }
         Some(TuneRequest {
             id,
@@ -159,14 +188,14 @@ impl LiveTuneEpoch {
         if id.is_main()
             && let Some(player) = crate::root::player::try_player(self.owner)
         {
-            player.cancel_selection(id);
+            notify(self.owner, player.cancel_selection(id));
         }
     }
 
-    pub(super) fn reuse_selection(self, id: TuneId) -> bool {
+    pub(super) fn reuse_selection(self, id: TuneId, admitted: impl FnOnce()) -> bool {
         id.is_main()
             && crate::root::player::try_player(self.owner)
-                .is_some_and(|player| player.reuse_selection(self.owner, id))
+                .is_some_and(|player| player.reuse_selection(self.owner, id, admitted))
     }
 
     /// A transport refresh must not displace the viewer's next choice.
@@ -174,6 +203,10 @@ impl LiveTuneEpoch {
     pub(super) fn reopen(self, surface: usize, kind: Reopen) -> Option<TuneRequest> {
         let player = crate::root::player::try_player(self.owner)?;
         if player.waiting_for_admission() {
+            if surface == 0 && kind == Reopen::Reauthorize {
+                self.deferred_reauthorization
+                    .replace(crate::playback::player::main_session(self.owner));
+            }
             return None;
         }
         if surface != 0 {
@@ -275,7 +308,7 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
     if selection == crate::guide::ProgramSelection::AlreadyLive
         && let Some(epoch) = LiveTuneEpoch::of(ui)
     {
-        epoch.advance();
+        epoch.choose_live(Some(channel));
     }
     match selection {
         crate::guide::ProgramSelection::AlreadyLive
@@ -336,12 +369,7 @@ pub(crate) fn tune_with_grant(
     let Some(request) = begin(ui, LiveHistoryTiming::OnStart) else {
         return;
     };
-    Tune {
-        request,
-        group,
-        refused: None,
-    }
-    .dispatch(ui, channel, playback, grant, can_wait);
+    Tune { request, group }.dispatch(ui, channel, playback, grant, can_wait);
 }
 
 fn begin(ui: Owner, history: LiveHistoryTiming) -> Option<TuneRequest> {
@@ -353,13 +381,11 @@ fn begin(ui: Owner, history: LiveHistoryTiming) -> Option<TuneRequest> {
 
 /// Use ordinary admission for a registered selection. Live history waits for
 /// Ready and a replay never writes live history.
-/// Only the caller that registered a selection needs to clean it up on refusal.
 pub(super) fn tune_with_deferred_history(
     ui: Owner,
     channel: usize,
     playback: Playback,
     register: impl FnOnce(TuneId),
-    refused: fn(Owner, TuneId),
 ) {
     let Some(request) = begin(ui, LiveHistoryTiming::OnFirstReady) else {
         return;
@@ -368,7 +394,6 @@ pub(super) fn tune_with_deferred_history(
     Tune {
         request,
         group: TuneGroup::Current,
-        refused: Some(refused),
     }
     .dispatch(ui, channel, playback, None, true);
 }
@@ -377,7 +402,6 @@ pub(super) fn tune_with_deferred_history(
 struct Tune {
     request: TuneRequest,
     group: TuneGroup,
-    refused: Option<fn(Owner, TuneId)>,
 }
 
 impl Tune {
@@ -390,9 +414,8 @@ impl Tune {
         can_wait: bool,
     ) {
         let id = self.request.id;
-        let refused = self.refused;
         if let PlayAdmission::Rejected = self.start(ui, channel, playback, grant, can_wait) {
-            retire(ui, id, refused);
+            retire(ui, id);
         }
     }
 
@@ -459,11 +482,12 @@ impl Tune {
     }
 }
 
-fn retire(ui: Owner, id: TuneId, refused: Option<fn(Owner, TuneId)>) {
+fn retire(ui: Owner, id: TuneId) {
     if let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.continues(id)) {
+        let deferred = epoch.deferred_reauthorization.replace(None);
         epoch.advance();
-        if let Some(refused) = refused {
-            refused(ui, id);
+        if let Some(session) = deferred {
+            crate::playback::player::restore_after_sports_stage(ui, session);
         }
     }
 }
@@ -775,7 +799,6 @@ fn prompt_for_tune(
         }
     };
     let id = tune.request.id;
-    let refused = tune.refused;
     parental.request_grant_if_with_cancel(
         target,
         still_current,
@@ -787,7 +810,7 @@ fn prompt_for_tune(
             if let Some((row, playback)) = selection {
                 tune.dispatch(ui, row, playback, grant, true);
             } else {
-                retire(ui, id, refused);
+                retire(ui, id);
                 if playback != Playback::Live {
                     crate::kit::toast::notify(crate::kit::i18n::tr(
                         "Guide time changed. Choose the program again.",
@@ -795,7 +818,7 @@ fn prompt_for_tune(
                 }
             }
         },
-        move || retire(ui, id, refused),
+        move || retire(ui, id),
     );
     PlayAdmission::Pending
 }
@@ -1047,13 +1070,7 @@ mod tests {
                 let started_a = Rc::clone(&started_a);
                 move |_| started_a.set(true)
             },
-            move || {
-                retire(
-                    main_owner,
-                    request_a.id,
-                    Some(|_, _| panic!("stale refusal")),
-                )
-            },
+            move || retire(main_owner, request_a.id),
         );
         queue.pump();
         assert!(main_store.is_open());

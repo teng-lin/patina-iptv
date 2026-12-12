@@ -23,6 +23,8 @@ pub enum Outcome<I> {
     Started(I),
     Reused(I),
     Ended(I),
+    /// A manual retry played the channel without reviving the failed choice.
+    Recovered,
 }
 
 /// The caller applies the effects after releasing the selection's borrow.
@@ -100,9 +102,19 @@ impl<I: Copy + Eq, H> Selection<I, H> {
         self.bound.as_ref()?.provisional.as_ref()
     }
 
+    /// A replacement was requested before this session ever won. Back
+    /// during the next switch must not restore this abandoned transport.
+    pub fn abandoned(&self, session: u64) -> bool {
+        self.bound
+            .as_ref()
+            .is_some_and(|bound| bound.session == session && bound.start == Start::Superseded)
+    }
+
     pub fn supersede(&mut self) -> Option<Outcome<I>> {
         let ended = self.waiting.take().or_else(|| self.starting());
-        if let Some(bound) = &mut self.bound {
+        if let Some(bound) = &mut self.bound
+            && bound.start != Start::Played
+        {
             bound.start = Start::Superseded;
         }
         ended.map(Outcome::Ended)
@@ -200,7 +212,7 @@ impl<I: Copy + Eq, H> Selection<I, H> {
             Phase::Playing => {
                 bound.start = Start::Played;
                 Decision {
-                    outcome: id.map(Outcome::Started),
+                    outcome: Some(id.map_or(Outcome::Recovered, Outcome::Started)),
                     history: bound.provisional.take(),
                 }
             }

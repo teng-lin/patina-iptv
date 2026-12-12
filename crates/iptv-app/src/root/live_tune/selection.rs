@@ -1,0 +1,167 @@
+//! Main-window selection effects and read-only playback facts.
+
+use iptv_core::{live::Identity, parental::Target};
+use iptv_presentation::{
+    playback::{LiveHistoryTiming, Outcome},
+    playback_health::Phase,
+};
+use iptv_runtime::Runtime;
+use nsh_core::prelude::{Owner, batch, untracked};
+
+use super::{LiveTuneEpoch, TuneId};
+use crate::{Playback, playback::player::TuneGroup};
+
+/// The holder has already consumed this transition. Deliver it directly
+/// after releasing its borrow, including when admission finishes inline.
+pub(crate) fn notify(ui: Owner, outcome: Option<Outcome<TuneId>>) {
+    if let Some(outcome) = outcome
+        && ui.is_live()
+    {
+        untracked(|| batch(|| crate::root::sports_watch::on_outcome(ui, outcome)));
+    }
+}
+
+/// A playlist key alone can refer to a different channel after a refresh.
+pub(crate) fn channel_identity(ui: Owner, key: &str) -> Option<Identity> {
+    crate::root::shared::data_version(ui);
+    let schedule = crate::wiring::runtime_owner::schedule();
+    let row = schedule.find_channel(key)?;
+    let authority = Runtime::playback_authority(&*schedule, row)?;
+    Some(Identity {
+        source: authority.source(),
+        incarnation: authority.incarnation().to_owned(),
+        channel: authority.channel().id.as_str().to_owned(),
+    })
+}
+
+fn current_key(ui: Owner) -> Option<String> {
+    crate::root::player::playing(ui)?;
+    if crate::playback::on_demand::active(ui) {
+        return None;
+    }
+    crate::root::player::try_player(ui)?.main().key.get()
+}
+
+pub(crate) fn current_channel(ui: Owner) -> Option<Identity> {
+    channel_identity(ui, &current_key(ui)?)
+}
+
+/// Tracks the first live play and remains true while rebuffering.
+pub(crate) fn played_live_key(ui: Owner) -> Option<String> {
+    let key = current_key(ui)?;
+    let player = crate::root::player::try_player(ui)?;
+    (crate::root::player::playback(ui) == Playback::Live
+        && player
+            .main()
+            .health
+            .with(|health| health.played() && !player.abandoned(health.session())))
+    .then_some(key)
+}
+
+pub(crate) fn previous_key(ui: Owner) -> Option<String> {
+    crate::root::player::try_player(ui)?.previous_key()
+}
+
+fn ready_key(ui: Owner) -> Option<String> {
+    let key = current_key(ui)?;
+    let stream = crate::root::player::try_player(ui)?.main();
+    (stream
+        .health
+        .with(|health| *health.phase() == Phase::Playing)
+        && stream.native_published())
+    .then_some(key)
+}
+
+pub(crate) fn ready_replay_key(ui: Owner) -> Option<String> {
+    if crate::root::player::playback(ui) == Playback::Live {
+        return None;
+    }
+    ready_key(ui)
+}
+
+pub(crate) fn starting(ui: Owner, id: TuneId) -> bool {
+    crate::root::player::try_player(ui).and_then(|player| player.starting_selection()) == Some(id)
+}
+
+/// Same-channel guide selections can use the already authorized live
+/// stream. Register the choice before delivering its synchronous result.
+pub(crate) fn reuse_guide(ui: Owner, channel: &Identity, register: impl FnOnce(TuneId)) -> bool {
+    if crate::root::player::playback(ui) != Playback::Live
+        || ready_key(ui)
+            .and_then(|key| channel_identity(ui, &key))
+            .as_ref()
+            != Some(channel)
+        || crate::root::sports_tune::staged_on_main(ui)
+    {
+        return false;
+    }
+    let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.surface == 0) else {
+        return false;
+    };
+    let Some(request) = super::begin(ui, LiveHistoryTiming::OnFirstReady) else {
+        return false;
+    };
+    register(request.id);
+    epoch.reuse_selection(request.id, || {})
+}
+
+/// Back and disabling the requesting feature abandon only that choice.
+/// A staged reservation is still owned by admission. After publication
+/// the active session owns restoration instead.
+pub(crate) fn cancel(ui: Owner, id: TuneId, prior: Option<(String, Identity)>) {
+    let Some(epoch) = LiveTuneEpoch::of(ui).filter(|epoch| epoch.continues(id)) else {
+        return;
+    };
+    let Some(player) = crate::root::player::try_player(ui) else {
+        return;
+    };
+    let session = crate::playback::player::main_session(ui);
+    // C can still be waiting while the superseded B occupies the surface.
+    // In that case Back restores A, just as it would during B's own start.
+    let displaced = player.starting_selection() == Some(id)
+        || session.is_some_and(|session| player.abandoned(session));
+    if !crate::root::sports_tune::abandon(ui, id, !displaced) {
+        epoch.advance();
+    }
+    if !displaced || session.is_none() || crate::playback::player::main_session(ui) != session {
+        return;
+    }
+    if let Some((key, channel)) = prior
+        && channel_identity(ui, &key).as_ref() == Some(&channel)
+        && crate::wiring::runtime_owner::runtime()
+            .parental_allowed(&Target::live(channel.source, &channel.channel))
+        && let Some(row) = crate::wiring::runtime_owner::schedule().find_channel(&key)
+    {
+        super::tune(ui, row, Playback::Live, TuneGroup::Continue);
+    }
+    // A missing or newly locked preview must not let an abandoned source
+    // publish. Never stop a replacement, including one waiting for a PIN.
+    if crate::playback::player::main_session(ui) == session
+        && !player.waiting_for_admission()
+        && player.starting_selection().is_none()
+    {
+        crate::playback::player::stop_surface(ui, 0);
+    }
+}
+
+/// Prefer the remembered game on the previous live channel.
+pub(crate) fn previous_channel(ui: Owner) {
+    let Some(key) = crate::root::player::player(ui).previous_key() else {
+        return;
+    };
+    let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&key) else {
+        return;
+    };
+    crate::guide::lists::show_channel(ui, channel);
+    // A game its channel played comes back as a game, through the game's
+    // own path (its banner shows once it plays).
+    if crate::root::sports_watch::previous(ui, &key) {
+        return;
+    }
+    crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
+    if crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen
+        && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
+    {
+        crate::root::panels::show_playing(ui);
+    }
+}

@@ -95,35 +95,60 @@ pub(super) fn provide() {
 /// Back and hub closure can both run for a single dismissal. After
 /// abandoning the choice, leave recovery of its previous stream alone.
 pub(crate) fn cancel(ui: Owner) {
-    if let Some(session) = retire(ui, |kind| matches!(kind, TuneKind::Select(_))) {
-        player::restore_after_sports_stage(ui, session);
+    if let Some(retired) = retire(ui, |tune| matches!(tune.kind, TuneKind::Select(_))) {
+        retired.restore(ui);
     }
+}
+
+/// An in-flight reopen may belong to the very choice being abandoned.
+/// Once that choice owns the player, the caller restores its predecessor.
+pub(super) fn abandon(ui: Owner, id: TuneId, restore: bool) -> bool {
+    let Some(retired) = retire(ui, |tune| tune.id == id) else {
+        return false;
+    };
+    if restore {
+        retired.restore(ui);
+    }
+    true
 }
 
 /// A new tune can replace either a viewer choice or a transport refresh.
 pub(super) fn supersede(ui: Owner) -> Option<u64> {
-    retire(ui, |_| true)
+    retire(ui, |_| true)?.displaced_main
 }
 
-fn retire(ui: Owner, matches: impl FnOnce(TuneKind) -> bool) -> Option<u64> {
+struct Retired {
+    displaced_main: Option<u64>,
+}
+
+impl Retired {
+    fn restore(self, ui: Owner) {
+        if let Some(session) = self.displaced_main {
+            player::restore_after_sports_stage(ui, session);
+        }
+    }
+}
+
+fn retire(ui: Owner, matches: impl FnOnce(TuneRequest) -> bool) -> Option<Retired> {
     if !ui.is_live() {
         return None;
     }
+    let epoch = LiveTuneEpoch::of(ui)?;
     let pending = ui.run(use_context::<Pending>)?;
     let work = pending
         .0
-        .try_with(|slot| slot.take_if(|work| matches(work.tune.kind)))
+        .try_with(|slot| slot.take_if(|work| matches(work.tune) && epoch.is_original(work.tune.id)))
         .flatten()?;
-    let epoch = LiveTuneEpoch::of(ui).filter(|epoch| epoch.is_original(work.tune.id))?;
-    epoch.retire(work.tune.id);
     let owner = crate::wiring::runtime_owner::runtime();
     owner.cancel_stream_resolution(StreamPurpose::SportsPreview);
-    if let Some(stage) = work.stage {
+    let displaced_main = if let Some(stage) = work.stage {
         let released = owner.release_viewing_revision(stage.surface, stage.revision);
         (released && stage.surface == 0).then_some(stage.prior_session)
     } else {
         work.displaced_main
-    }
+    };
+    epoch.retire(work.tune.id);
+    Some(Retired { displaced_main })
 }
 
 fn with_main_request(ui: Owner, f: impl FnOnce(&mut PendingWork) -> bool) -> bool {
@@ -261,7 +286,6 @@ impl Request {
             return;
         }
         self.epoch.cancel_selection(self.tune.id);
-        crate::root::sports_watch::refused(self.ui, self.tune.id);
         if let Some(work) = pending {
             if let Some(stage) = work.stage {
                 stage.abandon(self.ui, &self.owner);
@@ -527,14 +551,14 @@ fn admit(
         && owner.parental_allowed(&target)
         && player::can_reuse_sports(ui, channel, playback, &authority, option)
     {
-        if !request.epoch.reuse_selection(request.tune.id) {
+        let already_previewed = player::sports_event_playing(ui, option) == Some(playback);
+        if !request.epoch.reuse_selection(request.tune.id, || {
+            player::mark_sports_event(ui, request.choice.clone(), playback, already_previewed);
+            request.finish();
+        }) {
             request.reject();
             return;
         }
-        let already_previewed = player::sports_event_playing(ui, option) == Some(playback);
-        player::mark_sports_event(ui, request.choice.clone(), playback, already_previewed);
-        request.finish();
-        crate::root::sports_watch::reused(ui, &request.choice.option, request.tune.id);
         if already_previewed {
             fullscreen(ui);
         }

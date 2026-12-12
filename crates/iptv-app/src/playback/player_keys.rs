@@ -155,7 +155,7 @@ pub(crate) fn apply(
         Action::TimeBarForward => seek(crate::playback::seek::steps().timebar),
         Action::ChannelUp => zap(ui, 1),
         Action::ChannelDown => zap(ui, -1),
-        Action::LastChannel => crate::playback::player::previous_channel(ui),
+        Action::LastChannel => crate::root::live_tune::previous_channel(ui),
         Action::ShowChannels => crate::root::channels_list::open(ui, ListMode::Overlay),
         Action::ShowChannelsPreview => crate::root::channels_list::open(ui, ListMode::Preview),
         Action::Stop => stop_playback(ui),
