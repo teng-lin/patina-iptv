@@ -224,7 +224,10 @@ pub(crate) fn search_matches(ui: Owner, query: &str) -> Vec<SportsHit> {
             .into_iter()
             .map(|event| SportsHit {
                 event: event.clone(),
-                event_label: index.fixture_event_label(&event.key).map(str::to_owned),
+                event_label: index
+                    .fixture_event_label(&event.key)
+                    .filter(|label| !iptv_presentation::sports::looks_scored(label))
+                    .map(str::to_owned),
                 aliases: aliases.remove(&event.key).unwrap_or_default(),
                 watch: watches.get(&event.key).copied().flatten(),
             })
@@ -860,6 +863,14 @@ fn publish_snapshot(
                 snapshot
                     .fixture_event_label(&event.key)
                     .map(|label| (event.key.clone(), label.to_owned()))
+            })
+            .collect(),
+        venue_roles: snapshot
+            .events
+            .iter()
+            .filter_map(|event| {
+                let roles = snapshot.venue_roles(&event.key).try_into().ok()?;
+                Some((event.key.clone(), roles))
             })
             .collect(),
         follows: snapshot.follows.clone(),

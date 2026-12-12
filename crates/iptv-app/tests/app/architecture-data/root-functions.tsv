@@ -484,6 +484,7 @@ root/sports_watch.rs	playing	forwarder	-
 root/sports_watch.rs	previous	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-
+root/sports_watch.rs	replay_labels	builder-or-workflow	-
 root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
 root/sports_watch.rs	reused	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	forwarder	-
