@@ -19,7 +19,7 @@ use super::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
 };
 use super::retrieval::{Match, NameEvidence, Retrieval};
-use super::{SportsSnapshot, broadcasters, directory, local, source_query};
+use super::{SportsSnapshot, broadcasters, directory, local, source_query, timing_for};
 use crate::inspection::{
     InspectionError, InspectionResult, Query, SourceScope, SportsAiring, SportsEvidence,
     SportsReportCatalog, SportsReportRead,
@@ -102,15 +102,7 @@ pub async fn report(
     let now = crate::time::now_unix();
     let end = now + FOUR_DAYS;
     let window = Interval::new(now, end).expect("four days is a positive interval");
-    let (lead, late) = available.iter().fold((0, 0), |(lead, late), key| {
-        let timing = matchup_for(&key.0).timing;
-        (
-            lead.max(timing.lead_padding()),
-            late.max(i64::from(timing.tolerance)),
-        )
-    });
-    let padded = Interval::new(now - lead, end + late)
-        .expect("schedule includes the entire four-day window");
+    let padded = report_schedule_window(window, &available);
 
     let mut schedule = Schedule {
         displayed,
@@ -124,6 +116,24 @@ pub async fn report(
     let rows = read_profile(&store, &schedule, window, padded, now, unrestricted)
         .map_err(|_| std::io::Error::other("cannot score the cached guide"))?;
     Ok(format_report(window, &rows))
+}
+
+pub(super) fn report_schedule_window(window: Interval, leagues: &BTreeSet<LeagueKey>) -> Interval {
+    let (before, after) = leagues.iter().fold((0, 0), |(before, after), key| {
+        let timing = timing_for(&key.0);
+        let lead = timing.lead_padding();
+        let late = i64::from(timing.tolerance);
+        // The first lead-in can also explain an earlier kickoff, and the
+        // last in-window airing can explain a later one. Fetch both peers.
+        let (lead, late) = if timing.early_allowance.is_some() {
+            (lead + late, lead.max(late))
+        } else {
+            (lead, late)
+        };
+        (before.max(lead), after.max(late))
+    });
+    Interval::new(window.start() - before, window.end() + after)
+        .expect("schedule includes the entire report window")
 }
 
 fn report_leagues(requested: &[String]) -> io::Result<(BTreeSet<LeagueKey>, BTreeSet<LeagueKey>)> {
@@ -317,6 +327,7 @@ fn report_rows(
 struct Claim {
     channel: Identity,
     listed_start: i64,
+    published_interval: Option<Interval>,
     claim: AiringClaim,
     league: Option<LeagueKey>,
     participants: Option<[TeamKey; 2]>,
@@ -327,6 +338,7 @@ impl Claim {
         BacktestClaim {
             channel: &self.channel,
             listed_start: self.listed_start,
+            published_interval: self.published_interval,
             claim: &self.claim,
             league: self.league.as_ref(),
             participants: self
@@ -396,13 +408,38 @@ fn claim_for(
             // here would incorrectly explain shifted listings.
             kickoff: Some(airing.from),
         });
+    let grammar = matchup_for(league_key.as_ref().map_or("", |key| &key.0)).grammar;
+    // A time-shifted station can explain an aligned listing in the diagnostic
+    // report. Its interval cannot establish an original lead-in.
+    let shifted = airing
+        .station_name
+        .as_deref()
+        .is_some_and(|station| local::shifted_edition(station, grammar));
     Some(Claim {
         channel,
         listed_start: airing.from,
+        published_interval: Interval::new(airing.from, airing.to)
+            .filter(|_| airing.explicit_end && !shifted),
         claim,
         league: league_key,
         participants,
     })
+}
+
+#[cfg(test)]
+pub(super) fn backtest_airing(
+    profile: &BoundProfile,
+    schedule: BacktestSchedule<'_>,
+    airing: &SportsAiring,
+    retrieval: &Retrieval<'_>,
+) -> backtest::SourceBacktest {
+    let claim = claim_for(profile, airing, retrieval);
+    backtest::evaluate_report(
+        profile,
+        schedule,
+        claim.iter().map(Claim::as_backtest),
+        &Default::default(),
+    )
 }
 
 fn league_counts(
@@ -658,6 +695,7 @@ mod tests {
                 channel: "generated-channel".into(),
             },
             listed_start: window.start(),
+            published_interval: None,
             claim: AiringClaim {
                 kickoff: Some(window.start()),
                 ..Default::default()

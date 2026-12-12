@@ -7,7 +7,7 @@ use super::{
 use iptv_core::sports::{
     AiringKind, EventStatus,
     leagues::{LEAGUES, league, matchup_for},
-    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, MatchupOrder},
+    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, KickoffTiming, MatchupOrder},
 };
 use iptv_store_sqlite::SportsDescriptionInput;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,15 +22,33 @@ const MAX_DESCRIPTION_BYTES: usize = 1024;
 struct Scheduled<'a> {
     record: &'a FixtureRecord,
     kickoff: i64,
+    search_window: std::ops::RangeInclusive<i64>,
     names: [BTreeSet<String>; 2],
     free_names: [BTreeSet<String>; 2],
 }
 
 impl Scheduled<'_> {
     fn near(&self, start: i64) -> bool {
-        (self.kickoff.saturating_sub(EARLY_SECONDS)..=self.kickoff.saturating_add(LATE_SECONDS))
-            .contains(&start)
+        self.search_window.contains(&start)
     }
+}
+
+// Candidate discovery keeps the broader compatibility search and includes any
+// extension of the league's verification window.
+fn search_padding(timing: KickoffTiming) -> (i64, i64) {
+    (
+        EARLY_SECONDS.max(timing.lead_padding()),
+        LATE_SECONDS.max(i64::from(timing.tolerance)),
+    )
+}
+
+pub(super) fn near_start(timing: KickoffTiming, kickoff: i64, start: i64) -> bool {
+    let (early, late) = search_padding(timing);
+    start_window(kickoff, early, late).contains(&start)
+}
+
+fn start_window(kickoff: i64, early: i64, late: i64) -> std::ops::RangeInclusive<i64> {
+    kickoff.saturating_sub(early)..=kickoff.saturating_add(late)
 }
 
 pub(super) struct Retrieval<'a> {
@@ -42,6 +60,7 @@ pub(super) struct Retrieval<'a> {
     title_side_names: BTreeSet<String>,
     by_free_name: BTreeMap<String, Vec<usize>>,
     kickoffs: Vec<i64>,
+    search_padding: (i64, i64),
 }
 
 pub(super) enum Match<'a> {
@@ -79,6 +98,7 @@ impl<'a> Retrieval<'a> {
         let mut title_side_names = BTreeSet::new();
         let mut by_free_name = BTreeMap::<String, Vec<usize>>::new();
         let mut roster_aliases = BTreeMap::new();
+        let mut padding = (EARLY_SECONDS, LATE_SECONDS);
         for record in records {
             let [first, second] = record.event.participants.as_slice() else {
                 continue;
@@ -90,6 +110,8 @@ impl<'a> Retrieval<'a> {
                 continue;
             }
             let scope = record.event.league.0.as_str();
+            let (early, late) = search_padding(super::timing_for(scope));
+            padding = (padding.0.max(early), padding.1.max(late));
             let owners = roster_aliases.entry(scope).or_insert_with(|| {
                 let entries = league(scope).into_iter().flat_map(directory::teams);
                 directory::alias_owners(entries, |name| name_variants(name, scope))
@@ -156,6 +178,7 @@ impl<'a> Retrieval<'a> {
             schedule.push(Scheduled {
                 record,
                 kickoff: interval.start(),
+                search_window: start_window(interval.start(), early, late),
                 names: [first_names, second_names],
                 free_names: [first_free, second_free],
             });
@@ -180,6 +203,7 @@ impl<'a> Retrieval<'a> {
             title_side_names,
             by_free_name,
             kickoffs,
+            search_padding: padding,
         }
     }
 
@@ -296,9 +320,11 @@ impl<'a> Retrieval<'a> {
                             EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
                         ) && game.record.event.interval.is_some_and(|fixture| {
                             fixture.overlaps(interval)
-                                && matchup_for(scope)
-                                    .timing
-                                    .aligns(game.kickoff, interval.start())
+                                && super::timing_for(scope).aligns_airing(
+                                    game.kickoff,
+                                    interval.start(),
+                                    Some(interval),
+                                )
                         }) && self.unique_description_slot(scope, game)
                     })
                 });
@@ -670,8 +696,9 @@ impl<'a> Retrieval<'a> {
     }
 
     fn has_near_kickoff(&self, start: i64) -> bool {
-        let earliest = start.saturating_sub(LATE_SECONDS);
-        let latest = start.saturating_add(EARLY_SECONDS);
+        let (early, late) = self.search_padding;
+        let earliest = start.saturating_sub(late);
+        let latest = start.saturating_add(early);
         let next = self.kickoffs.partition_point(|kickoff| *kickoff < earliest);
         self.kickoffs
             .get(next)

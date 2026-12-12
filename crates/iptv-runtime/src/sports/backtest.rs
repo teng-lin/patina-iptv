@@ -8,7 +8,6 @@ use iptv_core::sports::profile::{
 };
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey, identity::EventLinks,
-    leagues::matchup_for,
 };
 use iptv_library::SourceId;
 
@@ -35,6 +34,8 @@ pub struct BacktestClaim<'a> {
     pub channel: &'a Identity,
     /// Published guide start in UTC, before profile time corrections.
     pub listed_start: i64,
+    /// Original interval if the guide published a trustworthy stop.
+    pub published_interval: Option<Interval>,
     /// The interpretation and its contributing rule IDs, including any aliases used.
     pub claim: &'a AiringClaim,
     /// Independently resolved league, when unique.
@@ -168,7 +169,7 @@ fn evaluate_scope<'a>(
         let in_lead = report_links.is_some()
             && listing.league.is_some_and(|league| {
                 let start = schedule.window.start();
-                let padding = matchup_for(&league.0).timing.lead_padding();
+                let padding = super::timing_for(&league.0).lead_padding();
                 (start.saturating_sub(padding)..start).contains(&listing.listed_start)
             });
         if !profile.contains_channel(listing.channel)
@@ -247,7 +248,8 @@ fn outcome<'a>(
     let league = listing.league?;
     let pair = distinct_pair(listing.participants?)?;
     let covered = schedule.covered.get(league)?;
-    let (earliest, latest) = matchup_for(&league.0).timing.kickoff_bounds(kickoff)?;
+    let timing = super::timing_for(&league.0);
+    let (earliest, latest) = timing.kickoff_bounds(kickoff, listing.published_interval)?;
     // A clipped horizon cannot establish uniqueness or absence at the edge.
     if !covered.contains(earliest) || !covered.contains(latest) {
         return None;
@@ -264,16 +266,18 @@ fn outcome<'a>(
     };
     let start = kickoffs.partition_point(|(time, _)| *time < earliest);
     let end = kickoffs.partition_point(|(time, _)| *time <= latest);
-    match &kickoffs[start..end] {
-        [(_, event)] => Some(Outcome::Explained(event)),
-        [] => Some(Outcome::Contradicted),
-        [(_, event), other @ ..]
-            if merge_verified && other.iter().all(|(_, key)| *key == *event) =>
-        {
-            Some(Outcome::Explained(event))
-        }
-        _ => Some(Outcome::Ambiguous),
-    }
+    let mut matching = kickoffs[start..end]
+        .iter()
+        .filter(|(time, _)| timing.aligns_airing(*time, kickoff, listing.published_interval));
+    let Some((_, event)) = matching.next() else {
+        return Some(Outcome::Contradicted);
+    };
+    let ambiguous = matching.any(|(_, other)| !merge_verified || other != event);
+    Some(if ambiguous {
+        Outcome::Ambiguous
+    } else {
+        Outcome::Explained(event)
+    })
 }
 
 #[cfg(feature = "native")]
@@ -288,8 +292,7 @@ pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval)
 
 fn eligible_kickoff(league: &LeagueKey, window: Interval, covered: Interval, kickoff: i64) -> bool {
     window.contains(kickoff)
-        && matchup_for(&league.0)
-            .timing
+        && super::timing_for(&league.0)
             .listing_bounds(kickoff)
             .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
 }

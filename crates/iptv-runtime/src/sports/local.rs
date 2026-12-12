@@ -11,7 +11,8 @@ use crate::inspection::{
 use iptv_core::live::Identity;
 use iptv_core::sports::{
     Access, AiringIdentity, AiringKind, Event, EventKey, EventStatus, Evidence, Interval,
-    StationTrust, TimingTrust, WatchOption, WatchStatus, classify, classify_fixture_airing,
+    StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
+    classify_fixture_airing_with_timing,
     leagues::{league, matchup_for},
     profile::GuideGrammar,
 };
@@ -459,6 +460,10 @@ pub(super) fn shifted_edition(name: &str, grammar: &GuideGrammar) -> bool {
             .any(|word| grammar.shifted_station_words.contains(&word.as_str()))
 }
 
+fn classify_scheduled(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
+    classify_fixture_airing_with_timing(event, evidence, now, super::timing_for(&event.league.0))
+}
+
 fn option<E>(
     kind: AiringKind,
     airing: SportsAiring,
@@ -467,7 +472,7 @@ fn option<E>(
     mut dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
 ) -> Result<SportsOption, E> {
     let classify = if proof.fixture.as_ref().is_some_and(|fixture| fixture.direct) {
-        classify_fixture_airing
+        classify_scheduled
     } else {
         classify
     };
@@ -530,7 +535,7 @@ pub(super) fn recheck(
             proof.airing,
             access,
             now,
-            classify_fixture_airing,
+            classify_scheduled,
         )
     } else {
         let Some((event, kind)) = from_guide(&airing, proof.airing, now)

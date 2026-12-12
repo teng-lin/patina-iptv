@@ -22,6 +22,7 @@ use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::leagues::{HubScope, league, matchup_for};
+use iptv_core::sports::profile::KickoffTiming;
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
 };
@@ -332,6 +333,15 @@ impl SportsAdmission {
     }
 }
 
+// Fixture evidence and reporting use the same league policy.
+fn timing_for(key: &str) -> KickoffTiming {
+    #[cfg(test)]
+    if let Some(timing) = matching_corpus_tests::timing_override(key) {
+        return timing;
+    }
+    matchup_for(key).timing
+}
+
 fn observe_fixtures(cache: &fixtures::Cache, window: Interval, now: i64) -> fixtures::Observations {
     let mut fresh = BTreeSet::new();
     let mut retained_artwork = BTreeSet::new();
@@ -368,10 +378,11 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    matchup_for(&record.event.league.0)
-                        .timing
-                        .aligns(kickoff.start(), proof.airing.start())
-                        && kickoff.overlaps(proof.airing)
+                    timing_for(&record.event.league.0).aligns_airing(
+                        kickoff.start(),
+                        proof.airing.start(),
+                        Some(proof.airing),
+                    ) && kickoff.overlaps(proof.airing)
                 })
         }
         (Some(fixture), retrieval::Match::Unique(record, names)) => {
@@ -395,10 +406,13 @@ fn recheck_fixture(cache: &fixtures::Cache, proof: &LocalProof, now: i64) -> boo
     for window in cache.windows(proof.window) {
         cache.visit_fresh(&window, now, |record| {
             if record.event.interval.is_some_and(|interval| {
-                interval.start().abs_diff(proof.airing.start()) <= 90 * 60
-                    || proof.fixture.is_none()
-                        && record.event.league == proof.event.league
-                        && fixture_links::automatic::same_pair(&proof.event, record)
+                retrieval::near_start(
+                    timing_for(&record.event.league.0),
+                    interval.start(),
+                    proof.airing.start(),
+                ) || proof.fixture.is_none()
+                    && record.event.league == proof.event.league
+                    && fixture_links::automatic::same_pair(&proof.event, record)
             }) {
                 nearby.push(record.clone());
             }

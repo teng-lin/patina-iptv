@@ -675,6 +675,7 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
                     channel: case.channel.into(),
                 },
                 listed_start: listing,
+                published_interval: None,
                 claim: &AiringClaim {
                     kickoff: Some(listing),
                     ..AiringClaim::default()
@@ -947,4 +948,249 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
         search.find(title, None, "", case.channel, Some(roundup), KICKOFF),
         Match::Unique(..)
     ));
+}
+
+std::thread_local! {
+    static EARLY_PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn timing_override(league: &str) -> Option<iptv_core::sports::profile::KickoffTiming> {
+    use iptv_core::sports::profile::{COMPATIBILITY_TIMING, KickoffTiming};
+
+    (league == "premier-league" && EARLY_PROFILE.get()).then_some(KickoffTiming {
+        early_allowance: std::num::NonZeroU32::new(60 * 60),
+        ..COMPATIBILITY_TIMING
+    })
+}
+
+fn with_early_profile<T>(run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            EARLY_PROFILE.set(self.0);
+        }
+    }
+    let _restore = Restore(EARLY_PROFILE.replace(true));
+    run()
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
+    use super::backtest::{BacktestSchedule, eligible_event};
+    use super::coverage::{backtest_airing, report_schedule_window};
+    use super::retrieval::Retrieval;
+    use iptv_core::sports::profile::ValidatedProfile;
+    use std::collections::BTreeMap;
+
+    let root = premier_league_case("early-timing");
+    let window = Interval::new(KICKOFF, KICKOFF + 120 * MINUTE).unwrap();
+    let league = LeagueKey(root.league.into());
+    let leagues = BTreeSet::from([league.clone()]);
+    let padded = with_early_profile(|| report_schedule_window(window, &leagues));
+    assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
+    assert_eq!(padded.end(), window.end() + 60 * MINUTE);
+    let covered = BTreeMap::from([(league, padded)]);
+    let fixture = fixture_record(root.league, root.id, KICKOFF, root.away, root.home, padded);
+    let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
+        .unwrap()
+        .bind(1, INCARNATION)
+        .unwrap();
+    let schedule = BacktestSchedule {
+        window,
+        covered: &covered,
+        fixtures: std::slice::from_ref(&fixture.event),
+    };
+    let now = KICKOFF + MINUTE;
+
+    with_early_profile(|| {
+        let retrieval = Retrieval::new([&fixture]);
+        let mut mismatches = Vec::new();
+        for (case, stop, category, expected) in [
+            (
+                Case {
+                    id: "full-build-up",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                true,
+            ),
+            (
+                Case {
+                    id: "too-early",
+                    offset: -61,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "interval-stop-exclusive",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "interval-90-without-overlap",
+                    offset: -90,
+                    ..root
+                },
+                KICKOFF - 45 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "shift-plus-one",
+                    channel: "Crown Sports Football +1",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "replay-aligned",
+                    title: "Premier League Replay: Thornwick United v Calderby Rovers",
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "classics-pair",
+                    title: "Premier League Classics: Thornwick United v Calderby Rovers",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "replay-early",
+                    title: "Premier League Replay: Thornwick United v Calderby Rovers",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "replay-xmltv",
+                    xmltv_mark: "replay",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "rival-title",
+                    title: "FA Cup: Thornwick United v Calderby Rovers",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "rival-category",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                Some("EFL"),
+                false,
+            ),
+            (
+                Case {
+                    id: "short-late",
+                    offset: 15,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                true,
+            ),
+            (
+                Case {
+                    id: "late",
+                    offset: 16,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "missing-stop",
+                    scenario: "missing-stop",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+        ] {
+            let evidence = || {
+                let mut evidence = case.evidence_with_category(now, category);
+                evidence.airings[0].to = stop;
+                evidence
+            };
+            let snapshot = local::project_with_fixtures(
+                evidence(),
+                window,
+                now,
+                &retrieval,
+                |_| true,
+                |_| Ok::<_, Infallible>(false),
+            )
+            .unwrap()
+            .0;
+            let confirmed = snapshot
+                .options
+                .iter()
+                .any(|option| option.option.status == WatchStatus::Confirmed);
+            let rechecked = snapshot.options.iter().any(|option| {
+                option.proof().is_ok_and(|proof| {
+                    super::fixture_current(proof, &retrieval)
+                        && local::recheck(evidence(), proof, now, false).is_ok()
+                })
+            });
+            let explained = backtest_airing(&profile, schedule, &evidence().airings[0], &retrieval)
+                .coverage
+                .explained
+                == 1;
+            if (confirmed, rechecked, explained) != (expected, expected, expected) {
+                mismatches.push((case.id, confirmed, rechecked, explained, expected));
+            }
+        }
+        assert!(mismatches.is_empty(), "{mismatches:?}");
+        assert!(eligible_event(&fixture.event, window, padded));
+        let clipped = Interval::new(KICKOFF - 60 * MINUTE + 1, padded.end()).unwrap();
+        assert!(!eligible_event(&fixture.event, window, clipped));
+    });
+    assert!(super::timing_for(root.league).early_allowance.is_none());
 }

@@ -1,5 +1,5 @@
-use iptv_core::sports::Team;
 use iptv_core::sports::profile::{AiringFlags, ValidatedProfile};
+use iptv_core::sports::{Team, leagues::matchup_for};
 
 use super::*;
 
@@ -127,6 +127,7 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
     let unresolved = LeagueKey("demo-uncovered".into());
     let listing = |listed_start, claim, teams| BacktestClaim {
         listed_start,
+        published_interval: None,
         channel: &id,
         claim,
         league: Some(&league),
@@ -225,6 +226,7 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
         [5_000, 14_000].map(|listed_start| BacktestClaim {
             channel: &id,
             listed_start,
+            published_interval: None,
             claim: &broken_claim,
             league: Some(&league),
             participants: None,
@@ -297,11 +299,11 @@ fn the_half_hour_tolerance_bounds_both_directions() {
             .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
     };
     assert_eq!(
-        timing.kickoff_bounds(noon),
+        timing.kickoff_bounds(noon, None),
         Some((noon - 15 * 60, noon + 30 * 60 - 1))
     );
     assert_eq!(
-        timing.kickoff_bounds(noon + 5 * 60),
+        timing.kickoff_bounds(noon + 5 * 60, None),
         Some((noon - 10 * 60, noon + 20 * 60))
     );
     let from_ten_past = Interval::new(noon + 10 * 60, noon + 3_600).unwrap();
@@ -347,6 +349,7 @@ fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
     let listings = [[&north, &lake], [&north, &bay]].map(|pair| BacktestClaim {
         channel: &channel,
         listed_start: 4_800,
+        published_interval: None,
         claim: &claim,
         league: Some(&league),
         participants: Some(pair),
@@ -398,6 +401,7 @@ fn report_lead_in_reaches_back_a_half_hour() {
     let listings = [BacktestClaim {
         channel: &channel,
         listed_start: noon,
+        published_interval: None,
         claim: &claim,
         league: Some(&league),
         participants: Some([&north, &lake]),
