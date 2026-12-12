@@ -728,7 +728,9 @@ other playlists' history, on-demand history and progress (Continue
 watching), and this session's previous channel, which Right still returns
 to. Settings → History → Clear watch history still clears all of it. When
 **Require PIN for** is **Blocked content and settings**, Clear asks for the
-parental PIN first, as that Settings action does.
+parental PIN first, as that Settings action does. In a browser, the list
+stays available until the clear succeeds, so a failed save can be retried.
+Channels watched while the clear was saving stay in the list.
 
 ### Choosers, menus and dialogs
 
