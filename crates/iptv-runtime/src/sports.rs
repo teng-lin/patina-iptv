@@ -28,6 +28,7 @@ use iptv_core::sports::{
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
@@ -563,6 +564,8 @@ impl Runtime {
             authorization,
             move |store| {
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
+                // Many guide rows repeat a title and category across time slots.
+                let last_listing = RefCell::new(None::<(String, String, bool)>);
                 let (evidence, supplemental) = match store.sports_evidence_and_listings(
                     &source_query(),
                     iptv_library::inspection::TimeWindow {
@@ -579,7 +582,17 @@ impl Runtime {
                             retrieval.retains_listing(title, subtitle, category, description, start)
                         },
                         |title, category| {
-                            directory::listing_sports(title, category) != [None, None]
+                            let mut last = last_listing.borrow_mut();
+                            if let Some((prior_title, prior_category, known_sport)) = last.as_ref()
+                                && title == prior_title
+                                && category == prior_category
+                            {
+                                return *known_sport;
+                            }
+                            let known_sport =
+                                directory::listing_sports(title, category) != [None, None];
+                            *last = Some((title.to_owned(), category.to_owned(), known_sport));
+                            known_sport
                         },
                     ),
                 )? {
