@@ -613,7 +613,9 @@ fn exhausting_candidates_offers_live_games_without_switching_or_taking_focus() {
     step(app.long_press(game));
     let candidate = "id:menu-panel >> role:menuitem[/^Local C ·/]";
     step(app.wait_for(candidate));
+    let before_reopen = iptv_app::player_opens(0);
     step(app.press(candidate));
+    wait_open(app, before_reopen);
     step(app.wait_for("id:game-check"));
     assert!(
         app.screen()
