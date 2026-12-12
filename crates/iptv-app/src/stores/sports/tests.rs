@@ -1185,6 +1185,7 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
             key: TeamKey("nfl/generated-harbor".into()),
             name: "Harbor City".into(),
             initials: "HC".into(),
+            short_name: None,
         };
         store.publish(Some(Snapshot {
             complete_fixture_windows: [(league.clone(), store.window())].into(),
@@ -1199,7 +1200,8 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
         let panel = Panel::Absence(absence);
         let rows = store.panel_rows(&panel).unwrap();
         assert_eq!(rows.title, "Harbor City");
-        assert_eq!(rows.rows[0].1.well.as_deref(), Some("HC"));
+        assert_eq!(rows.rows[0].1.title, "Bye week");
+        assert!(rows.rows.iter().all(|(_, line)| line.title != rows.title));
         assert!(actions(store, &panel).contains(&"Remove Harbor City from Favorites".into()));
     });
 }
@@ -1776,6 +1778,7 @@ fn game_favorites_use_the_origin_then_the_followed_or_first_participant() {
             key: TeamKey("nba/generated-cedar".into()),
             name: "Cedar".into(),
             initials: "CE".into(),
+            short_name: None,
         });
         let first = live.participants[0].key.clone();
         let second = live.participants[1].key.clone();

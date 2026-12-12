@@ -1,10 +1,7 @@
 //! A single scrollable schedule for narrow windows and handheld devices.
 
 use iptv_core::sports::{Event, EventKey, WatchStatus};
-use iptv_presentation::{
-    browse::RailItem,
-    sports::{Absence, Row, RowKey},
-};
+use iptv_presentation::{browse::RailItem, sports::Absence};
 use nsh_core::prelude::*;
 
 use super::{
