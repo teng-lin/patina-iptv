@@ -142,6 +142,18 @@ impl<'a> Retrieval<'a> {
         }
     }
 
+    pub(super) fn retains_listing(
+        &self,
+        title: &str,
+        subtitle: Option<&str>,
+        category: &str,
+        description: Option<&str>,
+        start: i64,
+    ) -> bool {
+        directory::is_sports_listing(title, category)
+            || self.may_retain(title, subtitle, category, description, start)
+    }
+
     pub(super) fn may_retain(
         &self,
         title: &str,

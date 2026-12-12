@@ -556,7 +556,5 @@ iptv-runtime/src/sports/coverage.rs	cannot initialize the public fixture client
 iptv-runtime/src/sports/coverage.rs	cannot read profile settings
 iptv-runtime/src/sports/coverage.rs	cannot read the existing profile catalog
 iptv-runtime/src/sports/coverage.rs	cannot score the cached guide
-iptv-runtime/src/sports/coverage.rs	could not bind the Sports report source
-iptv-runtime/src/sports/coverage.rs	could not read the Sports guide
 iptv-runtime/src/sports/coverage.rs	source\tleague\tguide\twatch_input\tschedule\tscheduled\texplained\tconfirmed\tpossible_only\tnone\tunresolved\n
 iptv-runtime/src/sports/coverage.rs	use league keys from: {}

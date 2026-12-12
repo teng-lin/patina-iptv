@@ -410,56 +410,21 @@ fn source_query() -> Query {
     }
 }
 
-fn guide_evidence(
-    store: &iptv_store_sqlite::Store,
-    query: &Query,
-    window: Interval,
-    now: i64,
-    retrieval: &retrieval::Retrieval<'_>,
-) -> iptv_store_sqlite::Result<InspectionResult<crate::inspection::SportsEvidence>> {
-    store.sports_evidence_with_descriptions(
-        query,
-        TimeWindow {
-            from: window.start(),
-            to: window.end(),
-        },
-        now,
-        None,
-        |title, subtitle, category, start| {
-            retrieval.needs_description(title, subtitle, category, start)
-        },
-        |title, subtitle, category, description, start| {
-            directory::is_sports_listing(title, category)
-                || retrieval.may_retain(title, subtitle, category, description, start)
-        },
-    )
-}
-
-fn project_guide(
-    store: &iptv_store_sqlite::Store,
+fn project_guide<E>(
     evidence: crate::inspection::SportsEvidence,
     window: Interval,
     now: i64,
     retrieval: &retrieval::Retrieval<'_>,
     broadcasts: Vec<broadcasters::Game>,
-    include_fixtures: bool,
-) -> iptv_store_sqlite::Result<(SportsSnapshot, Vec<broadcasters::Suggestions>)> {
-    let (mut snapshot, channels, paused_choices) = local::project_with_fixtures(
-        evidence,
-        window,
-        now,
-        retrieval,
-        league_enabled,
-        |dismissal| store.sports_dismissed(dismissal),
-    )?;
+    dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
+) -> Result<(SportsSnapshot, Vec<broadcasters::Suggestions>), E> {
+    let (snapshot, channels, paused_choices) =
+        local::project_with_fixtures(evidence, window, now, retrieval, league_enabled, dismissed)?;
     let hints = broadcasters::collect(
         broadcasts,
         &channels,
         snapshot.options.iter().chain(&paused_choices),
     );
-    if include_fixtures {
-        snapshot.fixture_approvals = store.sports_fixture_approvals()?;
-    }
     Ok((snapshot, hints))
 }
 
@@ -507,20 +472,29 @@ impl Runtime {
             authorization,
             move |store| {
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
-                let evidence =
-                    match guide_evidence(store, &source_query(), window, now, &retrieval)? {
-                        Ok(evidence) => evidence,
-                        Err(error) => return Ok(Err(error)),
-                    };
-                Ok(Ok(project_guide(
+                let evidence = match crate::inspection::sports_guide_evidence(
                     store,
-                    evidence,
+                    &source_query(),
                     window,
                     now,
-                    &retrieval,
-                    broadcasts,
-                    include_fixtures,
-                )?))
+                    |title, subtitle, category, start| {
+                        retrieval.needs_description(title, subtitle, category, start)
+                    },
+                    |title, subtitle, category, description, start| {
+                        retrieval.retains_listing(title, subtitle, category, description, start)
+                    },
+                )? {
+                    Ok(evidence) => evidence,
+                    Err(error) => return Ok(Err(error)),
+                };
+                let (mut snapshot, hints) =
+                    project_guide(evidence, window, now, &retrieval, broadcasts, |dismissal| {
+                        store.sports_dismissed(dismissal)
+                    })?;
+                if include_fixtures {
+                    snapshot.fixture_approvals = store.sports_fixture_approvals()?;
+                }
+                Ok(Ok((snapshot, hints)))
             },
             |(snapshot, hints)| {
                 let mut channels: Vec<ChannelRef> = snapshot

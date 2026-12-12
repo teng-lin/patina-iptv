@@ -2157,12 +2157,15 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
 
     let before = app.query(NOW);
     let approvals = app.store.sports_fixture_approvals().unwrap();
-    let reader = Store::open_encrypted_reader(
+    let output = report_fixture_batches(
         &app.directory.path().join("iptv.sqlite"),
         &DatabaseKey::from_bytes(KEY),
+        window,
+        padded,
+        NOW,
+        [(league, batch)],
     )
     .unwrap();
-    let output = report_fixture_batches(&reader, window, padded, NOW, [(league, batch)]).unwrap();
     assert_eq!(approvals, app.store.sports_fixture_approvals().unwrap());
     assert_eq!(before, app.query(NOW));
 

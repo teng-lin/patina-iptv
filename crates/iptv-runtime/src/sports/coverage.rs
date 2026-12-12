@@ -13,15 +13,18 @@ use iptv_core::sports::profile::{
 use iptv_core::sports::{AiringKind, Event, EventKey, Interval, LeagueKey, TeamKey, WatchStatus};
 use iptv_import::CancelToken;
 use iptv_library::SourceId;
-use iptv_store_sqlite::{DatabaseKey, InspectionAccess, Store, StoreError};
 
 use super::backtest::{self, BacktestClaim, BacktestSchedule, KICKOFF_TOLERANCE_SECS};
 use super::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
 };
 use super::retrieval::{Match, NameEvidence, Retrieval};
-use super::{SportsSnapshot, broadcasters, directory, guide_evidence, local, source_query};
-use crate::inspection::{SourceScope, SportsAiring};
+use super::{SportsSnapshot, broadcasters, directory, local, source_query};
+use crate::inspection::{
+    InspectionError, InspectionResult, Query, SourceScope, SportsAiring, SportsEvidence,
+    SportsReportCatalog, SportsReportRead,
+};
+use crate::model::DatabaseKey;
 use crate::{Ports, Runtime};
 
 const FOUR_DAYS: i64 = 4 * 86_400;
@@ -89,8 +92,8 @@ pub async fn report(
     leagues: &[String],
 ) -> std::io::Result<String> {
     let (available, displayed) = report_leagues(leagues)?;
-    let access = locked_access(directory)?;
-    let store = Store::open_encrypted_reader(&directory.join("iptv.sqlite"), key)
+    let unrestricted = unrestricted_live(directory)?;
+    let store = SportsReportCatalog::open(&directory.join("iptv.sqlite"), key)
         .map_err(|_| std::io::Error::other("cannot read the existing profile catalog"))?;
     let key = key.clone();
     let owner = Runtime::new(Ports::new(directory.to_owned(), move |_| Ok(key.clone())));
@@ -112,7 +115,7 @@ pub async fn report(
         let batch = provider.fixtures(scope, CancelToken::default()).await.ok();
         schedule.windows.insert(league, batch);
     }
-    let rows = read_profile(&store, &schedule, window, padded, now, access)
+    let rows = read_profile(&store, &schedule, window, padded, now, unrestricted)
         .map_err(|_| std::io::Error::other("cannot score the cached guide"))?;
     Ok(format_report(window, &rows))
 }
@@ -148,7 +151,7 @@ fn report_leagues(requested: &[String]) -> io::Result<(BTreeSet<LeagueKey>, BTre
     Ok((available, displayed))
 }
 
-fn locked_access(directory: &Path) -> io::Result<InspectionAccess> {
+fn unrestricted_live(directory: &Path) -> io::Result<bool> {
     let settings = match std::fs::read_to_string(directory.join(crate::settings::FILE)) {
         Ok(text) => {
             iptv_settings::Settings::from_json(&text)
@@ -158,52 +161,69 @@ fn locked_access(directory: &Path) -> io::Result<InspectionAccess> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => iptv_settings::Settings::new(),
         Err(_) => return Err(io::Error::other("cannot read profile settings")),
     };
-    Ok(InspectionAccess {
-        unrestricted: !crate::settings::flag(&settings, iptv_settings::keys::PARENTAL_LIVE_ENABLED),
-        grants: Vec::new(),
-    })
+    Ok(!crate::settings::flag(
+        &settings,
+        iptv_settings::keys::PARENTAL_LIVE_ENABLED,
+    ))
+}
+
+fn guide_evidence(
+    store: &SportsReportRead<'_>,
+    query: &Query,
+    window: Interval,
+    now: i64,
+    retrieval: &Retrieval<'_>,
+) -> InspectionResult<SportsEvidence> {
+    store.guide(
+        query,
+        window,
+        now,
+        |title, subtitle, category, start| {
+            retrieval.needs_description(title, subtitle, category, start)
+        },
+        |title, subtitle, category, description, start| {
+            retrieval.retains_listing(title, subtitle, category, description, start)
+        },
+    )
 }
 
 fn read_profile(
-    store: &Store,
+    store: &SportsReportCatalog,
     schedule: &Schedule,
     window: Interval,
     padded: Interval,
     now: i64,
-    access: InspectionAccess,
-) -> iptv_store_sqlite::Result<Vec<Row>> {
-    store.inspection_with_access(access, |store| {
+    unrestricted: bool,
+) -> InspectionResult<Vec<Row>> {
+    store.read(unrestricted, |store| {
         let observed = schedule.watch_observations(window);
         let retrieval = Retrieval::new(observed.fresh_records());
-        let evidence = guide_evidence(store, &source_query(), window, now, &retrieval)?
-            .map_err(inspection_failed)?;
+        let evidence = guide_evidence(&store, &source_query(), window, now, &retrieval)?;
         let (mut snapshot, hints) = super::project_guide(
-            store,
             evidence,
             window,
             now,
             &retrieval,
             broadcasters::games(&observed, now),
-            !observed.coverage.is_empty(),
+            |dismissal| store.dismissed(dismissal),
         )?;
+        if !observed.coverage.is_empty() {
+            snapshot.fixture_approvals = store.approvals()?;
+        }
         snapshot.window = Some(window);
         super::finish_snapshot(&mut snapshot, observed, hints, now);
-        report_rows(store, schedule, window, padded, now, &snapshot)
+        report_rows(&store, schedule, window, padded, now, &snapshot)
     })
 }
 
-fn inspection_failed(_: crate::inspection::InspectionError) -> StoreError {
-    StoreError::Unavailable("could not read the Sports guide")
-}
-
 fn report_rows(
-    store: &Store,
+    store: &SportsReportRead<'_>,
     schedule: &Schedule,
     window: Interval,
     padded: Interval,
     now: i64,
     snapshot: &SportsSnapshot,
-) -> iptv_store_sqlite::Result<Vec<Row>> {
+) -> InspectionResult<Vec<Row>> {
     let retrieval = Retrieval::new(
         schedule
             .windows
@@ -212,20 +232,15 @@ fn report_rows(
             .flat_map(|batch| &batch.records),
     );
     let mut rows = Vec::new();
-    for source in store.sources()? {
-        if !store.source_policy(source.id)?.enabled {
-            continue;
-        }
-        let incarnation = store.source_incarnation(source.id)?;
+    for (source, incarnation) in store.sources()? {
         let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
-            .and_then(|profile| profile.bind(source.id.0, &incarnation))
-            .map_err(|_| StoreError::Unavailable("could not bind the Sports report source"))?;
+            .and_then(|profile| profile.bind(source.0, &incarnation))
+            .map_err(|_| InspectionError::Storage)?;
         let query = crate::inspection::Query {
-            scope: SourceScope::Source(source.id),
+            scope: SourceScope::Source(source),
             ..source_query()
         };
-        let evidence =
-            guide_evidence(store, &query, window, now, &retrieval)?.map_err(inspection_failed)?;
+        let evidence = guide_evidence(store, &query, window, now, &retrieval)?;
         let mut claims: BTreeMap<Option<LeagueKey>, Vec<Claim>> = BTreeMap::new();
         for airing in &evidence.airings {
             if window.contains(airing.from)
@@ -236,7 +251,7 @@ fn report_rows(
             }
         }
 
-        let choices = choice_statuses(snapshot, source.id, &incarnation);
+        let choices = choice_statuses(snapshot, source, &incarnation);
         let watch_complete = snapshot.coverage == super::GuideCoverage::Complete;
         for league in &schedule.displayed {
             let batch = &schedule.windows[league];
@@ -256,7 +271,7 @@ fn report_rows(
                 )
             });
             rows.push(Row {
-                source: source.id,
+                source,
                 league: Some(league.clone()),
                 schedule: batch.as_ref().map(|batch| batch.coverage),
                 guide_complete: evidence.complete,
@@ -276,7 +291,7 @@ fn report_rows(
                 unattributed.iter().map(Claim::as_backtest),
             );
             rows.push(Row {
-                source: source.id,
+                source,
                 league: None,
                 schedule: None,
                 guide_complete: evidence.complete,
@@ -519,12 +534,13 @@ fn format_report(window: Interval, rows: &[Row]) -> String {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn report_fixture_batches(
-    store: &Store,
+    path: &Path,
+    key: &DatabaseKey,
     window: Interval,
     padded: Interval,
     now: i64,
     batches: impl IntoIterator<Item = (LeagueKey, FixtureBatch)>,
-) -> iptv_store_sqlite::Result<String> {
+) -> InspectionResult<String> {
     let windows: BTreeMap<_, _> = batches
         .into_iter()
         .map(|(key, batch)| (key, Some(batch)))
@@ -533,11 +549,8 @@ pub fn report_fixture_batches(
         displayed: windows.keys().cloned().collect(),
         windows,
     };
-    let access = InspectionAccess {
-        unrestricted: true,
-        grants: Vec::new(),
-    };
-    let rows = read_profile(store, &schedule, window, padded, now, access)?;
+    let store = SportsReportCatalog::open(path, key)?;
+    let rows = read_profile(&store, &schedule, window, padded, now, true)?;
     Ok(format_report(window, &rows))
 }
 
@@ -557,15 +570,13 @@ mod tests {
     #[test]
     fn profile_coverage_uses_saved_live_protection_without_grants() {
         let directory = tempfile::tempdir().unwrap();
-        assert!(locked_access(directory.path()).unwrap().unrestricted);
+        assert!(unrestricted_live(directory.path()).unwrap());
         let mut settings = iptv_settings::Settings::new();
         settings
             .set("parental.live_enabled", iptv_settings::Value::Bool(true))
             .unwrap();
         let encoded = settings.to_json_string();
         std::fs::write(directory.path().join(crate::settings::FILE), encoded).unwrap();
-        let access = locked_access(directory.path()).unwrap();
-        assert!(!access.unrestricted);
-        assert!(access.grants.is_empty());
+        assert!(!unrestricted_live(directory.path()).unwrap());
     }
 }
