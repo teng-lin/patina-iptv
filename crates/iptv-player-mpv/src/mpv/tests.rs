@@ -1288,6 +1288,7 @@ fn notes_of_the_current_file_become_events() {
     assert!(p.note(Note::Position(3.0)).is_empty());
 
     p.current(URL, 7);
+    p.inner.state.borrow_mut().token = 23;
     let out = p.note(Note::Restarted {
         audio_out: Some("null".into()),
     });
@@ -1295,7 +1296,7 @@ fn notes_of_the_current_file_become_events() {
     assert_eq!(
         out,
         [
-            ("state", json!({ "state": "ready", "token": 7 })),
+            ("state", json!({ "state": "ready", "token": 23 })),
             ("format", json!({ "fps": 25.0, "channels": 2 })),
         ]
     );
@@ -1323,7 +1324,7 @@ fn notes_of_the_current_file_become_events() {
     );
     assert_eq!(
         p.note(Note::Buffering(false)),
-        [("state", json!({ "state": "ready", "token": 7 }))]
+        [("state", json!({ "state": "ready", "token": 23 }))]
     );
     assert_eq!(
         p.note(Note::Position(-1.0)),
