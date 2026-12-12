@@ -338,7 +338,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     open_rail_item(app, "Sports hub");
     let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
     selected(app, final_row);
-    assert!(!app.shows("1–1"));
+    assert_finished_score_hidden(app);
     step(app.press_key("enter"));
     let replay =
         "id:menu-panel >> role:menuitem[/^Watch from kick-off.*Meridian Sport 1.*Verified/]";
@@ -354,7 +354,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     step(app.fast_forward(Duration::from_secs((DAY - 3 * 3_600) as u64)));
     let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*No replay kept/]";
     selected(app, expired);
-    assert!(!app.shows("1–1"));
+    assert_finished_score_hidden(app);
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
     step(app.fast_forward(Duration::from_secs(2 * 3_600)));
@@ -365,6 +365,44 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
         "Abbotsleigh – Riverhall Borough",
     );
     step(app.wait_for_gone(expired, WAIT));
+}
+
+fn assert_finished_score_hidden(app: &Headless) {
+    fn check_label(text: &str) {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            !["1–1", "1-1", "1:1", "1−1"]
+                .iter()
+                .any(|value| compact.contains(value)),
+            "the hidden draw was exposed in {text:?}"
+        );
+    }
+
+    let screen = app.screen();
+    // Includes all visible text, even when a text node has no accessibility role.
+    for text in screen.texts() {
+        check_label(text);
+    }
+    let mut pending = vec![
+        screen
+            .accessibility(Some("id:sports-screen"))
+            .unwrap()
+            .expect("Sports is open"),
+    ];
+    while let Some(node) = pending.pop() {
+        for text in [
+            node.label.as_deref(),
+            Some(&node.name),
+            node.description.as_deref(),
+            node.value.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            check_label(text);
+        }
+        pending.extend(node.children);
+    }
 }
 
 #[test]
@@ -428,11 +466,7 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
         return;
     };
     let (fixture, _server, now) = launch(home, scenario, "FHA", false);
-    let Fixture {
-        mut app,
-        home: _home,
-        ..
-    } = fixture;
+    let Fixture { mut app, home, .. } = fixture;
     open_rail_item(&mut app, "Sports hub");
     selected(
         &mut app,
@@ -452,10 +486,8 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
         nsh_core::time::Clock::manual(UNIX_EPOCH + Duration::from_secs((kickoff - 9 * 60) as u64));
     let mut app = Headless::start_controlled(config).unwrap();
     let opens = iptv_app::player_opens(0);
-    step(app.wait_for_within(
-        "id:app-notice >> text:/Fenwick & Holme Albion.*West Halden United/",
-        WAIT,
-    ));
+    let reminder = "id:app-notice >> text:/Fenwick & Holme Albion.*West Halden United/";
+    step(app.wait_for_within(reminder, WAIT));
     assert!(
         !app.screen()
             .matches("id:app-notice >> role:button[Watch]")
@@ -463,4 +495,27 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     );
     assert!(!app.screen().matches("id:sports-screen").unwrap());
     assert_eq!(iptv_app::player_opens(0), opens);
+
+    // Retire the first toast while the reminder can still be delivered again.
+    step(app.run_for(Duration::from_secs(15)));
+    step(app.wait_for_gone(reminder, WAIT));
+    let guide = home.path().join("generated-club-guide.xml");
+    let xml = std::fs::read_to_string(&guide).unwrap();
+    let start = iptv_epg::format_xmltv_time(kickoff - 3600);
+    let stop = iptv_epg::format_xmltv_time(kickoff + 3600);
+    let listing = format!(
+        "<programme channel=\"pl-0\" start=\"{start}\" stop=\"{stop}\">\
+         <title>Generated Evening Update</title><category>News</category></programme></tv>"
+    );
+    std::fs::write(guide, xml.replace("</tv>", &listing)).unwrap();
+    open_rail_item(&mut app, "Sports hub");
+    step(app.press("id:sports-screen >> role:button[Update guide]"));
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.wait_for_within("text:Generated Evening Update", WAIT));
+    assert!(
+        app.wait_for_within(reminder, Duration::from_secs(1))
+            .is_err(),
+        "refresh displayed the same reminder twice"
+    );
 }

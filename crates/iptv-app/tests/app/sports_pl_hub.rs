@@ -144,9 +144,10 @@ fn saved_club_starts_fetching_in_live_tv_and_opens_focused() {
     let app = &mut fixture.app;
     step(
         app.wait_outside("saved club fetch starts in Live TV", WAIT, || {
-            premier_league_fixture_requests() > 0
+            premier_league_fixture_requests() >= 1
         }),
     );
+    assert_eq!(premier_league_fixture_requests(), 1);
     release_premier_league_fixtures(true);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", THORNWICK);
@@ -164,6 +165,12 @@ fn loading_club_keeps_visible_focus_when_fixtures_arrive() {
     };
     let (mut fixture, _server) = launch(home, scenario, true, true);
     let app = &mut fixture.app;
+    step(
+        app.wait_outside("startup requested the saved league", WAIT, || {
+            premier_league_fixture_requests() >= 1
+        }),
+    );
+    assert_eq!(premier_league_fixture_requests(), 1);
     open_rail_item(app, "Sports hub");
     // The guide has no league fixtures it could project on its own.
     wait_selected(app, "role:button[Loading matches…]");
