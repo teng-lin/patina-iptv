@@ -49,6 +49,8 @@ pub enum Control {
     NewWindow,
     Pip,
     Guide,
+    /// The live games strip (Sports), only while a game plays.
+    LiveGames,
     Search,
     Fullscreen,
     Timeline,

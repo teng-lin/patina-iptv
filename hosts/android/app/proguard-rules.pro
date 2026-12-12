@@ -69,6 +69,10 @@
 
 # The Rust host keeps these classes through a JNI global reference and
 # invokes these callbacks by name, without a Java caller.
+-keepclassmembers,allowoptimization class com.hantekllc.iptvrs.host.NotificationSettings {
+    static boolean open();
+}
+
 -keepclassmembers,allowoptimization class com.hantekllc.iptvrs.host.RecordingHost {
     static void setLanguage(java.lang.String);
     static void schedule(boolean);

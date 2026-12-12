@@ -1,33 +1,33 @@
-# Canonical local team key, name, initials, and exact guide aliases
-ari	Arizona Cardinals	ARI	cardinals|arz
-atl	Atlanta Falcons	ATL	falcons
-bal	Baltimore Ravens	BAL	ravens|blt
-buf	Buffalo Bills	BUF	bills
-car	Carolina Panthers	CAR	panthers
-chi	Chicago Bears	CHI	bears
-cin	Cincinnati Bengals	CIN	bengals
-cle	Cleveland Browns	CLE	browns|clv
-dal	Dallas Cowboys	DAL	cowboys
-den	Denver Broncos	DEN	broncos
-det	Detroit Lions	DET	lions
-gb	Green Bay Packers	GB	packers
-hou	Houston Texans	HOU	texans|hst
-ind	Indianapolis Colts	IND	colts
-jax	Jacksonville Jaguars	JAX	jaguars|jags|jac
-kc	Kansas City Chiefs	KC	chiefs
-lv	Las Vegas Raiders	LV	raiders
-lac	Los Angeles Chargers	LAC	la chargers|chargers
-lar	Los Angeles Rams	LAR	la rams|rams
-mia	Miami Dolphins	MIA	dolphins
-min	Minnesota Vikings	MIN	vikings
-ne	New England Patriots	NE	patriots|pats
-no	New Orleans Saints	NO	saints
-nyg	New York Giants	NYG	ny giants|giants
-nyj	New York Jets	NYJ	ny jets|jets
-phi	Philadelphia Eagles	PHI	eagles
-pit	Pittsburgh Steelers	PIT	steelers
-sea	Seattle Seahawks	SEA	seahawks
-sf	San Francisco 49ers	SF	49ers|niners
-tb	Tampa Bay Buccaneers	TB	buccaneers|bucs
-ten	Tennessee Titans	TEN	titans
-was	Washington Commanders	WAS	commanders|wsh
+# Canonical local team key, name, initials, exact guide aliases, conference, and division
+ari	Arizona Cardinals	ARI	cardinals|arz	NFC	West
+atl	Atlanta Falcons	ATL	falcons	NFC	South
+bal	Baltimore Ravens	BAL	ravens|blt	AFC	North
+buf	Buffalo Bills	BUF	bills	AFC	East
+car	Carolina Panthers	CAR	panthers	NFC	South
+chi	Chicago Bears	CHI	bears	NFC	North
+cin	Cincinnati Bengals	CIN	bengals	AFC	North
+cle	Cleveland Browns	CLE	browns|clv	AFC	North
+dal	Dallas Cowboys	DAL	cowboys	NFC	East
+den	Denver Broncos	DEN	broncos	AFC	West
+det	Detroit Lions	DET	lions	NFC	North
+gb	Green Bay Packers	GB	packers	NFC	North
+hou	Houston Texans	HOU	texans|hst	AFC	South
+ind	Indianapolis Colts	IND	colts	AFC	South
+jax	Jacksonville Jaguars	JAX	jaguars|jags|jac	AFC	South
+kc	Kansas City Chiefs	KC	chiefs	AFC	West
+lv	Las Vegas Raiders	LV	raiders	AFC	West
+lac	Los Angeles Chargers	LAC	la chargers|chargers	AFC	West
+lar	Los Angeles Rams	LAR	la rams|rams	NFC	West
+mia	Miami Dolphins	MIA	dolphins	AFC	East
+min	Minnesota Vikings	MIN	vikings	NFC	North
+ne	New England Patriots	NE	patriots|pats	AFC	East
+no	New Orleans Saints	NO	saints	NFC	South
+nyg	New York Giants	NYG	ny giants|giants	NFC	East
+nyj	New York Jets	NYJ	ny jets|jets	AFC	East
+phi	Philadelphia Eagles	PHI	eagles	NFC	East
+pit	Pittsburgh Steelers	PIT	steelers	AFC	North
+sea	Seattle Seahawks	SEA	seahawks	NFC	West
+sf	San Francisco 49ers	SF	49ers|niners	NFC	West
+tb	Tampa Bay Buccaneers	TB	buccaneers|bucs	NFC	South
+ten	Tennessee Titans	TEN	titans	AFC	South
+was	Washington Commanders	WAS	commanders|wsh	NFC	East

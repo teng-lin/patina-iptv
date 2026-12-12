@@ -316,6 +316,52 @@ visible entry point for touch and pointer users.
   Android handoff a media playback foreground service keeps Patina's relay
   running.
 
+### Sports hub
+
+The **Sports hub** rail entry opens the hub. On a fresh visit the first
+followed team with a live game, a next game or a bye week gets focus. A
+kickoff outside Today opens in Favorites. The game panel is the guide's
+context menu with game rows, not a separate surface.
+
+- **Now:** OK on a live game you can watch previews it first, and a second OK
+  goes full screen, as in the guide. OK on a game that can't play straight away
+  opens its panel instead: unsure channel, not on your channels, upcoming,
+  finished, or a bye week. Menu, Hold OK, right-click, long press and **⋯**
+  open the panel on any game. Back closes it like any menu; touch and pointer
+  get a visible **‹ Back**, and a remote gets a one-line hint that says what OK
+  does (`stores::sports::options::panel`, `shell/menu_view.rs`).
+- **Now:** the panel's rows: a heading band, the teams, the state, then
+  **Where to watch** with each channel's number in a well, the channel's own
+  name, **Guide says “…”** and a **Verified** or **Not verified** tag. Unsure
+  channels sit under **Not sure which channel**. Then **More**: Favorites and
+  **Show the score** for this game only, always last. Rows act at once. An
+  upcoming game puts its reminder first, a finished game its replay, and a bye
+  week's panel focuses the reminder for the next game. A game no channel lists
+  says "None of your channels lists this game. Your provider may not carry it."
+- **Now:** removing a team or league from Favorites asks first, and says
+  "The hub order and reminders change for everyone who uses this TV."
+- **Now:** a channel locked by parental controls never appears in the hub,
+  so no panel row offers it; elsewhere, playing a locked channel asks for the
+  PIN as Live TV does.
+- **Now:** a score shown for one game, and **Show scores** in the header,
+  stay on only until the fan leaves Sports.
+- **Now:** rows run the fan's teams first, then live games, then by kickoff,
+  then teams on a bye. Two saved teams live both come first, in kickoff order
+  (`iptv_presentation::sports::order_rows`). Each NFL team keeps a row from the
+  built-in team list, and a team without a game this week shows **Bye week ·
+  Next game …** in a transparent cell with an outline. OK on it opens the bye
+  week's panel. If the loaded schedule has no upcoming game for that team,
+  the panel says **No games scheduled in this window**. The fan's own team on
+  a bye keeps its row in Today and Favorites.
+- **Now:** a game outside the visible hours, or clipped narrower than about
+  150 points, becomes an edge chip such as **Sun 13 Dec 4:05 PM ›**; choosing
+  it jumps to the game. The focused game always stays a cell.
+- **Now:** a listing on the half hour matches a fixture that kicks off up to 29
+  minutes later (a :05 or :25 kickoff), but never one that starts earlier or a
+  half hour or more later (`iptv_core::sports::kickoff_aligned`).
+- **Planned:** **Show** (all, my teams, AFC, NFC, a division), **Order** (A to
+  Z, by division) and **Next week** / **This week**.
+
 ## Remote keys
 
 What each remote key does on each surface, as a tap and as a hold
@@ -505,11 +551,140 @@ captures the arrows and OK while it shows, so they never zap or seek behind it.
 The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
 
+While a game plays (Sports), the browsing group ends with **Live games**, one
+press Left from the initial Play/pause focus on a TV remote. The label is
+visible as the bar opens on TV and on tablets with room for it. It opens the
+[recently watched strip](#recently-watched-strip) with its live games first,
+on any device and without a setting; it is not there for an ordinary channel.
+The bar's top line then names the matchup, with **LIVE**, or a grey **NOT
+VERIFIED** while nothing verifies that the channel shows the game.
+
+### Games over the video (Sports)
+
+A game started from the Sports hub, from Live games, from Right or from the
+kickoff message keeps its channel's entry in the player's history, so the
+player shows it as a game (`root::sports_watch`). There is one way to play
+each kind of game, and each asks for the PIN the same way:
+
+- A channel the guide verifies goes through the Sports admission
+  (`sports_tune`: evidence, PIN, capacity). From the hub it waits the guide's
+  **Switch delay**, as a choice in the guide does; over the video it starts at
+  once, as a channel chosen there does.
+- A channel nobody verified plays as any channel does (`live_tune`, with its
+  PIN), full screen, and asks **Is this <game>?**.
+
+A game on a locked channel is in neither the hub nor Live games until the
+channel is unlocked. Live games also removes cached options when the channel
+locks again.
+
+The banner and the info card show the matchup, then its state (Live, Final,
+Upcoming), the channel and how sure Patina is: **On your channels** (verified),
+**Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
+playback and announcements keep scores hidden even when the hub shows them.
+A channel name containing a score uses a channel label, and the info card and
+play bar skip a score-bearing Next listing. With the default TV bindings the
+banner says **Hold OK for Live games**. After a switch from another game it
+adds **Right: back to <game>**. Right is the previous channel, unchanged.
+While Sports is enabled, a game it played comes back through its own path.
+Game history uses the playlist's channel identity. Info pressed again opens
+the program's details, and a third press closes them. A key assigned to
+Program details toggles the panel directly.
+
+Back from full screen over a game started from the hub (or switched to from
+one) returns to the hub, focused on the game playing, with the video carrying
+on in the preview. Returning cancels a pending Sports switch. If the switch
+already took over the player, Patina reopens the original preview when it is
+still available. Live games enter channel history once the stream is ready.
+
+**Is this <game>?** shows over the video in the corner with **Not sure yet**
+(focused), **Yes, keep watching** and **Try <next channel>** (**No, it
+isn't** with no other channel). The question explains that Yes saves this
+channel for this game on this TV or device and can be undone. It holds the
+arrows and OK while it shows; a
+key held as it opens does nothing until released, so a stray or doubled OK
+lands on Not sure yet and saves nothing.
+
+| Key | Tap | Hold |
+|---|---|---|
+| Left / Right | The previous or next button | – (ignored until released when held as the card opens) |
+| OK | Presses the focused button | – |
+| Back | Hides the card; the corner tag stays | – |
+| Up / Down | Nothing while the card shows | – |
+| Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
+
+Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
+the TV play bar or the strip, a channel number being typed) covers the card: it
+steps aside, keys and screen reader included, and comes back when that closes.
+On desktop the play bar stays hidden while the question's buttons are visible.
+A screen reader hears the question with the switch
+("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
+arrows move to. While the card or the game panel is open, controls beneath
+it are out of the accessibility tree. Toast actions wait out the question.
+The game panel's headings are read as text and taking focus skips them.
+
+- **Not sure yet** and Back hide the card. A small **<channel> · Not verified**
+  tag stays in the corner. The card does not come back on its own.
+- **Yes** saves that this game is on this channel, for this game only and on
+  this device, until the game's end plus room for overtime or until Patina
+  closes, whichever comes first. The toast confirms the channel and offers
+  **Undo** for touch and pointer. The video keeps playing.
+- **Program details** (Info again, or ⓘ) opens the game's panel, where the
+  channel reads **Confirmed on this TV** or **Confirmed on this device**.
+  **Not this game on <channel>** takes the answer back. Dismissing a guide
+  match removes the game's label from that channel and refreshes the open
+  panel. The video keeps playing. **Record now** starts a verified current
+  airing when recording is available, with the same airing and PIN checks as
+  in the hub. A verified channel on another playlist can offer **Switch
+  playlist**. Its label follows the score setting for that game. When the
+  channel name is masked and no channel number is available, the row can show
+  the playlist name to identify the destination.
+- **Try <next channel>** switches without saving an answer, skips channels
+  gone from the guide or needing a PIN and asks again. After the last, **No,
+  it isn't** explains that the provider may not carry the game. The toast's
+  **Live games** button opens the strip for touch and pointer. It never takes
+  TV focus.
+
+The answers live in the runtime (`Runtime::confirm_sports_channel`,
+`unconfirm_sports_channel`, `sports_channel_confirmed`), for this session; the
+game panel reads and sets them through `root::sports_watch::{confirm,
+unconfirm, is_confirmed}`.
+
+When a reminded game has started on a verified channel, an action toast says
+"<game> has started on <channel>" with **Watch** for touch and pointer. It never
+takes focus; on a remote the game is one press away in Live games. Watch plays
+it through the game's path, full screen. Before kickoff, the reminder is a
+system notification. Once saved, the game panel and notice report the reminder
+time when system notifications are allowed. With notifications off, the panel
+keeps the saved reminder and offers **Enable notifications**. That action
+requests permission or opens notification settings if the Android prompt is
+unavailable. The panel refreshes the permission when Patina resumes. Patina
+checks again at kickoff while it is open and in the foreground. Reopening
+before kickoff rebuilds that check from the saved reminder, even after the
+advance notification has fired. Canceling the reminder also dismisses its
+Watch toast. The game, its channel and the card belong to a start once its
+own playback session is ready or Sports admission accepts reuse of the
+current stream. A refused or overtaken start (PIN canceled, no capacity, a
+newer tune, a cancel) leaves the previous game association in place.
+Temporary retries keep the new choice pending, and a terminal failure clears
+it. A channel played another way (the guide, a number) plays as a channel. A
+game is forgotten three hours after its listing ends.
+
 ### Recently watched strip
 
 On a TV, Hold OK over full-screen live video opens a strip where the play bar
-shows (#770). From left to right it holds **TV guide**, the live channels
-watched before, and **Clear**. The channels are the runtime's watch history
+shows (#770); the play bar's **Live games** opens it on any device while a game
+plays. From left to right it holds **TV guide**, the live channels
+watched before, and **Clear**. While any game is live (Sports), a live games
+section comes first: **Sports hub**, then the live games a channel of the
+viewer's lists shows, the viewer's teams first, each with its teams' codes,
+its channel and **Playing**, **Your team**, **Not verified** (the channel
+reads "Local C?") or **Live**. A line above counts the live games no channel
+of the viewer's lists shows, including when all live games are elsewhere.
+The tile marked **Playing** names the channel actually playing. Scores never
+show. Focus opens on the first game
+not playing (else Sports Hub). OK on a game plays it through the game's path,
+full screen; on the game playing, its banner; on Sports Hub, the hub with the
+video in its preview. The channels are the runtime's watch history
 (`guide::favorites::recent_channels`, the list Right held opens), newest
 first, at most 15. The channel playing and blocked channels are left out. Each
 channel shows its logo over its name. Without a logo it shows its number in
@@ -1349,6 +1524,10 @@ Unavailable actions say why, using the host's reported capabilities
   without sound following the selected tile) and
   `iptv_presentation::playback_windows`; app scenarios `multiview_heard` and, for
   windows, `desktop_workflows`.
+- Sports hub: presentation tests in `iptv_presentation::sports::focus` (row
+  order, bye rows), `iptv_core::sports::evidence` (kickoff tolerance), store
+  tests in `iptv_app::stores::sports` (panel rows, scores, Favorites, bye
+  weeks) and app scenarios `sports_ui`, `sports_playback` and `sports_watch`.
 - Choosing, staying and returning: app scenarios `personalization_overlay`,
   `tv_shared_controls`, `pip_control`, `cov_nav` and `cov_nav_touch`.
 - Remote keys: `iptv-nav` tests `hold`, `press` and `keymap`

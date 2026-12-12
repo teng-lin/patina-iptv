@@ -83,6 +83,14 @@ pub(crate) fn sports_recordable(ui: Owner, choice: &SportsOption) -> bool {
 /// Sends a verified game to the regular recorder and keeps its airing check
 /// attached to the existing parental continuation.
 pub(crate) fn record_sports(ui: Owner, choice: SportsOption) {
+    let fullscreen_session = if crate::root::menu::is_sports_program_details(ui) {
+        let Some(session) = crate::playback::player::main_session(ui) else {
+            return;
+        };
+        Some(session)
+    } else {
+        None
+    };
     let owner = crate::wiring::runtime_owner::runtime();
     let now = crate::kit::clock::wall_unix();
     let request = owner.revalidate_sports(choice.clone(), now, InspectionControl::default());
@@ -94,7 +102,20 @@ pub(crate) fn record_sports(ui: Owner, choice: SportsOption) {
             return;
         };
         let valid_origin = move || {
-            if !ui.is_live() || !ui.run(|| crate::root::sports::visible(ui)) {
+            if !ui.is_live() {
+                return None;
+            }
+            // The action closes Program details immediately. The intent
+            // belongs to the session that opened them, including during PIN entry.
+            let still_here = ui.run(|| match fullscreen_session {
+                Some(session) => {
+                    crate::root::chrome::mode_untracked(ui) == crate::ViewMode::Fullscreen
+                        && crate::root::sports::store(ui).is_some()
+                        && crate::playback::player::main_session(ui) == Some(session)
+                }
+                None => crate::root::sports::visible(ui),
+            });
+            if !still_here {
                 return None;
             }
             let now = crate::kit::clock::wall_unix();

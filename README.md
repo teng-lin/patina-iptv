@@ -121,6 +121,11 @@ Some buttons appear only when they apply:
 - **AirPlay** opens the system's AirPlay menu on macOS (beside **Cast to TV**)
   and on the iPad (in its place).
 - **Listen to this** in multiview chooses which screen you hear.
+- **Live games** follows **TV guide** while a game plays (Sports). It opens a
+  strip of the Sports Hub and the other live games your channels show, your
+  teams first, then the recently watched channels. Scores never show. The top
+  line then names the matchup, with **LIVE**, or a grey **NOT VERIFIED** when
+  nothing confirms that the channel shows the game.
 - **More** holds the buttons a narrow window has no room for. A wider window
   shows them all.
 
@@ -159,6 +164,7 @@ works the same as the arrow keys.
 | Channel list | ← | Channel list button | Channel list button | ← (hold to show it beside the video) |
 | Program information | I | Program details button | Program details button | Info |
 | The guide | G (O shows it over the video) | TV guide button | TV guide button | Guide |
+| Other live games, while a game plays (Sports) | Live games in the play bar | Live games button | Live games button | OK, then Live games |
 | Rewind or fast-forward a replay or video on demand | `[` `]` | Click the timeline | Tap the timeline | ← → or ⏪ ⏩ |
 | Back to live from a replay | N | — | — | ⏭ |
 | Volume and mute | Mod+↑ ↓, Ctrl+M | Volume slider, speaker | The device's volume buttons; the speaker mutes | The TV's volume |

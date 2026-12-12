@@ -53,6 +53,7 @@ enum State {
     SportsLargeText,
     SportsScores,
     SportsDetails,
+    SportsBye,
     SettingsGeneral,
     SettingsSports,
     SettingsFontSize,
@@ -79,6 +80,7 @@ const STATES: &[(&str, State)] = &[
     ("sports-guide-scores", State::SportsScores),
     ("sports-guide-large-text", State::SportsLargeText),
     ("sports-guide-details", State::SportsDetails),
+    ("sports-guide-bye", State::SportsBye),
     ("settings-general", State::SettingsGeneral),
     ("settings-sports", State::SettingsSports),
     ("settings-font-size", State::SettingsFontSize),
@@ -186,7 +188,8 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 | State::SportsOverlap
                 | State::SportsLargeText
                 | State::SportsScores
-                | State::SportsDetails => sports_page::mount(kit, touch, state).into_element(),
+                | State::SportsDetails
+                | State::SportsBye => sports_page::mount(kit, touch, state).into_element(),
                 State::SettingsGeneral
                 | State::SettingsSports
                 | State::SettingsFontSize
@@ -455,7 +458,7 @@ fn mount_recent_strip(kit: Kit, touch: TouchHook) -> impl IntoElement {
                     w.insert(0, channel);
                 }),
                 StripPick::Clear => watched.update(|w| w.truncate(1)),
-                StripPick::Guide => {}
+                StripPick::Guide | StripPick::Hub | StripPick::Game(_) => {}
             }),
             ..hooks()
         },

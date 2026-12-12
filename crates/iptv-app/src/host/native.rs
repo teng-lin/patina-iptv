@@ -19,6 +19,8 @@ mod casting;
 mod clock;
 pub(crate) mod diagnostics;
 mod external_player;
+#[cfg(target_os = "android")]
+pub(crate) mod notification_settings;
 pub(crate) use external_player::*;
 pub(crate) mod credential_key;
 #[cfg(all(target_os = "linux", not(feature = "test-support")))]

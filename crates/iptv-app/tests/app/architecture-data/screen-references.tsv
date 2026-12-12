@@ -33,7 +33,7 @@ Overlay::CustomGroups	shell/input/modal_actions.rs	3
 Overlay::CustomGroups	shell/overlays.rs	2
 Overlay::Description	playback/player_windows.rs	2
 Overlay::Description	shell/app.rs	3
-Overlay::Description	shell/input.rs	2
+Overlay::Description	shell/input.rs	3
 Overlay::Description	shell/input/modal_actions.rs	3
 Overlay::Description	shell/overlays.rs	2
 Overlay::DeviceSync	shell/app.rs	1
@@ -70,6 +70,7 @@ Overlay::Leave	shell/input/modal_actions.rs	4
 Overlay::Leave	shell/overlays.rs	2
 Overlay::Menu	playback/player_windows.rs	1
 Overlay::Menu	shell/app.rs	1
+Overlay::Menu	shell/input.rs	3
 Overlay::Menu	shell/input/modal_actions.rs	3
 Overlay::Menu	shell/overlays.rs	2
 Overlay::Organization	playback/player_windows.rs	1

@@ -69,7 +69,7 @@ import com.longbridge.nsh.NshComponentContext
  *   also emits its `pip` and `pipAction` events through this component.
  *
  * Events (each a [PlayerEvent]): `state` {state:
- * idle|buffering|ready|ended}, `error` {code, http?}
+ * idle|buffering|ready|ended, token?}, `error` {code, http?}
  * (code is Media3's error code name, or `ERROR_CODE_UNSUPPORTED_SCHEME` for
  * a load outside the relay, [RelayGuard]; no URLs or messages), `size` {width,
  * height}, `firstRender` {token} (a stream's first frame, with the token
@@ -504,7 +504,8 @@ class PlayerComponent(
                 keepScreen()
                 // The stop of [background]: the app sees the stream as it was.
                 if (away) return
-                emit(PlayerEvent.State(PlayerState.of(state)))
+                val sourceToken = player.currentMediaItem?.mediaId?.toLongOrNull()
+                emit(PlayerEvent.State(PlayerState.of(state), sourceToken))
             }
 
             override fun onRenderedFirstFrame() {
@@ -891,7 +892,7 @@ class PlayerComponent(
                 emit(PlayerEvent.Error("ERROR_CODE_IO_UNSPECIFIED"))
                 return
             }
-        val builder = MediaItem.Builder().setUri(local)
+        val builder = MediaItem.Builder().setMediaId(token.toString()).setUri(local)
         if (mime != null) builder.setMimeType(mime)
         if (live) {
             // Behind live, never at the edge ([LIVE_MIN_OFFSET_MS]); the

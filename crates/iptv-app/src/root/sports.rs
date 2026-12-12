@@ -1,6 +1,7 @@
 //! Coordinates the main-window Sports destination with runtime and player services.
 
 mod artwork;
+mod reminder_permission;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
@@ -18,13 +19,14 @@ use nsh_core::prelude::*;
 
 use crate::kit::i18n::tr;
 use crate::root::sports_tune::{
-    SportsPlaybackAction, can_add_to_multiview, cancel as cancel_playback, playing_action, select,
+    SportsPlaybackAction, can_add_to_multiview, cancel as cancel_playback, playing_action,
     select_multiview,
 };
 use crate::stores::sports::{
     Choice, Hooks, OpenEventFrom, PlaybackIntent, REMINDER_LEAD_MINUTES, ReminderEdit,
     SearchOrigin, Snapshot, SportsStore,
 };
+use crate::stores::window::WindowSet;
 
 #[derive(Clone, Copy)]
 struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
@@ -64,6 +66,7 @@ pub(crate) fn explore(ui: Owner) {
     {
         let runtime = crate::wiring::runtime_owner::runtime();
         sync_fixture_preference(store, &runtime, ui.run(use_context::<SportsPreference>));
+        sync_entry_time(store, crate::kit::clock::wall_unix());
         restore_preview_mode(ui);
         store.explore();
     }
@@ -78,23 +81,53 @@ pub(crate) fn visible(ui: Owner) -> bool {
         && crate::root::chrome::mode(ui) == crate::ViewMode::Guide
 }
 
+/// Back from full screen: to the Sports hub, with the video carrying on
+/// in its preview, while the hub is open or a game started from it plays
+/// (`sports_watch`). The hub focuses the game playing.
 pub(crate) fn restore_preview(ui: Owner) -> bool {
-    if !store(ui).is_some_and(|store| store.is_open()) {
+    let Some(store) = store(ui) else {
         return false;
+    };
+    let playing = crate::root::sports_watch::returns_to_hub(ui);
+    if !store.is_open() {
+        if playing.is_none() || !offered(ui) {
+            return false;
+        }
+        open_hub(ui, false);
     }
+    crate::root::sports_watch::cancel_pending(ui);
+    cancel_playback(ui);
     restore_preview_mode(ui);
+    if let Some(event) = playing {
+        store.focus_event(None, &event);
+    }
     true
 }
 
 pub(crate) fn open(ui: Owner) {
+    open_hub(ui, true);
+}
+
+fn open_hub(ui: Owner, focus_followed: bool) {
     if offered(ui)
         && let Some(store) = store(ui)
     {
         crate::guide::lists::forgo_preview(ui);
         let runtime = crate::wiring::runtime_owner::runtime();
         sync_fixture_preference(store, &runtime, ui.run(use_context::<SportsPreference>));
+        if focus_followed {
+            sync_entry_time(store, now_unix());
+        }
         restore_preview_mode(ui);
-        store.show();
+        store.show(focus_followed);
+    }
+}
+
+fn sync_entry_time(store: SportsStore, now: i64) {
+    if !store.is_open()
+        && let Some((today, window)) = crate::kit::clock::sports_windows(now)
+    {
+        batch(|| store.set_time(now, today, window));
     }
 }
 
@@ -126,7 +159,7 @@ pub(crate) fn open_event(ui: Owner, event: &EventKey) -> bool {
     let origin = if store.is_open() {
         SearchOrigin::Sports
     } else {
-        open(ui);
+        open_hub(ui, false);
         SearchOrigin::Library
     };
     store.open_event(event, OpenEventFrom::Search(origin))
@@ -137,7 +170,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
     let Some(store) = store(ui) else { return };
     let runtime = crate::wiring::runtime_owner::runtime();
     if offered(ui) {
-        open(ui);
+        open_hub(ui, false);
     } else if fixture_explore_offered(ui) && runtime.sports_fixtures_enabled() {
         explore(ui);
     } else {
@@ -250,6 +283,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     };
     let owner = stored(None::<SportsStore>);
     let reminders = signal(Vec::<Reminder>::new());
+    let reminder_permission = reminder_permission::Permission::new(ui, preference.enabled);
     let editing_reminder = stored(false);
     let reminder_revision = stored(0_u64);
     let cancel = Rc::new(RefCell::new(None::<CancelToken>));
@@ -284,13 +318,14 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             };
             let choice = find_choice(index, &option);
             if watch_enabled && let Some(choice) = choice {
-                select(
+                crate::root::sports_watch::watch(
                     ui,
                     choice,
                     match action {
                         PlaybackIntent::Live => SportsPlaybackAction::WatchLive,
                         PlaybackIntent::StartOver => SportsPlaybackAction::StartOver,
                     },
+                    crate::root::sports_watch::From::Hub,
                     rejected,
                 );
             } else {
@@ -344,6 +379,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         reminders: Rc::new(move || reminders.get()),
         reminder_delivery: Rc::new(move || delivery_runtime.sports_reminder_delivery()),
+        reminder_permission: Rc::new(move || reminder_permission.status()),
+        enable_reminder_notifications: Rc::new(move || reminder_permission.enable(ui)),
         edit_reminder: Rc::new(move |edit| {
             if editing_reminder.with(|busy| std::mem::replace(busy, true)) {
                 return;
@@ -355,7 +392,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     ReminderEdit::Add(event, game) => runtime
                         .upsert_sports_reminder(event, REMINDER_LEAD_MINUTES * 60, game, now_unix())
                         .await
-                        .map(ReminderOutcome::Added),
+                        .map(|reminder| {
+                            let time = game.start() - i64::from(reminder.lead_seconds);
+                            ReminderOutcome::Added(reminder, time)
+                        }),
                     ReminderEdit::Cancel(key) => runtime
                         .cancel_sports_reminder(key.clone())
                         .await
@@ -366,7 +406,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 }
                 ui.run(|| {
                     editing_reminder.with(|busy| *busy = false);
-                    apply_reminder_edit(ui, reminders, saved);
+                    apply_reminder_edit(ui, reminders, reminder_permission, saved);
                 });
             });
         }),
@@ -394,17 +434,46 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         return_rail: Rc::new(move || {
             crate::guide::lists::open_rail(ui, Some(iptv_presentation::browse::RailItem::Sports));
         }),
-        open_guide: Rc::new(move || crate::root::search::close(ui)),
+        open_guide: Rc::new(move || {
+            crate::root::search::close(ui);
+            // From a game's panel over full-screen video: the guide over
+            // the video, as the play bar's TV guide opens it.
+            if untracked(|| crate::root::chrome::mode(ui)) == crate::ViewMode::Fullscreen {
+                crate::playback::player_keys::press_quick(
+                    ui,
+                    iptv_presentation::panels::QuickAction::Guide,
+                );
+            }
+        }),
         dismiss: Rc::new(move |option| {
+            // "Not this game" also takes back a Yes given on this TV; a
+            // channel only the viewer vouched for has nothing else to undo.
+            let answered = untracked(|| {
+                crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
+            });
+            crate::root::sports_watch::unconfirm(ui, &option.event, &option.channel);
             let runtime = Rc::clone(&dismiss_runtime);
             let choice = find_choice(index, &option);
             Box::pin(async move {
-                if let Some(choice) = choice {
-                    runtime.dismiss_sports_option(&choice).await.is_ok()
-                } else {
-                    false
+                match choice {
+                    Some(choice) if choice.can_dismiss() => {
+                        let dismissed = runtime.dismiss_sports_option(&choice).await.is_ok();
+                        if dismissed && ui.is_live() {
+                            ui.run(|| {
+                                crate::root::sports_watch::forget(ui, &option);
+                                if let Some(store) = store(ui) {
+                                    store.reload();
+                                }
+                            });
+                        }
+                        dismissed
+                    }
+                    _ => answered,
                 }
             })
+        }),
+        confirmed: Rc::new(move |option| {
+            crate::root::sports_watch::is_confirmed(ui, &option.event, &option.channel)
         }),
         refresh_guide: Rc::new(move || {
             if !iptv_runtime::data::update_guide_now(&guide_runtime, Box::new(|| {})) {
@@ -446,6 +515,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }),
         organization: None,
+        watch: Rc::new(move |option, action| {
+            watch_now(ui, owner, index, watch_enabled, option, action);
+        }),
+        open_panel: Rc::new(move |panel| {
+            crate::root::menu::open_sports(ui, panel, false);
+        }),
+        close_panel: Rc::new(move || crate::root::menu::close_sports(ui)),
         fullscreen: Rc::new(move || {
             if untracked(|| crate::root::player::can_return(ui)) {
                 cancel_playback(ui);
@@ -473,6 +549,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let store = SportsStore::new(hooks, now, today, window);
     owner.with(|value| *value = Some(store));
     provide_context(store);
+    // After the store: the games over video read it.
+    crate::root::sports_watch::provide(ui);
     effect({
         let runtime = Rc::clone(&runtime);
         move || {
@@ -482,8 +560,13 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     let enabled = crate::host::sports_enabled(&runtime.settings());
                     if enabled != preference.enabled.get_untracked() {
                         preference.enabled.set(enabled);
-                        if !enabled && store.is_open() {
-                            store.close();
+                        if !enabled {
+                            crate::root::sports_watch::cancel_pending(ui);
+                            if store.is_open() {
+                                store.close();
+                            } else {
+                                cancel_playback(ui);
+                            }
                         }
                         crate::wiring::runtime_events::sports_reminders::refresh(ui);
                     }
@@ -554,8 +637,20 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             artwork.update(store.fixtures().enabled, visible);
         });
     }
+    // Over video, the strip's live games and a game's banner read the same
+    // snapshot: it stays fresh while a game plays or the strip is open.
+    let over_video = computed(move || {
+        crate::root::sports_watch::playing(ui)
+            || crate::root::play_bar::strip_open(ui)
+            || ui
+                .run(WindowSet::lookup)
+                .menu()
+                .is_some_and(|menu| menu.sports_panel().is_some())
+    });
     let active = computed(move || {
-        let browsing = visible(ui) || search_open.get() && !crate::root::search::picking(ui);
+        let browsing = visible(ui)
+            || search_open.get() && !crate::root::search::picking(ui)
+            || over_video.get();
         browsing && foreground.get() && search_offered(ui)
     });
     effect({
@@ -568,9 +663,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 crate::wiring::tasks::spawn_in_app(async move {
                     let follows = runtime.list_sports_follows();
                     let saved = runtime.list_sports_reminders();
-                    if let Ok(preferences) = runtime.sports_browse_preferences().await
-                        && ui.is_live()
-                    {
+                    let preferences = runtime.sports_browse_preferences().await.ok();
+                    if ui.is_live() {
                         store.restore_organization(preferences);
                     }
                     if let Ok(follows) = follows.await
@@ -749,6 +843,10 @@ fn publish_snapshot(
             in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
             start_over: watch_enabled && runtime.sports_can_start_over(choice, now),
             dismissible: choice.can_dismiss(),
+            number: runtime
+                .sports_option_current_row(choice)
+                .map(|row| runtime.schedule().channel_number(row)),
+            listing: choice.listing_title().map(str::to_owned),
         })
         .collect();
     store.publish(Some(Snapshot {
@@ -779,34 +877,41 @@ fn publish_snapshot(
             })
             .collect(),
         follows: snapshot.follows.clone(),
+        directory: iptv_core::sports::leagues::LEAGUES
+            .iter()
+            .map(|league| iptv_core::sports::LeagueKey(league.key.to_owned()))
+            .filter(|league| iptv_runtime::sports::league_enabled(&league.0))
+            .map(|league| {
+                let teams = iptv_runtime::sports::listed_teams(&league);
+                (league, teams)
+            })
+            .filter(|(_, teams)| !teams.is_empty())
+            .collect(),
     }));
     index.set(Some(Rc::new(snapshot)));
 }
 
 enum ReminderOutcome {
-    Added(Reminder),
+    Added(Reminder, i64),
     Canceled(iptv_core::sports::reminders::ReminderKey),
 }
 
 fn apply_reminder_edit(
     ui: Owner,
     reminders: Signal<Vec<Reminder>>,
+    permission: reminder_permission::Permission,
     saved: Result<ReminderOutcome, iptv_runtime::Error>,
 ) {
-    use crate::wiring::runtime_events::sports_reminders::{close, refresh, request_permission};
+    use crate::wiring::runtime_events::sports_reminders::{close, refresh};
 
     match saved {
-        Ok(ReminderOutcome::Added(reminder)) => {
-            if ui
-                .run(use_context::<SportsPreference>)
-                .is_some_and(|pref| pref.enabled.get_untracked())
-            {
-                request_permission();
-            }
+        Ok(ReminderOutcome::Added(reminder, time)) => {
+            let key = reminder.key.clone();
             reminders.update(|prefs| {
                 prefs.retain(|pref| pref.key != reminder.key);
                 prefs.push(reminder);
             });
+            permission.saved(ui, reminders, key, time);
             refresh(ui);
         }
         Ok(ReminderOutcome::Canceled(key)) => {
@@ -824,6 +929,98 @@ fn apply_reminder_edit(
             crate::kit::toast::notify(message);
         }
     }
+}
+
+/// The published choice behind `option`, with its evidence, for
+/// admission (`sports_tune`). None once a newer snapshot dropped it.
+pub(crate) fn choice_for(ui: Owner, option: &WatchOption) -> Option<SportsOption> {
+    let SearchIndex(index) = ui.run(use_context::<SearchIndex>)?;
+    untracked(|| find_choice(index, option))
+}
+
+/// Watches a panel's channel row full screen at once, through the one
+/// path a game takes (`sports_watch`): a verified airing goes through the
+/// Sports admission; a channel that may be showing the game tunes like any
+/// Live TV channel, PIN and all, and the "Is this…?" card asks about it.
+fn watch_now(
+    ui: Owner,
+    owner: Stored<Option<SportsStore>>,
+    index: Signal<Option<Rc<SportsSnapshot>>>,
+    watch_enabled: bool,
+    option: WatchOption,
+    action: PlaybackIntent,
+) {
+    use crate::root::sports_watch::{From, watch, watch_possible};
+    let Some(choice) = find_choice(index, &option).filter(|_| watch_enabled) else {
+        return;
+    };
+    // Before kickoff by the fixture, as the panel says ("OK to watch this
+    // channel now"), even where the channel's listing already started.
+    let now = now_unix();
+    let kicked_off = index.with(|index| {
+        index.as_ref().is_none_or(|index| {
+            index
+                .events
+                .iter()
+                .find(|event| event.key == option.event)
+                .and_then(|event| event.interval)
+                .is_none_or(|interval| interval.start() < now)
+        })
+    });
+    if action == PlaybackIntent::Live
+        && option.status == WatchStatus::Confirmed
+        && (!kicked_off || !option.confirms_live(&option.event, now))
+    {
+        // Before kickoff: the channel now, as any channel plays (PIN and
+        // all). The game is not on it yet, so it is not watched as one.
+        let runtime = crate::wiring::runtime_owner::runtime();
+        if let Some(row) = runtime.sports_option_current_row(&choice) {
+            cancel_playback(ui);
+            crate::root::live_tune::play_recent(ui, row);
+        }
+        return;
+    }
+    if option.status == WatchStatus::Confirmed || action == PlaybackIntent::StartOver {
+        let key = option.event.clone();
+        watch(
+            ui,
+            choice,
+            match action {
+                PlaybackIntent::Live => SportsPlaybackAction::WatchLive,
+                PlaybackIntent::StartOver => SportsPlaybackAction::StartOver,
+            },
+            From::Panel,
+            move || {
+                if let Some(Some(store)) = owner.try_with(|value| *value) {
+                    store.show_details(key, true);
+                    store.reload();
+                }
+            },
+        );
+        return;
+    }
+    watch_possible(ui, option, From::Panel);
+}
+
+/// Opens a game's panel over whatever is showing, video included. Returns
+/// `false` when Sports is off or the game is no longer listed.
+///
+/// The full-screen Sports controls call this for the playing game.
+pub(crate) fn open_game_panel(ui: Owner, event: &EventKey) -> bool {
+    let Some(store) = store(ui) else {
+        return false;
+    };
+    if store.event(event).is_none() {
+        return false;
+    }
+    crate::root::menu::open_sports(
+        ui,
+        iptv_presentation::sports::Panel::Game {
+            event: event.clone(),
+            team: None,
+        },
+        true,
+    )
 }
 
 fn find_choice(

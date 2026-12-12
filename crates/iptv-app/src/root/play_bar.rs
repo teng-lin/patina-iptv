@@ -46,13 +46,14 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 back_controls: Rc::new(move || crate::root::chrome::back_controls(owner)),
                 keys_shown: Rc::new(move || crate::root::chrome::keys_shown(owner)),
                 layer_accessibility_hidden: Rc::new(move || {
-                    crate::wiring::navigation::overlay_open(owner, |overlay| {
-                        !matches!(
-                            overlay,
-                            crate::kit::overlay::Overlay::Chooser
-                                | crate::kit::overlay::Overlay::Description
-                        )
-                    })
+                    crate::root::sports_watch::asking(owner)
+                        || crate::wiring::navigation::overlay_open(owner, |overlay| {
+                            !matches!(
+                                overlay,
+                                crate::kit::overlay::Overlay::Chooser
+                                    | crate::kit::overlay::Overlay::Description
+                            )
+                        })
                 }),
                 back_destination: Rc::new(move || {
                     if crate::playback::multiview::detour(owner) {
@@ -167,7 +168,17 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
                 // A channel plays live, as from the recently watched
                 // list; TV Guide opens the guide over the video, as the
                 // Guide key; Clear empties the list it shows, no more.
+                live_games: Rc::new(move || crate::root::sports_watch::live_games(owner)),
+                game: Rc::new(move || crate::root::sports_watch::on_screen(owner)),
                 strip_picked: Rc::new(move |pick| match pick {
+                    StripPick::Hub => {
+                        log::info!("iptv recent strip: sports hub");
+                        crate::root::sports_watch::open_hub(owner);
+                    }
+                    StripPick::Game(event) => {
+                        log::info!("iptv recent strip: game");
+                        crate::root::sports_watch::pick(owner, &event);
+                    }
                     StripPick::Channel(channel) => {
                         log::info!("iptv recent strip: channel");
                         crate::root::live_tune::play_recent(owner, channel);
@@ -189,6 +200,11 @@ pub(crate) fn build_play_bar_store(owner: Owner, epoch: Instant) -> PlayBarStore
             },
         )
     })
+}
+
+/// Whether the recently watched strip is open over the video (tracked).
+pub(crate) fn strip_open(owner: Owner) -> bool {
+    store(owner).is_some_and(PlayBarStore::strip_open)
 }
 
 pub(crate) fn shown(owner: Owner) -> bool {
@@ -221,6 +237,9 @@ impl PlayBarCoord {
     }
 
     fn show(self, cmd: PlayBarCommand) {
+        if desktop_game_question(self.0) {
+            return;
+        }
         if self.panels().shown != iptv_presentation::panels::Shown::Hidden {
             crate::root::panels::command(self.0, crate::root::panels::PanelCommand::Hide);
         }
@@ -289,6 +308,8 @@ impl PlayBarCoord {
                 crate::root::panels::enabled(ui, iptv_presentation::panels::Control::Record)
             }
             Control::Favorite | Control::Details => crate::root::player::playing(ui).is_some(),
+            // Only while a game plays: Sports is opt-in already.
+            Control::LiveGames => crate::root::sports_watch::playing(ui),
             Control::Tracks => {
                 !crate::root::cast::is_remote(ui)
                     && crate::root::player::try_player(ui)
@@ -362,7 +383,28 @@ impl PlayBarCoord {
             crate::wiring::capabilities::record_now() == RecordNow::Secondary,
             crate::root::cast::is_remote(self.0),
         );
-        order::arrange(&offered, &priority, measures(), available)
+        let icon_row = order::arrange(&offered, &priority, measures(false), available);
+        if !icon_row.row.contains(&LiveGames) {
+            return icon_row;
+        }
+        use iptv_core::capabilities::FormFactor;
+        let measured = measures(true);
+        let labelled = if crate::kit::scale::tv() {
+            measured.row(&[PlayPause, LiveGames, More]) <= available
+        } else if crate::wiring::device::reported_android_form()
+            .map_or(idiom() == Idiom::Pad, |form| form == FormFactor::Tablet)
+        {
+            measured.row(&icon_row.row) <= available
+        } else {
+            false
+        };
+        if labelled {
+            let row = order::arrange(&offered, &priority, measured, available);
+            if row.label_live_games {
+                return row;
+            }
+        }
+        icon_row
     }
 
     fn seek_timeline(self, forward: bool) {
@@ -393,6 +435,14 @@ impl PlayBarCoord {
     }
 
     fn details(self) {
+        // A game's details are its panel: where else it shows, the score,
+        // and "Not this game on …" to take back a Yes.
+        if let Some(game) = untracked(|| crate::root::sports_watch::on_screen(self.0))
+            && crate::root::sports::open_game_panel(self.0, &game.event)
+        {
+            hide(self.0);
+            return;
+        }
         let (channel, p) = untracked(|| self.program());
         crate::root::recordings::remember(
             self.0,
@@ -411,12 +461,17 @@ impl PlayBarCoord {
     }
 }
 
+fn desktop_game_question(owner: Owner) -> bool {
+    idiom() == Idiom::Desktop && crate::root::sports_watch::asking(owner)
+}
+
 pub(crate) fn shows(owner: Owner) -> bool {
     crate::root::chrome::mode(owner) == ViewMode::Fullscreen
         && (idiom() == Idiom::Tv || !crate::root::chrome::keys_shown(owner))
         && shown(owner)
         && !crate::playback::multiview::is_open(owner)
         && available()
+        && !desktop_game_question(owner)
         && (crate::kit::viewport::size().height.0 - safe_area().top.0 - safe_area().bottom.0
             >= 400.0
             || !(crate::root::chooser::is_any_open(owner)
@@ -531,6 +586,11 @@ fn open_more(owner: Owner, controls: Vec<Control>, target_window: Option<WindowR
 #[cfg(test)]
 pub(crate) use more_tests::open_more_for_test;
 
+pub(crate) fn open_live_games(owner: Owner) {
+    log::info!("iptv recent strip: open from Live games");
+    PlayBarCoord(owner).show(PlayBarCommand::OpenStrip);
+}
+
 pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<WindowRef>) {
     let coord = PlayBarCoord(owner);
     coord.command(PlayBarCommand::Used);
@@ -558,6 +618,7 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
             | Control::Pip
             | Control::Multiview
             | Control::Guide
+            | Control::LiveGames
             | Control::Search
             | Control::Volume
     ) {
@@ -645,6 +706,8 @@ pub(crate) fn activate(owner: Owner, control: Control, target_window: Option<Win
         }
         Control::NewWindow => crate::playback::player_windows::open_window(owner),
         Control::Guide => crate::playback::player_keys::press_quick(owner, QuickAction::Guide),
+        // The strip, with its live games first, in the bar's place.
+        Control::LiveGames => open_live_games(owner),
         Control::Search => crate::root::search::open(owner),
         Control::Fullscreen => {
             let Some(window) = target_window else {

@@ -23,8 +23,8 @@
 //!   `volume` (0–100), `muted`, `audioDelay` (ms: mpv's `audio-delay`);
 //! - prop `pip` `{window}`: the desktops' picture-in-picture window shows
 //!   this player too ([`pip`]: its picture, no second stream);
-//! - events `state` {state: idle|buffering|ready|ended}, `size` {width,
-//!   height}, `error` {code, http?} with Media3's code names
+//! - events `state` {state: idle|buffering|ready|ended} (Ready carries the
+//!   source token), `size` {width, height}, `error` {code, http?} with Media3's code names
 //!   ([`map::Clues::error`]), never addresses or messages, `position`
 //!   {ms} once a second while playing (from where the source opened),
 //!   `tracks` (from mpv's `track-list`, [`map::tracks`]) and `format`
@@ -373,7 +373,11 @@ impl State {
     fn state(&mut self, out: &mut Out, state: PlayerState) {
         if self.last_state != state {
             self.last_state = state;
-            out.push(PlayerEvent::State(state).wire());
+            let (name, mut data) = PlayerEvent::State(state).wire();
+            if state == PlayerState::Ready && self.token > 0 {
+                data["token"] = Value::from(self.token);
+            }
+            out.push((name, data));
         }
     }
 }

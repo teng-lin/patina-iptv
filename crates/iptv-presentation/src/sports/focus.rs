@@ -1,5 +1,6 @@
 use iptv_core::sports::identity::EventLinks;
-use iptv_core::sports::{Event, EventKey, Interval};
+use iptv_core::sports::{Event, EventKey, EventStatus, Interval, TeamKey};
+use std::collections::BTreeSet;
 
 use crate::guide::Move;
 
@@ -45,6 +46,42 @@ impl Focus {
                 self.anchor = interval.start();
             }
         }
+    }
+
+    /// On entry, select the first eligible followed row in display order.
+    pub fn select_followed(
+        &mut self,
+        rows: &[Row<'_>],
+        followed: &BTreeSet<TeamKey>,
+        now: i64,
+    ) -> bool {
+        for row in rows {
+            if !matches!(&row.key, RowKey::Team(team) if followed.contains(team)) {
+                continue;
+            }
+            let playable_times = row.events.iter().copied().filter_map(|event| {
+                if matches!(
+                    event.status,
+                    EventStatus::Final | EventStatus::Postponed | EventStatus::Canceled
+                ) {
+                    return None;
+                }
+                Some((event, event.interval?))
+            });
+            let live_or_next = playable_times
+                .filter(|(_, interval)| interval.end() > now)
+                .min_by_key(|(_, interval)| interval.start());
+            if let Some((event, interval)) = live_or_next {
+                self.select(row, event);
+                self.anchor = now.max(interval.start());
+                return true;
+            }
+            if row.is_bye() {
+                self.select_row(row);
+                return true;
+            }
+        }
+        false
     }
 
     /// Retains the event in its original row when possible. If the event disappears,
@@ -93,7 +130,26 @@ impl Focus {
             self.set(row, event);
             return;
         }
+        // A bye week's row has no game to hold focus: it holds it itself.
+        if let Some(row) = focused_row.filter(|row| row.is_bye()) {
+            self.set_row(row);
+            return;
+        }
         self.focus_at(rows, self.anchor);
+    }
+
+    /// Focuses a row with no game (a bye week's).
+    pub fn select_row(&mut self, row: &Row<'_>) {
+        if row.is_bye() {
+            self.set_row(row);
+        }
+    }
+
+    fn set_row(&mut self, row: &Row<'_>) {
+        self.row = Some(row.key.clone());
+        self.event = None;
+        self.interval = None;
+        self.original = None;
     }
 
     /// Moves within the row in time order or to the closest event on the adjacent row.
@@ -135,10 +191,11 @@ impl Focus {
                 let Some(row) = next.and_then(|index| rows.get(index)) else {
                     return false;
                 };
-                let Some(event) = nearest(row, self.anchor) else {
-                    return false;
-                };
-                self.set(row, event);
+                match nearest(row, self.anchor) {
+                    Some(event) => self.set(row, event),
+                    None if row.is_bye() => self.set_row(row),
+                    None => return false,
+                }
             }
         }
         true
@@ -317,5 +374,90 @@ mod tests {
         assert!(focus.step(&rows(&published), Move::Right));
         focus.reconcile_with_links(&rows(&split), &unlinked);
         assert_eq!(focus.event.as_ref(), Some(&other.key));
+    }
+
+    fn team(key: &str) -> Team {
+        Team {
+            key: TeamKey(key.into()),
+            name: key.into(),
+            initials: key[..2].to_uppercase(),
+        }
+    }
+
+    fn game(key: &str, teams: &[&str], start: i64, status: EventStatus) -> Event {
+        Event {
+            key: EventKey(key.into()),
+            league: LeagueKey("generated-league".into()),
+            participants: teams.iter().map(|key| team(key)).collect(),
+            interval: Interval::new(start, start + 100),
+            status,
+            scores: None,
+        }
+    }
+
+    fn order(events: &[Event], byes: &[Team], favorites: &[&str], now: i64) -> Vec<String> {
+        let mut rows = crate::sports::rows_with_byes(events, byes);
+        let favorites = favorites.iter().map(|key| TeamKey((*key).into())).collect();
+        crate::sports::order_rows(&mut rows, &favorites, now);
+        rows.iter()
+            .map(|row| match &row.key {
+                RowKey::Team(team) => team.0.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rows_put_the_fans_teams_first_then_live_then_kickoff_then_bye_weeks() {
+        let events = [
+            game("later", &["alder", "birch"], 500, EventStatus::Scheduled),
+            game("live", &["cedar", "dogwood"], 50, EventStatus::Live),
+            game("soon", &["elm", "fir"], 200, EventStatus::Scheduled),
+            game("saved", &["gum", "hazel"], 400, EventStatus::Scheduled),
+        ];
+        let byes = [team("ivy"), team("juniper")];
+        assert_eq!(
+            order(&events, &byes, &["juniper", "hazel"], 100),
+            [
+                "hazel", "juniper", "cedar", "dogwood", "elm", "fir", "gum", "alder", "birch",
+                "ivy"
+            ]
+        );
+    }
+
+    #[test]
+    fn two_saved_teams_playing_now_both_come_first_in_kickoff_order() {
+        let events = [
+            game("second", &["alder", "birch"], 80, EventStatus::Live),
+            game("first", &["cedar", "dogwood"], 20, EventStatus::Live),
+            game("other", &["elm", "fir"], 10, EventStatus::Live),
+        ];
+        assert_eq!(
+            order(&events, &[], &["alder", "dogwood"], 90),
+            ["dogwood", "alder", "elm", "fir", "cedar", "birch"]
+        );
+    }
+
+    #[test]
+    fn a_bye_weeks_row_takes_focus_from_the_rows_beside_it() {
+        let events = [
+            game("first", &["alder"], 100, EventStatus::Scheduled),
+            game("second", &["cedar"], 300, EventStatus::Scheduled),
+        ];
+        let byes = [team("birch")];
+        let rows = crate::sports::rows_with_byes(&events, &byes);
+        let mut focus = Focus::new(GroupKey::Today, 100);
+        focus.select(&rows[0], &events[0]);
+        assert!(focus.step(&rows, Move::Down));
+        assert_eq!(focus.row, Some(RowKey::Team(TeamKey("birch".into()))));
+        assert_eq!(focus.event, None);
+        focus.reconcile(&rows);
+        assert_eq!(focus.row, Some(RowKey::Team(TeamKey("birch".into()))));
+        assert!(!focus.step(&rows, Move::Right), "a bye week has no games");
+        assert!(focus.step(&rows, Move::Down));
+        assert_eq!(focus.event, Some(EventKey("second".into())));
+        assert!(focus.step(&rows, Move::Up));
+        assert!(focus.step(&rows, Move::Up));
+        assert_eq!(focus.event, Some(EventKey("first".into())));
     }
 }

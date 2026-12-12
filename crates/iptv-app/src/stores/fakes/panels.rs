@@ -51,6 +51,7 @@ pub(crate) fn hooks() -> PanelsHooks {
     PanelsHooks {
         mode: Rc::new(|| ViewMode::Fullscreen),
         keys_shown: Rc::new(|| false),
+        live_games_hold: Rc::new(|| false),
         any_overlay_open: Rc::new(|| false),
         seek_keys_choice: Rc::new(|| "seek"),
         multiview_open: Rc::new(|| false),
@@ -92,6 +93,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         channel_name: Rc::new(|i| format!("Channel {i}")),
         takes_swipes: Rc::new(|| false),
         touch_zap_apply: Rc::new(|_, _| {}),
+        game: Rc::new(|| None),
     }
 }
 

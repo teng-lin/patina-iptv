@@ -3,8 +3,11 @@
 //! (without a logo, its number, whether or not numbers show), and Clear,
 //! scrolled sideways
 //! (`iptv_presentation::play_bar::strip`). A TV's Long OK over live video
-//! opens it; the remote moves along it and OK acts on its focus. A press
-//! (a screen reader's) acts as OK on that item.
+//! opens it, as does the play bar's Live games; the remote moves along it
+//! and OK acts on its focus. A press (a screen reader's) acts as OK on
+//! that item. While a game is live (Sports), the Sports hub and the live
+//! games come first, under a line that counts the live games no channel
+//! of the viewer's lists.
 
 use iptv_presentation::play_bar::strip::{Item, Row, clear_enabled};
 use nsh_core::prelude::*;
@@ -13,13 +16,15 @@ use super::{BAR_BOTTOM_MARGIN, PANEL_ALPHA, PANEL_PAD_Y, PANEL_PADDING, WHITE, b
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::OSD_COMPACT_DETAIL;
-use crate::kit::i18n::tr;
+use crate::kit::i18n::{tr, trf};
+use crate::kit::scale::tv_hint_size;
 use crate::kit::ui_kit::icons::{self, Icon};
 use crate::stores::play_bar::{PlayBarCommand, PlayBarStore};
 use crate::theme::{
     RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_DISABLED_ALPHA, TEXT_SECONDARY_ALPHA,
 };
 use crate::tint;
+use iptv_presentation::sports::watching::{LiveGame, LiveGames, Sure};
 
 /// An item's size: its logo (or icon) over one line of its name.
 const TILE_WIDTH: f32 = 112.0;
@@ -50,6 +55,7 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
         store.clear_size_if_live();
     });
     let entries = computed(move || store.strip_entries());
+    let games = computed(move || store.strip_games());
     let row = computed(move || store.strip_row());
     let focus = computed(move || row.with(|row| store.strip_index(row)));
     let handle = element_ref();
@@ -97,11 +103,29 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                 .py(px(PANEL_PAD_Y * 2.0))
                 .rounded(px(RADIUS_LARGE))
                 .bg(panel)
+                .child(when(
+                    move || games.with(Option::is_some),
+                    move || {
+                        text(move || games.with(|games| summary(games.as_ref())))
+                            .test_id("recent-strip-games-summary")
+                            .pb(px(PANEL_PAD_Y))
+                            .number_of_lines(1)
+                            .text_size(move || tv_hint_size(px(OSD_COMPACT_DETAIL)))
+                            .text_color(tint(WHITE, TEXT_SECONDARY_ALPHA))
+                    },
+                ))
                 .child(
                     scroll()
                         .horizontal()
                         .element_ref(&handle)
                         .label(move || tr("Recently watched"))
+                        .optional_accessibility_description(move || {
+                            games.with(|games| {
+                                games
+                                    .as_ref()
+                                    .map(|games| SharedString::from(summary(Some(games))))
+                            })
+                        })
                         .h(move || px(tile_height()))
                         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
                         .on_scroll(move |e: &ScrollEvent| offset.set(e.offset.x.0))
@@ -109,18 +133,41 @@ pub(super) fn strip(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl Int
                             view()
                                 .flex_row()
                                 .gap(px(TILE_GAP))
-                                .child(guide(store, kit, touch, focused))
+                                .child(when(
+                                    move || row.with(|row| row.hub),
+                                    move || hub(store, kit, touch, move || focused(0)),
+                                ))
+                                .child(each(
+                                    move || {
+                                        games.with(|games| {
+                                            games
+                                                .as_ref()
+                                                .map_or_else(Vec::new, |g| g.games.clone())
+                                        })
+                                    },
+                                    |game| game.event.clone(),
+                                    move |game, index| {
+                                        game_tile(store, kit, touch, game, move || {
+                                            focused(index.get() + 1)
+                                        })
+                                    },
+                                ))
+                                .child(guide(store, kit, touch, move || {
+                                    row.with(|row| focused(row.guide_at()))
+                                }))
                                 .child(each(
                                     move || entries.get(),
                                     |(_, key)| key.clone(),
                                     move |entry, index| {
                                         channel(store, kit, touch, entry, move || {
-                                            focused(index.get() + 1)
+                                            row.with(|row| {
+                                                focused(row.guide_at() + index.get() + 1)
+                                            })
                                         })
                                     },
                                 ))
                                 .child(clear(store, kit, touch, row, move || {
-                                    row.with(|row| focused(row.keys.len() + 1))
+                                    row.with(|row| focused(row.guide_at() + row.keys.len() + 1))
                                 })),
                         ),
                 ),
@@ -185,26 +232,19 @@ fn guide(
     store: PlayBarStore,
     kit: Kit,
     touch: TouchHook,
-    focused: impl Fn(usize) -> bool + Copy + 'static,
+    focused: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    tile(
-        store,
-        kit,
-        touch,
-        || Item::Guide,
-        move || focused(0),
-        TILE_WIDTH,
-    )
-    .test_id("recent-strip-guide")
-    .label(move || tr("TV guide"))
-    .child(
-        picture().child(
-            svg(move || icons::src(Icon::Guide))
-                .size(px(ICON_SIZE))
-                .text_color(rgb(WHITE)),
-        ),
-    )
-    .child(name(move || tr("TV guide").to_owned()))
+    tile(store, kit, touch, || Item::Guide, focused, TILE_WIDTH)
+        .test_id("recent-strip-guide")
+        .label(move || tr("TV guide"))
+        .child(
+            picture().child(
+                svg(move || icons::src(Icon::Guide))
+                    .size(px(ICON_SIZE))
+                    .text_color(rgb(WHITE)),
+            ),
+        )
+        .child(name(move || tr("TV guide").to_owned()))
 }
 
 fn channel(
@@ -263,6 +303,133 @@ fn channel(
             )),
     )
     .child(name(move || channel_name(channel())))
+}
+
+/// The live games section's line: what it holds, and how many live games
+/// no channel of the viewer's lists. Scores never show.
+fn summary(games: Option<&LiveGames>) -> String {
+    let elsewhere = games.map_or(0, |games| games.elsewhere);
+    if elsewhere == 0 {
+        tr("Live games, then recently watched").to_owned()
+    } else {
+        format!(
+            "{} · {}",
+            tr("Live games, then recently watched"),
+            trf(
+                "{count, plural, one {# more live game isn't on your channels} other {# more live games aren't on your channels}}",
+                &[("count", elsewhere.into())],
+            )
+        )
+    }
+}
+
+/// The Sports hub, first in the live games section.
+fn hub(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    focused: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    tile(store, kit, touch, || Item::Hub, focused, TILE_WIDTH)
+        .test_id("recent-strip-hub")
+        .label(move || tr("Sports hub"))
+        .child(
+            picture().child(
+                svg(move || icons::rail(iptv_presentation::browse::RailItem::Sports))
+                    .size(px(ICON_SIZE))
+                    .text_color(rgb(WHITE)),
+            ),
+        )
+        .child(name(move || tr("Sports hub").to_owned()))
+}
+
+/// What a game's tile says under its teams: playing, unverified, the
+/// viewer's team, or live.
+fn game_status(game: &LiveGame) -> &'static str {
+    if game.playing {
+        tr("Playing")
+    } else if game.sure == Sure::Unsure {
+        tr("Not verified")
+    } else if game.mine {
+        tr("Your team")
+    } else {
+        tr("Live")
+    }
+}
+
+/// A live game: the teams' marks, its status, and the channel (an
+/// unverified one with a question mark). Scores never show.
+fn game_tile(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    game: ReadSignal<LiveGame>,
+    focused: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoElement {
+    tile(
+        store,
+        kit,
+        touch,
+        move || Item::Game(game.with(|game| game.event.0.clone())),
+        focused,
+        TILE_WIDTH,
+    )
+    .test_id("recent-strip-game")
+    .label(move || game.with(game_label))
+    .child(
+        picture()
+            .gap(px(2.0))
+            .child(
+                text(move || game.with(|game| game.codes.clone()))
+                    .number_of_lines(1)
+                    .text_size(px(OSD_COMPACT_DETAIL + 2.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE)),
+            )
+            .child(
+                text(move || game.with(game_status).to_owned())
+                    .number_of_lines(1)
+                    .text_size(px(OSD_COMPACT_DETAIL))
+                    .text_color(move || {
+                        if game.with(|game| game.playing) {
+                            kit.with_theme(|t| rgb(t.accent.light))
+                        } else {
+                            tint(WHITE, TEXT_SECONDARY_ALPHA)
+                        }
+                    }),
+            ),
+    )
+    .child(name(move || {
+        game.with(|game| {
+            if game.sure == Sure::Unsure {
+                format!("{}?", game.channel)
+            } else {
+                game.channel.clone()
+            }
+        })
+    }))
+}
+
+/// A game tile for a screen reader: "Northport versus Lake City, Live,
+/// Local B, Playing".
+fn game_label(game: &LiveGame) -> String {
+    let matchup = match game.teams.as_slice() {
+        [home, away] => trf(
+            "{home} versus {away}",
+            &[("home", home.into()), ("away", away.into())],
+        ),
+        _ => game.title.clone(),
+    };
+    let mut facts = vec![matchup, tr("Live").to_owned(), game.channel.clone()];
+    match game.sure {
+        Sure::Verified => {}
+        Sure::Confirmed => facts.push(crate::kit::sports_words::channel_confirmed().to_owned()),
+        Sure::Unsure => facts.push(tr("Not verified").to_owned()),
+    }
+    if game.playing {
+        facts.push(tr("Playing").to_owned());
+    }
+    facts.join(", ")
 }
 
 /// Clear: an icon with its name for screen readers; with nothing left to

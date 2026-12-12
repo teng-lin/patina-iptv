@@ -21,6 +21,7 @@ pub(crate) struct FakeMenuPort {
 }
 
 impl FakeMenuPort {
+    #[cfg(test)]
     pub(crate) fn new(playlists: Vec<Playlist>) -> Self {
         Self {
             playlists: Rc::new(RefCell::new(playlists)),
@@ -170,5 +171,8 @@ pub(crate) fn hooks() -> MenuHooks {
         open_custom_group_create: Rc::new(|_| {}),
         open_custom_group_copy: Rc::new(|_, _| {}),
         organization_action: Rc::new(|_| {}),
+        sports_rows: Rc::new(|_| None),
+        sports_choose: Rc::new(|_, _| iptv_presentation::sports::PanelOutcome::Close),
+        sports_closed: Rc::new(|| {}),
     }
 }

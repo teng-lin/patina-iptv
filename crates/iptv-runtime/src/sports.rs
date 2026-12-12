@@ -31,6 +31,9 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use directory::listed_teams;
+pub use reminders::Kickoff;
+
 /// Whether the league participates in the current Sports Hub rollout.
 pub fn league_enabled(key: &str) -> bool {
     matches!(key, "nba" | "nfl" | "ncaaf" | "premier-league")
@@ -55,6 +58,7 @@ pub(super) struct State {
     fixtures: fixtures::Cache,
     dismissals: fence::State,
     reminders: reminders::State,
+    confirmations: std::cell::RefCell<iptv_core::sports::confirmations::Confirmations>,
 }
 
 impl State {
@@ -272,6 +276,12 @@ impl SportsOption {
         &self.source_name
     }
 
+    /// The guide listing's own title for the airing, when local guide
+    /// data proposed it.
+    pub fn listing_title(&self) -> Option<&str> {
+        self.proof.as_ref().map(|proof| proof.title.as_str())
+    }
+
     fn display_under(&mut self, event: &EventKey) {
         self.canonical = Some(event.clone());
         self.option.event = event.clone();
@@ -363,7 +373,7 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    fixture_links::automatic::kickoff_matches(proof.airing.start(), kickoff.start())
+                    fixture_links::automatic::kickoff_matches(kickoff.start(), proof.airing.start())
                         && kickoff.overlaps(proof.airing)
                 })
         }
@@ -624,6 +634,69 @@ impl Runtime {
             .services()
             .call(move |store| store.set_sports_follow(&follow, state == FollowState::Following));
         async move { Ok(save.await?.into()) }
+    }
+
+    /// Records the viewer's answer that `event` plays on `channel` ("Yes,
+    /// keep watching"): for this game only, on this installation, until
+    /// `until` (the game's end, with room for overtime). It is no evidence
+    /// for admission or for any other game or channel. Returns whether it
+    /// changed anything.
+    pub fn confirm_sports_channel(
+        &self,
+        event: EventKey,
+        channel: iptv_core::live::Identity,
+        until: i64,
+    ) -> bool {
+        self.sports_state()
+            .confirmations
+            .borrow_mut()
+            .confirm(event, channel, until)
+    }
+
+    /// Takes back the viewer's answer for `event` on `channel` (the undo).
+    /// Returns whether there was one.
+    pub fn unconfirm_sports_channel(
+        &self,
+        event: &EventKey,
+        channel: &iptv_core::live::Identity,
+    ) -> bool {
+        self.sports_state()
+            .confirmations
+            .borrow_mut()
+            .unconfirm(event, channel)
+    }
+
+    /// Whether the viewer confirmed `event` on `channel` and the answer has
+    /// not lapsed at `now`.
+    pub fn sports_channel_confirmed(
+        &self,
+        event: &EventKey,
+        channel: &iptv_core::live::Identity,
+        now: i64,
+    ) -> bool {
+        self.sports_state()
+            .confirmations
+            .borrow()
+            .is_confirmed(event, channel, now)
+    }
+
+    /// The channels the viewer confirmed for `event`, current at `now`.
+    pub fn sports_confirmed_channels(
+        &self,
+        event: &EventKey,
+        now: i64,
+    ) -> Vec<iptv_core::live::Identity> {
+        let mut confirmations = self.sports_state().confirmations.borrow_mut();
+        confirmations.prune(now);
+        confirmations.channels(event, now)
+    }
+
+    /// Forgets every answer for `event`, once its fixture is final.
+    pub fn forget_sports_confirmations(&self, event: &EventKey) -> bool {
+        self.sports_state()
+            .confirmations
+            .borrow_mut()
+            .clear_event(event)
     }
 
     /// Dismisses a particular mapped airing without changing the station's global guide assignment.

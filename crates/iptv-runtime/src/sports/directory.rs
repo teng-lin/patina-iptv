@@ -69,7 +69,9 @@ fn teams(key: &str) -> impl Iterator<Item = Entry> {
         .lines()
         .filter(|row| !row.starts_with('#'))
         .filter_map(|row| {
-            let mut fields = row.splitn(4, '\t');
+            // Conference and division follow the aliases; the hub lists teams
+            // from [`listed_teams`], not by those.
+            let mut fields = row.split('\t');
             Some(Entry {
                 key: fields.next()?,
                 name: fields.next()?,
@@ -119,6 +121,25 @@ fn team(league: &str, text: &str) -> Option<Team> {
         name: value.name.to_owned(),
         initials: value.initials.to_owned(),
     })
+}
+
+/// Every team of a league whose hub rows list each one, bye weeks
+/// included: the NFL's directory. Test builds list the synthetic teams.
+pub fn listed_teams(league: &LeagueKey) -> Vec<Team> {
+    if league.0 != "nfl" {
+        return Vec::new();
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    let entries = SYNTHETIC_NFL_TEAMS.iter().copied();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let entries = teams(&league.0);
+    entries
+        .map(|entry| Team {
+            key: TeamKey(format!("{}{}", team_prefix(&league.0), entry.key)),
+            name: entry.name.to_owned(),
+            initials: entry.initials.to_owned(),
+        })
+        .collect()
 }
 
 pub(super) fn team_from_name(league: &str, name: &str) -> Option<Team> {
@@ -649,6 +670,42 @@ fn has_word(title: &str, words: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {
+        let directory = league("nfl")
+            .and_then(|league| league.team_aliases)
+            .unwrap();
+        let mut divisions = std::collections::BTreeMap::<_, Vec<&str>>::new();
+        for row in directory.lines().filter(|row| !row.starts_with('#')) {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 6, "{row}");
+            assert!(matches!(fields[4], "AFC" | "NFC"), "{row}");
+            assert!(
+                matches!(fields[5], "East" | "North" | "South" | "West"),
+                "{row}"
+            );
+            divisions
+                .entry((fields[4], fields[5]))
+                .or_default()
+                .push(fields[0]);
+        }
+        assert_eq!(divisions.len(), 8);
+        assert!(divisions.values().all(|teams| teams.len() == 4));
+        let nfl = teams("nfl")
+            .filter(|entry| !entry.aliases.is_empty())
+            .count();
+        assert_eq!(nfl, 32, "every directory team parses");
+        assert!(
+            teams("nfl").all(|entry| !entry.aliases.contains('\t')
+                && !entry.aliases.contains("AFC")
+                && !entry.aliases.contains("NFC")),
+            "conference and division stay out of the guide aliases"
+        );
+        let listed = listed_teams(&LeagueKey("nfl".into()));
+        assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
+        assert!(listed_teams(&LeagueKey("nba".into())).is_empty());
+    }
 
     #[test]
     fn college_basketball_guide_display_uses_explicit_gender() {

@@ -10,6 +10,7 @@
 //! built). Labels are the shell's own (i18n), not stored here.
 
 use crate::lists::ListId;
+use crate::sports::Panel;
 use iptv_core::guide::{Airing, Program};
 use iptv_library::SourceId;
 
@@ -78,6 +79,47 @@ pub enum MenuItem {
     HideGroup,
     ProtectGroup,
     ManageParentalBlocks,
+    /// A row of a Sports panel (a game, a bye week, a team or a group).
+    Sports(SportsItem),
+}
+
+/// What a Sports panel row does. A number names the channel, team or
+/// league the row acts on by a stable hash of its identity, so a row keeps
+/// its meaning while the panel's other rows come and go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SportsItem {
+    /// Sets a reminder for the game's kickoff.
+    Remind,
+    CancelReminder,
+    /// Requests or restores permission to deliver a saved reminder.
+    EnableReminderNotifications,
+    /// Watches one channel full screen.
+    Watch(u64),
+    /// Watches a finished or live game from kickoff, where catch-up has it.
+    FromKickoff(u64),
+    /// Switches to the playlist that carries this channel's verified airing.
+    Switch(u64),
+    Multiview(u64),
+    Record(u64),
+    /// This channel isn't showing the game.
+    NotThisGame(u64),
+    /// Adds a team or a league to Favorites, or asks before removing it.
+    Favorite(u64),
+    TeamOptions(u64),
+    /// Shows or hides this game's score only.
+    Score,
+    Guide,
+    AddPlaylist,
+    /// Answers the question before removing a favorite.
+    KeepFavorite,
+    RemoveFavorite,
+    Hide,
+    Earlier,
+    Later,
+    ManageHidden,
+    /// Shows a hidden league or team again.
+    Show(u64),
+    GameDetails,
 }
 
 /// Section headings (never focused).
@@ -87,12 +129,24 @@ pub enum Heading {
     Program,
     Channel,
     Group,
+    /// A game's channels.
+    WhereToWatch,
+    /// A game's channels when none is verified.
+    NotSure,
+    /// The rest of a Sports panel.
+    More,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     Heading(Heading),
-    Action { item: MenuItem, enabled: bool },
+    Action {
+        item: MenuItem,
+        enabled: bool,
+    },
+    /// A line of facts the panel's source supplies (a team, the game's
+    /// state, a note). It never takes focus.
+    Info(u16),
 }
 
 impl Row {
@@ -138,13 +192,15 @@ pub enum Target {
         offset: i32,
     },
     Group(GroupMenuKind),
+    /// A Sports panel, whose rows the Sports hub supplies.
+    Sports(Panel),
 }
 
 impl Target {
     pub fn channel_key(&self) -> Option<&str> {
         match self {
             Self::Program { channel, .. } | Self::Channel { channel, .. } => Some(channel),
-            Self::Group(_) => None,
+            Self::Group(_) | Self::Sports(_) => None,
         }
     }
 }
@@ -158,7 +214,7 @@ pub struct Menu {
     pub group_offset: Option<i32>,
     /// The compact context to return to after inspecting its full options.
     pub parent: Option<Box<Menu>>,
-    /// The program menu was opened for the full-screen player's channel.
+    /// The menu was opened for the full-screen player's channel or game.
     /// That target can be outside the guide list the viewer last browsed.
     pub playing_context: bool,
 }

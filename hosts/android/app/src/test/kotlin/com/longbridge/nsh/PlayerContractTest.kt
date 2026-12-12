@@ -229,6 +229,12 @@ class PlayerContractTest {
         assertFalse(PlayerState.UNKNOWN.wire in states)
     }
 
+    @Test fun readyIdentifiesTheLoadedSource() {
+        val event = PlayerEvent.State(PlayerState.READY, 7L)
+        assertEquals("state", event.name)
+        assertEquals(mapOf<String, Any?>("state" to "ready", "token" to 7L), event.data())
+    }
+
     /** `userAgent`, which the players once took, is no prop: nothing is set. */
     @Test fun aNameOutsideTheContractSetsNothing() {
         val seen = Seen()

@@ -77,7 +77,9 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
     wait_text(&mut app, "sports-team-name", team);
     let screen = app.screen();
     assert!(!has_text(screen, "sports-team-name", "Other sports"));
-    assert!(!has_text(screen, "sports-team-name", "Summit"));
+    // Every team keeps a row; a game outside the visible hours is an edge chip.
+    assert!(has_text(screen, "sports-team-name", "Summit"));
+    assert!(screen.matches("id:sports-edge-chip").unwrap());
     assert!(screen.matches("id:sports-time-gap").unwrap());
     assert!(
         !screen
@@ -105,9 +107,13 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         .bounds;
     assert!(name.size.width >= px(175.0));
     assert!(name.origin.x + name.size.width <= programs.origin.x);
-    step(app.press_key("down"));
-    wait_text(&mut app, "sports-focused-event", "Bayview – Red Valley");
-    step(app.press_key("down"));
+    // Rows run live games first, then by kickoff: Summit's later game is last.
+    for _ in 0..8 {
+        if has_text(app.screen(), "sports-focused-event", "Northport – Summit") {
+            break;
+        }
+        step(app.press_key("down"));
+    }
     wait_text(&mut app, "sports-focused-event", "Northport – Summit");
     wait_text(&mut app, "sports-team-name", "Summit");
     step(app.press(next));
@@ -117,6 +123,37 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         "East Bay – Milltown City Mariners",
     );
     wait_text(&mut app, "sports-team-name", "Milltown City Mariners");
+}
+
+#[test]
+fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
+    let Some(_home) = isolated!() else { return };
+    let mut app = open_state(Idiom::Desktop, "sports-guide-logos");
+    wait_text(&mut app, "sports-team-name", "Summit");
+    let chip = "id:sports-edge-chip";
+    let screen = app.screen();
+    assert!(screen.matches(chip).unwrap());
+    assert!(
+        screen
+            .matches("role:button[/^Northport – Summit · /]")
+            .unwrap(),
+        "the chip names its game for a screen reader"
+    );
+    assert!(
+        !screen
+            .matches("id:sports-game >> text:Northport – Summit")
+            .unwrap(),
+        "the game itself is out of view"
+    );
+    step(app.press("id:sports-edge-chip >> nth=0"));
+    wait_text(&mut app, "sports-focused-event", "Northport – Summit");
+    step(
+        app.wait_until("the game in view", Duration::from_secs(3), |screen| {
+            screen
+                .matches("id:sports-game >> text:Northport – Summit")
+                .unwrap()
+        }),
+    );
 }
 
 #[test]
@@ -144,7 +181,11 @@ fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
         .unwrap();
     let games: Vec<_> = nodes
         .iter()
-        .filter(|node| node.parent == programs.id && !node.hidden)
+        .filter(|node| {
+            node.parent == programs.id
+                && !node.hidden
+                && node.test_id.as_deref() == Some("sports-game")
+        })
         .collect();
     let [first, second] = games.as_slice() else {
         panic!("the Northport row should contain exactly two games");
@@ -163,7 +204,7 @@ fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
         EventKind::AccessibilityAction,
         EventPayload::Map(vec![("actionName", PayloadValue::Str("longpress".into()))]),
     );
-    wait_text(&mut app, "sports-details-title", "Lake City – Northport");
+    wait_text(&mut app, "menu-title", "Lake City – Northport");
 }
 
 #[test]
@@ -175,9 +216,9 @@ fn remote_skips_certified_gap_and_returns_to_the_same_game() {
     step(app.wait_for("id:sports-preview >> text:Arena 1"));
 
     step(app.press_key("enter"));
-    wait_text(&mut app, "sports-details-title", "Northport – Summit");
+    wait_text(&mut app, "menu-title", "Northport – Summit");
     step(app.press_key("escape"));
-    step(app.wait_for_gone("id:sports-details-title", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     wait_text(&mut app, "sports-focused-event", "Northport – Summit");
     step(app.wait_for("id:sports-preview >> text:Arena 1"));
 }
@@ -190,10 +231,10 @@ fn selecting_a_future_team_keeps_its_game_in_view_after_details_close() {
     let team = "id:sports-timeline >> role:button[Summit]";
     step(app.wait_for(team));
     step(app.press(team));
-    wait_text(&mut app, "sports-details-title", "Northport – Summit");
+    wait_text(&mut app, "menu-title", "Northport – Summit");
 
-    step(app.press("id:sports-details >> role:button[Back]"));
-    step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
+    step(app.press("id:menu-panel >> role:button[Back]"));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     step(app.wait_for("id:sports-timeline >> role:cell[/Northport – Summit/]"));
 }
 
@@ -243,40 +284,29 @@ fn hidden_scores_offer_start_over_before_preview() {
 }
 
 #[test]
-fn portrait_details_scroll_with_back_in_view_and_keep_the_selected_game() {
+fn portrait_game_panel_keeps_back_in_view_and_the_selected_game() {
     let Some(_home) = isolated!() else { return };
     let mut app = open(Idiom::Desktop);
     step(app.set_viewport(Size::new(px(360.0), px(420.0))));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.wait_for(game));
     step(app.long_press(game));
-    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
+    wait_text(&mut app, "menu-title", "Northport – Lake City");
+    wait_text(&mut app, "menu-kicker", "NBA");
 
-    let actions = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.test_id.as_deref() == Some("sports-details-actions"))
-        .unwrap();
-    let content = actions.scroll.unwrap().content_size.unwrap();
-    assert!(
-        content.height > actions.bounds.size.height,
-        "action content height of {} should exceed its viewport height of {}",
-        content.height.0,
-        actions.bounds.size.height.0,
-    );
     let layout =
         |app: &Headless, selector: &str| app.screen().layout(selector).unwrap().unwrap().bounds;
-    let back = "id:sports-details >> role:button[Back]";
-    let footer = layout(&app, back);
-    assert!(footer.origin.y.0 + footer.size.height.0 <= 420.0);
-    let guide = "id:sports-details >> role:button[Open Live TV guide]";
-    let before = layout(&app, guide).origin.y;
-    step(app.scroll("id:sports-details-actions", px(500.0)));
-    assert!(layout(&app, guide).origin.y < before);
-    assert_eq!(layout(&app, back), footer);
+    let back = "id:menu-panel >> role:button[Back]";
+    let shown = layout(&app, back);
+    assert!(shown.origin.y.0 + shown.size.height.0 <= 420.0);
+    assert!(shown.origin.x.0 + shown.size.width.0 <= 360.0);
+    let panel = layout(&app, "id:menu-panel");
+    assert!(
+        panel.size.width.0 <= 360.0,
+        "the panel fits a narrow screen"
+    );
     step(app.press(back));
-    step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     assert!(app.screen().accessibility_state(game).unwrap().selected);
 }
 
@@ -287,7 +317,7 @@ fn group_and_team_menus_reorder_hide_and_restore_entries_by_identity() {
     let team = "role:button[Northport]";
     let group = "id:sports-groups >> role:tab[NBA]";
     let favorites = "id:sports-groups >> role:tab[Favorites]";
-    let options = |label| format!("id:sports-options >> role:menuitem[{label}]");
+    let options = |label| format!("id:menu-panel >> role:menuitem[{label}]");
     let y = |app: &Headless, selector: &str| {
         app.screen()
             .layout(selector)
@@ -303,7 +333,7 @@ fn group_and_team_menus_reorder_hide_and_restore_entries_by_identity() {
     let before = y(&app, team);
     step(app.right_click(team));
     step(app.press(&options("Move up")));
-    step(app.wait_for_gone("id:sports-options", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     assert!(y(&app, team) < before);
     step(app.long_press(team));
     step(app.press(&options("Hide team")));
@@ -358,21 +388,21 @@ fn the_compact_rail_reveals_remote_focus_and_team_options_preserve_game_details(
     }
     step(app.press_key("right"));
     step(app.press(options));
-    wait_text(&mut app, "sports-details-title", "Northport – Summit");
-    let team = "id:sports-details >> role:button[More options for Northport]";
+    wait_text(&mut app, "menu-title", "Northport – Summit");
+    let team = "id:menu-panel >> role:menuitem[More options for Northport]";
     step(app.press(team));
-    let hide = "id:sports-options >> role:menuitem[Hide team]";
+    let hide = "id:menu-panel >> role:menuitem[Hide team]";
     step(app.wait_for(hide));
     assert!(
         !app.screen()
-            .matches("id:sports-options >> role:menuitem[Move up]")
+            .matches("id:menu-panel >> role:menuitem[Move up]")
             .unwrap()
     );
-    step(app.press("id:sports-options >> role:button[Back]"));
-    wait_text(&mut app, "sports-details-title", "Northport – Summit");
+    step(app.press("id:menu-panel >> role:button[Back]"));
+    wait_text(&mut app, "menu-title", "Northport – Summit");
     step(app.press(team));
     step(app.press(hide));
-    step(app.wait_for_gone("id:sports-options", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     step(app.wait_for_gone(options, Duration::from_secs(3)));
     assert!(
         app.screen()
@@ -388,7 +418,7 @@ fn rotating_to_the_agenda_moves_focus_off_a_game_hidden_on_that_layout() {
     let team = "role:button[Lake City]";
     step(app.wait_for(team));
     step(app.right_click(team));
-    step(app.press("id:sports-options >> role:menuitem[Hide team]"));
+    step(app.press("id:menu-panel >> role:menuitem[Hide team]"));
     step(app.wait_for_gone(team, Duration::from_secs(3)));
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
 
@@ -409,7 +439,7 @@ fn rotating_to_the_agenda_moves_focus_off_a_game_hidden_on_that_layout() {
             .unwrap()
     );
     step(app.press_key("enter"));
-    wait_text(&mut app, "sports-details-title", "Northport – Summit");
+    wait_text(&mut app, "menu-title", "Northport – Summit");
 }
 
 #[test]
@@ -478,7 +508,7 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     crate::device_signals::report(&mut app, "phone", true, false);
     step(app.wait_for("id:wizard-welcome-sports"));
     step(app.press("id:wizard-welcome-sports"));
-    let schedule_only = "Schedule only · No verified local channel";
+    let schedule_only = "Not on your channels";
     wait_text(&mut app, "sports-agenda-watch-state", schedule_only);
     let nba = "id:sports-agenda-groups >> role:tab[NBA]";
     step(app.press(nba));
@@ -499,15 +529,17 @@ fn fixture_browsing_starts_enabled_and_back_returns_to_setup() {
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";
     step(app.press(game));
     assert!(!app.screen().matches("id:sports-fixture-consent").unwrap());
-    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
-    wait_text(&mut app, "sports-details-watch-state", schedule_only);
+    wait_text(&mut app, "menu-title", "Northport – Lake City");
+    step(app.wait_for(
+        "id:menu-panel >> text:None of your channels lists this game. Your provider may not carry it.",
+    ));
     assert!(
         !app.screen()
-            .matches("id:sports-details >> label:/^Watch /")
+            .matches("id:menu-panel >> role:menuitem[/Verified/]")
             .unwrap()
     );
-    step(app.press("id:sports-details >> role:button[Back]"));
-    step(app.wait_for_gone("id:sports-details", Duration::from_secs(3)));
+    step(app.press("id:menu-panel >> role:button[Back]"));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
 
     step(app.press("id:sports-corner-back"));
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(3)));
@@ -606,10 +638,10 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     assert!(!app.screen().matches("role:tab[/Programs/]").unwrap());
     assert!(!app.screen().matches("text:/29–24/").unwrap());
     step(app.press(result));
-    wait_text(&mut app, "sports-details-title", "Northport – Lake City");
+    wait_text(&mut app, "menu-title", "Northport – Lake City");
 
     step(app.press_key("escape"));
-    step(app.wait_for_gone("id:sports-details-title", Duration::from_secs(3)));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
     step(app.wait_for(result));
     assert!(app.screen().accessibility_state(result).unwrap().selected);
 
@@ -645,7 +677,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     let playlist = "#EXTM3U\n#EXTINF:-1,Local A\nhttp://127.0.0.1:1/generated.ts\n";
     let mut fixture = crate::personalization::start_with_playlist(home, settings, true, playlist);
     let app = &mut fixture.app;
-    const TAB: &str = "id:navigation-rail >> role:tab[Sports]";
+    const TAB: &str = "id:navigation-rail >> role:tab[Sports hub]";
     const SETTINGS: &str = "id:navigation-rail >> role:tab[Settings]";
     const SWITCH: &str = "id:settings-content >> role:switch[/^Sports Hub/]";
     const FIXTURES: &str = "id:settings-content >> role:switch[/^Fixture data/]";
@@ -700,7 +732,7 @@ fn sports_master_setting_defaults_off_and_updates_the_live_rail() {
     open_rail(app);
     step(app.press(TAB));
     step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
-    step(app.wait_for("id:sports-screen >> text:Schedule only · No verified local channel"));
+    step(app.wait_for("id:sports-screen >> text:Not on your channels"));
     assert!(
         !app.screen()
             .matches("id:sports-screen >> role:button[/^(Enable|Disable) fixture data$/]")

@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use iptv_core::playback::{ErrorKind, PlayerState};
-use iptv_presentation::playback_health::Retry;
+use iptv_presentation::playback_health::{Phase, Retry};
 use nsh_core::prelude::*;
 
 use super::{Stream, begin_recovery, later, open, resume as startup, target};
@@ -204,6 +204,18 @@ pub fn on_state(ui: nsh_core::prelude::Owner, surface: usize, state: PlayerState
     let before = health.with_untracked(|h| h.stall_deadline());
     let mut retry = None;
     health.update(|h| retry = h.on_state(state, now));
+    if surface == 0
+        && state == PlayerState::Ready
+        && health.with_untracked(|h| matches!(h.phase(), Phase::Playing))
+        && let Some((ticket, history)) = player.pending_live_history.with(Option::take)
+        && crate::root::live_tune::LiveTuneEpoch::of(ui)
+            .is_some_and(|epoch| epoch.continues(ticket))
+        && stream
+            .key
+            .with_untracked(|key| key.as_ref() == Some(&history.key))
+    {
+        player.record_live_history(ui, history);
+    }
     if let Some(r) = retry {
         schedule_retry(ui, surface, r);
     } else if health.with_untracked(|h| h.stall_deadline()) != before {

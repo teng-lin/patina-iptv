@@ -21,7 +21,6 @@ pub(crate) mod guide_inspect;
 pub(crate) mod guide_repair;
 #[cfg(test)]
 pub(crate) mod media;
-#[cfg(test)]
 pub(crate) mod menu;
 #[cfg(test)]
 mod menu_rows_tests;

@@ -13,7 +13,7 @@ pub enum ScheduleCause {
     Organization,
 }
 
-pub enum RuntimeEvent {
+pub enum RuntimeEvent<Kickoff> {
     ResumeChannel {
         channel: usize,
         group: Option<String>,
@@ -63,6 +63,8 @@ pub enum RuntimeEvent {
     GuideChanged,
     /// A current kickoff reminder claimed by this foreground owner.
     SportsReminderDue(iptv_core::sports::reminders::Alarm),
+    /// A saved game reached kickoff with a verified live option.
+    SportsReminderKickoff(Box<Kickoff>),
     LibraryChanged,
     SettingsChanged,
     SyncUpdated(crate::model::SyncStatus),

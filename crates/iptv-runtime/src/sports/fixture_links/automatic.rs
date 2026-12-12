@@ -1,9 +1,7 @@
 //! Positive ESPN observations matched against independently verified local airings.
 
 use super::{SportsFixtureApproval, SportsOption, directory, fixtures};
-use iptv_core::sports::{
-    Event, EventKey, EventStatus, FIXTURE_AIRING_TOLERANCE_SECONDS, TeamKey, WatchStatus,
-};
+use iptv_core::sports::{Event, EventKey, EventStatus, TeamKey, WatchStatus};
 use iptv_library::inspection::SportsFixtureRef;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,8 +25,10 @@ pub(in crate::sports) fn applies(record: &fixtures::FixtureRecord) -> bool {
         && record.event.interval.is_some()
 }
 
-pub(in crate::sports) fn kickoff_matches(first: i64, second: i64) -> bool {
-    first.abs_diff(second) <= FIXTURE_AIRING_TOLERANCE_SECONDS
+/// Whether a listing starting at `listing` fits a fixture's `kickoff`
+/// (see [`iptv_core::sports::kickoff_aligned`]).
+pub(in crate::sports) fn kickoff_matches(kickoff: i64, listing: i64) -> bool {
+    iptv_core::sports::kickoff_aligned(kickoff, listing)
 }
 
 pub(in crate::sports) fn local_pair(event: &Event) -> Option<Pair> {
@@ -196,4 +196,23 @@ pub(super) fn name_hints<'a>(
             Some((choice.option.event.clone(), hint))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod kickoff_tests {
+    use super::kickoff_matches;
+
+    /// The fixture's kickoff comes first, the listing's start second: a
+    /// 1:25 kickoff fits a listing at 1:00, but a listing at 1:25 does not
+    /// fit a 1:00 kickoff (it is the next program).
+    #[test]
+    fn a_half_hour_listing_fits_a_later_kickoff_in_that_half_hour_only() {
+        let one = 1_765_544_400; // on the half hour
+        assert_eq!(one % 1_800, 0);
+        let one_twenty_five = one + 25 * 60;
+        assert!(kickoff_matches(one_twenty_five, one));
+        assert!(!kickoff_matches(one, one_twenty_five));
+        assert!(kickoff_matches(one + 29 * 60, one));
+        assert!(!kickoff_matches(one + 30 * 60, one));
+    }
 }

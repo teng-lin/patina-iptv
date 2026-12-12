@@ -72,6 +72,13 @@ pub(crate) enum TuneGroup {
     Saved(Option<String>),
 }
 
+/// A Sports choice records live history only when its native source plays.
+struct LiveHistory {
+    key: String,
+    group: Option<String>,
+    keep_group: bool,
+}
+
 /// Starts `channel` live or from the archive.
 pub(crate) fn play(owner: Owner, channel: usize, playback: Playback, group: TuneGroup) {
     crate::root::live_tune::tune(owner, channel, playback, group);
@@ -369,6 +376,7 @@ pub struct Player {
     /// By surface; 0 is the full-screen player.
     pub streams: [Stream; SURFACES],
     pub history: Signal<ChannelHistory>,
+    pending_live_history: Stored<Option<(u64, LiveHistory)>>,
     watching: Stored<Option<watch_time::Session>>,
     /// The last channel still starts on its own until something plays.
     resume: Signal<Resume>,
@@ -396,6 +404,7 @@ impl Player {
             vod: signal(None),
             streams,
             history: signal(ChannelHistory::default()),
+            pending_live_history: stored(None),
             watching: stored(None),
             resume: signal(Resume::Available),
             startup_channel: signal(None),
@@ -415,6 +424,7 @@ impl Player {
             recorded: signal(None),
             streams,
             history: signal(ChannelHistory::default()),
+            pending_live_history: stored(None),
             watching: stored(None),
             resume: signal(Resume::Finished),
             startup_channel: signal(None),
@@ -464,6 +474,7 @@ impl Player {
     }
 
     fn manual_tune(self) {
+        self.pending_live_history.with(|pending| *pending = None);
         self.main().reopen_seek.set(None);
         self.resume.set(Resume::Finished);
         self.early.set(None);
@@ -475,7 +486,43 @@ impl Player {
         self.recorded.set(None);
     }
 
+    fn record_live_history(self, ui: Owner, history: LiveHistory) {
+        let LiveHistory {
+            key,
+            group,
+            keep_group,
+        } = history;
+        let changed = self.history.with_untracked(|h| h.current() != Some(&key));
+        self.history.update(|h| h.played(&key));
+        if changed || !keep_group {
+            let group = group.as_deref();
+            let runtime = crate::wiring::runtime_owner::runtime();
+            if crate::wiring::data::combined::active(&runtime) {
+                if let Some((source, local)) = crate::wiring::data::combined::owner(&runtime, &key)
+                {
+                    let local_group = group
+                        .and_then(iptv_guide::combined::split_key)
+                        .filter(|(group_source, _)| *group_source == source.0)
+                        .map(|(_, group)| group);
+                    save_last_channel(Some(source), &local, local_group);
+                }
+                runtime.save_combined_last_watched(&key, group);
+            } else {
+                save_last_channel(
+                    crate::root::shared::library_shown_untracked(ui),
+                    &key,
+                    group,
+                );
+            }
+        }
+        if changed {
+            crate::guide::favorites::played(&key);
+            crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpListVersion);
+        }
+    }
+
     fn forget_live_channels(&self) {
+        self.pending_live_history.with(|pending| *pending = None);
         self.main().key.set(None);
         self.history.set(ChannelHistory::default());
     }
@@ -627,57 +674,13 @@ fn start(ui: &Owner, channel: usize, group: TuneGroup, prepared: Option<Prepared
     let key = crate::wiring::runtime_owner::schedule().channel_key(channel);
     main.key.set(key.clone());
     if live && let Some(key) = key {
-        let changed = crate::root::player::player(ui)
-            .history
-            .with_untracked(|h| h.current() != Some(&key));
-        crate::root::player::player(ui)
-            .history
-            .update(|h| h.played(&key));
-        if changed || !matches!(group, TuneGroup::Continue) {
-            let group = match group {
-                TuneGroup::Saved(group) => group,
-                TuneGroup::Current | TuneGroup::Zap | TuneGroup::Continue => {
-                    use iptv_presentation::lists::Entry;
-
-                    let view = untracked(|| crate::guide::lists::view(ui));
-                    let catalog = &**view.catalog();
-                    let group = if view.list().row_of(channel).is_some() {
-                        match Entry::at(view.list().entry()) {
-                            Entry::Group(group) => Some(group),
-                            _ => None,
-                        }
-                    } else if matches!(group, TuneGroup::Zap) {
-                        iptv_core::lists::group_of(catalog, channel)
-                    } else {
-                        None
-                    };
-                    group.map(|index| catalog.group_key(index))
-                }
-            };
-            let group = group.as_deref();
-            if crate::wiring::data::combined::active(&crate::wiring::runtime_owner::runtime()) {
-                if let Some((source, local)) = crate::wiring::data::combined::owner(
-                    &crate::wiring::runtime_owner::runtime(),
-                    &key,
-                ) {
-                    let local_group = group
-                        .and_then(iptv_guide::combined::split_key)
-                        .filter(|(group_source, _)| *group_source == source.0)
-                        .map(|(_, group)| group);
-                    save_last_channel(Some(source), &local, local_group);
-                }
-                crate::wiring::runtime_owner::runtime().save_combined_last_watched(&key, group);
-            } else {
-                save_last_channel(
-                    crate::root::shared::library_shown_untracked(ui),
-                    &key,
-                    group,
-                );
-            }
-        }
-        if changed {
-            crate::guide::favorites::played(&key);
-            crate::root::shared::apply(ui, crate::root::shared::SharedCommand::BumpListVersion);
+        let history = live_history(ui, channel, group, key);
+        if let Some(ticket) = crate::root::sports_watch::pending_live_ticket(ui) {
+            player
+                .pending_live_history
+                .with(|pending| *pending = Some((ticket, history)));
+        } else {
+            player.record_live_history(ui, history);
         }
     }
     if let Some(prepared) = prepared {
@@ -685,6 +688,35 @@ fn start(ui: &Owner, channel: usize, group: TuneGroup, prepared: Option<Prepared
         commit_sports_source(ui, player, 0, session, playback, prepared);
     } else {
         open(ui, 0, session, Default::default(), None);
+    }
+}
+
+fn live_history(ui: Owner, channel: usize, group: TuneGroup, key: String) -> LiveHistory {
+    let keep_group = matches!(group, TuneGroup::Continue);
+    let group = match group {
+        TuneGroup::Saved(group) => group,
+        TuneGroup::Current | TuneGroup::Zap | TuneGroup::Continue => {
+            use iptv_presentation::lists::Entry;
+
+            let view = untracked(|| crate::guide::lists::view(ui));
+            let catalog = &**view.catalog();
+            let group = if view.list().row_of(channel).is_some() {
+                match Entry::at(view.list().entry()) {
+                    Entry::Group(group) => Some(group),
+                    _ => None,
+                }
+            } else if matches!(group, TuneGroup::Zap) {
+                iptv_core::lists::group_of(catalog, channel)
+            } else {
+                None
+            };
+            group.map(|index| catalog.group_key(index))
+        }
+    };
+    LiveHistory {
+        key,
+        group,
+        keep_group,
     }
 }
 
@@ -908,6 +940,9 @@ fn stop_current(ui: nsh_core::prelude::Owner, handoff: Option<&iptv_core::parent
     let Some(native_player) = crate::root::player::try_player(ui) else {
         return;
     };
+    native_player
+        .pending_live_history
+        .with(|pending| *pending = None);
     crate::playback::seek::cancel(ui);
     native_player.resume.set(Resume::Finished);
     native_player.early.set(None);
@@ -1957,16 +1992,31 @@ fn resolve_link(
 
 /// Plays the channel before the current one (again: back).
 pub fn previous_channel(ui: nsh_core::prelude::Owner) {
-    let Some(key) = crate::root::player::player(ui)
-        .history
-        .with_untracked(|h| h.previous().map(str::to_owned))
-    else {
-        return;
-    };
+    let player = crate::root::player::player(ui);
+    let key = player.history.with_untracked(|history| {
+        let current = history.current();
+        let provisional = player.pending_live_history.with(|pending| {
+            pending
+                .as_ref()
+                .is_some_and(|(_, pending)| Some(pending.key.as_str()) != current)
+        });
+        if provisional {
+            current
+        } else {
+            history.previous()
+        }
+        .map(str::to_owned)
+    });
+    let Some(key) = key else { return };
     let Some(channel) = crate::wiring::runtime_owner::schedule().find_channel(&key) else {
         return;
     };
     crate::guide::lists::show_channel(ui, channel);
+    // A game its channel played comes back as a game, through the game's
+    // own path (its banner shows once it plays).
+    if crate::root::sports_watch::previous(ui, &key) {
+        return;
+    }
     crate::playback::player::play(ui, channel, Playback::Live, TuneGroup::Current);
     if crate::root::chrome::mode_untracked(ui) == ViewMode::Fullscreen
         && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)

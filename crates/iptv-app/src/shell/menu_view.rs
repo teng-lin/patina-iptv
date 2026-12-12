@@ -9,11 +9,12 @@ use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{HEADER_BODY, HEADER_TIMES, LIST_ITEM, MEDIUM, SANS, SECTION, TITLE};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::{self, Mark, ROW};
-use crate::kit::scale::Scale;
+use crate::kit::scale::{Scale, tv_hint_size};
 use crate::kit::ui_kit;
 use crate::stores::menu::{MenuPanelView, MenuStore};
 use crate::theme::{LIST_TEXT, RADIUS_LARGE};
 use crate::tint;
+use iptv_presentation::sports::PanelTag;
 
 /// Main context menu and program description layer (when not showing the
 /// playlist visibility popup).
@@ -66,6 +67,12 @@ pub(crate) fn playlist_layer(
             )
         },
     )
+}
+
+/// Width shared by the side panel and notices beside it.
+pub(super) fn panel_width(size: Scale) -> f32 {
+    size.whole(list_rows::CONTEXT_MENU_WIDTH)
+        .min(crate::kit::viewport::size().width.0)
 }
 
 fn menu_layer(
@@ -129,11 +136,7 @@ fn menu_layer(
         .child(
             view()
                 .test_id("menu-panel")
-                .w(move || {
-                    px(size
-                        .whole(list_rows::CONTEXT_MENU_WIDTH)
-                        .min(crate::kit::viewport::size().width.0))
-                })
+                .w(move || px(panel_width(size)))
                 .accessibility_elements_hidden(menu_hidden)
                 .opacity(menu_opacity)
                 .pt_safe_area()
@@ -142,18 +145,7 @@ fn menu_layer(
                 .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
                 .child(when(
                     move || fixed_heading().is_some(),
-                    move || {
-                        view()
-                            .flex_shrink(0.0)
-                            .px(move || size.px(list_rows::INSET))
-                            .py(move || size.px(12.0))
-                            .bg(move || rgb(kit.with_theme(|theme| theme.background.alt)))
-                            .child(
-                                ui_kit::title(size, move || fixed_heading().unwrap_or_default())
-                                    .role(AccessibilityRole::Header)
-                                    .number_of_lines(1),
-                            )
-                    },
+                    move || heading_band(store, kit, touch, size, panel),
                 ))
                 .child(
                     nsh_core::element::list(count, move |at| {
@@ -168,7 +160,23 @@ fn menu_layer(
                     .estimated_item_size(list_rows::pitch(size, ROW))
                     .element_ref(&list)
                     .flex_1(),
-                ),
+                )
+                .child(when(
+                    move || kit.keys_shown() && panel.with(|p| p.hint.is_some()),
+                    move || {
+                        // Hints read from across the room: body size (16).
+                        ui_kit::body(size, move || {
+                            panel.with(|p| p.hint.clone().unwrap_or_default())
+                        })
+                        .test_id("menu-hint")
+                        .text_size(move || tv_hint_size(size.text_px(HEADER_BODY)))
+                        .accessible(false)
+                        .flex_shrink(0.0)
+                        .px(move || size.px(list_rows::INSET))
+                        .pt(move || size.px(8.0))
+                        .text_color(Mark::Plain.secondary())
+                    },
+                )),
         )
         .child(description(
             store,
@@ -177,6 +185,70 @@ fn menu_layer(
             description_hidden,
             description_bottom,
         ))
+}
+
+/// The panel's heading band: a game's league above its matchup, with a
+/// visible ‹ Back for pointer and touch on panels that ask for one.
+fn heading_band(
+    store: MenuStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    panel: Memo<MenuPanelView>,
+) -> View {
+    let heading = move || panel.with(|p| p.fixed_heading.clone().unwrap_or_default());
+    let kicker = move || panel.with(|p| p.kicker.clone());
+    view()
+        .flex_shrink(0.0)
+        .flex_row()
+        .items_center()
+        .gap(move || size.px(10.0))
+        .px(move || size.px(list_rows::INSET))
+        .py(move || size.px(12.0))
+        .bg(move || rgb(kit.with_theme(|theme| theme.background.alt)))
+        .child(when(
+            move || kit.back_controls() && panel.with(|p| p.back),
+            move || {
+                ui_kit::round_back(
+                    36.0,
+                    4.0,
+                    || tint(0xffffff, crate::theme::RESTING_ALPHA),
+                    || tr("Back"),
+                    move || {
+                        touch.notify();
+                        store.back();
+                    },
+                )
+                .size(move || {
+                    px(if ui_kit::touch_surface() {
+                        ui_kit::TOUCH
+                    } else {
+                        36.0
+                    })
+                })
+                .test_id("menu-back")
+            },
+        ))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(when(
+                    move || kicker().is_some(),
+                    move || {
+                        ui_kit::caption(size, move || kicker().unwrap_or_default())
+                            .test_id("menu-kicker")
+                            .text_color(Mark::Plain.secondary())
+                            .number_of_lines(1)
+                    },
+                ))
+                .child(
+                    ui_kit::title(size, heading)
+                        .test_id("menu-title")
+                        .role(AccessibilityRole::Header)
+                        .number_of_lines(move || if kicker().is_some() { 2_u32 } else { 1 }),
+                ),
+        )
 }
 
 fn menu_row(
@@ -204,6 +276,15 @@ fn menu_row(
         }
     };
     let wraps = move || row().is_some_and(|r| r.wraps);
+    let well = move || row().and_then(|r| r.well);
+    let tag = move || row().and_then(|r| r.tag);
+    let accessible_label = move || {
+        let label = accessible_label();
+        match tag() {
+            Some(tag) => format!("{label} · {}", tag_text(tag)),
+            None => label,
+        }
+    };
     let name = list_rows::name(size, title)
         .number_of_lines(move || if wraps() { 0_u32 } else { 1 })
         .min_w(px(0.0))
@@ -211,10 +292,12 @@ fn menu_row(
         .text_size(move || size.text_px(if heading() { SECTION } else { LIST_ITEM }))
         .text_color(move || match row() {
             Some(r) if r.is_heading => mark().secondary(),
+            Some(r) if r.info && r.well.is_some() => mark().text(),
+            Some(r) if r.info => mark().secondary(),
             Some(r) if r.enabled => mark().text(),
             _ => mark().disabled(),
         });
-    list_rows::row_minimum(
+    let content = list_rows::row_minimum(
         size,
         move || {
             if subtitle().is_empty() {
@@ -229,11 +312,12 @@ fn menu_row(
     .py(move || size.px(if wraps() { 5.0 } else { 0.0 }))
     .role(move || match row() {
         Some(r) if r.is_heading => AccessibilityRole::Header,
+        Some(r) if r.info => AccessibilityRole::Text,
         Some(r) if r.playlist_checked.is_some() => AccessibilityRole::Checkbox,
         _ => AccessibilityRole::Menuitem,
     })
     .label(accessible_label)
-    .disabled(move || row().is_some_and(|r| !r.is_heading && !r.enabled))
+    .disabled(move || row().is_some_and(|r| !r.is_heading && !r.info && !r.enabled))
     .accessibility_state(move || AccessibilityState {
         selected: focused(),
         checked: playlist_checked().map(|on| if on { Checked::True } else { Checked::False }),
@@ -256,18 +340,62 @@ fn menu_row(
                     .mr(move || size.px(12.0))
                 },
             ))
-            .child(name.flex_1()),
+            .child(when(
+                move || well().is_some(),
+                move || {
+                    view()
+                        .test_id("menu-well")
+                        .min_w(move || size.px(44.0))
+                        .h(move || size.px(30.0))
+                        .px(move || size.px(6.0))
+                        .mr(move || size.px(12.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(crate::theme::RADIUS))
+                        .bg(move || rgb(kit.with_theme(|theme| theme.background.alt)))
+                        .child(
+                            ui_kit::caption(size, move || well().unwrap_or_default())
+                                .font_weight(crate::kit::fonts::MEDIUM)
+                                .text_color(rgb(LIST_TEXT))
+                                .number_of_lines(1),
+                        )
+                },
+            ))
+            .child(name.flex_1())
+            .child(when(
+                move || tag().is_some(),
+                move || {
+                    ui_kit::caption(size, move || tag().map(tag_text).unwrap_or_default())
+                        .test_id("menu-tag")
+                        .ml(move || size.px(8.0))
+                        .text_color(move || match tag() {
+                            Some(PanelTag::Verified | PanelTag::Confirmed) => mark().text(),
+                            _ => mark().secondary(),
+                        })
+                        .number_of_lines(1)
+                },
+            )),
     )
     .child(when(
         move || !subtitle().is_empty(),
         move || ui_kit::caption(size, subtitle).text_color(move || mark().secondary()),
-    ))
-    .on_press(move || {
-        touch.notify();
-        if let Some(item) = item {
+    ));
+    if let Some(item) = item {
+        content.on_press(move || {
+            touch.notify();
             store.perform(item);
-        }
-    })
+        })
+    } else {
+        content.focusable(false)
+    }
+}
+
+fn tag_text(tag: PanelTag) -> &'static str {
+    match tag {
+        PanelTag::Verified => tr("Verified"),
+        PanelTag::NotVerified => tr("Not verified"),
+        PanelTag::Confirmed => crate::kit::sports_words::channel_confirmed(),
+    }
 }
 
 /// The description popover. Back or a tap closes it.

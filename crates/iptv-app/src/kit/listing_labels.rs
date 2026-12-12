@@ -14,6 +14,18 @@ pub(crate) fn numbered(number: Option<u32>, name: &str) -> String {
     number.map_or_else(|| name.to_owned(), |number| format!("{number}  {name}"))
 }
 
+/// Uses the Sports playback label when the guide name carries a score.
+pub(crate) fn playback_channel(
+    number: Option<u32>,
+    name: &str,
+    game_channel: Option<&str>,
+) -> String {
+    match game_channel {
+        Some(label) if iptv_presentation::sports::looks_scored(name) => label.to_owned(),
+        _ => numbered(number, name),
+    }
+}
+
 pub fn group(name: GroupName) -> String {
     crate::kit::i18n::group_label(name)
 }

@@ -9,8 +9,9 @@
 //!   centered; at the trailing edge the playing program (Favorite first),
 //!   then the ways to watch (multiview, a new window, picture in picture,
 //!   AirPlay, Cast, the window's full screen), with More last. The room
-//!   to spare lies between the clusters. In focus order Guide and Favorite still
-//!   flank the transport (on a TV's live bar, Play/pause alone).
+//!   to spare lies between the clusters. In focus order Guide (Live games
+//!   while a game plays) and Favorite still flank the transport (on a
+//!   TV's live bar, Play/pause alone).
 //! - **Availability** follows the platform and the viewer's preferences.
 //!   The host offers controls that are available now and shown by
 //!   [`Visibility`].
@@ -35,8 +36,14 @@ pub const ADJUST: &[Control] = &[
     Control::Picture,
     Control::Tracks,
 ];
-/// Somewhere else to watch, ending the leading cluster.
-pub const BROWSE: &[Control] = &[Control::Channels, Control::Search, Control::Guide];
+/// Somewhere else to watch, ending the leading cluster. Live games (a
+/// game playing only) comes after the guide.
+pub const BROWSE: &[Control] = &[
+    Control::Channels,
+    Control::Search,
+    Control::Guide,
+    Control::LiveGames,
+];
 /// Playback, in the middle.
 pub const TRANSPORT: &[Control] = &[
     Control::PreviousChannel,
@@ -90,8 +97,11 @@ impl Default for Visibility {
 impl Visibility {
     /// Whether a control can appear in the row or in More. The host still
     /// decides which of these controls are available during playback.
+    /// Live games needs no switch of its own: Sports is opt-in already, and
+    /// the host offers it only while a game plays.
     pub const fn shows(self, control: Control) -> bool {
         match control {
+            Control::LiveGames => true,
             Control::Picture => self.picture,
             Control::Search => self.search,
             Control::Record => self.record,
@@ -122,6 +132,7 @@ impl Input {
                 Rewind,
                 Forward,
                 Guide,
+                LiveGames,
                 Favorite,
                 Listen,
                 Channels,
@@ -151,6 +162,7 @@ impl Input {
                 PreviousChannel,
                 NextChannel,
                 Guide,
+                LiveGames,
                 Favorite,
                 Listen,
                 Channels,
@@ -176,6 +188,7 @@ impl Input {
                 PreviousChannel,
                 NextChannel,
                 Guide,
+                LiveGames,
                 Favorite,
                 Listen,
                 Cast,
@@ -203,6 +216,8 @@ impl Input {
 pub struct Measures {
     /// A button's side.
     pub button: f32,
+    /// Extra width for the written Live games label.
+    pub live_games_extra: f32,
     /// The volume slider's width.
     pub volume: f32,
     /// The gap between buttons of one group.
@@ -212,11 +227,11 @@ pub struct Measures {
 }
 
 impl Measures {
-    fn control(&self, control: Control) -> f32 {
-        if control == Control::Volume {
-            self.volume
-        } else {
-            self.button
+    pub fn control(&self, control: Control) -> f32 {
+        match control {
+            Control::Volume => self.volume,
+            Control::LiveGames => self.button + self.live_games_extra,
+            _ => self.button,
         }
     }
 
@@ -306,6 +321,8 @@ impl Measures {
 pub struct Arrangement {
     pub row: Vec<Control>,
     pub more: Vec<Control>,
+    /// Whether Live games in the row has a written label.
+    pub label_live_games: bool,
 }
 
 fn in_bar_order(mut controls: Vec<Control>) -> Vec<Control> {
@@ -353,6 +370,8 @@ pub fn arrange(
     );
     if measures.row(&offered) <= available {
         return Arrangement {
+            label_live_games: measures.live_games_extra > 0.0
+                && offered.contains(&Control::LiveGames),
             row: offered,
             more: Vec::new(),
         };
@@ -404,6 +423,7 @@ pub fn arrange(
         .filter(|c| !row.contains(c) && *c != Control::AirPlay)
         .collect();
     Arrangement {
+        label_live_games: measures.live_games_extra > 0.0 && row.contains(&Control::LiveGames),
         row: in_bar_order(row),
         more,
     }
@@ -416,6 +436,7 @@ mod tests {
 
     const TOUCH: Measures = Measures {
         button: 44.0,
+        live_games_extra: 0.0,
         volume: 96.0,
         button_gap: 2.0,
         group_gap: 6.0,
@@ -593,6 +614,17 @@ mod tests {
         assert_eq!(
             &row[play - 3..=play + 1],
             &[Channels, Search, Guide, PlayPause, Favorite]
+        );
+        // While a game plays, Live games ends the browsing group: one
+        // press Left from Play/pause on a TV.
+        let game = [
+            Mute, Picture, Channels, Guide, LiveGames, PlayPause, Favorite, Details,
+        ];
+        let row = arrange(&game, Input::Dpad.priority(), TV, 892.0).row;
+        let play = row.iter().position(|c| *c == PlayPause).unwrap();
+        assert_eq!(
+            &row[play - 3..=play + 1],
+            &[Channels, Guide, LiveGames, PlayPause, Favorite]
         );
     }
 

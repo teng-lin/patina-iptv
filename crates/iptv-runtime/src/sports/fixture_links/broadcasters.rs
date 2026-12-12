@@ -578,7 +578,7 @@ fn covers_game(choice: &SportsOption, game: &Game) -> bool {
     if !airing.overlaps(game.interval) {
         return false;
     }
-    let aligned = automatic::kickoff_matches(airing.start(), game.interval.start());
+    let aligned = automatic::kickoff_matches(game.interval.start(), airing.start());
     let authoritative = matches!(
         choice.option.status,
         WatchStatus::Confirmed | WatchStatus::Restricted

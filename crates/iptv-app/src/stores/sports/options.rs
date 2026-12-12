@@ -1,18 +1,11 @@
-use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
+use iptv_core::sports::{BrowsePreferences, LeagueKey, Team, TeamKey};
 use iptv_runtime::sports::{league_enabled, team_enabled};
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum OptionsTarget {
-    Group(GroupKey),
-    Team {
-        key: TeamKey,
-        details: Option<EventKey>,
-    },
-    Hidden,
-}
+mod panel;
 
+/// What a team's, a group's or the hidden items' panel offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum OptionAction {
     Favorite(SportsFollow, FollowState),
@@ -25,22 +18,29 @@ pub(crate) enum OptionAction {
     GameDetails(EventKey),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MenuChoice {
-    target: OptionsTarget,
-    pub action: OptionAction,
-}
-
 impl SportsStore {
-    pub(crate) fn restore_organization(self, preferences: BrowsePreferences) {
-        if self.organization.with_untracked(Option::is_none) {
-            self.organization.set(Some(Rc::new(preferences)));
+    pub(crate) fn restore_organization(self, preferences: Option<BrowsePreferences>) {
+        let first_read = !self.organization_loaded.replace(true);
+        if self.organization.with_untracked(Option::is_none)
+            && let Some(preferences) = preferences
+        {
+            batch(|| {
+                self.organization.set(Some(Rc::new(preferences)));
+                self.reconcile();
+            });
+        } else if first_read {
             self.reconcile();
         }
     }
 
-    pub(crate) fn rows<'a>(self, events: &'a [Event]) -> Vec<sports::Row<'a>> {
-        let mut rows = sports::rows(events);
+    /// A group's rows: the fan's teams, then live games, then by kickoff,
+    /// then bye weeks, with the viewer's own team order over that.
+    pub(crate) fn rows<'a>(self, events: &'a [Event], byes: &'a [Team]) -> Vec<sports::Row<'a>> {
+        let mut rows = sports::rows_with_byes(events, byes);
+        let favorites = self
+            .snapshot
+            .with(|snapshot| snapshot.follows.teams.clone());
+        sports::order_rows(&mut rows, &favorites, self.now.get());
         self.organization.with(|preferences| {
             if let Some(preferences) = preferences {
                 rows.retain(|row| {
@@ -58,7 +58,7 @@ impl SportsStore {
         rows
     }
 
-    pub(crate) fn team_name(self, key: &TeamKey) -> String {
+    fn team_name(self, key: &TeamKey) -> String {
         self.snapshot.with(|snapshot| {
             snapshot
                 .events
@@ -81,17 +81,37 @@ impl SportsStore {
         })
     }
 
+    /// A team's short code, when a listed game names it.
+    fn team_initials(self, key: &TeamKey) -> Option<String> {
+        self.snapshot.with(|snapshot| {
+            snapshot
+                .events
+                .iter()
+                .flat_map(|event| &event.participants)
+                .find(|team| &team.key == key)
+                .map(|team| team.initials.clone())
+                .filter(|initials| !initials.is_empty())
+        })
+    }
+
+    /// A press on a team: plays or opens its game, or a bye week's panel.
     pub(crate) fn activate_team(self, team: &TeamKey) {
         if self.focus_team(team).is_some() {
             self.activate_focused();
+        } else {
+            self.press_bye(team);
         }
     }
 
     fn focus_team(self, team: &TeamKey) -> Option<EventKey> {
+        self.entry_focus_pending.replace(false);
         let mut focus = self.focus.get_untracked();
         let events = self.group_events(&focus.group);
         let key = RowKey::Team(team.clone());
-        let row = self.rows(&events).into_iter().find(|row| row.key == key)?;
+        let row = self
+            .rows(&events, &[])
+            .into_iter()
+            .find(|row| row.key == key)?;
         let now = self.now.get_untracked();
         let snapshot = self.snapshot();
         let live = row.events.iter().find(|event| {
@@ -120,25 +140,27 @@ impl SportsStore {
 
     pub(crate) fn open_group_options(self, group: GroupKey) {
         if self.groups().contains(&group) {
-            self.open_options(OptionsTarget::Group(group));
+            self.open_options(Panel::Group(group));
         }
     }
 
-    fn open_options(self, target: OptionsTarget) {
-        if let Some(choice) = self.choices_for(&target).into_iter().next() {
+    fn open_options(self, panel: Panel) {
+        if !self.option_actions(&panel).is_empty() {
             batch(|| {
                 self.hooks.with(|hooks| (hooks.cancel_play)());
-                if let OptionsTarget::Group(group) = &target
+                if let Panel::Group(group) = &panel
                     && &self.focus.get_untracked().group != group
                 {
                     self.select_group(group.clone());
+                    self.panel.set(Pane::Groups);
                 }
-                self.panel.set(Pane::Options(target, Some(choice.action)));
+                let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
+                open(panel);
             });
         }
     }
 
-    fn options(self, target: &OptionsTarget) -> Vec<OptionAction> {
+    fn options(self, target: &Panel) -> Vec<OptionAction> {
         use OptionAction::*;
         let mut actions = Vec::new();
         let follows = &self.snapshot().follows;
@@ -153,7 +175,7 @@ impl SportsStore {
             .flat_map(|preferences| preferences.hidden_teams.keys())
             .filter(|team| team_enabled(team));
         match target {
-            OptionsTarget::Group(GroupKey::League(league)) => {
+            Panel::Group(GroupKey::League(league)) => {
                 if league.0 != "other" {
                     actions.push(Favorite(
                         SportsFollow::League(league.clone()),
@@ -173,7 +195,7 @@ impl SportsStore {
                     }
                 }
             }
-            OptionsTarget::Team { key, .. } => {
+            Panel::Team { team: key, .. } => {
                 actions.push(Favorite(
                     SportsFollow::Team(key.clone()),
                     toggle_follow(follows.teams.contains(key)),
@@ -202,87 +224,81 @@ impl SportsStore {
                     }
                 }
             }
-            OptionsTarget::Hidden => {
+            Panel::Hidden => {
                 if editable {
                     actions.extend(hidden_leagues.cloned().map(ShowLeague));
                     actions.extend(hidden_teams.cloned().map(ShowTeam));
                 }
             }
-            OptionsTarget::Group(_) => {
+            Panel::Group(_) => {
                 if hidden_leagues.next().is_some() || hidden_teams.next().is_some() {
                     actions.push(ManageHidden);
                 }
             }
+            Panel::Game { .. } | Panel::Bye(_) | Panel::Unfollow(_) => {}
         }
         actions
     }
 
+    /// A team's options from its row (long press, right-click, Menu).
     pub(crate) fn open_team_options(self, key: TeamKey) {
-        let details = match self.pane() {
-            Pane::Details(event, _, _) => Some(event),
-            _ => {
-                self.focus_team(&key);
-                None
-            }
-        };
-        self.open_options(OptionsTarget::Team { key, details });
+        self.focus_team(&key);
+        self.open_options(Panel::Team {
+            team: key,
+            game: None,
+        });
     }
 
-    pub(crate) fn menu_choices(self) -> Vec<MenuChoice> {
-        let Pane::Options(target, _) = self.panel.get_untracked() else {
-            return Vec::new();
-        };
-        self.choices_for(&target)
-    }
-
-    fn choices_for(self, target: &OptionsTarget) -> Vec<MenuChoice> {
+    /// The options a team's, a group's or the hidden items' panel offers.
+    fn option_actions(self, target: &Panel) -> Vec<OptionAction> {
         let mut actions = self.options(target);
-        if let OptionsTarget::Team { key, details: None } = target {
+        if let Panel::Team { team, game: None } = target {
             let focus = self.focus();
-            if focus.row == Some(RowKey::Team(key.clone()))
+            if focus.row == Some(RowKey::Team(team.clone()))
                 && let Some(event) = focus.event
             {
                 actions.insert(0, OptionAction::GameDetails(event));
             }
         }
         actions
-            .into_iter()
-            .map(|action| MenuChoice {
-                target: target.clone(),
-                action,
-            })
-            .collect()
     }
 
-    pub(crate) fn apply_option(self, choice: MenuChoice) {
+    /// Acts on an option. Returns the panel to open next, if any.
+    fn apply_option(self, target: &Panel, action: OptionAction) -> Option<Panel> {
         use OptionAction::*;
-        if !self.menu_choices().contains(&choice) {
-            return;
+        if !self.option_actions(target).contains(&action) {
+            return None;
         }
-        let MenuChoice { target, action } = choice;
         match action {
-            Favorite(follow, state) => self.details_action(DetailsAction::Follow(follow, state)),
-            GameDetails(event) => self.show_details(event, false),
-            ManageHidden => self.open_options(OptionsTarget::Hidden),
-            _ => self.edit_organization(target, action),
+            Favorite(follow, state) => self.follow(follow, state),
+            GameDetails(event) => {
+                let team = match target {
+                    Panel::Team { team, .. } => Some(team.clone()),
+                    _ => None,
+                };
+                return Some(Panel::Game { event, team });
+            }
+            ManageHidden => return Some(Panel::Hidden),
+            _ => self.edit_organization(target.clone(), action),
         }
+        None
     }
 
-    fn edit_organization(self, target: OptionsTarget, action: OptionAction) {
+    fn edit_organization(self, target: Panel, action: OptionAction) {
         use OptionAction::*;
         let Some(current) = self.organization.get_untracked() else {
             return;
         };
         let mut preferences = (*current).clone();
         match (target, action) {
-            (OptionsTarget::Group(GroupKey::League(league)), Hide) => {
+            (Panel::Group(GroupKey::League(league)), Hide) => {
                 preferences.hidden_leagues.insert(league);
             }
-            (OptionsTarget::Team { key: team, .. }, Hide) => {
+            (Panel::Team { team, .. }, Hide) => {
                 let name = self.team_name(&team);
                 preferences.hidden_teams.insert(team, name);
             }
-            (OptionsTarget::Group(GroupKey::League(league)), action @ (Earlier | Later)) => {
+            (Panel::Group(GroupKey::League(league)), action @ (Earlier | Later)) => {
                 reorder(
                     &mut preferences.league_order,
                     self.league_keys(),
@@ -290,7 +306,7 @@ impl SportsStore {
                     action == Later,
                 );
             }
-            (OptionsTarget::Team { key: team, .. }, action @ (Earlier | Later)) => {
+            (Panel::Team { team, .. }, action @ (Earlier | Later)) => {
                 reorder(
                     &mut preferences.team_order,
                     self.team_keys(),
@@ -307,7 +323,6 @@ impl SportsStore {
             _ => return,
         }
         self.organization_pending.set(true);
-        let panel = self.pane();
         let (run, save) = self
             .hooks
             .with(|hooks| (Rc::clone(&hooks.spawn), Rc::clone(&hooks.save_organization)));
@@ -317,23 +332,15 @@ impl SportsStore {
                 if self.organization_pending.try_set(false) && saved {
                     self.organization.set(Some(Rc::new(preferences)));
                     self.reconcile();
-                    if self.pane() == panel {
-                        self.panel.set(
-                            if matches!(panel, Pane::Options(OptionsTarget::Group(_), _)) {
-                                Pane::Groups
-                            } else {
-                                Pane::Grid
-                            },
-                        );
-                    }
                 }
             });
         }));
     }
 
     fn team_keys(self) -> Vec<TeamKey> {
-        let events = self.group_events(&self.focus().group);
-        self.rows(&events)
+        let group = self.focus().group;
+        let (events, byes) = (self.group_events(&group), self.byes(&group));
+        self.rows(&events, &byes)
             .into_iter()
             .filter_map(|row| match row.key {
                 RowKey::Team(team) => Some(team),

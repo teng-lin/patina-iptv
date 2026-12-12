@@ -1,19 +1,35 @@
-//! Native foreground delivery of durable Sports reminder preferences.
+//! Foreground delivery of durable Sports reminder preferences: a native
+//! notification before kickoff, and once the game has started on a channel
+//! that carries it, an in-app notice whose Watch plays it.
 
 use std::{cell::RefCell, rc::Rc};
 
 use iptv_core::sports::{
-    Interval,
+    Event, Interval,
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
-use iptv_runtime::inspection::InspectionControl;
+use iptv_runtime::{inspection::InspectionControl, sports::Kickoff};
 use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 
 const PREFIX: &str = "patina-sports-";
 
 #[derive(Clone)]
 struct Refresh(Rc<RefCell<Option<CancelToken>>>);
+
+#[derive(Clone, Copy)]
+struct Notice(Stored<Option<(ReminderKey, crate::kit::toast::Dismissal)>>);
+
+impl Notice {
+    fn dismiss(self, key: Option<&ReminderKey>) {
+        let removed = self
+            .0
+            .with(|shown| shown.take_if(|(owner, _)| key.is_none_or(|key| owner == key)));
+        if let Some((_, dismissal)) = removed {
+            dismissal.dismiss();
+        }
+    }
+}
 
 fn window(now: i64) -> Option<Interval> {
     crate::kit::clock::sports_windows(now).map(|(_, window)| window)
@@ -27,6 +43,8 @@ pub(crate) fn bind(ui: Owner) {
     }
     let slot: Rc<RefCell<Option<CancelToken>>> = Rc::default();
     provide_context(Refresh(Rc::clone(&slot)));
+    let notice = Notice(stored(None));
+    provide_context(notice);
     let retired = Rc::clone(&owner);
     let cleanup_slot = Rc::clone(&slot);
     cleanup(move || {
@@ -46,6 +64,7 @@ pub(crate) fn bind(ui: Owner) {
                 cancel.cancel();
             }
             owner.quiesce_sports_reminders();
+            notice.dismiss(None);
         }
     });
     crate::wiring::tasks::spawn_in_app(async move {
@@ -72,6 +91,9 @@ pub(crate) fn refresh(ui: Owner) {
             cancel.cancel();
         }
         owner.quiesce_sports_reminders();
+        if let Some(notice) = ui.run(use_context::<Notice>) {
+            notice.dismiss(None);
+        }
         return;
     }
     if ui.run(lifecycle) == Lifecycle::Background {
@@ -116,49 +138,85 @@ fn reminder_key(id: &str) -> Option<ReminderKey> {
         .then(|| ReminderKey(key.to_owned()))
 }
 
-/// Asks once after an explicit request to save a reminder.
-pub(crate) fn request_permission() {
-    crate::wiring::tasks::spawn_in_app(async {
-        let _ = request_notification_permission().await;
+/// Closes the canceled preference's native and in-app notices.
+pub(crate) fn close(key: &ReminderKey) {
+    close_notification(notification_id(key));
+    if let Some(notice) = use_context::<Notice>() {
+        notice.dismiss(Some(key));
+    }
+}
+
+fn game_title(event: &Event) -> String {
+    let title = iptv_presentation::sports::event_title(event);
+    if title.is_empty() {
+        crate::kit::i18n::tr("Sports").to_owned()
+    } else {
+        title
+    }
+}
+
+fn foreground(ui: Owner) -> bool {
+    ui.is_live()
+        && crate::host::sports_enabled(&crate::wiring::runtime_owner::runtime().settings())
+        && ui.run(lifecycle) != Lifecycle::Background
+}
+
+/// Shows the verified Watch notice synchronously with the runtime's final delivery check.
+pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
+    // The wall clock can be corrected while the runtime's timer is waiting.
+    let now = crate::kit::clock::wall_unix();
+    if !foreground(ui)
+        || !event.interval.is_some_and(|game| game.contains(now))
+        || !choice.option.confirms_live(&event.key, now)
+    {
+        return;
+    }
+    ui.run(|| {
+        let Some(Notice(notice)) = use_context::<Notice>() else {
+            return;
+        };
+        let title = game_title(&event);
+        // Masked as the game panel shows it while scores are hidden.
+        let channel = crate::root::sports_watch::channel_name(ui, &choice.option);
+        let text = crate::kit::i18n::trf(
+            "{game} has started on {channel}",
+            &[("game", (&title).into()), ("channel", (&channel).into())],
+        );
+        let shown = crate::kit::toast::notify_action_on(
+            0,
+            &text,
+            crate::kit::i18n::tr("Watch"),
+            move || {
+                if foreground(ui) {
+                    crate::root::sports_watch::kickoff(ui, choice, event);
+                }
+            },
+        );
+        notice.with(|notice| *notice = shown.map(|dismissal| (key, dismissal)));
     });
 }
 
-/// Closes any displayed notification for the canceled preference.
-pub(crate) fn close(key: &ReminderKey) {
-    close_notification(notification_id(key));
-}
-
-/// Delivers only the matchup and kickoff. The runtime has already claimed
-/// this alarm exactly once and verified that this firing is still due.
+/// Delivers the claimed advance notification with only the matchup and kickoff.
 pub(super) fn due(ui: Owner, alarm: Alarm) {
-    let owner = crate::wiring::runtime_owner::runtime();
-    if !crate::host::sports_enabled(&owner.settings()) {
+    if !foreground(ui) {
         return;
     }
+    let owner = crate::wiring::runtime_owner::runtime();
     let now = crate::kit::clock::wall_unix();
     let Some(window) = window(now) else {
         return;
     };
     crate::wiring::tasks::spawn_in_app(async move {
-        let event = owner
+        let Ok(Some(event)) = owner
             .resolve_sports_reminder_tap(alarm.clone(), window, now, InspectionControl::default())
-            .await;
-        let Ok(Some(event)) = event else {
+            .await
+        else {
             return;
         };
-        if !ui.is_live()
-            || !crate::host::sports_enabled(&owner.settings())
-            || ui.run(lifecycle) == Lifecycle::Background
-            || event.interval.map(Interval::start) != Some(alarm.kickoff)
-        {
+        if !foreground(ui) || event.interval.map(Interval::start) != Some(alarm.kickoff) {
             return;
         }
-        let title = iptv_presentation::sports::event_title(&event);
-        let title = if title.is_empty() {
-            crate::kit::i18n::tr("Sports").to_owned()
-        } else {
-            title
-        };
+        let title = game_title(&event);
         let kickoff = crate::kit::clock::label(alarm.kickoff, now);
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);

@@ -477,6 +477,7 @@ iptv-app/src/kit/ui_kit/icons.rs	<circle cx='12' cy='12' r='9'/><path d='M12 6v6
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M12 3L2 21h20zM12 9v5'/><circle cx='12' cy='17.5' r='1' fill='currentColor'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 12l5 5L20 6'/>
 iptv-app/src/kit/ui_kit/icons.rs	<path d='M4 6h16M4 12h11M4 18h6'/>
+iptv-app/src/kit/ui_kit/icons.rs	<rect x='2' y='5' width='9' height='11' rx='1.5'/><rect x='13' y='5' width='9' height='11' rx='1.5'/><path d='M8 20h8M12 16v4'/><circle fill='currentColor' stroke='none' cx='6.5' cy='10.5' r='1.6'/>
 # Execution and entropy port failures are diagnostics; operations report typed errors.
 iptv-runtime/src/execution.rs	OS can't spawn worker thread:
 iptv-runtime/src/execution.rs	the task ended without an output

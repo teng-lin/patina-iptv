@@ -49,6 +49,22 @@ impl Store {
             .optional()?)
     }
 
+    /// Looks up a preference only while its persisted kickoff still matches the alarm.
+    pub fn sports_reminder_at_kickoff(
+        &self,
+        key: &ReminderKey,
+        kickoff: i64,
+    ) -> Result<Option<Reminder>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM sports_reminders WHERE id=?1 AND kickoff=?2"),
+                params![&key.0, kickoff],
+                reminder,
+            )
+            .optional()?)
+    }
+
     /// Creates a fixture reminder or updates the same preference without changing its ID.
     pub fn upsert_sports_reminder(
         &mut self,

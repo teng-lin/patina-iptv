@@ -79,12 +79,14 @@ struct Nav {
     back_in: Option<u64>,
 }
 
-/// What takes the keys: a PIN prompt (which one) or the remote editor
-/// waiting for a key.
+/// What takes the keys: a PIN prompt (which one), the remote editor
+/// waiting for a key, or the "Is this…?" card over a game (Sports), which
+/// holds the arrows and OK while it shows.
 #[derive(Clone, PartialEq)]
 enum Capture {
     Pin(crate::stores::parental::Prompt),
     Editor,
+    GameCheck,
 }
 
 /// What takes the keys now, if anything (tracked).
@@ -99,6 +101,7 @@ fn capture(ui: nsh_core::prelude::Owner) -> Option<Capture> {
                 .is_some_and(|store| store.capturing())
                 .then_some(Capture::Editor)
         })
+        .or_else(|| crate::root::sports_watch::asking(ui).then_some(Capture::GameCheck))
 }
 
 /// What owns input, finer than the keymap's [`Context`]: the info card and
@@ -632,7 +635,20 @@ fn key_event(
     if key == RemoteKey::Back && phase == Phase::Down {
         crate::root::chrome::apply(ui, crate::root::chrome::ChromeCommand::BackGuardPressed);
     }
-    let captured = untracked(|| capture(ui));
+    // The "Is this…?" card holds the arrows, OK and Back; Ch±, Info, Menu
+    // and the number keys act as they do over any video.
+    let captured = untracked(|| capture(ui)).filter(|capture| {
+        *capture != Capture::GameCheck
+            || matches!(
+                key,
+                RemoteKey::Left
+                    | RemoteKey::Right
+                    | RemoteKey::Up
+                    | RemoteKey::Down
+                    | RemoteKey::Ok
+                    | RemoteKey::Back
+            )
+    });
     let session = nav.borrow_mut().session(captured.clone()).0;
     if key == RemoteKey::Back {
         let mut nav = nav.borrow_mut();
@@ -686,6 +702,19 @@ fn key_event(
                     if let Some(store) = ui.run(crate::stores::window::WindowSet::lookup).parental()
                     {
                         store.remote(key);
+                    }
+                } else if capture == Capture::GameCheck {
+                    // A key held as the card opened was cut short above
+                    // and does nothing until released: only a fresh press
+                    // reaches the card.
+                    let action = match key {
+                        RemoteKey::Left => Some(Action::MoveLeft),
+                        RemoteKey::Right => Some(Action::MoveRight),
+                        RemoteKey::Ok => Some(Action::Select),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        crate::root::sports_watch::key(ui, action);
                     }
                 } else if let Some(store) = ui
                     .run(crate::stores::window::WindowSet::lookup)
@@ -868,13 +897,12 @@ fn act_and_consume(
     repeat: bool,
     held: bool,
 ) {
-    let details =
-        || untracked(|| crate::wiring::navigation::top_overlay(ui)) == Some(Overlay::Description);
-    let before = details();
+    let before = details_on_top(ui);
     act(ui, key, press, action, repeat);
     if held
         && crate::root::chrome::is_alive(ui)
-        && (before != details() || matches!(action, Action::ShowDetails | Action::ShowRecent))
+        && (before != details_on_top(ui)
+            || matches!(action, Action::ShowDetails | Action::ShowRecent))
     {
         nav.borrow().consume(key);
     }
@@ -976,11 +1004,19 @@ fn closes_details(
     press: Press,
 ) -> bool {
     ctx == Context::Menu
-        && untracked(|| crate::wiring::navigation::top_overlay(ui)) == Some(Overlay::Description)
+        && details_on_top(ui)
         && untracked(|| crate::root::chrome::mode(ui)) == ViewMode::Fullscreen
         && [Context::Player, Context::Controls]
             .into_iter()
             .any(|over| keymap.resolve(over, key, press) == Some(Action::ShowDetails))
+}
+
+fn details_on_top(ui: nsh_core::prelude::Owner) -> bool {
+    match untracked(|| crate::wiring::navigation::top_overlay(ui)) {
+        Some(Overlay::Description) => true,
+        Some(Overlay::Menu) => crate::root::menu::is_sports_program_details(ui),
+        _ => false,
+    }
 }
 
 /// A key going down counts as use of the panels and the play bar on

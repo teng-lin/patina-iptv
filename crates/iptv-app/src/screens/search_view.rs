@@ -518,7 +518,7 @@ fn result_row(
         Some((ResultId::Sports(_), _)) => sports().map_or_else(String::new, |hit| {
             hit.watch
                 .map_or_else(
-                    || tr("No verified local channel"),
+                    || tr("Not on your channels"),
                     crate::kit::sports_words::watch_label,
                 )
                 .to_owned()

@@ -10,10 +10,11 @@ use iptv_library::{ChannelScope, OrganizationScope as Kind};
 use iptv_nav::Action;
 use iptv_presentation::lists::{Entry, ListId};
 use iptv_presentation::menu::{
-    GroupMenuEntry, GroupMenuKind, Heading, Menu, MenuItem, Origin, Row, Target, channel_menu,
-    group_offset_menu, group_options, program_menu,
+    GroupMenuEntry, GroupMenuKind, Heading, Menu, MenuItem, Origin, Row, SportsItem, Target,
+    channel_menu, group_offset_menu, group_options, program_menu,
 };
 use iptv_presentation::organization::{Mode, Scope};
+use iptv_presentation::sports::{Panel, PanelLine, PanelOutcome, PanelRows, PanelTag};
 use iptv_runtime::data::Playlist;
 use iptv_runtime::model::SourceId;
 use iptv_search::ChannelId;
@@ -29,6 +30,7 @@ use crate::stores::ports::{BoxFuture, NoticePort, StoreNotice, TaskPort};
 pub(crate) enum MenuRowKey {
     Action(MenuItem),
     Heading(Heading),
+    Info(u16),
 }
 
 /// Projected row rendered by `shell/menu_view.rs`.
@@ -42,6 +44,12 @@ pub(crate) struct MenuRowView {
     pub(crate) subtitle: String,
     pub(crate) wraps: bool,
     pub(crate) playlist_checked: Option<bool>,
+    /// A line of facts rather than an action or a section heading.
+    pub(crate) info: bool,
+    /// A channel number or a team's initials, in a well before the title.
+    pub(crate) well: Option<String>,
+    /// How sure the app is about a channel.
+    pub(crate) tag: Option<PanelTag>,
 }
 
 /// Projected panel state rendered by `shell/menu_view.rs`.
@@ -49,9 +57,31 @@ pub(crate) struct MenuRowView {
 pub(crate) struct MenuPanelView {
     pub(crate) open: bool,
     pub(crate) fixed_heading: Option<String>,
+    /// A smaller line above the heading (a game's league).
+    pub(crate) kicker: Option<String>,
     pub(crate) focus: Option<usize>,
     pub(crate) rows: Vec<MenuRowView>,
+    /// What OK does on the focused row, shown with a remote.
+    pub(crate) hint: Option<String>,
+    /// A visible Back for touch and pointer.
+    pub(crate) back: bool,
 }
+
+/// A panel row's text, found by the row it belongs to.
+fn panel_line<'a>(rows: &'a PanelRows, row: &Row) -> Option<&'a PanelLine> {
+    rows.rows
+        .iter()
+        .find(|(candidate, _)| match (candidate, row) {
+            (Row::Action { item: a, .. }, Row::Action { item: b, .. }) => a == b,
+            _ => candidate == row,
+        })
+        .map(|(_, line)| line)
+}
+
+/// Rows of a Sports panel, or none once its subject is gone.
+pub(crate) type SportsRowsReader = Rc<dyn Fn(&Panel) -> Option<PanelRows>>;
+/// Acts on a Sports panel's row.
+pub(crate) type SportsChooser = Rc<dyn Fn(&Panel, SportsItem) -> PanelOutcome>;
 
 /// Projected program description popover rendered by `shell/menu_view.rs`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,6 +232,10 @@ pub(crate) struct MenuHooks {
     pub(crate) open_custom_group_create: Rc<dyn Fn(SourceId)>,
     pub(crate) open_custom_group_copy: Rc<dyn Fn(SourceId, ChannelScope)>,
     pub(crate) organization_action: Rc<dyn Fn(MenuOrgAction)>,
+    pub(crate) sports_rows: SportsRowsReader,
+    pub(crate) sports_choose: SportsChooser,
+    /// Back closed a Sports panel (not a child panel).
+    pub(crate) sports_closed: Rc<dyn Fn()>,
 }
 
 fn main_window_only(item: MenuItem) -> bool {
@@ -314,6 +348,7 @@ fn label(item: MenuItem, favorite: bool, blocked: bool) -> &'static str {
         ResetEpgOffset => tr("Reset to zero"),
         SaveEpgOffset => tr("Save"),
         HideGroup => tr("Hide group"),
+        Sports(_) => "",
     }
 }
 
@@ -329,6 +364,15 @@ fn group_target(scope: Option<&(SourceId, Kind)>) -> Option<ParentalTarget> {
         kind: iptv_core::parental::ContentKind::Group,
         id,
     })
+}
+
+fn sports_heading(heading: Heading) -> &'static str {
+    match heading {
+        Heading::WhereToWatch => tr("Where to watch"),
+        Heading::NotSure => tr("Not sure which channel. These might be showing it"),
+        Heading::More => tr("More"),
+        Heading::PlaylistOrder | Heading::Program | Heading::Channel | Heading::Group => "",
+    }
 }
 
 fn heading_playlist(list: &ListId) -> Option<SourceId> {
@@ -527,7 +571,7 @@ impl MenuStore {
         let start = match target {
             Target::Program { start, .. } => *start,
             Target::Channel { program, .. } => program.start,
-            Target::Group(_) => return None,
+            Target::Group(_) | Target::Sports(_) => return None,
         };
         Some(Origin {
             channel: self.menu_channel(target)?,
@@ -905,6 +949,9 @@ impl MenuStore {
                 .menu_channel(&menu.target)
                 .map_or_else(String::new, |ch| schedule.channel_name(ch)),
             Heading::PlaylistOrder => tr("Playlist order").to_owned(),
+            Heading::WhereToWatch | Heading::NotSure | Heading::More => {
+                sports_heading(heading).to_owned()
+            }
             Heading::Group => menu
                 .list
                 .resolve(&*schedule)
@@ -1099,13 +1146,59 @@ impl MenuStore {
         ));
     }
 
+    /// Opens a Sports panel (a game, a bye week, a team's or a group's
+    /// options) as the context menu, focused on its first action.
+    pub(crate) fn open_sports(&self, panel: Panel, playing_context: bool) -> bool {
+        let Some(rows) = (self.hooks().sports_rows)(&panel) else {
+            return false;
+        };
+        self.description.set(None);
+        let mut menu = Menu::new(
+            rows.rows.into_iter().map(|(row, _)| row).collect(),
+            Target::Sports(panel),
+            ListId::All,
+        );
+        menu.playing_context = playing_context;
+        self.show_menu(menu);
+        true
+    }
+
+    /// Subscribes the caller to the open Sports panel's rows, so a change
+    /// in the hub (a reminder saved, a channel verified) re-syncs them.
+    pub(crate) fn track_sports(&self) {
+        let panel = self
+            .menu
+            .with_untracked(|menu| match &menu.as_ref()?.target {
+                Target::Sports(panel) => Some(panel.clone()),
+                _ => None,
+            });
+        if let Some(panel) = panel {
+            (self.hooks().sports_rows)(&panel);
+        }
+    }
+
+    /// The open Sports panel and whether it came from full-screen video.
+    pub(crate) fn sports_panel(&self) -> Option<(Panel, bool)> {
+        self.menu.with(|menu| {
+            let menu = menu.as_ref()?;
+            match &menu.target {
+                Target::Sports(panel) => Some((panel.clone(), menu.playing_context)),
+                _ => None,
+            }
+        })
+    }
+
     pub(crate) fn back(&self) {
         self.sync_rows();
         if let Some(parent) = self.menu.with(|menu| menu.as_ref()?.parent.clone()) {
             self.show_menu(*parent);
             return;
         }
+        let sports = self.sports_panel().is_some();
         self.close();
+        if sports {
+            (self.hooks().sports_closed)();
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -1218,6 +1311,11 @@ impl MenuStore {
             }
             Action::Back => self.back(),
             Action::ShowMenu => self.close(),
+            Action::ShowInfo | Action::ShowDetails
+                if matches!(self.sports_panel(), Some((Panel::Game { .. }, true))) =>
+            {
+                self.close();
+            }
             _ => {}
         }
     }
@@ -1233,7 +1331,8 @@ impl MenuStore {
             return;
         };
         let catalog = self.catalog();
-        let next = if self.menu_catalog.with(|opened| *opened == Some(catalog)) {
+        let sports = matches!(menu.target, Target::Sports(_));
+        let next = if sports || self.menu_catalog.with(|opened| *opened == Some(catalog)) {
             self.refresh_menu(menu.clone())
         } else {
             None
@@ -1256,6 +1355,10 @@ impl MenuStore {
     }
 
     fn current_rows(&self, menu: &Menu) -> Option<Vec<Row>> {
+        if let Target::Sports(panel) = &menu.target {
+            let rows = (self.hooks().sports_rows)(panel)?;
+            return Some(rows.rows.into_iter().map(|(row, _)| row).collect());
+        }
         let schedule = self.port().schedule();
         let list = &menu.list;
         match menu.target {
@@ -1278,6 +1381,7 @@ impl MenuStore {
                     GroupMenuKind::Options(_) | GroupMenuKind::PlaylistOrder(_) => None,
                 }
             }
+            Target::Sports(_) => None,
             Target::Program { start, .. } => {
                 let origin = self.program_origin(&menu.target)?;
                 let program = origin_program(&*schedule, origin);
@@ -1322,10 +1426,16 @@ impl MenuStore {
                 return MenuPanelView {
                     open: false,
                     fixed_heading: None,
+                    kicker: None,
                     focus: None,
                     rows: Vec::new(),
+                    hint: None,
+                    back: false,
                 };
             };
+            if let Target::Sports(panel) = &menu.target {
+                return self.sports_view(menu, panel);
+            }
             let fixed_heading = if menu.rows.first() == Some(&Row::Heading(Heading::PlaylistOrder))
             {
                 None
@@ -1333,7 +1443,7 @@ impl MenuStore {
                 match menu.target {
                     Target::Channel { .. } => Some(self.heading_text(menu, Heading::Channel)),
                     Target::Group(_) => Some(self.heading_text(menu, Heading::Group)),
-                    Target::Program { .. } => None,
+                    Target::Program { .. } | Target::Sports(_) => None,
                 }
             };
             let playlists = if self.is_playlist_menu(menu) {
@@ -1356,6 +1466,22 @@ impl MenuStore {
                         subtitle: String::new(),
                         wraps: false,
                         playlist_checked: None,
+                        info: false,
+                        well: None,
+                        tag: None,
+                    },
+                    Row::Info(index) => MenuRowView {
+                        key: MenuRowKey::Info(index),
+                        item: None,
+                        is_heading: false,
+                        enabled: false,
+                        title: String::new(),
+                        subtitle: String::new(),
+                        wraps: false,
+                        playlist_checked: None,
+                        info: true,
+                        well: None,
+                        tag: None,
                     },
                     Row::Action { item, enabled } => {
                         let (title, playlist_checked) = if let MenuItem::TogglePlaylist(id) = item {
@@ -1416,6 +1542,9 @@ impl MenuStore {
                             subtitle,
                             wraps,
                             playlist_checked,
+                            info: false,
+                            well: None,
+                            tag: None,
                         }
                     }
                 })
@@ -1423,10 +1552,71 @@ impl MenuStore {
             MenuPanelView {
                 open: true,
                 fixed_heading,
+                kicker: None,
                 focus: Some(menu.focus),
                 rows,
+                hint: None,
+                back: false,
             }
         })
+    }
+
+    /// A Sports panel's rows, with the text its source supplies.
+    fn sports_view(&self, menu: &Menu, panel: &Panel) -> MenuPanelView {
+        let source = (self.hooks().sports_rows)(panel).unwrap_or_default();
+        let rows: Vec<_> = menu
+            .rows
+            .iter()
+            .map(|row| {
+                let line = panel_line(&source, row).cloned().unwrap_or_default();
+                let (key, item, is_heading, enabled, title) = match *row {
+                    Row::Heading(heading) => (
+                        MenuRowKey::Heading(heading),
+                        None,
+                        true,
+                        false,
+                        sports_heading(heading).to_owned(),
+                    ),
+                    Row::Info(index) => (MenuRowKey::Info(index), None, false, false, line.title),
+                    Row::Action { item, enabled } => (
+                        MenuRowKey::Action(item),
+                        Some(item),
+                        false,
+                        enabled,
+                        line.title,
+                    ),
+                };
+                MenuRowView {
+                    key,
+                    item,
+                    is_heading,
+                    enabled,
+                    title,
+                    subtitle: line.subtitle,
+                    wraps: line.wraps || matches!(row, Row::Heading(Heading::NotSure)),
+                    playlist_checked: None,
+                    info: matches!(row, Row::Info(_)),
+                    well: line.well,
+                    tag: line.tag,
+                }
+            })
+            .collect();
+        let hint = menu
+            .rows
+            .get(menu.focus)
+            .filter(|row| matches!(row, Row::Action { enabled: true, .. }))
+            .and_then(|row| panel_line(&source, row))
+            .and_then(|line| line.hint.clone())
+            .unwrap_or_else(|| tr("OK to choose · Back to close").to_owned());
+        MenuPanelView {
+            open: true,
+            fixed_heading: Some(source.title),
+            kicker: (!source.kicker.is_empty()).then_some(source.kicker),
+            focus: Some(menu.focus),
+            rows,
+            hint: Some(hint),
+            back: true,
+        }
     }
 
     pub(crate) fn description_view(&self) -> Option<DescriptionView> {
@@ -1454,6 +1644,10 @@ impl MenuStore {
 
     pub(crate) fn perform(&self, item: MenuItem) {
         self.sync_rows();
+        if let Some((panel, _)) = self.sports_panel() {
+            self.perform_sports(panel, item);
+            return;
+        }
         let Some((target, list, offset, playing_context)) = self.menu.with(|menu| {
             let menu = menu.as_ref()?;
             menu.rows
@@ -1573,6 +1767,46 @@ impl MenuStore {
             playing_context,
             parent,
         );
+    }
+
+    fn perform_sports(&self, panel: Panel, item: MenuItem) {
+        let MenuItem::Sports(choice) = item else {
+            return;
+        };
+        let offered = self.menu.with(|menu| {
+            menu.as_ref().is_some_and(|menu| {
+                menu.rows.contains(&Row::Action {
+                    item,
+                    enabled: true,
+                })
+            })
+        });
+        if !offered {
+            return;
+        }
+        self.menu.update(|menu| {
+            if let Some(menu) = menu {
+                menu.focus_on(item);
+            }
+        });
+        let parent = self.menu.get_untracked();
+        match (self.hooks().sports_choose)(&panel, choice) {
+            PanelOutcome::Close => self.close_silent(),
+            PanelOutcome::Stay => self.sync_rows(),
+            PanelOutcome::Back => self.back(),
+            PanelOutcome::Open(next) => {
+                let Some(rows) = (self.hooks().sports_rows)(&next) else {
+                    return;
+                };
+                let mut menu = Menu::new(
+                    rows.rows.into_iter().map(|(row, _)| row).collect(),
+                    Target::Sports(next),
+                    ListId::All,
+                );
+                menu.parent = parent.map(Box::new);
+                self.show_menu(menu);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

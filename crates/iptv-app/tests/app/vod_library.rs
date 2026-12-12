@@ -371,7 +371,7 @@ fn sports_stays_on_both_catalog_rails_and_right_reopens_it_from_live_tv() {
 
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", Duration::from_secs(5)));
-    let selected = "id:navigation-rail >> role:tab[Sports]";
+    let selected = "id:navigation-rail >> role:tab[Sports hub]";
     step(app.wait_for(selected));
     assert!(is_selected(&app, selected));
     step(app.press_key("right"));

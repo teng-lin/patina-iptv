@@ -89,7 +89,10 @@ mod organization;
 
 pub use guide_checks::GuideWork;
 pub(crate) mod state;
-pub use events::{RuntimeEvent, ScheduleCause};
+pub use events::ScheduleCause;
+
+/// Application results, including the verified Sports kickoff payload, sent to the shell.
+pub type RuntimeEvent = events::RuntimeEvent<sports::Kickoff>;
 
 use iptv_core::guide::Schedule;
 use iptv_epg::GuideStore;
@@ -542,6 +545,16 @@ impl HostHandle {
                 .wizard_reports_delivered
                 .load(std::sync::atomic::Ordering::Relaxed)
         })
+    }
+
+    /// Queue a test barrier ahead of the next analysis request.
+    #[cfg(feature = "test-support")]
+    pub fn hold_analysis(
+        &self,
+    ) -> Option<(std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>)> {
+        self.0
+            .upgrade()
+            .map(|service| service.accept().hold_analysis())
     }
 
     /// Pause a FIFO writer job; the returned gate acknowledges actual entry.

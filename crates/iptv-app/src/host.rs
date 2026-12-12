@@ -30,6 +30,15 @@ pub(crate) use web::*;
 
 use iptv_core::capabilities::{Host, Platform};
 
+pub(crate) async fn open_notification_settings() {
+    #[cfg(target_os = "android")]
+    if native::notification_settings::open() {
+        return;
+    }
+    // Hosts with an app settings page can always offer it as a fallback.
+    let _ = nsh_core::prelude::open_app_settings().await;
+}
+
 pub(crate) fn sports_supported() -> bool {
     !is_tui_mode() && (DESKTOP || ANDROID || IPAD)
 }

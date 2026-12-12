@@ -15,6 +15,7 @@ use nsh_core::element::desktop::WindowRef;
 use nsh_core::prelude::*;
 
 use crate::Playback;
+use iptv_presentation::sports::watching::{GameOnScreen, LiveGames};
 
 /// Host clock and timeout port for [`PlayBarStore`].
 pub(crate) trait PlayBarPort {
@@ -51,8 +52,12 @@ pub(crate) enum PlayBarCommand {
 }
 
 /// What the strip's OK asks of the app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StripPick {
+    /// The Sports hub, the video in its preview.
+    Hub,
+    /// That live game, through the game's one path to play.
+    Game(iptv_core::sports::EventKey),
     /// The guide over the video.
     Guide,
     /// That channel, live.
@@ -131,8 +136,12 @@ pub(crate) struct PlayBarHooks {
     pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
     /// The recently watched live channels, newest first (the runtime's).
     pub(crate) recent_channels: Rc<dyn Fn() -> Vec<usize>>,
+    /// The strip's live games section, while a game is live (Sports).
+    pub(crate) live_games: Rc<dyn Fn() -> Option<LiveGames>>,
+    /// The game on screen, for the bar's top line.
+    pub(crate) game: Rc<dyn Fn() -> Option<GameOnScreen>>,
     /// Does what OK on the strip picked; the strip has closed for a
-    /// channel or the guide.
+    /// channel, a game, the hub or the guide.
     pub(crate) strip_picked: Rc<dyn Fn(StripPick)>,
 }
 
@@ -207,10 +216,42 @@ impl PlayBarStore {
         (entries, !history.is_empty())
     }
 
-    /// The strip's channels by key and whether Clear can act.
+    /// The strip's live games section, while a live channel plays and a
+    /// game is live.
+    pub(crate) fn strip_games(self) -> Option<LiveGames> {
+        let hooks = self.hooks();
+        if (hooks.playback_kind)() != Playback::Live || (hooks.on_demand_active)() {
+            return None;
+        }
+        (hooks.live_games)()
+    }
+
+    /// The strip's games and channels by key and whether Clear can act.
     pub(crate) fn strip_row(self) -> Row {
         let (entries, history) = self.strip_list();
-        Row::new(entries.into_iter().map(|(_, key)| key).collect(), history)
+        Self::row_of(&entries, history, self.strip_games().as_ref())
+    }
+
+    fn row_of(entries: &[(usize, String)], history: bool, games: Option<&LiveGames>) -> Row {
+        let row = Row::new(
+            entries.iter().map(|(_, key)| key.clone()).collect(),
+            history,
+        );
+        match games {
+            Some(games) => row.with_games(
+                games
+                    .games
+                    .iter()
+                    .map(|game| game.event.0.clone())
+                    .collect(),
+                games
+                    .games
+                    .iter()
+                    .find(|game| game.playing)
+                    .map(|game| game.event.0.clone()),
+            ),
+            None => row,
+        }
     }
 
     /// Whether the strip shows in the bar's place.
@@ -322,10 +363,8 @@ impl PlayBarStore {
     /// when one was pressed. A channel or the guide closes it.
     fn pick_strip(self, item: Option<Item>) {
         let (entries, history) = untracked(|| self.strip_list());
-        let row = Row::new(
-            entries.iter().map(|(_, key)| key.clone()).collect(),
-            history,
-        );
+        let games = untracked(|| self.strip_games());
+        let row = Self::row_of(&entries, history, games.as_ref());
         let Some(mut strip) = self.strip.get_untracked() else {
             return;
         };
@@ -338,6 +377,13 @@ impl PlayBarStore {
             None => strip.pick(&row),
         };
         let picked = match pick {
+            Some(Pick::Hub) => StripPick::Hub,
+            Some(Pick::Game(at)) => {
+                let Some(game) = games.and_then(|games| games.games.into_iter().nth(at)) else {
+                    return;
+                };
+                StripPick::Game(game.event)
+            }
             Some(Pick::Guide) => StripPick::Guide,
             Some(Pick::Channel(at)) => StripPick::Channel(entries[at].0),
             Some(Pick::Clear) => StripPick::Clear,
@@ -484,10 +530,7 @@ mod tests {
             layer_accessibility_hidden: Rc::new(|| false),
             back_destination: Rc::new(|| BackDestination::Guide),
             hide_panels: Rc::new(|| {}),
-            layout: Rc::new(|| Layout {
-                row: Vec::new(),
-                more: Vec::new(),
-            }),
+            layout: Rc::new(Layout::default),
             show_timeline: Rc::new(|| false),
             control_shown: Rc::new(|_| false),
             control_enabled: Rc::new(|_| false),
@@ -539,6 +582,8 @@ mod tests {
             tile_number: Rc::new(|_| 0),
             channel_name: Rc::new(|_| String::new()),
             recent_channels: Rc::new(Vec::new),
+            live_games: Rc::new(|| None),
+            game: Rc::new(|| None),
             strip_picked: Rc::new(|_| {}),
         }
     }

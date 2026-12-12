@@ -14,7 +14,9 @@ use iptv_core::sports::{AiringKind, Event, EventKey, Interval, LeagueKey, TeamKe
 use iptv_import::CancelToken;
 use iptv_library::SourceId;
 
-use super::backtest::{self, BacktestClaim, BacktestSchedule, KICKOFF_TOLERANCE_SECS};
+use super::backtest::{
+    self, BacktestClaim, BacktestSchedule, HALF_HOUR_SECS, KICKOFF_TOLERANCE_SECS,
+};
 use super::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
 };
@@ -246,7 +248,7 @@ fn report_rows(
         let evidence = guide_evidence(store, &query, window, now, &retrieval)?;
         let mut claims: BTreeMap<Option<LeagueKey>, Vec<Claim>> = BTreeMap::new();
         for airing in &evidence.airings {
-            if airing.from >= window.start().saturating_sub(KICKOFF_TOLERANCE_SECS)
+            if airing.from >= window.start().saturating_sub(HALF_HOUR_SECS)
                 && airing.fresh_until.is_some_and(|until| now < until)
                 && let Some(claim) = claim_for(&profile, airing, &retrieval)
             {

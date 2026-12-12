@@ -39,6 +39,12 @@ pub(crate) fn phone() -> bool {
         .map_or_else(idiom_phone, |form| form == FormFactor::Phone)
 }
 
+/// Android's report includes Leanback hosts whose UI mode is not television.
+pub(crate) fn tv() -> bool {
+    crate::wiring::device::reported_android_form()
+        .map_or_else(|| idiom() == Idiom::Tv, |form| form == FormFactor::Tv)
+}
+
 fn idiom_phone() -> bool {
     // NSH reads the idiom untracked. Subscribe to the viewport for iOS
     // and headless Android layout fixtures.
@@ -110,7 +116,7 @@ impl Scale {
 
     /// Text size, independent of geometry and responsive window scaling.
     pub fn text_px(self, size: f32) -> Points {
-        px(self.of(size) * crate::wiring::settings::font_factor())
+        font_px(self.of(size))
     }
 
     /// Modal/card height scaled with the user's text factor when enlarged.
@@ -142,11 +148,26 @@ impl Default for Scale {
     }
 }
 
+/// Text size for controls whose geometry does not follow the guide scale.
+pub(crate) fn font_px(size: f32) -> Points {
+    px(size * crate::wiring::settings::font_factor())
+}
+
 /// `size` (points) grown with the text factor while text draws larger
 /// than by default (the app's text size, the system's font scale): the
 /// room a fixed box keeps for its lines (reactive).
 pub(crate) fn text_room(size: f32) -> f32 {
     size * crate::wiring::settings::text_factor().max(1.0)
+}
+
+/// Keep hints at body size on TV after applying the guide scale.
+pub(crate) fn tv_hint_size(size: Points) -> Points {
+    if tv() {
+        let body = crate::kit::fonts::HEADER_BODY * crate::wiring::settings::font_factor();
+        px(size.0.max(body))
+    } else {
+        size
+    }
 }
 
 #[cfg(test)]

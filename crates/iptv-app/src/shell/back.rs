@@ -284,6 +284,11 @@ pub(crate) fn go_back(ui: nsh_core::prelude::Owner) -> bool {
                 crate::root::multiview::picker_key(ui, iptv_nav::Action::Back);
                 true
             }
+            // The "Is this…?" card over a game hides; its corner tag stays.
+            _ if top.is_none() && crate::root::sports_watch::asking(ui) => {
+                crate::root::sports_watch::hide(ui);
+                true
+            }
             // The notice before a frame-rate switch is canceled, or a
             // switch made moments ago reverted: the video stays.
             _ if top.is_none()

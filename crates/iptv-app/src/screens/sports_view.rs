@@ -1,10 +1,9 @@
 //! The Sports destination uses the normal window's video rectangle and guide style.
 
 mod agenda;
-mod drawer;
 mod timeline;
 
-use iptv_core::sports::{Event, WatchOption};
+use iptv_core::sports::Event;
 use iptv_presentation::browse::RailItem;
 use iptv_presentation::sports::{GroupKey, Scores};
 use nsh_core::element::ImageSrc;
@@ -12,7 +11,7 @@ use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
 use crate::kit::fonts::{HEADER_TIMES, HEADER_TITLE, LIST_ITEM, MEDIUM, SANS};
-use crate::kit::i18n::{tr, trf};
+use crate::kit::i18n::tr;
 use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
@@ -47,12 +46,8 @@ pub(crate) fn layer(
     covered: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let size = Scale::new();
-    let modal = computed(move || {
-        matches!(
-            store.pane(),
-            Pane::Details(..) | Pane::Options(..) | Pane::StartOver(..) | Pane::FixtureConsent(_)
-        )
-    });
+    let modal =
+        computed(move || matches!(store.pane(), Pane::StartOver(..) | Pane::FixtureConsent(_)));
     view()
         .test_id("sports-screen")
         .absolute()
@@ -352,19 +347,9 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             secondary(size, move || {
                 focused.with(|event| {
                     event.as_ref().map_or_else(String::new, |event| {
-                        if store.schedule_only(&event.key) {
-                            return tr("Schedule only · No verified local channel").to_owned();
-                        }
-                        let choices = store.choices(&event.key);
-                        choices.first().map_or_else(
-                            || tr("No verified local channel").to_owned(),
-                            |choice| {
-                                format!(
-                                    "{} · {}",
-                                    channel_name(store, &choice.option),
-                                    watch_label(choice.option.status)
-                                )
-                            },
+                        store.first_channel(&event.key).map_or_else(
+                            || tr("Not on your channels").to_owned(),
+                            |(channel, status)| format!("{channel} · {}", watch_label(status)),
                         )
                     })
                 })
@@ -499,14 +484,11 @@ fn empty(store: SportsStore, size: Scale) -> View {
 }
 
 fn dialog(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
-    let drawer = computed(move || matches!(store.pane(), Pane::Details(..) | Pane::Options(..)));
-    view().test_id("sports-dialog").absolute().inset_0().child(
-        when(
-            move || drawer.get(),
-            move || drawer::layer(store, kit, touch, size),
-        )
-        .otherwise(move || confirmation(store, kit, touch, size)),
-    )
+    view()
+        .test_id("sports-dialog")
+        .absolute()
+        .inset_0()
+        .child(confirmation(store, kit, touch, size))
 }
 
 fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> impl IntoElement {
@@ -681,12 +663,7 @@ fn secondary(size: Scale, label: impl Fn() -> String + 'static) -> Text {
 }
 
 pub(super) fn group_label(group: &GroupKey) -> String {
-    match group {
-        GroupKey::Today => tr("Today").to_owned(),
-        GroupKey::Following => tr("Favorites").to_owned(),
-        GroupKey::League(league) => league_name(league).to_owned(),
-        GroupKey::Edition(edition) => edition.clone(),
-    }
+    crate::kit::sports_words::group_label(group)
 }
 
 fn display_title(store: SportsStore, event: &Event) -> String {
@@ -711,23 +688,4 @@ fn control_label(control: &SportsControl, store: SportsStore) -> String {
         SportsControl::Next(_) => tr("Next game"),
     }
     .to_owned()
-}
-
-/// A lineup's free-form labels can include scores or game progress.
-fn channel_name(store: SportsStore, option: &WatchOption) -> String {
-    if store.scores() == Scores::Visible {
-        option.name.clone()
-    } else {
-        let choices = store.choices(&option.event);
-        let number = choices.iter().position(|choice| &choice.option == option);
-        number.map_or_else(
-            || tr("Local feed").to_owned(),
-            |index| {
-                trf(
-                    "Local feed {number}",
-                    &[("number", ((index + 1) as u32).into())],
-                )
-            },
-        )
-    }
 }

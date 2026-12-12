@@ -42,6 +42,7 @@ const GROUP_GAP: f32 = 6.0;
 /// The gap between a group's buttons.
 const BUTTON_GAP: f32 = 2.0;
 const VOLUME_WIDTH: f32 = 96.0;
+const LIVE_GAMES_LABEL_SIZE: f32 = 16.0;
 
 /// Whether the device has a pointer for the bar: anything but a TV (its
 /// remote has the panels) and a terminal.
@@ -113,9 +114,20 @@ fn group_gap() -> f32 {
     }
 }
 
-pub(crate) fn measures() -> Measures {
+pub(crate) fn measures(label_live_games: bool) -> Measures {
+    let button = target();
+    let live_games_extra = if label_live_games {
+        let size = crate::kit::scale::text_room(LIVE_GAMES_LABEL_SIZE);
+        let font = crate::kit::fonts::roboto_font(size);
+        let width = measure_text(&font, control_label_tr(Control::LiveGames)).0;
+        // Match the button's text metrics and leave room for the focus ring.
+        (width.ceil() + 24.0 - button).max(1.0)
+    } else {
+        0.0
+    };
     Measures {
-        button: target(),
+        button,
+        live_games_extra,
         volume: VOLUME_WIDTH,
         button_gap: BUTTON_GAP,
         group_gap: group_gap(),
@@ -145,6 +157,7 @@ pub(crate) fn control_label(control: Control) -> &'static str {
         Control::Pip => crate::kit::i18n::key("Picture in picture"),
         Control::NewWindow => crate::kit::i18n::key("New window"),
         Control::Guide => crate::kit::i18n::key("TV guide"),
+        Control::LiveGames => crate::kit::i18n::key("Live games"),
         Control::Search => crate::kit::i18n::key("Search"),
         Control::Fullscreen => crate::kit::i18n::key("Full screen"),
         Control::Timeline => crate::kit::i18n::key("Playback position"),
@@ -178,6 +191,7 @@ fn control_id(control: Control) -> &'static str {
         Control::Pip => "play-bar-pip",
         Control::NewWindow => "play-bar-new-window",
         Control::Guide => "play-bar-guide",
+        Control::LiveGames => "play-bar-live-games",
         Control::Search => "play-bar-search",
         Control::Fullscreen => "play-bar-fullscreen",
         Control::Timeline => "play-bar-seek",
@@ -374,7 +388,16 @@ fn bar_now(store: PlayBarStore, kit: Kit, touch: TouchHook) -> impl IntoElement 
 
 /// An icon button shared by touch, pointer and D-pad. Admission and actions
 /// are resolved from the same stable identity on every input path.
-fn button(store: PlayBarStore, kit: Kit, touch: TouchHook, control: Control, size: f32) -> View {
+fn button(
+    store: PlayBarStore,
+    kit: Kit,
+    touch: TouchHook,
+    control: Control,
+    layout: Memo<Layout>,
+) -> View {
+    let size = target();
+    let label_live_games =
+        move || control == Control::LiveGames && layout.with(|l| l.label_live_games);
     let hooks = store.hooks();
     // Apple's own button lies over Patina's AirPlay icon and takes its
     // clicks and its screen reader focus (`screens::airplay::overlay`).
@@ -432,7 +455,7 @@ fn button(store: PlayBarStore, kit: Kit, touch: TouchHook, control: Control, siz
             ..Default::default()
         })
         .flex_shrink_0()
-        .w(px(size))
+        .w(move || px(measures(label_live_games()).control(control)))
         .h(px(size))
         .rounded(px(size / 2.0))
         .border(px(2.0))
@@ -472,26 +495,41 @@ fn button(store: PlayBarStore, kit: Kit, touch: TouchHook, control: Control, siz
             }
             activate_hook(control, target_window.clone());
         })
-        .child(
-            svg(move || icons::src(icon(store, control, icon_window.as_ref())))
-                .size(px(size * 0.55))
-                .text_color(move || {
-                    tint(
-                        if control == Control::Record && recording_active_color() {
-                            crate::theme::RECORDING
-                        } else if destination_active(store, control) {
-                            kit.with_theme(|t| t.accent.light)
-                        } else {
-                            WHITE
-                        },
-                        if control_enabled(control) {
-                            0xFF
-                        } else {
-                            TEXT_DISABLED_ALPHA
-                        },
-                    )
-                }),
-        );
+        .child(when(label_live_games, move || {
+            text(move || control_label_tr(Control::LiveGames))
+                .test_id("play-bar-live-games-label")
+                .number_of_lines(1)
+                .font_family(crate::kit::fonts::SANS)
+                .text_size(move || crate::kit::scale::font_px(LIVE_GAMES_LABEL_SIZE))
+                .text_color(rgb(WHITE))
+                .accessible(false)
+        }))
+        .child(when(
+            move || !label_live_games(),
+            move || {
+                let recording_active_color = recording_active_color.clone();
+                let control_enabled = control_enabled.clone();
+                let icon_window = icon_window.clone();
+                svg(move || icons::src(icon(store, control, icon_window.as_ref())))
+                    .size(px(size * 0.55))
+                    .text_color(move || {
+                        tint(
+                            if control == Control::Record && recording_active_color() {
+                                crate::theme::RECORDING
+                            } else if destination_active(store, control) {
+                                kit.with_theme(|t| t.accent.light)
+                            } else {
+                                WHITE
+                            },
+                            if control_enabled(control) {
+                                0xFF
+                            } else {
+                                TEXT_DISABLED_ALPHA
+                            },
+                        )
+                    })
+            },
+        ));
     if control == Control::PlayPause {
         button.bg(tint(WHITE, RESTING_ALPHA * 2))
     } else if apple_picker {
@@ -548,11 +586,9 @@ fn side(
                 .all(|group| group.iter().any(|c| l.row.contains(c)))
         })
     };
-    let side = view()
-        .flex_row()
-        .items_center()
-        .flex_1()
-        .min_w(move || px(controls.with(|l| measures().side(leading, trailing, &l.row))));
+    let side = view().flex_row().items_center().flex_1().min_w(move || {
+        px(controls.with(|l| measures(l.label_live_games).side(leading, trailing, &l.row)))
+    });
     match edge {
         Edge::Leading => side.justify_start(),
         Edge::Trailing => side.justify_end(),
@@ -586,7 +622,7 @@ fn group(
                     if c == Control::Volume {
                         return volume(store);
                     }
-                    button(store, kit, touch, c, target())
+                    button(store, kit, touch, c, controls)
                 },
             )
         }))
@@ -605,6 +641,7 @@ fn icon(
         Control::Channels => Icon::ChannelList,
         Control::Search => Icon::Search,
         Control::Guide => Icon::Guide,
+        Control::LiveGames => Icon::LiveGames,
         Control::PreviousChannel => Icon::ChannelPrevious,
         Control::Rewind => Icon::Rewind,
         Control::PlayPause if (hooks.cast_paused)() || (hooks.play_again)() => Icon::Play,

@@ -26,6 +26,9 @@ use crate::stores::window::WindowSet;
 pub(crate) struct LiveTuneEpoch {
     owner: Owner,
     epoch: Stored<u64>,
+    /// The ticket of the tune the current one continues (itself, unless it
+    /// resumed after a PIN or a capacity wait).
+    origin: Stored<u64>,
     pub(crate) surface: usize,
 }
 
@@ -34,6 +37,7 @@ impl LiveTuneEpoch {
         Self {
             owner: Owner::current(),
             epoch: stored(0),
+            origin: stored(0),
             surface,
         }
     }
@@ -48,6 +52,19 @@ impl LiveTuneEpoch {
     }
 
     pub(crate) fn advance(self) -> u64 {
+        let ticket = self.next();
+        self.origin.try_with(|origin| *origin = ticket);
+        ticket
+    }
+
+    /// [`advance`](Self::advance) within a tune already begun (its
+    /// admission, or resuming after its PIN or a capacity wait): it keeps
+    /// that tune's origin.
+    fn resume(self) -> u64 {
+        self.next()
+    }
+
+    fn next(self) -> u64 {
         if !self.owner.is_live() {
             return 0;
         }
@@ -57,6 +74,22 @@ impl LiveTuneEpoch {
                 *epoch
             })
             .unwrap_or(0)
+    }
+
+    /// Whether the newest tune is `ticket`'s, or resumes it.
+    pub(crate) fn continues(self, ticket: u64) -> bool {
+        ticket != 0
+            && self.owner.is_live()
+            && self.origin.try_with(|origin| *origin) == Some(ticket)
+    }
+
+    /// The ticket of the tune under way on this surface, which its
+    /// admission and resumptions continue (0 before any).
+    pub(crate) fn origin(self) -> u64 {
+        if !self.owner.is_live() {
+            return 0;
+        }
+        self.origin.try_with(|origin| *origin).unwrap_or(0)
     }
 
     pub(crate) fn is_current(self, ticket: u64) -> bool {
@@ -152,9 +185,27 @@ pub(crate) fn tune_with_grant(
     group: TuneGroup,
     can_wait: bool,
 ) {
+    tune_from(ui, channel, playback, grant, group, can_wait, false);
+}
+
+/// [`tune_with_grant`]; `resumed`: the same tune going on after its PIN or
+/// a capacity wait, not a new one.
+fn tune_from(
+    ui: nsh_core::prelude::Owner,
+    channel: usize,
+    playback: Playback,
+    grant: Option<VerifiedGrant>,
+    group: TuneGroup,
+    can_wait: bool,
+    resumed: bool,
+) {
     crate::root::sports_tune::cancel(ui);
     if let Some(epoch) = LiveTuneEpoch::of(ui) {
-        epoch.advance();
+        if resumed {
+            epoch.resume();
+        } else {
+            epoch.advance();
+        }
     }
     let Some(surface) = crate::root::player::surface(ui) else {
         return;
@@ -346,7 +397,8 @@ pub(crate) fn admit_and_reserve_for_play(
     can_wait: bool,
 ) -> PlayAdmission {
     let tune_epoch = LiveTuneEpoch::of(ui);
-    let ticket = tune_epoch.map(LiveTuneEpoch::advance).unwrap_or(0);
+    // Part of the tune that called it: a new ticket, the same origin.
+    let ticket = tune_epoch.map(LiveTuneEpoch::resume).unwrap_or(0);
     let owner = crate::wiring::runtime_owner::runtime();
     let target = live_target(ui, channel);
 
@@ -369,7 +421,7 @@ pub(crate) fn admit_and_reserve_for_play(
                         if tune_epoch.is_some_and(|epoch| epoch.is_current(ticket))
                             && let Some(channel) = owner.schedule().find_channel(&channel_key)
                         {
-                            ui.run(|| tune_with_grant(ui, channel, playback, grant, group, false));
+                            ui.run(|| tune_from(ui, channel, playback, grant, group, false, true));
                         }
                     });
                     return PlayAdmission::Pending;
@@ -453,7 +505,7 @@ fn prompt_for_tune(
                     if let Some((channel, playback)) =
                         pending.remap(&*crate::wiring::runtime_owner::schedule())
                     {
-                        tune_with_grant(ui, channel, playback, grant, TuneGroup::Current, true);
+                        tune_from(ui, channel, playback, grant, TuneGroup::Current, true, true);
                     } else {
                         crate::kit::toast::notify(crate::kit::i18n::tr(
                             "Guide time changed. Choose the program again.",
@@ -479,7 +531,7 @@ fn prompt_for_tune(
                     return;
                 };
                 if surface == window_surface {
-                    tune_with_grant(ui, channel, playback, grant, group, true);
+                    tune_from(ui, channel, playback, grant, group, true, true);
                 } else {
                     crate::playback::player::start_surface_with_grant(ui, surface, channel, grant);
                 }
@@ -661,6 +713,28 @@ mod tests {
         fn set_blocked(&self, _target: Target, _blocked: bool) -> BoxFuture<Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    /// A tune's admission and its resumption after a PIN or a capacity wait
+    /// continue it; only a new tune ends it.
+    #[test]
+    fn live_tune_epoch_continues_a_tune_through_its_admission_and_pin() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (_owner, epoch) = create_root(|| LiveTuneEpoch::new(0));
+        let tune = epoch.advance();
+        let admission = epoch.resume();
+        assert_eq!(epoch.origin(), tune);
+        assert!(epoch.continues(tune));
+        assert!(!epoch.is_current(tune));
+        let after_pin = epoch.resume();
+        epoch.resume();
+        assert!(epoch.continues(tune));
+        assert!(!epoch.is_current(admission) && !epoch.is_current(after_pin));
+        let newer = epoch.advance();
+        assert!(!epoch.continues(tune));
+        assert!(epoch.continues(newer));
+        assert!(!epoch.continues(0));
     }
 
     #[test]

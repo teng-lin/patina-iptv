@@ -86,6 +86,7 @@ pub(crate) enum MainHealthFact {
 pub(crate) struct PanelsHooks {
     pub(crate) mode: Rc<dyn Fn() -> ViewMode>,
     pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
+    pub(crate) live_games_hold: Rc<dyn Fn() -> bool>,
     pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
     pub(crate) seek_keys_choice: Rc<dyn Fn() -> &'static str>,
     pub(crate) multiview_open: Rc<dyn Fn() -> bool>,
@@ -128,6 +129,8 @@ pub(crate) struct PanelsHooks {
     pub(crate) channel_name: Rc<dyn Fn(usize) -> String>,
     pub(crate) takes_swipes: Rc<dyn Fn() -> bool>,
     pub(crate) touch_zap_apply: Rc<dyn Fn(SwipeOutcome, f32)>,
+    /// The game on screen (Sports), for the card and the banner.
+    pub(crate) game: Rc<dyn Fn() -> Option<iptv_presentation::sports::watching::GameOnScreen>>,
 }
 
 /// Per-window store for OSD panels, swipe preview, and channel-number digits.
@@ -377,6 +380,7 @@ mod tests {
         PanelsHooks {
             mode: Rc::new(|| ViewMode::Fullscreen),
             keys_shown: Rc::new(|| false),
+            live_games_hold: Rc::new(|| false),
             any_overlay_open: Rc::new(|| false),
             seek_keys_choice: Rc::new(|| ""),
             multiview_open: Rc::new(|| false),
@@ -424,6 +428,7 @@ mod tests {
             channel_name: Rc::new(|_| String::new()),
             takes_swipes: Rc::new(|| false),
             touch_zap_apply: Rc::new(|_, _| {}),
+            game: Rc::new(|| None),
         }
     }
 

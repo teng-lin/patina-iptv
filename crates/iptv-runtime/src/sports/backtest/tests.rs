@@ -282,6 +282,38 @@ fn computes_exclusive_rule_outcomes_and_distinct_source_coverage() {
     );
 }
 
+/// Both directions of the half-hour tolerance: a 12:00 listing explains a
+/// 12:25 kickoff; a 12:27 kickoff is only counted where a listing from
+/// 12:00 on could be seen, and a 12:00 one from 11:45 on.
+#[test]
+fn the_half_hour_tolerance_bounds_both_directions() {
+    let noon = 1_765_540_800;
+    assert_eq!(noon % 1_800, 0);
+    let wide = Interval::new(noon - 3_600, noon + 3_600).unwrap();
+    assert_eq!(
+        super::covered_tolerance(wide, noon),
+        Some((noon - 15 * 60, noon + 30 * 60 - 1))
+    );
+    assert_eq!(
+        super::covered_tolerance(wide, noon + 5 * 60),
+        Some((noon - 10 * 60, noon + 20 * 60))
+    );
+    let from_ten_past = Interval::new(noon + 10 * 60, noon + 3_600).unwrap();
+    assert!(!super::listings_covered(from_ten_past, noon + 27 * 60));
+    assert!(super::listings_covered(wide, noon + 27 * 60));
+    let from_quarter_to = Interval::new(noon - 15 * 60, noon + 3_600).unwrap();
+    assert!(super::listings_covered(from_quarter_to, noon));
+    let from_ten_to = Interval::new(noon - 10 * 60, noon + 3_600).unwrap();
+    assert!(!super::listings_covered(from_ten_to, noon));
+    assert!(super::listings_covered(from_ten_to, noon + 10 * 60));
+}
+#[test]
+fn a_half_hour_floor_below_the_timestamp_range_is_uncovered() {
+    let covered = Interval::new(i64::MIN, i64::MIN + 4_000).unwrap();
+    assert!(!super::listings_covered(covered, i64::MIN));
+    assert!(super::listings_covered(covered, i64::MIN + 1_800));
+}
+
 #[cfg(feature = "native")]
 #[test]
 fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
@@ -319,4 +351,53 @@ fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
         }
     );
     assert_eq!(report.unresolved_airings, 0);
+}
+
+/// A listing on the hour fits a kickoff 25 minutes later, so the report's
+/// lead-in reaches back a half hour: a 12:00 listing explains a 12:25 game
+/// in a window that starts at 12:20.
+#[cfg(feature = "native")]
+#[test]
+fn report_lead_in_reaches_back_a_half_hour() {
+    let noon = 1_765_540_800;
+    let profile = profile();
+    let league = LeagueKey("demo-league".into());
+    let [north, lake] = ["demo:north", "demo:lake"].map(|id| TeamKey(id.into()));
+    let fixtures = [fixture(
+        &league,
+        "demo-game",
+        noon + 25 * 60,
+        [&north, &lake],
+    )];
+    let covered = BTreeMap::from([(
+        league.clone(),
+        Interval::new(noon - 3_600, noon + 7_200).unwrap(),
+    )]);
+    let schedule = BacktestSchedule {
+        window: Interval::new(noon + 20 * 60, noon + 3_600).unwrap(),
+        covered: &covered,
+        fixtures: &fixtures,
+    };
+    let channel = Identity {
+        source: 7,
+        incarnation: "demo-v1".into(),
+        channel: "demo-channel".into(),
+    };
+    let claim = claim(noon, &[]);
+    let listings = [BacktestClaim {
+        channel: &channel,
+        listed_start: noon,
+        claim: &claim,
+        league: Some(&league),
+        participants: Some([&north, &lake]),
+        channel_team: None,
+    }];
+    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    assert_eq!(
+        report.coverage,
+        FixtureCoverage {
+            eligible: 1,
+            explained: 1
+        }
+    );
 }

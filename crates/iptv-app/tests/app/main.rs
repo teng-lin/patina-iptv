@@ -97,6 +97,7 @@ mod screens_look;
 mod search_history;
 mod sports_playback;
 mod sports_ui;
+mod sports_watch;
 mod stalker_cancel;
 mod tablet_gestures;
 mod tablet_journey;

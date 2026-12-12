@@ -156,7 +156,13 @@ fn navigation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> im
                         },
                         move || store.choose_destination(item),
                     )
-                    .w(px(TAB_WIDTH))
+                    .w(move || {
+                        px(if item == RailItem::Sports && ui_kit::touch_surface() {
+                            ui_kit::TOUCH
+                        } else {
+                            TAB_WIDTH
+                        })
+                    })
                     .flex_shrink_0()
                 }))
         }))
@@ -262,10 +268,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     move || {
                         let time = event_time(&event, store.scores());
                         if schedule_only.get() {
-                            format!(
-                                "{time} · {}",
-                                tr("Schedule only · No verified local channel")
-                            )
+                            format!("{time} · {}", tr("Not on your channels"))
                         } else {
                             time
                         }
@@ -319,11 +322,9 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                         )
                         .child(secondary(size, move || event_time(&event, store.scores())))
                         .child(when(schedule_only, move || {
-                            secondary(size, || {
-                                tr("Schedule only · No verified local channel").to_owned()
-                            })
-                            .test_id("sports-agenda-watch-state")
-                            .accessible(false)
+                            secondary(size, || tr("Not on your channels").to_owned())
+                                .test_id("sports-agenda-watch-state")
+                                .accessible(false)
                         })),
                 ),
         )

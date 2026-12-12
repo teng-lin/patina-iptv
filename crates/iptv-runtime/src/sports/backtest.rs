@@ -12,6 +12,9 @@ use iptv_core::sports::{
 use iptv_library::SourceId;
 
 pub(super) const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
+/// A listing on the half hour can fit a kickoff up to 29 minutes later, so
+/// lead-ins reach back a half hour.
+pub(super) const HALF_HOUR_SECS: i64 = 30 * 60;
 
 type Pair<'a> = [&'a TeamKey; 2];
 type Kickoffs<'a> = Vec<(i64, &'a EventKey)>;
@@ -167,10 +170,7 @@ fn evaluate_scope<'a>(
     for listing in claims {
         let in_window = schedule.window.contains(listing.listed_start);
         let in_lead = report_links.is_some()
-            && (schedule
-                .window
-                .start()
-                .saturating_sub(KICKOFF_TOLERANCE_SECS)..schedule.window.start())
+            && (schedule.window.start().saturating_sub(HALF_HOUR_SECS)..schedule.window.start())
                 .contains(&listing.listed_start);
         if !profile.contains_channel(listing.channel)
             || !(in_window || in_lead)
@@ -282,14 +282,36 @@ pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval)
 }
 
 fn eligible_kickoff(window: Interval, covered: Interval, kickoff: i64) -> bool {
-    window.contains(kickoff) && covered_tolerance(covered, kickoff).is_some()
+    window.contains(kickoff) && listings_covered(covered, kickoff)
 }
 
 fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
     let earliest = kickoff.checked_sub(KICKOFF_TOLERANCE_SECS)?;
-    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS)?;
+    // A listing on the half hour also fits a kickoff later in that half
+    // hour (`iptv_core::sports::evidence::kickoff_aligned`).
+    let late = if kickoff.rem_euclid(HALF_HOUR_SECS) == 0 {
+        HALF_HOUR_SECS - 1
+    } else {
+        KICKOFF_TOLERANCE_SECS
+    };
+    let latest = kickoff.checked_add(late)?;
     // A clipped horizon cannot establish uniqueness or absence at the edge.
     (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
+}
+
+/// Whether every listing that could fit a fixture's `kickoff` lies in
+/// `covered`: from 15 minutes before it, or the half hour it falls in if
+/// earlier, to 15 minutes after (the reverse of [`covered_tolerance`]).
+fn listings_covered(covered: Interval, kickoff: i64) -> bool {
+    let half_hour = kickoff.checked_sub(kickoff.rem_euclid(HALF_HOUR_SECS));
+    let earliest = kickoff
+        .checked_sub(KICKOFF_TOLERANCE_SECS)
+        .zip(half_hour)
+        .map(|(early, half_hour)| early.min(half_hour));
+    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS);
+    earliest
+        .zip(latest)
+        .is_some_and(|(earliest, latest)| covered.contains(earliest) && covered.contains(latest))
 }
 
 fn known_kickoff(fixture: &Event) -> Option<i64> {
