@@ -662,8 +662,30 @@ fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listin
     });
     let app = &mut fixture.app;
     open_hub(app, game);
+    step(app.wait_for("id:sports-screen"));
+    let cell = format!("id:sports-timeline >> role:cell[/^{game} · Full time/] >> nth=0");
+    step(app.wait_until(
+        "the finished fixture is focused with guide evidence",
+        WAIT,
+        |screen| {
+            let focused = screen
+                .accessibility_state(&cell)
+                .is_ok_and(|state| state.selected);
+            focused
+                && screen.layout_nodes().into_iter().any(|node| {
+                    !node.hidden
+                        && node.test_id.as_deref() == Some("sports-watch-state")
+                        && node.text.is_some_and(|text| {
+                            // The verified linear listing is also known when no archive is offered.
+                            text.text.text.starts_with("Matchday Extra 4 · ")
+                                || text.text.text.contains("Replay until ")
+                        })
+                })
+        },
+    ));
     step(app.press_key("enter"));
     wait_panel_title(app, game);
+    wait_text(app, "menu-game-state", "Full time");
     let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]";
     step(app.wait_until("the replay is focused", WAIT, |screen| {
         screen
