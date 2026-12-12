@@ -1799,16 +1799,19 @@ fn game_favorites_use_the_origin_then_the_followed_or_first_participant() {
     });
 }
 
+fn matchday_club(league: &LeagueKey) -> Team {
+    Team {
+        key: TeamKey::fixture("espn", "soccer", &league.0, "991001"),
+        name: "Thornwick United".into(),
+        initials: "THU".into(),
+    }
+}
+
 #[test]
 fn hub_focuses_the_saved_club_while_its_schedule_is_loading() {
     with_store(Hooks::default(), |store| {
         let league = LeagueKey("premier-league".into());
-        let club = Team {
-            key: crate::test_support::sports_premier_league_fixture::premier_league_team_key("THU")
-                .unwrap(),
-            name: "Thornwick United".into(),
-            initials: "THU".into(),
-        };
+        let club = matchday_club(&league);
         store.configure_fixtures(true, true);
         store.publish(Some(Snapshot {
             fixture_leagues: [league.clone()].into(),
@@ -1834,23 +1837,18 @@ fn hub_focuses_the_saved_club_while_its_schedule_is_loading() {
 fn hub_keeps_the_saved_club_row_when_fixture_evidence_is_replaced() {
     with_store(Hooks::default(), |store| {
         let league = LeagueKey("premier-league".into());
-        let club =
-            crate::test_support::sports_premier_league_fixture::premier_league_team_key("THU")
-                .unwrap();
+        let club = matchday_club(&league);
+        let followed = club.key.clone();
+        let row = super::RowKey::Team(followed.clone());
         let mut live = event("generated-club-live", -300, EventStatus::Live);
         live.league = league.clone();
-        live.participants[0] = Team {
-            key: club.clone(),
-            name: "Thornwick United".into(),
-            initials: "THU".into(),
-        };
-        let row = super::RowKey::Team(club.clone());
+        live.participants[0] = club;
         let mut snapshot = Snapshot {
             events: vec![live.clone()],
             fixture_leagues: [league.clone()].into(),
             directory: [(league, live.participants.clone())].into(),
             follows: SportsFollows {
-                teams: [club].into(),
+                teams: [followed].into(),
                 ..Default::default()
             },
             ..Default::default()
