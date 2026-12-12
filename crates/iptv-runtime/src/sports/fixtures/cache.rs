@@ -184,6 +184,18 @@ impl Cache {
         cancel_all(flights);
     }
 
+    pub(super) fn preserve_handoff(&self, windows: &[FixtureWindow], now: i64) {
+        let mut state = self.0.borrow_mut();
+        if !state.visible {
+            return;
+        }
+        for window in windows {
+            if let Some(entry) = state.cache.get_mut(window).filter(|entry| entry.fresh(now)) {
+                entry.live_grace = true;
+            }
+        }
+    }
+
     pub(in crate::sports) fn get(&self, window: &FixtureWindow, now: i64) -> FixtureSnapshot {
         self.0.borrow().snapshot(window, now)
     }
@@ -262,9 +274,10 @@ impl Cache {
             flight.waiters.push(tx);
             return Load::Joined(rx);
         }
-        if let Some(entry) = state.cache.get(&window)
-            && !entry.degraded
-            && (0..entry.refresh_after()).contains(&now.saturating_sub(entry.fetched_at))
+        if state
+            .cache
+            .get(&window)
+            .is_some_and(|entry| entry.fresh(now))
         {
             return Load::Done(Ok(state.snapshot(&window, now)));
         }
@@ -473,6 +486,10 @@ impl State {
 }
 
 impl Entry {
+    fn fresh(&self, now: i64) -> bool {
+        !self.degraded && (0..self.refresh_after()).contains(&now.saturating_sub(self.fetched_at))
+    }
+
     fn refresh_after(&self) -> i64 {
         if self
             .records

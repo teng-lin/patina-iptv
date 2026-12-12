@@ -417,6 +417,14 @@ impl Runtime {
         let _ = (windows, now);
     }
 
+    /// Lets still-fresh observations bridge the next scheduled refresh.
+    /// The browse owner calls this before awaiting the guide or fixture reads.
+    pub fn preserve_sports_fixture_handoff(&self, windows: &[FixtureWindow], now: i64) {
+        if self.services().is_current() {
+            self.sports_state().fixtures.preserve_handoff(windows, now);
+        }
+    }
+
     /// Refreshes this exact fixture window through its owner-approved configured source.
     /// Concurrent calls for the same window share one fetch.
     pub fn refresh_sports_fixtures(
