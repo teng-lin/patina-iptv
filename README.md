@@ -438,7 +438,7 @@ To wrap `target/package/Patina.app` into a `.dmg`, set `VERSION` to the version
 in the workspace `Cargo.toml`. For example:
 
 ```sh
-VERSION=0.2.4-beta.1 bash tools/ci/package-macos.sh
+VERSION=0.2.4-beta.2 bash tools/ci/package-macos.sh
 ```
 
 ### Try it with synthetic data
