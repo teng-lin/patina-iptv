@@ -5,6 +5,7 @@ mod options;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use iptv_core::live::Identity;
 use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
@@ -71,7 +72,7 @@ pub(crate) struct Snapshot {
     pub official_reminder_times: BTreeMap<EventKey, Interval>,
     pub fixture_events: BTreeSet<EventKey>,
     pub fresh_fixture_events: BTreeSet<EventKey>,
-    pub replay_until: BTreeMap<EventKey, i64>,
+    pub replay_until: BTreeMap<EventKey, Vec<(Identity, i64)>>,
     pub cup_airings: BTreeMap<TeamKey, Vec<GuideCupAiring>>,
     pub suppressed_fixtures: Vec<Event>,
     pub fixture_labels: BTreeMap<EventKey, String>,
@@ -282,6 +283,7 @@ pub(crate) struct FixtureFacts {
     pub enabled: bool,
 }
 
+type ChannelAvailability = dyn Fn(&Identity) -> Option<bool>;
 type ConfirmedGuideChannels = dyn Fn(&Event) -> Vec<Choice>;
 type PlayingGame = dyn Fn(&WatchOption) -> Option<PlaybackIntent>;
 type TeamImage = dyn Fn(TeamKey, Memo<bool>) -> Signal<Option<ImageSrc>>;
@@ -324,7 +326,8 @@ pub(crate) struct Hooks {
     /// Watches a channel full screen at once, from a panel's row.
     pub watch: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub watch_cup: Rc<dyn Fn(GuideCupAiring)>,
-    pub cup_channel_available: Rc<dyn Fn(&iptv_core::live::Identity) -> bool>,
+    /// Current access, or None for an allowed channel in another playlist.
+    pub channel_available: Rc<ChannelAvailability>,
     /// Opens a Sports panel as the context menu.
     pub open_panel: Rc<dyn Fn(Panel)>,
     /// Closes a Sports panel the context menu shows.
@@ -371,7 +374,7 @@ impl Default for Hooks {
             fullscreen: Rc::new(|| {}),
             watch: Rc::new(|_, _| {}),
             watch_cup: Rc::new(|_| {}),
-            cup_channel_available: Rc::new(|_| true),
+            channel_available: Rc::new(|_| Some(true)),
             open_panel: Rc::new(|_| {}),
             close_panel: Rc::new(|| {}),
             agenda: || false,
@@ -1092,8 +1095,13 @@ impl SportsStore {
             snapshot
                 .replay_until
                 .get(snapshot.canonical(event))
-                .copied()
-                .filter(|until| *until >= self.now())
+                .into_iter()
+                .flatten()
+                .filter(|(channel, until)| {
+                    *until >= self.now() && self.channel_availability(channel) == Some(true)
+                })
+                .map(|(_, until)| *until)
+                .max()
         })
     }
 
@@ -1166,12 +1174,11 @@ impl SportsStore {
             let mut choices = snapshot
                 .options
                 .iter()
-                .filter(|choice| &choice.option.event == key);
+                .filter(|choice| &choice.option.event == key && self.choice_available(choice));
             if event.status == EventStatus::Live {
-                let mut listings = choices.clone().filter_map(|choice| {
-                    (choice.option.status != WatchStatus::Restricted && choice.listing.is_some())
-                        .then_some(choice.option.airing)
-                });
+                let mut listings = choices
+                    .clone()
+                    .filter_map(|choice| choice.listing.is_some().then_some(choice.option.airing));
                 if listings.clone().any(|airing| airing.end() <= now)
                     && !listings.any(|airing| airing.contains(now))
                 {
@@ -1941,10 +1948,7 @@ impl SportsStore {
                 .get(&absence.team.key)?
                 .iter()
                 .filter(|cup| cup.airing.end() > self.now() && cup.airing.overlaps(week))
-                .filter(|cup| {
-                    self.hooks
-                        .with(|hooks| (hooks.cup_channel_available)(&cup.channel))
-                })
+                .filter(|cup| self.channel_availability(&cup.channel) == Some(true))
                 .min_by_key(|cup| cup.airing.start())
                 .cloned()
         })
@@ -1962,7 +1966,18 @@ impl SportsStore {
         })
     }
 
-    /// Reads the available choices in snapshot order or ranks the channels for the panel.
+    fn channel_availability(self, channel: &Identity) -> Option<bool> {
+        self.hooks.with(|hooks| (hooks.channel_available)(channel))
+    }
+
+    fn choice_available(self, choice: &Choice) -> bool {
+        choice.option.status != WatchStatus::Restricted
+            && self
+                .channel_availability(&choice.option.channel)
+                .unwrap_or(!choice.in_schedule)
+    }
+
+    /// Reads raw snapshot choices or ranks the channels currently visible in the panel.
     pub(crate) fn choices(self, key: &EventKey, order: ChoiceOrder) -> Vec<Choice> {
         let mut choices = self.snapshot.with(|snapshot| {
             let key = snapshot.canonical(key);
@@ -1976,18 +1991,23 @@ impl SportsStore {
         if order == ChoiceOrder::SNAPSHOT {
             return choices;
         }
-        choices.retain(|choice| choice.option.status != WatchStatus::Restricted);
-        self.hooks.with(|hooks| {
-            if let Some(event) = self.event(key) {
-                for choice in (hooks.confirmed_guide_channels)(&event) {
-                    if !choices.iter().any(|entry| {
+        choices.retain(|choice| self.choice_available(choice));
+        if let Some(event) = self.event(key) {
+            let confirmed = self
+                .hooks
+                .with(|hooks| (hooks.confirmed_guide_channels)(&event));
+            for choice in confirmed {
+                if self.choice_available(&choice)
+                    && !choices.iter().any(|entry| {
                         entry.option.channel == choice.option.channel
                             && (self.watchable(entry) || !self.watchable(&choice))
-                    }) {
-                        choices.push(choice);
-                    }
+                    })
+                {
+                    choices.push(choice);
                 }
             }
+        }
+        self.hooks.with(|hooks| {
             sports::rank_channels(&mut choices, |choice| sports::ChannelRank {
                 trusted: choice.option.status == WatchStatus::Confirmed
                     || (hooks.confirmed)(&choice.option),
@@ -2223,7 +2243,7 @@ impl SportsStore {
         } else {
             self.choices(key, ChoiceOrder::SNAPSHOT)
                 .into_iter()
-                .find(live)
+                .find(|choice| live(choice) && self.choice_available(choice))
         }
     }
 

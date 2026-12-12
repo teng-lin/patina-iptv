@@ -367,7 +367,7 @@ fn assert_previous_stays_unchanged(app: &mut Headless) {
 }
 
 #[test]
-fn the_recent_strip_hides_a_relocked_game_in_the_cached_snapshot() {
+fn the_strip_and_live_panel_hide_relocked_channels_in_the_cached_snapshot() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
     let mut fixture = launch(&server, home, false, &["Local B", "Local C"]);
@@ -390,6 +390,18 @@ fn the_recent_strip_hides_a_relocked_game_in_the_cached_snapshot() {
         !app.screen()
             .matches("id:recent-strip-games-summary")
             .unwrap()
+    );
+    step(app.press("id:recent-strip-guide"));
+    step(app.wait_for_gone("id:recent-strip", WAIT));
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.remote_tap(RemoteKey::Menu));
+    wait_panel_title(app, CURRENT_GAME);
+    assert!(
+        !app.screen()
+            .matches("id:menu-panel >> role:menuitem[/Local B/]")
+            .unwrap(),
+        "the cached verified feed is protected again"
     );
     drop(release);
 }

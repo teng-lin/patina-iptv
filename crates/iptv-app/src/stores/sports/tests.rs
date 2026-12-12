@@ -2394,8 +2394,8 @@ fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
     let played = Rc::clone(&plays);
     with_store(
         Hooks {
-            cup_channel_available: Rc::new(move |channel| {
-                channel.channel != "generated-cup-main" || !allowed.get()
+            channel_available: Rc::new(move |channel| {
+                Some(channel.channel != "generated-cup-main" || !allowed.get())
             }),
             watch_cup: Rc::new(move |_| played.set(played.get() + 1)),
             ..Hooks::default()

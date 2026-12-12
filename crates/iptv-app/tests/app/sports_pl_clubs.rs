@@ -42,7 +42,7 @@ fn launch(
     home: Home,
     scenario: PremierLeagueScenario,
     club: &str,
-    blocked: bool,
+    blocked: Option<&str>,
 ) -> (Fixture, crate::support::Server, i64) {
     let earliest = crate::support::now() + 300;
     let morning = earliest.div_euclid(DAY) * DAY + 8 * 3_600 + 20 * 60;
@@ -60,7 +60,15 @@ fn launch(
         ("guide.autoplay", Value::Bool(false)),
         ("general.resume_last_channel", Value::Bool(false)),
         ("general.clock", Value::choice("h12")),
-        ("parental.live_enabled", Value::Bool(blocked)),
+        ("parental.live_enabled", Value::Bool(blocked.is_some())),
+        (
+            "parental.unlock_window",
+            Value::choice("until_unblocked_channel"),
+        ),
+        (
+            "guide.switch_delay",
+            Value::ms(crate::sports_playback::DELAY.as_millis() as i64),
+        ),
         ("epg.update", Value::choice("on_request")),
     ] {
         settings.set(key, value).unwrap();
@@ -89,13 +97,13 @@ fn launch(
             store
                 .set_sports_follow(&SportsPreference::Team(team.0), true)
                 .unwrap();
-            if blocked {
+            if let Some(blocked) = blocked {
                 let parsed = iptv_providers::m3u::parse_m3u(&playlist);
                 let channel = parsed
                     .channels
                     .items
                     .iter()
-                    .find(|item| item.name == "Meridian Sport 2")
+                    .find(|item| item.name == blocked)
                     .unwrap();
                 crate::resume_favorites::set_pin(&mut store);
                 store
@@ -165,7 +173,7 @@ fn moved_home_fixture_keeps_the_club_first() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -185,7 +193,7 @@ fn a_partial_window_allows_a_reminder_and_reopens_on_safe_status() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[/^Next match.*Calderby Rovers/]");
@@ -220,7 +228,7 @@ fn a_certified_empty_week_jumps_to_the_next_fixture_day() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[/No league match this week.*Next match/]");
@@ -239,7 +247,7 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(app, "role:button[No match in the next two weeks]");
@@ -249,13 +257,77 @@ fn without_a_fixture_the_club_panel_explains_the_horizon() {
 }
 
 #[test]
+fn the_finished_panel_hides_a_relocked_replay_in_the_cached_snapshot() {
+    use crate::{resume_favorites::unlock, sports_playback::DELAY, sports_ui::wait_panel_title};
+
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let channel = "Meridian Sport 1";
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", Some(channel));
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:guide-groups >> role:tab[Regional Sports]"));
+    step(app.press("id:guide-row >> label:/Meridian Sport 1$/"));
+    step(app.run_for(DELAY));
+    unlock(app);
+    wait_open(app, opens);
+
+    let game = "Abbotsleigh – Kestrel Park Rangers";
+    let title = "id:menu-title >> text:Abbotsleigh – Kestrel Park Rangers";
+    let game_row =
+        "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time/]";
+    let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
+    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off.*Meridian Sport 1/]";
+    open_rail_item(app, "Sports hub");
+    selected(app, game_row);
+    step(app.press_key("enter"));
+    step(app.wait_for(replay));
+    step(app.back());
+    step(app.wait_for_gone(title, WAIT));
+    step(app.wait_for(final_row));
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    let (entered, release) = iptv_app::hold_analysis();
+    step(
+        app.wait_outside("the cached replay cannot refresh", WAIT, || {
+            entered.try_recv().is_ok()
+        }),
+    );
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:guide-row >> label:/Meridian Sport 2$/"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    open_rail_item(app, "Sports hub");
+    selected(app, game_row);
+    let has_cached_expiry = app.screen().matches(final_row).unwrap();
+    step(app.press_key("enter"));
+    wait_panel_title(app, game);
+    assert_eq!(
+        (
+            app.screen()
+                .matches("id:menu-panel >> text:/Meridian Sport 1/")
+                .unwrap(),
+            has_cached_expiry,
+        ),
+        (false, false),
+        "the relocked replay and its expiry must both be hidden"
+    );
+    step(app.wait_for("id:menu-panel >> text:No replay kept"));
+    drop(release);
+}
+
+#[test]
 fn the_cup_line_plays_through_live_tv() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "WHU", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*Meridian Sport 2.*Not verified/]");
@@ -310,7 +382,7 @@ fn a_locked_cup_channel_stays_out_of_sports() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "WHU", true);
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", Some("Meridian Sport 2"));
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -333,7 +405,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
@@ -427,7 +499,7 @@ fn a_postponement_with_an_original_date_cancels_the_reminder() {
 
 fn check_postponed_reminder(home: Home, postpone: impl FnOnce()) {
     let scenario = PremierLeagueScenario::ClubRows;
-    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     selected(
@@ -465,7 +537,7 @@ fn a_saved_clubs_partial_fixture_reminder_fires_in_live_tv_after_relaunch() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (fixture, _server, now) = launch(home, scenario, "THU", false);
+    let (fixture, _server, now) = launch(home, scenario, "THU", None);
     let Fixture {
         mut app,
         home: _home,
@@ -502,7 +574,7 @@ fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
     let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
         return;
     };
-    let (fixture, _server, now) = launch(home, scenario, "FHA", false);
+    let (fixture, _server, now) = launch(home, scenario, "FHA", None);
     let Fixture { mut app, home, .. } = fixture;
     open_rail_item(&mut app, "Sports hub");
     selected(

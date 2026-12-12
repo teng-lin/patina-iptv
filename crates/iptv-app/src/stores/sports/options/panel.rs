@@ -421,7 +421,8 @@ impl SportsStore {
 
     /// How many current guide channels can be tried when the game has no verified channel.
     fn candidate_count(self, key: &EventKey) -> usize {
-        let choices = self.choices(key, ChoiceOrder::SNAPSHOT);
+        let mut choices = self.choices(key, ChoiceOrder::SNAPSHOT);
+        choices.retain(|choice| self.choice_available(choice));
         if choices.iter().any(|choice| self.trusted(choice)) {
             return 0;
         }
@@ -1056,8 +1057,7 @@ impl SportsStore {
                 self.choices(key, ChoiceOrder::SNAPSHOT)
                     .into_iter()
                     .find(|choice| {
-                        choice.option.status != WatchStatus::Restricted
-                            && playing(&choice.option).is_some()
+                        self.choice_available(choice) && playing(&choice.option).is_some()
                     })
             })
             .flatten();
