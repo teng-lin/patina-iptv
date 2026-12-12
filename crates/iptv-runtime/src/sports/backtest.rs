@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use iptv_core::live::Identity;
 use iptv_core::sports::profile::{
-    AiringClaim, BacktestReport, BoundProfile, ChannelClass, FixtureCoverage, RuleBacktest,
+    AiringClaim, BacktestReport, BoundProfile, ChannelClass, FixtureCoverage, KickoffTiming,
+    RuleBacktest,
 };
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey, identity::EventLinks,
-    leagues::matchup_for,
 };
 use iptv_library::SourceId;
 
@@ -35,6 +35,8 @@ pub struct BacktestClaim<'a> {
     pub channel: &'a Identity,
     /// Published guide start in UTC, before profile time corrections.
     pub listed_start: i64,
+    /// Original interval if the guide published a trustworthy stop.
+    pub published_interval: Option<Interval>,
     /// The interpretation and its contributing rule IDs, including any aliases used.
     pub claim: &'a AiringClaim,
     /// Independently resolved league, when unique.
@@ -103,7 +105,7 @@ pub fn evaluate<'a>(
     schedule: BacktestSchedule<'_>,
     claims: impl IntoIterator<Item = BacktestClaim<'a>>,
 ) -> SourceBacktest {
-    evaluate_scope(profile, schedule, claims, None)
+    evaluate_scope(profile, schedule, claims, None, super::league_timing)
 }
 
 // A report counts a short lead-in only if it explains an in-window fixture.
@@ -113,8 +115,9 @@ pub(super) fn evaluate_report<'a>(
     schedule: BacktestSchedule<'_>,
     claims: impl IntoIterator<Item = BacktestClaim<'a>>,
     links: &EventLinks,
+    timing_for: impl Fn(&str) -> KickoffTiming,
 ) -> SourceBacktest {
-    evaluate_scope(profile, schedule, claims, Some(links))
+    evaluate_scope(profile, schedule, claims, Some(links), timing_for)
 }
 
 fn evaluate_scope<'a>(
@@ -122,6 +125,7 @@ fn evaluate_scope<'a>(
     schedule: BacktestSchedule<'_>,
     claims: impl IntoIterator<Item = BacktestClaim<'a>>,
     report_links: Option<&EventLinks>,
+    timing_for: impl Fn(&str) -> KickoffTiming,
 ) -> SourceBacktest {
     let mut eligible = BTreeSet::new();
     let mut index = BTreeMap::<(&LeagueKey, Pair<'_>), Kickoffs<'_>>::new();
@@ -142,7 +146,12 @@ fn evaluate_scope<'a>(
         let key = report_links
             .and_then(|links| links.canonical(&fixture.key))
             .unwrap_or(&fixture.key);
-        if eligible_kickoff(&fixture.league, schedule.window, *covered, kickoff) {
+        if eligible_kickoff(
+            timing_for(&fixture.league.0),
+            schedule.window,
+            *covered,
+            kickoff,
+        ) {
             eligible.insert(key);
         }
         index
@@ -168,7 +177,7 @@ fn evaluate_scope<'a>(
         let in_lead = report_links.is_some()
             && listing.league.is_some_and(|league| {
                 let start = schedule.window.start();
-                let padding = matchup_for(&league.0).timing.lead_padding();
+                let padding = timing_for(&league.0).lead_padding();
                 (start.saturating_sub(padding)..start).contains(&listing.listed_start)
             });
         if !profile.contains_channel(listing.channel)
@@ -178,7 +187,13 @@ fn evaluate_scope<'a>(
         {
             continue;
         }
-        let outcome = outcome(listing, &schedule, &index, report_links.is_some());
+        let outcome = outcome(
+            listing,
+            &schedule,
+            &index,
+            report_links.is_some(),
+            &timing_for,
+        );
         match &outcome {
             Some(Outcome::Explained(event)) => {
                 if eligible.contains(event) {
@@ -242,12 +257,14 @@ fn outcome<'a>(
     schedule: &BacktestSchedule<'_>,
     index: &BTreeMap<(&LeagueKey, Pair<'_>), Kickoffs<'a>>,
     merge_verified: bool,
+    timing_for: &impl Fn(&str) -> KickoffTiming,
 ) -> Option<Outcome<'a>> {
     let kickoff = listing.claim.kickoff?;
     let league = listing.league?;
     let pair = distinct_pair(listing.participants?)?;
     let covered = schedule.covered.get(league)?;
-    let (earliest, latest) = matchup_for(&league.0).timing.kickoff_bounds(kickoff)?;
+    let timing = timing_for(&league.0);
+    let (earliest, latest) = timing.kickoff_bounds(kickoff, listing.published_interval)?;
     // A clipped horizon cannot establish uniqueness or absence at the edge.
     if !covered.contains(earliest) || !covered.contains(latest) {
         return None;
@@ -264,32 +281,43 @@ fn outcome<'a>(
     };
     let start = kickoffs.partition_point(|(time, _)| *time < earliest);
     let end = kickoffs.partition_point(|(time, _)| *time <= latest);
-    match &kickoffs[start..end] {
-        [(_, event)] => Some(Outcome::Explained(event)),
-        [] => Some(Outcome::Contradicted),
-        [(_, event), other @ ..]
-            if merge_verified && other.iter().all(|(_, key)| *key == *event) =>
-        {
-            Some(Outcome::Explained(event))
-        }
-        _ => Some(Outcome::Ambiguous),
-    }
+    let mut matching = kickoffs[start..end]
+        .iter()
+        .filter(|(time, _)| timing.aligns_airing(*time, kickoff, listing.published_interval));
+    let Some((_, event)) = matching.next() else {
+        return Some(Outcome::Contradicted);
+    };
+    let ambiguous = matching.any(|(_, other)| !merge_verified || other != event);
+    Some(if ambiguous {
+        Outcome::Ambiguous
+    } else {
+        Outcome::Explained(event)
+    })
 }
 
 #[cfg(feature = "native")]
-pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval) -> bool {
+pub(super) fn eligible_event(
+    event: &Event,
+    window: Interval,
+    covered: Interval,
+    timing: KickoffTiming,
+) -> bool {
     let [first, second] = event.participants.as_slice() else {
         return false;
     };
     distinct_pair([&first.key, &second.key]).is_some()
         && known_kickoff(event)
-            .is_some_and(|kickoff| eligible_kickoff(&event.league, window, covered, kickoff))
+            .is_some_and(|kickoff| eligible_kickoff(timing, window, covered, kickoff))
 }
 
-fn eligible_kickoff(league: &LeagueKey, window: Interval, covered: Interval, kickoff: i64) -> bool {
+fn eligible_kickoff(
+    timing: KickoffTiming,
+    window: Interval,
+    covered: Interval,
+    kickoff: i64,
+) -> bool {
     window.contains(kickoff)
-        && matchup_for(&league.0)
-            .timing
+        && timing
             .listing_bounds(kickoff)
             .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
 }

@@ -10,7 +10,8 @@ pub mod reminders;
 
 pub use evidence::{
     Access, AiringIdentity, AiringKind, Evidence, FIXTURE_AIRING_TOLERANCE_SECONDS, StationTrust,
-    TimingTrust, classify, classify_fixture_airing, kickoff_aligned,
+    TimingTrust, classify, classify_fixture_airing, classify_fixture_airing_with_timing,
+    kickoff_aligned,
 };
 
 /// Patina's identity for one fixture, stable across verified corrections.
