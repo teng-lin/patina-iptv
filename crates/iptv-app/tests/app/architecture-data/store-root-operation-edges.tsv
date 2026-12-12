@@ -360,6 +360,7 @@ playback/player.rs	root::sports_tune::staged_on_main
 playback/player.rs	root::sports_watch::pending_live_ticket
 playback/player.rs	root::sports_watch::previous
 playback/player.rs	root::wizard::is_open_untracked
+playback/player/airing.rs	root::player::playback
 playback/player/airing.rs	root::player::try_player
 playback/player/airing.rs	root::sports_tune::now
 playback/player/recover.rs	root::live_tune::LiveTuneEpoch
@@ -998,6 +999,7 @@ root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::cancel_pending
 root/sports.rs	root::sports_watch::forget
 root/sports.rs	root::sports_watch::is_confirmed
+root/sports.rs	root::sports_watch::on_screen
 root/sports.rs	root::sports_watch::playing
 root/sports.rs	root::sports_watch::provide
 root/sports.rs	root::sports_watch::returns_to_hub
@@ -1028,17 +1030,18 @@ root/sports_tune.rs	root::player::PlayerCommand
 root/sports_tune.rs	root::player::command
 root/sports_tune.rs	root::player::playing_untracked
 root/sports_tune.rs	root::sports::store
+root/sports_tune.rs	root::sports_watch::admitted
 root/sports_tune.rs	root::sports_watch::reused
 root/sports_tune.rs	stores::window::WindowSet
 root/sports_tune.rs	stores::window::WindowSet.parental
 root/sports_watch.rs	root::chrome::ChromeCommand
 root/sports_watch.rs	root::chrome::apply
 root/sports_watch.rs	root::chrome::mode
-root/sports_watch.rs	root::chrome::mode_untracked
 root/sports_watch.rs	root::guide::focus_now
 root/sports_watch.rs	root::live_tune::LiveTuneEpoch
 root/sports_watch.rs	root::live_tune::live_target
 root/sports_watch.rs	root::live_tune::tune
+root/sports_watch.rs	root::multiview::is_open
 root/sports_watch.rs	root::panels::channel_number_active
 root/sports_watch.rs	root::panels::show_playing
 root/sports_watch.rs	root::panels::shown
@@ -1056,6 +1059,7 @@ root/sports_watch.rs	root::sports::open
 root/sports_watch.rs	root::sports::restore_preview
 root/sports_watch.rs	root::sports::store
 root/sports_watch.rs	root::sports_tune::SportsPlaybackAction
+root/sports_watch.rs	root::sports_tune::fullscreen
 root/sports_watch.rs	root::sports_tune::now
 root/sports_watch.rs	root::sports_tune::select
 root/sports_watch.rs	root::sports_tune::select_now

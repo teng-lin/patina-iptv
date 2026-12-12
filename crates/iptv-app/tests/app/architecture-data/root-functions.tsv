@@ -463,6 +463,7 @@ root/sports_tune.rs	select	forwarder	-
 root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
+root/sports_watch.rs	admitted	builder-or-workflow	-
 root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_button	feature-operation	-
 root/sports_watch.rs	answer_label	builder-or-workflow	-

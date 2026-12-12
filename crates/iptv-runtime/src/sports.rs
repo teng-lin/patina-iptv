@@ -298,6 +298,17 @@ impl SportsOption {
         self.proof.as_ref().map(|proof| proof.title.as_str())
     }
 
+    /// Scheduled fixture kickoff, or the locally identified game's start.
+    pub fn kickoff(&self) -> Option<i64> {
+        let proof = self.proof().ok()?;
+        proof
+            .fixture
+            .as_ref()
+            .map(|fixture| fixture.kickoff)
+            .or(proof.event.interval)
+            .map(Interval::start)
+    }
+
     fn display_under(&mut self, event: &EventKey) {
         self.canonical = Some(event.clone());
         self.option.event = event.clone();

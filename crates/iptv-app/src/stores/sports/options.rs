@@ -1,9 +1,27 @@
 use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
+use iptv_presentation::sports::Follow;
 use iptv_runtime::sports::{league_enabled, team_enabled};
 
 use super::*;
 
 mod panel;
+
+fn panel_follow(follow: SportsFollow) -> Follow {
+    match follow {
+        SportsFollow::Team(team) => Follow::Team(team),
+        SportsFollow::League(league) => Follow::League(league),
+    }
+}
+
+impl Snapshot {
+    fn known_team(&self, key: &TeamKey) -> Option<&Team> {
+        self.events
+            .iter()
+            .flat_map(|event| &event.participants)
+            .chain(self.directory.values().flatten())
+            .find(|team| &team.key == key)
+    }
+}
 
 /// What a team's, a group's or the hidden items' panel offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,35 +82,27 @@ impl SportsStore {
 
     fn team_name(self, key: &TeamKey) -> String {
         self.snapshot.with(|snapshot| {
-            snapshot
-                .events
-                .iter()
-                .flat_map(|event| &event.participants)
-                .find(|team| &team.key == key)
-                .map_or_else(
-                    || {
-                        self.organization.with(|preferences| {
-                            preferences
-                                .as_ref()
-                                .and_then(|preferences| preferences.hidden_teams.get(key).cloned())
-                                .unwrap_or_else(|| {
-                                    key.0.rsplit([':', '/']).next().unwrap_or(&key.0).to_owned()
-                                })
-                        })
-                    },
-                    |team| team.name.clone(),
-                )
+            snapshot.known_team(key).map_or_else(
+                || {
+                    self.organization.with(|preferences| {
+                        preferences
+                            .as_ref()
+                            .and_then(|preferences| preferences.hidden_teams.get(key).cloned())
+                            .unwrap_or_else(|| {
+                                key.0.rsplit([':', '/']).next().unwrap_or(&key.0).to_owned()
+                            })
+                    })
+                },
+                |team| team.name.clone(),
+            )
         })
     }
 
-    /// A team's short code, when a listed game names it.
+    /// A team's short code, when the published schedule or directory names it.
     fn team_initials(self, key: &TeamKey) -> Option<String> {
         self.snapshot.with(|snapshot| {
             snapshot
-                .events
-                .iter()
-                .flat_map(|event| &event.participants)
-                .find(|team| &team.key == key)
+                .known_team(key)
                 .map(|team| team.initials.clone())
                 .filter(|initials| !initials.is_empty())
         })
@@ -275,6 +285,9 @@ impl SportsStore {
             return None;
         }
         match action {
+            Favorite(follow, FollowState::Unfollowed) => {
+                return Some(Panel::Unfollow(panel_follow(follow)));
+            }
             Favorite(follow, state) => self.follow(follow, state),
             GameDetails(event) => {
                 let team = match target {

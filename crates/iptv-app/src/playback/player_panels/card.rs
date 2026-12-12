@@ -197,6 +197,16 @@ fn panel_replay(store: PanelsStore) -> Option<crate::kit::listing_labels::Replay
     (hooks.replay_labels)()
 }
 
+fn panel_game(store: PanelsStore) -> Option<GameOnScreen> {
+    let hooks = store.hooks();
+    if let Some(pending) = (hooks.pending_channel)()
+        && (hooks.playing_channel)() != Some(pending)
+    {
+        return None;
+    }
+    (hooks.game)()
+}
+
 pub(super) fn info_card(
     store: PanelsStore,
     kit: Kit,
@@ -214,10 +224,11 @@ pub(super) fn info_card(
     let catalog_title = hooks.catalog.clone();
     let on_demand_next = hooks.on_demand_active.clone();
     let catalog_next_listing = hooks.catalog.clone();
-    let game_title = hooks.game.clone();
-    let game_hook = hooks.game.clone();
-    let game_line = computed(move || game_hook());
+    let game_title = move || panel_game(store);
+    let game_line = computed(game_title);
     let replay = computed(move || panel_replay(store));
+    let replay_kickoff = hooks.replay_kickoff.clone();
+    let replay_kickoff = computed(move || replay_kickoff());
     view()
         .test_id("player-card")
         .flex_row()
@@ -294,7 +305,14 @@ pub(super) fn info_card(
                             })
                         })
                     })
-                    .number_of_lines(1)
+                    .test_id("player-card-title")
+                    .number_of_lines(move || {
+                        if replay_kickoff.with(Option::is_some) {
+                            2_u32
+                        } else {
+                            1
+                        }
+                    })
                     .text_size(px(OSD_TITLE))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE)),
@@ -311,6 +329,17 @@ pub(super) fn info_card(
                         .text_color(rgb(WHITE))
                     },
                 ))
+                .child(dynamic(move || {
+                    replay_kickoff.get().map(|kickoff| {
+                        let start =
+                            crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
+                        text(format!("{} · {start}", crate::kit::i18n::tr("Start time")))
+                            .test_id("player-card-kickoff")
+                            .number_of_lines(1)
+                            .text_size(px(OSD_DETAIL))
+                            .text_color(secondary())
+                    })
+                }))
                 .child(time_line(store, kit))
                 .child(
                     text(move || {
@@ -372,8 +401,7 @@ pub(super) fn banner(
     panel: impl Fn() -> Rgba + Copy + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
-    let game_hook = hooks.game.clone();
-    let game = computed(move || game_hook());
+    let game = computed(move || panel_game(store));
     let keys_shown = hooks.keys_shown.clone();
     view()
         .child(when(
@@ -443,6 +471,8 @@ fn state_word(game: &GameOnScreen) -> &'static str {
         GameState::Live => crate::kit::i18n::tr("Live"),
         GameState::Final => crate::kit::i18n::tr("Final"),
         GameState::Upcoming => crate::kit::i18n::tr("Upcoming"),
+        GameState::Postponed => crate::kit::i18n::tr("Postponed"),
+        GameState::Canceled => crate::kit::i18n::tr("Canceled"),
     }
 }
 

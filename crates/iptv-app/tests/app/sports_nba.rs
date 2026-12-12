@@ -319,7 +319,7 @@ fn revealing_one_nba_final_leaves_the_other_final_hidden() {
 }
 
 #[test]
-fn a_followed_live_game_previews_then_fills_the_screen_before_tomorrows_game() {
+fn a_followed_live_game_opens_full_screen_before_tomorrows_game() {
     fn here() {}
     let Some(home) = home(std::any::type_name_of_val(&here), "nba-journey") else {
         return;
@@ -339,18 +339,15 @@ fn a_followed_live_game_previews_then_fills_the_screen_before_tomorrows_game() {
     step(app.press(live));
     step(app.run_for(DELAY));
     wait_open(app, opens);
-    // The explicit Watch live action still previews on this base (PR #872).
-    step(app.wait_for_gone("id:sports-start-over", WAIT));
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    let preview_opens = iptv_app::player_opens(0);
-    step(app.press("id:sports-preview"));
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    assert_eq!(iptv_app::player_opens(0), preview_opens);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    assert_eq!(iptv_app::player_opens(0), opens + 1);
     assert_eq!(crate::vod_library::player(app), surface);
 
     step(app.back());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.wait_for("id:sports-preview >> text:Current preview"));
     step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
     step(app.press("id:sports-agenda-groups >> role:tab[Favorites]"));
     step(app.wait_for(&format!("{AGENDA} >> role:button[{CURRENT_GAME}]")));

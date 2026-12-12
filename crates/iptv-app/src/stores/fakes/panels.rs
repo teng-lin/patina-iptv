@@ -95,6 +95,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         touch_zap_apply: Rc::new(|_, _| {}),
         game: Rc::new(|| None),
         replay_labels: Rc::new(|| None),
+        replay_kickoff: Rc::new(|| None),
     }
 }
 
