@@ -119,9 +119,11 @@ def run(sdk, serial):
     adb("shell", "mkdir", "-m", "700", directory)
     try:
         adb("push", probe, directory + "/probe", timeout=90)
+        # Give the probe its own terminal so disconnecting adb can hang up
+        # this foreground job. The on-device deadline also covers link loss.
         adb(
-            "shell", f"cd {directory} && chmod 700 probe && "
-            "TMPDIR=$PWD timeout -s KILL 180 ./probe", timeout=200, stream=True,
+            "shell", "-tt", f"cd {directory} && chmod 700 probe && "
+            "exec env TMPDIR=$PWD timeout -s KILL 180 ./probe", timeout=200, stream=True,
         )
         succeeded = True
     finally:

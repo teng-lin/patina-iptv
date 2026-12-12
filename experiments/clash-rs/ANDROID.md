@@ -36,8 +36,11 @@ python3 android.py run --serial emulator-5554
 The script builds a separate release executable for the device's primary
 ABI and runs it under the adb shell in a unique directory in
 `/data/local/tmp`. It sets a 180-second device deadline, a 200-second
-host deadline for the run, and removes that directory on exit. A disconnect
-can prevent cleanup. The synthetic peer and client share the device's CPU.
+host deadline for the run, and removes that directory on exit. The probe
+runs in its own terminal so Ctrl-C can interrupt it. If the host or adb
+connection drops, the device may run until its deadline and cleanup may
+fail. Wait for the deadline before restarting a disconnected measurement.
+The synthetic peer and client share the device's CPU.
 Keep the raw samples and record the hardware or AVD profile, OS and ABI.
 An emulator checks functionality but cannot establish physical TV performance.
 
