@@ -751,7 +751,7 @@ fn the_strip_fetches_live_fixtures_after_visiting_another_league() {
     // cannot already be cached when the strip chooses its request scope.
     open_rail_item(app, "Settings");
     step(app.press("id:settings-content >> role:tab[Sports]"));
-    let setting = "id:settings-content >> role:switch[/^Fixture data/]";
+    let setting = "id:settings-content >> role:switch[/^ESPN schedules and scores/]";
     step(app.press(setting));
     step(app.wait_until("fixture data enabled", WAIT, |screen| {
         screen
