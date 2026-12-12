@@ -160,6 +160,11 @@ fn resume_adopt_batches_key_history_playing_and_early_clear_then_shows_banner() 
             });
             trace.borrow_mut().clear();
 
+            let token = main.token.get_untracked();
+            let session = main.health.with_untracked(|h| h.session());
+            // A newer saved choice makes an accidental rewrite of Beta visible.
+            env.runtime
+                .save_last_channel(Some(env.source_id), &env.alpha_key);
             assert!(resume::adopt(ui));
 
             // Expected grouping in resume::adopt:
@@ -173,10 +178,26 @@ fn resume_adopt_batches_key_history_playing_and_early_clear_then_shows_banner() 
                 ]
             );
             assert_eq!(root::panels::shown(ui), Shown::Banner);
+            assert_eq!(main.token.get_untracked(), token);
+            assert_eq!(main.health.with_untracked(|h| h.session()), session);
             assert_eq!(
-                fx.player.history.with_untracked(|h| h.recent().to_vec()),
-                vec![env.beta_key]
+                env.runtime.load_last_channel(Some(env.source_id)),
+                Some(env.alpha_key.clone())
             );
+            assert!(!resume::adopt(ui));
+
+            // Previous must remember the adopted channel on the next tune.
+            ui.run(|| root::live_tune::LiveTuneEpoch::new(0).provide());
+            root::live_tune::tune(
+                ui,
+                0,
+                Playback::Live,
+                crate::playback::player::TuneGroup::Current,
+            );
+            assert_eq!(fx.player.previous_key(), Some(env.beta_key));
+            fx.player.reset_watch_history();
+            assert_eq!(fx.player.previous_key(), None);
+            assert_eq!(main.key.get_untracked(), Some(env.alpha_key));
 
             fx.dispose();
         })

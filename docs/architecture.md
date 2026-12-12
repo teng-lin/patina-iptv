@@ -848,6 +848,31 @@ Sharing one provider connection between watching and recording is in
 [Shared live inputs](architecture/live-inputs.md). Remote playback is in
 [Casting and playback transport](architecture/casting.md).
 
+### Playback selection and live history
+
+In the main window, `root/live_tune.rs` gives each choice an identity and
+a history policy before admission. The player can keep showing one channel
+while another waits for a PIN or capacity. The portable
+`iptv_presentation::playback::Selection` tracks both the waiting choice and
+the admitted session. It takes accepted health changes and returns the
+choice's outcome and any history entry due. A repeated Ready cannot earn
+a second entry.
+
+`playback/player.rs` applies the history decision.
+`root/live_tune/selection.rs` routes the outcome to Sports and handles
+Previous. Sports owns the game, its confirmation question and the layout.
+For **Watch live** and **Start from beginning**, publishing the admitted
+feed fills the window. Ready shows the playing panel. Reusing an already
+playing feed after authorization needs no new Ready.
+
+Ordinary live TV enters history at admitted start. A live game waits for
+its first Ready. Replays add no live entry. The player keeps its channel
+history private and provides separate operations for clearing it in
+Settings, forgetting a removed source and adopting the early startup
+stream. Adoption matches the channel by key when the guide arrives,
+keeps the open stream and seeds Previous without rewriting the saved
+channel. The normal Recently Watched update still runs once.
+
 ## Import, staging and publish
 
 An import never writes to the live catalog while it downloads.

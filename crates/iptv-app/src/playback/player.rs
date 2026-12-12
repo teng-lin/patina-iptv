@@ -383,7 +383,7 @@ pub struct Player {
     pub recorded: Signal<Option<(iptv_core::recording::Job, PlaySource)>>,
     /// By surface; 0 is the full-screen player.
     pub streams: [Stream; SURFACES],
-    pub history: Signal<ChannelHistory>,
+    history: Signal<ChannelHistory>,
     selection: Stored<Selection<TuneId, LiveHistory>>,
     watching: Stored<Option<watch_time::Session>>,
     /// The last channel still starts on its own until something plays.
@@ -585,14 +585,21 @@ impl Player {
         self.recorded.set(None);
     }
 
+    /// Update Previous without writing to the store. Startup adoption already
+    /// has a saved channel and must not overwrite a newer one.
+    fn remember_live_channel(self, key: &str) -> bool {
+        let changed = self.history.with_untracked(|h| h.current() != Some(key));
+        self.history.update(|h| h.played(key));
+        changed
+    }
+
     fn record_live_history(self, ui: Owner, history: LiveHistory) {
         let LiveHistory {
             key,
             group,
             keep_group,
         } = history;
-        let changed = self.history.with_untracked(|h| h.current() != Some(&key));
-        self.history.update(|h| h.played(&key));
+        let changed = self.remember_live_channel(&key);
         if changed || !keep_group {
             let group = group.as_deref();
             let runtime = crate::wiring::runtime_owner::runtime();
@@ -620,9 +627,24 @@ impl Player {
         }
     }
 
-    fn forget_live_channels(&self) {
-        self.main().key.set(None);
+    fn clear_live_history(self) {
         self.history.set(ChannelHistory::default());
+    }
+
+    /// Settings clears Previous and unsaved watch time. The current stream
+    /// and any tune awaiting admission or Ready still belong to this source.
+    pub(crate) fn reset_watch_history(self) {
+        self.watching.with(|watching| {
+            if let Some(session) = watching {
+                session.reset();
+            }
+        });
+        self.clear_live_history();
+    }
+
+    fn forget_live_channels(self) {
+        self.main().key.set(None);
+        self.clear_live_history();
     }
 
     /// The full-screen player's (surface 0).

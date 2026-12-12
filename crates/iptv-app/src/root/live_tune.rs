@@ -1024,6 +1024,30 @@ mod tests {
     }
 
     #[test]
+    fn settings_reset_preserves_a_waiting_game_but_source_change_retires_it() {
+        let rt = nsh_core::element::Runtime::default();
+        let _entered = rt.enter();
+        let (ui, (epoch, player)) = create_root(|| {
+            let (store, player) = crate::root::player::build_player_store();
+            crate::stores::window::FixtureStores::default()
+                .with(store)
+                .provide();
+            let epoch = LiveTuneEpoch::new(0);
+            epoch.provide();
+            (epoch, player)
+        });
+        let request = epoch.begin(LiveHistoryTiming::OnFirstReady).unwrap();
+        player.reset_watch_history();
+        assert!(epoch.continues(request.id));
+        assert!(player.waiting_for_admission());
+
+        crate::playback::player::source_changed(ui);
+        assert!(!epoch.continues(request.id));
+        assert!(!player.waiting_for_admission());
+        ui.dispose();
+    }
+
+    #[test]
     fn tile_admission_and_recovery_leave_main_selection_current() {
         let rt = nsh_core::element::Runtime::default();
         let _entered = rt.enter();
