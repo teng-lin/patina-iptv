@@ -189,6 +189,16 @@ fn number_and_name(store: PanelsStore, channel: usize, game_channel: Option<&str
     )
 }
 
+fn panel_game(store: PanelsStore) -> Option<GameOnScreen> {
+    let hooks = store.hooks();
+    if let Some(pending) = (hooks.pending_channel)()
+        && (hooks.playing_channel)() != Some(pending)
+    {
+        return None;
+    }
+    (hooks.game)()
+}
+
 pub(super) fn info_card(
     store: PanelsStore,
     kit: Kit,
@@ -206,9 +216,8 @@ pub(super) fn info_card(
     let catalog_title = hooks.catalog.clone();
     let on_demand_next = hooks.on_demand_active.clone();
     let catalog_next_listing = hooks.catalog.clone();
-    let game_title = hooks.game.clone();
-    let game_hook = hooks.game.clone();
-    let game_line = computed(move || game_hook());
+    let game_title = move || panel_game(store);
+    let game_line = computed(game_title);
     view()
         .test_id("player-card")
         .flex_row()
@@ -351,8 +360,7 @@ pub(super) fn banner(
     panel: impl Fn() -> Rgba + Copy + 'static,
 ) -> impl IntoElement {
     let hooks = store.hooks();
-    let game_hook = hooks.game.clone();
-    let game = computed(move || game_hook());
+    let game = computed(move || panel_game(store));
     let keys_shown = hooks.keys_shown.clone();
     view()
         .child(when(
@@ -408,6 +416,8 @@ fn state_word(game: &GameOnScreen) -> &'static str {
         GameState::Live => crate::kit::i18n::tr("Live"),
         GameState::Final => crate::kit::i18n::tr("Final"),
         GameState::Upcoming => crate::kit::i18n::tr("Upcoming"),
+        GameState::Postponed => crate::kit::i18n::tr("Postponed"),
+        GameState::Canceled => crate::kit::i18n::tr("Canceled"),
     }
 }
 

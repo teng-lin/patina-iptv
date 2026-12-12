@@ -89,6 +89,21 @@ enum Capture {
     GameCheck,
 }
 
+impl Capture {
+    fn owns(&self, key: RemoteKey) -> bool {
+        *self != Self::GameCheck
+            || matches!(
+                key,
+                RemoteKey::Left
+                    | RemoteKey::Right
+                    | RemoteKey::Up
+                    | RemoteKey::Down
+                    | RemoteKey::Ok
+                    | RemoteKey::Back
+            )
+    }
+}
+
 /// What takes the keys now, if anything (tracked).
 fn capture(ui: nsh_core::prelude::Owner) -> Option<Capture> {
     ui.run(crate::stores::window::WindowSet::lookup)
@@ -170,16 +185,16 @@ impl Nav {
 
     /// The session of capture `now` (none when nothing captures), and
     /// whether it just began.
-    fn session(&mut self, now: Option<Capture>) -> (Option<u64>, bool) {
+    fn session(&mut self, now: Option<&Capture>) -> (Option<u64>, bool) {
         let Some(now) = now else {
             self.capture = None;
             return (None, false);
         };
         match &self.capture {
-            Some((seen, id)) if *seen == now => (Some(*id), false),
+            Some((seen, id)) if seen == now => (Some(*id), false),
             _ => {
                 self.sessions += 1;
-                self.capture = Some((now, self.sessions));
+                self.capture = Some((now.clone(), self.sessions));
                 (Some(self.sessions), true)
             }
         }
@@ -238,16 +253,20 @@ impl Nav {
         }
     }
 
-    /// A prompt or the editor took the keys: every key down now (the
-    /// press waiting and any other held) is cut short and stays so until
-    /// its release or a fresh press (its repeats, release or timer must
-    /// not act once the prompt closes).
-    fn cut_short(&mut self) {
-        let held = self.presses.held_key().into_iter().chain(self.raw.keys());
+    /// Consumes the capture's held keys until release or a fresh press.
+    /// The verification card leaves other keys with their original owner.
+    fn cut_short(&mut self, capture: &Capture) -> bool {
+        let pending = self.presses.held_key().filter(|&key| capture.owns(key));
+        let held = pending
+            .into_iter()
+            .chain(self.raw.keys().filter(|&key| capture.owns(key)));
         for key in held.collect::<Vec<_>>() {
             self.consume(key);
         }
-        self.presses.cancel();
+        if pending.is_some() {
+            self.presses.cancel();
+        }
+        pending.is_some()
     }
 }
 
@@ -479,10 +498,14 @@ pub(crate) fn bind(ui: nsh_core::prelude::Owner) -> InputScope {
     effect(move || {
         let now = capture(ui);
         let mut nav = nav.borrow_mut();
-        if nav.session(now).1 {
-            nav.cut_short();
-            drop(nav);
-            release_controls(ui);
+        if nav.session(now.as_ref()).1
+            && let Some(capture) = now
+        {
+            nav.cut_short(&capture);
+            if nav.presses.held_key().is_none() {
+                drop(nav);
+                release_controls(ui);
+            }
         }
     });
     // Treat held keys as released when the app leaves Active (window focus
@@ -637,19 +660,8 @@ fn key_event(
     }
     // The "Is this…?" card holds the arrows, OK and Back; Ch±, Info, Menu
     // and the number keys act as they do over any video.
-    let captured = untracked(|| capture(ui)).filter(|capture| {
-        *capture != Capture::GameCheck
-            || matches!(
-                key,
-                RemoteKey::Left
-                    | RemoteKey::Right
-                    | RemoteKey::Up
-                    | RemoteKey::Down
-                    | RemoteKey::Ok
-                    | RemoteKey::Back
-            )
-    });
-    let session = nav.borrow_mut().session(captured.clone()).0;
+    let captured = untracked(|| capture(ui));
+    let session = nav.borrow_mut().session(captured.as_ref()).0;
     if key == RemoteKey::Back {
         let mut nav = nav.borrow_mut();
         if phase == Phase::Down {
@@ -668,13 +680,13 @@ fn key_event(
             return;
         }
     }
-    if let (Some(capture), Some(session)) = (captured, session) {
+    if let (Some(capture), Some(session)) = (captured.filter(|capture| capture.owns(key)), session)
+    {
         // A prompt or the editor takes the keys: a press pending from
         // before is cut short, and a key it takes acts nowhere else while
         // held.
         let mut nav = nav.borrow_mut();
-        let pending = nav.presses.held_key().is_some();
-        nav.cut_short();
+        let pending = nav.cut_short(&capture);
         if phase == Phase::Up {
             // A remote's Back released here went down before this capture
             // (one that went down in it is `back_in`'s): Android's Back on
@@ -846,7 +858,7 @@ fn key_event(
                 // The surface of the moment: a press whose surface changed
                 // while it was held does nothing (`HeldPresses`), nor does one
                 // that a PIN prompt or the remote editor now captures.
-                let captured = untracked(|| capture(ui)).is_some();
+                let captured = untracked(|| capture(ui)).filter(|capture| capture.owns(key));
                 let decision = nav
                     .borrow_mut()
                     .presses
@@ -855,9 +867,9 @@ fn key_event(
                     return;
                 };
                 release_controls(ui);
-                if captured {
+                if let Some(capture) = captured {
                     log::info!("iptv long press by timer dropped: a prompt took the keys");
-                    nav.borrow_mut().cut_short();
+                    nav.borrow_mut().cut_short(&capture);
                     return;
                 }
                 let action = resolve(ui, &nav.borrow().keymap, decision);

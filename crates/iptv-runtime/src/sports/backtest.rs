@@ -282,10 +282,18 @@ pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval)
 }
 
 fn eligible_kickoff(window: Interval, covered: Interval, kickoff: i64) -> bool {
-    window.contains(kickoff) && listings_covered(covered, kickoff)
+    window.contains(kickoff)
+        && attribution_horizon(kickoff)
+            .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
 }
 
 fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
+    let (earliest, latest) = kickoff_bounds(kickoff)?;
+    // A clipped horizon cannot establish uniqueness or absence at the edge.
+    (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
+}
+
+fn kickoff_bounds(kickoff: i64) -> Option<(i64, i64)> {
     let earliest = kickoff.checked_sub(KICKOFF_TOLERANCE_SECS)?;
     // A listing on the half hour also fits a kickoff later in that half
     // hour (`iptv_core::sports::evidence::kickoff_aligned`).
@@ -295,23 +303,34 @@ fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
         KICKOFF_TOLERANCE_SECS
     };
     let latest = kickoff.checked_add(late)?;
-    // A clipped horizon cannot establish uniqueness or absence at the edge.
-    (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
+    Some((earliest, latest))
 }
 
-/// Whether every listing that could fit a fixture's `kickoff` lies in
-/// `covered`: from 15 minutes before it, or the half hour it falls in if
-/// earlier, to 15 minutes after (the reverse of [`covered_tolerance`]).
-fn listings_covered(covered: Interval, kickoff: i64) -> bool {
-    let half_hour = kickoff.checked_sub(kickoff.rem_euclid(HALF_HOUR_SECS));
+/// All competing kickoffs for any listing that could explain this fixture.
+fn attribution_horizon(kickoff: i64) -> Option<(i64, i64)> {
+    let (first_listing, last_listing) = listing_bounds(kickoff)?;
+    let (earliest, _) = kickoff_bounds(first_listing)?;
+    let (_, mut latest) = kickoff_bounds(last_listing)?;
+    // A listing on the half hour can look further ahead than a later
+    // listing, so also consider the last half hour in the listing range.
+    let half_hour = floor_half_hour(last_listing)?;
+    if half_hour >= first_listing {
+        latest = latest.max(kickoff_bounds(half_hour)?.1);
+    }
+    Some((earliest, latest))
+}
+
+/// Earliest and latest listings that could fit a fixture's kickoff.
+fn listing_bounds(kickoff: i64) -> Option<(i64, i64)> {
     let earliest = kickoff
-        .checked_sub(KICKOFF_TOLERANCE_SECS)
-        .zip(half_hour)
-        .map(|(early, half_hour)| early.min(half_hour));
-    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS);
-    earliest
-        .zip(latest)
-        .is_some_and(|(earliest, latest)| covered.contains(earliest) && covered.contains(latest))
+        .checked_sub(KICKOFF_TOLERANCE_SECS)?
+        .min(floor_half_hour(kickoff)?);
+    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS)?;
+    Some((earliest, latest))
+}
+
+fn floor_half_hour(time: i64) -> Option<i64> {
+    time.checked_sub(time.rem_euclid(HALF_HOUR_SECS))
 }
 
 fn known_kickoff(fixture: &Event) -> Option<i64> {

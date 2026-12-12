@@ -73,6 +73,7 @@ struct Asking {
     /// The playlist channel the card asks about.
     channel: Identity,
     focus: Answer,
+    announced: bool,
 }
 
 /// What the "Is this…?" card shows.
@@ -175,28 +176,52 @@ pub(crate) fn provide(ui: Owner) {
             )
         })
     });
+    let question_visible = computed(move || question(ui).is_some());
     effect(move || {
         let now = on_screen.get();
+        let mode = crate::root::chrome::mode(ui);
+        let question_visible = question_visible.get();
+        let asking = watch.asking.get();
         untracked(|| {
+            if now.is_some() && mode != ViewMode::Fullscreen {
+                return;
+            }
             let seen = now
                 .as_ref()
                 .map(|(key, event, _, _)| (key.clone(), event.clone()));
-            if watch.shown.with(|shown| *shown == seen) {
-                return;
-            }
-            watch.shown.with(|shown| *shown = seen);
+            let new_game = watch.shown.with(|shown| {
+                let changed = *shown != seen;
+                *shown = seen;
+                changed
+            });
             let Some((key, _, title, (channel, unsure))) = now else {
                 return;
             };
-            let mode = crate::root::chrome::mode_untracked(ui);
-            log::info!("iptv sports: game on screen ({mode:?})");
-            if mode != ViewMode::Fullscreen {
+            let asking = asking.filter(|asking| asking.channel == key);
+            let question = asking
+                .as_ref()
+                .filter(|asking| question_visible && !asking.announced)
+                .map(|asking| {
+                    watch.asking.update(|current| {
+                        if let Some(current) = current {
+                            current.announced = true;
+                        }
+                    });
+                    let game = spoken(&title);
+                    format!(
+                        "{} {}",
+                        trf("Is this {game}?", &[("game", (&game).into())]),
+                        answer_label(ui, asking.focus),
+                    )
+                });
+            if !new_game {
+                if let Some(question) = question {
+                    announce_for_accessibility(question);
+                }
                 return;
             }
+            log::info!("iptv sports: game on screen ({mode:?})");
             let game = spoken(&title);
-            let asking = watch
-                .asking
-                .with_untracked(|asking| asking.as_ref().is_some_and(|a| a.channel == key));
             // How sure, and the card's question with its focused answer,
             // in the same announcement as the switch.
             let mut said = trf(
@@ -206,15 +231,13 @@ pub(crate) fn provide(ui: Owner) {
             if unsure {
                 said = format!("{said}, {}", tr("Not verified"));
             }
-            if asking {
-                said = format!(
-                    "{said}. {} {}",
-                    trf("Is this {game}?", &[("game", (&game).into())]),
-                    answer_label(ui, Answer::Later),
-                );
+            if let Some(question) = question {
+                said = format!("{said}. {question}");
             }
             announce_for_accessibility(said);
-            if !asking && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH) {
+            if asking.is_none()
+                && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
+            {
                 crate::root::panels::show_playing(ui);
             }
         });
@@ -330,6 +353,7 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
             watch.asking.set(Some(Asking {
                 channel,
                 focus: Answer::Later,
+                announced: false,
             }));
         } else if watch
             .asking
@@ -567,13 +591,35 @@ fn event(ui: Owner, key: &EventKey) -> Option<Event> {
 }
 
 fn game_state(ui: Owner, game: &Game) -> GameState {
-    let now = now();
-    match event(ui, &game.event).map(|event| event.status) {
+    game_state_at(
+        event(ui, &game.event).map(|event| event.status),
+        game.option.airing.start(),
+        now(),
+    )
+}
+
+fn game_state_at(status: Option<EventStatus>, start: i64, now: i64) -> GameState {
+    match status {
         Some(EventStatus::Final) => GameState::Final,
         Some(EventStatus::Live) => GameState::Live,
-        _ if now < game.option.airing.start() => GameState::Upcoming,
+        Some(EventStatus::Postponed) => GameState::Postponed,
+        Some(EventStatus::Canceled) => GameState::Canceled,
+        _ if now < start => GameState::Upcoming,
         _ => GameState::Live,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn postponed_and_canceled_games_keep_their_status_after_the_listing_starts() {
+    assert_eq!(
+        game_state_at(Some(EventStatus::Postponed), 10, 20),
+        GameState::Postponed
+    );
+    assert_eq!(
+        game_state_at(Some(EventStatus::Canceled), 10, 20),
+        GameState::Canceled
+    );
 }
 
 /// The game on screen over the video, for the card, banner and play bar
@@ -871,6 +917,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     // buttons take priority over the pointer's play bar.
     if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
         || crate::shell::overlays::any_overlay_open(ui)
+        || crate::root::multiview::is_open(ui)
         || crate::root::play_bar::captures(ui)
         || crate::root::play_bar::strip_open(ui)
         || matches!(

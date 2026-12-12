@@ -92,23 +92,34 @@ pub async fn report(
     leagues: &[String],
     profile: impl FnOnce() -> io::Result<(PathBuf, DatabaseKey)>,
 ) -> io::Result<String> {
-    let (available, displayed) = report_leagues(leagues)?;
+    let leagues = report_leagues(leagues)?;
     let (directory, key) = profile()?;
-    let unrestricted = unrestricted_live(&directory)?;
     let store = SportsReportCatalog::open(&directory.join("iptv.sqlite"), &key)
         .map_err(|_| std::io::Error::other("cannot read the existing profile catalog"))?;
-    let owner = Runtime::new(Ports::new(directory, move |_| Ok(key.clone())));
+    let owner = Runtime::new(Ports::new(directory.clone(), move |_| Ok(key.clone())));
     let provider = super::fixtures::espn::Espn::new(owner.network().as_ref(), owner.services())
         .map_err(|_| std::io::Error::other("cannot initialize the public fixture client"))?
         .for_coverage();
-    let now = crate::time::now_unix();
+    report_with_provider(
+        &directory,
+        &store,
+        leagues,
+        &provider,
+        crate::time::now_unix(),
+    )
+    .await
+}
+
+async fn report_with_provider(
+    directory: &Path,
+    store: &SportsReportCatalog,
+    (available, displayed): (BTreeSet<LeagueKey>, BTreeSet<LeagueKey>),
+    provider: &impl FixtureProvider,
+    now: i64,
+) -> io::Result<String> {
     let end = now + FOUR_DAYS;
     let window = Interval::new(now, end).expect("four days is a positive interval");
-    let padded = Interval::new(
-        now - 2 * KICKOFF_TOLERANCE_SECS,
-        end + KICKOFF_TOLERANCE_SECS,
-    )
-    .expect("schedule includes the entire four-day window");
+    let padded = fixture_window(window);
 
     let mut schedule = Schedule {
         displayed,
@@ -119,9 +130,17 @@ pub async fn report(
         let batch = provider.fixtures(scope, CancelToken::default()).await.ok();
         schedule.windows.insert(league, batch);
     }
-    let rows = read_profile(&store, &schedule, window, padded, now, unrestricted)
+    let unrestricted = unrestricted_live(directory)?;
+    let rows = read_profile(store, &schedule, window, padded, now, unrestricted)
         .map_err(|_| std::io::Error::other("cannot score the cached guide"))?;
     Ok(format_report(window, &rows))
+}
+
+fn fixture_window(window: Interval) -> Interval {
+    // Allow for a lead-in listing and for other games that could fit it.
+    let pad = HALF_HOUR_SECS + KICKOFF_TOLERANCE_SECS;
+    Interval::new(window.start() - pad, window.end() + pad)
+        .expect("schedule includes the entire report window")
 }
 
 fn report_leagues(requested: &[String]) -> io::Result<(BTreeSet<LeagueKey>, BTreeSet<LeagueKey>)> {
@@ -576,6 +595,51 @@ mod tests {
         assert_eq!(problem.kind(), io::ErrorKind::InvalidInput);
     }
 
+    #[tokio::test]
+    async fn report_checks_saved_protection_after_fetching_fixtures() {
+        use crate::network::NetFuture;
+
+        struct ReplacingSettings(PathBuf);
+
+        impl FixtureProvider for ReplacingSettings {
+            fn fixtures(
+                &self,
+                _: FixtureWindow,
+                _: CancelToken,
+            ) -> NetFuture<'_, Result<FixtureBatch, super::super::fixtures::FixtureError>>
+            {
+                Box::pin(async {
+                    std::fs::write(&self.0, "incomplete generated settings").unwrap();
+                    Ok(FixtureBatch {
+                        records: Vec::new(),
+                        coverage: FixtureCoverage::Partial,
+                    })
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("iptv.sqlite");
+        let key = DatabaseKey::from_bytes([42; 32]);
+        let ports = Ports::new(directory.path().to_owned(), |_| {
+            Ok(DatabaseKey::from_bytes([42; 32]))
+        });
+        drop(crate::credential_store::open_database(&ports, &path).unwrap());
+        let store = SportsReportCatalog::open(&path, &key).unwrap();
+        let provider = ReplacingSettings(directory.path().join(crate::settings::FILE));
+        let leagues = BTreeSet::from([LeagueKey("nba".into())]);
+        let error = report_with_provider(
+            directory.path(),
+            &store,
+            (leagues.clone(), leagues),
+            &provider,
+            1_765_540_800,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "cannot decode profile settings");
+    }
+
     #[test]
     fn verified_fixture_aliases_supply_names_while_counting_one_game() {
         use super::super::fixtures::parse_scoreboard;
@@ -583,7 +647,7 @@ mod tests {
 
         let league = LeagueKey("nba".into());
         let window = Interval::new(1_900_000_000, 1_900_010_000).unwrap();
-        let padded = Interval::new(window.start() - 1_800, window.end() + 900).unwrap();
+        let padded = fixture_window(window);
         let scope = FixtureWindow::new(league, padded).unwrap();
         let date = chrono::DateTime::from_timestamp(window.start() + 60, 0)
             .unwrap()

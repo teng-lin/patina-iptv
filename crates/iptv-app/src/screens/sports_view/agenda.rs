@@ -1,6 +1,6 @@
 //! A single scrollable list of fixtures for narrow windows and handheld devices.
 
-use iptv_core::sports::Event;
+use iptv_core::sports::{Event, EventKey, WatchStatus};
 use iptv_presentation::browse::RailItem;
 use nsh_core::prelude::*;
 
@@ -13,7 +13,7 @@ use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::event_time;
+use crate::kit::sports_words::{event_time, watch_label};
 use crate::kit::ui_kit;
 use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
@@ -233,7 +233,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let selected = computed(move || store.focus().event.as_ref() == Some(&selected_key));
     let event_key = event.key.clone();
     let schedule_key = event.key.clone();
-    let schedule_only = computed(move || store.schedule_only(&schedule_key));
+    let watch_state = computed(move || watch_state(store, &schedule_key));
     let label = event.clone();
     let context_key = event.key.clone();
     let more_name = event.clone();
@@ -267,8 +267,8 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     let event = event.clone();
                     move || {
                         let time = event_time(&event, store.scores());
-                        if schedule_only.get() {
-                            format!("{time} · {}", tr("Not on your channels"))
+                        if let Some(label) = watch_state.get() {
+                            format!("{time} · {label}")
                         } else {
                             time
                         }
@@ -321,11 +321,16 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                             .number_of_lines(2),
                         )
                         .child(secondary(size, move || event_time(&event, store.scores())))
-                        .child(when(schedule_only, move || {
-                            secondary(size, || tr("Not on your channels").to_owned())
+                        .child(when(
+                            move || watch_state.get().is_some(),
+                            move || {
+                                secondary(size, move || {
+                                    watch_state.get().unwrap_or_default().to_owned()
+                                })
                                 .test_id("sports-agenda-watch-state")
                                 .accessible(false)
-                        })),
+                            },
+                        )),
                 ),
         )
         .child(
@@ -344,4 +349,73 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
             .flex_shrink_0()
             .ml(px(4.0)),
         )
+}
+
+fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
+    if !store.schedule_only(event) {
+        return None;
+    }
+    let now = store.now();
+    let possible = store.choices(event).iter().any(|choice| {
+        choice.in_schedule
+            && choice.option.status == WatchStatus::Possible
+            && choice.option.airing.contains(now)
+    });
+    Some(if possible {
+        watch_label(WatchStatus::Possible)
+    } else {
+        tr("Not on your channels")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stores::sports::{Choice, Hooks, Snapshot};
+    use iptv_core::{
+        live::Identity,
+        sports::{Interval, WatchOption},
+    };
+    use nsh_core::element::{Runtime, create_root};
+
+    #[test]
+    fn agenda_distinguishes_a_possible_airing_from_no_channel() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 7_200).unwrap();
+            let store = SportsStore::new(Hooks::default(), 3_600, window, window);
+            let event = EventKey("generated-event".into());
+            let mut snapshot = Snapshot {
+                fixture_events: [event.clone()].into(),
+                ..Snapshot::default()
+            };
+            store.publish(Some(snapshot.clone()));
+            assert_eq!(watch_state(store, &event), Some("Not on your channels"));
+
+            snapshot.options.push(Choice {
+                option: WatchOption {
+                    event: event.clone(),
+                    channel: Identity {
+                        source: 1,
+                        incarnation: "fixture".into(),
+                        channel: "generated-channel".into(),
+                    },
+                    airing: window,
+                    revision: "fixture".into(),
+                    name: "Generated Channel".into(),
+                    status: WatchStatus::Possible,
+                },
+                source: "Fixture".into(),
+                in_schedule: true,
+                start_over: false,
+                dismissible: false,
+                number: None,
+                listing: None,
+            });
+            store.publish(Some(snapshot));
+            assert_eq!(watch_state(store, &event), Some("Not sure which channel"));
+        });
+        owner.dispose();
+    }
 }

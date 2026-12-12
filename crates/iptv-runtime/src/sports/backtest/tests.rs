@@ -298,20 +298,80 @@ fn the_half_hour_tolerance_bounds_both_directions() {
         super::covered_tolerance(wide, noon + 5 * 60),
         Some((noon - 10 * 60, noon + 20 * 60))
     );
-    let from_ten_past = Interval::new(noon + 10 * 60, noon + 3_600).unwrap();
-    assert!(!super::listings_covered(from_ten_past, noon + 27 * 60));
-    assert!(super::listings_covered(wide, noon + 27 * 60));
-    let from_quarter_to = Interval::new(noon - 15 * 60, noon + 3_600).unwrap();
-    assert!(super::listings_covered(from_quarter_to, noon));
-    let from_ten_to = Interval::new(noon - 10 * 60, noon + 3_600).unwrap();
-    assert!(!super::listings_covered(from_ten_to, noon));
-    assert!(super::listings_covered(from_ten_to, noon + 10 * 60));
+    let until_sixteen_past = Interval::new(noon - 900, noon + 960).unwrap();
+    assert!(!super::eligible_kickoff(wide, until_sixteen_past, noon));
+    let whole_half_hour = Interval::new(noon - 1_800, noon + 1_801).unwrap();
+    assert!(super::eligible_kickoff(wide, whole_half_hour, noon));
+    assert_eq!(
+        super::listing_bounds(noon + 27 * 60),
+        Some((noon, noon + 42 * 60))
+    );
+    assert_eq!(
+        super::listing_bounds(noon),
+        Some((noon - 15 * 60, noon + 15 * 60))
+    );
+    assert_eq!(
+        super::listing_bounds(noon + 10 * 60),
+        Some((noon - 5 * 60, noon + 25 * 60))
+    );
 }
 #[test]
 fn a_half_hour_floor_below_the_timestamp_range_is_uncovered() {
-    let covered = Interval::new(i64::MIN, i64::MIN + 4_000).unwrap();
-    assert!(!super::listings_covered(covered, i64::MIN));
-    assert!(super::listings_covered(covered, i64::MIN + 1_800));
+    assert!(super::listing_bounds(i64::MIN).is_none());
+    assert!(super::listing_bounds(i64::MIN + 1_800).is_some());
+}
+
+#[test]
+fn eligible_fixtures_require_coverage_for_the_full_attribution_horizon() {
+    let noon = 1_765_540_800;
+    let league = LeagueKey("demo-league".into());
+    let teams = ["demo:north", "demo:lake"].map(|id| TeamKey(id.into()));
+    let pair = [&teams[0], &teams[1]];
+    let fixtures = [fixture(&league, "demo-game", noon + 25 * 60, pair)];
+    let channel = Identity {
+        source: 7,
+        incarnation: "demo-v1".into(),
+        channel: "demo-channel".into(),
+    };
+    let listing = noon + 35 * 60;
+    let claim = claim(listing, &["title"]);
+    let score = |start, end| {
+        let covered = BTreeMap::from([(league.clone(), Interval::new(start, end).unwrap())]);
+        evaluate(
+            &profile(),
+            BacktestSchedule {
+                window: Interval::new(noon, noon + 3_600).unwrap(),
+                covered: &covered,
+                fixtures: &fixtures,
+            },
+            [BacktestClaim {
+                channel: &channel,
+                listed_start: listing,
+                claim: &claim,
+                league: Some(&league),
+                participants: Some(pair),
+                channel_team: None,
+            }],
+        )
+    };
+
+    let incomplete = score(noon, noon + 41 * 60);
+    assert_eq!(incomplete.coverage, FixtureCoverage::default());
+    assert!(incomplete.unexplained_fixtures.is_empty());
+    assert_eq!(incomplete.unresolved_airings, 1);
+
+    // A 12:30 listing could also explain the fixture, so its competing
+    // kickoff range needs to include the last second before 13:00.
+    assert_eq!(score(noon - 15 * 60, noon + 3_599).coverage.eligible, 0);
+    let full = score(noon - 15 * 60, noon + 3_600);
+    assert_eq!(
+        full.coverage,
+        FixtureCoverage {
+            eligible: 1,
+            explained: 1,
+        }
+    );
+    assert_eq!(full.unresolved_airings, 0);
 }
 
 #[cfg(feature = "native")]
