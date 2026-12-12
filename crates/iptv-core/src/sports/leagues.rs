@@ -1,7 +1,7 @@
 //! Portable league metadata shared by guide classification and fixture adapters.
 
 use super::TeamKey;
-use super::profile::{MatchupOrder, MatchupProfile, NameDecorations};
+use super::profile::{GuideLeagueScope, MatchupOrder, MatchupProfile, NameDecorations};
 use crate::message::key;
 
 /// The expected shape of a fixture in a league's schedule.
@@ -160,9 +160,18 @@ pub struct TeamRoster {
     pub season: Option<u16>,
     /// Expected team count for the active roster.
     pub expected_teams: usize,
+    /// Folded terms too broad to identify a roster member even on a thin slate.
+    pub ambiguous_names: &'static [&'static str],
+    /// Retain per-listing dismissals saved before this roster shipped.
+    pub legacy_guide_dismissals: bool,
 }
 
 impl TeamRoster {
+    /// Season-bound provider IDs can be superseded by a current fixture.
+    pub const fn has_seasonal_provider_ids(self) -> bool {
+        self.season.is_some() && matches!(self.namespace, TeamKeyNamespace::ProviderId { .. })
+    }
+
     fn rows(self) -> impl Iterator<Item = &'static str> {
         self.tsv
             .lines()
@@ -302,6 +311,8 @@ pub const LEAGUES: &[League] = &[
             namespace: TeamKeyNamespace::LocalSlug,
             season: None,
             expected_teams: 30,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -325,6 +336,8 @@ pub const LEAGUES: &[League] = &[
             namespace: TeamKeyNamespace::LocalSlug,
             season: None,
             expected_teams: 32,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -354,6 +367,8 @@ pub const LEAGUES: &[League] = &[
             },
             season: None,
             expected_teams: 30,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
@@ -395,6 +410,8 @@ pub const LEAGUES: &[League] = &[
             },
             season: None,
             expected_teams: 32,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
@@ -414,6 +431,25 @@ pub const LEAGUES: &[League] = &[
             },
             season: Some(2026),
             expected_teams: 20,
+            ambiguous_names: &[
+                "afc",
+                "albion",
+                "athletic",
+                "bri",
+                "city",
+                "fc",
+                "for",
+                "forest",
+                "not",
+                "palace",
+                "rovers",
+                "town",
+                "united",
+                "utd",
+                "villa",
+                "wanderers",
+            ],
+            legacy_guide_dismissals: true,
         }),
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
@@ -472,6 +508,7 @@ pub const LEAGUES: &[League] = &[
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::CollegeBasketball { women: false },
             names: NameDecorations::COLLEGE,
             ..MatchupProfile::compatibility(&[
                 "mens college basketball",
@@ -497,6 +534,7 @@ pub const LEAGUES: &[League] = &[
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::CollegeBasketball { women: true },
             names: NameDecorations::COLLEGE,
             ..MatchupProfile::compatibility(&[
                 "womens college basketball",
@@ -642,7 +680,10 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
-        matchup: MatchupProfile::compatibility(&["soccer", "association football"]),
+        matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::Sport("soccer"),
+            ..MatchupProfile::compatibility(&["soccer", "association football"])
+        },
     },
     League {
         key: "pga",
@@ -963,6 +1004,8 @@ mod tests {
             namespace: TeamKeyNamespace::LocalSlug,
             season: Some(2026),
             expected_teams: 2,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         };
         assert_eq!(
             roster

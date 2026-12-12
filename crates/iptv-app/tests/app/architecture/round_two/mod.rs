@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod fixtures;
+mod league_literals;
 mod measure;
 mod model;
 mod report;

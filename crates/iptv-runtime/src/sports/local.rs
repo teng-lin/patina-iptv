@@ -47,7 +47,11 @@ pub(super) fn project_with_fixtures<E>(
         };
         let local = from_guide(&airing, airing_interval, now);
         let guide_dismissal_key = local.as_ref().map(|(event, _)| {
-            if event.league.0 == "premier-league" && event.participants.len() == 2 {
+            if event.participants.len() == 2
+                && league(&event.league.0)
+                    .and_then(|league| league.roster)
+                    .is_some_and(|roster| roster.legacy_guide_dismissals)
+            {
                 // Keep the airing key used before the league had an exact team pair.
                 listing_key(&airing, airing_interval)
             } else {
@@ -77,9 +81,11 @@ pub(super) fn project_with_fixtures<E>(
                     continue;
                 };
                 let legacy = local.filter(|(event, local_kind)| {
-                    // Premier League fixture-backed airings already use the provider's
-                    // event key and status, including a completed match still on air.
-                    event.league.0 != "premier-league"
+                    // Seasonal provider rosters preserve the provider's
+                    // event key and status for a fixture-backed airing.
+                    league(&event.league.0)
+                        .and_then(|league| league.roster)
+                        .is_none_or(|roster| !roster.has_seasonal_provider_ids())
                         && names == NameEvidence::Title
                         && *local_kind == AiringKind::FirstRun
                         && kind == AiringKind::FirstRun

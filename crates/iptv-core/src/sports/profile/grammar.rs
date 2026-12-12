@@ -72,6 +72,10 @@ pub struct GuideGrammar {
     /// Opt in for guide dialects with independently corroborated venue wording.
     pub corroborated_venue: bool,
     pub college_basketball: &'static [&'static str],
+    /// Folded guide words that explicitly identify a women's competition.
+    pub women_markers: &'static [&'static str],
+    /// Provider sports that a bare football label may identify.
+    pub football_sports: &'static [&'static str],
     pub sport_categories: &'static [(&'static str, &'static str)],
     pub generic_sports_categories: &'static [&'static str],
     pub live: &'static str,
@@ -122,6 +126,11 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
     listing_order: MatchupOrder::AwayFirst,
     corroborated_venue: false,
     college_basketball: &["ncaab", "ncaa basketball", "college basketball"],
+    women_markers: &[
+        "women", "womens", "ncaaw", "ncaawb", "wbb", "lady", "ladies", "femenino", "femenina",
+        "feminino", "feminina",
+    ],
+    football_sports: &["football", "soccer"],
     sport_categories: &[
         ("soccer", "soccer"),
         ("association football", "soccer"),
@@ -217,6 +226,30 @@ pub const COMPATIBILITY_GRAMMAR: GuideGrammar = GuideGrammar {
     numbered_shift_marker: "plus",
 };
 
+/// How a competition participates in generic guide labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuideLeagueScope {
+    /// Labels identify just this competition.
+    Competition,
+    /// This generic label can qualify a competition in the given provider sport.
+    Sport(&'static str),
+    /// The broad college basketball label needs an independent gender cue.
+    CollegeBasketball {
+        /// Whether this is the women's competition.
+        women: bool,
+    },
+}
+
+impl GuideLeagueScope {
+    /// Provider sport described by a generic guide label.
+    pub const fn generic_sport(self) -> Option<&'static str> {
+        match self {
+            Self::Sport(sport) => Some(sport),
+            _ => None,
+        }
+    }
+}
+
 /// Matchup metadata for one league.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatchupProfile {
@@ -227,6 +260,8 @@ pub struct MatchupProfile {
     /// Folded competition prefixes, in priority order.
     pub prefixes: &'static [&'static str],
     pub names: NameDecorations,
+    /// How generic guide labels interact with the competition.
+    pub guide_scope: GuideLeagueScope,
 }
 
 impl MatchupProfile {
@@ -237,6 +272,7 @@ impl MatchupProfile {
             timing: COMPATIBILITY_TIMING,
             prefixes,
             names: NameDecorations::PLAIN,
+            guide_scope: GuideLeagueScope::Competition,
         }
     }
 }
