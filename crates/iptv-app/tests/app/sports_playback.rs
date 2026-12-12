@@ -679,7 +679,15 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     select(app);
-    step(app.wait_for("id:sports-start-over"));
+    wait_text(app, "sports-details-title", CURRENT_GAME);
+    let heading = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
+        .unwrap();
+    assert_eq!(heading.text.unwrap().text.max_lines, 4);
+    step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.back());
@@ -1503,7 +1511,7 @@ fn record_verified_game(test: &str, fullscreen: bool) {
         step(app.press("id:sports-preview"));
         step(app.wait_for_gone("id:sports-screen", WAIT));
         step(app.press_key("i"));
-        wait_text(app, "player-card-game", "Live · Local B · On your channels");
+        wait_text(app, "player-card-game", "Live · On your channels");
         step(app.press_key("i"));
     } else {
         step(app.press_key("right"));

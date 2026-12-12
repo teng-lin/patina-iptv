@@ -236,6 +236,7 @@ pub(super) fn project_with_fixtures<E>(
             fixture,
             fresh_until: airing.fresh_until,
             initially_confirmed: false,
+            overlap_trimmed: airing.overlap_trimmed,
         };
         let timing = retrieval.timing(&proof.event.league.0);
         let option = option(kind, airing, proof, now, timing, &mut dismissed)?;
@@ -707,6 +708,7 @@ mod tests {
             description: None,
             category: "NFL".into(),
             explicit_end: true,
+            overlap_trimmed: false,
             broadcast: Broadcast::Live,
             fresh_until: Some(START + 360 * 60),
             revision: "generated-revision".into(),

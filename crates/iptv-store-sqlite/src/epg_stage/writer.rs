@@ -12,7 +12,10 @@ use iptv_epg::{Broadcast, IngestReport, ProgramData, ScheduleRules, Settled, Uni
 use rusqlite::{Connection, params};
 
 use super::StagedChannel;
-use crate::epg::{PROGRAM_EXPLICIT_END, PROGRAM_LIVE, PROGRAM_NEW, PROGRAM_PREVIOUSLY_SHOWN};
+use crate::epg::{
+    PROGRAM_EXPLICIT_END, PROGRAM_LIVE, PROGRAM_NEW, PROGRAM_OVERLAP_TRIMMED,
+    PROGRAM_PREVIOUSLY_SHOWN,
+};
 use crate::error::{Result, StoreError};
 
 /// A missing stop, as stored (sorts below every real stop).
@@ -247,14 +250,14 @@ fn settle(conn: &Connection, channels: FeedChannels, rules: ScheduleRules) -> Re
     let mut report = IngestReport::default();
     let mut staged = HashMap::with_capacity(channels.len());
     let mut rows: Vec<(UnixTime, Option<UnixTime>)> = Vec::new();
-    let mut changes: Vec<(UnixTime, Option<UnixTime>)> = Vec::new();
+    let mut changes = Vec::new();
     conn.execute_batch("BEGIN")?;
     let settled = (|| {
         let mut select =
             conn.prepare_cached("SELECT start, stop FROM programs WHERE ch = ?1 ORDER BY start")?;
         // Inference and overlap trimming both change the broadcaster's end.
         let mut update = conn.prepare_cached(
-            "UPDATE programs SET stop = ?3, flags = flags & ~?4 WHERE ch = ?1 AND start = ?2",
+            "UPDATE programs SET stop = ?3, flags = (flags & ~?4) | ?5 WHERE ch = ?1 AND start = ?2",
         )?;
         let mut delete =
             conn.prepare_cached("DELETE FROM programs WHERE ch = ?1 AND start = ?2")?;
@@ -274,14 +277,21 @@ fn settle(conn: &Connection, channels: FeedChannels, rules: ScheduleRules) -> Re
                     kept += 1;
                     last_stop = Some(stop);
                     if rows[i].1 != Some(stop) {
-                        changes.push((rows[i].0, Some(stop)));
+                        let trimmed = rows[i].1.is_some();
+                        changes.push((rows[i].0, Some((stop, trimmed))));
                     }
                 }
                 _ => changes.push((rows[i].0, None)),
             });
             for &(start, stop) in &changes {
                 match stop {
-                    Some(stop) => update.execute(params![ch, start, stop, PROGRAM_EXPLICIT_END])?,
+                    Some((stop, trimmed)) => update.execute(params![
+                        ch,
+                        start,
+                        stop,
+                        PROGRAM_EXPLICIT_END,
+                        if trimmed { PROGRAM_OVERLAP_TRIMMED } else { 0 },
+                    ])?,
                     None => delete.execute(params![ch, start])?,
                 };
             }

@@ -474,7 +474,7 @@ fn hidden_scores_offer_start_over_before_preview() {
         .into_iter()
         .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
         .expect("the late-join matchup title");
-    assert_eq!(title.text.expect("title text").text.max_lines, 3);
+    assert_eq!(title.text.expect("title text").text.max_lines, 4);
     assert!(!app.screen().matches("label:/68–64/").unwrap());
     step(app.press_key("escape"));
     step(app.wait_for_gone("id:sports-start-over", Duration::from_secs(3)));

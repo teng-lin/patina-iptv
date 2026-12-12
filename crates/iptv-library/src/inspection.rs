@@ -57,6 +57,8 @@ pub struct SportsAiring {
     /// Bounded guide description, when retained by the user's guide settings.
     pub description: Option<String>,
     pub explicit_end: bool,
+    /// The published stop was shortened because the next listing overlaps it.
+    pub overlap_trimmed: bool,
     pub broadcast: Broadcast,
     pub fresh_until: Option<i64>,
     pub revision: String,

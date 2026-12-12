@@ -490,9 +490,20 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 0, false)
+                Pane::StartOver(airing.option.clone(), 0, false, store.display_title(&live))
             );
+            let title = store.display_title(&live);
+            store.publish(Some(Snapshot::default()));
             store.key(Action::MoveRight);
+            assert_eq!(
+                store.pane(),
+                Pane::StartOver(airing.option.clone(), 1, false, title)
+            );
+            store.publish(Some(Snapshot {
+                events: vec![live.clone()],
+                options: vec![airing.clone()],
+                ..Snapshot::default()
+            }));
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 

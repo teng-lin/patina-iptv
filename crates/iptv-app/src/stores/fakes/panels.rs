@@ -54,6 +54,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         live_games_hold: Rc::new(|| false),
         verified_live_listing: Rc::new(|| false),
         any_overlay_open: Rc::new(|| false),
+        unverified_badge: Rc::new(|| false),
         seek_keys_choice: Rc::new(|| "seek"),
         multiview_open: Rc::new(|| false),
         multiview_detour: Rc::new(|| false),

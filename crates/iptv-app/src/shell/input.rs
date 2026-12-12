@@ -722,10 +722,16 @@ fn key_event(
                     let action = match key {
                         RemoteKey::Left => Some(Action::MoveLeft),
                         RemoteKey::Right => Some(Action::MoveRight),
+                        RemoteKey::Up => Some(Action::MoveUp),
+                        RemoteKey::Down => Some(Action::MoveDown),
                         RemoteKey::Ok => Some(Action::Select),
                         _ => None,
                     };
                     if let Some(action) = action {
+                        crate::root::chrome::apply(
+                            ui,
+                            crate::root::chrome::ChromeCommand::SetInput(crate::Input::Keys),
+                        );
                         crate::root::sports_watch::key(ui, action);
                     }
                 } else if let Some(store) = ui

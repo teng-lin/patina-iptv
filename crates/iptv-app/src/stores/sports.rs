@@ -132,7 +132,7 @@ pub(crate) enum Pane {
     Controls(SportsControl),
     /// The question before watching a live game with hidden scores; `true`
     /// when Back returns to the game's panel.
-    StartOver(WatchOption, usize, bool),
+    StartOver(WatchOption, usize, bool, String),
     FixtureConsent(usize),
 }
 
@@ -1453,8 +1453,19 @@ impl SportsStore {
     fn choose_live(self, choice: &Choice, details: bool) {
         if choice.start_over && self.scores() == Scores::Hidden {
             self.hooks.with(|hooks| (hooks.cancel_play)());
+            let title = self.event(&choice.option.event).map_or_else(
+                || {
+                    choice
+                        .listing
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty() && !sports::looks_scored(title))
+                        .unwrap_or_else(|| crate::kit::i18n::tr("Sports airing"))
+                        .to_owned()
+                },
+                |event| self.display_title(&event),
+            );
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+                .set(Pane::StartOver(choice.option.clone(), 0, details, title));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
@@ -1481,8 +1492,8 @@ impl SportsStore {
                 self.hooks.with(|hooks| (hooks.return_search)());
             }
             Pane::Grid | Pane::Controls(_) | Pane::Groups | Pane::Rail(_) => self.exit_browse(),
-            Pane::StartOver(_, _, false) => self.panel.set(Pane::Grid),
-            Pane::StartOver(option, _, true) => self.show_details(option.event, false),
+            Pane::StartOver(_, _, false, _) => self.panel.set(Pane::Grid),
+            Pane::StartOver(option, _, true, _) => self.show_details(option.event, false),
             Pane::FixtureConsent(_) => self.close(),
         }
     }
@@ -1579,11 +1590,12 @@ impl SportsStore {
                     _ => {}
                 }
             }
-            Pane::StartOver(option, at, details) => match action {
+            Pane::StartOver(option, at, details, title) => match action {
                 Action::MoveLeft | Action::MoveRight => self.panel.set(Pane::StartOver(
                     option,
                     neighbor(at, 2, action == Action::MoveRight),
                     details,
+                    title,
                 )),
                 Action::Select => self.play(
                     option,

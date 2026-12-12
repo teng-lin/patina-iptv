@@ -338,6 +338,7 @@ struct LocalProof {
     fixture: Option<FixtureProof>,
     fresh_until: Option<i64>,
     initially_confirmed: bool,
+    overlap_trimmed: bool,
 }
 
 impl LocalProof {
@@ -371,6 +372,13 @@ impl SportsOption {
     /// data proposed it.
     pub fn listing_title(&self) -> Option<&str> {
         self.proof.as_ref().map(|proof| proof.title.as_str())
+    }
+
+    /// Whether the guide cut this listing short where the next listing starts.
+    pub fn listing_overlaps(&self) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| proof.overlap_trimmed)
     }
 
     /// Scheduled fixture kickoff, or the locally identified game's start.
