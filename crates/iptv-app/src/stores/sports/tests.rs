@@ -2332,3 +2332,45 @@ fn hub_keeps_the_saved_club_row_when_fixture_evidence_is_replaced() {
         assert_eq!(store.focus().event, Some(live.key));
     });
 }
+
+#[test]
+fn a_finished_game_without_archive_has_no_guide_route() {
+    use iptv_presentation::menu::SportsItem;
+
+    let guide = Rc::new(Cell::new(false));
+    let opened = Rc::clone(&guide);
+    with_store(
+        Hooks {
+            open_guide: Rc::new(move |_| opened.set(true)),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut done = event("generated-finished", -600, EventStatus::Final);
+            done.interval = Some(interval(-600, -1));
+            let mut overlong = choice(&done, "Generated postgame feed");
+            overlong.option.airing = interval(-600, 600);
+            overlong.listing = Some("Final: Juniper 24-17".to_owned());
+            store.publish(Some(Snapshot {
+                events: vec![done.clone()],
+                options: vec![overlong],
+                ..Snapshot::default()
+            }));
+            let panel = game(&done);
+            let lines = panel_lines(store, &panel);
+            assert!(
+                lines.iter().any(|(_, title)| title == "No replay kept"),
+                "{lines:?}"
+            );
+            assert!(
+                !lines
+                    .iter()
+                    .any(|(item, _)| *item == Some(SportsItem::Guide))
+            );
+            assert_eq!(
+                store.panel_choose(&panel, SportsItem::Guide),
+                PanelOutcome::Stay
+            );
+            assert!(!guide.get());
+        },
+    );
+}

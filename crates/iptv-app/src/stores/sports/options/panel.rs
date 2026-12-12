@@ -203,7 +203,14 @@ impl SportsStore {
         if only_guesses && !finished {
             rows.heading(Heading::NotSure);
         }
-        let initial = if channels.is_empty() || only_guesses {
+        let initial = if finished {
+            if channels.is_empty() {
+                rows.note(tr("No replay kept"));
+            }
+            channels
+                .first()
+                .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
+        } else if channels.is_empty() || only_guesses {
             if channels.is_empty() {
                 rows.note(tr(match GameNoun::for_league(&event.league.0) {
                     GameNoun::Game => {
@@ -216,10 +223,6 @@ impl SportsStore {
             }
             self.push_guide(&mut rows, &event);
             Some(SportsItem::Guide)
-        } else if finished {
-            channels
-                .first()
-                .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
         } else {
             None
         };
@@ -763,6 +766,9 @@ impl SportsStore {
         }
         if let Some(event) = self.event(key) {
             if item == SportsItem::Guide {
+                if event.status == EventStatus::Final {
+                    return PanelOutcome::Stay;
+                }
                 self.details_action(DetailsAction::Guide(event.key));
                 return PanelOutcome::Close;
             }
