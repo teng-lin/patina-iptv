@@ -322,7 +322,7 @@ pub enum ReminderNotice {
 /// Fixture authority, editing and delivery for a league's reminders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReminderPolicy {
-    /// Accept a fresh timed fixture as evidence without certified schedule coverage.
+    /// Accept a fresh timed fixture involving a saved team without certified coverage.
     pub allow_fresh_fixture: bool,
     /// Cancel a reminder when a fresh fixture loses its start time or is canceled.
     pub cancel_when_time_unknown: bool,

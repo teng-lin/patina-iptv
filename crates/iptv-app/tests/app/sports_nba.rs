@@ -14,7 +14,7 @@ use crate::{
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
     sports_playback::{CURRENT_GAME, DELAY, WAIT, select, streams, wait_open},
-    sports_ui::wait_text,
+    sports_ui::{wait_panel_title, wait_text},
     support::Server,
 };
 
@@ -138,7 +138,7 @@ fn game(app: &mut Headless, title: &str) {
     let selector = format!("{AGENDA} >> role:button[More options for {title}]");
     step(app.wait_for(&selector));
     step(app.press(&selector));
-    wait_text(app, "menu-title", title);
+    wait_panel_title(app, title);
 }
 
 #[test]

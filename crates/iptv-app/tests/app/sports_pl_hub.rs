@@ -17,7 +17,7 @@ use crate::{
     isolated::{Home, open_database},
     personalization::{Fixture, launch_playlist, step},
     sports_playback::{DELAY, WAIT, wait_open},
-    sports_ui::{has_text, wait_text},
+    sports_ui::{has_text, wait_panel_title, wait_text},
 };
 
 const THORNWICK: &str = "Thornwick United – Calderby Rovers";
@@ -457,7 +457,7 @@ fn portrait_today_leads_with_the_saved_live_match_and_restores_its_full_row() {
     let other_card = format!("id:sports-agenda-events >> role:button[{other}]");
     step(app.wait_for(&other_card));
     step(app.press(&other_card));
-    wait_text(app, "menu-title", other);
+    wait_panel_title(app, other);
     step(app.back());
     step(app.wait_for_gone("id:menu-title", WAIT));
     step(app.wait_until(

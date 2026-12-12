@@ -57,6 +57,7 @@ pub(crate) struct MenuRowView {
 pub(crate) struct MenuPanelView {
     pub(crate) open: bool,
     pub(crate) fixed_heading: Option<String>,
+    pub(crate) matchup: Option<iptv_presentation::sports::MatchupLabels>,
     /// A smaller line above the heading (a game's league).
     pub(crate) kicker: Option<String>,
     pub(crate) state: Option<String>,
@@ -1494,6 +1495,7 @@ impl MenuStore {
                 return MenuPanelView {
                     open: false,
                     fixed_heading: None,
+                    matchup: None,
                     kicker: None,
                     state: None,
                     score: None,
@@ -1623,6 +1625,7 @@ impl MenuStore {
             MenuPanelView {
                 open: true,
                 fixed_heading,
+                matchup: None,
                 kicker: None,
                 state: None,
                 score: None,
@@ -1685,6 +1688,7 @@ impl MenuStore {
         MenuPanelView {
             open: true,
             fixed_heading: Some(source.title),
+            matchup: source.matchup,
             kicker: (!source.kicker.is_empty()).then_some(source.kicker),
             state: source.state,
             score: source.score,
