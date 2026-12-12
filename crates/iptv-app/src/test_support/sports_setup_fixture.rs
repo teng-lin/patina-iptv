@@ -12,10 +12,10 @@ pub(crate) fn install(runtime: &Runtime) {
     let fixtures = std::env::var("PATINA_TEST_SPORTS_FIXTURES").unwrap_or_default();
     match fixtures.as_str() {
         "unavailable" => {
-            runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-                Vec::new(),
-                FixtureCoverage::Unknown,
-            ))));
+            runtime.set_synthetic_sports_provider(Some(Arc::new(
+                SyntheticProvider::new(Vec::new(), FixtureCoverage::Unknown)
+                    .with_leagues([LeagueKey("nba".into())]),
+            )));
             return;
         }
         "1" => {}

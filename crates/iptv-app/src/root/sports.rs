@@ -12,7 +12,7 @@ use iptv_import::CancelToken;
 use iptv_presentation::search::SportsHit;
 use iptv_presentation::sports::{GroupKey, Scores};
 use iptv_runtime::inspection::InspectionControl;
-use iptv_runtime::sports::fixtures::FixtureConsent;
+use iptv_runtime::sports::fixtures::{FixtureConsent, FixtureScope};
 use iptv_runtime::sports::{SportsOption, SportsSnapshot};
 use iptv_settings::{Value, keys::SPORTS_ESPN_FIXTURES};
 use nsh_core::prelude::*;
@@ -765,32 +765,14 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             // Publish local and cached discovery first. The request below is
             // optional, and cache policy handles coalescing and freshness.
             let windows = if fetch_fixtures {
-                runtime
-                    .sports_fixture_windows(window)
-                    .into_iter()
-                    .filter(|scope| {
-                        let league = scope.league();
-                        match &group {
-                            GroupKey::League(selected) => league == selected,
-                            _ => {
-                                matches!(league.0.as_str(), "nba" | "nfl")
-                                    || score_league.as_ref() == Some(league)
-                                    || follows.leagues.contains(league)
-                                    || follows.teams.iter().any(|team| {
-                                        let key = team.0.as_str();
-                                        let scoped_league = if let Some(provider_key) =
-                                            key.strip_prefix("fixture:espn:")
-                                        {
-                                            provider_key.split(':').nth(1)
-                                        } else {
-                                            key.split_once([':', '/']).map(|(league, _)| league)
-                                        };
-                                        scoped_league == Some(league.0.as_str())
-                                    })
-                            }
-                        }
-                    })
-                    .collect()
+                let scope = match &group {
+                    GroupKey::League(league) => FixtureScope::League(league),
+                    _ => FixtureScope::Overview {
+                        score_league: score_league.as_ref(),
+                        follows: &follows,
+                    },
+                };
+                runtime.sports_fixture_windows_for(window, scope)
             } else {
                 Vec::new()
             };
