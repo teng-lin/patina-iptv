@@ -373,7 +373,21 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_text(app, "menu-title", CANDIDATE);
     step(app.wait_for("id:menu-panel >> text:Not sure which channel. These might be showing it"));
     assert_eq!(iptv_app::player_opens(0), before);
-    step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
+    let candidate = "id:menu-panel >> role:menuitem[/^Harbor Sports/]";
+    let first = "id:menu-panel >> role:menuitem[/^(Harbor Sports|Matchday Extra 2)/] >> nth=0";
+    step(app.wait_for(first));
+    // The agenda opens the panel by touch. The first remote key uses its
+    // logical focus, which only becomes visible when key hints are shown.
+    if app.screen().id(first).unwrap() != app.screen().id(candidate).unwrap() {
+        step(app.press_key("down"));
+        assert!(
+            app.screen()
+                .accessibility_state(candidate)
+                .unwrap()
+                .selected
+        );
+    }
+    step(app.press_key("enter"));
     wait_open(app, before);
     step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kick-off/"));
     step(app.wait_for(
@@ -485,6 +499,40 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
     assert!(!app.screen().matches("id:menu-panel >> text:Draw").unwrap());
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for(score));
+    for (idiom, viewport) in [
+        (Idiom::Tv, Size::new(px(960.0), px(540.0))),
+        (Idiom::Pad, Size::new(px(580.0), px(900.0))),
+    ] {
+        step(app.set_viewport(viewport));
+        for font_scale in [1.0, 1.3] {
+            step(app.set_environment("score layout", |env| {
+                env.idiom = idiom;
+                env.font_scale = font_scale;
+            }));
+            let screen = app.screen();
+            let id = screen.id("id:menu-game-score").unwrap();
+            let line = screen
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.id == id)
+                .unwrap()
+                .text
+                .unwrap();
+            assert_eq!(line.text.max_lines, 0, "{idiom:?} {font_scale}");
+            let score = screen.layout("id:menu-game-score").unwrap().unwrap();
+            let viewport = screen.layout("id:menu-scroll-viewport").unwrap().unwrap();
+            assert!(!score.hidden && !score.clipped, "{idiom:?} {font_scale}");
+            assert!(
+                score.bounds.origin.y + score.bounds.size.height <= viewport.bounds.origin.y,
+                "{idiom:?} {font_scale}"
+            );
+        }
+    }
+    step(app.set_environment("restore TV text scale", |env| {
+        env.idiom = Idiom::Tv;
+        env.font_scale = 1.0;
+    }));
+    step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
     step(app.press("id:menu-panel >> role:menuitem[/^Hide the score/]"));
     step(app.wait_for_gone(score, WAIT));
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));

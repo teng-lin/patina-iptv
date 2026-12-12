@@ -403,6 +403,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let fixture_runtime = Rc::clone(&runtime);
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
+    let cup_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
         fixture_directory: iptv_core::sports::leagues::LEAGUES
             .iter()
@@ -690,6 +691,25 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         organization: None,
         watch_cup: Rc::new(move |cup| crate::root::sports_watch::watch_club_listing(ui, cup)),
+        cup_channel_available: Rc::new(move |channel| {
+            let _ = crate::root::shared::data_version(ui);
+            let schedule = cup_runtime.schedule();
+            let identity = iptv_search::ChannelId::in_source(
+                channel.source,
+                &channel.incarnation,
+                &channel.channel,
+            );
+            cup_runtime
+                .resolve_search_channel(&identity, &*schedule)
+                .is_some_and(|row| {
+                    !schedule.channel_hidden(row)
+                        && schedule.channel_block(row) == iptv_core::organization::Block::None
+                })
+                && cup_runtime.parental_allowed(&iptv_core::parental::Target::live(
+                    channel.source,
+                    &channel.channel,
+                ))
+        }),
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
         }),
@@ -913,7 +933,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }
     });
     let fixture_scope = RefCell::new((false, Vec::new()));
-    let startup_fixtures_done = stored(false);
+    let startup_fixtures_started = stored(false);
     effect(move || {
         let is_active = active.get();
         let needs_snapshot = live_banner.get() || is_active;
@@ -940,7 +960,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             return;
         };
         let browse_fixtures = fixture_visible.get();
-        let warm_startup = !browse_fixtures && !startup_fixtures_done.with(|done| *done);
+        let warm_startup = !browse_fixtures && !startup_fixtures_started.with(|started| *started);
         let windows = if fixture_enabled && foreground.get() && (browse_fixtures || warm_startup) {
             let saved = follows.get();
             if browse_fixtures {
@@ -967,6 +987,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             Vec::new()
         };
         let warm_saved_fixtures = warm_startup && !windows.is_empty();
+        if warm_saved_fixtures {
+            startup_fixtures_started.replace(true);
+        }
         let scope_changed = {
             let (was_browsing, previous_windows) = &*fixture_scope.borrow();
             *was_browsing != browse_fixtures || *previous_windows != windows
@@ -1084,13 +1107,6 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                     runtime.query_sports(window, now, control()).await,
                     &requests,
                 );
-                if warm_startup
-                    && requests.pending.is_empty()
-                    && !token.is_canceled()
-                    && ui.is_live()
-                {
-                    startup_fixtures_done.replace(true);
-                }
             }
         });
     });

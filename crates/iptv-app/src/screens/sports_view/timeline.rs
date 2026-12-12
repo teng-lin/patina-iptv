@@ -1278,7 +1278,13 @@ fn game(
     let game = stored(cell.event);
     let confirmed = computed({
         let key = key.clone();
-        move || !postponed && store.viewer_channel(&key, false).is_some()
+        move || {
+            !postponed
+                && store
+                    .channel_facts(&key, crate::stores::sports::ChoiceOrder::SNAPSHOT)
+                    .first
+                    .is_some()
+        }
     });
     let status = move || {
         if postponed {

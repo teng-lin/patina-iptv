@@ -86,7 +86,7 @@ impl FixtureWindow {
 
 /// Discovery scope for the currently visible Sports group.
 pub enum FixtureScope<'a> {
-    /// Warm opted-in, on-demand schedules for saved clubs at startup.
+    /// Warm opted-in schedules for saved teams at startup.
     Startup(&'a SportsFollows),
     /// Browse a single selected league.
     League(&'a LeagueKey),
@@ -123,9 +123,7 @@ impl FixtureScope<'_> {
                 .any(|team| team.league() == Some(key.0.as_str()))
         };
         match self {
-            Self::Startup(follows) => (team_follows(follows)
-                && league(&key.0).is_some_and(|entry| entry.hub == HubScope::OnDemand))
-            .then_some(Followed),
+            Self::Startup(follows) => team_follows(follows).then_some(Followed),
             Self::League(selected) => (*selected == key).then_some(Requested),
             Self::WithVideo { browse, leagues } => {
                 if leagues.contains(key) {

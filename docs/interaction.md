@@ -325,7 +325,9 @@ use the guide's context menu.
 
 - With fixture data enabled, leagues configured for on-demand discovery
   fetch when a team or the league is saved, or when the league opens.
-  A saved club's on-demand schedule also warms quietly during startup.
+  After fixture-data consent, the app warms supported schedules for every
+  league with a saved team once per launch. Closing Sports does not restart
+  a warm-up canceled by opening it.
   Its row holds focus while fixtures load and through guide and fixture
   refreshes. If a fixture request fails and there is no usable row,
   **Try again** takes focus. Live TV stays available.
@@ -449,7 +451,9 @@ use the guide's context menu.
   timeline. The club panel explains the two-week horizon when there is no
   known next fixture. A first-run cup listing can have its own guide-only
   line. Right focuses it and OK plays its channel through Live TV's PIN and
-  capacity checks.
+  capacity checks. If a channel becomes locked, its cached listing no longer
+  appears. A saved club whose fixture request fails keeps its row and offers
+  **Try again**.
 - **Club reminders:** the club panel explains that delivery happens while
   Patina is open. A fresh next fixture can be saved with partial coverage.
   Saving closes the panel. On reopening, OK on the saved status leaves the
@@ -460,8 +464,9 @@ use the guide's context menu.
   interrupting playback or moving focus.
 - A saved team’s latest final takes entry focus and keeps its row until that
   team’s next start or 24 hours after the fixture ends, whichever comes first.
-  The row shows the replay expiry or **No replay kept**, with scores hidden
-  until revealed.
+  The row shows the replay expiry, with scores hidden until revealed.
+  After the final, **Where to watch** offers replays and shows **No replay
+  kept** when none are available.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip with **‹** or **›**. Choosing it jumps to
   the game. The accessible name includes the matchup and time. The focused

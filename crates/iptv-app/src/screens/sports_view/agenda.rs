@@ -47,10 +47,11 @@ fn agenda_entries(store: SportsStore) -> Vec<Entry> {
                 .any(|team| followed.contains(&team.key))
     });
     let (kept, slate): (Vec<_>, Vec<_>) = slate.into_iter().partition(|event| {
-        store
-            .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
-            .finished
-            .is_some()
+        event.status == EventStatus::Final
+            && store
+                .channel_facts(&event.key, ChoiceOrder::SNAPSHOT)
+                .finished
+                .is_some()
     });
     saved_live
         .into_iter()
@@ -391,12 +392,12 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let availability = computed({
         let event = event.clone();
         move || {
-            if event.status != EventStatus::Postponed
-                && store.viewer_channel(&event.key, false).is_some()
-            {
-                return Some(tr("Confirmed by you").to_owned());
-            }
             let facts = store.channel_facts(&event.key, ChoiceOrder::SNAPSHOT);
+            if event.status != EventStatus::Postponed
+                && let Some((_, status)) = facts.first
+            {
+                return Some(status.to_owned());
+            }
             if facts.candidates > 0
                 && event.status != EventStatus::Postponed
                 && facts.notice != Some(crate::stores::sports::ChannelNotice::ListingEnded)

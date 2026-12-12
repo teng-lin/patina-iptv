@@ -2343,3 +2343,305 @@ fn hub_keeps_the_saved_club_row_when_fixture_evidence_is_replaced() {
         assert_eq!(store.focus().event, Some(live.key));
     });
 }
+
+#[test]
+fn a_finished_game_without_archive_has_no_guide_route() {
+    use iptv_presentation::menu::SportsItem;
+
+    let guide = Rc::new(Cell::new(false));
+    let opened = Rc::clone(&guide);
+    with_store(
+        Hooks {
+            open_guide: Rc::new(move |_| opened.set(true)),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut done = event("generated-finished", -600, EventStatus::Final);
+            done.interval = Some(interval(-600, -1));
+            let mut overlong = choice(&done, "Generated postgame feed");
+            overlong.option.airing = interval(-600, 600);
+            overlong.listing = Some("Final: Juniper 24-17".to_owned());
+            store.publish(Some(Snapshot {
+                events: vec![done.clone()],
+                options: vec![overlong],
+                ..Snapshot::default()
+            }));
+            let panel = game(&done);
+            let lines = panel_lines(store, &panel);
+            assert!(
+                lines.iter().any(|(_, title)| title == "No replay kept"),
+                "{lines:?}"
+            );
+            assert!(
+                !lines
+                    .iter()
+                    .any(|(item, _)| *item == Some(SportsItem::Guide))
+            );
+            assert_eq!(
+                store.panel_choose(&panel, SportsItem::Guide),
+                PanelOutcome::Stay
+            );
+            assert!(!guide.get());
+        },
+    );
+}
+
+#[test]
+fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
+    let locked = Rc::new(Cell::new(false));
+    let allowed = Rc::clone(&locked);
+    let plays = Rc::new(Cell::new(0));
+    let played = Rc::clone(&plays);
+    with_store(
+        Hooks {
+            cup_channel_available: Rc::new(move |channel| {
+                channel.channel != "generated-cup-main" || !allowed.get()
+            }),
+            watch_cup: Rc::new(move |_| played.set(played.get() + 1)),
+            ..Hooks::default()
+        },
+        |store| {
+            let league = LeagueKey("premier-league".into());
+            let club = matchday_club(&league);
+            let cup = |id, name, start| iptv_runtime::sports::GuideCupAiring {
+                competition: "County Shield",
+                title: "County Shield: Thornwick United v Pennyford Town".into(),
+                channel: Identity {
+                    source: 1,
+                    incarnation: "generated-lineup".into(),
+                    channel: id,
+                },
+                channel_name: name,
+                airing: interval(start, 3_600),
+            };
+            store.configure_fixtures(true, true);
+            store.publish(Some(Snapshot {
+                directory: [(league, vec![club.clone()])].into(),
+                cup_airings: [(
+                    club.key.clone(),
+                    vec![
+                        cup("generated-cup-main".into(), "Generated Cup 1".into(), -400),
+                        cup("generated-cup-alt".into(), "Generated Cup 2".into(), 400),
+                    ],
+                )]
+                .into(),
+                follows: SportsFollows {
+                    teams: [club.key].into(),
+                    ..SportsFollows::default()
+                },
+                ..Snapshot::default()
+            }));
+            let absence = store.absences(&GroupKey::Today).remove(0);
+            assert!(
+                store
+                    .absence_text(&absence)
+                    .cup
+                    .unwrap()
+                    .0
+                    .contains("Generated Cup 1")
+            );
+            store.close();
+            locked.set(true);
+            store.show(true);
+            let (text, playable) = store.absence_text(&absence).cup.unwrap();
+            assert!(text.contains("Generated Cup 2"), "{text}");
+            assert!(!playable);
+            store.play_cup(&absence);
+            assert_eq!(plays.get(), 0);
+        },
+    );
+}
+
+#[test]
+fn a_viewer_confirmed_live_only_feed_does_not_hide_an_archive() {
+    use iptv_presentation::menu::SportsItem;
+
+    with_store(
+        Hooks {
+            confirmed: Rc::new(|option| option.name == "Generated live only"),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut done = event("generated-finished", -4_000, EventStatus::Final);
+            done.league = LeagueKey("premier-league".into());
+            let mut live = choice(&done, "Generated live only");
+            live.option.status = WatchStatus::Possible;
+            let mut archive = choice(&done, "Generated archive");
+            archive.option.status = WatchStatus::Possible;
+            archive.start_over = true;
+            store.publish(Some(Snapshot {
+                events: vec![done.clone()],
+                options: vec![live, archive],
+                ..Snapshot::default()
+            }));
+            let panel = game(&done);
+            let rows = store.panel_rows(&panel).unwrap();
+            assert!(
+                matches!(rows.initial, Some(SportsItem::FromKickoff(_))),
+                "{rows:?}"
+            );
+            assert!(format!("{rows:?}").contains("Generated archive"));
+        },
+    );
+}
+
+#[test]
+fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club = matchday_club(&league);
+        let mut live = event("generated-nfl-live", -300, EventStatus::Live);
+        live.league = LeagueKey("nfl".into());
+        store.configure_fixtures(true, true);
+        store.querying(
+            super::FixtureRequests {
+                pending: [league.clone()].into(),
+                ..Default::default()
+            },
+            true,
+        );
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            fixture_leagues: [league.clone()].into(),
+            directory: [(league.clone(), vec![club.clone()])].into(),
+            follows: SportsFollows {
+                teams: [club.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        }));
+        let row = RowKey::Team(club.key);
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        store.querying(
+            super::FixtureRequests {
+                failed: [league].into(),
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(store.group_events(&GroupKey::Today).contains(&live));
+        assert_eq!(store.focus().row.as_ref(), Some(&row));
+        let header = store.hub_header();
+        assert!(header.load.fixtures_failed);
+        assert_eq!(
+            header.absence_line.as_deref(),
+            Some("Matches couldn't be loaded. Your channels still work.")
+        );
+        assert!(store.controls().contains(&SportsControl::Refresh));
+        let before = store.refresh_id();
+        store.key(Action::Select);
+        assert_ne!(store.refresh_id(), before);
+    });
+}
+
+#[test]
+fn hub_ok_keeps_snapshot_order_for_live_only_feeds_in_every_league() {
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&played);
+    for league in ["nfl", "nba", "ncaaf", "ncaab", "premier-league"] {
+        let log = Rc::clone(&log);
+        with_store(
+            Hooks {
+                favorite_channel: Rc::new(|option| option.name == "Generated Beta"),
+                play: Rc::new(move |option, intent, fullscreen| {
+                    log.borrow_mut().push((option.name, intent, fullscreen));
+                }),
+                ..Hooks::default()
+            },
+            |store| {
+                let mut game = event("generated-live", -1_800, EventStatus::Live);
+                game.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![game.clone()],
+                    options: vec![
+                        choice(&game, "Generated Alpha"),
+                        choice(&game, "Generated Beta"),
+                    ],
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &game.key));
+                store.activate_focused();
+                assert_eq!(
+                    played.borrow_mut().pop(),
+                    Some(("Generated Alpha".into(), PlaybackIntent::Live, false)),
+                    "{league}"
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn playable_candidates_precede_the_guide_and_get_initial_focus_in_every_league() {
+    use iptv_presentation::menu::SportsItem;
+
+    for league in ["nfl", "nba", "ncaaf", "ncaab", "premier-league"] {
+        with_store(Hooks::default(), |store| {
+            let mut live = event("generated-live", -900, EventStatus::Live);
+            live.league = LeagueKey(league.into());
+            let mut first = choice(&live, "Generated candidate Alpha");
+            first.option.status = WatchStatus::Possible;
+            let mut second = choice(&live, "Generated candidate Beta");
+            second.option.status = WatchStatus::Possible;
+            second.number = Some(8);
+            let mut third = choice(&live, "Generated candidate Gamma");
+            third.option.status = WatchStatus::Possible;
+            third.number = Some(9);
+            let mut fourth = choice(&live, "Generated candidate Delta");
+            fourth.option.status = WatchStatus::Possible;
+            fourth.number = Some(10);
+            let mut earlier = choice(&live, "Generated ended listing");
+            earlier.option.status = WatchStatus::Possible;
+            earlier.option.airing = interval(-900, -60);
+            earlier.number = Some(1);
+            let mut snapshot = Snapshot {
+                events: vec![live.clone()],
+                options: vec![earlier, second, first, third, fourth],
+                ..Snapshot::default()
+            };
+            store.publish(Some(snapshot.clone()));
+            let panel = game(&live);
+            let rows = store.panel_rows(&panel).unwrap();
+            let expected = panel_lines(store, &panel)
+                .into_iter()
+                .filter_map(|(item, title)| item.map(|item| (item, title)))
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(expected.as_slice(), [(SportsItem::Watch(_), first), (SportsItem::Watch(_), second), ..]
+                    if first == "Generated candidate Alpha" && second == "Generated candidate Beta"),
+                "{league}: {expected:?}"
+            );
+            assert_eq!(rows.initial, Some(expected[0].0), "{league}");
+            assert!(
+                expected
+                    .iter()
+                    .position(|(item, _)| *item == SportsItem::Guide)
+                    .is_some_and(|position| position >= 2),
+                "{league}: {expected:?}"
+            );
+            let PanelOutcome::ChangeChannelPage(next, focus) =
+                store.panel_choose(&panel, SportsItem::ShowMoreChannels)
+            else {
+                panic!("{league}: expected a second candidate page");
+            };
+            let second_page = panel_lines(store, &next);
+            assert!(
+                matches!(second_page.iter().find_map(|(item, title)| item.map(|item| (item, title))),
+                    Some((item @ SportsItem::Watch(_), title))
+                        if Some(item) == focus && title == "Generated candidate Delta"),
+                "{league}: {second_page:?}, focus {focus:?}"
+            );
+            snapshot.options.clear();
+            store.publish(Some(snapshot));
+            let rows = store.panel_rows(&panel).unwrap();
+            assert_eq!(rows.initial, Some(SportsItem::Guide), "{league}");
+            assert_eq!(
+                panel_lines(store, &panel)
+                    .iter()
+                    .find_map(|(item, _)| *item),
+                Some(SportsItem::Guide),
+                "{league}"
+            );
+        });
+    }
+}

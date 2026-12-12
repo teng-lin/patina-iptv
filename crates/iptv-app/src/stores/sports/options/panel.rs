@@ -196,6 +196,12 @@ impl SportsStore {
             0
         };
         let only_guesses = candidates > 0 && channels.iter().all(|choice| !self.trusted(choice));
+        let first_candidate = only_guesses
+            && !finished
+            && channels
+                .first()
+                .is_some_and(|choice| self.playable_candidate(choice));
+        let first = channel_offset(channel_page, channels.len());
         actions.retain(|action| {
             if matches!(action, DetailsAction::Reminder(_)) {
                 self.push_action(&mut rows, &event, action);
@@ -208,10 +214,18 @@ impl SportsStore {
         if only_guesses && guesses > 0 && !finished {
             rows.heading(Heading::NotSure);
         }
-        let initial =
-            if channels.is_empty() || (only_guesses && profile.prefer_guide_for_candidates) {
-                if channels.is_empty() {
-                    rows.note(tr(match GameNoun::for_league(&event.league.0) {
+        let initial = if finished {
+            if channels.is_empty() {
+                rows.note(tr("No replay kept"));
+            }
+            channels
+                .first()
+                .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
+        } else if channels.is_empty()
+            || (only_guesses && !first_candidate && profile.prefer_guide_for_candidates)
+        {
+            if channels.is_empty() {
+                rows.note(tr(match GameNoun::for_league(&event.league.0) {
                     GameNoun::Game => {
                         "None of your channels lists this game. Your provider may not carry it."
                     }
@@ -219,17 +233,14 @@ impl SportsStore {
                         "None of your channels lists this match. Your provider may not carry it."
                     }
                 }));
-                }
-                self.push_guide(&mut rows, &event);
-                Some(SportsItem::Guide)
-            } else if finished {
-                channels
-                    .first()
-                    .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
-            } else {
-                None
-            };
-        let first = channel_offset(channel_page, channels.len());
+            }
+            self.push_guide(&mut rows, &event);
+            Some(SportsItem::Guide)
+        } else if first_candidate {
+            channels.get(first).map(|choice| self.channel_item(choice))
+        } else {
+            None
+        };
         for (position, choice) in channels.iter().enumerate().skip(first).take(CHANNEL_LIMIT) {
             if finished {
                 let line = self.archive_line(&event, choice, position == 0);
@@ -277,6 +288,9 @@ impl SportsStore {
                 SportsItem::PreviousChannels,
                 tr("Previous channels").to_owned(),
             );
+        }
+        if first_candidate {
+            self.push_guide(&mut rows, &event);
         }
         actions.retain(|action| match action {
             DetailsAction::Watch(_) | DetailsAction::Switch(_) | DetailsAction::Guide(_) => false,
@@ -352,8 +366,14 @@ impl SportsStore {
         let mut rows = Rows::default();
         rows.note(&trf(
             match GameNoun::for_league(&event.league.0) {
-                GameNoun::Game => "None of the channels showing {league} is showing this game. Your provider may not carry it.",
-                GameNoun::Match => "None of the channels showing {league} is showing this match. Your provider may not carry it.",
+                GameNoun::Game => {
+                    "None of the channels showing {league} is showing this game. \
+                    Your provider may not carry it."
+                }
+                GameNoun::Match => {
+                    "None of the channels showing {league} is showing this match. \
+                    Your provider may not carry it."
+                }
             },
             &[("league", league_name(&event.league).into())],
         ));
@@ -376,12 +396,18 @@ impl SportsStore {
     fn playing_channels(self, event: &Event) -> Vec<Choice> {
         let mut channels = self.channel_rows(&event.key);
         if event.status == EventStatus::Final {
-            let verified = channels.iter().any(|choice| self.trusted(choice));
-            channels.retain(|choice| {
-                choice.in_schedule && choice.start_over && self.trusted(choice) == verified
-            });
+            channels.retain(|choice| choice.in_schedule && choice.start_over);
+            if channels.iter().any(|choice| self.trusted(choice)) {
+                channels.retain(|choice| self.trusted(choice));
+            }
+        } else if channels.iter().all(|choice| !self.trusted(choice)) {
+            channels.sort_by_key(|choice| !self.playable_candidate(choice));
         }
         channels
+    }
+
+    fn playable_candidate(self, choice: &Choice) -> bool {
+        choice.option.status == WatchStatus::Possible && self.watchable(choice)
     }
 
     /// How many current guide channels can be tried when the game has no verified channel.
@@ -756,6 +782,9 @@ impl SportsStore {
         }
         if let Some(event) = self.event(key) {
             if item == SportsItem::Guide {
+                if event.status == EventStatus::Final {
+                    return PanelOutcome::Stay;
+                }
                 self.details_action(DetailsAction::Guide(event.key));
                 return PanelOutcome::Close;
             }
@@ -807,7 +836,7 @@ impl SportsStore {
     }
 
     fn absence_rows(self, absence: &Absence) -> Option<PanelRows> {
-        if !self.absence_is_current(absence) {
+        if !self.absence_is_current(absence) || self.fixture_row_failed(absence) {
             return None;
         }
         let team = &absence.team.key;
@@ -867,7 +896,7 @@ impl SportsStore {
     }
 
     fn absence_choose(self, absence: &Absence, item: SportsItem) -> PanelOutcome {
-        if !self.absence_is_current(absence) {
+        if !self.absence_is_current(absence) || self.fixture_row_failed(absence) {
             return PanelOutcome::Close;
         }
         let team = &absence.team.key;
@@ -1009,19 +1038,35 @@ impl SportsStore {
         }
     }
 
-    /// Current coverage and channel facts shared by the selected event and its row.
+    /// Channel evidence for a row, or the channel to show in the hub header.
     pub(crate) fn channel_facts(self, key: &EventKey, order: ChoiceOrder) -> ChannelFacts {
         let event = self.event(key);
-        let candidates = event
-            .as_ref()
-            .filter(|event| matchup_for(&event.league.0).show_guide_candidate_count)
-            .map_or(0, |_| self.candidate_count(key));
+        let playing = (order == ChoiceOrder::PANEL)
+            .then(|| {
+                let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+                self.choices(key, ChoiceOrder::SNAPSHOT)
+                    .into_iter()
+                    .find(|choice| {
+                        choice.option.status != WatchStatus::Restricted
+                            && playing(&choice.option).is_some()
+                    })
+            })
+            .flatten();
+        let viewer_channel = playing.or_else(|| {
+            self.playing_channels(event.as_ref()?)
+                .into_iter()
+                .find(|choice| self.channel_tag(choice) == PanelTag::Confirmed)
+        });
+        let use_viewer_channel = viewer_channel.is_some();
         let live = event
             .as_ref()
             .is_some_and(|event| event.status == EventStatus::Live);
         let now = self.now();
-        let first = (order == ChoiceOrder::PANEL)
-            .then(|| {
+        let first = viewer_channel
+            .or_else(|| {
+                if order == ChoiceOrder::SNAPSHOT {
+                    return None;
+                }
                 self.preferred_live_choice(key)
                     .filter(|choice| self.offers_watch_question(choice))
                     .or_else(|| {
@@ -1030,19 +1075,29 @@ impl SportsStore {
                             .find(|choice| !live || choice.option.airing.contains(now))
                     })
             })
-            .flatten()
             .map(|choice| {
                 let name = label_with_lock(&choice.option, self.channel_label(&choice.option));
                 let status = if self.channel_tag(&choice) == PanelTag::Confirmed {
-                    crate::kit::sports_words::channel_confirmed()
+                    tr("Confirmed by you")
                 } else {
                     watch_label(choice.option.status)
                 };
                 (name, status)
             });
+        let show_candidates = !use_viewer_channel
+            && event
+                .as_ref()
+                .is_some_and(|event| matchup_for(&event.league.0).show_guide_candidate_count);
         ChannelFacts {
-            candidates,
-            notice: event.as_ref().and_then(|event| self.channel_notice(event)),
+            candidates: if show_candidates {
+                self.candidate_count(key)
+            } else {
+                0
+            },
+            notice: event
+                .as_ref()
+                .filter(|_| !use_viewer_channel)
+                .and_then(|event| self.channel_notice(event)),
             first,
             finished: event
                 .as_ref()
@@ -1053,6 +1108,12 @@ impl SportsStore {
     /// The covered-window status and the next fixture, when known.
     fn absence_words(self, absence: &Absence, next: Option<&Event>) -> (String, Option<String>) {
         let noun = GameNoun::for_league(&absence.league.0);
+        if self.fixture_row_failed(absence) {
+            return (
+                crate::kit::sports_words::fixtures_failed(noun).to_owned(),
+                None,
+            );
+        }
         if self.fixture_row_loading(absence) {
             return (loading_fixtures(noun).to_owned(), None);
         }
@@ -1298,33 +1359,6 @@ impl SportsStore {
                 ("when", when.as_str().into()),
             ],
         )
-    }
-
-    /// The playing channel or viewer-confirmed channel, with the panel's trust tag.
-    pub(crate) fn viewer_channel(
-        self,
-        key: &EventKey,
-        prefer_playing: bool,
-    ) -> Option<(String, PanelTag, WatchStatus)> {
-        let event = self.event(key)?;
-        let choice = prefer_playing
-            .then(|| {
-                let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
-                self.choices(key, ChoiceOrder::SNAPSHOT)
-                    .into_iter()
-                    .find(|choice| {
-                        choice.option.status != WatchStatus::Restricted
-                            && playing(&choice.option).is_some()
-                    })
-            })
-            .flatten()
-            .or_else(|| {
-                self.playing_channels(&event)
-                    .into_iter()
-                    .find(|choice| self.channel_tag(choice) == PanelTag::Confirmed)
-            })?;
-        let name = label_with_lock(&choice.option, self.channel_label(&choice.option));
-        Some((name, self.channel_tag(&choice), choice.option.status))
     }
 }
 
