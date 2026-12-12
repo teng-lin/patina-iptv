@@ -196,7 +196,8 @@ pub(crate) struct Hooks {
     pub espn_fixtures: bool,
     pub team_image: Option<Rc<TeamImage>>,
     pub spawn: Rc<dyn Fn(BoxFuture<()>)>,
-    pub play: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
+    /// Plays from the hub. The late-join chooser requests full screen.
+    pub play: Rc<dyn Fn(WatchOption, PlaybackIntent, bool)>,
     pub switch: Rc<dyn Fn(WatchOption)>,
     pub playing: Rc<PlayingGame>,
     pub can_multiview: Rc<dyn Fn(&WatchOption) -> bool>,
@@ -244,7 +245,7 @@ impl Default for Hooks {
             espn_fixtures: false,
             team_image: None,
             spawn: Rc::new(|task| drop(spawn(task))),
-            play: Rc::new(|_, _| {}),
+            play: Rc::new(|_, _, _| {}),
             switch: Rc::new(|_| {}),
             playing: Rc::new(|_| None),
             can_multiview: Rc::new(|_| false),
@@ -665,7 +666,10 @@ impl SportsStore {
                     }
                     for choice in &mut current.options {
                         choice.start_over = false;
-                        if choice.option.status == WatchStatus::Confirmed {
+                        if matches!(
+                            choice.option.status,
+                            WatchStatus::Confirmed | WatchStatus::Possible
+                        ) {
                             choice.option.status = WatchStatus::Stale;
                         }
                     }
@@ -1026,7 +1030,7 @@ impl SportsStore {
                     .map(|action| (choice, action))
             })
         {
-            self.play(choice.option.clone(), action);
+            self.play(choice.option.clone(), action, false);
         } else if let Some(choice) = live {
             self.choose_live(choice, false);
         } else {
@@ -1449,7 +1453,7 @@ impl SportsStore {
             self.panel
                 .set(Pane::StartOver(choice.option.clone(), 0, details));
         } else {
-            self.play(choice.option.clone(), PlaybackIntent::Live);
+            self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
     }
 
@@ -1458,10 +1462,10 @@ impl SportsStore {
         fullscreen();
     }
 
-    pub(crate) fn play(self, option: WatchOption, intent: PlaybackIntent) {
+    pub(crate) fn play(self, option: WatchOption, intent: PlaybackIntent, fullscreen: bool) {
         self.panel.set(Pane::Grid);
         let play = self.hooks.with(|hooks| Rc::clone(&hooks.play));
-        play(option, intent);
+        play(option, intent, fullscreen);
     }
 
     pub(crate) fn back(self) {
@@ -1585,6 +1589,7 @@ impl SportsStore {
                     } else {
                         PlaybackIntent::Live
                     },
+                    true,
                 ),
                 _ => {}
             },

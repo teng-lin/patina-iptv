@@ -7,6 +7,8 @@ is below 1.0, a minor release may change behavior.
 
 ## [0.2.4-beta.2] - 2026-12-11
 
+Enable **Sports Hub** in **Settings → Sports** to use the Sports features below.
+
 ### Added
 
 - Watch NFL games through the Live TV player. Open **Live games** from the
