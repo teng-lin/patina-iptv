@@ -227,8 +227,6 @@ pub struct Schedule {
     pub next_fixture_for_idle_club: bool,
     /// Offer a jump to the next known fixture day after a certified empty league week.
     pub jump_to_next_fixture_day: bool,
-    /// Prefer a followed team's latest final on entry and keep it across days until its next start.
-    pub keep_final_until_next_start: bool,
 }
 
 impl Schedule {
@@ -240,7 +238,6 @@ impl Schedule {
         followed_matchday: false,
         next_fixture_for_idle_club: false,
         jump_to_next_fixture_day: false,
-        keep_final_until_next_start: false,
     };
 
     /// The league's browsing policy, with shared horizons for unknown leagues.
@@ -641,7 +638,6 @@ pub const LEAGUES: &[League] = &[
             followed_matchday: true,
             next_fixture_for_idle_club: true,
             jump_to_next_fixture_day: true,
-            keep_final_until_next_start: true,
             ..Schedule::DEFAULT
         },
         typical_minutes: 120,
@@ -1113,10 +1109,6 @@ mod tests {
             assert_eq!(schedule.followed_matchday, premier_league, "{key}");
             assert_eq!(schedule.next_fixture_for_idle_club, premier_league, "{key}");
             assert_eq!(schedule.jump_to_next_fixture_day, premier_league, "{key}");
-            assert_eq!(
-                schedule.keep_final_until_next_start, premier_league,
-                "{key}"
-            );
             assert_eq!(
                 ReminderPolicy::for_league(key),
                 ReminderPolicy {

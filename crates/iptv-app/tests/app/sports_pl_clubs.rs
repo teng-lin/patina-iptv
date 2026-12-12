@@ -314,11 +314,15 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     );
     step(app.back());
     step(app.wait_for_gone(replay, WAIT));
-    step(app.fast_forward(Duration::from_secs((2 * DAY) as u64)));
+    // The replay expires a day after kickoff. The row lasts a day after the end.
+    step(app.fast_forward(Duration::from_secs((DAY - 3 * 3_600) as u64)));
     let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*No replay kept/]";
     selected(app, expired);
     assert!(!app.shows("1–1"));
-    step(app.fast_forward(Duration::from_secs(DAY as u64)));
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.fast_forward(Duration::from_secs(2 * 3_600)));
+    open_rail_item(app, "Sports hub");
     crate::sports_ui::wait_text(
         app,
         "sports-focused-event",
