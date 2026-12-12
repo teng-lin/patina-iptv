@@ -18,7 +18,7 @@ use crate::{
 const DAY: i64 = 86_400;
 const FINAL_ROW: &str = "id:sports-team-row >> nth=0 >> role:cell[/Birch Athletic/]";
 
-fn check(here: &str, league: &str, kickoff: bool) {
+fn check(here: &str, league: &str, kickoff: bool, league_tab: Option<&str>) {
     let boundary = if kickoff { "kickoff" } else { "24h" };
     let scenario = format!("d11:{league}:{boundary}");
     let Some(home) = crate::isolated::run_with_env(
@@ -83,10 +83,23 @@ fn check(here: &str, league: &str, kickoff: bool) {
     assert_final_focused(app);
     step(app.fast_forward(Duration::from_secs((cutoff - before - 1) as u64)));
     assert_final_focused(app);
+    if let Some(league_tab) = league_tab {
+        for tab in [league_tab, "Favorites", "Today"] {
+            enter_tab(app, tab);
+            assert_final_focused(app);
+        }
+    }
     step(app.run_for(Duration::from_secs(1)));
     wait_for_focused(app, "Elm Rovers");
-    enter_tab(app, "Today");
-    step(app.wait_for_gone(FINAL_ROW, WAIT));
+    if let Some(league_tab) = league_tab {
+        for tab in [league_tab, "Favorites", "Today"] {
+            enter_tab(app, tab);
+            wait_for_focused(app, "Elm Rovers");
+        }
+    } else {
+        enter_tab(app, "Today");
+        step(app.wait_for_gone(FINAL_ROW, WAIT));
+    }
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
     open_rail_item(app, "Sports hub");
@@ -133,7 +146,7 @@ macro_rules! scenarios {
         #[test]
         fn $name() {
             fn here() {}
-            check(std::any::type_name_of_val(&here), $league, $kickoff);
+            check(std::any::type_name_of_val(&here), $league, $kickoff, None);
         }
     )+};
 }
@@ -145,4 +158,21 @@ scenarios!(
     nfl_final_expires_a_day_after_completion: ("nfl", false),
     premier_league_final_expires_a_day_after_completion: ("premier-league", false),
     college_football_final_expires_a_day_after_completion: ("ncaaf", false),
+);
+
+macro_rules! entries {
+    ($($name:ident: ($league:literal, $tab:literal)),+ $(,)?) => {$ (
+        #[test]
+        fn $name() {
+            fn here() {}
+            check(std::any::type_name_of_val(&here), $league, true, Some($tab));
+        }
+    )+};
+}
+
+entries!(
+    nba_entry_focuses_the_kept_final: ("nba", "NBA"),
+    nfl_entry_focuses_the_kept_final: ("nfl", "NFL"),
+    college_football_entry_focuses_the_kept_final: ("ncaaf", "College football"),
+    premier_league_entry_focuses_the_kept_final: ("premier-league", "Premier League"),
 );

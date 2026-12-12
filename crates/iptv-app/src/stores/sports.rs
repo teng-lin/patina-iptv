@@ -830,8 +830,15 @@ impl SportsStore {
                 return;
             }
             let expired = !retains_focus();
-            if expired && !self.focus_after_next_kickoff(&before) && self.focus_on_entry() {
-                return;
+            if expired && !self.focus_after_next_kickoff(&before) {
+                let moved = if before.group == GroupKey::Today {
+                    self.focus_on_entry()
+                } else {
+                    self.focus_followed_on_entry(before.group.clone(), false)
+                };
+                if moved {
+                    return;
+                }
             }
             if expired || day_changed {
                 self.reconcile();
@@ -1327,16 +1334,25 @@ impl SportsStore {
         self.schedule_day.set(None);
         let events = self.group_events(&group);
         let anchor = group_anchor(&group, &events, self.now.get_untracked());
-        self.focus_group(group, &events, anchor);
+        self.focus_group(group, &events, anchor, true);
     }
 
-    fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64) {
+    fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64, prefer_final: bool) {
         self.entry_focus_pending.replace(false);
         let absences = self.absences(&group);
         let mut focus = Focus::new(group, anchor);
-        focus.reconcile(&self.rows(events, &absences));
-        self.focus.set(focus);
-        self.panel.set(Pane::Grid);
+        let rows = self.rows(events, &absences);
+        let kept = prefer_final && self.select_kept_final(&mut focus, &rows, &self.snapshot());
+        if !kept {
+            focus.reconcile(&rows);
+        }
+        batch(|| {
+            if kept {
+                self.request_pan(Some(focus.anchor));
+            }
+            self.focus.set(focus);
+            self.panel.set(Pane::Grid);
+        });
     }
 
     /// Focuses `key` on `row` of the group shown. Without a row (the game
@@ -1369,36 +1385,48 @@ impl SportsStore {
         false
     }
 
+    fn select_kept_final(
+        self,
+        focus: &mut Focus,
+        rows: &[sports::Row<'_>],
+        snapshot: &Snapshot,
+    ) -> bool {
+        let Some((row, team)) = rows.iter().find_map(|row| {
+            let team = row
+                .key
+                .team()
+                .filter(|team| snapshot.follows.teams.contains(*team))?;
+            Some((row, team))
+        }) else {
+            return false;
+        };
+        let retained = self.retained_finals(snapshot);
+        let Some(event) = retained
+            .get(team)
+            .and_then(|key| row.events.iter().copied().find(|event| &event.key == *key))
+        else {
+            return false;
+        };
+        focus.select(row, event);
+        true
+    }
+
     fn focus_on_entry(self) -> bool {
+        self.focus_followed_on_entry(GroupKey::Following, true)
+    }
+
+    fn focus_followed_on_entry(self, group: GroupKey, open_hub: bool) -> bool {
         let snapshot = self.snapshot();
         if !self.organization_loaded.get() || snapshot.follows.teams.is_empty() {
             return false;
         }
         let now = self.now.get_untracked();
-        let group = GroupKey::Following;
         let events = self.group_events(&group);
         let absences = self.absences(&group);
         let mut focus = Focus::new(group, now);
         let rows = self.rows(&events, &absences);
-        let retained = self.retained_finals(&snapshot);
-        let first_followed_row = rows.iter().find(
-            |row| matches!(&row.key, RowKey::Team(team) if snapshot.follows.teams.contains(team)),
-        );
-        let selected_final = first_followed_row.and_then(|row| {
-            let RowKey::Team(team) = &row.key else {
-                return None;
-            };
-            let key = retained.get(team)?;
-            let event = row
-                .events
-                .iter()
-                .copied()
-                .find(|event| &event.key == *key)?;
-            Some((row, event))
-        });
-        if let Some((row, event)) = selected_final {
-            focus.select(row, event);
-        } else if !focus.select_followed(&rows, &snapshot.follows.teams, now) {
+        let kept = self.select_kept_final(&mut focus, &rows, &snapshot);
+        if !kept && !focus.select_followed(&rows, &snapshot.follows.teams, now) {
             return false;
         }
         let loading = focus.event.is_none()
@@ -1406,13 +1434,15 @@ impl SportsStore {
                 focus.row.as_ref() == Some(&row.row_key()) && self.fixture_row_loading(row)
             });
         let today = self.today.get_untracked();
-        if focus.event.is_none()
-            || events.iter().any(|event| {
-                Some(&event.key) == focus.event.as_ref()
-                    && event
-                        .interval
-                        .is_some_and(|interval| interval.overlaps(today))
-            })
+        if open_hub
+            && (kept
+                || focus.event.is_none()
+                || events.iter().any(|event| {
+                    Some(&event.key) == focus.event.as_ref()
+                        && event
+                            .interval
+                            .is_some_and(|interval| interval.overlaps(today))
+                }))
         {
             focus.group = GroupKey::Today;
         }
@@ -1534,7 +1564,7 @@ impl SportsStore {
                 self.schedule_day.set(None);
                 let group = self.focus.get_untracked().group;
                 let events = self.group_events(&group);
-                self.focus_group(group, &events, self.now.get_untracked());
+                self.focus_group(group, &events, self.now.get_untracked(), false);
                 self.request_pan(None);
             }),
             SportsControl::Search => self.hooks.with(|hooks| (hooks.open_search)()),
@@ -1579,6 +1609,7 @@ impl SportsStore {
                     group.clone(),
                     &self.group_events(&group),
                     event.interval.map_or(day.start(), Interval::start),
+                    false,
                 );
                 self.request_pan(event.interval.map(Interval::start));
             });
