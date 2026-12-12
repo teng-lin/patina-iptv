@@ -485,6 +485,37 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
 }
 
 #[test]
+fn college_football_shows_the_short_header_and_full_screen_preview_hint() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let guide = iptv_app::generated_sports_guide(crate::support::now())
+        .replace(
+            "Northport vs Lake City",
+            "College Football: Briarport Coast at Quillgate State",
+        )
+        .replace("<category>NBA</category>", "<category>NCAAF</category>");
+    let mut fixture = launch_with_guide(home, &server, false, guide, |_| {});
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(
+        app,
+        "sports-focused-event",
+        "Briarport (Coast) Glimmers – Quillgate State Rimebirds",
+    );
+    wait_text(app, "sports-watch-state", "Local B · On your channels");
+    let opens = iptv_app::player_opens(0);
+    select(app);
+    wait_open(app, opens);
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
+}
+
+#[test]
 fn back_cancels_an_explicit_sports_choice_during_the_switch_delay() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
