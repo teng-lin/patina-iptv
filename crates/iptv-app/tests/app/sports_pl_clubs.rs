@@ -281,8 +281,13 @@ fn a_locked_cup_channel_stays_out_of_sports() {
         app,
         "role:button[/Next game.*away at Fenwick & Holme Albion/]",
     );
-    assert!(!app.screen().matches(CUP).unwrap());
-    assert!(!app.shows("Pennyford Town"));
+    // The unlocked feed proves the cup listings have been published.
+    step(app.wait_for("role:button[/From the guide: County Shield.*Pennyford Town.*Meridian Sport 3.*Not verified/]"));
+    assert!(
+        !app.screen()
+            .matches("role:button[/From the guide:.*Meridian Sport 2/]")
+            .unwrap()
+    );
 }
 
 #[test]
