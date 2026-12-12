@@ -772,18 +772,27 @@ fn absence_cell(
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
     let words = move || absence.with(|absence| store.absence_text(absence));
+    let status = move || absence.with(|absence| store.club_reminder_text(absence));
+    let status_text = move || status().unwrap_or_default();
+    let status_shown = move || status().is_some();
+    let cup = move || absence.with(|absence| store.club_cup_line(absence));
+    let cup_selected = move || row_selected.get() && matches!(store.pane(), Pane::ClubGuide);
+
     let label = move || {
         let words = words();
+        let words = status().map_or_else(|| words.clone(), |status| format!("{words} · {status}"));
         absence.with(|absence| {
             if absence.league.0 == "nba" {
                 format!("{} · {words}", absence.team.name)
+            } else if words.is_empty() {
+                absence.team.name.clone()
             } else {
                 words
             }
         })
     };
     let inset = move || px(cell_inset(size));
-    view()
+    let primary = view()
         .test_id(test_id)
         .role(AccessibilityRole::Button)
         .label(label)
@@ -791,11 +800,7 @@ fn absence_cell(
             selected: focused.get(),
             ..Default::default()
         })
-        .absolute()
-        .top(inset)
-        .h(move || px(cell_height(size)))
-        .left(move || size.px(4.0))
-        .right(move || size.px(4.0))
+        .flex_1()
         .px(move || size.px(12.0))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
@@ -842,6 +847,130 @@ fn absence_cell(
                     }
                 }),
         )
+        .child(when(status_shown, move || {
+            text(status_text)
+                .test_id("sports-club-reminder-status")
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_size(move || tv_hint_size(size.text_px(RULER)))
+                .text_color(move || {
+                    rgb(if focused.get() {
+                        crate::theme::FOCUSED_TEXT
+                    } else {
+                        BRIGHT_TEXT
+                    })
+                })
+        }));
+    view()
+        .absolute()
+        .top(inset)
+        .h(move || px(cell_height(size)))
+        .left(move || size.px(4.0))
+        .right(move || size.px(4.0))
+        .child(primary)
+        .child(when(
+            move || cup().is_some(),
+            move || cup_line(store, touch, size, absence, cup_selected),
+        ))
+}
+
+pub(super) fn cup_line(
+    store: SportsStore,
+    touch: TouchHook,
+    size: Scale,
+    absence: Stored<Absence>,
+    selected: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let line = computed(move || absence.with(|absence| store.club_cup_line(absence)));
+    let cup = move || {
+        line.with(|line| {
+            line.as_ref()
+                .map_or_else(String::new, |(text, _)| text.clone())
+        })
+    };
+    let available =
+        move || line.with(|line| line.as_ref().is_some_and(|(_, available)| *available));
+    view()
+        .test_id("sports-club-cup")
+        .role(AccessibilityRole::Button)
+        .label(cup)
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            disabled: !available(),
+            ..Default::default()
+        })
+        .on_press(move || {
+            touch.notify();
+            absence.with(|absence| store.play_cup(absence));
+        })
+        .child(
+            text(cup)
+                .font_family(SANS)
+                .number_of_lines(1)
+                .text_size(move || tv_hint_size(size.text_px(RULER)))
+                .text_overflow(nsh_core::EllipsizeMode::Tail)
+                .text_color(move || {
+                    rgb(if selected() {
+                        crate::theme::FOCUSED_TEXT
+                    } else {
+                        BRIGHT_TEXT
+                    })
+                })
+                .bg(move || {
+                    if selected() {
+                        rgb(crate::theme::FOCUSED_CELL)
+                    } else {
+                        rgba(0)
+                    }
+                }),
+        )
+}
+
+pub(super) fn schedule_line_control(
+    control: &SportsControl,
+    next_schedule: Option<&(iptv_core::sports::LeagueKey, Event)>,
+) -> bool {
+    matches!(control, SportsControl::Next(key) if next_schedule.is_some_and(|(_, event)| event.key == *key))
+}
+
+pub(super) fn next_schedule_line(
+    store: SportsStore,
+    touch: TouchHook,
+    size: Scale,
+) -> impl IntoElement {
+    dynamic(move || {
+        store
+            .hub_header()
+            .next_schedule
+            .and_then(|(league, event)| {
+                let date = crate::kit::clock::date_only(event.interval?.start());
+                let label = crate::kit::i18n::trf(
+                    "Next {league} games {date}.",
+                    &[
+                        (
+                            "league",
+                            crate::kit::sports_words::league_name(&league).into(),
+                        ),
+                        ("date", date.as_str().into()),
+                    ],
+                );
+                let action = SportsControl::Next(event.key);
+                let selected = action.clone();
+                Some(
+                    super::control(
+                        size,
+                        touch,
+                        move || label.clone(),
+                        move || {
+                            store.pane() == Pane::Controls(selected.clone())
+                                || (store.pane() == Pane::Grid && store.focus().row.is_none())
+                        },
+                        move || store.control(action.clone()),
+                    )
+                    .test_id("sports-next-schedule"),
+                )
+            })
+    })
 }
 
 fn edge_chip_width(size: Scale) -> f32 {
@@ -992,7 +1121,9 @@ fn game(
     let details = computed(move || {
         let scores = store.scores();
         (
-            event_time(&cell.event, scores),
+            store
+                .finished_row_text(&cell.event)
+                .unwrap_or_else(|| event_time(&cell.event, scores)),
             scores.for_event(&cell.event),
         )
     });

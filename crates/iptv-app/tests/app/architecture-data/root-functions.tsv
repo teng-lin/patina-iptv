@@ -444,7 +444,7 @@ root/sports.rs	open_reminder	builder-or-workflow	-
 root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	search_matches	forwarder	-
 root/sports.rs	search_offered	builder-or-workflow	-
-root/sports.rs	store	builder-or-workflow	-
+root/sports.rs	store	feature-operation	-
 root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
@@ -473,6 +473,7 @@ root/sports_watch.rs	answer_label	builder-or-workflow	-
 root/sports_watch.rs	asking	forwarder	-
 root/sports_watch.rs	cancel_pending	builder-or-workflow	-
 root/sports_watch.rs	channel_name	feature-operation	-
+root/sports_watch.rs	club_listing_locked	forwarder	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	details_event	forwarder	-
 root/sports_watch.rs	hide	forwarder	-
@@ -494,6 +495,7 @@ root/sports_watch.rs	reused	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	builder-or-workflow	-
 root/sports_watch.rs	unverified_tag	builder-or-workflow	-
 root/sports_watch.rs	watch	builder-or-workflow	-
+root/sports_watch.rs	watch_club_listing	builder-or-workflow	-
 root/sports_watch.rs	watch_guide_listing	builder-or-workflow	-
 root/sports_watch.rs	watch_possible	builder-or-workflow	-
 root/sports_watch.rs	watch_unsure	builder-or-workflow	-

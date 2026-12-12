@@ -390,8 +390,8 @@ use the guide's context menu.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
-  so no panel row offers it; elsewhere, playing a locked channel asks for the
-  PIN as Live TV does.
+  so game panels omit it. A saved club’s guide-only cup line can show the
+  locked channel. Choosing that line asks for the same PIN as Live TV.
 - **Now:** a score shown for one game, and **Show scores** in the header,
   stay on only until the fan leaves Sports.
 - **Now:** rows run the fan's teams first, then live games, then by kickoff,
@@ -411,6 +411,25 @@ use the guide's context menu.
   first one focused. OK or a press opens the same panel. It can show the next game
   beyond the displayed range, up to the league's look-ahead bound. Partial
   coverage leaves a team's absence unknown.
+- **Saved club rows:** a fresh fixture gives the club's next date and home
+  or away opponent. Only a schedule that covers the full week can establish
+  that there is no league game that week. If the entire league week is empty
+  and the next fixtures are known, OK on the next date opens that day in the
+  timeline. The club panel explains the two-week horizon when there is no
+  known next fixture. A first-run cup listing can have its own guide-only
+  line. Right focuses it and OK plays its channel through Live TV's PIN and
+  capacity checks.
+- **Club reminders:** the club panel explains that delivery happens while
+  Patina is open. A fresh next fixture can be saved with partial coverage.
+  Saving closes the panel. On reopening, OK on the saved status leaves the
+  reminder set and Down reaches Cancel. The lead follows the fixture when
+  its time changes. A fresh observation that removes the time cancels the
+  reminder and updates the club row. The running app rebuilds the reminder
+  from saved preferences and shows its message at the bottom without
+  interrupting playback or moving focus.
+- **Followed finals:** the most recent known final keeps its place for a
+  saved team until the next kickoff. Its row shows the replay expiry or
+  **No replay kept**, with scores hidden until revealed.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip with **‹** or **›**. Choosing it jumps to
   the game. The accessible name includes the matchup and time. The focused

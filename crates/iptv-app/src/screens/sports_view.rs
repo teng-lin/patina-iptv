@@ -108,13 +108,22 @@ fn wide_content(
                 ))
                 .child(groups(store, kit, touch, size))
                 .child(
-                    view().flex_1().min_w(px(0.0)).child(
-                        when(
-                            move || has_timeline_content(store),
-                            move || timeline::grid(store, kit, touch, size),
-                        )
-                        .otherwise(move || empty(store, size)),
-                    ),
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(timeline::next_schedule_line(store, touch, size))
+                        .child(
+                            when(
+                                move || has_timeline_content(store),
+                                move || timeline::grid(store, kit, touch, size),
+                            )
+                            .otherwise(move || {
+                                when(
+                                    move || store.hub_header().next_schedule.is_none(),
+                                    move || empty(store, size),
+                                )
+                            }),
+                        ),
                 ),
         )
 }
@@ -397,24 +406,33 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             },
         ))
         .child(dynamic(move || {
+            let next_schedule = store.hub_header().next_schedule;
             view()
                 .w_full()
                 .min_w(px(0.0))
                 .flex_row()
                 .flex_wrap()
                 .gap(move || size.px(6.0))
-                .children(store.controls().into_iter().map(move |action| {
-                    let label_action = action.clone();
-                    let selected = action.clone();
-                    control(
-                        size,
-                        touch,
-                        move || control_label(&label_action, store),
-                        move || store.pane() == Pane::Controls(selected.clone()),
-                        move || store.control(action.clone()),
-                    )
-                    .max_w(percentage(1.0))
-                }))
+                .children(
+                    store
+                        .controls()
+                        .into_iter()
+                        .filter(|action| {
+                            !timeline::schedule_line_control(action, next_schedule.as_ref())
+                        })
+                        .map(move |action| {
+                            let label_action = action.clone();
+                            let selected = action.clone();
+                            control(
+                                size,
+                                touch,
+                                move || control_label(&label_action, store),
+                                move || store.pane() == Pane::Controls(selected.clone()),
+                                move || store.control(action.clone()),
+                            )
+                            .max_w(percentage(1.0))
+                        }),
+                )
         }))
 }
 
@@ -432,6 +450,9 @@ fn hub_hint_word(hint: HubHint, league: Option<&LeagueKey>) -> &'static str {
         HubHint::FullScreen => "OK: full screen",
         HubHint::Channels => "OK: see the channels",
         HubHint::Reminder => "OK: see the reminder",
+        HubHint::ClubOptions => "OK: see club options",
+        HubHint::ClubGuide => "Right: guide listing",
+        HubHint::WatchCup => "OK to watch this channel now",
         HubHint::Replay => "OK: see the replay",
     })
 }

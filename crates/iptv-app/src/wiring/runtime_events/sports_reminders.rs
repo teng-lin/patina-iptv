@@ -147,6 +147,15 @@ pub(crate) fn close(key: &ReminderKey) {
     }
 }
 
+pub(super) fn unscheduled(ui: Owner, reminders: Vec<iptv_core::sports::reminders::Reminder>) {
+    if let Some(store) = crate::root::sports::store(ui) {
+        for reminder in reminders {
+            ui.run(|| close(&reminder.key));
+            store.reminder_unscheduled(reminder);
+        }
+    }
+}
+
 fn game_title(event: &Event) -> String {
     let title = iptv_presentation::sports::event_title(event);
     if title.is_empty() {
@@ -154,6 +163,20 @@ fn game_title(event: &Event) -> String {
     } else {
         title
     }
+}
+
+/// Shows the confirmation for a reminder delivered within the app.
+pub(crate) fn saved_in_app(ui: Owner, key: &iptv_core::sports::EventKey, time: i64) -> bool {
+    if !crate::root::sports::store(ui)
+        .and_then(|store| store.event(key))
+        .is_some_and(|event| Schedule::for_league(&event.league.0).followed_matchday)
+    {
+        return false;
+    }
+    let status = crate::kit::sports_words::reminder_set_for(time);
+    let limit = crate::kit::i18n::tr("The message appears if Patina is open then.");
+    crate::kit::toast::notify(&format!("{status} · {limit}"));
+    true
 }
 
 fn foreground(ui: Owner) -> bool {
@@ -231,6 +254,10 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         let title = game_title(&event);
         let start = crate::kit::sports_words::StartWording::for_league(&event.league);
         let kickoff = start.reminder_time(crate::kit::clock::label(game.start(), now));
+        if Schedule::for_league(&event.league.0).followed_matchday {
+            ui.run(|| crate::kit::toast::notify_on(0, &format!("{title} · {kickoff}")));
+            return;
+        }
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);
         let shown = show_notification(notification).await;

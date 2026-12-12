@@ -261,6 +261,10 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         .map(|event| (event.key.clone(), event))
         .collect();
     let local_events: BTreeSet<_> = events.keys().cloned().collect();
+    let fresh: BTreeSet<_> = fixtures
+        .fresh_records()
+        .map(|record| record.identity.clone())
+        .collect();
     for record in fixtures.records {
         let fixture_event = &record.event;
         let artwork_observation = match fixtures.coverage.get(&fixture_event.league) {
@@ -304,6 +308,9 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     );
                 }
                 snapshot.fixture_events.insert(canonical.clone());
+                if fresh.contains(&record.identity) {
+                    snapshot.fresh_fixture_events.insert(canonical.clone());
+                }
                 snapshot
                     .search
                     .entry(canonical.clone())
@@ -327,6 +334,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     .insert(fixture_event.key.clone(), label);
             }
             snapshot.fixture_events.insert(fixture_event.key.clone());
+            if fresh.contains(&record.identity) {
+                snapshot
+                    .fresh_fixture_events
+                    .insert(fixture_event.key.clone());
+            }
             if let Ok(roles) = record.roles.as_slice().try_into() {
                 snapshot
                     .venue_roles

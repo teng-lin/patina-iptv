@@ -91,6 +91,8 @@ pub enum SportsItem {
     /// Sets a reminder for the game's kickoff.
     Remind,
     CancelReminder,
+    /// Focusable status of an existing club reminder.
+    KeepReminder,
     /// Requests or restores permission to deliver a saved reminder.
     EnableReminderNotifications,
     /// Watches one channel full screen.

@@ -992,6 +992,64 @@ pub(crate) fn watch_guide_listing(
     }
 }
 
+/// A cup listing uses ordinary Live TV admission and keeps its guide-only status.
+pub(crate) fn watch_club_listing(ui: Owner, cup: iptv_runtime::sports::GuideCupAiring) {
+    let runtime = crate::wiring::runtime_owner::runtime();
+    if !cup.airing.contains(now()) {
+        return;
+    }
+    let event = EventKey(format!(
+        "cup:{}:{}:{}",
+        cup.channel.source,
+        cup.channel.channel,
+        cup.airing.start()
+    ));
+    let option = WatchOption {
+        event: event.clone(),
+        channel: cup.channel,
+        airing: cup.airing,
+        revision: String::new(),
+        name: cup.channel_name,
+        status: WatchStatus::Possible,
+    };
+    let Some(row) = runtime.sports_guide_channel(&option, &*runtime.schedule()) else {
+        return;
+    };
+    let pending = Pending {
+        game: Game {
+            event,
+            title: cup.title,
+            speech: None,
+            option,
+            candidates: Vec::new(),
+            from_hub: true,
+        },
+        ask: false,
+        fullscreen: Some(Fullscreen::Direct),
+        replay: false,
+        ticket: 0,
+        prior_session: None,
+        prior_live: None,
+    };
+    if channel_allowed(&runtime, &pending.game.option.channel)
+        && let Some(watch) = state(ui)
+        && main_start(ui).is_some_and(|start| {
+            start.live && start.ready && start.channel == pending.game.option.channel
+        })
+    {
+        commit(ui, watch, pending);
+    } else {
+        start(ui, pending, || {
+            crate::root::live_tune::tune(ui, row, Playback::Live, TuneGroup::Current);
+        });
+    }
+}
+
+/// Whether the guide-only channel currently needs a PIN for playback.
+pub(crate) fn club_listing_locked(_: Owner, cup: &iptv_runtime::sports::GuideCupAiring) -> bool {
+    !channel_allowed(&crate::wiring::runtime_owner::runtime(), &cup.channel)
+}
+
 /// The previous channel (Right): a game it played comes back as a game,
 /// through the game's own path; anything else, or a game whose verified
 /// airing is gone, plays as a channel. Returns whether it took the key.

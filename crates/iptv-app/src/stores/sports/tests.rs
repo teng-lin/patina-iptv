@@ -104,20 +104,20 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
         assert!(store.focus().event.is_none());
 
-        // When the same team has a game tomorrow, enter its row in Following.
+        // The saved team's final holds focus until the next game begins.
         finished.league = live.league.clone();
         finished.participants = vec![team.clone()];
         let mut next = event("generated-next", 8_000, EventStatus::Scheduled);
         next.league = live.league.clone();
         next.participants = vec![team.clone()];
-        snapshot.events.extend([finished, next.clone()]);
+        snapshot.events.extend([finished.clone(), next.clone()]);
         store.close();
         store.publish(Some(snapshot.clone()));
         store.show(true);
-        assert_eq!(store.focus().group, GroupKey::Following);
+        assert_eq!(store.focus().group, GroupKey::Today);
         assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
-        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
-        assert_eq!(store.pan_reset().1, Some(NOW + 8_000));
+        assert_eq!(store.focus().event.as_ref(), Some(&finished.key));
+        assert_eq!(store.pan_reset().1, Some(NOW - 3_800));
 
         // A live game on that row takes precedence over the next kickoff.
         let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);

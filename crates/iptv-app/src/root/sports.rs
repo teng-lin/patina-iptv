@@ -631,6 +631,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             }
         }),
         organization: None,
+        watch_cup: Rc::new(move |cup| crate::root::sports_watch::watch_club_listing(ui, cup)),
+        cup_locked: Rc::new(move |cup| crate::root::sports_watch::club_listing_locked(ui, cup)),
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
         }),
@@ -907,6 +909,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         } else {
             Vec::new()
         };
+        let warm_saved_fixtures = warm_startup && !windows.is_empty();
         let scope_changed = {
             let (was_browsing, previous_windows) = &*fixture_scope.borrow();
             *was_browsing != browse_fixtures || *previous_windows != windows
@@ -960,7 +963,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                                 {
                                     snapshot.follows = store.snapshot().follows.clone();
                                 }
-                                if is_active && reminders.with(|prefs| !prefs.is_empty()) {
+                                if warm_saved_fixtures
+                                    || (is_active && reminders.with(|prefs| !prefs.is_empty()))
+                                {
                                     runtime.schedule_sports_reminders(&snapshot, now);
                                 }
                                 publish_snapshot(
@@ -1044,19 +1049,33 @@ fn publish_snapshot(
     now: i64,
     watch_enabled: bool,
 ) {
+    let mut replay_until = std::collections::BTreeMap::new();
     let options = snapshot
         .options
         .iter()
-        .map(|choice| Choice {
-            option: choice.option.clone(),
-            source: choice.source_name().to_owned(),
-            in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
-            start_over: watch_enabled && runtime.sports_can_start_over(choice, now),
-            plays: snapshot.channel_plays(&choice.option.channel),
-            number: runtime
-                .sports_option_current_row(choice)
-                .map(|row| runtime.schedule().channel_number(row)),
-            listing: choice.listing_title().map(str::to_owned),
+        .map(|choice| {
+            let replay = if watch_enabled {
+                runtime.sports_replay_until(choice, now)
+            } else {
+                None
+            };
+            if let Some(until) = replay {
+                replay_until
+                    .entry(choice.option.event.clone())
+                    .and_modify(|end: &mut i64| *end = (*end).max(until))
+                    .or_insert(until);
+            }
+            Choice {
+                option: choice.option.clone(),
+                source: choice.source_name().to_owned(),
+                in_schedule: watch_enabled && runtime.sports_option_in_current_schedule(choice),
+                start_over: replay.is_some(),
+                plays: snapshot.channel_plays(&choice.option.channel),
+                number: runtime
+                    .sports_option_current_row(choice)
+                    .map(|row| runtime.schedule().channel_number(row)),
+                listing: choice.listing_title().map(str::to_owned),
+            }
         })
         .collect();
     store.publish(Some(Snapshot {
@@ -1077,6 +1096,17 @@ fn publish_snapshot(
             .cloned()
             .collect(),
         fixture_events: snapshot.fixture_event_keys().clone(),
+        fresh_fixture_events: snapshot.fresh_fixture_event_keys().clone(),
+        replay_until,
+        cup_airings: snapshot
+            .follows
+            .teams
+            .iter()
+            .filter_map(|team| {
+                let airings = snapshot.guide_cup_airings(team);
+                (!airings.is_empty()).then(|| (team.clone(), airings.to_vec()))
+            })
+            .collect(),
         suppressed_fixtures: snapshot.suppressed_fixtures().to_vec(),
         fixture_labels: snapshot
             .events
@@ -1117,11 +1147,14 @@ fn apply_reminder_edit(
     match saved {
         Ok(ReminderOutcome::Added(reminder, time)) => {
             let key = reminder.key.clone();
+            let event = reminder.event.clone();
             reminders.update(|prefs| {
                 prefs.retain(|pref| pref.key != reminder.key);
                 prefs.push(reminder);
             });
-            permission.saved(ui, reminders, key, time);
+            if !crate::wiring::runtime_events::sports_reminders::saved_in_app(ui, &event, time) {
+                permission.saved(ui, reminders, key, time);
+            }
             refresh(ui);
         }
         Ok(ReminderOutcome::Canceled(keys)) => {

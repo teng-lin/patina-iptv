@@ -580,6 +580,9 @@ iptv-runtime/src/sports/fixtures/scoreboard.rs	shortDisplayName
 iptv-runtime/src/sports/fixtures/scoreboard.rs	shortName
 iptv-runtime/src/sports/fixtures/scoreboard.rs	slug
 iptv-runtime/src/sports/fixtures/scoreboard.rs	type
+# Fictional competition named by the isolated Sports fixture.
+iptv-runtime/src/sports/local/guide_cups.rs	County Shield
+iptv-runtime/src/sports/local/guide_cups.rs	county shield
 iptv-runtime/src/sports/reminders.rs	could not assign Sports reminder identity
 
 # Standalone coverage diagnostic output and failures, never used in the app UI.

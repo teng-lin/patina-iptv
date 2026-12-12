@@ -1014,6 +1014,7 @@ root/sports.rs	root::sports_tune::playing_action
 root/sports.rs	root::sports_tune::select_multiview
 root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::cancel_pending
+root/sports.rs	root::sports_watch::club_listing_locked
 root/sports.rs	root::sports_watch::details_event
 root/sports.rs	root::sports_watch::is_confirmed
 root/sports.rs	root::sports_watch::playing
@@ -1021,6 +1022,7 @@ root/sports.rs	root::sports_watch::provide
 root/sports.rs	root::sports_watch::returns_to_hub
 root/sports.rs	root::sports_watch::unconfirm
 root/sports.rs	root::sports_watch::watch
+root/sports.rs	root::sports_watch::watch_club_listing
 root/sports.rs	root::sports_watch::watch_guide_listing
 root/sports.rs	root::sports_watch::watch_possible
 root/sports.rs	stores::sports::Choice
@@ -1773,6 +1775,7 @@ wiring/runtime_events.rs	root::wizard::open_first_run
 wiring/runtime_events/sports_reminders.rs	root::shared::data_version
 wiring/runtime_events/sports_reminders.rs	root::shared::library_catalog_shown
 wiring/runtime_events/sports_reminders.rs	root::sports::open_reminder
+wiring/runtime_events/sports_reminders.rs	root::sports::store
 wiring/runtime_events/sports_reminders.rs	root::sports_watch::channel_name
 wiring/runtime_events/sports_reminders.rs	root::sports_watch::kickoff
 wiring/runtime_wiring.rs	root::live_tune::bind

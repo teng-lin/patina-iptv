@@ -149,6 +149,7 @@ pub struct SportsSnapshot {
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
+    fresh_fixture_events: BTreeSet<EventKey>,
     suppressed_fixtures: Vec<Event>,
     complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
@@ -235,6 +236,11 @@ impl SportsSnapshot {
                 same_sport: sport.is_some() && listing.sports.contains(&sport),
             })
             .collect()
+    }
+
+    /// Canonical event keys backed by fresh positive fixture observations.
+    pub fn fresh_fixture_event_keys(&self) -> &BTreeSet<EventKey> {
+        &self.fresh_fixture_events
     }
 
     /// Canonical event keys with an observed fixture record in the accepted window.
@@ -638,6 +644,7 @@ impl Runtime {
         control: InspectionControl,
     ) -> impl Future<Output = InspectionResult<SportsSnapshot>> + use<> {
         let authorization = self.parental_snapshot();
+        let include_locked_cups = authorization.access.policy.live;
         let ledger_authorization = authorization.clone();
         let include_fixtures = self.sports_fixtures_enabled();
         let ledger_control = control.clone();
@@ -696,6 +703,9 @@ impl Runtime {
                         store.sports_dismissed(dismissal)
                     })?;
                 snapshot.sports_listings = sports_listings;
+                if include_locked_cups {
+                    local::guide_cups::include_locked(store, window, now, &mut snapshot)?;
+                }
                 let matching_channels = snapshot
                     .options
                     .iter()
@@ -741,13 +751,6 @@ impl Runtime {
                             .map(|option| &option.choice),
                     )
                     .map(|choice| &choice.option.channel)
-                    .chain(
-                        snapshot
-                            .guide_cups
-                            .values()
-                            .flatten()
-                            .map(|cup| &cup.channel),
-                    )
                     .map(|channel| ChannelRef {
                         source: SourceId(channel.source),
                         content: iptv_providers::ContentId::from_stored(&channel.channel),
@@ -1147,19 +1150,30 @@ impl Runtime {
     /// Whether the shown lineup advertises a valid archive start for the verified choice.
     /// This is an affordance only and is checked against current evidence at admission.
     pub fn sports_can_start_over(&self, choice: &SportsOption, now: i64) -> bool {
-        let Ok(proof) = choice.proof() else {
-            return false;
-        };
+        self.sports_replay_until(choice, now).is_some()
+    }
+
+    /// The last instant the lineup advertises for a currently available replay.
+    pub fn sports_replay_until(&self, choice: &SportsOption, now: i64) -> Option<i64> {
+        let proof = choice.proof().ok()?;
+        if !proof.initially_confirmed
+            || choice.option.status != WatchStatus::Confirmed
+            || proof.fresh_until.is_none_or(|until| now >= until)
+        {
+            return None;
+        }
         let schedule = self.schedule();
-        proof.initially_confirmed
-            && choice.option.status == WatchStatus::Confirmed
-            && proof.fresh_until.is_some_and(|until| now < until)
-            && self
-                .sports_schedule_row(&*schedule, choice)
-                .is_ok_and(|row| {
-                    Self::sports_exact_listing(&*schedule, row, proof)
-                        && Self::sports_archive_start(&*schedule, row, proof.airing, now).is_some()
-                })
+        let row = self.sports_schedule_row(&*schedule, choice).ok()?;
+        if !Self::sports_exact_listing(&*schedule, row, proof) {
+            return None;
+        }
+        Self::sports_archive_start(&*schedule, row, proof.airing, now)?;
+        Some(
+            proof
+                .airing
+                .start()
+                .saturating_add(i64::from(schedule.catchup_days(row)) * 86_400),
+        )
     }
 
     fn sports_approved_row(

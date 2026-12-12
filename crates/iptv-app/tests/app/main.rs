@@ -96,6 +96,7 @@ mod resume_favorites;
 mod screens_look;
 mod search_history;
 mod sports_nba;
+mod sports_pl_clubs;
 mod sports_pl_hub;
 mod sports_playback;
 mod sports_premier_league;

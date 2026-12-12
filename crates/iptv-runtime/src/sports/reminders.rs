@@ -43,6 +43,7 @@ struct ActivePlan {
     cancel: CancelToken,
     window: Interval,
     events: Vec<(EventKey, Interval)>,
+    unscheduled: BTreeSet<EventKey>,
     redirects: Vec<(EventKey, EventKey)>,
 }
 
@@ -78,6 +79,7 @@ impl State {
         &self,
         window: Interval,
         events: &[Event],
+        unscheduled: &BTreeSet<EventKey>,
         links: &EventLinks,
     ) -> Option<CancelToken> {
         let mut schedule: Vec<_> = events
@@ -91,7 +93,10 @@ impl State {
             .collect();
         let mut active = self.active.borrow_mut();
         if active.as_ref().is_some_and(|plan| {
-            plan.window == window && plan.events == schedule && plan.redirects == redirects
+            plan.window == window
+                && plan.events == schedule
+                && plan.unscheduled == *unscheduled
+                && plan.redirects == redirects
         }) {
             return None;
         }
@@ -100,6 +105,7 @@ impl State {
             cancel: cancel.clone(),
             window,
             events: schedule,
+            unscheduled: unscheduled.clone(),
             redirects,
         });
         drop(active);
@@ -273,10 +279,21 @@ impl Runtime {
             })
             .cloned()
             .collect();
-        let Some(cancel) = self
-            .sports_state()
-            .reminders
-            .publish(window, &current, &snapshot.links)
+        let unscheduled: BTreeSet<_> = snapshot
+            .events
+            .iter()
+            .filter(|event| {
+                iptv_core::sports::leagues::Schedule::for_league(&event.league.0).followed_matchday
+                    && snapshot.fresh_fixture_event_keys().contains(&event.key)
+                    && (event.interval.is_none()
+                        || event.status == iptv_core::sports::EventStatus::Canceled)
+            })
+            .map(|event| event.key.clone())
+            .collect();
+        let Some(cancel) =
+            self.sports_state()
+                .reminders
+                .publish(window, &current, &unscheduled, &snapshot.links)
         else {
             return;
         };
@@ -293,26 +310,54 @@ impl Runtime {
             let publication = cancel.clone();
             let schedule = services.call(move |store| {
                 if publication.is_canceled() {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), Vec::new()));
                 }
-                store.reconcile_projected_sports_reminders(now, |key| {
+                let preferences = store.reconcile_projected_sports_reminders(now, |key| {
                     let visible = lookup_links.projected(key).unwrap_or(key);
                     let game = by_event.get(visible).copied().flatten()?;
                     let projected = (visible != key
                         && lookup_links.canonical(key) != Some(visible))
                     .then(|| visible.clone());
                     Some((game, projected))
-                })
+                })?;
+                let (canceled, preferences): (Vec<_>, Vec<_>) =
+                    preferences.into_iter().partition(|reminder| {
+                        unscheduled.contains(
+                            lookup_links
+                                .projected(&reminder.event)
+                                .unwrap_or(&reminder.event),
+                        )
+                    });
+                if !canceled.is_empty() {
+                    let keys: Vec<_> = canceled
+                        .iter()
+                        .map(|reminder| reminder.key.clone())
+                        .collect();
+                    store.cancel_sports_reminders(&keys)?;
+                }
+                Ok((preferences, canceled))
             });
-            let Ok(preferences) = schedule.await else {
+            let Ok((preferences, canceled)) = schedule.await else {
                 if let Some(active) = owner.upgrade() {
                     active.sports_state().reminders.retire_failed(&cancel);
                 }
                 return;
             };
-            let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
+            let Some(active) = owner.upgrade() else {
                 return;
             };
+            if !canceled.is_empty() {
+                for reminder in &canceled {
+                    active
+                        .sports_state()
+                        .reminders
+                        .retire_kickoff(&reminder.key);
+                }
+                active.emit(RuntimeEvent::SportsRemindersUnscheduled(canceled));
+            }
+            if cancel.is_canceled() {
+                return;
+            }
             let by_event: BTreeMap<_, _> =
                 current.iter().map(|event| (&event.key, event)).collect();
             let mut alarms: Vec<_> = preferences
@@ -438,16 +483,18 @@ impl SportsSnapshot {
             })
             .collect();
         keys.extend(self.events.iter().filter_map(|event| {
-            (self
-                .complete_fixture_windows()
-                .get(&event.league)
-                .is_some_and(|covered| {
-                    event
-                        .interval
-                        .is_some_and(|game| covered.contains(game.start()))
-                })
-                && self.fixture_event_keys().contains(&event.key))
-            .then_some(&event.key)
+            let game = event.interval?;
+            let schedule = iptv_core::sports::leagues::Schedule::for_league(&event.league.0);
+            let eligible = if schedule.followed_matchday {
+                self.fresh_fixture_event_keys().contains(&event.key)
+            } else {
+                self.fixture_event_keys().contains(&event.key)
+                    && self
+                        .complete_fixture_windows()
+                        .get(&event.league)
+                        .is_some_and(|covered| covered.contains(game.start()))
+            };
+            eligible.then_some(&event.key)
         }));
         keys
     }
@@ -592,7 +639,9 @@ async fn run_alarms(
         let Some(active) = owner.upgrade().filter(|_| !cancel.is_canceled()) else {
             return;
         };
-        let choice = (now >= alarm.kickoff)
+        let choice = (now >= alarm.kickoff
+            && !iptv_core::sports::leagues::Schedule::for_league(&current.league.0)
+                .followed_matchday)
             .then(|| {
                 snapshot.options.iter().find(|choice| {
                     choice.option.confirms_live(&current.key, now)
@@ -741,7 +790,7 @@ mod tests {
         let verified = runtime
             .sports_state()
             .reminders
-            .publish(window, &[], &EventLinks::default())
+            .publish(window, &[], &BTreeSet::new(), &EventLinks::default())
             .unwrap();
         let degraded = SportsSnapshot {
             window: Some(window),
@@ -759,16 +808,28 @@ mod tests {
         let links = EventLinks::default();
         let first_window = Interval::new(0, 20).unwrap();
         let second_window = Interval::new(1, 21).unwrap();
-        let first = state.publish(first_window, &[], &links).unwrap();
-        let second = state.publish(second_window, &[], &links).unwrap();
+        let first = state
+            .publish(first_window, &[], &BTreeSet::new(), &links)
+            .unwrap();
+        let second = state
+            .publish(second_window, &[], &BTreeSet::new(), &links)
+            .unwrap();
 
         state.retire_failed(&first);
         assert!(!second.is_canceled());
-        assert!(state.publish(second_window, &[], &links).is_none());
+        assert!(
+            state
+                .publish(second_window, &[], &BTreeSet::new(), &links)
+                .is_none()
+        );
 
         state.retire_failed(&second);
         assert!(second.is_canceled());
-        assert!(state.publish(second_window, &[], &links).is_some());
+        assert!(
+            state
+                .publish(second_window, &[], &BTreeSet::new(), &links)
+                .is_some()
+        );
     }
 
     #[test]

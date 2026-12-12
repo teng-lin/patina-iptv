@@ -200,7 +200,7 @@ fn opening_league_requests_its_fixtures_and_failure_focuses_retry() {
     step(app.wait_outside("Try again requests fixtures", WAIT, || {
         premier_league_fixture_requests() > prior
     }));
-    step(app.wait_for("id:sports-empty >> text:No games scheduled in this window"));
+    step(app.wait_for("id:sports-next-schedule"));
     assert!(!app.screen().matches("id:sports-team-row").unwrap());
 }
 

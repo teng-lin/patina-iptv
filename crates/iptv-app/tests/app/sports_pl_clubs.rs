@@ -1,0 +1,380 @@
+//! Saved club rows and their actions on the generated schedule and guide.
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use iptv_app::{PremierLeagueScenario, generated_premier_league_lineup, premier_league_team_key};
+use iptv_library::inspection::SportsPreference;
+use iptv_providers::SecretUrl;
+use iptv_settings::{Settings, Value};
+use iptv_store_sqlite::GuideSource;
+use nsh_core::platform::Idiom;
+
+use crate::{
+    Headless,
+    browse_fixture::open_rail_item,
+    isolated::{Home, open_database},
+    personalization::{Fixture, launch_playlist, step},
+    sports_playback::{WAIT, wait_open},
+};
+
+const DAY: i64 = 86_400;
+const CLUB: &str = "id:sports-absence";
+const REMIND: &str = "id:menu-panel >> role:menuitem[/^Remind me 10 minutes before/]";
+const SAVED: &str = "id:menu-panel >> role:menuitem[/^Reminder set/]";
+const CANCEL: &str = "id:menu-panel >> role:menuitem[Cancel reminder]";
+const CUP: &str = "id:sports-club-cup";
+const NEXT: &str = "id:sports-next-schedule";
+
+fn home(test: &str, scenario: PremierLeagueScenario) -> Option<Home> {
+    crate::isolated::run_with_env(
+        test,
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", scenario.fixture_name()),
+            ("IPTV_TEST_USE_ENGINE_WALL_CLOCK", "1"),
+            ("IPTV_TEST_UTC_OFFSET_MINUTES", "0"),
+            ("TZ", "UTC0"),
+        ],
+    )
+}
+
+fn launch(
+    home: Home,
+    scenario: PremierLeagueScenario,
+    club: &str,
+    blocked: bool,
+) -> (Fixture, crate::support::Server, i64) {
+    let earliest = crate::support::now() + 300;
+    let morning = earliest.div_euclid(DAY) * DAY + 8 * 3_600 + 20 * 60;
+    let now = morning + if morning < earliest { DAY } else { 0 };
+    let server = crate::sports_playback::streams();
+    let (playlist, xml) = generated_premier_league_lineup(scenario, now, |index| {
+        server.url(&format!("/a.m3u8?channel={index}"))
+    });
+    let guide = home.path().join("generated-club-guide.xml");
+    std::fs::write(&guide, xml).unwrap();
+    let mut settings = Settings::new();
+    for (key, value) in [
+        ("sports.enabled", Value::Bool(true)),
+        ("guide.espn_fixtures", Value::Bool(true)),
+        ("guide.autoplay", Value::Bool(false)),
+        ("general.resume_last_channel", Value::Bool(false)),
+        ("general.clock", Value::choice("h12")),
+        ("parental.live_enabled", Value::Bool(blocked)),
+        ("epg.update", Value::choice("on_request")),
+    ] {
+        settings.set(key, value).unwrap();
+    }
+    let mut fixture = launch_playlist(
+        home,
+        settings,
+        true,
+        &playlist,
+        |path, source| {
+            let mut store = open_database(path).unwrap();
+            store
+                .set_guide_sources(
+                    source,
+                    &[GuideSource {
+                        feed: iptv_epg::FeedId(521),
+                        provider_index: None,
+                        url: SecretUrl::new(guide.to_string_lossy()),
+                        name: Some("Generated club guide".into()),
+                        enabled: true,
+                        shift_minutes: 0,
+                    }],
+                )
+                .unwrap();
+            let team = premier_league_team_key(club).unwrap();
+            store
+                .set_sports_follow(&SportsPreference::Team(team.0), true)
+                .unwrap();
+            if blocked {
+                let parsed = iptv_providers::m3u::parse_m3u(&playlist);
+                let channel = parsed
+                    .channels
+                    .items
+                    .iter()
+                    .find(|item| item.name == "Meridian Sport 2")
+                    .unwrap();
+                crate::resume_favorites::set_pin(&mut store);
+                store
+                    .set_parental_blocked(
+                        &iptv_core::parental::Target::live(source.0, channel.id.as_str()),
+                        true,
+                    )
+                    .unwrap();
+            }
+        },
+        |config| {
+            config.environment.idiom = Idiom::Tv;
+            config.environment.notifications = true;
+            config.clock =
+                nsh_core::time::Clock::manual(UNIX_EPOCH + Duration::from_secs(now as u64));
+        },
+        |_| {},
+    );
+    step(
+        fixture
+            .app
+            .wait_for_within("text:Generated Evening News", WAIT),
+    );
+    (fixture, server, now)
+}
+
+fn selected(app: &mut Headless, selector: &str) {
+    let result = app.wait_until(selector, WAIT, |screen| {
+        screen
+            .accessibility_state(selector)
+            .is_ok_and(|state| state.selected)
+    });
+    assert!(
+        result.is_ok(),
+        "expected focus on {selector}; Sports text: {:?}",
+        sports_text(app)
+    );
+}
+
+fn sports_text(app: &Headless) -> Vec<String> {
+    app.screen()
+        .texts()
+        .into_iter()
+        .filter(|text| {
+            [
+                "Reminder",
+                "Pennyford",
+                "played",
+                "Abbotsleigh",
+                "Next game",
+                "No game",
+                "Play from",
+                "Notify",
+                "Final",
+            ]
+            .iter()
+            .any(|word| text.contains(word))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn moved_home_fixture_keeps_the_club_first() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    selected(
+        app,
+        "id:sports-team-row >> nth=0 >> role:button[/Next game.*at home to West Halden United/]",
+    );
+    step(app.wait_for("text:/No league game this week.*Next game.*at home to West Halden United/"));
+    step(app.wait_for("text:OK: see the reminder"));
+}
+
+#[test]
+fn a_partial_window_allows_a_reminder_and_reopens_on_safe_status() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartial;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    selected(app, "role:button[/^Next game.*Calderby Rovers/]");
+    assert!(!app.shows("No league game this week"));
+    step(app.press_key("enter"));
+    step(app.wait_for(REMIND));
+    step(app.wait_for("id:menu-panel >> text:Shows while Patina is open"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(REMIND, WAIT));
+    let result = app.wait_for("id:sports-club-reminder-status");
+    assert!(
+        result.is_ok(),
+        "saved reminder status: {:?}",
+        sports_text(app)
+    );
+    step(app.wait_for("text:/The message appears if Patina is open then/"));
+    step(app.press_key("enter"));
+    step(app.wait_for(SAVED));
+    step(app.press_key("enter"));
+    step(app.wait_for(CANCEL));
+    assert!(app.screen().matches(SAVED).unwrap());
+    step(app.press_key("down"));
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(CANCEL, WAIT));
+    step(app.wait_for_gone("id:sports-club-reminder-status", WAIT));
+}
+
+#[test]
+fn a_certified_empty_week_jumps_to_the_next_fixture_day() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Break;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    selected(app, "role:button[/No league game this week.*Next game/]");
+    step(app.wait_for(NEXT));
+    step(app.press_key("up"));
+    selected(app, NEXT);
+    step(app.press_key("enter"));
+    step(app.wait_for_gone(NEXT, WAIT));
+    step(app.wait_for("role:cell[/Thornwick United – Calderby Rovers/]"));
+}
+
+#[test]
+fn without_a_fixture_the_club_panel_explains_the_horizon() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakLong;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "THU", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    selected(app, "role:button[No game in the next two weeks]");
+    step(app.press(CLUB));
+    step(app.wait_for("id:menu-panel >> text:Patina looks two weeks ahead."));
+    assert!(!app.screen().matches(REMIND).unwrap());
+}
+
+#[test]
+fn the_cup_line_uses_the_ordinary_channel_pin() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", true);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let result = app.wait_for("role:button[/From the guide: County Shield.*West Halden United v Pennyford Town.*🔒 Meridian Sport 2.*Not verified/]");
+    assert!(result.is_ok(), "cup row: {:?}", sports_text(app));
+    step(app.wait_for("text:/Next game.*away at Fenwick & Holme Albion/"));
+    assert!(!app.shows("No game in the next two weeks"));
+    let opens = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    selected(app, CUP);
+    step(app.press_key("enter"));
+    step(app.wait_for("id:parental-layer >> text:Enter parental PIN"));
+    assert_eq!(iptv_app::player_opens(0), opens);
+    crate::resume_favorites::unlock(app);
+    step(app.wait_for_gone("id:parental-layer >> text:Enter parental PIN", WAIT));
+    wait_open(app, opens);
+}
+
+#[test]
+fn finished_club_stays_first_without_a_score_after_replay_expiry() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Final.*Replay until/]";
+    selected(app, final_row);
+    assert!(!app.shows("1–1"));
+    step(app.fast_forward(Duration::from_secs((2 * DAY) as u64)));
+    let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*No replay kept/]";
+    selected(app, expired);
+    assert!(!app.shows("1–1"));
+    step(app.fast_forward(Duration::from_secs(DAY as u64)));
+    crate::sports_ui::wait_text(
+        app,
+        "sports-focused-event",
+        "Abbotsleigh – Riverhall Borough",
+    );
+    step(app.wait_for_gone(expired, WAIT));
+}
+
+#[test]
+fn a_reminder_moves_with_the_fixture_and_is_cancelled_when_the_time_is_lost() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "FHA", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    selected(
+        app,
+        "role:button[/Next game.*at home to West Halden United/]",
+    );
+    step(app.press_key("enter"));
+    step(app.wait_for(REMIND));
+    step(app.press_key("enter"));
+    step(app.wait_for("text:/Reminder set · .*7:20 AM/"));
+
+    iptv_app::move_generated_club_fixture(Some(3_600));
+    step(app.fast_forward(Duration::from_secs(16 * 60)));
+    step(app.press("role:button[Update guide]"));
+    let moved = app.wait_for("text:/Reminder set · .*8:20 AM/");
+    assert!(moved.is_ok(), "moved reminder: {:?}", sports_text(app));
+
+    iptv_app::move_generated_club_fixture(None);
+    step(app.fast_forward(Duration::from_secs(16 * 60)));
+    step(app.press("role:button[Update guide]"));
+    step(app.wait_for("text:Reminder cancelled · Time to be announced"));
+    step(
+        app.wait_outside("obsolete reminder removed from storage", WAIT, || {
+            open_database(&fixture.path)
+                .is_ok_and(|store| store.sports_reminders().is_ok_and(|prefs| prefs.is_empty()))
+        }),
+    );
+}
+
+#[test]
+fn relaunch_rebuilds_the_foreground_reminder_without_tuning() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (fixture, _server, now) = launch(home, scenario, "FHA", false);
+    let Fixture {
+        mut app,
+        home: _home,
+        ..
+    } = fixture;
+    open_rail_item(&mut app, "Sports hub");
+    selected(
+        &mut app,
+        "role:button[/Next game.*at home to West Halden United/]",
+    );
+    step(app.press_key("enter"));
+    step(app.wait_for(REMIND));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:sports-club-reminder-status"));
+    drop(app);
+
+    let kickoff = scenario.kickoff(now) + 9 * DAY;
+    let mut config = nsh_engine::EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>());
+    config.environment.idiom = Idiom::Tv;
+    config.environment.notifications = true;
+    config.clock =
+        nsh_core::time::Clock::manual(UNIX_EPOCH + Duration::from_secs((kickoff - 9 * 60) as u64));
+    let mut app = Headless::start_controlled(config).unwrap();
+    let opens = iptv_app::player_opens(0);
+    step(app.wait_for_within(
+        "id:app-notice >> text:/Fenwick & Holme Albion.*West Halden United/",
+        WAIT,
+    ));
+    assert!(
+        !app.screen()
+            .matches("id:app-notice >> role:button[Watch]")
+            .unwrap()
+    );
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
+    assert_eq!(iptv_app::player_opens(0), opens);
+}
