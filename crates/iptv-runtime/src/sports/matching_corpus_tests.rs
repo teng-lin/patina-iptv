@@ -37,6 +37,10 @@ struct Case<'a> {
     offset: i64,
     xmltv_mark: &'a str,
     known_failure: &'a str,
+    category: &'a str,
+    kickoff: i64,
+    stop_offset: Option<i64>,
+    early_profile: bool,
 }
 
 impl<'a> Case<'a> {
@@ -56,6 +60,26 @@ impl<'a> Case<'a> {
             mark,
         ] = std::array::from_fn(|_| fields.next().expect("complete corpus row"));
         let known_failure = fields.next().filter(|field| *field != "-").unwrap_or("");
+        let category = fields.next().filter(|field| *field != "-").unwrap_or("");
+        let kickoff = fields
+            .next()
+            .filter(|field| *field != "-")
+            .map_or(KICKOFF, |clock| {
+                let (hours, minutes) = clock.split_once(':').expect("HH:MM kickoff");
+                let hours = hours.parse::<i64>().expect("kickoff hour");
+                let minutes = minutes.parse::<i64>().expect("kickoff minute");
+                assert!((0..24).contains(&hours) && (0..60).contains(&minutes));
+                KICKOFF.div_euclid(DAY) * DAY + (60 * hours + minutes) * MINUTE
+            });
+        let stop_offset = fields
+            .next()
+            .filter(|field| *field != "-")
+            .map(|offset| offset.parse().expect("stop offset in minutes"));
+        let early_profile = match fields.next() {
+            None | Some("-") => false,
+            Some("early-60") => true,
+            _ => panic!("unknown timing profile for {id}"),
+        };
         assert!(fields.next().is_none(), "extra fields in {id}");
         let eligible = match target {
             "confirmed" => true,
@@ -75,6 +99,10 @@ impl<'a> Case<'a> {
             offset: offset.parse().expect("kickoff offset in minutes"),
             xmltv_mark: mark,
             known_failure,
+            category,
+            kickoff,
+            stop_offset,
+            early_profile,
         }
     }
 
@@ -86,11 +114,12 @@ impl<'a> Case<'a> {
     }
 
     fn start(&self) -> i64 {
-        KICKOFF + self.offset * MINUTE
+        self.kickoff + self.offset * MINUTE
     }
 
     fn evidence(&self, now: i64) -> SportsEvidence {
-        self.evidence_with_category(now, None)
+        let category = (!self.category.is_empty()).then_some(self.category);
+        self.evidence_with_category(now, category)
     }
 
     fn evidence_with_category(&self, now: i64, category: Option<&str>) -> SportsEvidence {
@@ -156,7 +185,12 @@ impl<'a> Case<'a> {
         } else {
             format!(
                 " stop=\"{}\"",
-                format_xmltv_time(self.start() + PROGRAM_DURATION)
+                format_xmltv_time(
+                    self.stop_offset
+                        .map_or(self.start() + PROGRAM_DURATION, |offset| {
+                            self.kickoff + offset * MINUTE
+                        })
+                )
             )
         };
         let marker = match self.xmltv_mark {
@@ -178,9 +212,9 @@ impl<'a> Case<'a> {
 
     fn fixtures(&self, window: Interval) -> (EventKey, fixtures::Observations) {
         let kickoff = if self.scenario == "rescheduled" {
-            KICKOFF + DAY
+            self.kickoff + DAY
         } else {
-            KICKOFF
+            self.kickoff
         };
         let main = fixture_record(
             self.league,
@@ -199,25 +233,36 @@ impl<'a> Case<'a> {
                 } else {
                     "ncaab"
                 },
-                KICKOFF,
+                self.kickoff,
                 self.away,
                 self.home,
             )),
-            "shared-team" => Some((self.league, KICKOFF, self.away, "Copperfield Swans")),
+            "simultaneous-description" => Some((
+                self.league,
+                self.kickoff,
+                "Wrenfield Wanderers|Wrens",
+                "Eastmere Athletic|Eastmere",
+            )),
+            "shared-team" => Some((self.league, self.kickoff, self.away, "Copperfield Swans")),
             "mascot-collision" => {
                 let mascot = self.away.split('|').nth(3).expect("collision mascot");
                 alternate_away = format!("Outer Cape {mascot}|Outer Cape|Outer Cape|{mascot}");
-                Some((self.league, KICKOFF, alternate_away.as_str(), self.home))
+                Some((
+                    self.league,
+                    self.kickoff,
+                    alternate_away.as_str(),
+                    self.home,
+                ))
             }
-            "doubleheader" => Some((self.league, KICKOFF + 7 * MINUTE, self.away, self.home)),
-            "reverse-fixture" => Some((self.league, KICKOFF, self.home, self.away)),
+            "doubleheader" => Some((self.league, self.kickoff + 7 * MINUTE, self.away, self.home)),
+            "reverse-fixture" => Some((self.league, self.kickoff, self.home, self.away)),
             scenario if let Some(other_league) = scenario.strip_prefix("other-league:") => {
-                Some((other_league, KICKOFF, self.away, self.home))
+                Some((other_league, self.kickoff, self.away, self.home))
             }
             scenario if let Some(other_session) = scenario.strip_prefix("other-session:") => {
-                Some((self.league, KICKOFF + 45 * MINUTE, other_session, ""))
+                Some((self.league, self.kickoff + 45 * MINUTE, other_session, ""))
             }
-            "reused-slot" => Some((self.league, KICKOFF - DAY, "Oldbridge", "Sands Reach")),
+            "reused-slot" => Some((self.league, self.kickoff - DAY, "Oldbridge", "Sands Reach")),
             "ordinary"
             | "conflicting-station"
             | "no-guide"
@@ -335,14 +380,29 @@ struct Score {
     missed: Vec<String>,
 }
 
+fn description_input(airing: &SportsAiring) -> iptv_store_sqlite::SportsDescriptionInput<'_> {
+    iptv_store_sqlite::SportsDescriptionInput {
+        title: &airing.title,
+        sub_title: airing.sub_title.as_deref(),
+        category: &airing.category,
+        broadcast: airing.broadcast,
+        start: airing.from,
+        published_interval: Interval::new(airing.from, airing.to).filter(|_| airing.explicit_end),
+        verified_station: airing
+            .station_name
+            .as_deref()
+            .filter(|_| airing.station_verified),
+    }
+}
+
 fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
     if case.eligible {
         score.eligible += 1;
     } else {
         score.abstentions += 1;
     }
-    let window = Interval::new(KICKOFF - 2 * DAY, KICKOFF + 2 * DAY).unwrap();
-    let now = KICKOFF.max(case.start()) + MINUTE;
+    let window = Interval::new(case.kickoff - 2 * DAY, case.kickoff + 2 * DAY).unwrap();
+    let now = case.kickoff.max(case.start()) + MINUTE;
     let (target, observed) = case.fixtures(window);
     let expected_fixtures: BTreeSet<_> = observed
         .records
@@ -356,8 +416,15 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         case.id
     );
     let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+    let mut evidence = case.evidence(now);
+    for airing in &mut evidence.airings {
+        if airing.description.is_some() && !retrieval.wants_description(&description_input(airing))
+        {
+            airing.description = None;
+        }
+    }
     let (mut snapshot, channels, _) = local::project_with_fixtures(
-        case.evidence(now),
+        evidence,
         window,
         now,
         &retrieval,
@@ -526,7 +593,11 @@ fn title_grammar_matches_labels_or_documents_gaps() {
     let mut score = Score::default();
     let mut wrong_outcomes = Vec::new();
     for case in cases(GRAMMAR) {
-        let outcome = score_case(&case, &mut score);
+        let outcome = if case.early_profile {
+            with_early_profile(|| score_case(&case, &mut score))
+        } else {
+            score_case(&case, &mut score)
+        };
         if outcome != case.known_failure {
             wrong_outcomes.push(format!(
                 "{}: expected {:?}, got {outcome:?}",
@@ -556,6 +627,10 @@ fn xmltv_category_refines_fixture_scope_without_overriding_a_conflict() {
         offset: 0,
         xmltv_mark: "live",
         known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+        early_profile: false,
     };
     let (target, observed) = case.fixtures(window);
     let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
@@ -609,6 +684,10 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
         offset: 0,
         xmltv_mark: "live",
         known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+        early_profile: false,
     };
     let half_hour = KICKOFF - KICKOFF.rem_euclid(1_800);
     let window = Interval::new(half_hour - 3_600, half_hour + 7_200).unwrap();
@@ -713,6 +792,10 @@ fn premier_league_case(id: &str) -> Case<'_> {
         offset: 0,
         xmltv_mark: "live",
         known_failure: "",
+        category: "",
+        kickoff: KICKOFF,
+        stop_offset: None,
+        early_profile: false,
     }
 }
 
