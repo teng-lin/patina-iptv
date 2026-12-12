@@ -458,6 +458,7 @@ fn admit(
         let already_previewed = player::sports_event_playing(ui, option) == Some(playback);
         player::mark_sports_event(ui, request.choice.clone(), playback, already_previewed);
         request.finish();
+        crate::root::sports_watch::reused(ui, &request.choice.option, request.ticket);
         if already_previewed {
             fullscreen(ui);
         }

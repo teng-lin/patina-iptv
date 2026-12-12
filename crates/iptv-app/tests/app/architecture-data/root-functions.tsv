@@ -467,8 +467,10 @@ root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_button	feature-operation	-
 root/sports_watch.rs	answer_label	builder-or-workflow	-
 root/sports_watch.rs	asking	forwarder	-
+root/sports_watch.rs	cancel_pending	builder-or-workflow	-
 root/sports_watch.rs	channel_name	feature-operation	-
 root/sports_watch.rs	confirm	forwarder	-
+root/sports_watch.rs	forget	builder-or-workflow	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-
 root/sports_watch.rs	key	builder-or-workflow	-
@@ -476,12 +478,14 @@ root/sports_watch.rs	kickoff	builder-or-workflow	-
 root/sports_watch.rs	live_games	builder-or-workflow	-
 root/sports_watch.rs	on_screen	builder-or-workflow	-
 root/sports_watch.rs	open_hub	builder-or-workflow	-
+root/sports_watch.rs	pending_live_ticket	builder-or-workflow	-
 root/sports_watch.rs	pick	builder-or-workflow	-
 root/sports_watch.rs	playing	forwarder	-
 root/sports_watch.rs	previous	builder-or-workflow	-
 root/sports_watch.rs	provide	builder-or-workflow	-
 root/sports_watch.rs	question	builder-or-workflow	-
-root/sports_watch.rs	returns_to_hub	forwarder	-
+root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
+root/sports_watch.rs	reused	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	forwarder	-
 root/sports_watch.rs	unverified_tag	builder-or-workflow	-
 root/sports_watch.rs	watch	builder-or-workflow	-

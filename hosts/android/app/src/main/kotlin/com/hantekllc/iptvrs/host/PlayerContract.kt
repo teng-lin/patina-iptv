@@ -241,8 +241,10 @@ internal sealed class PlayerEvent(
 
     data class State(
         val state: PlayerState,
+        val token: Long? = null,
     ) : PlayerEvent("state") {
-        override fun data(): Map<String, Any?> = mapOf("state" to state.wire)
+        override fun data(): Map<String, Any?> =
+            if (token == null) mapOf("state" to state.wire) else mapOf("state" to state.wire, "token" to token)
     }
 
     /** The video's size in pixels. */

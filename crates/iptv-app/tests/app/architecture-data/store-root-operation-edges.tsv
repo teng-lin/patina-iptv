@@ -357,10 +357,12 @@ playback/player.rs	root::shared::library_shown_untracked
 playback/player.rs	root::shared::now_ms
 playback/player.rs	root::sports_tune::retry
 playback/player.rs	root::sports_tune::staged_on_main
+playback/player.rs	root::sports_watch::pending_live_ticket
 playback/player.rs	root::sports_watch::previous
 playback/player.rs	root::wizard::is_open_untracked
 playback/player/airing.rs	root::player::try_player
 playback/player/airing.rs	root::sports_tune::now
+playback/player/recover.rs	root::live_tune::LiveTuneEpoch
 playback/player/recover.rs	root::player::PlayerCommand
 playback/player/recover.rs	root::player::command
 playback/player/recover.rs	root::player::playback_untracked
@@ -991,6 +993,8 @@ root/sports.rs	root::sports_tune::fullscreen
 root/sports.rs	root::sports_tune::playing_action
 root/sports.rs	root::sports_tune::select_multiview
 root/sports.rs	root::sports_watch::From
+root/sports.rs	root::sports_watch::cancel_pending
+root/sports.rs	root::sports_watch::forget
 root/sports.rs	root::sports_watch::is_confirmed
 root/sports.rs	root::sports_watch::playing
 root/sports.rs	root::sports_watch::provide
@@ -1008,6 +1012,7 @@ root/sports.rs	stores::sports::SearchOrigin
 root/sports.rs	stores::sports::Snapshot
 root/sports.rs	stores::sports::SportsStore
 root/sports.rs	stores::window::WindowSet
+root/sports.rs	stores::window::WindowSet.menu
 root/sports.rs	stores::window::WindowSet.wizard
 root/sports_tune.rs	root::cast::is_busy
 root/sports_tune.rs	root::cast::local_blocked
@@ -1021,6 +1026,7 @@ root/sports_tune.rs	root::player::PlayerCommand
 root/sports_tune.rs	root::player::command
 root/sports_tune.rs	root::player::playing_untracked
 root/sports_tune.rs	root::sports::store
+root/sports_tune.rs	root::sports_watch::reused
 root/sports_tune.rs	stores::window::WindowSet
 root/sports_tune.rs	stores::window::WindowSet.parental
 root/sports_watch.rs	root::chrome::ChromeCommand
@@ -1042,6 +1048,7 @@ root/sports_watch.rs	root::player::playback
 root/sports_watch.rs	root::player::playing
 root/sports_watch.rs	root::player::surface
 root/sports_watch.rs	root::player::try_player
+root/sports_watch.rs	root::shared::data_version
 root/sports_watch.rs	root::sports::choice_for
 root/sports_watch.rs	root::sports::open
 root/sports_watch.rs	root::sports::restore_preview

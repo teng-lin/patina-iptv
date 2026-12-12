@@ -148,10 +148,11 @@ fn launch_inner(
         },
         |_| {},
     );
+    // The guide has published. Some scenarios rename one of these listings.
     step(
         fixture
             .app
-            .wait_for_within("text:/Northport vs Lake City/", WAIT),
+            .wait_for_within("text:/Northport vs (Lake City|Summit)/", WAIT),
     );
     fixture
 }

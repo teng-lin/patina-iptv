@@ -574,7 +574,8 @@ each kind of game, and each asks for the PIN the same way:
   PIN), full screen, and asks **Is this <game>?**.
 
 A game on a locked channel is in neither the hub nor Live games until the
-channel is unlocked: Sports reads a locked channel's guide only then.
+channel is unlocked. Live games also removes cached options when the channel
+locks again.
 
 The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming), the channel and how sure Patina is: **On your channels** (verified),
@@ -583,14 +584,17 @@ playback and announcements keep scores hidden even when the hub shows them.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. With the default TV bindings the
 banner says **Hold OK for Live games**. After a switch from another game it
-adds **Right: back to <game>**. Right still returns to the previous channel
-and preserves the game when it had one. Info pressed again opens the
-program's details, and a third press closes them. A key assigned to Program
-details toggles the panel directly.
+adds **Right: back to <game>**. Right is the previous channel, unchanged.
+While Sports is enabled, a game it played comes back through its own path.
+Game history uses the playlist's channel identity. Info pressed again opens
+the program's details, and a third press closes them. A key assigned to
+Program details toggles the panel directly.
 
 Back from full screen over a game started from the hub (or switched to from
 one) returns to the hub, focused on the game playing, with the video carrying
-on in the preview.
+on in the preview. Returning cancels a pending Sports switch. If the switch
+already took over the player, Patina reopens the original preview when it is
+still available. Live games enter channel history once the stream is ready.
 
 **Is this <game>?** shows over the video in the corner with **Not sure yet**
 (focused), **Yes, keep watching** and **Try <next channel>** (**No, it
@@ -626,12 +630,14 @@ The game panel's headings are read as text and taking focus skips them.
   **Undo** for touch and pointer. The video keeps playing.
 - **Program details** (Info again, or ⓘ) opens the game's panel, where the
   channel reads **Confirmed on this TV** or **Confirmed on this device**.
-  **Not this game on <channel>** takes the answer back. **Record now** starts a
-  verified current airing when recording is available, with the same airing
-  and PIN checks as in the hub. A verified channel on another playlist can
-  offer **Switch playlist**. Its label follows the score setting for that
-  game. When the channel name is masked and no channel number is available,
-  the row can show the playlist name to identify the destination.
+  **Not this game on <channel>** takes the answer back. Dismissing a guide
+  match removes the game's label from that channel and refreshes the open
+  panel. The video keeps playing. **Record now** starts a verified current
+  airing when recording is available, with the same airing and PIN checks as
+  in the hub. A verified channel on another playlist can offer **Switch
+  playlist**. Its label follows the score setting for that game. When the
+  channel name is masked and no channel number is available, the row can show
+  the playlist name to identify the destination.
 - **Try <next channel>** switches without saving an answer, skips channels
   gone from the guide or needing a PIN and asks again. After the last, **No,
   it isn't** explains that the provider may not carry the game. The toast's
@@ -655,11 +661,13 @@ unavailable. The panel refreshes the permission when Patina resumes. Patina
 checks again at kickoff while it is open and in the foreground. Reopening
 before kickoff rebuilds that check from the saved reminder, even after the
 advance notification has fired. Canceling the reminder also dismisses its
-Watch toast. The game, its channel and the card belong to a start only once
-its channel plays through the tune that start made. A start refused (PIN
-canceled, no capacity) or overtaken (a newer tune, a cancel) leaves nothing
-behind. A channel played another way (the guide, a number) plays as a
-channel. A game is forgotten three hours after its listing ends.
+Watch toast. The game, its channel and the card belong to a start once its
+own playback session is ready or Sports admission accepts reuse of the
+current stream. A refused or overtaken start (PIN canceled, no capacity, a
+newer tune, a cancel) leaves the previous game association in place.
+Temporary retries keep the new choice pending, and a terminal failure clears
+it. A channel played another way (the guide, a number) plays as a channel. A
+game is forgotten three hours after its listing ends.
 
 ### Recently watched strip
 
@@ -671,7 +679,9 @@ section comes first: **Sports hub**, then the live games a channel of the
 viewer's lists shows, the viewer's teams first, each with its teams' codes,
 its channel and **Playing**, **Your team**, **Not verified** (the channel
 reads "Local C?") or **Live**. A line above counts the live games no channel
-of the viewer's lists shows. Scores never show. Focus opens on the first game
+of the viewer's lists shows, including when all live games are elsewhere.
+The tile marked **Playing** names the channel actually playing. Scores never
+show. Focus opens on the first game
 not playing (else Sports Hub). OK on a game plays it through the game's path,
 full screen; on the game playing, its banner; on Sports Hub, the hub with the
 video in its preview. The channels are the runtime's watch history

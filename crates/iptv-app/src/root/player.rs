@@ -277,7 +277,7 @@ impl VideoCoord {
             return;
         }
         match PlayerEvent::decode(&e.name, &e.data) {
-            Ok(event) => self.on_event(surface, event),
+            Ok(event) => self.on_event(surface, event, e.data["token"].as_u64()),
             Err(error) => self.on_unread(surface, error),
         }
     }
@@ -324,7 +324,7 @@ impl VideoCoord {
         }
     }
 
-    fn on_event(self, surface: usize, event: PlayerEvent) {
+    fn on_event(self, surface: usize, event: PlayerEvent, state_token: Option<u64>) {
         let ui = self.0;
         let Some(player) = try_player(ui) else {
             return;
@@ -339,6 +339,7 @@ impl VideoCoord {
             | PlayerEvent::FirstRender { token } => stream.accepts_native(Some(*token)),
             PlayerEvent::Pip { .. } | PlayerEvent::PipAction(_) | PlayerEvent::Audio(_) => true,
             PlayerEvent::Pacing(_) => true,
+            PlayerEvent::State(_) => stream.accepts_native(state_token),
             _ => stream.accepts_native(None),
         };
         if !accepts {
