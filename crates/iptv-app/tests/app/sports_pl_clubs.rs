@@ -304,7 +304,8 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     selected(app, final_row);
     assert!(!app.shows("1–1"));
     step(app.press_key("enter"));
-    let replay = "id:menu-panel >> role:menuitem[Watch from kickoff]";
+    let replay =
+        "id:menu-panel >> role:menuitem[/^Watch from kickoff.*Meridian Sport 1.*Verified/]";
     selected(app, replay);
     assert!(
         !app.screen()
