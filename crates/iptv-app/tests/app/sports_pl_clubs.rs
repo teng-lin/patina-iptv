@@ -458,7 +458,7 @@ fn abandoned_club_fixture_does_not_keep_a_finished_row_or_replay() {
     ) else {
         return;
     };
-    let (mut fixture, _server, _) = launch(home, scenario, "ABB", false);
+    let (mut fixture, _server, _) = launch(home, scenario, "ABB", None);
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
     let result = "id:sports-team-row >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time/]";
