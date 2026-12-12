@@ -144,10 +144,8 @@ fn sports_guide_details_opens_the_game_panel_on_mount() {
         "sports-guide-details",
         "id:menu-panel >> text:Northport – Lake City",
     );
-    app.wait_for(
-        "id:menu-panel >> role:menuitem[Arena 1 · Guide says “Northport at Lake City” · Verified]",
-    )
-    .unwrap();
+    app.wait_for("id:menu-panel >> role:menuitem[Arena 1 · Verified]")
+        .unwrap();
 }
 
 #[test]

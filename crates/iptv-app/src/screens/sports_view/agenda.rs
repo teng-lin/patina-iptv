@@ -18,7 +18,7 @@ use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
 use crate::kit::sports_words::{event_time, watch_label};
 use crate::kit::ui_kit;
-use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
+use crate::stores::sports::{AgendaAction, ChoiceOrder, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -455,11 +455,14 @@ fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
         return None;
     }
     let now = store.now();
-    let possible = store.choices(event).iter().any(|choice| {
-        choice.in_schedule
-            && choice.option.status == WatchStatus::Possible
-            && choice.option.airing.contains(now)
-    });
+    let possible = store
+        .choices(event, ChoiceOrder::SNAPSHOT)
+        .iter()
+        .any(|choice| {
+            choice.in_schedule
+                && choice.option.status == WatchStatus::Possible
+                && choice.option.airing.contains(now)
+        });
     Some(if possible {
         watch_label(WatchStatus::Possible)
     } else {
@@ -553,7 +556,7 @@ mod tests {
                 source: "Fixture".into(),
                 in_schedule: true,
                 start_over: false,
-                dismissible: false,
+                plays: 0,
                 number: None,
                 listing: None,
             });

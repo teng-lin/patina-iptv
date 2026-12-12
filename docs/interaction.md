@@ -336,16 +336,34 @@ use the guide's context menu.
   (`stores::sports::options::panel`, `shell/menu_view.rs`). When a game
   panel came from Search, dismissing it or losing its game to a refresh
   returns to Search.
-- **Now:** the panel's rows: a heading band, the teams, the state, then
-  **Where to watch** with each channel's number in a well, the channel's own
-  name, **Guide says “…”** and a **Verified** or **Not verified** tag. Unsure
-  channels sit under **Not sure which channel**. Then **More**: Favorites and
-  **Show the score** for this game only, always last. Rows act at once. An
-  upcoming game puts its reminder first, a finished game its replay, and an
-  empty-row panel focuses the reminder for the next game when available. A
-  game no channel lists says "None of your channels lists this game. Your
-  provider may not carry it."
-  The agenda also shows **Not sure which channel** for a possible airing.
+- **Now:** the fixed game header shows the league, matchup and a short local
+  game state. A score explicitly revealed for this game appears below the
+  matchup. **Where to watch** shows up to three channels with their number,
+  name and **Verified**, **Confirmed by you** or **Not verified**. Only a
+  **Not verified** row shows the guide title, on one line. Verified and
+  viewer-confirmed channels come first, sorted by channel Favorites, number
+  of plays in watch history, and channel number. **Show N more channels**
+  shows the next page and focuses its first channel. Each page shows at
+  most three channels. **Previous channels** goes back one page. Closing
+  the panel resets the list.
+- **Watch from kickoff** (**Watch from tip-off** for NBA) offers the
+  highest-ranked channel with catch-up and names it when a different
+  channel ranks first. An upcoming game's reminder and a finished game's
+  replay keep their usual initial focus.
+  **More** offers **Record now** when the top channel can record, one
+  **Add to Favorites** or **Remove from Favorites** action, and **Team
+  options** for the same team. These use the originating team row, the first
+  followed participant when opened without a team row, or the first
+  participant in matchup order. **Show the score** stays last.
+- When no channel lists the game, the panel explains why and focuses
+  **Look for it: <sport> on your channels at <time>**. It opens the guide
+  at kickoff, or at the current time for a live game. The header names
+  the game, and the guide shows still-available listings for its sport.
+  If none match, the header explains when the guide shows all sports or
+  when no sports listings are available. Playing a listing goes through the **Is this…?**
+  question before it can count as confirmed. A covered empty row’s panel
+  focuses the next game’s reminder when available.
+  The agenda shows **Not sure which channel** for a possible airing.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
@@ -371,9 +389,10 @@ use the guide's context menu.
   beyond the displayed range, up to the league's look-ahead bound. Partial
   coverage leaves a team's absence unknown.
 - **Now:** a game outside the visible hours, or clipped narrower than about
-  150 points, becomes an edge chip such as **Sun 13 Dec 4:05 PM ›**; choosing
-  it jumps to the game. The focused game always stays a cell. When a compressed
-  gap crosses the center, games before it stay on the left.
+  150 points, becomes an edge chip with **‹** or **›**. Choosing it jumps to
+  the game. The accessible name includes the matchup and time. The focused
+  game always stays a cell. When a compressed gap crosses the center, games
+  before it stay on the left.
 - **Now:** a listing on the half hour matches a fixture that kicks off up to 29
   minutes later (a :05 or :25 kickoff), but never one that starts earlier or a
   half hour or more later (`iptv_core::sports::kickoff_aligned`).
@@ -651,13 +670,14 @@ The game panel's headings are read as text and taking focus skips them.
   tag stays in the corner. The card does not come back on its own.
 - **Yes** saves that this game is on this channel, for this game only and on
   this device, until the game's end plus room for overtime or until Patina
-  closes, whichever comes first. The toast confirms the channel and offers
+  closes, whichever comes first. For an older replay found through the sports
+  guide, the overtime window starts when the viewer confirms it. The toast
+  confirms the channel and offers
   **Undo** for touch and pointer. The video keeps playing.
 - **Program details** (Info again, or ⓘ) opens the game's panel, where the
-  channel reads **Confirmed on this TV** or **Confirmed on this device**.
-  **Not this game on <channel>** takes the answer back. Dismissing a guide
-  match removes the game's label from that channel and refreshes the open
-  panel. The video keeps playing. **Record now** starts a verified current
+  channel reads **Confirmed by you**. On that channel row, press **Menu**,
+  hold **OK**, or long press and choose **Forget my answer**. The video keeps
+  playing. **Record now** starts a verified current
   airing when recording is available, with the same airing and PIN checks as
   in the hub. A verified channel on another playlist can offer **Switch
   playlist**. Its label follows the score setting for that game. When the

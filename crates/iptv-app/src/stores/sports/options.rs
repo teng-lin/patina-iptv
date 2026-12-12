@@ -250,7 +250,10 @@ impl SportsStore {
                     actions.push(ManageHidden);
                 }
             }
-            Panel::Game { .. } | Panel::Absence(_) | Panel::Unfollow(_) => {}
+            Panel::Game { .. }
+            | Panel::ChannelAnswer { .. }
+            | Panel::Absence(_)
+            | Panel::Unfollow(_) => {}
         }
         actions
     }
@@ -294,7 +297,11 @@ impl SportsStore {
                     Panel::Team { team, .. } => Some(team.clone()),
                     _ => None,
                 };
-                return Some(Panel::Game { event, team });
+                return Some(Panel::Game {
+                    event,
+                    team,
+                    channel_page: 0,
+                });
             }
             ManageHidden => return Some(Panel::Hidden),
             _ => self.edit_organization(target.clone(), action),

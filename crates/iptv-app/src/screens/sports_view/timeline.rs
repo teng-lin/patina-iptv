@@ -5,7 +5,7 @@ use iptv_presentation::sports::{Absence, AbsenceReason, Coverage, RowKey, Timeli
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{CAPTION, CHANNEL, MEDIUM, RULER, SANS, roboto_font};
+use crate::kit::fonts::{CHANNEL, MEDIUM, RULER, SANS};
 use crate::kit::guide_appearance::{self as look, Look};
 use crate::kit::i18n::tr;
 use crate::kit::list_rows::ROW;
@@ -23,8 +23,6 @@ const TICK_LABEL_WIDTH: f32 = 72.0;
 const DRAG_SLOP: f32 = 8.0;
 /// A game narrower than this on screen shows as an edge chip.
 const CHIP_BELOW: f32 = 150.0;
-const CHIP_EDGE_PAD: f32 = 4.0;
-const CHIP_TEXT_PAD: f32 = 10.0;
 const WHEEL_PAD: f32 = 20_000.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +42,6 @@ struct TeamRow {
     /// The nearest game before and after the visible hours (or too narrow
     /// to read), shown as a chip at that edge.
     chips: [Option<Event>; 2],
-    chips_lane: usize,
 }
 
 impl TeamRow {
@@ -108,15 +105,6 @@ impl TeamRow {
                     .max(ends.len())
                     .max(touch_ends.len())
                     .max(1);
-                let chips = [before, after];
-                let chips_lane = if !cells.is_empty()
-                    && chips.iter().any(Option::is_some)
-                    && (touch || chips_overlap_cells(&chips, &cells, store.now(), viewport, size))
-                {
-                    lanes
-                } else {
-                    0
-                };
                 Self {
                     key: row.key,
                     name: row.team.map(|team| team.name.clone()),
@@ -124,8 +112,7 @@ impl TeamRow {
                     cells,
                     lanes,
                     absence: row.absence.cloned(),
-                    chips,
-                    chips_lane,
+                    chips: [before, after],
                 }
             })
             .collect()
@@ -607,9 +594,32 @@ fn team_row(
     let label = stored(name.unwrap_or_else(|| fallback().to_owned()));
     let touch_targets = crate::kit::ui_kit::touch_surface();
     let has_chips = chips.iter().any(Option::is_some);
-    let chips_lane = row.chips_lane;
-    let lanes = row.lanes + usize::from(chips_lane > 0);
-    let height = move || px(lane_height(size) * lanes as f32);
+    let chip_edges = chips.each_ref().map(Option::is_some);
+    let first_lane = row
+        .cells
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| cell.lane == 0)
+        .map(|(index, cell)| (index, cell.event.interval))
+        .collect::<Vec<_>>();
+    let chips_separate = computed(move || {
+        has_chips
+            && !first_lane.is_empty()
+            && (touch_targets
+                || first_lane.iter().any(|&(index, interval)| {
+                    let bounds = cell_geometry(viewport, interval, index, size);
+                    let inset = edge_chip_width(size) + size.of(8.0);
+                    chip_gutter_hides_game(
+                        bounds,
+                        viewport.width.get(),
+                        inset,
+                        size.of(30.0),
+                        chip_edges,
+                    )
+                }))
+    });
+    let lanes = move || row.lanes + usize::from(chips_separate.get());
+    let height = move || px(lane_height(size) * lanes() as f32);
     let team_column = view()
         .test_id("sports-team-channel")
         .w(move || viewport.team_width.get())
@@ -620,18 +630,21 @@ fn team_row(
         .gap(move || size.px(10.0))
         .flex_row()
         .items_center()
-        .child((lanes > 1).then(|| {
-            let inset = move || px(cell_inset(size));
-            view()
-                .absolute()
-                .top(inset)
-                .bottom(inset)
-                .left(move || size.px(4.0))
-                .right(move || size.px(4.0))
-                .rounded(move || size.px(look::CELL_RADIUS))
-                .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
-                .pointer_events(PointerEvents::None)
-        }))
+        .child(when(
+            move || lanes() > 1,
+            move || {
+                let inset = move || px(cell_inset(size));
+                view()
+                    .absolute()
+                    .top(inset)
+                    .bottom(inset)
+                    .left(move || size.px(4.0))
+                    .right(move || size.px(4.0))
+                    .rounded(move || size.px(look::CELL_RADIUS))
+                    .bg(move || rgb(kit.with_theme(|t| t.background.panel)))
+                    .pointer_events(PointerEvents::None)
+            },
+        ))
         .child(logo)
         .child(
             text(move || label.with(|label| label.clone()))
@@ -674,8 +687,7 @@ fn team_row(
                         viewport,
                         selected,
                         row.key.clone(),
-                        index,
-                        cell,
+                        (index, cell, chips_separate, chip_edges),
                     )
                 }))
                 .child(
@@ -683,7 +695,7 @@ fn team_row(
                         .map(|absence| absence_cell(store, kit, touch, size, selected, absence)),
                 )
                 .child(has_chips.then(|| {
-                    // Reserve a lane when chips would cover a game or its touch target.
+                    // On touch, chips occupy a separate lane when the row has games.
                     let [before, after] = chips;
                     let end = |event: Option<Event>, after: bool| match event {
                         Some(event) => {
@@ -693,9 +705,8 @@ fn team_row(
                                     |style| {
                                         style
                                             .max_w(move || {
-                                                px((viewport.width.get() / 2.0
-                                                    - size.of(CHIP_EDGE_PAD))
-                                                .max(0.0))
+                                                px((viewport.width.get() / 2.0 - size.of(4.0))
+                                                    .max(0.0))
                                             })
                                             .overflow_hidden()
                                     },
@@ -705,11 +716,17 @@ fn team_row(
                     };
                     view()
                         .absolute()
-                        .top(move || px(lane_height(size) * chips_lane as f32))
+                        .top(move || {
+                            px(if chips_separate.get() {
+                                lane_height(size) * row.lanes as f32
+                            } else {
+                                0.0
+                            })
+                        })
                         .left(px(0.0))
                         .w(move || px(viewport.width.get()))
                         .h(move || px(lane_height(size)))
-                        .px(move || size.px(CHIP_EDGE_PAD))
+                        .px(move || size.px(4.0))
                         .flex_row()
                         .items_center()
                         .justify_between()
@@ -827,57 +844,12 @@ fn absence_cell(
         )
 }
 
-fn chips_overlap_cells(
-    chips: &[Option<Event>; 2],
-    cells: &[Cell],
-    now: i64,
-    viewport: Viewport,
-    size: Scale,
-) -> bool {
-    let font = roboto_font(tv_hint_size(size.text_px(CAPTION)).0 * font_scale());
-    let chip_span = |event: &Option<Event>, after: bool| {
-        event.as_ref().map_or(0.0, |event| {
-            let label = chip_label(&chip_time(now, event), after);
-            measure_text(&font, &label).0.ceil() + size.of(CHIP_EDGE_PAD + 2.0 * CHIP_TEXT_PAD)
-        })
-    };
-    let before_end = chip_span(&chips[0], false);
-    let after_start = viewport.width.get() - chip_span(&chips[1], true);
-    // The default chip lane shares its vertical bounds with lane zero.
-    cells
-        .iter()
-        .enumerate()
-        .filter(|(_, cell)| cell.lane == 0)
-        .any(|(index, cell)| {
-            let (left, width) = cell_geometry(viewport, cell.event.interval, index, size);
-            width > 0.0 && (left < before_end || left + width > after_start)
-        })
+fn edge_chip_width(size: Scale) -> f32 {
+    size.whole(crate::kit::scale::text_room(32.0))
 }
 
-fn chip_time(now: i64, event: &Event) -> String {
-    event.interval.map_or_else(String::new, |interval| {
-        let start = interval.start();
-        let today = crate::kit::clock::date_only(now);
-        let date = crate::kit::clock::date_only(start);
-        let time = crate::kit::clock::time_only(start);
-        if date == today {
-            time
-        } else {
-            format!("{date} {time}")
-        }
-    })
-}
-
-fn chip_label(when: &str, after: bool) -> String {
-    if after {
-        format!("{when} ›")
-    } else {
-        format!("‹ {when}")
-    }
-}
-
-/// A game outside the visible hours, at that edge: "Sun 4:05 PM ›". A
-/// press focuses it and brings it into view.
+/// A game outside the visible hours. Pressing its arrow focuses it and
+/// brings it into view.
 fn edge_chip(
     store: SportsStore,
     kit: Kit,
@@ -887,8 +859,18 @@ fn edge_chip(
     event: Event,
     after: bool,
 ) -> View {
-    let when = chip_time(store.now(), &event);
-    let label = chip_label(&when, after);
+    let when = event.interval.map_or_else(String::new, |interval| {
+        let start = interval.start();
+        let today = crate::kit::clock::date_only(store.now());
+        let date = crate::kit::clock::date_only(start);
+        let time = crate::kit::clock::time_only(start);
+        if date == today {
+            time
+        } else {
+            format!("{date} {time}")
+        }
+    });
+    let label = if after { "›" } else { "‹" };
     let spoken = format!("{} · {when}", super::display_title(store, &event));
     let key = event.key.clone();
     view()
@@ -899,7 +881,11 @@ fn edge_chip(
         .style_when(crate::kit::ui_kit::touch_surface, |style| {
             style.min_w(px(crate::kit::ui_kit::TOUCH))
         })
-        .px(move || size.px(CHIP_TEXT_PAD))
+        .style_when(
+            || !crate::kit::ui_kit::touch_surface(),
+            |style| style.w(move || px(edge_chip_width(size))),
+        )
+        .px(move || size.px(10.0))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
         .bg(move || rgb(kit.with_theme(|t| t.background.alt)))
@@ -911,9 +897,10 @@ fn edge_chip(
         })
         .child(
             text(label)
+                .accessible(false)
                 .font_family(SANS)
                 .number_of_lines(1)
-                .text_size(move || tv_hint_size(size.text_px(CAPTION)))
+                .text_size(move || tv_hint_size(size.text_px(crate::kit::fonts::CAPTION)))
                 .text_color(rgb(crate::theme::LIST_TEXT)),
         )
 }
@@ -972,11 +959,18 @@ fn game(
     viewport: Viewport,
     row_selected: Memo<bool>,
     row: RowKey,
-    index: usize,
-    cell: Cell,
+    (index, cell, chips_separate, chip_edges): (usize, Cell, Memo<bool>, [bool; 2]),
 ) -> View {
     let interval = cell.event.interval;
-    let geometry = computed(move || cell_geometry(viewport, interval, index, size));
+    let geometry = computed(move || {
+        let bounds = cell_geometry(viewport, interval, index, size);
+        if cell.lane == 0 && !chips_separate.get() {
+            let inset = edge_chip_width(size) + size.of(8.0);
+            clear_chip_gutters(bounds, viewport.width.get(), inset, chip_edges)
+        } else {
+            bounds
+        }
+    });
     let key = cell.event.key.clone();
     let event_selected =
         computed(move || row_selected.get() && store.focus().event.as_ref() == Some(&key));
@@ -1069,6 +1063,35 @@ fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {
     if store.focus_event(Some(row), key) {
         store.activate_focused();
     }
+}
+
+fn chip_gutter_hides_game(
+    bounds: (f32, f32),
+    viewport: f32,
+    inset: f32,
+    readable: f32,
+    chip_edges: [bool; 2],
+) -> bool {
+    let (_, remaining) = clear_chip_gutters(bounds, viewport, inset, chip_edges);
+    remaining < bounds.1.min(readable)
+}
+
+fn clear_chip_gutters(
+    (left, width): (f32, f32),
+    viewport: f32,
+    inset: f32,
+    [before, after]: [bool; 2],
+) -> (f32, f32) {
+    if !before && !after {
+        return (left, width);
+    }
+    let start = if before { left.max(inset) } else { left };
+    let end = if after {
+        (left + width).min(viewport - inset)
+    } else {
+        left + width
+    };
+    (start, (end - start).max(0.0))
 }
 
 fn cell_geometry(
@@ -1175,6 +1198,32 @@ fn trackball(viewport: Viewport, touch: TouchHook, body: View) -> impl IntoEleme
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn visible_game_boxes_clear_chips_at_both_edges() {
+        assert!(super::chip_gutter_hides_game(
+            (2.0, 30.0),
+            300.0,
+            40.0,
+            30.0,
+            [true, false]
+        ));
+        assert!(!super::chip_gutter_hides_game(
+            (2.0, 150.0),
+            300.0,
+            40.0,
+            30.0,
+            [true, false]
+        ));
+        assert_eq!(
+            super::clear_chip_gutters((2.0, 296.0), 300.0, 40.0, [true, true]),
+            (40.0, 220.0)
+        );
+        assert_eq!(
+            super::clear_chip_gutters((80.0, 80.0), 300.0, 40.0, [true, false]),
+            (80.0, 80.0)
+        );
+    }
+
     use super::{clip_cell, lane_for, touch_cell};
 
     #[test]
