@@ -1,8 +1,8 @@
 //! Native ESPN discovery. The site responses establish individual observations only.
 use super::cache::{DEADLINE, MAX_RETRY_AFTER};
 use super::scoreboard::{
-    COLLEGE_SCOREBOARD_BYTES, ProviderTeam, date_bounds, fetch, fixture_client,
-    parse_scoreboard_for, parse_teams_for, successful,
+    ProviderTeam, date_bounds, fetch, fixture_client, parse_scoreboard_for, parse_teams_for,
+    successful,
 };
 use super::{
     FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
@@ -23,12 +23,7 @@ use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 const ESPN_ORIGIN: &str = "https://site.api.espn.com";
 pub(super) const PROVIDER: &str = "espn";
 const MAX_CONCURRENT: usize = 2;
-const MAX_DAILY_RECORDS: usize = 64;
-const MAX_DAILY_COLLEGE_BASKETBALL_RECORDS: usize = 128;
 const MAX_DAYS: usize = 20;
-// An eight-day browsing window spans at most eleven UTC dates after padding.
-const EXPANDED_LEAGUE_CACHED_DAYS: usize = 12;
-const TEAMS_LIMIT: usize = 40;
 const TEAMS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const TEAMS_RETRY: Duration = Duration::from_secs(15 * 60);
 const LIVE_TTL: Duration = Duration::from_secs(60);
@@ -40,8 +35,7 @@ type ScoreboardDay = (&'static str, NaiveDate);
 
 pub(in crate::sports) struct Espn {
     sample_paused: bool,
-    client: Client,
-    college_client: Client,
+    clients: BTreeMap<usize, Client>,
     services: Services,
     requests: Semaphore,
     state: Mutex<State>,
@@ -84,12 +78,19 @@ impl Espn {
         agent: &str,
         local: bool,
     ) -> Result<Self, FixtureError> {
-        let client = fixture_client(network, agent, local, MAX_BODY)?;
-        let college_client = fixture_client(network, agent, local, COLLEGE_SCOREBOARD_BYTES)?;
+        let budgets: BTreeSet<_> =
+            std::iter::once(MAX_BODY)
+                .chain(LEAGUES.iter().filter_map(|league| {
+                    league.espn.map(|endpoint| endpoint.scoreboard_body_bytes)
+                }))
+                .collect();
+        let clients = budgets
+            .into_iter()
+            .map(|bytes| Ok((bytes, fixture_client(network, agent, local, bytes)?)))
+            .collect::<Result<_, FixtureError>>()?;
         Ok(Self {
             sample_paused: false,
-            client,
-            college_client,
+            clients,
             services,
             requests: Semaphore::new(MAX_CONCURRENT),
             state: Mutex::new(State::default()),
@@ -141,6 +142,7 @@ impl Espn {
         &self,
         endpoint: &EspnLeague,
         path: String,
+        body_bytes: usize,
         epoch: u64,
         cancel: &CancelToken,
     ) -> Result<Vec<u8>, FixtureError> {
@@ -150,13 +152,8 @@ impl Espn {
             .await
             .map_err(|_| FixtureError::Canceled)?;
         self.state().check(epoch, cancel)?;
-        let client = if college_basketball(endpoint) && path.starts_with("/scoreboard?") {
-            &self.college_client
-        } else {
-            &self.client
-        };
         let response = fetch(
-            client,
+            &self.clients[&body_bytes],
             format!(
                 "{}/apis/site/v2/sports/{}/{}{path}",
                 self.origin(),
@@ -215,10 +212,16 @@ impl Espn {
             .and_then(|interval| FixtureWindow::new(LeagueKey(league.key.to_owned()), interval))
             .ok_or(FixtureError::InvalidResponse)?;
         let body = self
-            .json(endpoint, scoreboard_path(endpoint, date), epoch, cancel)
+            .json(
+                endpoint,
+                scoreboard_path(endpoint, date),
+                endpoint.scoreboard_body_bytes,
+                epoch,
+                cancel,
+            )
             .await?;
         let batch = parse_scoreboard_for(&body, &window, PROVIDER, false)?;
-        if batch.records.len() > daily_limit(endpoint) {
+        if batch.records.len() > endpoint.scoreboard_limit {
             return Err(FixtureError::LimitExceeded);
         }
         let records: DayRecords = batch.records.into();
@@ -266,7 +269,8 @@ impl Espn {
         let directory = self
             .json(
                 endpoint,
-                format!("/teams?limit={TEAMS_LIMIT}"),
+                format!("/teams?limit={}", endpoint.teams_limit),
+                MAX_BODY,
                 epoch,
                 cancel,
             )
@@ -276,7 +280,7 @@ impl Espn {
         if state.check_epoch(epoch, cancel).is_ok()
             && let Ok(directory) = directory
             && !directory.is_empty()
-            && directory.len() <= TEAMS_LIMIT
+            && directory.len() <= endpoint.teams_limit
         {
             let cached = state.teams.entry(league.key).or_default();
             cached.teams = Arc::new(
@@ -291,26 +295,11 @@ impl Espn {
     }
 }
 
-fn college_basketball(endpoint: &EspnLeague) -> bool {
-    matches!(
-        endpoint.league,
-        "mens-college-basketball" | "womens-college-basketball"
-    )
-}
-
-fn daily_limit(endpoint: &EspnLeague) -> usize {
-    if college_basketball(endpoint) {
-        MAX_DAILY_COLLEGE_BASKETBALL_RECORDS
-    } else {
-        MAX_DAILY_RECORDS
-    }
-}
-
 fn scoreboard_path(endpoint: &EspnLeague, date: NaiveDate) -> String {
     let mut path = format!(
         "/scoreboard?dates={}&limit={}",
         date.format("%Y%m%d"),
-        daily_limit(endpoint)
+        endpoint.scoreboard_limit
     );
     if let Some(group) = endpoint.scoreboard_group {
         use std::fmt::Write as _;
@@ -344,12 +333,11 @@ impl State {
     }
 
     fn cache(&mut self, league: &'static League, date: NaiveDate, entry: CachedDay) {
-        let days = self.cached.entry(league.key).or_default();
-        let limit = if matches!(league.key, "nba" | "nfl") {
-            MAX_DAYS
-        } else {
-            EXPANDED_LEAGUE_CACHED_DAYS
+        let Some(endpoint) = league.espn else {
+            return;
         };
+        let days = self.cached.entry(league.key).or_default();
+        let limit = endpoint.cached_scoreboard_days;
         if days.len() == limit
             && !days.contains_key(&date)
             && let Some((&oldest, _)) = days.iter().min_by_key(|(_, day)| day.observed)
@@ -416,8 +404,8 @@ impl FixtureProvider for Espn {
             let mut conflicts = BTreeSet::new();
             let mut any_day = false;
             let mut failure = FixtureError::InvalidResponse;
-            let time_for_request =
-                || Instant::now() + self.client.config().request_timeout < cutoff;
+            let timeout = self.clients[&MAX_BODY].config().request_timeout;
+            let time_for_request = || Instant::now() + timeout < cutoff;
             for pair in days.chunks(MAX_CONCURRENT) {
                 if any_day && !time_for_request() {
                     // Publish the days already observed if the next pair
@@ -515,6 +503,8 @@ impl FixtureProvider for Espn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EXPANDED_LEAGUE_CACHED_DAYS: usize = 12;
 
     #[test]
     fn each_league_retains_its_own_bounded_day_history() {

@@ -3,15 +3,15 @@
 mod disk;
 use super::{
     FixtureBatch, FixtureConsent, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord,
-    FixtureSnapshot, FixtureWindow, MAX_RECORDS, relevant,
+    FixtureScope, FixtureSnapshot, FixtureWindow, MAX_RECORDS, relevant,
 };
 use crate::store_service::Services;
 use crate::time::Instant;
 use futures_channel::oneshot;
-use iptv_core::sports::{EventStatus, FixtureRef};
+use iptv_core::sports::{EventStatus, FixtureRef, Interval};
 use iptv_import::CancelToken;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::rc::Rc;
@@ -92,20 +92,38 @@ enum Load {
 }
 
 impl Cache {
-    pub(in crate::sports) fn windows(
-        &self,
-        interval: iptv_core::sports::Interval,
-    ) -> Vec<FixtureWindow> {
+    pub(in crate::sports) fn windows(&self, interval: Interval) -> Vec<FixtureWindow> {
         let state = self.0.borrow();
         let Some(provider) = state.provider.as_ref() else {
             return Vec::new();
         };
+        let mut seen = BTreeSet::new();
         provider
             .leagues()
             .into_iter()
-            .filter(|league| provider.supports(league))
+            .filter(|league| seen.insert(league.clone()) && provider.supports(league))
             .filter_map(|league| FixtureWindow::new(league, interval))
+            .collect()
+    }
+
+    pub(super) fn request_windows(
+        &self,
+        interval: Interval,
+        scope: FixtureScope<'_>,
+    ) -> Vec<FixtureWindow> {
+        if !self.enabled() {
+            return Vec::new();
+        }
+        let mut windows: Vec<_> = self
+            .windows(interval)
+            .into_iter()
+            .filter_map(|window| Some((scope.priority(window.league())?, window)))
+            .collect();
+        windows.sort_by_key(|(priority, _)| *priority);
+        windows
+            .into_iter()
             .take(super::MAX_LEAGUES)
+            .map(|(_, window)| window)
             .collect()
     }
 

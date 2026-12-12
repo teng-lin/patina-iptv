@@ -263,6 +263,10 @@ fn non_team_observations_keep_titles_and_do_not_expand_other_leagues_coverage() 
 
 struct Script(Arc<Mutex<VecDeque<Result<FixtureBatch, FixtureError>>>>);
 impl FixtureProvider for Script {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        vec![window().league().clone()]
+    }
+
     fn fixtures(
         &self,
         _: FixtureWindow,
@@ -532,6 +536,10 @@ struct Paused {
     started: std::sync::mpsc::Sender<()>,
 }
 impl FixtureProvider for Paused {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        vec![window().league().clone()]
+    }
+
     fn fixtures(
         &self,
         _: FixtureWindow,
@@ -559,6 +567,10 @@ fn live_airing_proof_survives_refresh_handoff_until_the_schedule_changes() {
     }
 
     impl FixtureProvider for ControlledRefresh {
+        fn leagues(&self) -> Vec<LeagueKey> {
+            vec![window().league().clone()]
+        }
+
         fn fixtures(
             &self,
             _: FixtureWindow,
@@ -1159,6 +1171,10 @@ struct TwoWindowDenial {
 }
 
 impl FixtureProvider for TwoWindowDenial {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        vec![window().league().clone()]
+    }
+
     fn fixtures(
         &self,
         window: FixtureWindow,
@@ -1225,4 +1241,288 @@ fn provider_denial_retires_other_windows_and_prevents_late_publication() {
         owner.cached_sports_fixtures(&late, NOW).coverage,
         FixtureCoverage::Unsupported
     );
+}
+
+#[test]
+fn fixture_windows_respect_rollout_consent_and_hub_scope() {
+    let (_directory, owner, _executor) = runtime();
+    assert!(owner.configure_espn_sports());
+    let interval = window().interval();
+    let keys = |windows: Vec<FixtureWindow>| {
+        windows
+            .into_iter()
+            .map(|window| window.league.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(owner.sports_fixture_windows(interval)),
+        ["nba", "nfl", "ncaaf", "premier-league"],
+    );
+    for (opt_in, selected, score, league_follow, team_follow, expected) in [
+        (false, None, None, None, None, &[][..]),
+        (false, Some("nfl"), None, None, None, &[]),
+        (true, None, None, None, None, &["nba", "nfl"]),
+        (true, Some("ncaaf"), None, None, None, &["ncaaf"]),
+        (
+            true,
+            Some("premier-league"),
+            None,
+            Some("nfl"),
+            None,
+            &["premier-league"],
+        ),
+        (true, Some("mlb"), None, None, None, &[]),
+        (true, Some("generated-league"), None, None, None, &[]),
+        (
+            true,
+            None,
+            None,
+            Some("ncaaf"),
+            None,
+            &["ncaaf", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            None,
+            None,
+            Some("ncaaf/generated"),
+            &["ncaaf", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            None,
+            None,
+            Some("ncaaf:generated"),
+            &["ncaaf", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            None,
+            None,
+            Some("fixture:espn:soccer:premier-league:generated"),
+            &["premier-league", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            Some("premier-league"),
+            Some("ncaaf"),
+            None,
+            &["premier-league", "ncaaf", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            Some("ncaaf"),
+            Some("ncaaf"),
+            None,
+            &["ncaaf", "nba", "nfl"],
+        ),
+        (
+            true,
+            None,
+            Some("generated-league"),
+            Some("mlb"),
+            Some("generated-league:team"),
+            &["nba", "nfl"],
+        ),
+        (
+            false,
+            None,
+            Some("ncaaf"),
+            Some("premier-league"),
+            None,
+            &[],
+        ),
+    ] {
+        owner.set_sports_fixture_consent(if opt_in {
+            FixtureConsent::OptedIn
+        } else {
+            FixtureConsent::Disabled
+        });
+        let follows = crate::sports::SportsFollows {
+            leagues: league_follow
+                .map(|key| LeagueKey(key.into()))
+                .into_iter()
+                .collect(),
+            teams: team_follow
+                .map(|key| TeamKey(key.into()))
+                .into_iter()
+                .collect(),
+        };
+        let selected = selected.map(|key| LeagueKey(key.into()));
+        let score_league = score.map(|key| LeagueKey(key.into()));
+        let scope = selected.as_ref().map_or(
+            FixtureScope::Overview {
+                score_league: score_league.as_ref(),
+                follows: &follows,
+            },
+            FixtureScope::League,
+        );
+        assert_eq!(
+            keys(owner.sports_fixture_windows_for(interval, scope)),
+            expected,
+            "consent={opt_in}, selected={selected:?}, score={score:?}, follows={follows:?}",
+        );
+    }
+}
+
+#[test]
+fn fixture_window_cap_reserves_requested_and_followed_leagues_before_defaults() {
+    let (_directory, owner, _executor) = runtime();
+    let provider = SyntheticProvider::new(Vec::new(), FixtureCoverage::Complete);
+    assert!(provider.leagues().is_empty());
+    let requested = LeagueKey("premier-league".into());
+    let followed: Vec<_> = (0..MAX_LEAGUES - 2)
+        .map(|index| LeagueKey(format!("generated-{index:02}")))
+        .collect();
+    let defaults = [LeagueKey("nba".into()), LeagueKey("nfl".into())];
+    allow(
+        &owner,
+        provider.with_leagues(
+            followed
+                .iter()
+                .chain(&defaults)
+                .chain([&requested])
+                .cloned(),
+        ),
+    );
+    let interval = window().interval();
+    assert_eq!(
+        owner.sports_fixture_windows(interval).len(),
+        MAX_LEAGUES + 1
+    );
+    let selected = owner.sports_fixture_windows_for(interval, FixtureScope::League(&requested));
+    assert_eq!(
+        selected,
+        [FixtureWindow::new(requested.clone(), interval).unwrap()]
+    );
+    let follows = crate::sports::SportsFollows {
+        leagues: followed.iter().cloned().collect(),
+        ..Default::default()
+    };
+    let windows = owner.sports_fixture_windows_for(
+        interval,
+        FixtureScope::Overview {
+            score_league: Some(&requested),
+            follows: &follows,
+        },
+    );
+    let expected: Vec<_> = [&requested]
+        .into_iter()
+        .chain(&followed)
+        .chain(&defaults[..1])
+        .collect();
+    assert_eq!(
+        windows
+            .iter()
+            .map(FixtureWindow::league)
+            .collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn espn_enforces_per_league_query_and_response_budgets_over_loopback() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    let (_directory, owner, executor) = runtime();
+    for (league, path, group, limit, count, padding, accepted) in [
+        ("nba", "basketball/nba", "", 64, 65, 0, false),
+        (
+            "ncaaf",
+            "football/college-football",
+            "&groups=80",
+            64,
+            1,
+            1 << 20,
+            false,
+        ),
+        (
+            "ncaab",
+            "basketball/mens-college-basketball",
+            "&groups=50",
+            128,
+            65,
+            1 << 20,
+            true,
+        ),
+        (
+            "ncaawb",
+            "basketball/womens-college-basketball",
+            "&groups=50",
+            128,
+            129,
+            0,
+            false,
+        ),
+    ] {
+        executor.block_on(async {
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let adapter = super::espn::Espn::for_loopback(
+                &crate::native::network::NativeNetwork,
+                owner.services(),
+                server.local_addr().unwrap(),
+            )
+            .for_coverage();
+            let mut body = json_board(
+                (0..count).map(|index| fixture(&index.to_string(), NOW + 1, None)).collect(),
+                false,
+            );
+            body.resize(body.len() + padding, b' ');
+            let teams = br#"{"sports":[{"leagues":[{"teams":[{"team":{"id":"b","displayName":"Generated Directory"}}]}]}]}"#;
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let seen = requests.clone();
+            let serve = tokio::spawn(async move {
+                loop {
+                    let (peer, _) = server.accept().await.unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut request = String::new();
+                    peer.read_line(&mut request).await.unwrap();
+                    let mut headers = peer.lines();
+                    while headers.next_line().await.unwrap().is_some_and(|line| !line.is_empty()) {}
+                    let response = if request.contains("/teams?") { teams } else { body.as_slice() };
+                    seen.lock().unwrap().push(request);
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        response.len(),
+                    );
+                    let mut peer = headers.into_inner();
+                    if peer.write_all(header.as_bytes()).await.is_ok() {
+                        // The client can close as soon as it sees an over-budget response.
+                        let _ = peer.write_all(response).await;
+                    }
+                }
+            });
+            let scope = FixtureWindow::new(LeagueKey(league.into()), window().interval()).unwrap();
+            let actual = adapter.fixtures(scope, CancelToken::new()).await;
+            serve.abort();
+            let _ = serve.await;
+            let requests = requests.lock().unwrap();
+            let mut expected: Vec<_> = [NOW - ONE_DAY, NOW, NOW + ONE_DAY]
+                .into_iter()
+                .map(|time| {
+                    let date = chrono::DateTime::from_timestamp(time, 0).unwrap().format("%Y%m%d");
+                    format!("GET /apis/site/v2/sports/{path}/scoreboard?dates={date}&limit={limit}{group} HTTP/1.1\r\n")
+                })
+                .collect();
+            if accepted {
+                expected.push(format!("GET /apis/site/v2/sports/{path}/teams?limit=40 HTTP/1.1\r\n"));
+                let batch = actual.unwrap();
+                assert_eq!(batch.coverage, FixtureCoverage::Partial);
+                assert_eq!(batch.records.len(), count);
+                assert_eq!(batch.records[0].event.participants[1].name, "Generated Directory");
+            } else {
+                assert_eq!(actual, Err(FixtureError::LimitExceeded), "{league}");
+            }
+            let mut actual = requests.clone();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected, "{league}");
+        });
+    }
 }

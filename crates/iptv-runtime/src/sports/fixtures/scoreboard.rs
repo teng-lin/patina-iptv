@@ -21,8 +21,6 @@ use std::time::Duration;
 
 #[cfg(any(test, feature = "test-support"))]
 const GENERATED_PROVIDER: &str = "generated-scoreboard";
-// Full Division I basketball slates can exceed 2 MiB before normalization.
-pub(super) const COLLEGE_SCOREBOARD_BYTES: usize = 3 * 1024 * 1024;
 const MAX_LABEL_BYTES: usize = 120;
 
 #[derive(Clone, Copy)]
@@ -76,6 +74,10 @@ impl ScoreboardMock {
 
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for ScoreboardMock {
+    fn leagues(&self) -> Vec<iptv_core::sports::LeagueKey> {
+        vec![iptv_core::sports::LeagueKey("nba".into())]
+    }
+
     fn supports(&self, league: &iptv_core::sports::LeagueKey) -> bool {
         iptv_core::sports::leagues::league(&league.0).is_some_and(|league| league.espn.is_some())
     }
@@ -214,11 +216,10 @@ pub(super) fn parse_scoreboard_for(
         league: league(&window.league().0).ok_or(FixtureError::Unsupported)?,
         provider,
     };
-    let max_body = if matches!(namespace.league.key, "ncaab" | "ncaawb") {
-        COLLEGE_SCOREBOARD_BYTES
-    } else {
-        MAX_BODY
-    };
+    let max_body = namespace
+        .league
+        .espn
+        .map_or(MAX_BODY, |endpoint| endpoint.scoreboard_body_bytes);
     let json = document(bytes, max_body)?;
     let rows = json["events"]
         .as_array()

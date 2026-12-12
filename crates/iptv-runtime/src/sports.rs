@@ -21,6 +21,7 @@ use crate::inspection::{
 use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
+use iptv_core::sports::leagues::{HubScope, league};
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
 };
@@ -36,7 +37,7 @@ pub use reminders::Kickoff;
 
 /// Whether the league participates in the current Sports Hub rollout.
 pub fn league_enabled(key: &str) -> bool {
-    matches!(key, "nba" | "nfl" | "ncaaf" | "premier-league")
+    league(key).is_some_and(|entry| entry.hub != HubScope::Disabled)
 }
 
 /// Whether a saved team can participate in the current Sports Hub rollout.
@@ -978,5 +979,49 @@ impl Runtime {
             iptv_guide::playback::Resolution::Play(_)
         )
         .then_some(start)
+    }
+}
+
+#[cfg(test)]
+mod rollout_tests {
+    use super::*;
+
+    #[test]
+    fn league_rollout_filters_hub_search_and_saved_follows() {
+        for (key, enabled, team_enabled) in [
+            ("nba", true, true),
+            ("nfl", true, true),
+            ("ncaaf", true, true),
+            ("premier-league", true, true),
+            ("mlb", false, false),
+            ("ncaab", false, false),
+            ("olympics", false, false),
+            ("generated-league", false, true),
+            ("NBA", false, true),
+        ] {
+            assert_eq!(league_enabled(key), enabled, "{key}");
+            let team_keys = [
+                format!("{key}:generated"),
+                format!("{key}/generated"),
+                format!("fixture:espn:generated-sport:{key}:generated"),
+            ];
+            let follows = SportsFollows::from(
+                std::iter::once(SportsPreference::League(key.into()))
+                    .chain(team_keys.iter().cloned().map(SportsPreference::Team))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                follows.leagues.contains(&LeagueKey(key.into())),
+                enabled,
+                "{key}"
+            );
+            for team in team_keys {
+                assert_eq!(
+                    follows.teams.contains(&TeamKey(team)),
+                    team_enabled,
+                    "{key}"
+                );
+            }
+        }
     }
 }

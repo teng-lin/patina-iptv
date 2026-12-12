@@ -20,8 +20,10 @@ pub(crate) use cache::Cache;
 #[cfg(any(test, feature = "test-support"))]
 pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams};
 
+use super::SportsFollows;
 use crate::Runtime;
 use crate::network::NetFuture;
+use iptv_core::sports::leagues::{HubScope, league};
 use iptv_core::sports::{BroadcastOffer, Event, FixtureRef, Interval, LeagueKey, TeamKey};
 use iptv_import::CancelToken;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,8 +33,7 @@ const MAX_WINDOW: i64 = 14 * 86_400;
 const MAX_RECORDS: usize = 512;
 const MAX_LEAGUES: usize = 18;
 pub(super) fn espn_league(key: &str) -> Option<&'static iptv_core::sports::leagues::League> {
-    iptv_core::sports::leagues::league(key)
-        .filter(|league| league.espn.is_some_and(|espn| espn.discovery_enabled))
+    league(key).filter(|league| league.espn.is_some_and(|espn| espn.discovery_enabled))
 }
 
 #[cfg(feature = "native")]
@@ -41,7 +42,7 @@ fn espn_discovery_league(key: &str) -> Option<&'static iptv_core::sports::league
 }
 
 #[cfg(any(feature = "native", test, feature = "test-support"))]
-const MAX_BODY: usize = 1024 * 1024;
+const MAX_BODY: usize = iptv_core::sports::leagues::EspnLeague::STANDARD_BODY_BYTES;
 
 /// The exact UTC range and canonical league to request.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,6 +71,60 @@ impl FixtureWindow {
     /// The UTC window for discovery and completeness.
     pub fn interval(&self) -> Interval {
         self.interval
+    }
+}
+
+/// Discovery scope for the currently visible Sports group.
+pub enum FixtureScope<'a> {
+    /// Browse a single selected league.
+    League(&'a LeagueKey),
+    /// Browse Today or Favorites, with an optional focused score request.
+    Overview {
+        /// Focused league when the viewer has enabled scores.
+        score_league: Option<&'a LeagueKey>,
+        /// The profile's enabled league and team follows.
+        follows: &'a SportsFollows,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FixturePriority {
+    Requested,
+    Followed,
+    DefaultOverview,
+}
+
+impl FixtureScope<'_> {
+    fn priority(&self, key: &LeagueKey) -> Option<FixturePriority> {
+        use FixturePriority::*;
+        match self {
+            Self::League(selected) => (*selected == key).then_some(Requested),
+            Self::Overview {
+                score_league,
+                follows,
+            } => {
+                if *score_league == Some(key) {
+                    Some(Requested)
+                } else if follows.leagues.contains(key)
+                    || follows.teams.iter().any(|team| {
+                        let team = team.0.as_str();
+                        let league = if let Some(provider_key) = team.strip_prefix("fixture:espn:")
+                        {
+                            provider_key.split(':').nth(1)
+                        } else {
+                            team.split_once([':', '/']).map(|(league, _)| league)
+                        };
+                        league == Some(key.0.as_str())
+                    })
+                {
+                    Some(Followed)
+                } else {
+                    league(&key.0)
+                        .is_some_and(|entry| entry.hub == HubScope::DefaultOverview)
+                        .then_some(DefaultOverview)
+                }
+            }
+        }
     }
 }
 
@@ -263,9 +318,7 @@ impl std::error::Error for FixtureError {}
 /// A replaceable source of normalized public schedules. No method receives IPTV data.
 pub trait FixtureProvider: Send + Sync {
     /// League windows this owner may discover from the configured source.
-    fn leagues(&self) -> Vec<LeagueKey> {
-        vec![LeagueKey("nba".into())]
-    }
+    fn leagues(&self) -> Vec<LeagueKey>;
 
     /// Whether the source currently supports requests for this league.
     fn supports(&self, _league: &LeagueKey) -> bool {
@@ -287,6 +340,7 @@ pub trait FixtureProvider: Send + Sync {
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct SyntheticProvider {
+    leagues: BTreeSet<LeagueKey>,
     records: Vec<FixtureRecord>,
     coverage: FixtureCoverage,
 }
@@ -295,22 +349,28 @@ pub struct SyntheticProvider {
 impl SyntheticProvider {
     /// Creates an in-memory source of generated sports fixtures.
     pub fn new(records: Vec<FixtureRecord>, coverage: FixtureCoverage) -> Self {
-        Self { records, coverage }
+        let leagues = records
+            .iter()
+            .map(|record| record.event.league.clone())
+            .collect();
+        Self {
+            leagues,
+            records,
+            coverage,
+        }
+    }
+
+    /// Declares leagues that also have coverage when there are no fixture records.
+    pub fn with_leagues(mut self, leagues: impl IntoIterator<Item = LeagueKey>) -> Self {
+        self.leagues.extend(leagues);
+        self
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureProvider for SyntheticProvider {
     fn leagues(&self) -> Vec<LeagueKey> {
-        let leagues: BTreeSet<_> = self
-            .records
-            .iter()
-            .map(|record| record.event.league.clone())
-            .collect();
-        if leagues.is_empty() {
-            return vec![LeagueKey("nba".into())];
-        }
-        leagues.into_iter().take(MAX_LEAGUES).collect()
+        self.leagues.iter().cloned().collect()
     }
 
     fn fixtures(
@@ -397,10 +457,25 @@ impl Runtime {
         }
     }
 
-    /// The exact league windows the configured fixture adapter can refresh.
+    /// Available league windows for the installed adapter, independent of consent.
     pub fn sports_fixture_windows(&self, interval: Interval) -> Vec<FixtureWindow> {
         if self.services().is_current() {
             self.sports_state().fixtures.windows(interval)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Bounded discovery windows in requested, followed and default overview order.
+    pub fn sports_fixture_windows_for(
+        &self,
+        interval: Interval,
+        scope: FixtureScope<'_>,
+    ) -> Vec<FixtureWindow> {
+        if self.services().is_current() {
+            self.sports_state()
+                .fixtures
+                .request_windows(interval, scope)
         } else {
             Vec::new()
         }
