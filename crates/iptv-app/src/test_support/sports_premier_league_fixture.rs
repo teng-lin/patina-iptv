@@ -567,11 +567,12 @@ pub fn generated_premier_league_lineup(
         let station = STATIONS.iter().find(|station| station.index == index);
         let (id, name, group) = station.map_or_else(
             || {
-                (
-                    format!("pl-{index}"),
-                    format!("Generated Local {index:03}"),
-                    "Generated",
-                )
+                let name = if index == 0 {
+                    "Local A".to_owned()
+                } else {
+                    format!("Generated Local {index:03}")
+                };
+                (format!("pl-{index}"), name, "Generated")
             },
             |station| {
                 let name = if scenario == PremierLeagueScenario::Messy {
@@ -642,6 +643,7 @@ mod tests {
         let (channels, programmes) = read_lineup(PremierLeagueScenario::Matchday);
         let kickoff = PremierLeagueScenario::Matchday.kickoff(NOW);
         assert_eq!(channels.len(), CHANNEL_COUNT);
+        assert_eq!(channels[0].name, "Local A");
         assert!(channels[267].catch_up.is_some());
         assert!(channels[276].catch_up.is_none());
         assert!(channels[270].catch_up.is_some());
