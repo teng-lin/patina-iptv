@@ -10,6 +10,14 @@ use iptv_runtime::sports::fixtures::{FixtureCoverage, FixtureRecord, Role, Synth
 
 pub(crate) fn install(runtime: &Runtime) {
     let fixtures = std::env::var("PATINA_TEST_SPORTS_FIXTURES").unwrap_or_default();
+    if let Some(scenario) =
+        super::sports_premier_league_fixture::PremierLeagueScenario::from_fixture_name(&fixtures)
+    {
+        runtime.set_synthetic_sports_provider(Some(Arc::new(
+            scenario.provider(crate::kit::clock::wall_unix()),
+        )));
+        return;
+    }
     match fixtures.as_str() {
         "unavailable" => {
             runtime.set_synthetic_sports_provider(Some(Arc::new(
