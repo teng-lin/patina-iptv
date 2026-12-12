@@ -198,7 +198,9 @@ fn heading_band(
 ) -> View {
     let heading = move || panel.with(|p| p.fixed_heading.clone().unwrap_or_default());
     let kicker = move || panel.with(|p| p.kicker.clone());
+    let score = move || panel.with(|p| p.score.clone());
     view()
+        .test_id("menu-heading-band")
         .flex_shrink(0.0)
         .flex_row()
         .items_center()
@@ -247,7 +249,15 @@ fn heading_band(
                         .test_id("menu-title")
                         .role(AccessibilityRole::Header)
                         .number_of_lines(move || if kicker().is_some() { 2_u32 } else { 1 }),
-                ),
+                )
+                .child(when(
+                    move || score().is_some(),
+                    move || {
+                        list_rows::name(size, move || score().unwrap_or_default())
+                            .font_weight(MEDIUM)
+                            .text_color(rgb(LIST_TEXT))
+                    },
+                )),
         )
 }
 
@@ -275,9 +285,12 @@ fn menu_row(
             format!("{} · {}", title(), subtitle)
         }
     };
-    let wraps = move || row().is_some_and(|r| r.wraps);
     let well = move || row().and_then(|r| r.well);
     let tag = move || row().and_then(|r| r.tag);
+    // Keep Sports channel names and captions inside the measured row on
+    // TV and desktop. Touch layouts keep wrapping their larger labels.
+    let single_line_channel = move || tag().is_some() && !ui_kit::touch_surface();
+    let wraps = move || row().is_some_and(|r| r.wraps) && !single_line_channel();
     let accessible_label = move || {
         let label = accessible_label();
         match tag() {
@@ -378,7 +391,11 @@ fn menu_row(
     )
     .child(when(
         move || !subtitle().is_empty(),
-        move || ui_kit::caption(size, subtitle).text_color(move || mark().secondary()),
+        move || {
+            ui_kit::caption(size, subtitle)
+                .number_of_lines(move || if single_line_channel() { 1_u32 } else { 0 })
+                .text_color(move || mark().secondary())
+        },
     ));
     if let Some(item) = item {
         content.on_press(move || {

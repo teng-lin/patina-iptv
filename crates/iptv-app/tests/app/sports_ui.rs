@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use iptv_settings::{Settings, Target, Value, keys::SPORTS_ENABLED};
 use nsh_core::{
-    Checked, EventKind, EventPayload, PayloadValue, Size,
+    ApproxTextEngine, Checked, EventKind, EventPayload, PayloadValue, Points, Size, TextEngine,
     platform::{Idiom, Os},
     prelude::px,
 };
@@ -43,6 +43,293 @@ fn open_state(idiom: Idiom, state: &str) -> Headless {
     let mut app = Headless::start_controlled(config).unwrap();
     wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
     app
+}
+
+fn open_tv_panel(state: &str) -> Headless {
+    let mut config = EngineConfig {
+        viewport: Size::new(px(960.0), px(540.0)),
+        ..EngineConfig::new(iptv_app::mount_page_state(state).unwrap())
+    };
+    config.environment.idiom = Idiom::Tv;
+    config.environment.os = Os::Android;
+    Headless::start_controlled(config).unwrap()
+}
+
+#[test]
+fn sports_panel_channel_text_stays_inside_its_row() {
+    let Some(_home) = isolated!() else { return };
+    for (state, names) in [
+        ("sports-panel-one", &["Crown Sports Main Event"][..]),
+        (
+            "sports-panel-three",
+            &[
+                "Pinnacle Network",
+                "Crown Sports Main Event",
+                "Harbor Sports",
+            ],
+        ),
+    ] {
+        let mut app = open_tv_panel(state);
+        for name in names {
+            step(app.wait_for(&format!(
+                "id:menu-panel >> role:menuitem[/^{name} · Guide says/]"
+            )));
+        }
+        let nodes = app.screen().layout_nodes();
+        let mut previous_bottom = px(0.0);
+        for name in names {
+            let selector = format!("id:menu-panel >> role:menuitem[/^{name} · Guide says/]");
+            let row = app.screen().layout(&selector).unwrap().unwrap().bounds;
+            assert!(
+                row.origin.y >= previous_bottom,
+                "{name} overlaps the previous row"
+            );
+            previous_bottom = row.origin.y + row.size.height;
+
+            let labels: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| {
+                    let text = node.text.as_ref()?;
+                    let value = &text.text.text;
+                    (node.bounds.origin.y >= row.origin.y
+                        && node.bounds.origin.y < previous_bottom
+                        && (value == name || value.starts_with("Guide says “")))
+                    .then_some(text)
+                })
+                .collect();
+            assert_eq!(
+                labels.len(),
+                2,
+                "{name} must contain its title and guide text"
+            );
+            for label in labels {
+                assert!(
+                    label.content.origin.y + label.content.size.height <= previous_bottom,
+                    "{name} draws {:?} beyond its row",
+                    label.text.text
+                );
+                assert_eq!(
+                    label.text.max_lines, 1,
+                    "{name} leaves {:?} unbounded",
+                    label.text.text
+                );
+            }
+        }
+        let first = format!(
+            "id:menu-panel >> role:menuitem[/^{} · Guide says/]",
+            names[0]
+        );
+        assert!(app.screen().accessibility_state(&first).unwrap().selected);
+    }
+
+    for (idiom, width, height) in [(Idiom::Tv, 960.0, 540.0), (Idiom::Pad, 800.0, 1280.0)] {
+        let mut config = EngineConfig {
+            viewport: Size::new(px(width), px(height)),
+            ..EngineConfig::new(iptv_app::mount_page_state("sports-panel-messy").unwrap())
+        };
+        config.environment.idiom = idiom;
+        config.environment.os = Os::Android;
+        config.environment.font_scale = 1.3;
+        let mut app = Headless::start_controlled(config).unwrap();
+
+        if idiom == Idiom::Pad {
+            let watched = "id:menu-panel >> role:menuitem[/^Pinnacle Network.*Guide says/]";
+            step(app.wait_for(watched));
+            assert_panel_label_fits(
+                &app,
+                watched,
+                "id:menu-panel >> text:/^Pinnacle Network International/",
+            );
+            assert_panel_label_fits(
+                &app,
+                watched,
+                "id:menu-panel >> text:/^Guide says/ >> nth=0",
+            );
+        }
+
+        let first = "id:menu-panel >> role:menuitem[/^Not this game on Pinnacle Network/]";
+        if idiom == Idiom::Tv {
+            for _ in 0..8 {
+                if app
+                    .screen()
+                    .accessibility_state(first)
+                    .is_ok_and(|state| state.selected)
+                {
+                    break;
+                }
+                step(app.press_key("down"));
+            }
+            assert!(app.screen().accessibility_state(first).unwrap().selected);
+            let action = app.screen().layout(first).unwrap().unwrap();
+            assert!(!action.hidden && !action.clipped);
+        } else {
+            step(app.wait_for(first));
+        }
+        assert_panel_label_fits(
+            &app,
+            first,
+            "id:menu-panel >> text:/^Not this game on Pinnacle Network/",
+        );
+    }
+}
+
+fn assert_panel_label_fits(app: &Headless, row: &str, label: &str) {
+    let row = app.screen().layout(row).unwrap().unwrap().bounds;
+    let id = app.screen().id(label).unwrap();
+    let label = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .unwrap();
+    let text = label.text.unwrap();
+    let measured = ApproxTextEngine.measure(
+        &ApproxTextEngine.prepare(&text.text),
+        Some(text.content.size.width),
+    );
+    assert!(
+        text.content.origin.y >= row.origin.y - px(1.0)
+            && text.content.origin.y + measured.height <= row.origin.y + row.size.height + px(1.0),
+        "{:?} at {:?} needs {:?} of height inside {:?}",
+        text.text.text,
+        text.content,
+        measured.height,
+        row,
+    );
+}
+
+#[test]
+fn sports_panel_reveals_the_whole_score_without_scrolling() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("TZ", "EST5"), ("IPTV_TEST_UTC_OFFSET_MINUTES", "-300")],
+    ) else {
+        return;
+    };
+    for state in ["sports-panel-final", "sports-panel-final-three"] {
+        assert_tv_panel_score_reveal(state);
+    }
+}
+
+fn assert_tv_panel_score_reveal(state: &str) {
+    let mut app = open_tv_panel(state);
+    let show = "id:menu-panel >> role:menuitem[/^Show the score · Only this game/]";
+    let hide = "id:menu-panel >> role:menuitem[/^Hide the score · Only this game/]";
+    step(app.wait_for("id:menu-panel >> text:/UTC/"));
+    if state == "sports-panel-final-three" {
+        step(app.wait_for(
+            "id:menu-panel >> role:menuitem[Watch from kickoff · Replay on Meridian Sport 1]",
+        ));
+        for _ in 0..16 {
+            if app
+                .screen()
+                .accessibility_state(show)
+                .is_ok_and(|state| state.selected)
+            {
+                break;
+            }
+            step(app.press_key("down"));
+        }
+        assert!(app.screen().accessibility_state(show).unwrap().selected);
+    }
+    step(app.wait_for(show));
+    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+    let row_label_size = app
+        .screen()
+        .span_style("id:menu-panel >> text:Show the score")
+        .unwrap()
+        .font_size;
+    let hidden_height = panel_heading_height(&app);
+
+    step(app.press(show));
+    step(app.wait_for(hide));
+    assert_tv_panel_score(&app, row_label_size, hidden_height);
+    assert!(app.screen().accessibility_state(hide).unwrap().selected);
+    assert!(!app.screen().layout(hide).unwrap().unwrap().clipped);
+    assert!(!app.screen().layout_nodes().iter().any(|node| {
+        node.test_id.as_deref() == Some("sports-event-time")
+            && node
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text.text.contains("1–1"))
+    }));
+
+    step(app.press(hide));
+    step(app.wait_for(show));
+    assert!(!app.screen().matches("id:menu-panel >> text:/1–1/").unwrap());
+    assert_eq!(panel_heading_height(&app), hidden_height);
+
+    step(app.press_key("escape"));
+    step(app.wait_for_gone("id:menu-title", Duration::from_secs(3)));
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+    step(app.press_key("m"));
+    step(app.wait_for("id:menu-panel >> text:1–1"));
+    assert_tv_panel_score(&app, row_label_size, hidden_height);
+}
+
+fn panel_heading_height(app: &Headless) -> Points {
+    app.screen()
+        .layout("id:menu-heading-band")
+        .unwrap()
+        .unwrap()
+        .bounds
+        .size
+        .height
+}
+
+fn assert_tv_panel_score(app: &Headless, row_label_size: Points, hidden_height: Points) {
+    let score_id = app.screen().id("id:menu-panel >> text:/1–1/").unwrap();
+    let score = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == score_id && !node.hidden)
+        .and_then(|node| node.text)
+        .expect("the panel draws the revealed score");
+    let full = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&score.text), None);
+    assert!(
+        full.width <= score.content.size.width,
+        "the score is cut off: {:?} needs {} points in a {}-point line",
+        score.text.text,
+        full.width.0,
+        score.content.size.width.0
+    );
+    let visible_score = app
+        .screen()
+        .layout("id:menu-panel >> text:1–1")
+        .unwrap()
+        .unwrap();
+    assert!(!visible_score.clipped && !visible_score.hidden);
+    let score_size = score.text.spans[0].style.font_size;
+    assert!(
+        score_size >= row_label_size && score_size >= px(16.0),
+        "score size {} pt is smaller than the {} pt row label or 16 pt minimum",
+        score_size.0,
+        row_label_size.0
+    );
+    let heading = app
+        .screen()
+        .layout("id:menu-heading-band")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    let title = app
+        .screen()
+        .layout("id:menu-title")
+        .unwrap()
+        .unwrap()
+        .bounds;
+    assert_eq!(
+        heading.intersect(&visible_score.bounds),
+        visible_score.bounds
+    );
+    assert!(visible_score.bounds.origin.y >= title.origin.y + title.size.height);
+    assert_eq!(
+        heading.size.height,
+        hidden_height + visible_score.bounds.size.height
+    );
 }
 
 #[test]

@@ -53,6 +53,7 @@ enum State {
     SportsLargeText,
     SportsScores,
     SportsDetails,
+    SportsPanel(sports_page::PanelFixture),
     SportsBye,
     SettingsGeneral,
     SettingsSports,
@@ -80,6 +81,30 @@ const STATES: &[(&str, State)] = &[
     ("sports-guide-scores", State::SportsScores),
     ("sports-guide-large-text", State::SportsLargeText),
     ("sports-guide-details", State::SportsDetails),
+    (
+        "sports-panel-one",
+        State::SportsPanel(sports_page::PanelFixture::One),
+    ),
+    (
+        "sports-panel-three",
+        State::SportsPanel(sports_page::PanelFixture::Three),
+    ),
+    (
+        "sports-panel-messy",
+        State::SportsPanel(sports_page::PanelFixture::Messy),
+    ),
+    (
+        "sports-panel-final",
+        State::SportsPanel(sports_page::PanelFixture::Final),
+    ),
+    (
+        "sports-panel-final-revealed",
+        State::SportsPanel(sports_page::PanelFixture::Revealed),
+    ),
+    (
+        "sports-panel-final-three",
+        State::SportsPanel(sports_page::PanelFixture::FinalThree),
+    ),
     ("sports-guide-bye", State::SportsBye),
     ("settings-general", State::SettingsGeneral),
     ("settings-sports", State::SettingsSports),
@@ -157,7 +182,11 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
     let input = if idiom() == nsh_core::platform::Idiom::Tv
         || matches!(
             state,
-            State::SportsGuide | State::SportsLogos | State::SportsLargeText | State::SportsScores
+            State::SportsGuide
+                | State::SportsLogos
+                | State::SportsLargeText
+                | State::SportsScores
+                | State::SportsPanel(_)
         ) {
         Input::Keys
     } else {
@@ -189,6 +218,7 @@ fn PageFixture(props: PageFixtureProps) -> impl IntoElement {
                 | State::SportsLargeText
                 | State::SportsScores
                 | State::SportsDetails
+                | State::SportsPanel(_)
                 | State::SportsBye => sports_page::mount(kit, touch, state).into_element(),
                 State::SettingsGeneral
                 | State::SettingsSports

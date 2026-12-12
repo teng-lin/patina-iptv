@@ -150,6 +150,23 @@ fn sports_guide_details_opens_the_game_panel_on_mount() {
 }
 
 #[test]
+fn sports_panel_picture_states_mount_the_expected_rows() {
+    let Some(_home) = isolated!() else { return };
+    for (state, marker) in [
+        ("sports-panel-one", "text:Crown Sports Main Event"),
+        ("sports-panel-three", "text:Harbor Sports"),
+        ("sports-panel-final", "text:Show the score"),
+        ("sports-panel-final-revealed", "text:1–1"),
+        (
+            "sports-panel-final-three",
+            "text:Watch from kickoff >> nth=2",
+        ),
+    ] {
+        open(state, &format!("id:menu-panel >> {marker}"));
+    }
+}
+
+#[test]
 fn sports_guide_bye_keeps_the_saved_teams_row_first_with_its_next_game() {
     let Some(_home) = isolated!() else { return };
     let mut app = open(

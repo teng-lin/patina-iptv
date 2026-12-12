@@ -10,6 +10,7 @@ use iptv_core::{
     },
 };
 use iptv_nav::Action;
+use iptv_presentation::menu::{MenuItem, SportsItem};
 use iptv_presentation::sports::{GroupKey, PanelOutcome, RowKey};
 use iptv_runtime::sports::GuideCoverage;
 use nsh_core::element::ImageSrc;
@@ -29,6 +30,16 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 // Wednesday, December 9, 2026 at 23:00 UTC (18:00 EST).
 const NOW: i64 = 1_796_857_200;
+
+#[derive(Clone, Copy)]
+pub(super) enum PanelFixture {
+    One,
+    Three,
+    Messy,
+    Final,
+    Revealed,
+    FinalThree,
+}
 
 pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl IntoElement {
     use super::State;
@@ -143,7 +154,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         snapshot.events.push(Event {
             key: key.clone(),
             league: league.clone(),
-            participants: vec![team(home), team(away)],
+            participants: vec![team(&league, home), team(&league, away)],
             interval: Some(extent),
             scores: (status == EventStatus::Live).then_some([68, 64]),
             status,
@@ -181,13 +192,13 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     }
     if matches!(state, State::SportsBye) {
         // A saved team with no game this week, and its next game after it.
-        let harbor = team(("Harbor City", "HC"));
+        let harbor = team(&league, ("Harbor City", "HC"));
         let key = EventKey("harbor-bayview".to_owned());
         let kickoff = interval(NOW + 5 * DAY, NOW + 5 * DAY + 3 * HOUR);
         snapshot.events.push(Event {
             key: key.clone(),
             league: league.clone(),
-            participants: vec![harbor.clone(), team(("Bayview", "BV"))],
+            participants: vec![harbor.clone(), team(&league, ("Bayview", "BV"))],
             interval: Some(kickoff),
             scores: None,
             status: EventStatus::Scheduled,
@@ -221,18 +232,36 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         snapshot.directory = [(league.clone(), teams)].into();
         snapshot.follows.teams = [harbor.key].into();
     }
+    let panel_game = if let State::SportsPanel(panel) = state {
+        snapshot = panel_snapshot(panel);
+        snapshot
+            .events
+            .first()
+            .map(|event| (event.league.clone(), event.key.clone()))
+    } else {
+        None
+    };
     store.publish(Some(snapshot));
     store.show(true);
     if matches!(state, State::SportsScores) {
         store.control(SportsControl::Scores);
     }
-    store.select_group(GroupKey::League(league));
-    store.focus_event(
-        Some(&RowKey::Team(TeamKey("nba/northport".to_owned()))),
-        &EventKey("northport-lake".to_owned()),
-    );
-    if matches!(state, State::SportsDetails) {
+    if let Some((league, event)) = panel_game {
+        store.select_group(GroupKey::League(league));
+        store.focus_event(None, &event);
         store.key(Action::ShowMenu);
+        if matches!(state, State::SportsPanel(PanelFixture::Revealed)) {
+            menu.perform(MenuItem::Sports(SportsItem::Score));
+        }
+    } else {
+        store.select_group(GroupKey::League(league));
+        store.focus_event(
+            Some(&RowKey::Team(TeamKey("nba/northport".to_owned()))),
+            &EventKey("northport-lake".to_owned()),
+        );
+        if matches!(state, State::SportsDetails) {
+            store.key(Action::ShowMenu);
+        }
     }
     for (key, action) in [
         ("left", Action::MoveLeft),
@@ -292,6 +321,97 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         ))
 }
 
+fn panel_snapshot(panel: PanelFixture) -> Snapshot {
+    let final_game = matches!(
+        panel,
+        PanelFixture::Final | PanelFixture::Revealed | PanelFixture::FinalThree
+    );
+    let key = EventKey("synthetic-panel-match".to_owned());
+    let league = LeagueKey("premier-league".to_owned());
+    let teams = if final_game {
+        [("Abbotsleigh", "ABB"), ("Kestrel Park Rangers", "KPR")]
+    } else {
+        [("Thornwick United", "THU"), ("Calderby Rovers", "CAL")]
+    };
+    let airing = interval(NOW - HOUR, if final_game { NOW - 1 } else { NOW + HOUR });
+    let mut snapshot = Snapshot {
+        guide: GuideCoverage::Complete,
+        events: vec![Event {
+            key: key.clone(),
+            league: league.clone(),
+            participants: teams.into_iter().map(|name| team(&league, name)).collect(),
+            interval: Some(airing),
+            scores: final_game.then_some([1, 1]),
+            status: if final_game {
+                EventStatus::Final
+            } else {
+                EventStatus::Live
+            },
+        }],
+        ..Snapshot::default()
+    };
+    let feeds: &[(&str, &str)] = match panel {
+        PanelFixture::One => &[(
+            "Crown Sports Main Event",
+            "Premier League Soccer: Thornwick United v Calderby Rovers",
+        )],
+        PanelFixture::Three => &[
+            (
+                "Pinnacle Network",
+                "Premier League Soccer: Thornwick United v Calderby Rovers",
+            ),
+            ("Crown Sports Main Event", "Live: Thornwick Utd v Calderby"),
+            ("Harbor Sports", "Live football"),
+        ],
+        PanelFixture::Messy => &[
+            (
+                "Pinnacle Network International Football Main Event HD Multi-Audio",
+                "LIVE PREMIER LEAGUE FOOTBALL: Thornwick United v Calderby Rovers (HD, Multi-Audio)",
+            ),
+            (
+                "Harbor Sports International Football Premier Match Centre 4K",
+                "Premier League: Thornwick United v Calderby Rovers (4K)",
+            ),
+            (
+                "Crown Sports Main Event",
+                "Premier League: Thornwick United v Calderby Rovers",
+            ),
+        ],
+        PanelFixture::Final | PanelFixture::Revealed => &[],
+        PanelFixture::FinalThree => &[
+            ("Meridian Sport 1", "Premier League: Abbotsleigh v KPR"),
+            (
+                "Crown Sports Main Event",
+                "Premier League Soccer: Abbotsleigh v Kestrel Park Rangers",
+            ),
+            ("Harbor Sports", "Abbotsleigh v KPR"),
+        ],
+    };
+    for (index, &(name, listing)) in feeds.iter().enumerate() {
+        snapshot.options.push(Choice {
+            option: WatchOption {
+                event: key.clone(),
+                channel: Identity {
+                    source: 1,
+                    incarnation: "fixture".to_owned(),
+                    channel: name.to_owned(),
+                },
+                airing,
+                revision: "fixture".to_owned(),
+                name: name.to_owned(),
+                status: WatchStatus::Confirmed,
+            },
+            source: "Fixture".to_owned(),
+            in_schedule: true,
+            start_over: final_game,
+            dismissible: true,
+            number: Some(100 + index as u32),
+            listing: Some(listing.to_owned()),
+        });
+    }
+    snapshot
+}
+
 fn generated_logo(team: &TeamKey) -> Option<ImageSrc> {
     let northport = match team.0.as_str() {
         "nba/northport" => true,
@@ -324,9 +444,9 @@ fn interval(start: i64, end: i64) -> Interval {
     Interval::new(start, end).expect("fixed fixture schedule is ordered")
 }
 
-fn team((name, initials): (&str, &str)) -> Team {
+fn team(league: &LeagueKey, (name, initials): (&str, &str)) -> Team {
     Team {
-        key: TeamKey(format!("nba/{}", name.to_lowercase())),
+        key: TeamKey(format!("{}/{}", league.0, name.to_lowercase())),
         name: name.to_owned(),
         initials: initials.to_owned(),
     }
