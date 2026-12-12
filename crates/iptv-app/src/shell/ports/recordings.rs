@@ -127,10 +127,14 @@ impl RecordingsPort for LiveRecordingsPort {
         })
     }
 
-    fn schedule_recording(&self, request: Request) -> BoxFuture<Result<(), Option<&'static str>>> {
+    fn schedule_recording(
+        &self,
+        request: Request,
+        airing: Option<iptv_core::recording::AiringTarget>,
+    ) -> BoxFuture<Result<(), Option<&'static str>>> {
         let rt = Rc::clone(&self.runtime);
         Box::pin(async move {
-            rt.schedule_recording(request)
+            rt.schedule_capture(request, airing)
                 .await
                 .map(|_| ())
                 .map_err(|error| error_message(&error))

@@ -95,7 +95,11 @@ impl RecordingsPort for FakeRecordingsPort {
         let fail = self.state.fail_dismiss.get();
         Box::pin(async move { if fail { Err(()) } else { Ok(()) } })
     }
-    fn schedule_recording(&self, request: Request) -> BoxFuture<Result<(), Option<&'static str>>> {
+    fn schedule_recording(
+        &self,
+        request: Request,
+        _airing: Option<iptv_core::recording::AiringTarget>,
+    ) -> BoxFuture<Result<(), Option<&'static str>>> {
         self.state
             .calls
             .borrow_mut()
@@ -239,9 +243,7 @@ fn recordings_open_play_delete_and_close() {
                 play_recording: Rc::new(move |_, _, _| s1.played.set(s1.played.get() + 1)),
                 stop_playback: Rc::new(|| {}),
                 return_to_player: Rc::new(|| {}),
-                focused_guide_origin: Rc::new(|| None),
                 now_minute: Rc::new(|| 100),
-                is_fullscreen: Rc::new(|| false),
                 close_description: Rc::new(|| {}),
             },
         )
@@ -312,9 +314,7 @@ fn recordings_open_and_delete_failures_notify_and_preserve_job() {
                 play_recording: Rc::new(move |_, _, _| s1.played.set(s1.played.get() + 1)),
                 stop_playback: Rc::new(|| {}),
                 return_to_player: Rc::new(|| {}),
-                focused_guide_origin: Rc::new(|| None),
                 now_minute: Rc::new(|| 100),
-                is_fullscreen: Rc::new(|| false),
                 close_description: Rc::new(|| {}),
             },
         )

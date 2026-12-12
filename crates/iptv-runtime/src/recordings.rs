@@ -890,10 +890,38 @@ impl Runtime {
     /// start time (Record now asks for now). The app offers nothing that
     /// starts later: scheduled recording is retired.
     pub async fn schedule_recording(&self, request: Request) -> Result<JobId, Error> {
+        self.schedule_capture(request, None).await
+    }
+
+    pub async fn schedule_capture(
+        &self,
+        request: Request,
+        airing: Option<iptv_core::recording::AiringTarget>,
+    ) -> Result<JobId, Error> {
+        const STALE: &str = "Saved guide channel is unavailable";
+        let stale = || {
+            Error::from_recording_request_refusal(iptv_core::recording::RequestRefusal::StaleAiring)
+        };
+        if let Some(target) = &airing {
+            let original = &target.original;
+            if request.source != original.source
+                || request.channel != original.channel
+                || request.title != original.title
+                || !(original.start..original.end).contains(&now())
+            {
+                return Err(stale());
+            }
+        }
         request
             .validate(now())
             .map_err(Error::from_recording_request_refusal)?;
         let admission = self.recording_admission(&request).await?;
+        if airing
+            .as_ref()
+            .is_some_and(|a| a.incarnation != admission.incarnation)
+        {
+            return Err(stale());
+        }
         if self.recordings.shared().is_stopping() || !self.services().is_current() {
             return Err(Error::unavailable("Recording service unavailable"));
         }
@@ -948,14 +976,20 @@ impl Runtime {
             .services()
             .call(move |store| {
                 store.schedule_recording_checked(id, &request, now(), |store| {
+                    if let Some(target) = &airing
+                        && !store.recording_target_current(target, now())?
+                    {
+                        return Err(iptv_store_sqlite::StoreError::Unavailable(STALE));
+                    }
                     admission.authorize(store)
                 })
             })
             .await
-            .map_err(|_| {
-                Error::unavailable(
+            .map_err(|err| match err {
+                iptv_store_sqlite::StoreError::Unavailable(STALE) => stale(),
+                _ => Error::unavailable(
                     "Recording could not be scheduled; check the channel and recording times",
-                )
+                ),
             })?;
         #[cfg(feature = "test-support")]
         self.recordings

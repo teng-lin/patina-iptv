@@ -810,3 +810,22 @@ fn converted_store_detectors_catch_each_escape_hatch() {
     assert_eq!(top_level_tree("root.rs"), "root");
     assert_eq!(top_level_tree("ui.rs"), "crate");
 }
+
+#[test]
+fn recordings_cannot_reconstruct_a_guide_selection() {
+    let (root, _) = app_sources();
+    for file in [
+        "root/recordings.rs",
+        "stores/recordings.rs",
+        "shell/ports/recordings.rs",
+    ] {
+        let source = shipped(&code(&root.join(file)));
+        let tokens = rust_tokens(&source);
+        for forbidden in ["focused_channel", "focus_untracked", "focused_guide_origin"] {
+            assert!(
+                !tokens.contains(&forbidden),
+                "{file} reads {forbidden} instead of receiving the captured airing"
+            );
+        }
+    }
+}

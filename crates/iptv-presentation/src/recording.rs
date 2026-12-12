@@ -11,6 +11,7 @@ use crate::menu::Origin;
 
 pub fn request_refusal_message(refusal: RequestRefusal) -> &'static str {
     match refusal {
+        RequestRefusal::StaleAiring => "Saved guide channel is unavailable",
         RequestRefusal::UnavailableChannel => "Choose an available channel",
         RequestRefusal::NameTooLong => "Recording name is too long",
         RequestRefusal::InvalidDuration => {
