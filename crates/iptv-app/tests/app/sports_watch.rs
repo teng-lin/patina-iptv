@@ -169,6 +169,120 @@ fn texts(app: &Headless, id: &str) -> Vec<String> {
 }
 
 #[test]
+fn nfl_strip_spells_out_only_the_focused_game_in_the_same_card_space() {
+    let Some(home) = sports_home!() else { return };
+    check_nfl_strip(home, nsh_core::platform::Idiom::Tv);
+}
+
+#[test]
+fn nfl_strip_ellipsizes_the_matchup_on_a_tablet() {
+    let Some(home) = sports_home!() else { return };
+    check_nfl_strip(home, nsh_core::platform::Idiom::Pad);
+}
+
+fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom) {
+    use nsh_core::{Size, platform::Idiom, prelude::px};
+
+    let server = streams();
+    let xml = two_live_games(crate::support::now(), true)
+        .replace("<category>NBA</category>", "<category>NFL</category>")
+        .replace("Northport vs Summit", "New Harbor at High Plains");
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        xml,
+        |_, _| {},
+        |config| {
+            config.environment.idiom = idiom;
+            if idiom == Idiom::Pad {
+                config.viewport = Size::new(px(740.0), px(900.0));
+            }
+        },
+    );
+    let app = &mut fixture.app;
+    let opens = iptv_app::player_opens(0);
+    open_rail_item(app, "Sports hub");
+    if idiom == Idiom::Pad {
+        step(app.press("role:button[More options for Northport – Lake City]"));
+    } else {
+        step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City/] >> nth=0"));
+    }
+    step(app.press("id:menu-panel >> role:menuitem[/^Local B/]"));
+    wait_open(app, opens);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    if idiom == Idiom::Pad {
+        step(app.press("label:Video"));
+    }
+    open_live_games(app);
+
+    const TITLE: &str = "recent-strip-game-matchup";
+    const OTHER: &str = "New Harbor at High Plains";
+    wait_text(app, TITLE, OTHER);
+    let names = texts(app, TITLE);
+    assert_eq!(names.len(), 2);
+    let direction = if names[0] == OTHER { "right" } else { "left" };
+    assert!(names.iter().any(|name| name == "NP · LC"));
+    assert!(
+        app.screen()
+            .matches("id:recent-strip >> label:/New Harbor versus High Plains, Live, Local C/")
+            .unwrap()
+    );
+
+    check_matchup_bounds(app, TITLE, OTHER);
+    if idiom == Idiom::Pad {
+        return;
+    }
+
+    let cards = |app: &Headless| {
+        app.screen()
+            .layout_nodes()
+            .into_iter()
+            .filter(|node| node.test_id.as_deref() == Some("recent-strip-game"))
+            .map(|node| (node.id, node.bounds))
+            .collect::<Vec<_>>()
+    };
+    let initial_cards = cards(app);
+    step(app.press_key(direction));
+    wait_text(app, TITLE, "Northport at Lake City");
+    check_matchup_bounds(app, TITLE, "Northport at Lake City");
+    assert!(texts(app, TITLE).iter().any(|name| name == "NH · HP"));
+    assert_eq!(cards(app), initial_cards);
+}
+
+fn check_matchup_bounds(app: &Headless, id: &str, title: &str) {
+    use nsh_core::{ApproxTextEngine, EllipsizeMode, TextEngine};
+
+    let nodes = app.screen().layout_nodes();
+    let label = nodes
+        .iter()
+        .find(|node| {
+            node.test_id.as_deref() == Some(id)
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text == title)
+        })
+        .expect("focused matchup text");
+    let picture = nodes.iter().find(|node| node.id == label.parent).unwrap();
+    let card = nodes.iter().find(|node| node.id == picture.parent).unwrap();
+    let text = label.text.as_ref().unwrap();
+    let font = ApproxTextEngine;
+    let natural = font.measure(&font.prepare(&text.text), None);
+    assert!(text.content.size.width.0 > 0.0 && natural.width > text.content.size.width);
+    assert!(text.content.is_contained_within(&card.bounds));
+    assert_eq!(text.text.max_lines, 1);
+    assert_eq!(text.text.ellipsize, EllipsizeMode::Middle);
+    for sibling in nodes.iter().filter(|node| {
+        node.text.is_some()
+            && node.id != label.id
+            && (node.parent == picture.id || node.parent == card.id)
+    }) {
+        assert!(!text.content.intersects(&sibling.bounds));
+    }
+}
+
+#[test]
 fn live_games_switch_games_and_right_and_back_return_with_the_game() {
     let Some(home) = sports_home!() else { return };
     let server = streams();

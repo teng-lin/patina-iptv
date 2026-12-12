@@ -179,10 +179,8 @@ pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
         let title = game_title(&event);
         // Masked as the game panel shows it while scores are hidden.
         let channel = crate::root::sports_watch::channel_name(ui, &choice.option);
-        let text = crate::kit::i18n::trf(
-            "{game} has started on {channel}",
-            &[("game", (&title).into()), ("channel", (&channel).into())],
-        );
+        let start = crate::kit::sports_words::StartWording::for_league(&event.league);
+        let text = start.watch_notice(&title, &channel);
         let shown = crate::kit::toast::notify_action_on(
             0,
             &text,
@@ -218,7 +216,8 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
             return;
         }
         let title = game_title(&event);
-        let kickoff = crate::kit::clock::label(alarm.kickoff, now);
+        let start = crate::kit::sports_words::StartWording::for_league(&event.league);
+        let kickoff = start.reminder_time(crate::kit::clock::label(alarm.kickoff, now));
         let id = notification_id(&alarm.key);
         let notification = Notification::new(&id, &title, &kickoff);
         let shown = show_notification(notification).await;

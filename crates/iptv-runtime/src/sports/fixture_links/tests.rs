@@ -227,6 +227,41 @@ fn artwork_fixture(
 }
 
 #[test]
+fn fixture_projection_keeps_known_matchup_order_and_declines_to_guess_roles() {
+    use fixtures::Role::{Away, Home, Unspecified};
+
+    let guide = game("generated-guide", ["local-a", "local-b"]);
+    for (roles, order) in [
+        ([Away, Home], Some(MatchupOrder::AwayFirst)),
+        ([Home, Away], Some(MatchupOrder::HomeFirst)),
+        ([Home, Unspecified], None),
+        ([Home, Home], None),
+    ] {
+        let mut fixture = artwork_fixture("generated-fixture", Vec::new(), Vec::new());
+        fixture.roles = roles.into();
+        let key = fixture.event.key.clone();
+        let mut snapshot = SportsSnapshot {
+            events: vec![guide.clone()],
+            ..SportsSnapshot::default()
+        };
+        project(
+            &mut snapshot,
+            fixtures::Observations {
+                records: vec![fixture],
+                ..fixtures::Observations::default()
+            },
+            10_001,
+        );
+        assert!(snapshot.events.iter().any(|event| event.key == key));
+        assert_eq!(snapshot.matchup_order(&key), order);
+        assert_eq!(
+            snapshot.matchup_order(&guide.key),
+            Some(MatchupOrder::AwayFirst)
+        );
+    }
+}
+
+#[test]
 fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
     let earlier = artwork_fixture(
         "generated-earlier",

@@ -22,6 +22,7 @@ use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
 use iptv_core::sports::leagues::{HubScope, league, matchup_for};
+use iptv_core::sports::profile::MatchupOrder;
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
 };
@@ -147,6 +148,7 @@ pub struct SportsSnapshot {
     fixture_event_labels: HashMap<EventKey, String>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
+    fixture_matchup_orders: HashMap<EventKey, Option<MatchupOrder>>,
 }
 
 impl SportsSnapshot {
@@ -158,6 +160,15 @@ impl SportsSnapshot {
     /// Exact intervals with complete, current fixture coverage, by league.
     pub fn complete_fixture_windows(&self) -> &BTreeMap<LeagueKey, Interval> {
         &self.complete_fixture_windows
+    }
+
+    /// Participant order in this projection. Guide events use the guide's
+    /// normalized away/home order; fixtures with incomplete roles have no order.
+    pub fn matchup_order(&self, event: &EventKey) -> Option<MatchupOrder> {
+        self.fixture_matchup_orders
+            .get(event)
+            .copied()
+            .unwrap_or(Some(MatchupOrder::AwayFirst))
     }
 
     /// A provider's bounded display title for a non-team event.

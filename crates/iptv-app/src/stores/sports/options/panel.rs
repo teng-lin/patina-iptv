@@ -10,7 +10,9 @@ use nsh_core::notifications::NotificationPermission;
 
 use super::*;
 use crate::kit::i18n::{tr, trf};
-use crate::kit::sports_words::{event_time, league_name, score_safe_channel, sport_title};
+use crate::kit::sports_words::{
+    StartWording, event_time, league_name, score_safe_channel, sport_title,
+};
 use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored};
 
 /// A stable number for a row's channel, team or league.
@@ -295,12 +297,10 @@ impl SportsStore {
             return;
         };
         let channel = |option: &WatchOption| self.channel_label(option);
+        let start = StartWording::for_league(&event.league);
         let line = match action {
             DetailsAction::Reminder(ReminderEdit::Add(..)) => PanelLine {
-                title: trf(
-                    "Remind me {count} minutes before kickoff",
-                    &[("count", REMINDER_LEAD_MINUTES.into())],
-                ),
+                title: start.remind_me(REMINDER_LEAD_MINUTES),
                 wraps: true,
                 ..PanelLine::default()
             },
@@ -336,7 +336,7 @@ impl SportsStore {
                 }
             }
             DetailsAction::FromKickoff(option) => PanelLine {
-                title: tr("Watch from kickoff").to_owned(),
+                title: start.replay().to_owned(),
                 subtitle: trf(
                     "Replay on {channel}",
                     &[("channel", channel(option).as_str().into())],

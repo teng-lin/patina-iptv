@@ -1417,3 +1417,35 @@ fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
         assert_eq!(store.focus().event, Some(game.key));
     });
 }
+
+#[test]
+fn a_failed_refresh_keeps_the_display_order_of_the_retained_game() {
+    use super::MatchupOrder;
+    use crate::kit::{i18n::in_language, sports_words::strip_matchup};
+
+    with_store(Hooks::default(), |store| {
+        let mut game = event("retained-game", -300, EventStatus::Live);
+        game.league = LeagueKey("premier-league".into());
+        game.participants
+            .push(team("generated-red-valley", "Red Valley"));
+        let key = game.key.clone();
+        store.publish(Some(Snapshot {
+            events: vec![game],
+            matchup_orders: [(key.clone(), MatchupOrder::AwayFirst)].into(),
+            ..Snapshot::default()
+        }));
+        store.publish(None);
+
+        let snapshot = store.snapshot();
+        let retained = snapshot
+            .events
+            .iter()
+            .find(|event| event.key == key)
+            .unwrap();
+        let order = snapshot.matchup_orders.get(&key).copied();
+        assert_eq!(
+            in_language("en", || strip_matchup(retained, order)),
+            "Red Valley versus Juniper"
+        );
+    });
+}

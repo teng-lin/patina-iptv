@@ -1,6 +1,7 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
+use iptv_core::sports::profile::MatchupOrder;
 use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey, leagues::matchup_for};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,7 +102,7 @@ pub(super) fn pending_automatic_approvals(
 pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observations, now: i64) {
     use fixtures::{
         FixtureCoverage::{Complete, Partial, Stale},
-        TeamLogoObservation,
+        Role, TeamLogoObservation,
     };
 
     snapshot.fixture_coverage = fixtures.summary();
@@ -276,6 +277,14 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     .insert(fixture_event.key.clone(), label);
             }
             snapshot.fixture_events.insert(fixture_event.key.clone());
+            let order = match record.roles.as_slice() {
+                [Role::Away, Role::Home] => Some(MatchupOrder::AwayFirst),
+                [Role::Home, Role::Away] => Some(MatchupOrder::HomeFirst),
+                _ => None,
+            };
+            snapshot
+                .fixture_matchup_orders
+                .insert(fixture_event.key.clone(), order);
             events.insert(fixture_event.key.clone(), record.event);
         }
     }

@@ -713,7 +713,7 @@ fn a_saved_reminder_reports_permission_and_rechecks_after_settings() {
     step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
     wait_text(app, "menu-title", OTHER_GAME);
 
-    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
+    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]";
     let enable = "id:menu-panel >> role:menuitem[Enable notifications]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     let scheduled = "id:menu-panel >> text:/^Reminder set for /";
@@ -824,7 +824,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
     let game = "id:sports-agenda-events >> role:button[Northport – Summit]";
     step(app.press(game));
     wait_text(app, "menu-title", OTHER_GAME);
-    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]";
+    let add = "id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]";
     let cancel = "id:menu-panel >> role:menuitem[Cancel reminder]";
     step(app.press(add));
     step(app.wait_for(cancel));
@@ -854,6 +854,7 @@ fn a_due_sports_reminder_opens_its_game_and_cancel_retires_the_notification() {
         .unwrap();
     assert_eq!(saved.len(), 1);
     assert_eq!(notice.id, format!("patina-sports-{}", saved[0].key.0));
+    assert!(notice.body.starts_with("Tip-off · "));
     assert_eq!(saved[0].lead_seconds, 600);
 
     let opens = iptv_app::player_opens(0);
@@ -1015,7 +1016,7 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     step(app.press("id:sports-agenda-groups >> role:tab[NBA]"));
     step(app.press("id:sports-agenda-events >> role:button[Northport – Summit]"));
     wait_text(&mut app, "menu-title", OTHER_GAME);
-    step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before kickoff]"));
+    step(app.press("id:menu-panel >> role:menuitem[Remind me 10 minutes before tip-off]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[Cancel reminder]"));
     drop(app);
 
@@ -1053,7 +1054,7 @@ fn relaunch_at_kickoff(home: Home, server: &Server) -> Fixture {
     );
     step(app.fast_forward(Duration::from_secs(61)));
     step(app.wait_for(&format!(
-        "id:app-notice >> text:{OTHER_GAME} has started on Local C"
+        "id:app-notice >> text:Tip-off — {OTHER_GAME} has started on Local C"
     )));
     Fixture {
         app,

@@ -837,6 +837,15 @@ fn publish_snapshot(
         .collect();
     store.publish(Some(Snapshot {
         events: snapshot.events.clone(),
+        matchup_orders: snapshot
+            .events
+            .iter()
+            .filter_map(|event| {
+                snapshot
+                    .matchup_order(&event.key)
+                    .map(|order| (event.key.clone(), order))
+            })
+            .collect(),
         links: snapshot.links.clone(),
         options,
         guide: snapshot.coverage,

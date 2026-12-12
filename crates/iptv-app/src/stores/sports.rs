@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
 use iptv_core::sports::leagues::{EmptyRows, Schedule};
+use iptv_core::sports::profile::MatchupOrder;
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
@@ -42,6 +43,8 @@ pub(crate) struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub events: Vec<Event>,
+    /// Known participant order for the events in this snapshot.
+    pub matchup_orders: BTreeMap<EventKey, MatchupOrder>,
     pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
@@ -60,6 +63,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             events: Vec::new(),
+            matchup_orders: BTreeMap::new(),
             links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
