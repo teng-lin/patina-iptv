@@ -208,27 +208,28 @@ impl SportsStore {
         if only_guesses && guesses > 0 && !finished {
             rows.heading(Heading::NotSure);
         }
-        let initial =
-            if channels.is_empty() || (only_guesses && profile.prefer_guide_for_candidates) {
-                if channels.is_empty() {
-                    rows.note(tr(match GameNoun::for_league(&event.league.0) {
-                        GameNoun::Game => {
-                            "None of your channels lists this game. Your provider may not carry it."
-                        }
-                        GameNoun::Match => {
-                            "None of your channels lists this match. Your provider may not carry it."
-                        }
-                    }));
-                }
-                self.push_guide(&mut rows, &event);
-                Some(SportsItem::Guide)
-            } else if finished {
-                channels
-                    .first()
-                    .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
-            } else {
-                None
-            };
+        let initial = if channels.is_empty()
+            || (only_guesses && profile.prefer_guide_for_candidates)
+        {
+            if channels.is_empty() {
+                rows.note(tr(match GameNoun::for_league(&event.league.0) {
+                    GameNoun::Game => {
+                        "None of your channels lists this game. Your provider may not carry it."
+                    }
+                    GameNoun::Match => {
+                        "None of your channels lists this match. Your provider may not carry it."
+                    }
+                }));
+            }
+            self.push_guide(&mut rows, &event);
+            Some(SportsItem::Guide)
+        } else if finished {
+            channels
+                .first()
+                .map(|choice| SportsItem::FromKickoff(channel_id(&choice.option)))
+        } else {
+            None
+        };
         let first = channel_offset(channel_page, channels.len());
         for (position, choice) in channels.iter().enumerate().skip(first).take(CHANNEL_LIMIT) {
             if finished {
