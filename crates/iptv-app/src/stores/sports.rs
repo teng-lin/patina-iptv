@@ -639,7 +639,10 @@ impl SportsStore {
                 }
                 for choice in &mut current.options {
                     choice.start_over = false;
-                    if choice.option.status == WatchStatus::Confirmed {
+                    if matches!(
+                        choice.option.status,
+                        WatchStatus::Confirmed | WatchStatus::Possible
+                    ) {
                         choice.option.status = WatchStatus::Stale;
                     }
                 }
@@ -1331,7 +1334,13 @@ impl SportsStore {
                 run(Box::pin(async move {
                     let dismissed = dismiss(option).await;
                     if self.open.try_get() == Some(true) {
-                        if !dismissed {
+                        if dismissed {
+                            self.failed_game.update(|failed| {
+                                if failed.as_ref() == Some(&key) {
+                                    *failed = None;
+                                }
+                            });
+                        } else {
                             self.failed_game.set(Some(key));
                         }
                         self.reload();

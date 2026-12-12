@@ -53,9 +53,10 @@ FAKE_GH = """import json, sys
 number = int(sys.argv[3])
 if number == 404:
     sys.exit("synthetic gh failure")
-print(json.dumps({"number": number, "title": f"Synthetic PR {number}", "labels": [{"name": "synthetic"}],
-                  "body": "## Release note\\r\\n\\r\\nNone - tests only.\\r\\n" + "x" * 2000,
-                  "headRefName": f"feature/{number}", "url": f"https://example.invalid/pull/{number}"}))
+record = {"number": number, "title": f"Synthetic PR {number}", "labels": [{"name": "synthetic"}],
+          "body": "## Release note\\r\\n\\r\\nNone - tests only.\\r\\n" + "x" * 2000,
+          "headRefName": f"feature/{number}", "url": f"https://example.invalid/pull/{number}"}
+sys.stdout.buffer.write(json.dumps(record, ensure_ascii=False).encode("utf-8"))
 """
 
 
@@ -709,6 +710,27 @@ class Prepare(Fixture):
                                 env=environment)
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a release tag", result.stderr)
+
+    def test_release_notes_use_utf8_in_an_ascii_locale(self):
+        self.repo.squash(20, "Améliorer le guide généré")
+        fake = Path(self.temporary.name) / "bin"
+        fake.mkdir()
+        install_fake_gh(fake)
+        (fake / "fake_gh.py").write_text(FAKE_GH.replace("Synthetic PR", r"Synthetic \u00e9quipe"))
+        environment = {
+            **os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+            "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0",
+        }
+        script = self.repo.root / "tools/prepare-release.py"
+        for changelog in (BASE_CHANGELOG, BASE_CHANGELOG.replace("First release.", "Première version.")):
+            with self.subTest(changelog=changelog):
+                (self.repo.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+                result = subprocess.run([sys.executable, str(script)], env=environment,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                compact = Path(result.stdout.strip())
+                for artifact in (compact, compact.with_suffix(".full.json")):
+                    self.assertIn("Synthetic équipe", artifact.read_text(encoding="utf-8"))
 
     def test_release_ratchets_using_recent_master_artifact_after_the_floor_policy(self):
         policy = Path("tools/ci/coverage-floors.toml")
