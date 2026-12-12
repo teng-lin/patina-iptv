@@ -25,13 +25,19 @@ TiviMate.
 
 <p align="center"><sub>Full screen with the <a href="#the-play-bar">play bar</a></sub></p>
 
-![The channel list over full-screen video, with the program on air under each channel](docs/screenshots/channel-list.webp)
+![The channel list over full-screen video, with program information under each entry](docs/screenshots/channel-list.webp)
 
 <p align="center"><sub>The channel list over the video</sub></p>
 
-<sub>Screenshots: Patina 0.1.14 on Linux with a real playlist. Channel
-names, logos and programs belong to their owners, who have no affiliation
-with Patina.</sub>
+<sub>Captured on Linux with a curated M3U playlist of public-domain videos
+and a local XMLTV guide.
+The player shows <a href="https://oceanexplorer.noaa.gov/expedition-feature/okeanos-ex1903-logs-june28/">Ghostly Octopus</a>,
+courtesy of the NOAA Office of Ocean Exploration and Research, 2016 Hohonu
+Moana. Channel thumbnails come from NOAA Ocean Exploration
+(<a href="https://oceanexplorer.noaa.gov/expedition-feature/ex2503-yorktown-mission/">2025 Beyond the Blue</a>
+for the Yorktown image),
+<a href="https://svs.gsfc.nasa.gov/30771/">NASA</a> and the
+<a href="https://www.usgs.gov/observatories/hvo">USGS Hawaiian Volcano Observatory</a>.</sub>
 
 Patina provides no channels or content. You add the playlist or account
 your IPTV provider gave you.
@@ -92,9 +98,10 @@ same controls with OK or Menu.
 ![The play bar's buttons, numbered from left to right](docs/screenshots/play-bar-controls.webp)
 
 The top line names the channel and program, marks **LIVE**, shows the
-picture's resolution and frame rate, and names the next program. The buttons
-sit in three groups: sound, picture and browsing at the left edge, playback in
-the middle, and the program and the ways to watch it at the right edge.
+picture's resolution and frame rate, and shows the next program when the
+guide lists one. The buttons group sound, picture and browsing at the left
+edge, playback in the middle, and program information and viewing options at
+the right edge.
 
 | # | Button | What it does |
 | --- | --- | --- |
