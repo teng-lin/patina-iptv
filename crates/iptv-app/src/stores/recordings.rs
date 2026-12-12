@@ -91,7 +91,11 @@ pub(crate) trait RecordingsPort {
     fn retired_recording_schedules(&self) -> BoxFuture<Vec<RetiredSchedule>>;
     fn announce_retired_recordings(&self) -> BoxFuture<bool>;
     fn dismiss_retired_recording_schedules(&self) -> BoxFuture<Result<(), ()>>;
-    fn schedule_recording(&self, request: Request) -> BoxFuture<Result<(), Option<&'static str>>>;
+    fn schedule_recording(
+        &self,
+        request: Request,
+        airing: Option<iptv_core::recording::AiringTarget>,
+    ) -> BoxFuture<Result<(), Option<&'static str>>>;
     fn open_recording(&self, id: JobId) -> BoxFuture<Result<PlaySource, ()>>;
     fn delete_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>>;
     fn stop_recording(&self, id: JobId) -> BoxFuture<Result<(), ()>>;
@@ -118,9 +122,7 @@ pub(crate) struct RecordingsHooks {
     pub(crate) play_recording: Rc<dyn Fn(Job, PlaySource, u64)>,
     pub(crate) stop_playback: Rc<dyn Fn()>,
     pub(crate) return_to_player: Rc<dyn Fn()>,
-    pub(crate) focused_guide_origin: Rc<dyn Fn() -> Option<Origin>>,
     pub(crate) now_minute: Rc<dyn Fn() -> i32>,
-    pub(crate) is_fullscreen: Rc<dyn Fn() -> bool>,
     pub(crate) close_description: Rc<dyn Fn()>,
 }
 
@@ -375,30 +377,27 @@ impl RecordingsStore {
         })
     }
 
-    pub(crate) fn current(&self) {
-        if !untracked(|| self.port().record_now_capability()).offered() {
+    pub(crate) fn current(&self, target: Option<iptv_core::recording::AiringTarget>) {
+        let port = self.port();
+        if !port.has_workers() || !untracked(|| port.record_now_capability()).offered() {
             return;
         }
-        if (self.hooks().is_fullscreen)() {
-            self.toggle_current();
-            return;
-        }
-        let Some(origin) = (self.hooks().focused_guide_origin)() else {
+        let Some(target) = target else {
             self.open();
             return;
         };
-        let now = (self.hooks().now_minute)();
-        if !(self.available(origin.channel) && self.port().origin_is_live(origin, now)) {
+        if !(target.original.start..target.original.end).contains(&port.wall_unix()) {
             self.notices()
                 .notify(StoreNotice::OnlyProgramOnNowCanRecord);
             return;
         }
-        self.remember(origin);
-        self.start_origin(origin, true);
+        self.start_request(target.original.clone(), Some(target), Rc::new(|| true));
     }
 
     pub(crate) fn toggle_current(&self) {
-        if untracked(|| self.recording_control().1) {
+        if !untracked(|| self.port().record_now_capability()).offered()
+            || untracked(|| self.recording_control().1)
+        {
             return;
         }
         let Some((source, channel)) = self.playing_channel() else {
@@ -464,11 +463,23 @@ impl RecordingsStore {
                 })
             })
             .flatten();
-        let Some(mut request) = context.or_else(|| port.origin_request(origin).map(|(r, _)| r))
-        else {
+        let Some(request) = context.or_else(|| port.origin_request(origin).map(|(r, _)| r)) else {
             self.notices().notify(StoreNotice::ChooseAvailableChannel);
             return;
         };
+        self.start_request(request, None, current);
+    }
+
+    fn start_request(
+        &self,
+        mut request: Request,
+        airing: Option<iptv_core::recording::AiringTarget>,
+        current: Rc<dyn Fn() -> bool>,
+    ) {
+        let port = self.port();
+        if self.screen.with_untracked(|s| s.starting.is_some()) {
+            return;
+        }
         let now = port.wall_unix();
         if port.recording_snapshot().iter().any(|job| {
             job.source_current
@@ -490,7 +501,7 @@ impl RecordingsStore {
             Box::new(move || store.owner.is_live() && still_current()),
             Box::new(move || {
                 if store.owner.is_live() && current() {
-                    store.start(request);
+                    store.start(request, airing);
                 }
             }),
         );
@@ -545,7 +556,7 @@ impl RecordingsStore {
         self.screen.update(|s| s.remember_context(origin, request));
     }
 
-    fn start(&self, mut request: Request) {
+    fn start(&self, mut request: Request, airing: Option<iptv_core::recording::AiringTarget>) {
         if self.screen.with_untracked(|s| s.starting.is_some()) {
             return;
         }
@@ -562,7 +573,7 @@ impl RecordingsStore {
         let store = *self;
         let tasks = self.tasks();
         self.tasks().spawn(Box::pin(async move {
-            let result = port.schedule_recording(request).await;
+            let result = port.schedule_recording(request, airing).await;
             match &result {
                 Ok(()) => {
                     port.notify_start_notice();
@@ -1087,6 +1098,7 @@ mod tests {
         fn schedule_recording(
             &self,
             _request: Request,
+            _airing: Option<iptv_core::recording::AiringTarget>,
         ) -> BoxFuture<Result<(), Option<&'static str>>> {
             Box::pin(async { Ok(()) })
         }
@@ -1201,9 +1213,7 @@ mod tests {
                         .set(stopping.stopped_playback.get() + 1);
                 }),
                 return_to_player: Rc::new(|| {}),
-                focused_guide_origin: Rc::new(|| None),
                 now_minute: Rc::new(|| 0),
-                is_fullscreen: Rc::new(|| false),
                 close_description: Rc::new(|| {}),
             },
         )

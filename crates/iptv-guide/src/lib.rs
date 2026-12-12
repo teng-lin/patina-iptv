@@ -560,6 +560,48 @@ impl EpgSchedule {
         display - i64::from(self.epg_offset_minutes(channel)) * 60
     }
 
+    /// Preserve the second-resolution airing behind the minute-wide Guide cell.
+    pub fn recording_target(
+        &self,
+        channel: usize,
+        minute: i32,
+        gap_label: &str,
+    ) -> Option<iptv_core::recording::AiringTarget> {
+        use iptv_core::recording::{AiringTarget, Request};
+        let key = self.key(channel)?;
+        let authority = self.source_authority()?;
+        let program = self.program_at(channel, minute);
+        let offset = i64::from(self.epg_offset_minutes(channel)) * 60;
+        let probe = self.probe(channel, program);
+        let (start, end, listing) = self.channel_store(Some(key), probe, |guide| {
+            if let Some(item) = guide.program_at(key, probe) {
+                (
+                    item.start() + offset,
+                    item.stop() + offset,
+                    Some(item.title().to_owned()),
+                )
+            } else {
+                (self.unix(program.start), self.unix(program.end), None)
+            }
+        })?;
+        let title = listing
+            .as_deref()
+            .map(|s| iptv_epg::fold_superscripts(s).into_owned())
+            .unwrap_or_else(|| gap_label.into());
+        Some(AiringTarget {
+            original: Request {
+                source: authority.source(),
+                channel: key.as_str().into(),
+                channel_name: self.channel_name(channel),
+                title,
+                start,
+                end,
+            },
+            incarnation: authority.incarnation().into(),
+            listing,
+        })
+    }
+
     /// Checks a published listing against exact UTC evidence, without querying storage.
     /// A lazy page or placeholder cannot verify a viewing action.
     pub fn has_airing(&self, channel: usize, from: UnixTime, to: UnixTime, title: &str) -> bool {

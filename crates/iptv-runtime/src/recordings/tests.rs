@@ -1521,6 +1521,15 @@ async fn recording_admission_cannot_follow_a_reused_numeric_source() {
     let request = seed(&owner, "https://example.test/generated.ts").await;
     let admission = owner.recording_admission(&request).await.unwrap();
     let source = SourceId(request.source);
+    // A separate command was captured before the parental continuation.
+    let mut immediate = request.clone();
+    immediate.start = now() - 30;
+    immediate.end = now() + 120;
+    let captured = iptv_core::recording::AiringTarget {
+        original: immediate.clone(),
+        incarnation: admission.incarnation.clone(),
+        listing: None,
+    };
     owner.services().call(move |store| {
         let config = store.source(source)?.unwrap().source;
         store.delete_source(source)?;
@@ -1528,6 +1537,14 @@ async fn recording_admission_cannot_follow_a_reused_numeric_source() {
         let parsed = iptv_providers::m3u::parse_m3u("#EXTM3U\n#EXTINF:-1 tvg-id=\"generated\",Generated channel\nhttps://example.test/generated.ts\n");
         store.replace_catalog(source, &parsed.groups, &parsed.channels.items, &[], &[])
     }).await.unwrap();
+    let stale = owner
+        .schedule_capture(immediate, Some(captured))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        stale.recording_request_refusal(),
+        Some(iptv_core::recording::RequestRefusal::StaleAiring)
+    );
     assert!(
         owner
             .services()
@@ -1858,4 +1875,34 @@ fn an_active_reservation_prevents_idle_shutdown_before_it_claims_the_job() {
     state.lock().active.remove(&id);
     assert_eq!(state.request_idle_shutdown(), Some(1));
     assert!(state.execution().shutdown.is_canceled());
+}
+
+#[tokio::test]
+async fn a_missing_guide_listing_is_refused_at_the_accepting_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = owner(directory.path());
+    let mut request = seed(&owner, "https://example.test/generated.ts").await;
+    request.start = now() - 30;
+    request.end = now() + 120;
+    let source = SourceId(request.source);
+    let target = iptv_core::recording::AiringTarget {
+        original: request.clone(),
+        incarnation: owner
+            .services()
+            .read(move |s| s.source_incarnation(source))
+            .await
+            .unwrap(),
+        listing: Some(request.title.clone()),
+    };
+    request.start = now();
+    let err = owner
+        .schedule_capture(request, Some(target))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.recording_request_refusal(),
+        Some(iptv_core::recording::RequestRefusal::StaleAiring)
+    );
+    assert!(owner.recording_jobs().await.unwrap().is_empty());
+    assert!(owner.drain_services());
 }
