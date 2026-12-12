@@ -719,8 +719,7 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
             Pane::FixtureConsent(at) => Some(fixture_consent(store, kit, touch, size, at)),
             Pane::StartOver(option, at, _, matchup) => {
                 let live = option.clone();
-                let key = option.event.clone();
-                let from_start = key.clone();
+                let from_start = option.clone();
                 Some(
                     ui_kit::dialog_card_kit(kit, size, 540.0)
                         .test_id("sports-details")
@@ -742,9 +741,12 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     size,
                                     touch,
                                     move || {
-                                        crate::kit::sports_words::watch_from_start_label(
-                                            store.event(&from_start),
+                                        crate::kit::sports_words::StartWording::for_replay(
+                                            store.event(&from_start.event).as_ref(),
+                                            from_start.airing,
+                                            store.now(),
                                         )
+                                        .replay()
                                         .to_owned()
                                     },
                                     move || at == 0,

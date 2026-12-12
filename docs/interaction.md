@@ -362,9 +362,10 @@ use the guide's context menu.
   shows the next page and focuses its first channel. Each page shows at
   most three channels. **Previous channels** goes back one page. Closing
   the panel resets the list.
-- **Watch from kickoff** (**Watch from tip-off** for NBA) offers the
-  highest-ranked channel with catch-up and names it when a different
-  channel ranks first. An upcoming game's reminder and a finished game's
+- The replay action offers the highest-ranked channel with catch-up and names
+  it when a different channel ranks first. **Watch from kick-off** appears
+  when a match replay opens at kick-off. **Start from beginning** opens the
+  programme start. An upcoming game's reminder and a finished game's
   replay keep their usual initial focus.
   **More** offers **Record now** when the top channel can record, one
   **Add to Favorites** or **Remove from Favorites** action, and **Team
@@ -374,7 +375,8 @@ use the guide's context menu.
 - When no channel lists the game, the panel explains why and focuses
   **Look for it: <sport> on your channels at <time>**. It opens the guide
   at kickoff, or at the current time for a live game. The header names
-  the game, and the guide shows still-available listings for its sport.
+  the game and shows the guide's time. The guide shows still-available
+  listings for its sport, and Back reopens the game's Sports panel.
   If none match, the header explains when the guide shows all sports or
   when no sports listings are available. Playing a listing goes through the **Is this…?**
   question before it can count as confirmed. A covered empty row’s panel
@@ -692,6 +694,10 @@ The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
 playback and announcements keep scores hidden even when the hub shows them.
+Back from a replay started in Sports returns to its game. Back from the same
+programme opened through Live TV returns to the guide.
+A replay banner names kickoff when the archive opens there. If the archive
+opens at the programme start, the banner says **Watching from the start**.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. The shared mask keeps programme
 titles such as “News at 10-30” and “Darts: 6-4 Classic” and hides results such
@@ -772,15 +778,16 @@ original feed.
 
 Premier League candidate rows show the possible-channel count, the guide
 title and its start time before the game ends. **Look for it** is focused
-when there is no verified channel and opens the guide at the fixture start.
+when there is no verified channel.
 The verification card explains an early listing or a league-only title.
 **No, try <channel>** tries the remaining candidate channels, ranking channels
 that currently require a PIN last. Choosing one uses the guide's PIN path.
 The last **No** opens the shared menu with **Look for it** focused and
-**Live games** alongside it. **Not sure yet** keeps the game name in the
-verification tag. On the remote, OK shows the banner's verification shortcut
-and the next OK brings the card back. After **Yes**, the toast names the
-channel and how to forget the answer.
+**Live games** alongside it. Opening the guide closes the rejected feed.
+**Not sure yet** keeps the game name in the verification tag. On the remote,
+OK shows the banner's verification shortcut for live games and replays. The
+next OK brings the card back. After **Yes**, the toast names the channel and
+how to forget the answer.
 
 The answers live in the runtime (`Runtime::confirm_sports_channel`,
 `unconfirm_sports_channel`, `sports_channel_confirmed`), for this session; the

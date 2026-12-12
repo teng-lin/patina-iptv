@@ -716,7 +716,6 @@ pub const LEAGUES: &[League] = &[
             guide_candidate_suffixes: &["", "football", "soccer"],
             allow_named_guide_candidates: true,
             verified_failover: true,
-            anchor_live_guide_at_kickoff: true,
             show_match_guide_context: true,
             show_guide_candidate_count: true,
             prefer_guide_for_candidates: true,
@@ -1241,8 +1240,8 @@ mod tests {
                 profile.verified_failover, premier_league,
                 "{key} verified_failover"
             );
-            assert_eq!(
-                profile.anchor_live_guide_at_kickoff, premier_league,
+            assert!(
+                !profile.anchor_live_guide_at_kickoff,
                 "{key} anchor_live_guide_at_kickoff"
             );
             assert_eq!(
