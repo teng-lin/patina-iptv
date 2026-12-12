@@ -459,30 +459,6 @@ pub(crate) fn cancel_pending(ui: Owner) {
     }
 }
 
-/// A dismissed guide match no longer describes this channel's video.
-pub(crate) fn forget(ui: Owner, option: &WatchOption) {
-    let Some(watch) = state(ui) else { return };
-    let Some(store) = crate::root::sports::store(ui) else {
-        return;
-    };
-    let snapshot = store.snapshot();
-    let event = snapshot
-        .links
-        .projected(&option.event)
-        .unwrap_or(&option.event);
-    let matches = |game: &Game| {
-        game.option.channel == option.channel
-            && snapshot.links.projected(&game.event).unwrap_or(&game.event) == event
-    };
-    let current = untracked(|| on_screen_game(ui)).is_some_and(|(_, game)| matches(&game));
-    watch
-        .games
-        .update(|games| games.retain(|game| !matches(game)));
-    if current {
-        hide(ui);
-    }
-}
-
 /// Score-free Sports channel label for playback and notifications.
 pub(crate) fn channel_name(ui: Owner, option: &WatchOption) -> String {
     crate::kit::sports_words::score_safe_channel(&option.name, || {
