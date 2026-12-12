@@ -392,6 +392,47 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
     assert!(!app.screen().matches("id:menu-panel >> text:Draw").unwrap());
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for(score));
+    for (idiom, viewport) in [
+        (Idiom::Tv, Size::new(px(960.0), px(540.0))),
+        (Idiom::Pad, Size::new(px(580.0), px(900.0))),
+    ] {
+        step(app.set_viewport(viewport));
+        for font_scale in [1.0, 1.3] {
+            step(app.set_environment("score layout", |env| {
+                env.idiom = idiom;
+                env.font_scale = font_scale;
+            }));
+            let screen = app.screen();
+            let id = screen.id("id:menu-game-score").unwrap();
+            let line = screen
+                .layout_nodes()
+                .into_iter()
+                .find(|node| node.id == id)
+                .unwrap()
+                .text
+                .unwrap();
+            let font = nsh_core::ApproxTextEngine;
+            use nsh_core::TextEngine;
+            let measured = font.measure(&font.prepare(&line.text), Some(line.content.size.width));
+            assert_eq!(line.text.max_lines, 0, "{idiom:?} {font_scale}");
+            assert!(
+                measured.height <= line.content.size.height,
+                "{idiom:?} {font_scale}"
+            );
+            assert!(
+                !screen
+                    .layout("id:menu-game-score")
+                    .unwrap()
+                    .unwrap()
+                    .clipped
+            );
+        }
+    }
+    step(app.set_environment("restore TV text scale", |env| {
+        env.idiom = Idiom::Tv;
+        env.font_scale = 1.0;
+    }));
+    step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
     step(app.press("id:menu-panel >> role:menuitem[/^Hide the score/]"));
     step(app.wait_for_gone(score, WAIT));
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
