@@ -2374,3 +2374,69 @@ fn a_finished_game_without_archive_has_no_guide_route() {
         },
     );
 }
+
+#[test]
+fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
+    let locked = Rc::new(Cell::new(false));
+    let allowed = Rc::clone(&locked);
+    let plays = Rc::new(Cell::new(0));
+    let played = Rc::clone(&plays);
+    with_store(
+        Hooks {
+            cup_channel_available: Rc::new(move |channel| {
+                channel.channel != "generated-cup-main" || !allowed.get()
+            }),
+            watch_cup: Rc::new(move |_| played.set(played.get() + 1)),
+            ..Hooks::default()
+        },
+        |store| {
+            let league = LeagueKey("premier-league".into());
+            let club = matchday_club(&league);
+            let cup = |id, name, start| iptv_runtime::sports::GuideCupAiring {
+                competition: "County Shield",
+                title: "County Shield: Thornwick United v Pennyford Town".into(),
+                channel: Identity {
+                    source: 1,
+                    incarnation: "generated-lineup".into(),
+                    channel: id,
+                },
+                channel_name: name,
+                airing: interval(start, 3_600),
+            };
+            store.configure_fixtures(true, true);
+            store.publish(Some(Snapshot {
+                directory: [(league, vec![club.clone()])].into(),
+                cup_airings: [(
+                    club.key.clone(),
+                    vec![
+                        cup("generated-cup-main".into(), "Generated Cup 1".into(), -400),
+                        cup("generated-cup-alt".into(), "Generated Cup 2".into(), 400),
+                    ],
+                )]
+                .into(),
+                follows: SportsFollows {
+                    teams: [club.key].into(),
+                    ..SportsFollows::default()
+                },
+                ..Snapshot::default()
+            }));
+            let absence = store.absences(&GroupKey::Today).remove(0);
+            assert!(
+                store
+                    .absence_text(&absence)
+                    .cup
+                    .unwrap()
+                    .0
+                    .contains("Generated Cup 1")
+            );
+            store.close();
+            locked.set(true);
+            store.show(true);
+            let (text, playable) = store.absence_text(&absence).cup.unwrap();
+            assert!(text.contains("Generated Cup 2"), "{text}");
+            assert!(!playable);
+            store.play_cup(&absence);
+            assert_eq!(plays.get(), 0);
+        },
+    );
+}

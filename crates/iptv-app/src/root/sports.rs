@@ -393,6 +393,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let fixture_runtime = Rc::clone(&runtime);
     let reminder_runtime = Rc::clone(&runtime);
     let delivery_runtime = Rc::clone(&runtime);
+    let cup_runtime = Rc::clone(&runtime);
     let hooks = Hooks {
         fixture_directory: iptv_core::sports::leagues::LEAGUES
             .iter()
@@ -680,6 +681,25 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         }),
         organization: None,
         watch_cup: Rc::new(move |cup| crate::root::sports_watch::watch_club_listing(ui, cup)),
+        cup_channel_available: Rc::new(move |channel| {
+            let _ = crate::root::shared::data_version(ui);
+            let schedule = cup_runtime.schedule();
+            let identity = iptv_search::ChannelId::in_source(
+                channel.source,
+                &channel.incarnation,
+                &channel.channel,
+            );
+            cup_runtime
+                .resolve_search_channel(&identity, &*schedule)
+                .is_some_and(|row| {
+                    !schedule.channel_hidden(row)
+                        && schedule.channel_block(row) == iptv_core::organization::Block::None
+                })
+                && cup_runtime.parental_allowed(&iptv_core::parental::Target::live(
+                    channel.source,
+                    &channel.channel,
+                ))
+        }),
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
         }),

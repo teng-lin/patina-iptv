@@ -324,6 +324,7 @@ pub(crate) struct Hooks {
     /// Watches a channel full screen at once, from a panel's row.
     pub watch: Rc<dyn Fn(WatchOption, PlaybackIntent)>,
     pub watch_cup: Rc<dyn Fn(GuideCupAiring)>,
+    pub cup_channel_available: Rc<dyn Fn(&iptv_core::live::Identity) -> bool>,
     /// Opens a Sports panel as the context menu.
     pub open_panel: Rc<dyn Fn(Panel)>,
     /// Closes a Sports panel the context menu shows.
@@ -370,6 +371,7 @@ impl Default for Hooks {
             fullscreen: Rc::new(|| {}),
             watch: Rc::new(|_, _| {}),
             watch_cup: Rc::new(|_| {}),
+            cup_channel_available: Rc::new(|_| true),
             open_panel: Rc::new(|_| {}),
             close_panel: Rc::new(|| {}),
             agenda: || false,
@@ -1926,6 +1928,10 @@ impl SportsStore {
                 .get(&absence.team.key)?
                 .iter()
                 .filter(|cup| cup.airing.end() > self.now() && cup.airing.overlaps(week))
+                .filter(|cup| {
+                    self.hooks
+                        .with(|hooks| (hooks.cup_channel_available)(&cup.channel))
+                })
                 .min_by_key(|cup| cup.airing.start())
                 .cloned()
         })
