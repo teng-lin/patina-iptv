@@ -2702,6 +2702,7 @@ fn status_fixture(
                 key: TeamKey(key.into()),
                 name: name.into(),
                 initials: String::new(),
+                short_name: None,
             })
             .collect(),
             interval: Some(interval),
