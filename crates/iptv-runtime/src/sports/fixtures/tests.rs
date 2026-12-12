@@ -194,6 +194,8 @@ fn generated_home_first_finals_keep_scores_and_teams_aligned() {
     let mut result = fixture("generated-result", NOW + 1, Some(1));
     let competition = &mut result["competitions"][0];
     competition["status"]["type"] = json!({"state": "post", "completed": true});
+    competition["competitors"][0]["team"]["shortDisplayName"] = json!("Lake City");
+    competition["competitors"][1]["team"]["shortDisplayName"] = json!("Northport");
     competition["competitors"].as_array_mut().unwrap().reverse();
     let batch = parse_scoreboard(&json_board(vec![result], false), &scope).unwrap();
     let record = &batch.records[0];
@@ -201,6 +203,14 @@ fn generated_home_first_finals_keep_scores_and_teams_aligned() {
     assert_eq!(record.roles, [Role::Home, Role::Away]);
     assert_eq!(record.event.participants[0].name, "Generated Lake City");
     assert_eq!(record.event.participants[1].name, "Generated Northport");
+    assert_eq!(
+        record.event.participants[0].short_name.as_deref(),
+        Some("Lake City")
+    );
+    assert_eq!(
+        record.event.participants[1].short_name.as_deref(),
+        Some("Northport")
+    );
     assert_eq!(record.event.scores, Some([3, 1]));
     assert!(
         record.matchup_names[0]

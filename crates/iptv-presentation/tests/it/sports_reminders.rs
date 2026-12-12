@@ -132,6 +132,7 @@ fn event() -> Event {
                 key: TeamKey(name.into()),
                 name: name.into(),
                 initials: initials.into(),
+                short_name: None,
             })
             .to_vec(),
         interval: Interval::new(100, 140),

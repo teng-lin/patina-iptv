@@ -501,6 +501,7 @@ mod tests {
                     key: TeamKey(format!("{}:{}", league.0, name.to_lowercase())),
                     name: name.to_owned(),
                     initials: code.to_owned(),
+                    short_name: None,
                 };
                 let idle = make_team("Cedar", "CE");
                 let opponent = make_team("Harbor", "HA");
@@ -563,6 +564,7 @@ mod tests {
                     key: TeamKey(format!("nfl:{}", name.to_lowercase())),
                     name: name.into(),
                     initials: name[..2].to_uppercase(),
+                    short_name: None,
                 })
                 .collect();
             store.publish(Some(Snapshot {

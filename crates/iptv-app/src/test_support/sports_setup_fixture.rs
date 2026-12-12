@@ -89,6 +89,7 @@ fn fixture(
                     key: TeamKey(format!("{league}/{slug}")),
                     name: name.to_owned(),
                     initials: initials.to_owned(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(start, start + 2 * 3600),

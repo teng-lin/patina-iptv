@@ -311,6 +311,7 @@ mod tests {
                 key: TeamKey(key.into()),
                 name: name.into(),
                 initials: initials.into(),
+                short_name: None,
             })
             .collect(),
             interval: None,
@@ -359,6 +360,7 @@ mod tests {
                 key: TeamKey(key.into()),
                 name: name.into(),
                 initials: String::new(),
+                short_name: None,
             })
             .to_vec(),
             interval: None,

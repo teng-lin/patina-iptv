@@ -1653,6 +1653,7 @@ mod tests {
                         key: TeamKey(format!("{league}:{}", iptv_search::fold(name))),
                         name: name.into(),
                         initials: String::new(),
+                        short_name: None,
                     })
                     .into(),
                 interval: Interval::new(KICKOFF, KICKOFF + 3_600),

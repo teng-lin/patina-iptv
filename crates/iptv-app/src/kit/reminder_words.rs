@@ -40,30 +40,48 @@ pub(crate) fn saved(
 }
 
 pub(crate) fn matchup(event: &Event, roles: &[VenueRole]) -> String {
+    const NAME_BUDGET: usize = 24;
+
     let matched = event.matchup(roles);
     let Some(pair) = matched.pair() else {
         return sports_words::sport_title(event);
     };
-    let names = pair.map(|side| side.team.name.as_str());
-    let [first, second] = if names.iter().map(|name| name.chars().count()).sum::<usize>() <= 24 {
-        names.map(str::to_owned)
-    } else {
-        pair.map(|side| {
-            let team = side.team;
-            let initials = team.initials.trim();
-            if initials.is_empty() {
-                team.name
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(10)
-                    .collect()
-            } else {
-                initials.chars().take(6).collect::<String>().to_uppercase()
-            }
-        })
+    let full = pair.map(|side| side.team.name.trim());
+    let short = pair.map(|side| {
+        side.team
+            .short_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(side.team.name.trim())
+    });
+    let fits = |names: [&str; 2]| {
+        names.iter().map(|name| name.chars().count()).sum::<usize>() <= NAME_BUDGET
     };
+    if fits(full) {
+        return full.join(" – ");
+    }
+    if short[0] != short[1] && fits(short) {
+        return short.join(" – ");
+    }
+    let [first, second]: [String; 2] = [0, 1].map(|index| {
+        let initials = pair[index].team.initials.trim();
+        if initials.is_empty() {
+            short[index]
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(10)
+                .collect()
+        } else {
+            initials
+                .chars()
+                .flat_map(char::to_uppercase)
+                .take(6)
+                .collect()
+        }
+    });
     format!("{first} – {second}")
 }
 
@@ -93,23 +111,31 @@ mod tests {
     }
 
     #[test]
-    fn a_long_matchup_fits_in_a_notification_title() {
-        let team = |name: &str, code: &str| Team {
+    fn reminder_title_prefers_full_then_short_names_then_codes() {
+        let team = |name: &str, short: &str, code: &str| Team {
             key: TeamKey(code.to_owned()),
             name: name.to_owned(),
             initials: code.to_owned(),
+            short_name: Some(short.to_owned()),
         };
-        let event = Event {
+        let mut event = Event {
             key: EventKey("generated-matchup".to_owned()),
-            league: LeagueKey("nba".to_owned()),
+            league: LeagueKey("nfl".to_owned()),
             participants: vec![
-                team("West Tanglewood and Briar County Current", "aBCC"),
-                team("Upper Great Marsh Commonwealth Defenders", "GMCD"),
+                team("Crest Valley Regional Wolverines", "Wolverines", "CVRW"),
+                team("Stone River Northwestern Rangers", "Rangers", "SRNR"),
             ],
             interval: None,
             status: EventStatus::Scheduled,
             scores: Some([20, 26]),
         };
-        assert_eq!(matchup(&event, &[]), "ABCC – GMCD");
+        assert_eq!(matchup(&event, &[]), "Wolverines – Rangers");
+
+        event.participants[0].short_name = Some("Crest Valley Wolverines".to_owned());
+        assert_eq!(matchup(&event, &[]), "CVRW – SRNR");
+
+        event.participants[0].name = "Crest Valley".to_owned();
+        event.participants[1].name = "Stone River".to_owned();
+        assert_eq!(matchup(&event, &[]), "Crest Valley – Stone River");
     }
 }

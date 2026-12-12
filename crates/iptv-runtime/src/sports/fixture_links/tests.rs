@@ -19,6 +19,7 @@ fn team(key: &str) -> Team {
         key: TeamKey(key.into()),
         name: key.into(),
         initials: String::new(),
+        short_name: None,
     }
 }
 

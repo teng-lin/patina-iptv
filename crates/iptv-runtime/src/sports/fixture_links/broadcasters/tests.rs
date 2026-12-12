@@ -22,6 +22,7 @@ fn fixture(id: &str, start: i64) -> fixtures::FixtureRecord {
                     key: TeamKey(name.into()),
                     name: name.into(),
                     initials: String::new(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(start, start + 7_200),

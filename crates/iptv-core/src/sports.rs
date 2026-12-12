@@ -116,6 +116,9 @@ pub struct Team {
     pub name: String,
     /// Text mark used when approved artwork is unavailable.
     pub initials: String,
+    /// Short display name supplied by the roster or fixture provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<String>,
 }
 
 /// A valid, non-empty half-open interval of Unix seconds.

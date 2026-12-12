@@ -176,6 +176,7 @@ fn team_value(league: &League, entry: TeamEntry) -> Team {
         key: namespace.key(league.key, entry.key),
         name: entry.name.to_owned(),
         initials: entry.initials.to_owned(),
+        short_name: None,
     }
 }
 

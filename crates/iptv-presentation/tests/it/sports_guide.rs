@@ -199,6 +199,7 @@ fn fixture(key: &str, (start, end): (i64, i64), teams: [&str; 2]) -> Event {
                 key: TeamKey(name.into()),
                 name: name.into(),
                 initials: name.chars().take(2).collect(),
+                short_name: None,
             })
             .to_vec(),
         interval: Some(minutes(start, end)),
