@@ -691,6 +691,8 @@ The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
 playback and announcements keep scores hidden even when the hub shows them.
+Back from a replay started in Sports returns to its game. Back from the same
+programme opened through Live TV returns to the guide.
 A channel name containing a score uses a channel label, and the info card and
 play bar skip a score-bearing Next listing. The shared mask keeps programme
 titles such as “News at 10-30” and “Darts: 6-4 Classic” and hides results such

@@ -332,16 +332,11 @@ fn settle(ui: Owner, watch: Watch, start: MainStart) {
         commit(ui, watch, pending);
     } else {
         watch.replay.update(|replay| {
-            if let Some((session, game)) = replay
-                && *session != start.session
+            if replay
+                .as_ref()
+                .is_some_and(|(session, _)| *session != start.session)
             {
-                if game.option.channel == start.channel
-                    && replay_start(ui) == Some(game.option.airing.start())
-                {
-                    *session = start.session;
-                } else {
-                    *replay = None;
-                }
+                *replay = None;
             }
         });
     }
@@ -748,14 +743,31 @@ fn replay_start(ui: Owner) -> Option<i64> {
 }
 
 fn replay_game(ui: Owner) -> Option<Game> {
-    let kickoff = replay_start(ui)?;
-    let start = main_start(ui)?;
+    let start = main_start(ui).filter(|start| !start.live)?;
     state(ui)?.replay.with(|replay| {
         let (session, game) = replay.as_ref()?;
-        (game.option.channel == start.channel
-            && (*session == start.session || game.option.airing.start() == kickoff))
-            .then(|| game.clone())
+        (*session == start.session && game.option.channel == start.channel).then(|| game.clone())
     })
+}
+
+/// Archive seeks reopen the same replay at a new offset and create a native session.
+pub(crate) fn seek_replay(ui: Owner, seek: impl FnOnce()) {
+    batch(|| {
+        let previous = crate::playback::player::main_session(ui);
+        seek();
+        if let Some(watch) = state(ui)
+            && let Some(session) = crate::playback::player::main_session(ui)
+            && previous != Some(session)
+        {
+            watch.replay.update(|replay| {
+                if let Some((owner, _)) = replay
+                    && Some(*owner) == previous
+                {
+                    *owner = session;
+                }
+            });
+        }
+    });
 }
 
 /// Score-free fallbacks for the Sports archive selected on the main player.

@@ -267,6 +267,48 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
 }
 
 #[test]
+fn an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, true);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    step(app.press("id:sports-start-over >> role:button[Watch from tip-off]"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+    step(app.back());
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    // Open the very same airing through Live TV's programme menu.
+    step(app.press_key("home"));
+    let listing = "id:guide-row >> role:cell[/Northport vs Lake City/]";
+    step(app.wait_for(listing));
+    step(app.long_press(listing));
+    step(app.press("role:menuitem[More options]"));
+    step(app.press("role:menuitem[Play from the beginning]"));
+    wait_open(app, before + 1);
+    step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+    step(app.back());
+    step(app.wait_for_gone("id:player-card", WAIT));
+    step(app.back());
+    step(app.wait_for(listing));
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
+}
+
+#[test]
 fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(
