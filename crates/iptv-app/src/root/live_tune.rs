@@ -12,7 +12,9 @@ use iptv_core::parental::Target;
 use iptv_runtime::Runtime;
 use iptv_runtime::model::{LiveViewingCapacity, SourceId};
 use iptv_runtime::parental::{VerifiedGrant, ViewingAdmission};
-use nsh_core::prelude::{Owner, Stored, provide_context, set_interval, stored, use_context};
+use nsh_core::prelude::{
+    Owner, Stored, provide_context, set_interval, stored, untracked, use_context,
+};
 
 use crate::Playback;
 use crate::stores::window::WindowSet;
@@ -123,6 +125,19 @@ pub(crate) fn watch_focused(ui: nsh_core::prelude::Owner) {
     // A player window plays live only: a past program shows its details.
     if surface != 0 && selection == crate::guide::ProgramSelection::Replay {
         selection = crate::guide::ProgramSelection::Unavailable;
+    }
+    if crate::root::guide::store(ui)
+        .is_some_and(|store| untracked(|| store.facts().game_guide).is_some())
+    {
+        use crate::guide::ProgramSelection::{AlreadyLive, Live, Replay, Unavailable};
+        if matches!(selection, Live | AlreadyLive | Replay) {
+            if let Some(option) = crate::guide::lists::game_guide_option(ui, channel, program) {
+                let archive = (selection == Replay).then_some(program);
+                crate::root::sports_watch::watch_guide_listing(ui, option, channel, archive);
+                return;
+            }
+            selection = Unavailable;
+        }
     }
     if selection == crate::guide::ProgramSelection::AlreadyLive
         && let Some(epoch) = LiveTuneEpoch::of(ui)

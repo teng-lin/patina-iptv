@@ -184,6 +184,33 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
     let chip = "id:sports-edge-chip";
     let screen = app.screen();
     assert!(screen.matches(chip).unwrap());
+    assert!(screen.matches("id:sports-edge-chip >> text:›").unwrap());
+    let nodes = screen.layout_nodes();
+    let chips = nodes
+        .iter()
+        .filter(|node| !node.hidden && node.test_id.as_deref() == Some("sports-edge-chip"));
+    let mut same_lane = 0;
+    for chip in chips {
+        for game in nodes.iter().filter(|node| {
+            !node.hidden
+                && node.test_id.as_deref() == Some("sports-game")
+                && (node.bounds.origin.y.0 - chip.bounds.origin.y.0).abs() < 2.0
+        }) {
+            same_lane += 1;
+            assert!(
+                game.bounds.origin.x + game.bounds.size.width <= chip.bounds.origin.x
+                    || chip.bounds.origin.x + chip.bounds.size.width <= game.bounds.origin.x,
+                "the arrow and visible game must have separate boxes: {:?} and {:?}",
+                chip.bounds,
+                game.bounds,
+            );
+        }
+    }
+    assert!(
+        same_lane > 0,
+        "the fixture needs an arrow beside a visible game"
+    );
+
     assert!(
         screen
             .matches("role:button[/^Northport – Summit · /]")
@@ -205,6 +232,40 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
                 .unwrap()
         }),
     );
+}
+
+#[test]
+fn the_game_panel_scrolling_area_ends_above_its_footer_at_both_text_sizes() {
+    let Some(_home) = isolated!() else { return };
+    for font_scale in [1.0, 1.3] {
+        let mut config = EngineConfig {
+            viewport: Size::new(px(960.0), px(540.0)),
+            ..EngineConfig::new(iptv_app::mount_page_state("sports-guide-details").unwrap())
+        };
+        config.environment.idiom = Idiom::Tv;
+        config.environment.os = Os::Android;
+        config.environment.font_scale = font_scale;
+        let mut app = Headless::start_controlled(config).unwrap();
+        let score = "role:menuitem[/^Show the score/]";
+        for _ in 0..8 {
+            if app
+                .screen()
+                .accessibility_state(score)
+                .is_ok_and(|state| state.selected)
+            {
+                break;
+            }
+            step(app.press_key("down"));
+        }
+        let screen = app.screen();
+        assert!(screen.accessibility_state(score).unwrap().selected);
+        let row = screen.layout(score).unwrap().unwrap();
+        let viewport = screen.layout("id:menu-scroll-viewport").unwrap().unwrap();
+        let hint = screen.layout("id:menu-hint").unwrap().unwrap();
+        assert!(!row.hidden && !row.clipped && !hint.hidden);
+        assert!(row.bounds.origin.y + row.bounds.size.height <= hint.bounds.origin.y);
+        assert!(viewport.bounds.origin.y + viewport.bounds.size.height <= hint.bounds.origin.y);
+    }
 }
 
 #[test]
@@ -492,7 +553,7 @@ fn the_compact_rail_reveals_remote_focus_and_team_options_preserve_game_details(
     step(app.press_key("right"));
     step(app.press(options));
     wait_text(&mut app, "menu-title", "Northport – Summit");
-    let team = "id:menu-panel >> role:menuitem[More options for Northport]";
+    let team = "id:menu-panel >> role:menuitem[Team options]";
     step(app.press(team));
     let hide = "id:menu-panel >> role:menuitem[Hide team]";
     step(app.wait_for(hide));

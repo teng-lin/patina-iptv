@@ -437,9 +437,9 @@ impl PlayBarCoord {
 
     fn details(self) {
         // A game's details are its panel: where else it shows, the score,
-        // and "Not this game on …" to take back a Yes.
-        if let Some(game) = untracked(|| crate::root::sports_watch::on_screen(self.0))
-            && crate::root::sports::open_game_panel(self.0, &game.event)
+        // and the channel's options to take back a Yes.
+        if let Some(event) = untracked(|| crate::root::sports_watch::details_event(self.0))
+            && crate::root::sports::open_game_panel(self.0, &event)
         {
             hide(self.0);
             return;

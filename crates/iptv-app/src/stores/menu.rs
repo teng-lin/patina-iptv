@@ -59,12 +59,22 @@ pub(crate) struct MenuPanelView {
     pub(crate) fixed_heading: Option<String>,
     /// A smaller line above the heading (a game's league).
     pub(crate) kicker: Option<String>,
+    pub(crate) state: Option<String>,
+    pub(crate) score: Option<String>,
     pub(crate) focus: Option<usize>,
+    pub(crate) channel_page: usize,
     pub(crate) rows: Vec<MenuRowView>,
     /// What OK does on the focused row, shown with a remote.
     pub(crate) hint: Option<String>,
     /// A visible Back for touch and pointer.
     pub(crate) back: bool,
+}
+
+pub(crate) struct MenuActivation(bool);
+
+impl MenuActivation {
+    pub(crate) const SELECT: Self = Self(false);
+    pub(crate) const CONTEXT: Self = Self(true);
 }
 
 /// A panel row's text, found by the row it belongs to.
@@ -1153,11 +1163,7 @@ impl MenuStore {
             return false;
         };
         self.description.set(None);
-        let mut menu = Menu::new(
-            rows.rows.into_iter().map(|(row, _)| row).collect(),
-            Target::Sports(panel),
-            ListId::All,
-        );
+        let mut menu = sports_menu(panel, rows);
         menu.playing_context = playing_context;
         self.show_menu(menu);
         true
@@ -1306,11 +1312,16 @@ impl MenuStore {
             }),
             Action::Select => {
                 if let Some(item) = self.menu.with(|m| m.as_ref().and_then(|m| m.focused())) {
-                    self.perform(item);
+                    self.perform(item, MenuActivation::SELECT);
                 }
             }
             Action::Back => self.back(),
-            Action::ShowMenu => self.close(),
+            Action::ShowMenu => {
+                if !self.context_focused() {
+                    self.close();
+                }
+            }
+
             Action::ShowInfo | Action::ShowDetails
                 if matches!(self.sports_panel(), Some((Panel::Game { .. }, true))) =>
             {
@@ -1318,6 +1329,60 @@ impl MenuStore {
             }
             _ => {}
         }
+    }
+
+    fn channel_answer(&self, menu: &Menu, item: MenuItem) -> Option<Panel> {
+        let Target::Sports(panel @ Panel::Game { event, .. }) = &menu.target else {
+            return None;
+        };
+        let MenuItem::Sports(
+            SportsItem::Watch(channel)
+            | SportsItem::Switch(channel)
+            | SportsItem::ChannelInfo(channel),
+        ) = item
+        else {
+            return None;
+        };
+        let row = Row::Action {
+            item,
+            enabled: true,
+        };
+        if !menu.rows.contains(&row) {
+            return None;
+        }
+        let source = (self.hooks().sports_rows)(panel)?;
+        (panel_line(&source, &row)?.tag == Some(PanelTag::Confirmed)).then(|| {
+            Panel::ChannelAnswer {
+                event: event.clone(),
+                channel,
+            }
+        })
+    }
+
+    fn context_focused(&self) -> bool {
+        let item = self
+            .menu
+            .with_untracked(|menu| menu.as_ref().and_then(Menu::focused));
+        item.is_some_and(|item| self.row_context(item))
+    }
+
+    fn row_context(&self, item: MenuItem) -> bool {
+        self.sync_rows();
+        let Some(mut parent) = self.menu.get_untracked() else {
+            return false;
+        };
+        let Some(panel) = self.channel_answer(&parent, item) else {
+            return false;
+        };
+        let Some(rows) = (self.hooks().sports_rows)(&panel) else {
+            return false;
+        };
+        parent.focus_on(item);
+        let mut menu = sports_menu(panel, rows);
+        menu.playing_context = parent.playing_context;
+        menu.parent = Some(Box::new(parent));
+        self.show_menu(menu);
+        true
     }
 
     pub(crate) fn record_description(&self) {
@@ -1427,7 +1492,10 @@ impl MenuStore {
                     open: false,
                     fixed_heading: None,
                     kicker: None,
+                    state: None,
+                    score: None,
                     focus: None,
+                    channel_page: 0,
                     rows: Vec::new(),
                     hint: None,
                     back: false,
@@ -1553,7 +1621,10 @@ impl MenuStore {
                 open: true,
                 fixed_heading,
                 kicker: None,
+                state: None,
+                score: None,
                 focus: Some(menu.focus),
+                channel_page: 0,
                 rows,
                 hint: None,
                 back: false,
@@ -1612,7 +1683,13 @@ impl MenuStore {
             open: true,
             fixed_heading: Some(source.title),
             kicker: (!source.kicker.is_empty()).then_some(source.kicker),
+            state: source.state,
+            score: source.score,
             focus: Some(menu.focus),
+            channel_page: match panel {
+                Panel::Game { channel_page, .. } => *channel_page,
+                _ => 0,
+            },
             rows,
             hint: Some(hint),
             back: true,
@@ -1642,7 +1719,11 @@ impl MenuStore {
         })
     }
 
-    pub(crate) fn perform(&self, item: MenuItem) {
+    pub(crate) fn perform(&self, item: MenuItem, activation: MenuActivation) {
+        if activation.0 {
+            self.row_context(item);
+            return;
+        }
         self.sync_rows();
         if let Some((panel, _)) = self.sports_panel() {
             self.perform_sports(panel, item);
@@ -1793,16 +1874,34 @@ impl MenuStore {
         match (self.hooks().sports_choose)(&panel, choice) {
             PanelOutcome::Close => self.close_silent(),
             PanelOutcome::Stay => self.sync_rows(),
-            PanelOutcome::Back => self.back(),
+            PanelOutcome::Back => {
+                if let Some(parent) = parent.and_then(|menu| menu.parent) {
+                    if let Some(parent) = self.refresh_menu(*parent) {
+                        self.show_menu(parent);
+                    } else {
+                        self.close_silent();
+                    }
+                } else {
+                    self.back();
+                }
+            }
+            PanelOutcome::ChangeChannelPage(next, first) => {
+                if let Some(rows) = (self.hooks().sports_rows)(&next)
+                    && let Some(mut menu) = parent
+                {
+                    menu.target = Target::Sports(next);
+                    menu.replace_rows(rows.rows.into_iter().map(|(row, _)| row).collect());
+                    if let Some(first) = first {
+                        menu.focus_on(MenuItem::Sports(first));
+                    }
+                    self.menu.set(Some(menu));
+                }
+            }
             PanelOutcome::Open(next) => {
                 let Some(rows) = (self.hooks().sports_rows)(&next) else {
                     return;
                 };
-                let mut menu = Menu::new(
-                    rows.rows.into_iter().map(|(row, _)| row).collect(),
-                    Target::Sports(next),
-                    ListId::All,
-                );
+                let mut menu = sports_menu(next, rows);
                 menu.parent = parent.map(Box::new);
                 self.show_menu(menu);
             }
@@ -2171,6 +2270,18 @@ impl MenuStore {
             mode,
         });
     }
+}
+
+fn sports_menu(panel: Panel, rows: PanelRows) -> Menu {
+    let mut menu = Menu::new(
+        rows.rows.into_iter().map(|(row, _)| row).collect(),
+        Target::Sports(panel),
+        ListId::All,
+    );
+    if let Some(initial) = rows.initial {
+        menu.focus_on(MenuItem::Sports(initial));
+    }
+    menu
 }
 
 fn remove_shifted_parent(menu: &mut Menu, shifted: &impl Fn(&Menu) -> bool) -> bool {

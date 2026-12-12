@@ -662,6 +662,47 @@ pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
             .is_some_and(|candidate| title_league(candidate).is_some())
 }
 
+/// Sport evidence for the guide filter. It does not identify a matchup.
+pub(super) fn listing_sports(title: &str, category: &str) -> [Option<&'static str>; 2] {
+    fn sport(league: GuideLeague) -> Option<&'static str> {
+        match league {
+            GuideLeague::CollegeBasketball => Some("basketball"),
+            GuideLeague::Competition(league) => match league.matchup.guide_scope {
+                GuideLeagueScope::Sport(sport) => Some(sport),
+                _ => league.espn.map(|espn| espn.sport),
+            },
+        }
+    }
+
+    fn named(text: &str) -> Option<&'static str> {
+        [
+            "basketball",
+            "soccer",
+            "football",
+            "baseball",
+            "hockey",
+            "golf",
+            "tennis",
+            "racing",
+        ]
+        .into_iter()
+        .find(|name| has_phrase(text, name))
+    }
+
+    let title = iptv_search::fold(title);
+    let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
+    let title = strip_new_league_prefix(title, &COMPATIBILITY_GRAMMAR);
+    let category = iptv_search::fold(category);
+    [
+        title_league(title)
+            .and_then(|(league, _)| sport(league))
+            .or_else(|| named(title)),
+        category_league(&category)
+            .and_then(sport)
+            .or_else(|| named(&category)),
+    ]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Gender {
     Women,

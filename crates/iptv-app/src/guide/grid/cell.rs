@@ -47,7 +47,16 @@ pub(super) fn cell(
     now: Memo<i32>,
     (pan, size): (Pan, Scale),
 ) -> impl IntoElement {
-    let program = move || programs.with(|ps| ps.get(i).copied());
+    let program = move || {
+        let program = programs.with(|ps| ps.get(i).copied())?;
+        if store.facts().game_guide.is_some() {
+            let channel = channel.get()?;
+            if !(store.hooks().game_guide_includes)(channel, program) {
+                return None;
+            }
+        }
+        Some(program)
+    };
     let empty = move || program().is_none() || channel.get().is_none();
     let geometry = move || {
         program().map_or((0.0, 0.0), |p: Program| {
