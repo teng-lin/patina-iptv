@@ -13,9 +13,12 @@ pub(crate) fn install(runtime: &Runtime) {
     if let Some(scenario) =
         super::sports_premier_league_fixture::PremierLeagueScenario::from_fixture_name(&fixtures)
     {
-        runtime.set_synthetic_sports_provider(Some(Arc::new(
-            scenario.provider(crate::kit::clock::wall_unix()),
-        )));
+        runtime.set_synthetic_sports_provider(Some(
+            super::sports_premier_league_fixture::fixture_provider(
+                scenario,
+                crate::kit::clock::wall_unix(),
+            ),
+        ));
         return;
     }
     match fixtures.as_str() {

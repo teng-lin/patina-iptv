@@ -323,9 +323,24 @@ followed team with a live game, a next game or a covered empty schedule gets
 focus. A kickoff outside Today opens in Favorites. Game and empty-row panels
 use the guide's context menu.
 
+- With fixture data enabled, leagues configured for on-demand discovery
+  fetch when a team or the league is saved, or when the league opens.
+  A saved club's on-demand schedule also warms quietly during startup.
+  Its row holds focus while fixtures load and through guide and fixture
+  refreshes. If a fixture request fails and there is no usable row,
+  **Try again** takes focus. Live TV stays available.
+- Matchday ordering puts saved clubs first, then live, upcoming and
+  finished fixtures in kickoff order, with team names breaking ties.
+  Scores do not affect row order. The league tab keeps idle clubs only
+  when they are saved.
+- The hub header gives the local start time, adding the date when the
+  start falls outside today. A single OK hint describes the focused
+  cell's preview, full-screen, channels, reminder or replay action.
+  The preview label tells the viewer when a second OK fills the screen.
 - **Now:** OK on a live game previews it, and a second OK goes full
   screen, as in the guide. Starting ten minutes after the fixture starts,
-  a live game with catch-up opens **How would you like to watch?** instead.
+  a live game with at least one verified catch-up feed opens **How would
+  you like to watch?** and uses that feed for either choice.
   **Watch live** is focused in every league, including the NFL. Move Left
   to **Watch from kickoff** (**Watch from tip-off** for NBA). Either named
   choice goes full screen when its feed opens. Back returns to the game

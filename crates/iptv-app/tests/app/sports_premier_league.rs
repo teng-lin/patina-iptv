@@ -198,6 +198,7 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     let app = &mut fixture.app;
     let sources = crate::tv_shared_controls::record_players(app);
     open_hub(app, MAIN);
+    wait_text(app, "sports-ok-hint", "OK: watch live or from the start");
     league_agenda(app);
     step(app.wait_for(
         "id:sports-agenda-events >> role:button[Riverhall Borough – Barrowfen Mariners]",

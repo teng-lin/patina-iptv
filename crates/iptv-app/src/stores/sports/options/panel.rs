@@ -3,7 +3,6 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use iptv_core::sports::leagues::ReplayProfile;
 use iptv_presentation::menu::{Heading, Row, SportsItem};
 use iptv_presentation::sports::{Absence, AbsenceReason};
 use nsh_core::notifications::NotificationPermission;
@@ -184,7 +183,7 @@ impl SportsStore {
 
         let mut actions = self.details_actions(key, team);
         let finished = event.status == EventStatus::Final;
-        let archives_only = Self::archives_only(&event);
+        let archives_only = Self::opens_finished_replay_panel(&event);
         let channels = self.playing_channels(&event);
         let upcoming = is_upcoming(&event, now);
         let guesses = self.candidate_count(key);
@@ -357,11 +356,6 @@ impl SportsStore {
         })
     }
 
-    fn archives_only(event: &Event) -> bool {
-        event.status == EventStatus::Final
-            && ReplayProfile::for_league(&event.league.0).only_after_final
-    }
-
     fn trusted(self, choice: &Choice) -> bool {
         choice.option.status == WatchStatus::Confirmed
             || self.hooks.with(|hooks| (hooks.confirmed)(&choice.option))
@@ -369,7 +363,7 @@ impl SportsStore {
 
     fn playing_channels(self, event: &Event) -> Vec<Choice> {
         let mut channels = self.channel_rows(&event.key);
-        if Self::archives_only(event) {
+        if Self::opens_finished_replay_panel(event) {
             let verified = channels.iter().any(|choice| self.trusted(choice));
             channels.retain(|choice| {
                 choice.in_schedule && choice.start_over && self.trusted(choice) == verified
@@ -716,7 +710,7 @@ impl SportsStore {
                 .event(key)
                 .is_some_and(|event| event.status == EventStatus::Final);
             let first = channels.get(new_page * CHANNEL_LIMIT).map(|choice| {
-                if Self::archives_only(&event) {
+                if Self::opens_finished_replay_panel(&event) {
                     SportsItem::FromKickoff(channel_id(&choice.option))
                 } else {
                     self.channel_item(choice, finished)
@@ -736,7 +730,7 @@ impl SportsStore {
                 self.details_action(DetailsAction::Guide(event.key));
                 return PanelOutcome::Close;
             }
-            if Self::archives_only(&event)
+            if Self::opens_finished_replay_panel(&event)
                 && let SportsItem::FromKickoff(channel) = item
             {
                 if let Some(choice) = self
@@ -944,7 +938,11 @@ impl SportsStore {
         let candidates = self.candidate_count(key);
         let schedule_only = self.schedule_only(key);
         let first = (order == ChoiceOrder::PANEL)
-            .then(|| self.channel_rows(key).into_iter().next())
+            .then(|| {
+                self.preferred_live_choice(key)
+                    .filter(|choice| self.offers_watch_question(choice))
+                    .or_else(|| self.channel_rows(key).into_iter().next())
+            })
             .flatten()
             .map(|choice| {
                 let name = label_with_lock(&choice.option, self.channel_label(&choice.option));
@@ -964,6 +962,9 @@ impl SportsStore {
 
     /// The covered empty-window label and the next game, when known.
     pub(crate) fn absence_text(self, absence: &Absence) -> String {
+        if self.fixture_row_loading(absence) {
+            return tr("Loading sports fixtures…").to_owned();
+        }
         let label = absence_label(absence);
         self.next_game(absence).map_or_else(
             || label.to_owned(),

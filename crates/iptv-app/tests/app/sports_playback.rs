@@ -426,11 +426,7 @@ fn watching_a_verified_airing_previews_then_promotes_and_back_restores_the_game(
     assert!(has_text(app.screen(), "sports-focused-event", CURRENT_GAME));
     assert_eq!(crate::vod_library::player(app), surface);
 
-    assert!(
-        app.screen()
-            .matches("id:sports-preview >> text:Current preview")
-            .unwrap()
-    );
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
     assert!(!app.screen().matches("id:sports-start-over").unwrap());
 
     select(app);
@@ -764,7 +760,7 @@ fn play_late_join_choice(test: &str, replay: bool) {
     assert!(!app.screen().matches("id:sports-screen").unwrap());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.wait_for("id:sports-preview >> text:Current preview"));
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
     assert_eq!(iptv_app::player_opens(0), opens + 1);
     assert_eq!(crate::vod_library::player(app), player);
 }
@@ -845,7 +841,7 @@ fn watch_live_promotes_a_verified_preview_after_reopening_sports() {
     step(app.back());
     step(app.back());
     wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.wait_for("id:sports-preview >> text:Current preview"));
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
 
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));

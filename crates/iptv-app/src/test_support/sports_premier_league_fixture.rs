@@ -1,12 +1,21 @@
 //! Shared fictional Premier League schedule and guide for headless journeys.
 
 use std::fmt::Write as _;
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use iptv_core::sports::{
     Event, EventKey, EventStatus, FixtureRef, Interval, LeagueKey, Team, TeamKey, VenueRole,
     leagues::EmptyRows,
 };
-use iptv_runtime::sports::fixtures::{FixtureCoverage, FixtureRecord, SyntheticProvider};
+use iptv_import::CancelToken;
+use iptv_runtime::network::NetFuture;
+use iptv_runtime::sports::fixtures::{
+    FixtureBatch, FixtureCoverage, FixtureError, FixtureProvider, FixtureRecord, FixtureWindow,
+    SyntheticProvider,
+};
 
 const LEAGUE: &str = "premier-league";
 const LEAGUE_NAME: &str = "Premier League";
@@ -74,6 +83,61 @@ impl PremierLeagueScenario {
             FixtureCoverage::Complete
         };
         SyntheticProvider::new(records(self, now), coverage)
+    }
+}
+
+// Each headless journey opts into an isolated process and owns this latch.
+static REQUESTS: AtomicUsize = AtomicUsize::new(0);
+static RESPONSE: LazyLock<tokio::sync::watch::Sender<Option<bool>>> =
+    LazyLock::new(|| tokio::sync::watch::channel(None).0);
+
+/// Number of requests to the controlled synthetic provider in this process.
+pub fn premier_league_fixture_requests() -> usize {
+    REQUESTS.load(Ordering::SeqCst)
+}
+
+/// Releases pending synthetic requests with the slate or a transport error.
+pub fn release_premier_league_fixtures(available: bool) {
+    RESPONSE.send_replace(Some(available));
+}
+
+pub(super) fn fixture_provider(
+    scenario: PremierLeagueScenario,
+    now: i64,
+) -> Arc<dyn FixtureProvider> {
+    let provider = scenario.provider(now);
+    if std::env::var_os("PATINA_TEST_PL_HUB_CONTROL").is_some() {
+        Arc::new(ControlledProvider(provider))
+    } else {
+        Arc::new(provider)
+    }
+}
+
+struct ControlledProvider(SyntheticProvider);
+
+impl FixtureProvider for ControlledProvider {
+    fn leagues(&self) -> Vec<LeagueKey> {
+        self.0.leagues()
+    }
+
+    fn fixtures(
+        &self,
+        window: FixtureWindow,
+        cancel: CancelToken,
+    ) -> NetFuture<'_, Result<FixtureBatch, FixtureError>> {
+        Box::pin(async move {
+            REQUESTS.fetch_add(1, Ordering::SeqCst);
+            let mut response = RESPONSE.subscribe();
+            let available = tokio::select! {
+                _ = cancel.canceled() => return Err(FixtureError::Canceled),
+                value = response.wait_for(Option::is_some) => value.ok().and_then(|value| *value),
+            };
+            if available == Some(true) {
+                self.0.fixtures(window, cancel).await
+            } else {
+                Err(FixtureError::Transport)
+            }
+        })
     }
 }
 

@@ -161,7 +161,7 @@ impl SportsStore {
     fn open_options(self, panel: Panel) {
         if !self.option_actions(&panel).is_empty() {
             batch(|| {
-                self.hooks.with(|hooks| (hooks.cancel_play)());
+                self.cancel_playback();
                 if let Panel::Group(group) = &panel
                     && &self.focus.get_untracked().group != group
                 {
