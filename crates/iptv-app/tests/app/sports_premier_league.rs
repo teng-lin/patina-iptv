@@ -478,9 +478,50 @@ fn premier_league_yes_confirms_the_channel_until_its_panel_answer_is_forgotten()
     wait_text(app, "menu-title", CANDIDATE);
     let confirmed = "id:menu-panel >> role:menuitem[/^Harbor Sports.*Confirmed by you$/]";
     step(app.wait_for(confirmed));
+    step(app.back());
+    step(app.wait_for_gone(confirmed, WAIT));
+    return_to_hub_from_live_games(app);
+    wait_text(app, "sports-focused-event", CANDIDATE);
+    wait_text(
+        app,
+        "sports-watch-state",
+        "Harbor Sports · Confirmed by you",
+    );
+    let confirmed_cell = "role:cell[/Dunmoor Forest.*Confirmed by you/]";
+    step(app.wait_for(confirmed_cell));
+    step(app.wait_for("id:sports-game >> text:Confirmed by you"));
+    league_agenda(app);
+    let confirmed_card = "id:sports-agenda-event >> text:Confirmed by you";
+    step(app.wait_for(confirmed_card));
+
+    open_panel(app, CANDIDATE);
     step(app.long_press(confirmed));
     step(app.press("id:menu-panel >> role:menuitem[Forget my answer]"));
     step(app.wait_for("id:menu-panel >> role:menuitem[/^Harbor Sports.*Not verified$/]"));
+    step(app.back());
+    step(app.wait_for_gone(confirmed_card, WAIT));
+    step(app.wait_for("id:sports-agenda-event >> text:/Not sure which channel/"));
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
+    wait_text(app, "sports-focused-event", CANDIDATE);
+    step(app.wait_for_gone(confirmed_cell, WAIT));
+    let header_is_unverified = app.wait_until("unverified hub header", WAIT, |screen| {
+        screen.layout_nodes().iter().any(|node| {
+            node.test_id.as_deref() == Some("sports-watch-state")
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text.contains("Not sure which channel"))
+        })
+    });
+    assert!(
+        header_is_unverified.is_ok(),
+        "header after forgetting: {:?}",
+        app.screen().layout_nodes().into_iter().find_map(|node| {
+            (node.test_id.as_deref() == Some("sports-watch-state"))
+                .then(|| node.text.map(|text| text.text.text.clone()))
+                .flatten()
+        }),
+    );
 }
 
 #[test]
@@ -525,4 +566,10 @@ fn premier_league_search_reads_full_time_on_a_finished_match() {
     step(app.run_for(Duration::from_millis(200)));
     let result = "id:search-screen >> role:button[Abbotsleigh – Kestrel Park Rangers]";
     step(app.wait_for(&format!("{result} >> text:/^Premier League · Full time ·/")));
+}
+
+fn return_to_hub_from_live_games(app: &mut Headless) {
+    step(app.press_key("enter"));
+    step(app.press("id:play-bar-live-games"));
+    step(app.press("id:recent-strip-hub"));
 }

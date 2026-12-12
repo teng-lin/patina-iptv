@@ -1300,6 +1300,15 @@ impl SportsStore {
             ],
         )
     }
+
+    /// The viewer-confirmed channel among the choices shown by the panel.
+    pub(crate) fn viewer_channel(self, key: &EventKey) -> Option<String> {
+        let event = self.event(key)?;
+        let choice = self.playing_channels(&event)
+            .into_iter()
+            .find(|choice| self.channel_tag(choice) == PanelTag::Confirmed)?;
+        Some(label_with_lock(&choice.option, self.channel_label(&choice.option)))
+    }
 }
 
 fn club_datetime(start: i64) -> String {

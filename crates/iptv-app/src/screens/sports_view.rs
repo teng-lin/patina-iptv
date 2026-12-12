@@ -426,6 +426,9 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                             if event.status == EventStatus::Postponed {
                                 return String::new();
                             }
+                            if let Some(channel) = store.viewer_channel(&event.key) {
+                                return format!("{channel} · {}", tr("Confirmed by you"));
+                            }
                             if header.channel_notice == Some(ChannelNotice::ListingEnded) {
                                 return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
                             }

@@ -1276,16 +1276,29 @@ fn game(
     let key = cell.event.key.clone();
     let lane = cell.lane;
     let game = stored(cell.event);
+    let confirmed = computed({
+        let key = key.clone();
+        move || !postponed && store.viewer_channel(&key).is_some()
+    });
+    let status = move || {
+        if postponed {
+            Some(tr("Postponed"))
+        } else {
+            confirmed.get().then(|| tr("Confirmed by you"))
+        }
+    };
     let label = move || {
         let time = game.with(|event| {
             let facts =
                 store.channel_facts(&event.key, crate::stores::sports::ChoiceOrder::SNAPSHOT);
-            crate::kit::sports_words::with_candidate_status(
-                facts
-                    .finished
-                    .unwrap_or_else(|| hub_event_time(event, store.scores())),
-                facts.candidates,
-            )
+            let time = facts
+                .finished
+                .unwrap_or_else(|| hub_event_time(event, store.scores()));
+            if confirmed.get() {
+                format!("{time} · {}", tr("Confirmed by you"))
+            } else {
+                sports_words::with_candidate_status(time, facts.candidates)
+            }
         });
         format!("{name} · {}", time.replace('\n', ", "))
     };
@@ -1377,7 +1390,7 @@ fn game(
         .child(
             look::program_title(size, move || fitted.get())
                 .test_id("sports-game-title")
-                .number_of_lines(2)
+                .number_of_lines(move || if confirmed.get() { 1_u32 } else { 2 })
                 .text_size(move || {
                     if paired {
                         fitted.with(|text| {
@@ -1389,16 +1402,26 @@ fn game(
                 })
                 .text_color(move || rgba(color.get().1)),
         )
-        .child(postponed.then(|| {
-            text(|| tr("Postponed"))
-                .test_id("sports-game-status")
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_size(move || {
-                    text_size_to_fit(size, RULER, SANS, 400, tr("Postponed"), available())
-                })
-                .text_color(move || rgba(color.get().1))
-        }))
+        .child(when(
+            move || status().is_some(),
+            move || {
+                text(move || status().unwrap_or_default())
+                    .test_id("sports-game-status")
+                    .font_family(SANS)
+                    .number_of_lines(1)
+                    .text_size(move || {
+                        text_size_to_fit(
+                            size,
+                            RULER,
+                            SANS,
+                            400,
+                            status().unwrap_or_default(),
+                            available(),
+                        )
+                    })
+                    .text_color(move || rgba(color.get().1))
+            },
+        ))
 }
 
 fn click(store: SportsStore, touch: TouchHook, row: &RowKey, key: &EventKey) {

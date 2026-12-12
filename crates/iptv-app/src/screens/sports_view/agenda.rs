@@ -368,6 +368,11 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
     let availability = computed({
         let event = event.clone();
         move || {
+            if event.status != iptv_core::sports::EventStatus::Postponed
+                && store.viewer_channel(&event.key).is_some()
+            {
+                return Some(tr("Confirmed by you").to_owned());
+            }
             let facts = store.channel_facts(&event.key, ChoiceOrder::SNAPSHOT);
             if facts.candidates > 0
                 && event.status != iptv_core::sports::EventStatus::Postponed
