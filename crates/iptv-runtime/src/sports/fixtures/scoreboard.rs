@@ -628,11 +628,20 @@ fn provider_team(value: &Value, namespace: Namespace<'_>) -> Option<ProviderTeam
     Some(ProviderTeam {
         names,
         abbreviation: abbreviation.map(str::to_owned),
-        team: canonical.unwrap_or(Team {
-            key,
-            name: name.to_owned(),
-            initials,
-        }),
+        team: canonical.map_or(
+            Team {
+                key,
+                name: name.to_owned(),
+                initials,
+                short_name: short.filter(|short| *short != name).map(str::to_owned),
+            },
+            |mut team| {
+                if team.short_name.is_none() {
+                    team.short_name = short.filter(|short| *short != name).map(str::to_owned);
+                }
+                team
+            },
+        ),
         logos,
     })
 }

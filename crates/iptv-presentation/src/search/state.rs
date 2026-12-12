@@ -53,10 +53,30 @@ pub struct SportsHit {
     pub event: Event,
     /// Display name for a fixture without two opposing teams.
     pub event_label: Option<String>,
+    /// Venue roles in the event's participant order, when known.
+    pub roles: [iptv_core::sports::VenueRole; 2],
     /// Original event keys currently redirected to this event by verified evidence.
     pub aliases: Vec<EventKey>,
-    /// Strongest local availability in the accepted lineup snapshot.
-    pub watch: Option<WatchStatus>,
+    /// Strongest local viewing option in the accepted lineup snapshot.
+    pub watch: SportsWatch,
+}
+
+/// What a confirmed local airing can offer at the time of the search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SportsWatch {
+    /// No confirmed airing.
+    #[default]
+    Unlisted,
+    /// A local listing has been found but cannot authorize playback.
+    Unverified(WatchStatus),
+    /// A verified option starts later.
+    Upcoming,
+    /// A verified airing can be watched now.
+    Live,
+    /// A verified past airing is within its channel's replay window.
+    Replay,
+    /// A verified past airing has no available replay.
+    Aired,
 }
 
 /// Identity of a result, stable across searches.

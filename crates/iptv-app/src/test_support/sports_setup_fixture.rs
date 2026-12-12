@@ -31,7 +31,7 @@ pub(crate) fn install(runtime: &Runtime) {
             ))));
             return;
         }
-        "1" => {}
+        "1" | "matchup-fit" => {}
         _ => return,
     }
     let now = crate::kit::clock::wall_unix();
@@ -39,7 +39,25 @@ pub(crate) fn install(runtime: &Runtime) {
         ("Northport", "NP", "northport"),
         ("Lake City", "LC", "lake-city"),
     ];
-    let basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    let mut basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    if fixtures == "matchup-fit" {
+        for (team, (full, code, short)) in basketball.event.participants.iter_mut().zip([
+            (
+                "Southwestern Copper Valley Mountaineers",
+                "SCVM",
+                "Mountaineers",
+            ),
+            (
+                "Northern Cascades Metropolitan Thunderbirds",
+                "NCMT",
+                "Thunderbirds",
+            ),
+        ]) {
+            team.name = full.to_owned();
+            team.initials = code.to_owned();
+            team.short_name = Some(short.to_owned());
+        }
+    }
     let football = fixture(
         "football",
         "nfl",
@@ -60,8 +78,30 @@ pub(crate) fn install(runtime: &Runtime) {
         now + 25 * 3600,
         EventStatus::Scheduled,
     );
+    let mut records = vec![basketball, football, college];
+    if fixtures == "matchup-fit" {
+        let mut postponed = fixture(
+            "soccer",
+            "premier-league",
+            [
+                ("West Halden Metropolitan Borough", "WHAL", "halden"),
+                ("Waterside Victoria Association", "WAT", "waterside"),
+            ],
+            now + 28 * 60,
+            EventStatus::Postponed,
+        );
+        for (team, short) in postponed
+            .event
+            .participants
+            .iter_mut()
+            .zip(["West Halden", "Waterside"])
+        {
+            team.short_name = Some(short.to_owned());
+        }
+        records.push(postponed);
+    }
     runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
-        vec![basketball, football, college],
+        records,
         FixtureCoverage::Complete,
     ))));
 }
@@ -89,6 +129,7 @@ fn fixture(
                     key: TeamKey(format!("{league}/{slug}")),
                     name: name.to_owned(),
                     initials: initials.to_owned(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(start, start + 2 * 3600),
@@ -98,7 +139,7 @@ fn fixture(
         matchup_names: Vec::new(),
         matchup_abbreviations: Vec::new(),
         event_label: None,
-        roles: vec![Role::Home, Role::Away],
+        roles: vec![Role::Away, Role::Home],
         season: None,
         edition: None,
         broadcasts: Vec::new(),

@@ -481,6 +481,26 @@ impl<'a> Retrieval<'a> {
         description: Option<&str>,
         start: i64,
     ) -> Match<'a> {
+        self.find_in_window(
+            title,
+            sub_title,
+            category,
+            station,
+            description,
+            (start, LATE_SECONDS),
+        )
+    }
+
+    fn find_in_window(
+        &self,
+        title: &str,
+        sub_title: Option<&str>,
+        category: &str,
+        station: &str,
+        description: Option<&str>,
+        window: (i64, i64),
+    ) -> Match<'a> {
+        let (start, late_seconds) = window;
         let title = self.guide_title(title, category);
         if description.is_none()
             && !title.has_delimiter()
@@ -588,7 +608,12 @@ impl<'a> Retrieval<'a> {
         if candidates.is_empty() {
             return Match::Unknown;
         }
-        candidates.retain(|game| in_scope(game) && game.near(start));
+        candidates.retain(|game| {
+            in_scope(game)
+                && (game.kickoff.saturating_sub(EARLY_SECONDS)
+                    ..=game.kickoff.saturating_add(late_seconds))
+                    .contains(&start)
+        });
         if evidence == NameEvidence::Title
             && let Some(subtitle) = sub_matchup
         {
@@ -635,6 +660,33 @@ impl<'a> Retrieval<'a> {
             matching = Some(game.record);
         }
         matching.map_or(Match::Abstain, |record| Match::Unique(record, evidence))
+    }
+
+    /// Match both names of a later listing for display only. This has a wider
+    /// window than retrieval and grants no evidence for a tunable airing.
+    pub(super) fn delayed_display(
+        &self,
+        title: &str,
+        sub_title: Option<&str>,
+        category: &str,
+        station: &str,
+        league: &str,
+        start: i64,
+    ) -> Option<&'a FixtureRecord> {
+        let title = title.trim_end().strip_suffix(" +1").unwrap_or(title);
+        let matchup = self.guide_title(title, category).matchup();
+        if matchup.competition()? != league {
+            return None;
+        }
+        let Match::Unique(record, NameEvidence::Title) =
+            self.find_in_window(title, sub_title, category, station, None, (start, 3_600))
+        else {
+            return None;
+        };
+        let kickoff = record.event.interval?.start();
+        record.matchup().venue_order()?;
+        (record.event.league.0 == league && start.saturating_sub(kickoff) > LATE_SECONDS)
+            .then_some(record)
     }
 
     fn candidates(
@@ -1653,6 +1705,7 @@ mod tests {
                         key: TeamKey(format!("{league}:{}", iptv_search::fold(name))),
                         name: name.into(),
                         initials: String::new(),
+                        short_name: None,
                     })
                     .into(),
                 interval: Interval::new(KICKOFF, KICKOFF + 3_600),
@@ -1669,6 +1722,42 @@ mod tests {
             logos: Vec::new(),
             directory_logos: Vec::new(),
         }
+    }
+
+    #[test]
+    fn delayed_listing_uses_the_fixture_order_without_authorizing_the_airing() {
+        let league = "premier-league";
+        let title = "Premier League: Calderby Rovers v Thornwick United +1";
+        let mut record = fixture("game", league, ["Thornwick United", "Calderby Rovers"]);
+        record.roles = vec![Role::Home, Role::Away];
+        let start = KICKOFF + 3_600;
+        let lookup = Retrieval::new([&record]);
+        assert!(!matches!(
+            lookup.find(title, None, league, "", None, start),
+            Match::Unique(..)
+        ));
+        let delayed = lookup
+            .delayed_display(title, None, league, "", league, start)
+            .unwrap();
+        let pair = delayed.matchup().display_pair().unwrap();
+        assert_eq!(
+            pair.map(|side| side.team.name.as_str()),
+            ["Thornwick United", "Calderby Rovers"],
+        );
+        let contradiction = "Premier League: Wrenfield Wanderers v Eastmere Athletic";
+        assert!(
+            lookup
+                .delayed_display(title, Some(contradiction), league, "", league, start)
+                .is_none()
+        );
+        let mut rematch = fixture("rematch", league, ["Calderby Rovers", "Thornwick United"]);
+        rematch.roles = vec![Role::Home, Role::Away];
+        rematch.event.interval = Interval::new(start, start + 7_200);
+        assert!(
+            Retrieval::new([&record, &rematch])
+                .delayed_display(title, None, league, "", league, start)
+                .is_none()
+        );
     }
 
     #[test]

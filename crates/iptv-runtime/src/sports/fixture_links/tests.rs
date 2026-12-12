@@ -19,6 +19,7 @@ fn team(key: &str) -> Team {
         key: TeamKey(key.into()),
         name: key.into(),
         initials: String::new(),
+        short_name: None,
     }
 }
 
@@ -508,24 +509,36 @@ fn reobserving_a_retained_logo_at_capacity_preserves_other_fallbacks() {
 }
 
 #[test]
-fn reviewed_home_first_matchups_reorder_roles_scores_and_logos_together() {
-    let league = LeagueKey("premier-league".into());
-    let mut listed = game("generated-listing", ["calderby", "thornwick"]);
+fn reviewed_matchups_keep_roles_scores_and_logos_in_the_display_pair() {
+    check_reviewed_order("premier-league", "soccer", ["calderby", "thornwick"], 0);
+    check_reviewed_order("nba", "basketball", ["thornwick", "calderby"], 1);
+}
+
+fn check_reviewed_order(league: &str, sport: &str, names: [&str; 2], home_index: usize) {
+    let league = LeagueKey(league.into());
+    let mut listed = game("generated-listing", names);
     listed.league = league.clone();
     let channel = option("generated-channel", listed.clone());
     let identity = FixtureRef {
         provider: "generated-scoreboard".into(),
-        sport: "soccer".into(),
+        sport: sport.into(),
         league: league.0.clone(),
         event: "generated-result".into(),
     };
+    let mapped = names.map(|name| {
+        TeamKey(
+            if name == "thornwick" {
+                "generated-home"
+            } else {
+                "generated-away"
+            }
+            .into(),
+        )
+    });
     let approval = FixtureLinkApproval::new(
         identity.clone(),
         &channel,
-        [
-            TeamKey("generated-away".into()),
-            TeamKey("generated-home".into()),
-        ],
+        mapped,
         "generated-review".into(),
     )
     .unwrap();
@@ -567,10 +580,11 @@ fn reviewed_home_first_matchups_reorder_roles_scores_and_logos_together() {
     let [event] = snapshot.events.as_slice() else {
         panic!("expected one reviewed event");
     };
-    let [home, away] = event
+    let pair = event
         .matchup(snapshot.venue_roles(&event.key))
-        .pair()
+        .display_pair()
         .unwrap();
+    let (home, away) = (pair[home_index], pair[1 - home_index]);
     assert_eq!(event.key, listed.key);
     assert_eq!(
         (home.team.name.as_str(), home.role, home.score),

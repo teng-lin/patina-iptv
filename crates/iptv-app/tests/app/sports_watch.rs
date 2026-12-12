@@ -1544,7 +1544,7 @@ fn play_from_the_sports_guide(test: &str, archive: bool, listings: GuideListings
     );
     let app = &mut fixture.app;
     open_rail_item(app, "Sports hub");
-    step(app.long_press("id:sports-game >> text:Northport – Lake City >> nth=0"));
+    step(app.long_press("id:sports-timeline >> role:cell[/^Northport – Lake City ·/] >> nth=0"));
     let look = "role:menuitem[/^Look for it: Basketball on your channels at /]";
     step(app.wait_for(look));
     // Pointer input focused this fixture. Reopen it with Menu to check remote focus.

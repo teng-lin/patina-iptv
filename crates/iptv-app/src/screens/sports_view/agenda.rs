@@ -3,7 +3,7 @@
 use iptv_core::sports::{Event, EventKey, WatchStatus};
 use iptv_presentation::{
     browse::RailItem,
-    sports::{Absence, Row, RowKey},
+    sports::{Absence, Row, RowKey, fit_matchup},
 };
 use nsh_core::prelude::*;
 
@@ -12,7 +12,7 @@ use super::{
     timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
-use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS};
+use crate::kit::fonts::{LIST_ITEM, MEDIUM, SANS, text_size_to_fit, text_width};
 use crate::kit::i18n::{tr, trf};
 use crate::kit::layout::{GuideHeader, PREVIEW_MARGIN};
 use crate::kit::scale::Scale;
@@ -339,18 +339,51 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         touch.notify();
         store.open_event(&context_key, OpenEventFrom::Agenda(AgendaAction::Details));
     };
-    let displayed = event.matchup(&[]).teams();
-    let teams = matches!(displayed.len(), 1 | 2).then(|| {
-        view()
-            .flex_row()
-            .flex_shrink_0()
-            .gap(move || size.px(4.0))
-            .children(displayed.iter().map(|team| {
-                team_logo(store, kit, size, &team.key, team.initials.clone())
-                    .w(move || px(size.text_scaled(44.0)))
-                    .h(move || px(size.text_scaled(38.0)))
-                    .bg(move || rgb(kit.with_theme(|theme| theme.guide().row_cell)))
-            }))
+    let participants = stored(event.clone());
+    let width = signal(0.0_f32);
+    let teams = dynamic(move || {
+        participants.with(|event| {
+            let snapshot = store.snapshot();
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let matchup = event.matchup(roles);
+            let displayed = match (matchup.display_pair(), matchup.teams()) {
+                (Some([first, second]), _) => vec![first.team, second.team],
+                (None, [team]) => vec![team],
+                _ => Vec::new(),
+            };
+            (!displayed.is_empty()).then(|| {
+                view()
+                    .flex_row()
+                    .flex_shrink_0()
+                    .gap(move || size.px(4.0))
+                    .children(displayed.into_iter().map(|team| {
+                        team_logo(store, kit, size, team, 44.0)
+                            .h(move || px(size.text_scaled(38.0)))
+                            .bg(move || rgb(kit.with_theme(|theme| theme.guide().row_cell)))
+                    }))
+            })
+        })
+    });
+    let fitted_title = computed(move || {
+        participants.with(|event| {
+            let snapshot = store.snapshot();
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
+            let matchup = event.matchup(roles);
+            let width = width.get();
+            if width <= 0.0 || matchup.display_pair().is_none() {
+                return display_title(store, event);
+            }
+            let measure = text_width(size, LIST_ITEM, SANS, 500);
+            fit_matchup(matchup, true, |text| {
+                text.lines().all(|line| measure(line) <= width)
+            })
+        })
     });
     view()
         .px(px(PREVIEW_MARGIN))
@@ -401,23 +434,36 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
                     view()
                         .flex_1()
                         .min_w(px(0.0))
+                        .on_layout(move |bounds: &Bounds<Points>| width.set(bounds.size.width.0))
                         .gap(move || size.px(3.0))
                         .child(
-                            text({
-                                let event = event.clone();
-                                move || display_title(store, &event)
-                            })
-                            .font_family(SANS)
-                            .font_weight(MEDIUM)
-                            .text_size(move || size.text_px(LIST_ITEM))
-                            .text_color(move || {
-                                rgb(if selected.get() {
-                                    kit.with_theme(|theme| theme.accent.light)
-                                } else {
-                                    BRIGHT_TEXT
+                            text(move || fitted_title.get())
+                                .font_family(SANS)
+                                .font_weight(MEDIUM)
+                                .text_size(move || {
+                                    if participants.with(|event| event.participants.len() == 2) {
+                                        fitted_title.with(|text| {
+                                            text_size_to_fit(
+                                                size,
+                                                LIST_ITEM,
+                                                SANS,
+                                                500,
+                                                text,
+                                                width.get(),
+                                            )
+                                        })
+                                    } else {
+                                        size.text_px(LIST_ITEM)
+                                    }
                                 })
-                            })
-                            .number_of_lines(2),
+                                .text_color(move || {
+                                    rgb(if selected.get() {
+                                        kit.with_theme(|theme| theme.accent.light)
+                                    } else {
+                                        BRIGHT_TEXT
+                                    })
+                                })
+                                .number_of_lines(2),
                         )
                         .child(secondary(size, move || event_time(&event, store.scores())))
                         .child(when(
@@ -496,6 +542,7 @@ mod tests {
                     key: TeamKey(format!("nfl:{}", name.to_lowercase())),
                     name: name.into(),
                     initials: name[..2].to_uppercase(),
+                    short_name: None,
                 })
                 .collect();
             store.publish(Some(Snapshot {

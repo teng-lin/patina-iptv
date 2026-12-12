@@ -68,6 +68,7 @@ fn empty_event_league_and_participant_keys_cannot_confirm_watch() {
             key: key.clone(),
             name: "Generated Team".into(),
             initials: "GT".into(),
+            short_name: None,
         })
         .collect();
     evidence.identity = AiringIdentity::Participants {
