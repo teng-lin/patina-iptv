@@ -554,6 +554,59 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
 }
 
 #[test]
+fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listing() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Playing;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let game = "Fenwick & Holme Albion – Saltmarsh Town";
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "FHA", |guide, now| {
+        let slot = scenario.kickoff(now);
+        let kickoff = iptv_epg::format_xmltv_time(slot - 150 * 60);
+        let early = iptv_epg::format_xmltv_time(slot - 225 * 60);
+        let archive = format!("<programme channel=\"meridian-3\" start=\"{early}\"");
+        assert!(
+            guide.contains(&archive),
+            "the synthetic archive listing changed"
+        );
+        let matchup = "Premier League: Fenwick &amp; Holme Albion v Saltmarsh Town";
+        let guide = guide
+            .replace(
+                &archive,
+                &format!("<programme channel=\"meridian-3\" start=\"{kickoff}\""),
+            )
+            .replace(matchup, "Live Premier League Football");
+        let stop = iptv_epg::format_xmltv_time(now + 25 * 60);
+        let linear = format!(
+            "<programme channel=\"extra-4\" start=\"{kickoff}\" stop=\"{stop}\">\
+             <title>{matchup}</title><category>Premier League</category><live/></programme>"
+        );
+        guide.replace("</tv>", &format!("{linear}</tv>"))
+    });
+    let app = &mut fixture.app;
+    open_hub(app, game);
+    step(app.press_key("enter"));
+    wait_panel_title(app, game);
+    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]";
+    step(app.wait_until("the replay is focused", WAIT, |screen| {
+        screen
+            .accessibility_state(replay)
+            .is_ok_and(|state| state.selected)
+    }));
+    assert!(
+        !app.screen()
+            .matches("id:menu-panel >> text:No replay kept")
+            .unwrap()
+    );
+    assert!(
+        !app.screen()
+            .matches("id:menu-panel >> role:menuitem[/^Watch live/]")
+            .unwrap()
+    );
+}
+
+#[test]
 fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide() {
     fn here() {}
     let scenario = PremierLeagueScenario::Playing;

@@ -506,7 +506,8 @@ pub(super) fn finish_guide_candidates(snapshot: &mut SportsSnapshot, now: i64) {
         let option = &choice.option;
         if option.status != WatchStatus::Possible
             || !snapshot.fixture_events.contains(&option.event)
-            || covered.contains(&option.event)
+            // A verified linear listing says nothing about which channel keeps a replay.
+            || (!finished.contains(&option.event) && covered.contains(&option.event))
             || verified_channels
                 .get(&channel_key(&option.channel))
                 .is_some_and(|airings| airings.iter().any(|airing| airing.overlaps(option.airing)))
