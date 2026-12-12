@@ -42,6 +42,7 @@ guide/lists.rs	root::guide::list_rc_untracked
 guide/lists.rs	root::guide::preview_wait_matches
 guide/lists.rs	root::guide::settle_opening
 guide/lists.rs	root::guide::step_focus
+guide/lists.rs	root::guide::store
 guide/lists.rs	root::live_tune::watch_focused
 guide/lists.rs	root::panels::show_playing
 guide/lists.rs	root::player::can_return
@@ -60,6 +61,7 @@ guide/lists.rs	root::sports::offered
 guide/lists.rs	root::sports::open
 guide/lists.rs	root::vod::open
 guide/lists.rs	root::vod::open_shelf
+guide/lists.rs	stores::guide::GameGuide
 guide/missing_favorites.rs	root::guide::list_entry
 guide/missing_favorites.rs	root::guide::list_len
 guide/missing_favorites.rs	root::organization::guide_order_open
@@ -133,6 +135,7 @@ playback/browse_playback.rs	root::guide::list_len
 playback/browse_playback.rs	root::guide::list_rc_untracked
 playback/browse_playback.rs	root::guide::pan_anchor
 playback/browse_playback.rs	root::guide::pan_anchor_untracked
+playback/browse_playback.rs	root::guide::store
 playback/browse_playback.rs	root::live_tune::LiveTuneEpoch
 playback/browse_playback.rs	root::panels::show_playing
 playback/browse_playback.rs	root::play_bar::shows
@@ -621,6 +624,7 @@ root/live_tune.rs	root::guide::GuideCommand
 root/live_tune.rs	root::guide::command
 root/live_tune.rs	root::guide::focus
 root/live_tune.rs	root::guide::list_rc_untracked
+root/live_tune.rs	root::guide::store
 root/live_tune.rs	root::menu::open_description
 root/live_tune.rs	root::panels::PanelCommand
 root/live_tune.rs	root::panels::command
@@ -637,6 +641,7 @@ root/live_tune.rs	root::recordings::remember
 root/live_tune.rs	root::shared::library_shown_untracked
 root/live_tune.rs	root::sports_tune::cancel
 root/live_tune.rs	root::sports_tune::provide
+root/live_tune.rs	root::sports_watch::watch_guide_listing
 root/live_tune.rs	stores::window::WindowSet
 root/live_tune.rs	stores::window::WindowSet.parental
 root/live_tune.rs	stores::window::WindowSet.vod
@@ -649,9 +654,11 @@ root/media.rs	stores::media::MediaStore
 root/media.rs	stores::window::WindowSet
 root/media.rs	stores::window::WindowSet.media
 root/menu.rs	root::chrome::mode_untracked
+root/menu.rs	root::guide::facts
 root/menu.rs	root::guide::focus
 root/menu.rs	root::guide::focus_now
 root/menu.rs	root::guide::list_rc
+root/menu.rs	root::guide::store
 root/menu.rs	root::live_tune::live_target
 root/menu.rs	root::multiview::subscribe
 root/menu.rs	root::organization::open
@@ -682,6 +689,8 @@ root/menu.rs	root::shared::library_version
 root/menu.rs	root::shared::settings_version
 root/menu.rs	root::shared::with_favorites
 root/menu.rs	root::sports::store
+root/menu.rs	root::sports_watch::watch_guide_listing
+root/menu.rs	stores::menu::MenuActivation
 root/menu.rs	stores::menu::MenuHooks
 root/menu.rs	stores::menu::MenuOrgAction
 root/menu.rs	stores::menu::MenuRecordingAction
@@ -846,6 +855,7 @@ root/play_bar.rs	root::shared::guide_data
 root/play_bar.rs	root::shared::list_version
 root/play_bar.rs	root::sports::open_game_panel
 root/play_bar.rs	root::sports_watch::asking
+root/play_bar.rs	root::sports_watch::details_event
 root/play_bar.rs	root::sports_watch::live_games
 root/play_bar.rs	root::sports_watch::on_screen
 root/play_bar.rs	root::sports_watch::open_hub
@@ -966,6 +976,7 @@ root/shared.rs	stores::window::WindowSet.shared
 root/sports.rs	root::chrome::ChromeCommand
 root/sports.rs	root::chrome::apply
 root/sports.rs	root::chrome::mode
+root/sports.rs	root::guide::facts
 root/sports.rs	root::guide::focus_now
 root/sports.rs	root::live_tune::play_recent
 root/sports.rs	root::menu::close_sports
@@ -984,10 +995,12 @@ root/sports.rs	root::search::return_from_sports
 root/sports.rs	root::settings_screen::is_open
 root/sports.rs	root::settings_screen::open_sports
 root/sports.rs	root::shared::data_version
+root/sports.rs	root::shared::guide_data
 root/sports.rs	root::shared::library_catalog_shown
 root/sports.rs	root::shared::library_catalog_shown_untracked
 root/sports.rs	root::shared::library_shown_untracked
 root/sports.rs	root::shared::settings_version
+root/sports.rs	root::shared::with_favorites
 root/sports.rs	root::sports_tune::SportsPlaybackAction
 root/sports.rs	root::sports_tune::can_add_to_multiview
 root/sports.rs	root::sports_tune::cancel
@@ -996,13 +1009,13 @@ root/sports.rs	root::sports_tune::playing_action
 root/sports.rs	root::sports_tune::select_multiview
 root/sports.rs	root::sports_watch::From
 root/sports.rs	root::sports_watch::cancel_pending
-root/sports.rs	root::sports_watch::forget
 root/sports.rs	root::sports_watch::is_confirmed
 root/sports.rs	root::sports_watch::playing
 root/sports.rs	root::sports_watch::provide
 root/sports.rs	root::sports_watch::returns_to_hub
 root/sports.rs	root::sports_watch::unconfirm
 root/sports.rs	root::sports_watch::watch
+root/sports.rs	root::sports_watch::watch_guide_listing
 root/sports.rs	root::sports_watch::watch_possible
 root/sports.rs	stores::sports::Choice
 root/sports.rs	stores::sports::Hooks
@@ -1059,6 +1072,7 @@ root/sports_watch.rs	root::sports_tune::SportsPlaybackAction
 root/sports_watch.rs	root::sports_tune::now
 root/sports_watch.rs	root::sports_tune::select
 root/sports_watch.rs	root::sports_tune::select_now
+root/sports_watch.rs	stores::sports::ChoiceOrder
 root/sports_watch.rs	stores::sports::SportsStore
 root/updates.rs	root::chrome::back_controls
 root/updates.rs	stores::updates::UpdatesHooks
@@ -1339,6 +1353,7 @@ shell/input.rs	root::guide::focus_untracked
 shell/input.rs	root::guide::visible_rows
 shell/input.rs	root::media::step_volume
 shell/input.rs	root::media::toggle_mute
+shell/input.rs	root::menu::has_focused_channel_answer
 shell/input.rs	root::menu::has_horizontal_stepper
 shell/input.rs	root::menu::is_sports_program_details
 shell/input.rs	root::menu::open_group_options
@@ -1442,6 +1457,7 @@ shell/input/player_actions.rs	root::play_bar::key
 shell/input/player_actions.rs	root::play_bar::remote
 shell/input/player_actions.rs	root::player::can_return
 shell/input/player_actions.rs	root::player::surface
+shell/menu_view.rs	stores::menu::MenuActivation
 shell/menu_view.rs	stores::menu::MenuPanelView
 shell/menu_view.rs	stores::menu::MenuStore
 shell/overlays.rs	root::cast::pairing_open

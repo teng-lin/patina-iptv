@@ -3611,3 +3611,14 @@ mod store_tests {
         });
     }
 }
+
+/// Membership in the viewer's shared Favorites, across playlists.
+pub(crate) fn sports_favorite(owner: &super::Runtime, channel: &iptv_core::live::Identity) -> bool {
+    owner.organization.favorites().with(|state| {
+        let state = state.borrow();
+        let source = SourceId(channel.source);
+        !state.leaving.contains(&source)
+            && state.uids.get(&source) == Some(&channel.incarnation)
+            && state.list.contains(&(source, channel.channel.clone()))
+    })
+}

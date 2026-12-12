@@ -486,6 +486,10 @@ impl Runtime {
         crate::favorites::reset(self);
     }
 
+    pub fn sports_channel_favorite(&self, channel: &iptv_core::live::Identity) -> bool {
+        crate::favorites::sports_favorite(self, channel)
+    }
+
     pub fn favorite_channels(&self) -> Vec<usize> {
         crate::favorites::favorite_channels(self)
     }
