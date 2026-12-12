@@ -803,6 +803,13 @@ pub(crate) fn replay_labels(ui: Owner) -> Option<crate::kit::listing_labels::Rep
     let labels = |game: &Game, fixture_replay: Option<FixtureReplay>| ReplayLabels {
         title: game.title.clone(),
         channel: channel_name(ui, &game.option),
+        verification_hint: (game.guide_reason.is_some() && sure(ui, game) == Sure::Unsure).then(
+            || {
+                event(ui, &game.event).map_or_else(GameNoun::default, |event| {
+                    GameNoun::for_league(&event.league.0)
+                })
+            },
+        ),
         fixture_replay: fixture_replay.map(|replay| match replay {
             FixtureReplay::Kickoff(_) => FixtureReplayStart::Kickoff,
             FixtureReplay::ProgrammeStart => FixtureReplayStart::Programme,

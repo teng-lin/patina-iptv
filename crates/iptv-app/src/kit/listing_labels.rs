@@ -32,6 +32,7 @@ pub(crate) struct ReplayLabels {
     pub(crate) title: String,
     pub(crate) channel: String,
     pub(crate) fixture_replay: Option<FixtureReplayStart>,
+    pub(crate) verification_hint: Option<iptv_core::sports::leagues::GameNoun>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

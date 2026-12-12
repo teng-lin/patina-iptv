@@ -782,7 +782,7 @@ that currently require a PIN last. Choosing one uses the guide's PIN path.
 The last **No** opens the shared menu with **Look for it** focused and
 **Live games** alongside it. **Not sure yet** keeps the game name in the
 verification tag. On the remote, OK shows the banner's verification shortcut
-and the next OK brings the card back. After **Yes**, the toast names the
+for live games and replays. The next OK brings the card back. After **Yes**, the toast names the
 channel and how to forget the answer.
 
 The answers live in the runtime (`Runtime::confirm_sports_channel`,

@@ -472,6 +472,12 @@ fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide
         "{:?}",
         published.sources
     );
+    step(app.press("id:game-check-later"));
+    step(app.wait_for_gone("id:game-check", WAIT));
+    step(app.press_key("enter"));
+    wait_text(app, "player-banner-hint", "OK: Is this the match?");
+    step(app.press_key("enter"));
+    step(app.wait_for("id:game-check-later"));
 }
 
 #[test]

@@ -448,6 +448,9 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
     let verified_live_listing = hooks.verified_live_listing.clone();
     let live_games_hold = hooks.live_games_hold.clone();
     let replay = computed(move || panel_replay(store));
+    let verification = computed(move || {
+        replay.with(|replay| replay.as_ref().and_then(|replay| replay.verification_hint))
+    });
     let channel = move || program(store).0;
     view()
         .test_id("player-banner")
@@ -509,8 +512,19 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
         )
         .child(time_line(store, kit))
         .child(when(
-            move || shows_game_hint(&*keys_shown) && live_games_hold() && verified_live_listing(),
-            move || game_hint_line(|| live_games_hint(true).to_owned()),
+            move || {
+                shows_game_hint(&*keys_shown)
+                    && (verification.get().is_some()
+                        || live_games_hold() && verified_live_listing())
+            },
+            move || {
+                game_hint_line(move || {
+                    verification
+                        .get()
+                        .map_or_else(|| live_games_hint(true), verification_hint)
+                        .to_owned()
+                })
+            },
         ))
 }
 
@@ -556,6 +570,13 @@ fn live_games_hint(live_games_hold: bool) -> &'static str {
     }
 }
 
+fn verification_hint(noun: GameNoun) -> &'static str {
+    crate::kit::i18n::tr(match noun {
+        GameNoun::Game => "OK: Is this the game?",
+        GameNoun::Match => "OK: Is this the match?",
+    })
+}
+
 /// The remote's shortcut to Live games and, after a switch, the previous game.
 fn hint(game: &PanelGame, live_games_hold: bool) -> String {
     if game.fixture.can_verify {
@@ -563,11 +584,7 @@ fn hint(game: &PanelGame, live_games_hold: bool) -> String {
             .league
             .as_ref()
             .map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0));
-        return crate::kit::i18n::tr(match noun {
-            GameNoun::Game => "OK: Is this the game?",
-            GameNoun::Match => "OK: Is this the match?",
-        })
-        .to_owned();
+        return verification_hint(noun).to_owned();
     }
     let ok = live_games_hint(live_games_hold);
     match &game.fixture.back_to {
