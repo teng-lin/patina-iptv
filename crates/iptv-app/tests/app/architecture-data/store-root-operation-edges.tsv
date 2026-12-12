@@ -1100,6 +1100,7 @@ screens/settings_view/view.rs	stores::settings_screen::PlaylistControl
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowKind
 screens/settings_view/view.rs	stores::settings_screen::SettingsRowView
 screens/settings_view/view.rs	stores::settings_screen::SettingsStore
+screens/sports_view.rs	stores::sports::ChannelNotice
 screens/sports_view.rs	stores::sports::FixtureCoverage
 screens/sports_view.rs	stores::sports::GuideCoverage
 screens/sports_view.rs	stores::sports::Pane

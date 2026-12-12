@@ -399,18 +399,17 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         if let Ok(proof) = choice.proof()
             && proof.initially_confirmed
             && let Some(key) = &proof.prior_matchup
+            && links.canonical(key).is_none()
         {
-            if links.canonical(key).is_none() {
-                let target = &choice.option.event;
-                previous
-                    .entry(key.clone())
-                    .and_modify(|seen| {
-                        if *seen != Some(target) {
-                            *seen = None;
-                        }
-                    })
-                    .or_insert(Some(target));
-            }
+            let target = &choice.option.event;
+            previous
+                .entry(key.clone())
+                .and_modify(|seen| {
+                    if *seen != Some(target) {
+                        *seen = None;
+                    }
+                })
+                .or_insert(Some(target));
         }
     }
     aliases.extend(
