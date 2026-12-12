@@ -151,8 +151,8 @@ fn saved_club_starts_fetching_in_live_tv_and_opens_focused() {
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", THORNWICK);
     wait_selected(app, CLUB_GAME);
-    wait_text(app, "sports-event-time", "Live · 7:30 AM");
-    wait_hub_hint(app, "OK: watch live or from the start");
+    wait_text(app, "sports-event-time", "Live · Kick-off 7:30 AM");
+    wait_hub_hint(app, "OK: watch live or from kick-off");
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn matchday_order_and_hints_follow_the_focused_cell() {
 
     focus_down_to(app, "Abbotsleigh – Kestrel Park Rangers");
     wait_hub_hint(app, "OK: see the replay");
-    wait_text(app, "sports-event-time", "Full time · 5:00 AM");
+    wait_text(app, "sports-event-time", "Full time · Kick-off 5:00 AM");
 }
 
 fn focus_down_to(app: &mut Headless, title: &str) {
@@ -285,7 +285,7 @@ fn update_guide_changes_watch_evidence_without_moving_the_saved_club() {
     release_premier_league_fixtures(true);
     open_rail_item(app, "Sports hub");
     wait_text(app, "sports-focused-event", THORNWICK);
-    wait_hub_hint(app, "OK: watch live or from the start");
+    wait_hub_hint(app, "OK: watch live or from kick-off");
     wait_selected(app, CLUB_GAME);
 
     let mut contents = std::fs::read_to_string(&guide).unwrap();

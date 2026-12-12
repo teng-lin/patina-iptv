@@ -14,7 +14,8 @@ use iptv_core::{
     },
 };
 use iptv_nav::Action;
-use iptv_presentation::sports::PanelOutcome;
+use iptv_presentation::sports::{PanelOutcome, RowKey};
+use iptv_runtime::sports::ReminderTime;
 use nsh_core::element::{Runtime, create_root};
 use std::{
     cell::{Cell, RefCell},
@@ -259,7 +260,8 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             let watch_possible = DetailsAction::Watch(possible.option.clone());
             let remind = DetailsAction::Reminder(ReminderEdit::Add(
                 next.key.clone(),
-                next.interval.expect("scheduled kickoff"),
+                next.league.clone(),
+                ReminderTime::Airing(next.interval.expect("scheduled airing")),
             ));
             let snapshot = Snapshot {
                 events: vec![live.clone(), next.clone()],
@@ -429,11 +431,12 @@ fn reminder_deep_link_reaches_a_game_outside_today_and_uses_the_saved_key() {
             assert_eq!(store.focus().event, None);
             assert!(!store.open_event(&EventKey("missing".into()), OpenEventFrom::Reminder));
             assert!(store.open_event(&event.key, OpenEventFrom::Reminder));
-            assert_eq!(store.focus().group, GroupKey::League(event.league));
+            assert_eq!(store.focus().group, GroupKey::League(event.league.clone()));
             assert_eq!(store.focus().event, Some(event.key.clone()));
             let add = ReminderEdit::Add(
                 event.key.clone(),
-                event.interval.expect("scheduled kickoff"),
+                event.league.clone(),
+                ReminderTime::Airing(event.interval.expect("scheduled airing")),
             );
             assert!(
                 store
@@ -753,7 +756,7 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
                 events: vec![game.clone()],
                 ..Snapshot::default()
             }));
-            store.activate_team(&game.participants[0].key);
+            store.activate_team(&RowKey::Team(game.participants[0].key.clone()));
             assert_eq!(
                 *plays.borrow(),
                 [(first.option, PlaybackIntent::Live, false)],
@@ -1149,7 +1152,10 @@ fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
                 ..Snapshot::default()
             }));
             let lines = panel_lines(store, &game(&next));
-            assert_eq!(first_action(&lines), "Remind me 10 minutes before kickoff");
+            assert_eq!(
+                first_action(&lines),
+                "Remind me 10 minutes before the airing"
+            );
             assert!(
                 lines
                     .iter()
@@ -1497,7 +1503,8 @@ fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
         let panel = Panel::Absence(absence);
         let rows = store.panel_rows(&panel).unwrap();
         assert_eq!(rows.title, "Harbor City");
-        assert_eq!(rows.rows[0].1.well.as_deref(), Some("HC"));
+        assert_eq!(rows.rows[0].1.title, "Bye week");
+        assert!(rows.rows.iter().all(|(_, line)| line.title != rows.title));
         assert!(actions(store, &panel).contains(&"Remove Harbor City from Favorites".into()));
     });
 }
@@ -1578,12 +1585,15 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
             assert_eq!(store.focus().event, None);
             store.key(Action::Select);
             assert_eq!(panels.borrow().as_slice(), std::slice::from_ref(&panel));
-            let lines = panel_lines(store, &panel);
+            let options = store.panel_rows(&panel).unwrap();
+            assert_eq!(options.title, "Birch");
+            assert_eq!(options.rows[0].1.title, "Bye week");
+            assert!(options.rows.iter().all(|(_, line)| line.title != "Birch"));
             assert!(
-                lines
+                options
+                    .rows
                     .iter()
-                    .any(|(_, title)| title == "No games scheduled in this window"),
-                "{lines:?}"
+                    .any(|(_, line)| line.title == "Add Birch to Favorites")
             );
 
             // The fan's own team on a bye keeps its row in Today too, first.
@@ -1662,20 +1672,21 @@ fn the_next_game_of_a_team_on_a_bye_puts_its_reminder_first() {
                 events: vec![next.clone()],
                 options: vec![choice(&next, "Generated Local 7")],
                 reminder_events: BTreeSet::from([next.key.clone()]),
+                official_reminder_times: [(next.key.clone(), next.interval.unwrap())].into(),
                 complete_fixture_windows: [(league.clone(), window)].into(),
                 directory: [(league.clone(), next.participants.clone())].into(),
                 ..Snapshot::default()
             }));
             let absence = store.absences(&GroupKey::League(league)).remove(0);
-            let lines = panel_lines(store, &Panel::Absence(absence));
+            let panel = Panel::Absence(absence);
+            let lines = panel_lines(store, &panel);
             assert_eq!(first_action(&lines), "Remind me 10 minutes before kickoff");
-            assert!(
-                lines
-                    .iter()
-                    .any(|(_, title)| title.starts_with("Next game ")
-                        && title.ends_with(" on Generated Local 7")),
-                "{lines:?}"
+            assert_eq!(
+                store.panel_rows(&panel).unwrap().rows[1].1.subtitle,
+                "Generated Local 7"
             );
+            assert_eq!(lines[0].1, "Bye week");
+            assert!(lines[1].1.starts_with("Next: "), "{lines:?}");
         },
     );
 }
@@ -1716,13 +1727,12 @@ fn a_covered_nba_empty_row_only_keeps_the_followed_team() {
         assert_eq!(rows.len(), 1);
         let absence = rows[0].absence.unwrap();
         assert_eq!(absence.team, followed);
-        assert_eq!(absence.reason, AbsenceReason::NoGame);
+        assert_eq!(absence.reason, AbsenceReason::NoGameTonight);
         assert_eq!(store.absence_text(absence).title, "No game tonight");
         let panel = Panel::Absence(absence.clone());
-        assert_eq!(
-            store.panel_rows(&panel).unwrap().kicker,
-            "NBA · No game tonight"
-        );
+        let details = store.panel_rows(&panel).unwrap();
+        assert_eq!(details.kicker, "NBA");
+        assert_eq!(details.rows[0].1.title, "No game tonight");
 
         store.update_follows(SportsFollows::default());
         assert!(store.absences(&GroupKey::Today).is_empty());
@@ -1830,12 +1840,20 @@ fn next_game_look_ahead_excludes_its_end_and_other_leagues() {
         };
         store.publish(Some(snapshot.clone()));
         let absence = store.absences(&group).remove(0);
-        assert!(store.absence_text(&absence).title.ends_with("vs Cedar"));
+        assert!(
+            store
+                .absence_text(&absence)
+                .next
+                .is_some_and(|next| next.starts_with("Next: Cedar · "))
+        );
         snapshot.events.remove(0);
         store.publish(Some(snapshot));
         assert_eq!(
-            store.absence_text(&absence).title,
-            "Bye week",
+            (
+                store.absence_text(&absence).status.as_str(),
+                store.absence_text(&absence).next
+            ),
+            ("Bye week", None),
             "the lookup stops at its bound"
         );
     });

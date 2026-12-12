@@ -24,7 +24,7 @@ const MAIN: &str = "Thornwick United – Calderby Rovers";
 const CANDIDATE: &str = "Dunmoor Forest – Northaven City";
 const FINISHED: &str = "Abbotsleigh – Kestrel Park Rangers";
 const WATCH_LIVE: &str = "id:sports-start-over >> role:button[Watch live]";
-const WATCH_REPLAY: &str = "id:sports-start-over >> role:button[Watch from kickoff]";
+const WATCH_REPLAY: &str = "id:sports-start-over >> role:button[Watch from kick-off]";
 
 fn isolated(test: &str, scenario: PremierLeagueScenario) -> Option<Home> {
     crate::isolated::run_with_env(
@@ -225,7 +225,7 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     let app = &mut fixture.app;
     let sources = crate::tv_shared_controls::record_players(app);
     open_hub(app, MAIN);
-    wait_text(app, "sports-ok-hint", "OK: watch live or from the start");
+    wait_text(app, "sports-ok-hint", "OK: watch live or from kick-off");
     league_agenda(app);
     step(app.wait_for(
         "id:sports-agenda-events >> role:button[Riverhall Borough – Barrowfen Mariners]",
@@ -252,7 +252,8 @@ fn premier_league_live_question_defaults_to_live_and_keeps_replay_one_left_away(
     step(app.run_for(Duration::from_secs(1)));
     wait_open(app, before);
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    let banner = format!("id:player-banner >> text:Watching from kickoff · {MAIN} · scores hidden");
+    let banner =
+        format!("id:player-banner >> text:Watching from kick-off · {MAIN} · scores hidden");
     step(app.wait_for(&banner));
     let utc = format!("utc={}", scenario.kickoff(now));
     let published = sources.wait(app, "archive reaches the player", WAIT, |fact| {
@@ -331,7 +332,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     assert_eq!(iptv_app::player_opens(0), before);
     step(app.press("id:menu-panel >> role:menuitem[/^Harbor Sports/]"));
     wait_open(app, before);
-    step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kickoff/"));
+    step(app.wait_for("id:game-check >> text:/The guide lists this match from.*before kick-off/"));
     step(app.wait_for(
         "id:game-check >> text:Yes saves this channel for this match on this TV. You can undo it.",
     ));
@@ -361,7 +362,7 @@ fn premier_league_candidates_explain_the_guess_and_exhaust_into_the_guide() {
     wait_text(
         app,
         "guide-game-title",
-        "Looking for Dunmoor Forest – Northaven City · kickoff 3:00 PM · Back: return to the match",
+        "Looking for Dunmoor Forest – Northaven City · kick-off 3:00 PM · Back: return to the match",
     );
 }
 
@@ -388,9 +389,9 @@ fn premier_league_final_panel_reveals_the_draw_once_and_plays_an_archive() {
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for(score));
     let before = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff/]"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kick-off/]"));
     wait_open(app, before);
-    step(app.wait_for("id:player-banner >> text:/Watching from kickoff.*scores hidden/"));
+    step(app.wait_for("id:player-banner >> text:/Watching from kick-off.*scores hidden/"));
     assert!(
         !app.screen()
             .matches("text:Abbotsleigh 1 – 1 Kestrel Park Rangers")
@@ -423,7 +424,7 @@ fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide
         "id:sports-agenda-events >> text:Not sure which channel · 1 might be showing it",
     ));
     open_panel(app, game);
-    let replay = "id:menu-panel >> role:menuitem[/^Watch from kickoff on Meridian Sport 3/]";
+    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]";
     step(app.wait_for(replay));
     assert!(
         !app.screen()
@@ -433,7 +434,7 @@ fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide
     step(app.press("id:menu-panel >> role:menuitem[/^Show the score/]"));
     step(app.wait_for("id:menu-panel >> text:Score not available"));
     let before = iptv_app::player_opens(0);
-    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kickoff on Meridian Sport 3/]"));
+    step(app.press("id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]"));
     wait_open(app, before);
     step(app.wait_for("id:game-check"));
     let utc = format!("utc={}", scenario.kickoff(now) - 150 * 60);

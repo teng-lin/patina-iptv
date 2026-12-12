@@ -632,15 +632,11 @@ fn team_row(
     let (chips, chip_row) = (row.chips.clone(), row.key.clone());
     let name = row.team.as_ref().map(|team| team.name.clone());
     let short_name = row.team.as_ref().map(team_short_name).map(str::to_owned);
-    let team = stored(match &row.key {
-        RowKey::Team(team) => Some(team.clone()),
-        _ => None,
-    });
+    let action_row = stored(row.key.clone());
+    let team = stored(row.key.team().cloned());
     let select_team = move || {
         touch.notify();
-        if let Some(team) = team.with(|team| team.clone()) {
-            store.activate_team(&team);
-        }
+        action_row.with(|row| store.activate_team(row));
     };
     let team_options = move || {
         touch.notify();
@@ -892,30 +888,26 @@ fn absence_cell(
 ) -> View {
     let test_id = match absence.reason {
         AbsenceReason::CertifiedBye => "sports-bye",
-        AbsenceReason::NoGame => "sports-absence",
+        AbsenceReason::NoGame | AbsenceReason::NoGameTonight => "sports-absence",
     };
     let absence = stored(absence);
     let focused = computed(move || {
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
     let content = computed(move || absence.with(|absence| store.absence_text(absence)));
-    let words = move || content.with(|content| content.title.clone());
     let status = move || content.with(|content| content.reminder.clone());
-    let status_text = move || status().unwrap_or_default();
-    let status_shown = move || status().is_some();
     let cup = move || content.with(|content| content.cup.clone());
     let cup_selected = move || row_selected.get() && matches!(store.pane(), Pane::ClubGuide);
-
     let label = move || {
-        let words = words();
-        let words = status().map_or_else(|| words.clone(), |status| format!("{words} · {status}"));
+        let text = content.with(|content| content.title.clone());
+        let text = status().map_or_else(|| text.clone(), |status| format!("{text} · {status}"));
         absence.with(|absence| {
-            if absence.league.0 == "nba" {
-                format!("{} · {words}", absence.team.name)
-            } else if words.is_empty() {
+            if absence.reason == AbsenceReason::NoGameTonight {
+                format!("{} · {text}", absence.team.name)
+            } else if text.is_empty() {
                 absence.team.name.clone()
             } else {
-                words
+                text
             }
         })
     };
@@ -949,46 +941,24 @@ fn absence_cell(
         })
         .on_press(move || {
             touch.notify();
-            let team = absence.with(|absence| absence.team.key.clone());
-            store.activate_team(&team);
+            let row = absence.with(|absence| absence.row_key());
+            store.activate_team(&row);
         })
-        .child(
-            text(words)
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_size(move || tv_hint_size(size.text_px(RULER)))
-                .text_color(move || {
-                    if focused.get() {
-                        rgb(crate::theme::FOCUSED_TEXT)
-                    } else {
-                        rgba(
-                            look::colors(
-                                Look::Rest,
-                                false,
-                                &kit.with_theme(|t| t.guide()),
-                                0,
-                                None,
-                            )
-                            .1,
-                        )
-                    }
-                }),
-        )
-        .child(when(status_shown, move || {
-            text(status_text)
-                .test_id("sports-club-reminder-status")
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_size(move || tv_hint_size(size.text_px(RULER)))
-                .text_color(move || {
-                    rgb(if focused.get() {
-                        crate::theme::FOCUSED_TEXT
-                    } else {
-                        BRIGHT_TEXT
-                    })
-                })
-        }));
+        .child(absence_line(kit, size, focused, move || {
+            content.with(|content| content.status.clone())
+        }))
+        .child(dynamic(move || {
+            content
+                .with(|content| content.next.clone())
+                .map(|next| absence_line(kit, size, focused, move || next.clone()))
+        }))
+        .child(when(
+            move || status().is_some(),
+            move || {
+                absence_line(kit, size, focused, move || status().unwrap_or_default())
+                    .test_id("sports-club-reminder-status")
+            },
+        ));
     view()
         .absolute()
         .top(inset)
@@ -1000,6 +970,26 @@ fn absence_cell(
             move || cup().is_some(),
             move || cup_line(store, touch, size, absence, cup_selected),
         ))
+}
+
+fn absence_line(
+    kit: Kit,
+    size: Scale,
+    focused: Memo<bool>,
+    words: impl Fn() -> String + 'static,
+) -> Text {
+    text(words)
+        .font_family(SANS)
+        .number_of_lines(1)
+        .text_overflow(nsh_core::EllipsizeMode::Tail)
+        .text_size(move || tv_hint_size(size.text_px(RULER)))
+        .text_color(move || {
+            if focused.get() {
+                rgb(crate::theme::FOCUSED_TEXT)
+            } else {
+                rgba(look::colors(Look::Rest, false, &kit.with_theme(|t| t.guide()), 0, None).1)
+            }
+        })
 }
 
 pub(super) fn cup_line(

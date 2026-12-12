@@ -265,6 +265,21 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
         .fresh_records()
         .map(|record| record.identity.clone())
         .collect();
+    snapshot.reminder_fixtures = fixtures
+        .fresh_records()
+        .filter_map(|record| {
+            let event = &record.event;
+            let key = match links.canonical(&event.key) {
+                Some(key) if key != &event.key => {
+                    published_mappings.get(&(record.identity.clone(), key.clone()))?;
+                    key
+                }
+                _ if !local_events.contains(&event.key) => &event.key,
+                _ => return None,
+            };
+            Some((key.clone(), (event.interval?, event.status)))
+        })
+        .collect();
     for record in fixtures.records {
         let fixture_event = &record.event;
         let artwork_observation = match fixtures.coverage.get(&fixture_event.league) {

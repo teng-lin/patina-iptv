@@ -158,6 +158,14 @@ fn question_reason(question: &Question, noun: GameNoun) -> String {
         let early = trf(
             match noun {
                 GameNoun::Game => "The guide lists this game from {time}, before kickoff.",
+                GameNoun::Match
+                    if question.league.as_ref().is_some_and(|league| {
+                        crate::kit::sports_words::StartWording::for_league(league)
+                            == crate::kit::sports_words::StartWording::MatchKickoff
+                    }) =>
+                {
+                    "The guide lists this match from {time}, before kick-off."
+                }
                 GameNoun::Match => "The guide lists this match from {time}, before kickoff.",
             },
             &[("time", time.as_str().into())],
@@ -205,6 +213,7 @@ mod tests {
     #[test]
     fn the_question_uses_match_copy_and_preserves_the_generic_copy() {
         let question = Question {
+            league: None,
             title: "Generated Bayview – Red Valley".into(),
             channel: "Local B".into(),
             listing: None,

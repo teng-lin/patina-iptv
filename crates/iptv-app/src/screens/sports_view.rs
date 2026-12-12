@@ -420,23 +420,26 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
         .child(
             secondary(size, move || {
                 header.with(|header| {
-                    header.event.as_ref().map_or_else(String::new, |event| {
-                        if event.status == EventStatus::Postponed {
-                            return String::new();
-                        }
-                        if header.channel_notice == Some(ChannelNotice::ListingEnded) {
-                            return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
-                        }
-                        if header.candidate_count > 0 {
-                            return crate::kit::sports_words::candidate_status(
-                                header.candidate_count,
-                            );
-                        }
-                        header.channel.as_ref().map_or_else(
-                            || tr("Not on your channels").to_owned(),
-                            |(channel, status)| format!("{channel} · {status}"),
-                        )
-                    })
+                    header.event.as_ref().map_or_else(
+                        || header.absence_next.clone().unwrap_or_default(),
+                        |event| {
+                            if event.status == EventStatus::Postponed {
+                                return String::new();
+                            }
+                            if header.channel_notice == Some(ChannelNotice::ListingEnded) {
+                                return channel_notice_text(ChannelNotice::ListingEnded).to_owned();
+                            }
+                            if header.candidate_count > 0 {
+                                return crate::kit::sports_words::candidate_status(
+                                    header.candidate_count,
+                                );
+                            }
+                            header.channel.as_ref().map_or_else(
+                                || tr("Not on your channels").to_owned(),
+                                |(channel, status)| format!("{channel} · {status}"),
+                            )
+                        },
+                    )
                 })
             })
             .test_id("sports-watch-state"),
@@ -505,14 +508,12 @@ fn actions(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElemen
 }
 
 fn hub_hint_word(hint: HubHint, league: Option<&LeagueKey>) -> &'static str {
-    let start = league.map(StartWording::for_league);
+    if hint == HubHint::WatchOrReplay {
+        return league
+            .map_or(StartWording::Generic, StartWording::for_league)
+            .watch_hint();
+    }
     tr(match hint {
-        HubHint::WatchOrReplay if start == Some(StartWording::TipOff) => {
-            "OK: watch live or from tip-off"
-        }
-        HubHint::WatchOrReplay if start == Some(StartWording::Kickoff) => {
-            "OK: watch live or from kickoff"
-        }
         HubHint::WatchOrReplay => "OK: watch live or from the start",
         HubHint::Preview => "OK: preview · OK again: full screen",
         HubHint::FullScreen => "OK: full screen",
@@ -542,11 +543,7 @@ fn header_time(event: &Event, scores: Scores, now: i64) -> String {
     let mut line = status.to_owned();
     if let Some(start) = event.interval.map(|range| range.start()) {
         let time = time_only(start);
-        let start_label = match StartWording::for_league(&event.league) {
-            StartWording::TipOff => trf("Tip-off {time}", &[("time", time.as_str().into())]),
-            StartWording::Kickoff => trf("Kickoff {time}", &[("time", time.as_str().into())]),
-            _ => time,
-        };
+        let start_label = StartWording::for_league(&event.league).header_time(time);
         let date = date_only(start);
         if date != date_only(now) {
             line.push_str(" · ");
@@ -629,7 +626,9 @@ fn empty(store: SportsStore, size: Scale) -> View {
                 _ => None,
             });
             let snapshot = store.snapshot();
-            let text = if load.fixtures_failed {
+            let text = if matches!(store.pane(), Pane::FixtureConsent(_)) {
+                tr("Sports schedules and scores are off")
+            } else if load.fixtures_failed {
                 fixtures_failed(noun)
             } else if store.exploring()
                 && store.fixtures().enabled

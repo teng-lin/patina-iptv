@@ -5,12 +5,15 @@
 use std::{cell::RefCell, rc::Rc};
 
 use iptv_core::sports::{
-    Event, Interval,
+    Event, Interval, LeagueKey,
     leagues::{ReminderNotice, ReminderPolicy, Schedule},
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
-use iptv_runtime::{inspection::InspectionControl, sports::Kickoff};
+use iptv_runtime::{
+    inspection::InspectionControl,
+    sports::{Kickoff, ReminderTime},
+};
 use nsh_core::{notifications::Notification, platform::Lifecycle, prelude::*};
 
 const PREFIX: &str = "patina-sports-";
@@ -166,17 +169,12 @@ fn game_title(event: &Event) -> String {
 }
 
 /// Shows the confirmation for a reminder delivered within the app.
-pub(crate) fn saved_in_app(ui: Owner, key: &iptv_core::sports::EventKey, time: i64) -> bool {
-    if !crate::root::sports::store(ui)
-        .and_then(|store| store.event(key))
-        .is_some_and(|event| {
-            ReminderPolicy::for_league(&event.league.0).advance_notice
-                == ReminderNotice::PassiveToast
-        })
-    {
+pub(crate) fn saved_in_app(league: &LeagueKey, time: ReminderTime, lead: u32) -> bool {
+    if ReminderPolicy::for_league(&league.0).advance_notice != ReminderNotice::PassiveToast {
         return false;
     }
-    let status = crate::kit::sports_words::reminder_set_for(time);
+    let now = crate::kit::clock::wall_unix();
+    let status = crate::kit::reminder_words::saved(time, league, lead, now, true);
     let limit = crate::kit::i18n::tr("The message appears if Patina is open then.");
     crate::kit::toast::notify(&format!("{status} · {limit}"));
     true
@@ -195,6 +193,7 @@ pub(super) fn kickoff(
         key,
         event,
         roles,
+        time,
         choice,
     }: Kickoff,
 ) {
@@ -214,17 +213,21 @@ pub(super) fn kickoff(
         // Masked as the game panel shows it while scores are hidden.
         let channel = crate::root::sports_watch::channel_name(ui, &choice.option);
         let start = crate::kit::sports_words::StartWording::for_league(&event.league);
-        let text = start.watch_notice(&title, &channel);
-        let shown = crate::kit::toast::notify_action_on(
-            0,
-            &text,
-            crate::kit::i18n::tr("Watch"),
-            move || {
-                if foreground(ui) {
-                    crate::root::sports_watch::kickoff(ui, choice, event, roles);
-                }
-            },
-        );
+        let text = match time {
+            ReminderTime::Kickoff(_) => start.watch_notice(&title, &channel),
+            ReminderTime::Airing(_) => crate::kit::i18n::trf(
+                "{game} is airing on {channel}",
+                &[
+                    ("game", title.as_str().into()),
+                    ("channel", channel.as_str().into()),
+                ],
+            ),
+        };
+        let shown = crate::kit::toast::notify_sports_watch(&text, move || {
+            if foreground(ui) {
+                crate::root::sports_watch::kickoff(ui, choice, event, roles);
+            }
+        });
         notice.with(|notice| *notice = shown.map(|dismissal| (key, dismissal)));
     });
 }
@@ -240,7 +243,7 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         return;
     };
     crate::wiring::tasks::spawn_in_app(async move {
-        let Ok(Some(event)) = owner
+        let Ok(Some(notice)) = owner
             .resolve_sports_reminder_notice(
                 alarm.clone(),
                 window,
@@ -251,13 +254,12 @@ pub(super) fn due(ui: Owner, alarm: Alarm) {
         else {
             return;
         };
-        let Some(game) = event.interval.filter(|_| foreground(ui)) else {
+        if !foreground(ui) {
             return;
-        };
-        let title = game_title(&event);
-        let start = crate::kit::sports_words::StartWording::for_league(&event.league);
-        let kickoff = start.reminder_time(crate::kit::clock::label(game.start(), now));
-        if ReminderPolicy::for_league(&event.league.0).advance_notice
+        }
+        let title = crate::kit::reminder_words::matchup(&notice.event, &notice.roles);
+        let kickoff = crate::kit::reminder_words::start(notice.time, &notice.event.league, now);
+        if ReminderPolicy::for_league(&notice.event.league.0).advance_notice
             == ReminderNotice::PassiveToast
         {
             ui.run(|| crate::kit::toast::notify_on(0, &format!("{title} · {kickoff}")));

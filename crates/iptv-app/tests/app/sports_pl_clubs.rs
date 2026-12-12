@@ -19,7 +19,7 @@ use crate::{
 
 const DAY: i64 = 86_400;
 const CLUB: &str = "id:sports-absence";
-const REMIND: &str = "id:menu-panel >> role:menuitem[/^Remind me 10 minutes before/]";
+const REMIND: &str = "id:menu-panel >> role:menuitem[/^Remind me 10 minutes before kick-off/]";
 const SAVED: &str = "id:menu-panel >> role:menuitem[/^Reminder set/]";
 const CANCEL: &str = "id:menu-panel >> role:menuitem[Cancel reminder]";
 const CUP: &str = "id:sports-club-cup";
@@ -307,7 +307,7 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     assert!(!app.shows("1–1"));
     step(app.press_key("enter"));
     let replay =
-        "id:menu-panel >> role:menuitem[/^Watch from kickoff.*Meridian Sport 1.*Verified/]";
+        "id:menu-panel >> role:menuitem[/^Watch from kick-off.*Meridian Sport 1.*Verified/]";
     selected(app, replay);
     assert!(
         !app.screen()

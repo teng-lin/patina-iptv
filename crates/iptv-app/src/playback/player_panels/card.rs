@@ -376,7 +376,19 @@ pub(super) fn info_card(
                     replay_kickoff.get().map(|kickoff| {
                         let start =
                             crate::kit::clock::label(kickoff, crate::kit::clock::wall_unix());
-                        text(format!("{} · {start}", crate::kit::i18n::tr("Start time")))
+                        let start = (hooks.replay_labels)()
+                            .and_then(|replay| replay.league)
+                            .map(|league| {
+                                crate::kit::sports_words::StartWording::for_league(&league)
+                            })
+                            .filter(|wording| {
+                                *wording == crate::kit::sports_words::StartWording::MatchKickoff
+                            })
+                            .map_or_else(
+                                || format!("{} · {start}", crate::kit::i18n::tr("Start time")),
+                                |wording| wording.header_time(start.clone()),
+                            );
+                        text(start)
                             .test_id("player-card-kickoff")
                             .number_of_lines(1)
                             .text_size(px(OSD_DETAIL))
@@ -483,7 +495,14 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                         );
                         replay.with(|replay| match replay {
                             Some(replay) if replay.from_fixture_start => trf(
-                                "Watching from kickoff · {game} · scores hidden",
+                                if replay.league.as_ref().is_some_and(|league| {
+                                    crate::kit::sports_words::StartWording::for_league(league)
+                                        == crate::kit::sports_words::StartWording::MatchKickoff
+                                }) {
+                                    "Watching from kick-off · {game} · scores hidden"
+                                } else {
+                                    "Watching from kickoff · {game} · scores hidden"
+                                },
                                 &[("game", replay.title.as_str().into())],
                             ),
                             Some(replay) => replay.listing(title),

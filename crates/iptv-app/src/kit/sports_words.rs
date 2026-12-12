@@ -48,47 +48,69 @@ pub(crate) fn reminder_set_for(time: i64) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartWording {
     Kickoff,
+    MatchKickoff,
     TipOff,
     Generic,
 }
 
 impl StartWording {
     pub(crate) fn for_league(league: &LeagueKey) -> Self {
-        const WORDING: &[(&str, StartWording)] = &[
-            ("nfl", StartWording::Kickoff),
-            ("nba", StartWording::TipOff),
-        ];
-        WORDING
-            .iter()
-            .find_map(|&(key, wording)| (key == league.0).then_some(wording))
-            .unwrap_or(Self::Generic)
+        match leagues::league(&league.0).map(|entry| (entry.game_start, entry.game_noun)) {
+            Some((leagues::GameStart::Kickoff, GameNoun::Match)) => Self::MatchKickoff,
+            Some((leagues::GameStart::Kickoff, _)) => Self::Kickoff,
+            Some((leagues::GameStart::TipOff, _)) => Self::TipOff,
+            _ => Self::Generic,
+        }
+    }
+
+    pub(crate) fn header_time(self, time: String) -> String {
+        if self == Self::Generic {
+            return time;
+        }
+        trf(
+            match self {
+                Self::Kickoff | Self::Generic => "Kickoff {time}",
+                Self::MatchKickoff => "Kick-off {time}",
+                Self::TipOff => "Tip-off {time}",
+            },
+            &[("time", time.as_str().into())],
+        )
+    }
+
+    pub(crate) fn watch_hint(self) -> &'static str {
+        tr(match self {
+            Self::Kickoff => "OK: watch live or from kickoff",
+            Self::MatchKickoff => "OK: watch live or from kick-off",
+            Self::TipOff => "OK: watch live or from tip-off",
+            Self::Generic => "OK: watch live or from the start",
+        })
     }
 
     pub(crate) fn remind_me(self, minutes: u32) -> String {
         trf(
-            if self == Self::TipOff {
-                "Remind me {count} minutes before tip-off"
-            } else {
-                "Remind me {count} minutes before kickoff"
+            match self {
+                Self::TipOff => "Remind me {count} minutes before tip-off",
+                Self::MatchKickoff => "Remind me {count} minutes before kick-off",
+                _ => "Remind me {count} minutes before kickoff",
             },
             &[("count", minutes.into())],
         )
     }
 
     pub(crate) fn replay(self) -> &'static str {
-        tr(if self == Self::TipOff {
-            "Watch from tip-off"
-        } else {
-            "Watch from kickoff"
+        tr(match self {
+            Self::TipOff => "Watch from tip-off",
+            Self::MatchKickoff => "Watch from kick-off",
+            _ => "Watch from kickoff",
         })
     }
 
     pub(crate) fn replay_on(self, channel: &str) -> String {
         trf(
-            if self == Self::TipOff {
-                "Watch from tip-off on {channel}"
-            } else {
-                "Watch from kickoff on {channel}"
+            match self {
+                Self::TipOff => "Watch from tip-off on {channel}",
+                Self::MatchKickoff => "Watch from kick-off on {channel}",
+                _ => "Watch from kickoff on {channel}",
             },
             &[("channel", channel.into())],
         )
@@ -98,6 +120,7 @@ impl StartWording {
         trf(
             match self {
                 Self::Kickoff => "Kickoff — {game} has started on {channel}",
+                Self::MatchKickoff => "Kick-off — {game} has started on {channel}",
                 Self::TipOff => "Tip-off — {game} has started on {channel}",
                 Self::Generic => "{game} has started on {channel}",
             },
@@ -106,11 +129,14 @@ impl StartWording {
     }
 
     pub(crate) fn reminder_time(self, time: String) -> String {
-        if self == Self::TipOff {
-            trf("Tip-off · {time}", &[("time", time.as_str().into())])
-        } else {
-            time
-        }
+        trf(
+            match self {
+                Self::TipOff => "Tip-off · {time}",
+                Self::MatchKickoff => "Kick-off at {time}",
+                _ => "Kickoff at {time}",
+            },
+            &[("time", time.as_str().into())],
+        )
     }
 }
 
@@ -306,13 +332,13 @@ pub(crate) fn panel_state_for_league(event: &Event, now: i64) -> String {
 }
 
 fn sport_name(event: &Event) -> &str {
-    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
-        Some("basketball") => tr("Basketball"),
-        Some("football") => tr("American football"),
-        Some("soccer") => tr("Soccer"),
-        Some("baseball") => tr("Baseball"),
-        Some("hockey") => tr("Hockey"),
-        _ => league_name(&event.league),
+    if let Some(league_label) = leagues::league(&event.league.0)
+        .and_then(|league| league.espn)
+        .and_then(leagues::EspnLeague::sport_name)
+    {
+        tr(league_label)
+    } else {
+        league_name(&event.league)
     }
 }
 
@@ -326,9 +352,17 @@ pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
     let game = sport_title(event);
     let time = crate::kit::clock::time_only(at);
     trf(
-        match GameNoun::for_league(&event.league.0) {
-            GameNoun::Game => "Looking for {game} · kickoff {time} · Back: return to the game",
-            GameNoun::Match => "Looking for {game} · kickoff {time} · Back: return to the match",
+        match (
+            StartWording::for_league(&event.league),
+            GameNoun::for_league(&event.league.0),
+        ) {
+            (StartWording::MatchKickoff, _) => {
+                "Looking for {game} · kick-off {time} · Back: return to the match"
+            }
+            (_, GameNoun::Game) => "Looking for {game} · kickoff {time} · Back: return to the game",
+            (_, GameNoun::Match) => {
+                "Looking for {game} · kickoff {time} · Back: return to the match"
+            }
         },
         &[
             ("game", game.as_str().into()),
@@ -425,16 +459,16 @@ mod tests {
             (
                 "en",
                 "premier-league",
-                "Remind me 10 minutes before kickoff",
-                "Watch from kickoff",
-                "Bayview – Red Valley has started on Local B",
+                "Remind me 10 minutes before kick-off",
+                "Watch from kick-off",
+                "Kick-off — Bayview – Red Valley has started on Local B",
             ),
             (
                 "fr",
                 "premier-league",
                 "Me rappeler 10 minutes avant le début",
                 "Regarder depuis le coup d’envoi",
-                "Bayview – Red Valley a commencé sur Local B",
+                "Coup d’envoi – Bayview – Red Valley a commencé sur Local B",
             ),
             (
                 "en",

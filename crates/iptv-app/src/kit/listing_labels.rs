@@ -32,6 +32,7 @@ pub(crate) struct ReplayLabels {
     pub(crate) title: String,
     pub(crate) channel: String,
     pub(crate) from_fixture_start: bool,
+    pub(crate) league: Option<iptv_core::sports::LeagueKey>,
 }
 
 impl ReplayLabels {
