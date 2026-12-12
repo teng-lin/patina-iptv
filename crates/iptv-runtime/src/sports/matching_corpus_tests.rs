@@ -2151,6 +2151,51 @@ fn guide_candidate_survives_the_end_of_a_verified_listing() {
 }
 
 #[test]
+fn replay_subtitles_exclude_guide_candidates() {
+    let case = include_str!("fixture_links/matching-candidates.tsv")
+        .lines()
+        .find(|line| line.starts_with("league-only\t"))
+        .and_then(|line| line.rsplit_once('\t'))
+        .map(|(case, _)| Case::parse(case))
+        .unwrap();
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let mut exposed = Vec::new();
+    for subtitle in [
+        "Main feed",
+        "Classics",
+        "Archives",
+        "Repeat",
+        "Delayed",
+        "Tape",
+    ] {
+        let (target, observed) = case.fixtures(window);
+        let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+        let mut evidence = case.evidence(now);
+        evidence.airings[0].sub_title = Some(subtitle.into());
+        let (mut snapshot, _) =
+            super::project_guide(evidence, window, now, &retrieval, Vec::new(), |_| {
+                Ok::<_, Infallible>(false)
+            })
+            .unwrap();
+        super::finish_snapshot(&mut snapshot, observed, Vec::new(), now);
+        let listed = snapshot
+            .options
+            .iter()
+            .any(|choice| choice.option.event == target);
+        if subtitle == "Main feed" {
+            assert!(listed, "ordinary feed subtitle should retain the candidate");
+        } else if listed {
+            exposed.push(subtitle);
+        }
+    }
+    assert!(
+        exposed.is_empty(),
+        "replay subtitles offered as candidates: {exposed:?}"
+    );
+}
+
+#[test]
 fn guide_cup_fixture_is_never_a_league_watch_option() {
     let now = KICKOFF + MINUTE;
     let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();

@@ -2,8 +2,8 @@
 
 use super::TeamKey;
 use super::profile::{
-    COMPATIBILITY_TIMING, GuideLeagueScope, KickoffTiming, MatchupOrder, MatchupProfile,
-    NameDecorations,
+    COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING, GuideGrammar, GuideLeagueScope, KickoffTiming,
+    MatchupOrder, MatchupProfile, NameDecorations,
 };
 use crate::message::key;
 use std::num::NonZeroU32;
@@ -660,6 +660,10 @@ pub const LEAGUES: &[League] = &[
                 early_allowance: NonZeroU32::new(60 * 60),
                 ..COMPATIBILITY_TIMING
             },
+            grammar: &GuideGrammar {
+                subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                ..COMPATIBILITY_GRAMMAR
+            },
             guide_candidate_suffixes: &["", "football", "soccer"],
             guide_cup_competitions: &[
                 "FA Cup",
@@ -1235,14 +1239,16 @@ mod tests {
 
     #[test]
     fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
-        use crate::sports::profile::COMPATIBILITY_GRAMMAR;
-
         for entry in LEAGUES {
-            assert_eq!(
-                *entry.matchup.grammar, COMPATIBILITY_GRAMMAR,
-                "{}",
-                entry.key
-            );
+            let grammar = if entry.key == "premier-league" {
+                GuideGrammar {
+                    subtitle_replay_words: COMPATIBILITY_GRAMMAR.replay_words,
+                    ..COMPATIBILITY_GRAMMAR
+                }
+            } else {
+                COMPATIBILITY_GRAMMAR
+            };
+            assert_eq!(*entry.matchup.grammar, grammar, "{}", entry.key);
             let timing = if entry.key == "premier-league" {
                 KickoffTiming {
                     earlier_rounding: None,
