@@ -141,6 +141,8 @@ internal fun needsDecoderResetForResize(
     newFormat: Format,
 ): Boolean =
     decoderName == "c2.goldfish.h264.decoder" &&
-        oldFormat.width > 0 && oldFormat.height > 0 &&
-        newFormat.width > 0 && newFormat.height > 0 &&
+        oldFormat.width > 0 &&
+        oldFormat.height > 0 &&
+        newFormat.width > 0 &&
+        newFormat.height > 0 &&
         (newFormat.width < oldFormat.width || newFormat.height < oldFormat.height)

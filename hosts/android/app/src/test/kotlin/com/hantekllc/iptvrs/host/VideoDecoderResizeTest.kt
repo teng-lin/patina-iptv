@@ -7,8 +7,18 @@ import org.junit.Test
 
 class VideoDecoderResizeTest {
     private val goldfish = "c2.goldfish.h264.decoder"
-    private val hd = Format.Builder().setWidth(1280).setHeight(720).build()
-    private val sd = Format.Builder().setWidth(640).setHeight(360).build()
+    private val hd =
+        Format
+            .Builder()
+            .setWidth(1280)
+            .setHeight(720)
+            .build()
+    private val sd =
+        Format
+            .Builder()
+            .setWidth(640)
+            .setHeight(360)
+            .build()
 
     @Test fun shrinkingGoldfishVideoNeedsANewDecoder() {
         assertTrue(needsDecoderResetForResize(goldfish, hd, sd))
