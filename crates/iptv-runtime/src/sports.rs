@@ -915,6 +915,29 @@ impl Runtime {
         self.sports_schedule_row(&*self.schedule(), choice).ok()
     }
 
+    /// Whether the published Sports evidence verifies the listing displayed on this row now.
+    pub fn sports_has_verified_live_listing(
+        &self,
+        snapshot: &SportsSnapshot,
+        row: usize,
+        minute: i32,
+        now: i64,
+    ) -> bool {
+        let schedule = self.schedule();
+        // The guide displays the listing at the last second of each minute.
+        let displayed_at = unix_of(&*schedule, minute) + 59;
+        snapshot.options.iter().any(|choice| {
+            choice.option.confirms_live(&choice.option.event, now)
+                && choice.proof().is_ok_and(|proof| {
+                    proof.initially_confirmed
+                        && proof.airing.contains(displayed_at)
+                        && proof.fresh_until.is_some_and(|until| now < until)
+                        && self.sports_schedule_row(&*schedule, choice) == Ok(row)
+                        && Self::sports_exact_listing(&*schedule, row, proof)
+                })
+        })
+    }
+
     fn sports_schedule_row(
         &self,
         schedule: &dyn Schedule,
