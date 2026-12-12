@@ -2,6 +2,7 @@
 
 use super::{
     directory::{self, GuideLeague},
+    fixture_links::automatic,
     fixtures::{FixtureRecord, Role},
 };
 use iptv_core::sports::{
@@ -433,9 +434,27 @@ impl<'a> Retrieval<'a> {
         {
             narrow_by_venue(&mut candidates, &matchup, subtitle);
         }
+        let guide_pair = explicit
+            .filter(|league| matchup_for(league).scoped_roster_aliases)
+            .and_then(|league| {
+                let names = if evidence == NameEvidence::Subtitle {
+                    sub_matchup?
+                } else {
+                    &matchup
+                };
+                self.guide_pair(names, league)
+            });
         let mut matching = None;
         for game in candidates {
-            if game.conflicting_team_id
+            let contradicts_guide = guide_pair.as_ref().is_some_and(|guide_pair| {
+                let scheduled = automatic::canonical_teams(game.record).map(|mut pair| {
+                    pair.sort_unstable();
+                    pair
+                });
+                scheduled.as_ref() != Some(guide_pair)
+            });
+            if contradicts_guide
+                || game.conflicting_team_id
                 || matches!(
                     game.record.event.status,
                     EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown

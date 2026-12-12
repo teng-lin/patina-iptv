@@ -688,6 +688,27 @@ fn ncaaf_directory_pair_does_not_hide_a_competing_reused_name() {
 }
 
 #[test]
+fn ncaaf_scoped_pair_keeps_the_off_slate_state_qualifier() {
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let scheduled = fixture_record(
+        "ncaaf",
+        "shorter-school",
+        KICKOFF,
+        "Emberwick Blazes|Emberwick||||990010",
+        "Quillgate State Rimebirds|Quillgate State||||990003",
+        window,
+    );
+    let retrieval = super::retrieval::Retrieval::new([&scheduled]);
+    for qualifier in ["State", "St"] {
+        let title = format!("NCAAF: Emberwick {qualifier} vs Quillgate State");
+        assert!(matches!(
+            retrieval.find(&title, None, "", "", None, KICKOFF),
+            super::retrieval::Match::Abstain
+        ));
+    }
+}
+
+#[test]
 fn ncaaf_exact_identity_preserves_saved_airing_dismissals() {
     let case = ncaaf_case();
     let now = KICKOFF + MINUTE;

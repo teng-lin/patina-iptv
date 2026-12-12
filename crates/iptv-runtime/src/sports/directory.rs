@@ -113,6 +113,13 @@ const SYNTHETIC_NCAAF_TEAMS: &[TeamEntry] = &[
         "RBT",
         "rimebrook|rimebrook university"
     ),
+    team!("990010", "Emberwick Blazes", "EWB", "emberwick"),
+    team!(
+        "990011",
+        "Emberwick State Gliders",
+        "ESG",
+        "emberwick state|emberwick st"
+    ),
 ];
 
 pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
