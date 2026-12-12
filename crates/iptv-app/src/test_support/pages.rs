@@ -90,6 +90,10 @@ const STATES: &[(&str, State)] = &[
         State::SportsPanel(sports_page::PanelFixture::Three),
     ),
     (
+        "sports-panel-messy",
+        State::SportsPanel(sports_page::PanelFixture::Messy),
+    ),
+    (
         "sports-panel-final",
         State::SportsPanel(sports_page::PanelFixture::Final),
     ),

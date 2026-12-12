@@ -35,6 +35,7 @@ const NOW: i64 = 1_796_857_200;
 pub(super) enum PanelFixture {
     One,
     Three,
+    Messy,
     Final,
     Revealed,
     FinalThree,
@@ -361,6 +362,20 @@ fn panel_snapshot(panel: PanelFixture) -> Snapshot {
             ),
             ("Crown Sports Main Event", "Live: Thornwick Utd v Calderby"),
             ("Harbor Sports", "Live football"),
+        ],
+        PanelFixture::Messy => &[
+            (
+                "Pinnacle Network International Football Main Event HD Multi-Audio",
+                "LIVE PREMIER LEAGUE FOOTBALL: Thornwick United v Calderby Rovers (HD, Multi-Audio)",
+            ),
+            (
+                "Harbor Sports International Football Premier Match Centre 4K",
+                "Premier League: Thornwick United v Calderby Rovers (4K)",
+            ),
+            (
+                "Crown Sports Main Event",
+                "Premier League: Thornwick United v Calderby Rovers",
+            ),
         ],
         PanelFixture::Final | PanelFixture::Revealed => &[],
         PanelFixture::FinalThree => &[

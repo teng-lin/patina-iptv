@@ -121,6 +121,81 @@ fn sports_panel_channel_text_stays_inside_its_row() {
         );
         assert!(app.screen().accessibility_state(&first).unwrap().selected);
     }
+
+    for (idiom, width, height) in [(Idiom::Tv, 960.0, 540.0), (Idiom::Pad, 800.0, 1280.0)] {
+        let mut config = EngineConfig {
+            viewport: Size::new(px(width), px(height)),
+            ..EngineConfig::new(iptv_app::mount_page_state("sports-panel-messy").unwrap())
+        };
+        config.environment.idiom = idiom;
+        config.environment.os = Os::Android;
+        config.environment.font_scale = 1.3;
+        let mut app = Headless::start_controlled(config).unwrap();
+
+        if idiom == Idiom::Pad {
+            let watched = "id:menu-panel >> role:menuitem[/^Pinnacle Network.*Guide says/]";
+            step(app.wait_for(watched));
+            assert_panel_label_fits(
+                &app,
+                watched,
+                "id:menu-panel >> text:/^Pinnacle Network International/",
+            );
+            assert_panel_label_fits(
+                &app,
+                watched,
+                "id:menu-panel >> text:/^Guide says/ >> nth=0",
+            );
+        }
+
+        let first = "id:menu-panel >> role:menuitem[/^Not this game on Pinnacle Network/]";
+        if idiom == Idiom::Tv {
+            for _ in 0..8 {
+                if app
+                    .screen()
+                    .accessibility_state(first)
+                    .is_ok_and(|state| state.selected)
+                {
+                    break;
+                }
+                step(app.press_key("down"));
+            }
+            assert!(app.screen().accessibility_state(first).unwrap().selected);
+            let action = app.screen().layout(first).unwrap().unwrap();
+            assert!(!action.hidden && !action.clipped);
+        } else {
+            step(app.wait_for(first));
+        }
+        assert_panel_label_fits(
+            &app,
+            first,
+            "id:menu-panel >> text:/^Not this game on Pinnacle Network/",
+        );
+    }
+}
+
+fn assert_panel_label_fits(app: &Headless, row: &str, label: &str) {
+    let row = app.screen().layout(row).unwrap().unwrap().bounds;
+    let id = app.screen().id(label).unwrap();
+    let label = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.id == id)
+        .unwrap();
+    let text = label.text.unwrap();
+    let measured = ApproxTextEngine.measure(
+        &ApproxTextEngine.prepare(&text.text),
+        Some(text.content.size.width),
+    );
+    assert!(
+        text.content.origin.y >= row.origin.y - px(1.0)
+            && text.content.origin.y + measured.height <= row.origin.y + row.size.height + px(1.0),
+        "{:?} at {:?} needs {:?} of height inside {:?}",
+        text.text.text,
+        text.content,
+        measured.height,
+        row,
+    );
 }
 
 #[test]
