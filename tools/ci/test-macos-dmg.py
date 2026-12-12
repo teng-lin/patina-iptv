@@ -535,7 +535,7 @@ class SparkleConfiguration(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "package-macos.sh requires Bash")
     def test_local_package_macos_runs_nsh_found_on_a_relative_path(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             (root / "tools/ci").mkdir(parents=True)
             (root / "tools/ci/locked-build-env.sh").touch()
             script = root / "tools/package-macos.sh"
@@ -559,7 +559,7 @@ class SparkleConfiguration(unittest.TestCase):
                 ["bash", str(script)], cwd=root, capture_output=True, text=True,
                 env={"PATH": "local bin:/usr/bin:/bin", "NSH": "nsh",
                      "PATINA_MPV_RUNTIME_ARCHIVE": "synthetic.tar.gz",
-                     "EXPECTED_APP_DIR": str(root.resolve() / "crates/iptv-app"),
+                     "EXPECTED_APP_DIR": str(root / "crates/iptv-app"),
                      "EXPECTED_MPV_LIB_DIR": str(root / "target/mpv-runtime-macos/lib")},
             )
             self.assertEqual(result.returncode, 42, result.stderr)

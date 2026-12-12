@@ -53,9 +53,10 @@ FAKE_GH = """import json, sys
 number = int(sys.argv[3])
 if number == 404:
     sys.exit("synthetic gh failure")
-print(json.dumps({"number": number, "title": f"Synthetic PR {number}", "labels": [{"name": "synthetic"}],
-                  "body": "## Release note\\r\\n\\r\\nNone - tests only.\\r\\n" + "x" * 2000,
-                  "headRefName": f"feature/{number}", "url": f"https://example.invalid/pull/{number}"}))
+record = {"number": number, "title": f"Synthetic PR {number}", "labels": [{"name": "synthetic"}],
+          "body": "## Release note\\r\\n\\r\\nNone - tests only.\\r\\n" + "x" * 2000,
+          "headRefName": f"feature/{number}", "url": f"https://example.invalid/pull/{number}"}
+sys.stdout.buffer.write(json.dumps(record, ensure_ascii=False).encode("utf-8"))
 """
 
 
@@ -711,6 +712,7 @@ class Prepare(Fixture):
         self.assertIn("not a release tag", result.stderr)
 
     def test_release_notes_use_utf8_in_an_ascii_locale(self):
+        self.repo.squash(20, "Améliorer le guide généré")
         fake = Path(self.temporary.name) / "bin"
         fake.mkdir()
         install_fake_gh(fake)
