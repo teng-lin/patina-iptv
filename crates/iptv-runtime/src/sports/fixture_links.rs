@@ -469,7 +469,9 @@ pub(super) fn finish_guide_candidates(snapshot: &mut SportsSnapshot, now: i64) {
                 .entry(channel_key(&option.channel))
                 .or_default()
                 .push(option.airing);
-            covered.insert(option.event.clone());
+            if option.confirms_live(&option.event, now) {
+                covered.insert(option.event.clone());
+            }
         }
     }
     let finished: BTreeSet<_> = snapshot

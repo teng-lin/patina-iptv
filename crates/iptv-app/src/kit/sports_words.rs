@@ -333,15 +333,15 @@ fn sport_name(event: &Event) -> &str {
     }
 }
 
-pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
-    if leagues::matchup_for(&event.league.0)
-        .guide_candidate_suffixes
-        .is_empty()
-    {
-        return sport_title(event);
-    }
+pub(crate) fn game_guide_title(event: &Event) -> String {
     let game = sport_title(event);
-    let time = crate::kit::clock::time_only(at);
+    let Some(kickoff) = event
+        .interval
+        .filter(|_| leagues::matchup_for(&event.league.0).show_match_guide_context)
+    else {
+        return game;
+    };
+    let time = crate::kit::clock::time_only(kickoff.start());
     trf(
         match GameNoun::for_league(&event.league.0) {
             GameNoun::Game => "Looking for {game} · kickoff {time} · Back: return to the game",
@@ -375,9 +375,7 @@ pub(crate) fn game_guide_empty(at: i64) -> String {
 
 pub(crate) fn look_for_game_at(event: &Event, now: i64) -> Option<i64> {
     if event.status == EventStatus::Live
-        && leagues::matchup_for(&event.league.0)
-            .guide_candidate_suffixes
-            .is_empty()
+        && !leagues::matchup_for(&event.league.0).anchor_live_guide_at_kickoff
     {
         Some(now)
     } else {

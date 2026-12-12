@@ -88,8 +88,6 @@ iptv-core/src/sports/leagues.rs	UEFA Europa Conference League
 iptv-core/src/sports/leagues.rs	UEFA Europa League
 # Guide result cues used to withhold score-bearing copy.
 iptv-core/src/sports/spoilers.rs	full time
-iptv-runtime/src/sports/local/guide_cups.rs	final score
-iptv-runtime/src/sports/local/guide_cups.rs	full time
 # Folded guide phrase used to abstain on round-ups.
 iptv-runtime/src/sports/retrieval.rs	matches include
 # Folded guide prefixes used to abstain on placeholders.
@@ -99,9 +97,15 @@ iptv-runtime/src/sports/fixtures/scoreboard.rs	location
 iptv-core/src/sports/profile/grammar.rs	american football
 iptv-core/src/sports/profile/grammar.rs	association football
 iptv-core/src/sports/profile/grammar.rs	college basketball
+iptv-core/src/sports/profile/grammar.rs	final score
+iptv-core/src/sports/profile/grammar.rs	full time
 iptv-core/src/sports/profile/grammar.rs	goals show
 iptv-core/src/sports/profile/grammar.rs	ice hockey
 iptv-core/src/sports/profile/grammar.rs	in game
+iptv-core/src/sports/profile/grammar.rs	knock out
+iptv-core/src/sports/profile/grammar.rs	knocked out
+iptv-core/src/sports/profile/grammar.rs	knocking out
+iptv-core/src/sports/profile/grammar.rs	knocks out
 iptv-core/src/sports/profile/grammar.rs	ncaa basketball
 iptv-core/src/sports/profile/grammar.rs	next event
 iptv-core/src/sports/profile/grammar.rs	next game
@@ -110,6 +114,8 @@ iptv-core/src/sports/profile/grammar.rs	no game
 iptv-core/src/sports/profile/grammar.rs	no information
 iptv-core/src/sports/profile/grammar.rs	no program
 iptv-core/src/sports/profile/grammar.rs	off air
+iptv-core/src/sports/profile/grammar.rs	on aggregate
+iptv-core/src/sports/profile/grammar.rs	on penalties
 iptv-core/src/sports/profile/grammar.rs	post game
 iptv-core/src/sports/profile/grammar.rs	post match
 iptv-core/src/sports/profile/grammar.rs	pre game
@@ -117,6 +123,7 @@ iptv-core/src/sports/profile/grammar.rs	pre match
 iptv-core/src/sports/profile/grammar.rs	press conference
 iptv-core/src/sports/profile/grammar.rs	signing off
 iptv-core/src/sports/profile/grammar.rs	sporting event
+iptv-core/src/sports/profile/grammar.rs	through to
 iptv-core/src/sports/profile/grammar.rs	to be announced
 iptv-core/src/sports/profile/grammar.rs	today s event has ended
 iptv-core/src/sports/profile/grammar.rs	todays event has ended

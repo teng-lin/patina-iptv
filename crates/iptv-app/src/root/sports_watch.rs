@@ -891,10 +891,7 @@ fn row_of(choice: &SportsOption) -> Option<(usize, String)> {
 pub(crate) fn verified_alternative(ui: Owner, failed: &WatchOption) -> Option<SportsOption> {
     let store = crate::root::sports::store(ui)?;
     let event = store.event(&failed.event)?;
-    if iptv_core::sports::leagues::matchup_for(&event.league.0)
-        .guide_candidate_suffixes
-        .is_empty()
-    {
+    if !iptv_core::sports::leagues::matchup_for(&event.league.0).verified_failover {
         return None;
     }
     store

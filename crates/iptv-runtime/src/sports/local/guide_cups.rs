@@ -7,17 +7,17 @@ use iptv_core::sports::{
     AiringKind, Interval, TeamKey,
     leagues::{LEAGUES, League},
     looks_scored,
-    profile::COMPATIBILITY_GRAMMAR,
+    profile::{COMPATIBILITY_GRAMMAR, GuideGrammar},
 };
 use iptv_epg::Broadcast;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// An unverified local guide listing outside the club's league schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuideCupAiring {
     /// The cup competition named by the guide.
     pub competition: &'static str,
-    /// The guide's own title.
+    /// The competition and ordered club names, without guide commentary.
     pub title: String,
     /// The source-scoped channel, including its current lineup incarnation.
     pub channel: Identity,
@@ -25,6 +25,12 @@ pub struct GuideCupAiring {
     pub channel_name: String,
     /// The guide programme's interval.
     pub airing: Interval,
+}
+
+#[derive(PartialEq, Eq)]
+struct CupClub {
+    name: String,
+    key: Option<TeamKey>,
 }
 
 pub(in crate::sports) struct Competition {
@@ -85,6 +91,9 @@ impl Competition {
         broadcast: Broadcast,
     ) -> bool {
         let grammar = self.league.matchup.grammar;
+        if has_result_words(title, grammar, true) {
+            return false;
+        }
         let title = directory::fold_matchup(title, grammar);
         let category = iptv_search::fold(category);
         match directory::listing_kind(&title, &category, broadcast, grammar) {
@@ -116,33 +125,33 @@ impl Competition {
                 .as_deref()
                 .is_some_and(|text| shifted_edition(text, grammar))
             || directory::lists_multiple_games(&listing.title, subtitle)
-            || std::iter::once(listing.title.as_str())
-                .chain(subtitle)
-                .chain(listing.description.as_deref())
-                .any(has_result_words)
+            || subtitle.is_some_and(|text| has_result_words(text, grammar, true))
+            || listing
+                .description
+                .as_deref()
+                .is_some_and(|text| has_result_words(text, grammar, false))
         {
             return;
         }
 
-        let title = iptv_search::fold(&listing.title);
-        let subtitle = subtitle.map(iptv_search::fold);
-        let followed: BTreeSet<_> = directory::teams(self.league)
-            .flat_map(directory::exact_names)
-            .filter(|name| {
-                let name = iptv_search::fold(name);
-                directory::has_phrase(&title, &name)
-                    || subtitle
-                        .as_ref()
-                        .is_some_and(|text| directory::has_phrase(text, &name))
-            })
-            .filter_map(|name| directory::team_from_name(self.league.key, name))
-            .map(|team| team.key)
-            .filter(|key| follows.teams.contains(key))
-            .collect();
-        for team in followed {
+        let title = self.matchup(&listing.title);
+        let subtitle = subtitle.and_then(|text| self.matchup(text));
+        if let (Some(title), Some(subtitle)) = (&title, &subtitle)
+            && title != subtitle
+        {
+            return;
+        }
+        let Some([first, second]) = title.or(subtitle) else {
+            return;
+        };
+        let title = format!("{}: {} v {}", self.name, first.name, second.name);
+        for team in [first.key, second.key].into_iter().flatten() {
+            if !follows.teams.contains(&team) {
+                continue;
+            }
             output.entry(team).or_default().push(GuideCupAiring {
                 competition: self.name,
-                title: listing.title.clone(),
+                title: title.clone(),
                 channel: Identity {
                     source: listing.channel.source.0,
                     incarnation: listing.source_incarnation.clone(),
@@ -153,14 +162,197 @@ impl Competition {
             });
         }
     }
+
+    fn matchup(&self, text: &str) -> Option<[CupClub; 2]> {
+        let profile = &self.league.matchup;
+        let grammar = profile.grammar;
+        let mut body = text.trim();
+        for prefix in [grammar.live, grammar.new]
+            .into_iter()
+            .chain(grammar.football_sports.iter().copied())
+        {
+            body = strip_prefix(body, prefix).unwrap_or(body);
+        }
+        if let Some(rest) = strip_prefix(body, self.name) {
+            body = rest.split_once(':').map_or(rest, |(_, pair)| pair.trim());
+        }
+        let lower = body.to_ascii_lowercase();
+        let separators = grammar
+            .separators
+            .iter()
+            .map(|separator| (separator.text, separator.venue_order));
+        let aliases = grammar.separator_folds.iter().filter_map(|&(raw, folded)| {
+            let separator = grammar
+                .separators
+                .iter()
+                .find(|separator| separator.text == folded)?;
+            Some((raw, separator.venue_order))
+        });
+        let mut pairs = separators.chain(aliases).flat_map(|(separator, order)| {
+            lower
+                .match_indices(separator)
+                .map(move |(at, _)| (&body[..at], &body[at + separator.len()..], order))
+        });
+        let (left, right, order) = pairs.next()?;
+        if pairs.next().is_some() {
+            return None;
+        }
+
+        let (left, right) = (self.club(left)?, self.club(right)?);
+        if (left.key.is_some() && left.key == right.key)
+            || iptv_search::fold(&left.name) == iptv_search::fold(&right.name)
+        {
+            return None;
+        }
+
+        if order.is_some_and(|order| order != profile.display_order) {
+            Some([right, left])
+        } else {
+            Some([left, right])
+        }
+    }
+
+    fn club(&self, name: &str) -> Option<CupClub> {
+        let name = name.trim();
+        if let Some(team) = directory::team_from_name(self.league.key, name) {
+            return Some(CupClub {
+                name: team.name,
+                key: Some(team.key),
+            });
+        }
+        // A cup opponent can be outside the league roster. Accept only the
+        // name on its side of an explicit pair, without a score or a suffix.
+        (name.chars().next().is_some_and(char::is_alphabetic)
+            && name.chars().all(|ch| {
+                ch.is_alphabetic()
+                    || ch.is_whitespace()
+                    || matches!(ch, '-' | '\'' | '’' | '.' | '&')
+            }))
+        .then(|| CupClub {
+            name: name.split_whitespace().collect::<Vec<_>>().join(" "),
+            key: None,
+        })
+    }
 }
 
-fn has_result_words(text: &str) -> bool {
+fn strip_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (heading, rest) = text.split_at_checked(prefix.len())?;
+    (heading.eq_ignore_ascii_case(prefix) && rest.starts_with(|ch: char| !ch.is_alphanumeric()))
+        .then(|| rest.trim_start_matches(|ch: char| !ch.is_alphanumeric()))
+}
+
+fn has_result_words(text: &str, grammar: &GuideGrammar, include_verbs: bool) -> bool {
     if looks_scored(text) {
         return true;
     }
     let text = iptv_search::fold(text);
-    ["ft", "full time", "result", "results", "final score"]
-        .iter()
-        .any(|word| directory::has_phrase(&text, word))
+    let contains = |phrase: &&str| directory::has_phrase(&text, phrase);
+    grammar.result_markers.iter().any(contains)
+        || (include_verbs
+            && (grammar.result_verbs.iter().any(contains) || worded_score(&text, grammar)))
+}
+
+fn worded_score(text: &str, grammar: &GuideGrammar) -> bool {
+    let mut words = text.split_whitespace();
+    while let Some(left) = words.next() {
+        if !grammar.score_number_words.contains(&left) {
+            continue;
+        }
+        let mut tail = words.clone();
+        let right = match tail.next() {
+            Some(word) if word == grammar.score_joiner => tail.next(),
+            word => word,
+        };
+        if right.is_some_and(|word| grammar.score_number_words.contains(&word)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspection::ChannelRef;
+    use iptv_library::SourceId;
+    use iptv_providers::ContentId;
+
+    fn cup_airings(title: &str, subtitle: Option<&str>) -> Vec<GuideCupAiring> {
+        let kickoff = 1_800_000_000;
+        let interval = Interval::new(kickoff, kickoff + 7200).unwrap();
+        let listing = SportsAiring {
+            channel: ChannelRef {
+                source: SourceId(1),
+                content: ContentId::from_stored("generated-cup"),
+            },
+            source_incarnation: "generated-source".into(),
+            source_name: "Generated lineup".into(),
+            channel_name: "Meridian Sport 2".into(),
+            station_name: Some("Meridian Sport 2".into()),
+            station: None,
+            station_verified: true,
+            from: interval.start(),
+            to: interval.end(),
+            sub_title: subtitle.map(str::to_owned),
+            title: title.into(),
+            description: None,
+            category: "FA Cup".into(),
+            explicit_end: true,
+            overlap_trimmed: false,
+            broadcast: Broadcast::New,
+            fresh_until: Some(interval.end()),
+            revision: "generated-cup-revision".into(),
+        };
+        let competition = Competition::find(title, &listing.category).unwrap();
+        let club =
+            iptv_core::sports::TeamKey::fixture("espn", "soccer", competition.league.key, "991003");
+        let follows = SportsFollows {
+            teams: [club.clone()].into(),
+            ..SportsFollows::default()
+        };
+        let mut output = BTreeMap::new();
+        competition.collect(&listing, interval, &follows, &mut output);
+        output.remove(&club).unwrap_or_default()
+    }
+
+    #[test]
+    fn cup_listing_drops_reported_results() {
+        let exposed: Vec<_> = [
+            "FA Cup: West Halden United beat Pennyford Town",
+            "FA Cup: West Halden United defeats Pennyford Town",
+            "FA Cup: West Halden United win against Pennyford Town",
+            "FA Cup: West Halden United won against Pennyford Town",
+            "FA Cup: West Halden United lose to Pennyford Town",
+            "FA Cup: West Halden United lost to Pennyford Town",
+            "FA Cup: West Halden United draw with Pennyford Town",
+            "FA Cup: West Halden United drew with Pennyford Town",
+            "FA Cup: West Halden United knock out Pennyford Town",
+            "FA Cup: West Halden United through to the next round",
+            "FA Cup: West Halden United v Pennyford Town lost",
+            "FA Cup: West Halden United v Pennyford Town two nil",
+            "FA Cup: West Halden United v Pennyford Town two to one",
+            "FA Cup: West Halden United v Pennyford Town advance on penalties",
+            "FA Cup: West Halden United v Pennyford Town 2-1",
+        ]
+        .into_iter()
+        .filter(|title| !cup_airings(title, None).is_empty())
+        .collect();
+        assert!(exposed.is_empty(), "cup results exposed: {exposed:?}");
+    }
+
+    #[test]
+    fn cup_listing_displays_only_the_competition_and_ordered_club_names() {
+        for (title, subtitle) in [
+            ("Live FA Cup: Pennyford Town at West Halden", None),
+            ("FA Cup: West Halden vs. Pennyford Town", None),
+            ("FA Cup: West Halden v. Pennyford Town", None),
+            ("FA Cup", Some("West Halden v Pennyford Town")),
+        ] {
+            let airings = cup_airings(title, subtitle);
+            let [cup] = airings.as_slice() else {
+                panic!("expected one cup airing for {title:?}: {airings:?}");
+            };
+            assert_eq!(cup.title, "FA Cup: West Halden United v Pennyford Town");
+        }
+    }
 }
