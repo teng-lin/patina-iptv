@@ -13,11 +13,15 @@ license = "AGPL-3.0-only"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "probe"
+required-features = ["probe"]
+
 [features]
 default = ["engine"]
 engine = ["dep:clash-lib", "dep:serde_json", "dep:tokio-util", "dep:base64"]
 peer = ["dep:boringtun", "dep:smoltcp", "dep:getrandom", "dep:base64"]
-probe = ["engine", "peer", "dep:iptv-net", "dep:iptv-providers", "dep:tokio", "dep:tempfile"]
+probe = ["engine", "dep:iptv-import", "peer", "dep:iptv-net", "dep:iptv-providers", "dep:tokio", "dep:tempfile"]
 
 [dependencies]
 clash-lib = { git = "https://github.com/oxi-proxy/clash-rs.git", rev = "3b2ebe239527ab0460695b0ea22010c84ea9f647", default-features = false, features = ["wireguard"], optional = true }
@@ -27,9 +31,10 @@ base64 = { version = "0.23", optional = true }
 boringtun = { package = "boring-noise", git = "https://github.com/oxi-proxy/boring-noise.git", rev = "9ddf1b5", default-features = false, features = ["aws-lc-rs"], optional = true }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp", "socket-udp"], optional = true }
 getrandom = { version = "0.4", optional = true }
+iptv-import = { path = "../../crates/iptv-import", optional = true }
 iptv-net = { path = "../../crates/iptv-net", optional = true }
 iptv-providers = { path = "../../crates/iptv-providers", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net"], optional = true }
 tempfile = { version = "3", optional = true }
 
 [patch.crates-io]

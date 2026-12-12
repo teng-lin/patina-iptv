@@ -2865,6 +2865,7 @@ dependencies = [
  "boring-noise",
  "clash-lib",
  "getrandom 0.4.4",
+ "iptv-import",
  "iptv-net",
  "iptv-providers",
  "serde_json",
