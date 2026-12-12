@@ -599,6 +599,9 @@ VERIFIED** while nothing verifies that the channel shows the game.
 
 ### Games over the video (Sports)
 
+In Live games, the focused tile uses “Home – Away” for home-first matchups.
+Screen readers announce the home team first with a localized spoken connector.
+
 A game started from the Sports hub, from Live games, from Right or from the
 kickoff message keeps its channel's entry in the player's history, so the
 player shows it as a game (`root::sports_watch`). There is one way to play
