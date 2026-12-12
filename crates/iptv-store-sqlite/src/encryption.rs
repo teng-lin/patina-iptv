@@ -640,6 +640,16 @@ mod tests {
                 assert!(prefs.favorites_only && prefs.external_player);
                 assert_eq!(prefs.epg_offset_minutes, 30);
             }
+            if version >= 35 {
+                use iptv_core::sports::EventKey;
+                assert_eq!(
+                    store.sports_reminder_projections().unwrap(),
+                    [(
+                        EventKey("generated-fixture".into()),
+                        EventKey("generated-surviving-fixture".into()),
+                    )]
+                );
+            }
             let bytes = std::fs::read(&path).unwrap();
             assert!(
                 !bytes

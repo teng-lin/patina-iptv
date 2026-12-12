@@ -31,6 +31,12 @@ fn open(idiom: Idiom) -> Headless {
 }
 
 fn open_state(idiom: Idiom, state: &str) -> Headless {
+    let mut app = mount_state(idiom, state);
+    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
+    app
+}
+
+fn mount_state(idiom: Idiom, state: &str) -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(1280.0), px(720.0)),
         ..EngineConfig::new(iptv_app::mount_page_state(state).unwrap())
@@ -40,9 +46,7 @@ fn open_state(idiom: Idiom, state: &str) -> Headless {
         Idiom::Tv => Os::Android,
         _ => Os::Linux,
     };
-    let mut app = Headless::start_controlled(config).unwrap();
-    wait_text(&mut app, "sports-focused-event", "Northport – Lake City");
-    app
+    Headless::start_controlled(config).unwrap()
 }
 
 #[test]
@@ -196,7 +200,7 @@ fn a_game_outside_the_visible_hours_is_an_edge_chip_that_jumps_to_it() {
 }
 
 #[test]
-fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
+fn overlapping_listings_keep_team_and_game_focus_in_a_single_row() {
     let Some(_home) = isolated!() else { return };
     let mut app = open_state(Idiom::Desktop, "sports-guide-overlap");
     wait_text(&mut app, "sports-team-name", "Northport");
@@ -231,7 +235,7 @@ fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
     };
     assert_eq!(column.bounds.origin.y, programs.bounds.origin.y);
     assert_eq!(column.bounds.size.height, programs.bounds.size.height);
-    assert!(first.bounds.origin.y + first.bounds.size.height <= second.bounds.origin.y);
+    assert_eq!(first.bounds.origin.y, second.bounds.origin.y);
     assert!(second.bounds.origin.x < first.bounds.origin.x + first.bounds.size.width);
 
     step(app.press_key("right"));
@@ -244,6 +248,58 @@ fn overlapping_games_share_one_team_label_and_keep_both_lanes_selectable() {
         EventPayload::Map(vec![("actionName", PayloadValue::Str("longpress".into()))]),
     );
     wait_text(&mut app, "menu-title", "Lake City – Northport");
+}
+
+#[test]
+fn each_team_has_one_timeline_row_in_today_favorites_and_league() {
+    let Some(_home) = isolated!() else { return };
+    let mut stacked = Vec::new();
+    for (state, league, teams, single_game) in [
+        (
+            "sports-guide-overlap-football",
+            "NFL",
+            &["Northport", "Lake City"][..],
+            "Bayview",
+        ),
+        (
+            "sports-guide-overlap-soccer",
+            "Premier League",
+            &[
+                "Eastmere Athletic",
+                "Thornwick United",
+                "Wrenfield Wanderers",
+            ][..],
+            "Calderby Rovers",
+        ),
+    ] {
+        let mut app = mount_state(Idiom::Tv, state);
+        for group in [league, "Today", "Favorites"] {
+            let tab = format!("id:sports-groups >> role:tab[{group}]");
+            step(app.press(&tab));
+            step(app.wait_for(&format!("role:grid[{group}]")));
+
+            let screen = app.screen();
+            let team_height = |name| {
+                let team = format!("id:sports-team-row >> role:button[{name}]");
+                assert_eq!(screen.count(&team).unwrap(), 1, "{name} in {group}");
+                screen.layout(&team).unwrap().unwrap().bounds.size.height
+            };
+            let row_height = team_height(single_game);
+            for team in teams {
+                let height = team_height(team);
+                if height != row_height {
+                    stacked.push(format!(
+                        "{team} in {group} ({league}): {height:?} vs {row_height:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        stacked.is_empty(),
+        "Stacked team rows: {}",
+        stacked.join(", ")
+    );
 }
 
 #[test]

@@ -10,7 +10,8 @@ pub mod reminders;
 
 pub use evidence::{
     Access, AiringIdentity, AiringKind, Evidence, FIXTURE_AIRING_TOLERANCE_SECONDS, StationTrust,
-    TimingTrust, classify, classify_fixture_airing, kickoff_aligned,
+    TimingTrust, classify, classify_fixture_airing, classify_fixture_airing_with_timing,
+    kickoff_aligned,
 };
 
 /// Patina's identity for one fixture, stable across verified corrections.
@@ -34,26 +35,31 @@ pub struct TeamKey(pub String);
 impl TeamKey {
     /// Build the stable fallback identity for a fixture provider's team.
     pub fn fixture(provider: &str, sport: &str, league: &str, id: &str) -> Self {
-        let league = match (provider, sport, league) {
-            ("espn", "football", "ncaaf") => "college-football",
-            _ => league,
-        };
+        let league = leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            .map_or(league, |namespace| namespace.canonical);
         Self(format!("fixture:{provider}:{sport}:{league}:{id}"))
     }
 
     /// Use the current provider namespace for a saved college football team.
     pub fn into_canonical(self) -> Self {
-        if let Some(["espn", "football", "ncaaf", id]) = self.fixture_scope() {
-            Self::fixture("espn", "football", "ncaaf", id)
-        } else {
-            self
+        if let Some([provider, sport, league, id]) = self.fixture_scope()
+            && let Some(namespace) =
+                leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            && league == namespace.legacy
+        {
+            return Self::fixture(provider, sport, namespace.canonical, id);
         }
+        self
     }
 
     /// Previous persisted team key used for college football ranks and event hashes.
     pub fn legacy_college_football(&self) -> Option<String> {
-        let id = self.fixture_id("espn", "football", "ncaaf")?;
-        Some(format!("fixture:espn:football:ncaaf:{id}"))
+        let namespace = leagues::COLLEGE_FOOTBALL_TEAM_NAMESPACE;
+        let id = self.fixture_id(namespace.provider, namespace.sport, namespace.legacy)?;
+        Some(format!(
+            "fixture:{}:{}:{}:{id}",
+            namespace.provider, namespace.sport, namespace.legacy
+        ))
     }
 
     /// Canonical league segment, including for legacy slash-separated local keys.
@@ -76,10 +82,8 @@ impl TeamKey {
     }
 
     fn fixture_league<'a>(provider: &str, sport: &str, league: &'a str) -> &'a str {
-        match (provider, sport, league) {
-            ("espn", "football", "college-football") => "ncaaf",
-            _ => league,
-        }
+        leagues::FixtureTeamNamespace::for_scope(provider, sport, league)
+            .map_or(league, |namespace| namespace.legacy)
     }
 
     fn fixture_scope(&self) -> Option<[&str; 4]> {

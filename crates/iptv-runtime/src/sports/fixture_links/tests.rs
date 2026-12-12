@@ -60,6 +60,7 @@ fn option(channel: &str, event: Event) -> SportsOption {
                 revision: option.revision.clone(),
             },
             prior_dismissal: None,
+            prior_matchup: None,
             category: String::new(),
             description: None,
             station: String::new(),
@@ -76,6 +77,56 @@ fn option(channel: &str, event: Event) -> SportsOption {
         source_name: "Generated lineup".into(),
         canonical: None,
     }
+}
+
+#[test]
+fn display_groups_nonoverlapping_listings_only_within_league_timing() {
+    for league in ["nfl", "premier-league"] {
+        for (offset, expected_count) in [(10, 1), (59, 2)] {
+            let start = 10_000;
+            let later = start + offset * 60;
+            let mut early = game("generated-early", ["team-a", "team-b"]);
+            early.league = LeagueKey(league.into());
+            early.interval = Interval::new(start, start + 5 * 60);
+            let mut late = game("generated-late", ["team-b", "team-a"]);
+            late.league = early.league.clone();
+            late.interval = Interval::new(later, later + 5 * 60);
+            let mut snapshot = SportsSnapshot {
+                options: vec![
+                    option("generated-later-channel", late.clone()),
+                    option("generated-earlier-channel", early.clone()),
+                ],
+                events: vec![late.clone(), early.clone()],
+                ..Default::default()
+            };
+            let aliases = display::consolidate(&mut snapshot);
+            assert_eq!(snapshot.events.len(), expected_count, "{league}, {offset}");
+            assert_eq!(
+                aliases.get(&late.key),
+                (expected_count == 1).then_some(&early.key)
+            );
+        }
+    }
+}
+
+#[test]
+fn display_enriches_a_partial_matchup_with_ordered_venue_roles() {
+    let mut partial = game("generated-partial", ["team-a", "team-b"]);
+    partial.participants.truncate(1);
+    let mut complete = game("generated-complete", ["team-b", "team-a"]);
+    complete.interval = Interval::new(11_000, 20_000);
+    let roles = [VenueRole::Home, VenueRole::Away];
+    let mut snapshot = SportsSnapshot {
+        events: vec![partial.clone(), complete.clone()],
+        venue_roles: [(complete.key.clone(), roles)].into(),
+        ..Default::default()
+    };
+
+    let aliases = display::consolidate(&mut snapshot);
+    assert_eq!(aliases.get(&complete.key), Some(&partial.key));
+    assert_eq!(snapshot.events[0].participants, complete.participants);
+    assert_eq!(snapshot.venue_roles(&partial.key), roles);
+    assert!(snapshot.venue_roles(&complete.key).is_empty());
 }
 
 #[test]

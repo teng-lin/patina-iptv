@@ -1,8 +1,12 @@
 //! Portable league metadata shared by guide classification and fixture adapters.
 
 use super::TeamKey;
-use super::profile::{MatchupOrder, MatchupProfile, NameDecorations};
+use super::profile::{
+    COMPATIBILITY_TIMING, GuideLeagueScope, KickoffTiming, MatchupOrder, MatchupProfile,
+    NameDecorations,
+};
 use crate::message::key;
+use std::num::NonZeroU32;
 
 /// The expected shape of a fixture in a league's schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,9 +164,18 @@ pub struct TeamRoster {
     pub season: Option<u16>,
     /// Expected team count for the active roster.
     pub expected_teams: usize,
+    /// Folded terms too broad to identify a roster member even on a thin slate.
+    pub ambiguous_names: &'static [&'static str],
+    /// Retain per-listing dismissals saved before this roster shipped.
+    pub legacy_guide_dismissals: bool,
 }
 
 impl TeamRoster {
+    /// Season-bound provider IDs can be superseded by a current fixture.
+    pub const fn has_seasonal_provider_ids(self) -> bool {
+        self.season.is_some() && matches!(self.namespace, TeamKeyNamespace::ProviderId { .. })
+    }
+
     fn rows(self) -> impl Iterator<Item = &'static str> {
         self.tsv
             .lines()
@@ -289,6 +302,32 @@ const fn espn(sport: &'static str, league: &'static str, discovery_enabled: bool
 // Full Division I basketball slates can exceed 2 MiB before normalization.
 const COLLEGE_BASKETBALL_BODY_BYTES: usize = 3 * 1024 * 1024;
 
+pub(super) struct FixtureTeamNamespace {
+    pub(super) provider: &'static str,
+    pub(super) sport: &'static str,
+    pub(super) canonical: &'static str,
+    pub(super) legacy: &'static str,
+}
+
+// College football team keys use the provider's feed slug. The old league
+// segment is retained for reading saved keys and reproducing guide hashes.
+pub(super) const COLLEGE_FOOTBALL_TEAM_NAMESPACE: FixtureTeamNamespace = FixtureTeamNamespace {
+    provider: "espn",
+    sport: "football",
+    canonical: "college-football",
+    legacy: "ncaaf",
+};
+
+impl FixtureTeamNamespace {
+    pub(super) fn for_scope(provider: &str, sport: &str, league: &str) -> Option<Self> {
+        let namespace = COLLEGE_FOOTBALL_TEAM_NAMESPACE;
+        (namespace.provider == provider
+            && namespace.sport == sport
+            && (namespace.canonical == league || namespace.legacy == league))
+            .then_some(namespace)
+    }
+}
+
 /// Canonical league key retained while FIFA World Cup discovery is paused.
 pub const WORLD_CUP: &str = "world-cup";
 
@@ -302,6 +341,8 @@ pub const LEAGUES: &[League] = &[
             namespace: TeamKeyNamespace::LocalSlug,
             season: None,
             expected_teams: 30,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -328,6 +369,8 @@ pub const LEAGUES: &[League] = &[
             namespace: TeamKeyNamespace::LocalSlug,
             season: None,
             expected_teams: 32,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(EspnLeague {
             cached_scoreboard_days: 20,
@@ -357,6 +400,8 @@ pub const LEAGUES: &[League] = &[
             },
             season: None,
             expected_teams: 30,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
@@ -371,15 +416,21 @@ pub const LEAGUES: &[League] = &[
         roster: Some(TeamRoster {
             tsv: include_str!("ncaaf-teams-v1.tsv"),
             namespace: TeamKeyNamespace::ProviderId {
-                provider: "espn",
-                sport: "football",
+                provider: COLLEGE_FOOTBALL_TEAM_NAMESPACE.provider,
+                sport: COLLEGE_FOOTBALL_TEAM_NAMESPACE.sport,
             },
             season: Some(2026),
             expected_teams: 138,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: true,
         }),
         espn: Some(EspnLeague {
             scoreboard_group: Some(80),
-            ..espn("football", "college-football", true)
+            ..espn(
+                COLLEGE_FOOTBALL_TEAM_NAMESPACE.sport,
+                COLLEGE_FOOTBALL_TEAM_NAMESPACE.canonical,
+                true,
+            )
         }),
         hub: HubScope::OnDemand,
         schedule: Schedule::DEFAULT,
@@ -408,6 +459,8 @@ pub const LEAGUES: &[League] = &[
             },
             season: None,
             expected_teams: 32,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         }),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
@@ -419,14 +472,69 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "premier-league",
         name: key("Premier League"),
-        roster: None,
+        roster: Some(TeamRoster {
+            tsv: include_str!("premier-league-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::ProviderId {
+                provider: "espn",
+                sport: "soccer",
+            },
+            season: Some(2026),
+            expected_teams: 20,
+            ambiguous_names: &[
+                "afc",
+                "albion",
+                "athletic",
+                "bri",
+                "city",
+                "fc",
+                "for",
+                "forest",
+                "not",
+                "palace",
+                "rovers",
+                "town",
+                "united",
+                "utd",
+                "villa",
+                "wanderers",
+            ],
+            legacy_guide_dismissals: true,
+        }),
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
-        schedule: Schedule::DEFAULT,
+        schedule: Schedule {
+            empty_rows: EmptyRows::AllTeams,
+            ..Schedule::DEFAULT
+        },
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             display_order: MatchupOrder::HomeFirst,
+            timing: KickoffTiming {
+                // A lead beyond the usual tolerance requires a published stop after kickoff.
+                earlier_rounding: None,
+                early_allowance: NonZeroU32::new(60 * 60),
+                ..COMPATIBILITY_TIMING
+            },
+            competition_exclusions: &[
+                "fa cup",
+                "football association cup",
+                "league cup",
+                "efl",
+                "english football league",
+                "football league",
+                "championship",
+                "league one",
+                "league two",
+                "league 1",
+                "league 2",
+                "champions league",
+                "europa league",
+                "europa conference league",
+                "conference league",
+                "uefa",
+                "european cup",
+            ],
             names: NameDecorations::SOCCER,
             ..MatchupProfile::compatibility(&["english premier league", "premier league", "epl"])
         },
@@ -474,6 +582,7 @@ pub const LEAGUES: &[League] = &[
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::CollegeBasketball { women: false },
             names: NameDecorations::COLLEGE,
             ..MatchupProfile::compatibility(&[
                 "mens college basketball",
@@ -499,6 +608,7 @@ pub const LEAGUES: &[League] = &[
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::CollegeBasketball { women: true },
             names: NameDecorations::COLLEGE,
             ..MatchupProfile::compatibility(&[
                 "womens college basketball",
@@ -644,7 +754,10 @@ pub const LEAGUES: &[League] = &[
         schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
-        matchup: MatchupProfile::compatibility(&["soccer", "association football"]),
+        matchup: MatchupProfile {
+            guide_scope: GuideLeagueScope::Sport("soccer"),
+            ..MatchupProfile::compatibility(&["soccer", "association football"])
+        },
     },
     League {
         key: "pga",
@@ -844,7 +957,7 @@ mod tests {
 
     #[test]
     fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
-        use crate::sports::profile::{COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING};
+        use crate::sports::profile::COMPATIBILITY_GRAMMAR;
 
         for entry in LEAGUES {
             assert_eq!(
@@ -852,7 +965,16 @@ mod tests {
                 "{}",
                 entry.key
             );
-            assert_eq!(entry.matchup.timing, COMPATIBILITY_TIMING, "{}", entry.key);
+            let timing = if entry.key == "premier-league" {
+                KickoffTiming {
+                    earlier_rounding: None,
+                    early_allowance: NonZeroU32::new(60 * 60),
+                    ..COMPATIBILITY_TIMING
+                }
+            } else {
+                COMPATIBILITY_TIMING
+            };
+            assert_eq!(entry.matchup.timing, timing, "{}", entry.key);
             let display = if entry.key == "premier-league" {
                 MatchupOrder::HomeFirst
             } else {
@@ -945,14 +1067,22 @@ mod tests {
             .filter(|entry| entry.supports_exact_team_identity())
             .map(|entry| entry.key)
             .collect();
-        assert_eq!(exact, ["nba", "nfl", "mlb", "ncaaf", "nhl"]);
+        assert_eq!(
+            exact,
+            ["nba", "nfl", "mlb", "ncaaf", "nhl", "premier-league"]
+        );
         for key in exact {
-            let roster = league(key).and_then(|entry| entry.roster);
-            let teams = roster.expect("team roster").active_entries().count();
-            assert!(teams >= 30, "{key} lists every team, got {teams}");
+            let roster = league(key)
+                .and_then(|entry| entry.roster)
+                .expect("team roster");
+            assert_eq!(
+                roster.active_entries().count(),
+                roster.expected_teams,
+                "{key} roster"
+            );
         }
         let premier = league("premier-league").expect("premier league");
-        assert!(!premier.supports_exact_team_identity());
+        assert!(premier.supports_exact_team_identity());
         assert_eq!(premier.shape, EventShape::TeamMatch);
     }
 
@@ -987,6 +1117,8 @@ mod tests {
             namespace: TeamKeyNamespace::LocalSlug,
             season: Some(2026),
             expected_teams: 2,
+            ambiguous_names: &[],
+            legacy_guide_dismissals: false,
         };
         assert_eq!(
             roster

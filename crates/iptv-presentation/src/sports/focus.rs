@@ -90,7 +90,7 @@ impl Focus {
         self.reconcile_current(rows, None);
     }
 
-    /// Remaps visible focus through the owner's current verified redirects.
+    /// Remaps visible focus through the owner's current game projection.
     /// Keeps the original selection so a revoked link can restore it.
     pub fn reconcile_with_links(&mut self, rows: &[Row<'_>], links: &EventLinks) {
         self.reconcile_current(rows, Some(links));
@@ -100,7 +100,7 @@ impl Focus {
         let mut preferred_row = self.row.as_ref();
         let mut selected = self.event.as_ref();
         if let (Some(links), Some((origin_row, origin_event))) = (links, &self.original) {
-            let current = links.canonical(origin_event).unwrap_or(origin_event);
+            let current = links.projected(origin_event).unwrap_or(origin_event);
             if selected != Some(current) {
                 preferred_row = Some(origin_row);
                 selected = Some(current);
@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_follows_verified_identity_and_returns_to_the_unlinked_original() {
+    fn focus_follows_game_aliases_and_returns_to_the_unlinked_original() {
         let mut original = fixture("later-observation", Interval::new(150, 220));
         original.participants[0].key = TeamKey("observed-team".into());
         let canonical = fixture("earlier-observation", Interval::new(100, 160));
@@ -357,27 +357,32 @@ mod tests {
             }],
         );
         let unlinked = EventLinks::from_verified(&records, &[]);
-        let original_row = RowKey::Team(original.participants[0].key.clone());
-        let mut focus = Focus::new(GroupKey::Today, 150);
-        focus.reconcile_with_links(&rows(std::slice::from_ref(&original)), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&original.key));
+        let projected = unlinked
+            .clone()
+            .with_projection([(original.key.clone(), canonical.key.clone())].into());
+        for links in [linked, projected] {
+            let original_row = RowKey::Team(original.participants[0].key.clone());
+            let mut focus = Focus::new(GroupKey::Today, 150);
+            focus.reconcile_with_links(&rows(std::slice::from_ref(&original)), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&original.key));
 
-        let published = [canonical.clone(), other.clone()];
-        focus.reconcile_with_links(&rows(&published), &linked);
-        assert_eq!(focus.event.as_ref(), Some(&canonical.key));
-        assert_eq!(focus.anchor, 100);
-        focus.reconcile(&rows(&published));
+            let published = [canonical.clone(), other.clone()];
+            focus.reconcile_with_links(&rows(&published), &links);
+            assert_eq!(focus.event.as_ref(), Some(&canonical.key));
+            assert_eq!(focus.anchor, 100);
+            focus.reconcile(&rows(&published));
 
-        let split = [canonical.clone(), original.clone(), other.clone()];
-        focus.reconcile_with_links(&rows(&split), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&original.key));
-        assert_eq!(focus.row, Some(original_row));
-        assert_eq!(focus.anchor, 150);
+            let split = [canonical.clone(), original.clone(), other.clone()];
+            focus.reconcile_with_links(&rows(&split), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&original.key));
+            assert_eq!(focus.row, Some(original_row));
+            assert_eq!(focus.anchor, 150);
 
-        focus.reconcile_with_links(&rows(&published), &linked);
-        assert!(focus.step(&rows(&published), Move::Right));
-        focus.reconcile_with_links(&rows(&split), &unlinked);
-        assert_eq!(focus.event.as_ref(), Some(&other.key));
+            focus.reconcile_with_links(&rows(&published), &links);
+            assert!(focus.step(&rows(&published), Move::Right));
+            focus.reconcile_with_links(&rows(&split), &unlinked);
+            assert_eq!(focus.event.as_ref(), Some(&other.key));
+        }
     }
 
     fn team(key: &str) -> Team {

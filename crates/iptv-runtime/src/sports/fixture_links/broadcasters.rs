@@ -643,7 +643,7 @@ pub(in crate::sports) fn attach(snapshot: &mut SportsSnapshot, options: Vec<Spor
     };
     let mut published: BTreeSet<_> = snapshot.options.iter().map(key).collect();
     for mut choice in options {
-        if let Some(canonical) = snapshot.links.canonical(&choice.option.event) {
+        if let Some(canonical) = snapshot.links.projected(&choice.option.event) {
             choice.option.event = canonical.clone();
         }
         if snapshot.fixture_events.contains(&choice.option.event) && published.insert(key(&choice))
