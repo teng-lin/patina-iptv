@@ -1,6 +1,6 @@
 //! Durable approval provenance for fixture identities. Fixture schedules and scores stay disposable.
 use crate::{Result, Store, StoreError};
-use iptv_core::sports::leagues::league;
+use iptv_core::sports::{TeamKey, leagues::league};
 use iptv_library::SourceId;
 use iptv_library::inspection::{
     ChannelRef, SportsDismissal, SportsFixtureApproval, SportsFixtureRef,
@@ -44,7 +44,8 @@ impl Store {
                         event: row.get(7)?,
                         revision: row.get(8)?,
                     },
-                    fixture_teams: [row.get(9)?, row.get(10)?],
+                    fixture_teams: [TeamKey(row.get(9)?), TeamKey(row.get(10)?)]
+                        .map(|key| key.into_canonical().0),
                     review_revision: row.get(11)?,
                     persisted_at: row.get(12)?,
                 })
@@ -242,14 +243,80 @@ mod tests {
             .upsert_automatic_sports_fixture_approvals(&[approval.clone()])
             .unwrap();
 
-        // Discovery without a canonical team directory cannot persist an
-        // automatic link independently of the fixture's airing proof.
         approval.fixture.league = "ncaaf".into();
         approval.fixture.sport = "football".into();
+        approval.fixture_teams = [
+            "fixture:espn:football:college-football:990001",
+            "fixture:espn:football:college-football:990002",
+        ]
+        .map(str::to_owned);
+        store
+            .upsert_automatic_sports_fixture_approvals(&[approval.clone()])
+            .unwrap();
+        assert!(
+            store
+                .sports_fixture_approvals()
+                .unwrap()
+                .contains(&approval)
+        );
+
+        // Discovery without a canonical team directory cannot persist an
+        // automatic link independently of the fixture's airing proof.
+        approval.fixture.league = "ncaab".into();
+        approval.fixture.sport = "basketball".into();
+        approval.fixture_teams = [
+            "fixture:espn:basketball:ncaab:990001",
+            "fixture:espn:basketball:ncaab:990002",
+        ]
+        .map(str::to_owned);
         assert!(
             store
                 .upsert_automatic_sports_fixture_approvals(&[approval])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn saved_college_football_preferences_resolve_legacy_provider_keys() {
+        use iptv_core::sports::BrowsePreferences;
+        use iptv_library::inspection::SportsPreference;
+
+        let (mut store, mut approval) = fixture_store();
+        let current = TeamKey::fixture("espn", "football", "ncaaf", "990001");
+        let legacy = TeamKey(current.legacy_college_football().unwrap());
+        let follow = SportsPreference::Team(current.0.clone());
+        store
+            .conn
+            .execute("INSERT INTO sports_follows VALUES ('team',?1)", [&legacy.0])
+            .unwrap();
+        assert_eq!(
+            store.sports_follows().unwrap(),
+            std::slice::from_ref(&follow)
+        );
+        assert!(store.set_sports_follow(&follow, false).unwrap().is_empty());
+
+        store
+            .save_sports_browse_preferences(&BrowsePreferences {
+                team_order: vec![legacy.clone(), current.clone()],
+                hidden_teams: [(legacy.clone(), "Generated Owls".into())].into(),
+                ..BrowsePreferences::default()
+            })
+            .unwrap();
+        let preferences = store.sports_browse_preferences().unwrap();
+        assert_eq!(preferences.team_order, std::slice::from_ref(&current));
+        assert_eq!(
+            preferences.hidden_teams.get(&current).map(String::as_str),
+            Some("Generated Owls")
+        );
+
+        approval.fixture.league = "ncaaf".into();
+        approval.fixture.sport = "football".into();
+        approval.fixture_teams[0] = legacy.0;
+        approval.review_revision = "generated-review".into();
+        store.replace_sports_fixture_approvals(&[approval]).unwrap();
+        assert_eq!(
+            store.sports_fixture_approvals().unwrap()[0].fixture_teams[0],
+            current.0
         );
     }
 

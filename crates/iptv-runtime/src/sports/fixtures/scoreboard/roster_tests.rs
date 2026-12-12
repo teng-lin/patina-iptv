@@ -146,7 +146,10 @@ fn a_new_provider_directory_resolves_restored_team_keys_and_approvals() {
         model::{M3uSourceConfig, Source, SourceConfig},
     };
 
-    let before = league("ncaaf").unwrap();
+    let before = League {
+        roster: None,
+        ..*league("ncaaf").unwrap()
+    };
     let roster = TeamRoster {
         tsv: "a\tGenerated Northport\tGN\tnorthport\t\t\t2025\t2025\n\
               b\tGenerated Lake City\tGLC\tlake city\t\t\t2026",
@@ -159,7 +162,7 @@ fn a_new_provider_directory_resolves_restored_team_keys_and_approvals() {
     };
     let after = League {
         roster: Some(roster),
-        ..*before
+        ..before
     };
     let scope = FixtureWindow::new(
         LeagueKey(before.key.into()),
@@ -198,12 +201,12 @@ fn a_new_provider_directory_resolves_restored_team_keys_and_approvals() {
         )
         .unwrap()
     };
-    let saved = fixture(before);
+    let saved = fixture(&before);
     let [away, home] = &saved.event.participants[..] else {
         panic!("two generated teams");
     };
-    assert_eq!(away.key.0, "fixture:espn:football:ncaaf:a");
-    assert_eq!(home.key.0, "fixture:espn:football:ncaaf:b");
+    assert_eq!(away.key.0, "fixture:espn:football:college-football:a");
+    assert_eq!(home.key.0, "fixture:espn:football:college-football:b");
     let follow = SportsPreference::Team(away.key.0.clone());
     let preferences = BrowsePreferences {
         team_order: vec![home.key.clone(), away.key.clone()],
