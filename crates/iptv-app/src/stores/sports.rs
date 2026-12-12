@@ -262,6 +262,7 @@ pub(crate) struct SportsStore {
     open: Signal<bool>,
     panel: Signal<Pane>,
     focus: Signal<Focus>,
+    entry_focus_pending: Stored<bool>,
     now: Signal<i64>,
     window: Signal<Interval>,
     today: Signal<Interval>,
@@ -276,6 +277,7 @@ pub(crate) struct SportsStore {
     failed: Signal<bool>,
     refresh: Signal<u64>,
     organization: Signal<Option<Rc<BrowsePreferences>>>,
+    organization_loaded: Stored<bool>,
     organization_pending: Signal<bool>,
     follow_pending: Signal<bool>,
     follow_revision: Signal<u64>,
@@ -288,6 +290,7 @@ pub(crate) struct SportsStore {
 
 impl SportsStore {
     pub(crate) fn new(hooks: Hooks, now: i64, today: Interval, window: Interval) -> Self {
+        let organization_loaded = stored(hooks.organization.is_some());
         let organization = signal(hooks.organization.clone().map(Rc::new));
         let agenda = computed(hooks.agenda);
         let store = Self {
@@ -295,6 +298,7 @@ impl SportsStore {
             open: signal(false),
             panel: signal(Pane::Grid),
             focus: signal(Focus::new(GroupKey::Today, now)),
+            entry_focus_pending: stored(false),
             now: signal(now),
             window: signal(window),
             today: signal(today),
@@ -307,6 +311,7 @@ impl SportsStore {
             failed: signal(false),
             refresh: signal(0),
             organization,
+            organization_loaded,
             organization_pending: signal(false),
             follow_pending: signal(false),
             follow_revision: signal(0),
@@ -325,9 +330,11 @@ impl SportsStore {
         store
     }
 
-    pub(crate) fn show(self) {
+    /// Opens the hub, optionally starting at a followed team once its row is available.
+    pub(crate) fn show(self, focus_followed: bool) {
         if !self.open.get_untracked() {
             batch(|| {
+                self.entry_focus_pending.replace(focus_followed);
                 self.reconcile();
                 self.panel.set(Pane::Grid);
                 self.open.set(true);
@@ -378,6 +385,7 @@ impl SportsStore {
         let close_panel = self.hooks.with(|hooks| Rc::clone(&hooks.close_panel));
         close_panel();
         self.open.set(false);
+        self.entry_focus_pending.replace(false);
         self.fixture_only.set(false);
         self.search_origin.set(None);
         self.panel.set(Pane::Grid);
@@ -451,7 +459,7 @@ impl SportsStore {
     pub(crate) fn explore(self) {
         if self.fixture_supported() {
             self.fixture_only.set(true);
-            self.show();
+            self.show(true);
             if !self.fixture_enabled() {
                 self.panel.set(Pane::FixtureConsent(0));
             }
@@ -731,7 +739,7 @@ impl SportsStore {
         let Some(event) = self.event(key) else {
             return false;
         };
-        self.show();
+        self.show(false);
         if !self.select_event(&event, matches!(source, OpenEventFrom::Agenda(_)))
             && matches!(source, OpenEventFrom::Agenda(_))
         {
@@ -753,6 +761,7 @@ impl SportsStore {
     /// Moves the focus to `event`, keeping the row it is on when
     /// `keep_row` and the row holds it. Returns whether a row holds it.
     fn select_event(self, event: &Event, keep_row: bool) -> bool {
+        self.entry_focus_pending.replace(false);
         let mut events = self.group_events(&self.focus().group);
         if !events.iter().any(|candidate| candidate.key == event.key) {
             let league = GroupKey::League(event.league.clone());
@@ -789,6 +798,7 @@ impl SportsStore {
     }
 
     pub(crate) fn restore_focus(self, origin: Focus) {
+        self.entry_focus_pending.replace(false);
         self.focus.set(origin);
         self.reconcile();
     }
@@ -800,6 +810,7 @@ impl SportsStore {
     }
 
     fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64) {
+        self.entry_focus_pending.replace(false);
         let byes = self.byes(&group);
         let mut focus = Focus::new(group, anchor);
         focus.reconcile(&self.rows(events, &byes));
@@ -825,6 +836,7 @@ impl SportsStore {
             .find(|r| &r.key == row)
             && let Some(event) = row.events.iter().find(|event| &event.key == key)
         {
+            self.entry_focus_pending.replace(false);
             let already_focused = self.focus.with(|focus| {
                 focus.row.as_ref() == Some(&row.key) && focus.event.as_ref() == Some(key)
             });
@@ -836,7 +848,42 @@ impl SportsStore {
         false
     }
 
+    fn focus_on_entry(self) -> bool {
+        let snapshot = self.snapshot();
+        if !self.organization_loaded.get() || snapshot.follows.teams.is_empty() {
+            return false;
+        }
+        let now = self.now.get_untracked();
+        let group = GroupKey::Following;
+        let events = self.group_events(&group);
+        let byes = self.byes(&group);
+        let mut focus = Focus::new(group, now);
+        if !focus.select_followed(&self.rows(&events, &byes), &snapshot.follows.teams, now) {
+            return false;
+        }
+        let today = self.today.get_untracked();
+        if focus.event.is_none()
+            || events.iter().any(|event| {
+                Some(&event.key) == focus.event.as_ref()
+                    && event
+                        .interval
+                        .is_some_and(|interval| interval.overlaps(today))
+            })
+        {
+            focus.group = GroupKey::Today;
+        }
+        batch(|| {
+            self.entry_focus_pending.replace(false);
+            self.request_pan(Some(focus.anchor));
+            self.focus.set(focus);
+        });
+        true
+    }
+
     fn reconcile(self) {
+        if self.entry_focus_pending.get() && self.focus_on_entry() {
+            return;
+        }
         let mut focus = self.focus.get_untracked();
         if !self.groups().contains(&focus.group) {
             focus = Focus::new(GroupKey::Today, self.now.get_untracked());
@@ -872,6 +919,7 @@ impl SportsStore {
     }
 
     pub(crate) fn control(self, control: SportsControl) {
+        self.entry_focus_pending.replace(false);
         match control {
             SportsControl::Now => batch(|| {
                 let group = self.focus.get_untracked().group;
@@ -995,6 +1043,7 @@ impl SportsStore {
             .find(|row| row.key == key)
             && row.is_bye()
         {
+            self.entry_focus_pending.replace(false);
             self.focus.update(|focus| focus.select_row(&row));
             self.open_bye();
         }
@@ -1370,6 +1419,7 @@ impl SportsStore {
     }
 
     pub(crate) fn key(self, action: Action) {
+        self.entry_focus_pending.replace(false);
         let pane = self.pane();
         match (action, &pane) {
             (Action::Back, _) => return self.back(),

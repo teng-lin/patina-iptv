@@ -19,9 +19,16 @@ pub(crate) enum OptionAction {
 }
 
 impl SportsStore {
-    pub(crate) fn restore_organization(self, preferences: BrowsePreferences) {
-        if self.organization.with_untracked(Option::is_none) {
-            self.organization.set(Some(Rc::new(preferences)));
+    pub(crate) fn restore_organization(self, preferences: Option<BrowsePreferences>) {
+        let first_read = !self.organization_loaded.replace(true);
+        if self.organization.with_untracked(Option::is_none)
+            && let Some(preferences) = preferences
+        {
+            batch(|| {
+                self.organization.set(Some(Rc::new(preferences)));
+                self.reconcile();
+            });
+        } else if first_read {
             self.reconcile();
         }
     }
@@ -97,6 +104,7 @@ impl SportsStore {
     }
 
     fn focus_team(self, team: &TeamKey) -> Option<EventKey> {
+        self.entry_focus_pending.replace(false);
         let mut focus = self.focus.get_untracked();
         let events = self.group_events(&focus.group);
         let key = RowKey::Team(team.clone());

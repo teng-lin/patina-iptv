@@ -162,6 +162,24 @@ fn live_games_switch_games_and_right_and_back_return_with_the_game() {
         "Live · Local B · On your channels"
     ));
 
+    let banner_hint = texts(app, "player-banner-hint");
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-live-games"));
+    assert_eq!(texts(app, "play-bar-live-games-label"), ["Live games"]);
+    assert_eq!(banner_hint, ["Hold OK for Live games"]);
+    assert!(
+        app.screen()
+            .accessibility_state("id:play-bar-play-pause")
+            .unwrap()
+            .selected
+    );
+    assert!(
+        !app.screen()
+            .accessibility_state("id:play-bar-live-games")
+            .unwrap()
+            .selected
+    );
+
     open_live_games(app);
     assert_eq!(app.screen().count("id:recent-strip-game").unwrap(), 2);
     assert!(
@@ -179,7 +197,7 @@ fn live_games_switch_games_and_right_and_back_return_with_the_game() {
     wait_text(app, "player-banner-game", OTHER_GAME);
     assert_eq!(
         texts(app, "player-banner-hint"),
-        ["OK: play bar, with Live games · Right: back to Northport – Lake City"]
+        ["Hold OK for Live games · Right: back to Northport – Lake City"]
     );
 
     // Right returns to the previous game, as a game.
@@ -334,11 +352,40 @@ fn cancelling_the_game_pin_keeps_a_later_channel_change_game_free() {
 fn a_tv_game_keeps_its_watch_hints_at_least_sixteen_points() {
     let Some(home) = sports_home!() else { return };
     let server = streams();
-    let mut fixture = launch(&server, home, false, &[]);
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), false),
+        |path, _| {
+            use iptv_settings::{KeyBinding, PressKind, Settings, Value, keys};
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                Settings::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            settings
+                .set(
+                    keys::KEY_OVERRIDES.as_str(),
+                    Value::KeyBindings(vec![KeyBinding::new(
+                        Some("player"),
+                        "ok",
+                        PressKind::Long,
+                        "play_pause",
+                    )]),
+                )
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |_| {},
+    );
     let app = &mut fixture.app;
     let font = |app: &Headless, selector| app.screen().span_style(selector).unwrap().font_size.0;
 
     let opens = watch_from_the_hub(app);
+    wait_text(app, "player-banner-game", CURRENT_GAME);
+    assert_eq!(
+        texts(app, "player-banner-hint"),
+        ["OK: play bar, with Live games"]
+    );
     open_live_games(app);
     let strip = font(
         app,

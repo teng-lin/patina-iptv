@@ -64,6 +64,7 @@ pub(crate) fn explore(ui: Owner) {
     {
         let runtime = crate::wiring::runtime_owner::runtime();
         sync_fixture_preference(store, &runtime, ui.run(use_context::<SportsPreference>));
+        sync_entry_time(store, crate::kit::clock::wall_unix());
         restore_preview_mode(ui);
         store.explore();
     }
@@ -90,7 +91,7 @@ pub(crate) fn restore_preview(ui: Owner) -> bool {
         if playing.is_none() || !offered(ui) {
             return false;
         }
-        open(ui);
+        open_hub(ui, false);
     }
     restore_preview_mode(ui);
     if let Some(event) = playing {
@@ -100,14 +101,29 @@ pub(crate) fn restore_preview(ui: Owner) -> bool {
 }
 
 pub(crate) fn open(ui: Owner) {
+    open_hub(ui, true);
+}
+
+fn open_hub(ui: Owner, focus_followed: bool) {
     if offered(ui)
         && let Some(store) = store(ui)
     {
         crate::guide::lists::forgo_preview(ui);
         let runtime = crate::wiring::runtime_owner::runtime();
         sync_fixture_preference(store, &runtime, ui.run(use_context::<SportsPreference>));
+        if focus_followed {
+            sync_entry_time(store, now_unix());
+        }
         restore_preview_mode(ui);
-        store.show();
+        store.show(focus_followed);
+    }
+}
+
+fn sync_entry_time(store: SportsStore, now: i64) {
+    if !store.is_open()
+        && let Some((today, window)) = crate::kit::clock::sports_windows(now)
+    {
+        batch(|| store.set_time(now, today, window));
     }
 }
 
@@ -139,7 +155,7 @@ pub(crate) fn open_event(ui: Owner, event: &EventKey) -> bool {
     let origin = if store.is_open() {
         SearchOrigin::Sports
     } else {
-        open(ui);
+        open_hub(ui, false);
         SearchOrigin::Library
     };
     store.open_event(event, OpenEventFrom::Search(origin))
@@ -150,7 +166,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
     let Some(store) = store(ui) else { return };
     let runtime = crate::wiring::runtime_owner::runtime();
     if offered(ui) {
-        open(ui);
+        open_hub(ui, false);
     } else if fixture_explore_offered(ui) && runtime.sports_fixtures_enabled() {
         explore(ui);
     } else {
@@ -616,9 +632,8 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                 crate::wiring::tasks::spawn_in_app(async move {
                     let follows = runtime.list_sports_follows();
                     let saved = runtime.list_sports_reminders();
-                    if let Ok(preferences) = runtime.sports_browse_preferences().await
-                        && ui.is_live()
-                    {
+                    let preferences = runtime.sports_browse_preferences().await.ok();
+                    if ui.is_live() {
                         store.restore_organization(preferences);
                     }
                     if let Ok(follows) = follows.await

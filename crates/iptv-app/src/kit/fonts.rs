@@ -204,13 +204,17 @@ pub fn registered() -> bool {
     FONTS_IN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub(crate) fn roboto_font(size: f32) -> String {
+    format!("{size}px Roboto")
+}
+
 /// [`two_dots`] with the platform's text engine, in `size` sp Roboto.
 pub fn fit(name: &str, width: f32, size: f32) -> String {
     let key = (name.to_owned(), width.to_bits(), size.to_bits());
     if let Some(hit) = FITTED.with(|f| f.borrow().get(&key).cloned()) {
         return hit;
     }
-    let font = format!("{size}px Roboto");
+    let font = roboto_font(size);
     let fitted = two_dots(name, width, |s| measure_text(&font, s).0);
     if FONTS_IN.load(std::sync::atomic::Ordering::Relaxed) {
         FITTED.with(|f| {

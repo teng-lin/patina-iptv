@@ -318,7 +318,9 @@ visible entry point for touch and pointer users.
 
 ### Sports hub
 
-The **Sports hub** rail entry opens the hub. Its game panel is the guide's
+The **Sports hub** rail entry opens the hub. On a fresh visit the first
+followed team with a live game, a next game or a bye week gets focus. A
+kickoff outside Today opens in Favorites. The game panel is the guide's
 context menu with game rows, not a separate surface.
 
 - **Now:** OK on a live game you can watch previews it first, and a second OK
@@ -549,7 +551,8 @@ The remote skips unavailable controls; the advanced strip names the reason where
 one applies (for example "Picture in picture · Play a channel first").
 
 While a game plays (Sports), the browsing group ends with **Live games**, one
-press Left from Play/pause on a TV remote. It opens the
+press Left from the initial Play/pause focus on a TV remote. The label is
+visible as the bar opens on TV and on tablets with room for it. It opens the
 [recently watched strip](#recently-watched-strip) with its live games first,
 on any device and without a setting; it is not there for an ordinary channel.
 The bar's top line then names the matchup, with **LIVE**, or a grey **NOT
@@ -575,10 +578,10 @@ channel is unlocked: Sports reads a locked channel's guide only then.
 The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming), the channel and how sure Patina is: **On your channels** (verified),
 **Confirmed on this TV** (the viewer said so) or **Not verified**. Scores never
-show. On a remote the banner adds **OK: play bar, with Live games**, and after
-a switch from another game **Right: back to <game>**. Right is the previous
-channel, unchanged; a game it played comes back as that game, through its own
-path. Info pressed again still opens the program's details.
+show. With the default TV bindings the banner says **Hold OK for Live games**.
+After a switch from another game it adds **Right: back to <game>**. Right still
+returns to the previous channel and preserves the game when it had one. Info
+pressed again opens the program's details.
 
 Back from full screen over a game started from the hub (or switched to from
 one) returns to the hub, focused on the game playing, with the video carrying

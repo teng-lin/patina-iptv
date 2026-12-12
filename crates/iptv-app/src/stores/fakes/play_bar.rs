@@ -50,10 +50,7 @@ pub(crate) fn hooks() -> PlayBarHooks {
         layer_accessibility_hidden: Rc::new(|| false),
         back_destination: Rc::new(|| BackDestination::Guide),
         hide_panels: Rc::new(|| {}),
-        layout: Rc::new(|| Layout {
-            row: vec![],
-            more: vec![],
-        }),
+        layout: Rc::new(Layout::default),
         show_timeline: Rc::new(|| false),
         control_shown: Rc::new(|_| true),
         control_enabled: Rc::new(|_| true),
