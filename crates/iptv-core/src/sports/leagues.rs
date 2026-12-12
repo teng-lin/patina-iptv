@@ -56,6 +56,18 @@ pub struct EspnLeague {
 impl EspnLeague {
     /// Standard body budget for scoreboard and team directory responses.
     pub const STANDARD_BODY_BYTES: usize = 1024 * 1024;
+
+    /// Catalog label for the endpoint's sport when the guide groups by sport.
+    pub fn sport_name(self) -> Option<&'static str> {
+        Some(match self.sport {
+            "basketball" => key("Basketball"),
+            "football" => key("American football"),
+            "soccer" => key("Soccer"),
+            "baseball" => key("Baseball"),
+            "hockey" => key("Hockey"),
+            _ => return None,
+        })
+    }
 }
 
 /// The stable key format used by a team's directory and saved preferences.

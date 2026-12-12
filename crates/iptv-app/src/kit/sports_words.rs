@@ -264,14 +264,10 @@ pub(crate) fn panel_state(event: &Event, now: i64) -> String {
 }
 
 fn sport_name(event: &Event) -> &str {
-    match leagues::league(&event.league.0).and_then(|league| league.espn.map(|espn| espn.sport)) {
-        Some("basketball") => tr("Basketball"),
-        Some("football") => tr("American football"),
-        Some("soccer") => tr("Soccer"),
-        Some("baseball") => tr("Baseball"),
-        Some("hockey") => tr("Hockey"),
-        _ => league_name(&event.league),
-    }
+    leagues::league(&event.league.0)
+        .and_then(|league| league.espn)
+        .and_then(leagues::EspnLeague::sport_name)
+        .map_or_else(|| league_name(&event.league), tr)
 }
 
 pub(crate) fn game_guide_fallback(event: &Event, at: i64) -> String {
