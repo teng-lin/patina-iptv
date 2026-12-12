@@ -1008,6 +1008,15 @@ pub(super) fn cup_line(
     };
     let available =
         move || line.with(|line| line.as_ref().is_some_and(|(_, available)| *available));
+    let visible_cup = move || {
+        let label = cup();
+        // The translated cup format puts certainty after the last separator.
+        // Keep that qualifier at the start of the single visible line.
+        match label.rsplit_once(" · ") {
+            Some((listing, certainty)) => format!("{certainty} · {listing}"),
+            None => label,
+        }
+    };
     view()
         .test_id("sports-club-cup")
         .role(AccessibilityRole::Button)
@@ -1022,7 +1031,7 @@ pub(super) fn cup_line(
             absence.with(|absence| store.play_cup(absence));
         })
         .child(
-            text(cup)
+            text(visible_cup)
                 .font_family(SANS)
                 .number_of_lines(1)
                 .text_size(move || tv_hint_size(size.text_px(RULER)))

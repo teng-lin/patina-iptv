@@ -7,7 +7,7 @@ use iptv_library::inspection::SportsPreference;
 use iptv_providers::SecretUrl;
 use iptv_settings::{Settings, Value};
 use iptv_store_sqlite::GuideSource;
-use nsh_core::platform::Idiom;
+use nsh_core::{ApproxTextEngine, Size, TextEngine, platform::Idiom, prelude::px};
 
 use crate::{
     Headless,
@@ -262,11 +262,45 @@ fn the_cup_line_plays_through_live_tv() {
     assert!(result.is_ok(), "cup row: {:?}", sports_text(app));
     step(app.wait_for("text:/Next match.*away at Fenwick & Holme Albion/"));
     assert!(!app.shows("No match in the next two weeks"));
+    step(app.set_environment("130% text", |env| env.font_scale = 1.3));
+    step(app.set_viewport(Size::new(px(960.0), px(540.0))));
+    assert_cup_qualifier_fits(app);
+    step(app.set_environment("portrait touch", |env| env.idiom = Idiom::Pad));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    step(app.wait_for("id:sports-agenda-events >> id:sports-club-cup"));
+    assert_cup_qualifier_fits(app);
+    step(app.set_environment("TV remote", |env| env.idiom = Idiom::Tv));
+    step(app.set_viewport(Size::new(px(960.0), px(540.0))));
+    step(app.wait_for("id:sports-timeline >> id:sports-club-cup"));
     let opens = iptv_app::player_opens(0);
     step(app.press_key("right"));
     selected(app, CUP);
     step(app.press_key("enter"));
     wait_open(app, opens);
+}
+
+fn assert_cup_qualifier_fits(app: &Headless) {
+    let screen = app.screen();
+    let cup = screen.id(CUP).unwrap();
+    let nodes = screen.layout_nodes();
+    let text = nodes
+        .iter()
+        .find_map(|node| (node.parent == cup && !node.hidden).then_some(node.text.as_ref())?)
+        .expect("the cup action has visible text");
+    let label = &text.text.text;
+    let qualifier = "Not verified";
+    let end = label
+        .find(qualifier)
+        .expect("the visible cup line includes its qualifier")
+        + qualifier.len();
+    let mut prefix = (*text.text).clone();
+    prefix.text.truncate(end);
+    let natural = ApproxTextEngine.measure(&ApproxTextEngine.prepare(&prefix), None);
+    assert!(
+        natural.width <= text.content.size.width,
+        "cup certainty falls outside its text box: {label:?} ({natural:?}, {:?})",
+        text.content.size
+    );
 }
 
 #[test]
