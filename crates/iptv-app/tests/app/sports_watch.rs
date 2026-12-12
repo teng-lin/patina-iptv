@@ -186,7 +186,7 @@ fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom
     let server = streams();
     let xml = two_live_games(crate::support::now(), true)
         .replace("<category>NBA</category>", "<category>NFL</category>")
-        .replace("Northport vs Summit", "New Harbor at High Plains");
+        .replace("Red Valley vs Summit", "New Harbor at High Plains");
     let mut fixture = launch_prepared(
         home,
         &server,
