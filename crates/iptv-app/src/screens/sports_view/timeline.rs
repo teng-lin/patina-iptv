@@ -911,7 +911,6 @@ fn absence_cell(
             }
         })
     };
-    let inset = move || px(cell_inset(size));
     let primary = view()
         .test_id(test_id)
         .role(AccessibilityRole::Button)
@@ -920,8 +919,9 @@ fn absence_cell(
             selected: focused.get(),
             ..Default::default()
         })
-        .flex_1()
+        .flex_shrink_0()
         .px(move || size.px(12.0))
+        .py(move || size.px(2.0))
         .justify_center()
         .rounded(move || size.px(look::CELL_RADIUS))
         .border(px(1.0))
@@ -960,11 +960,11 @@ fn absence_cell(
             },
         ));
     view()
-        .absolute()
-        .top(inset)
-        .h(move || px(cell_height(size)))
-        .left(move || size.px(4.0))
-        .right(move || size.px(4.0))
+        .min_h(move || px(cell_height(size)))
+        .mx(move || size.px(4.0))
+        .my(move || px(cell_inset(size)))
+        .justify_center()
+        .bg(move || rgb(kit.with_theme(|t| t.guide().window)))
         .child(primary)
         .child(when(
             move || cup().is_some(),
@@ -1008,14 +1008,34 @@ pub(super) fn cup_line(
     };
     let available =
         move || line.with(|line| line.as_ref().is_some_and(|(_, available)| *available));
-    let visible_cup = move || {
+    let visible_cup = computed(move || {
         let label = cup();
-        // The translated cup format puts certainty after the last separator.
-        // Keep that qualifier at the start of the single visible line.
-        match label.rsplit_once(" · ") {
-            Some((listing, certainty)) => format!("{certainty} · {listing}"),
-            None => label,
+        // The translated cup format ends with the station and time, then certainty.
+        let Some((listing, certainty)) = label.rsplit_once(" · ") else {
+            return (label, None);
+        };
+        if selected()
+            && let Some((listing, channel_time)) = listing.rsplit_once(" · ")
+        {
+            return (
+                format!("{certainty} · {listing}"),
+                Some(channel_time.to_owned()),
+            );
         }
+        (format!("{certainty} · {listing}"), None)
+    });
+    let style_line = move |line: Text| {
+        line.font_family(SANS)
+            .number_of_lines(1)
+            .text_size(move || tv_hint_size(size.text_px(RULER)))
+            .text_overflow(nsh_core::EllipsizeMode::Tail)
+            .text_color(move || {
+                rgb(if selected() {
+                    crate::theme::FOCUSED_TEXT
+                } else {
+                    BRIGHT_TEXT
+                })
+            })
     };
     view()
         .test_id("sports-club-cup")
@@ -1030,27 +1050,21 @@ pub(super) fn cup_line(
             touch.notify();
             absence.with(|absence| store.play_cup(absence));
         })
-        .child(
-            text(visible_cup)
-                .font_family(SANS)
-                .number_of_lines(1)
-                .text_size(move || tv_hint_size(size.text_px(RULER)))
-                .text_overflow(nsh_core::EllipsizeMode::Tail)
-                .text_color(move || {
-                    rgb(if selected() {
-                        crate::theme::FOCUSED_TEXT
-                    } else {
-                        BRIGHT_TEXT
-                    })
-                })
-                .bg(move || {
-                    if selected() {
-                        rgb(crate::theme::FOCUSED_CELL)
-                    } else {
-                        rgba(0)
-                    }
-                }),
-        )
+        .bg(move || {
+            if selected() {
+                rgb(crate::theme::FOCUSED_CELL)
+            } else {
+                rgba(0)
+            }
+        })
+        .child(style_line(text(move || {
+            visible_cup.with(|(listing, _)| listing.clone())
+        })))
+        .child(dynamic(move || {
+            visible_cup
+                .with(|(_, channel_time)| channel_time.clone())
+                .map(|details| style_line(text(details)))
+        }))
 }
 
 pub(super) fn schedule_line_control(

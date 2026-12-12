@@ -304,6 +304,117 @@ fn assert_cup_qualifier_fits(app: &Headless) {
 }
 
 #[test]
+fn saved_club_timeline_fits_next_match_reminder_and_focused_cup() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::ClubRows;
+    let Some(home) = home(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _server, _) = launch(home, scenario, "WHU", false);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.wait_for(CUP));
+    step(app.wait_for("text:/Next match.*away at Fenwick & Holme Albion/"));
+    selected(app, CLUB);
+    step(app.press_key("enter"));
+    step(app.press(REMIND));
+    step(app.wait_for("id:sports-club-reminder-status"));
+
+    for (idiom, width, height) in [(Idiom::Tv, 960.0, 540.0), (Idiom::Pad, 1024.0, 720.0)] {
+        for scale in [1.0, 1.3] {
+            step(app.set_environment("wide Sports geometry", |env| {
+                env.idiom = idiom;
+                env.font_scale = scale;
+            }));
+            step(app.set_viewport(Size::new(px(width), px(height))));
+            step(app.wait_for("id:sports-timeline >> id:sports-club-reminder-status"));
+            selected(app, CLUB);
+            assert_club_row_fits(app, idiom, scale, false);
+
+            step(app.press_key("right"));
+            selected(app, CUP);
+            assert_club_row_fits(app, idiom, scale, true);
+            step(app.press_key("left"));
+        }
+    }
+}
+
+fn assert_club_row_fits(app: &Headless, idiom: Idiom, scale: f32, focused: bool) {
+    let screen = app.screen();
+    let nodes = screen.layout_nodes();
+    let node = |id| nodes.iter().find(|node| node.id == id).unwrap();
+    let club = node(screen.id(CLUB).unwrap());
+    let cup = node(screen.id(CUP).unwrap());
+    let programs = node(node(club.parent).parent);
+    let row = node(programs.parent);
+    let neighbors: Vec<_> = nodes
+        .iter()
+        .filter(|neighbor| {
+            neighbor.id != row.id && neighbor.test_id == row.test_id && !neighbor.hidden
+        })
+        .collect();
+    assert!(
+        !neighbors.is_empty(),
+        "{idiom:?} scale {scale}: expected a neighboring row"
+    );
+    let mut lines = 0;
+    let mut cup_lines = Vec::new();
+    for child in nodes.iter().filter(|child| {
+        !child.hidden
+            && child.text.is_some()
+            && ([club.id, cup.id].contains(&child.parent)
+                || node(child.parent).parent == cup.id
+                || (child.test_id.as_deref() == Some("sports-team-name")
+                    && node(child.parent).parent == row.id))
+    }) {
+        let parent = node(child.parent);
+        let text = child.text.as_ref().unwrap();
+        let context = format!(
+            "{idiom:?} scale {scale}, cup focused={focused}, {:?}",
+            text.text.text
+        );
+        assert!(
+            child.bounds.is_contained_within(&parent.bounds),
+            "{context}: {:?} outside {:?}",
+            child.bounds,
+            parent.bounds
+        );
+        assert!(
+            child.bounds.is_contained_within(&row.bounds),
+            "{context}: {:?} outside {:?}",
+            child.bounds,
+            row.bounds
+        );
+        for neighbor in &neighbors {
+            assert!(
+                child.bounds.origin.y + child.bounds.size.height <= neighbor.bounds.origin.y
+                    || neighbor.bounds.origin.y + neighbor.bounds.size.height
+                        <= child.bounds.origin.y,
+                "{context} overlaps neighboring row {:?}",
+                neighbor.bounds
+            );
+        }
+        if child.parent == cup.id || node(child.parent).parent == cup.id {
+            assert!(child.bounds.is_contained_within(&cup.bounds), "{context}");
+            cup_lines.push(text);
+        }
+        lines += 1;
+    }
+    assert_eq!(lines, 5 + usize::from(focused), "{idiom:?} scale {scale}");
+    assert!(cup_lines[0].text.text.starts_with("Not verified"));
+    if focused {
+        let details = cup_lines[1];
+        assert_eq!(details.text.text, "Meridian Sport 2, 7:30 AM");
+        let prepared = ApproxTextEngine.prepare(&details.text);
+        let natural = ApproxTextEngine.measure(&prepared, None);
+        assert!(
+            natural.width <= details.content.size.width,
+            "{idiom:?} scale {scale}: {details:?}"
+        );
+    }
+}
+
+#[test]
 fn a_locked_cup_channel_stays_out_of_sports() {
     fn here() {}
     let scenario = PremierLeagueScenario::ClubRows;
