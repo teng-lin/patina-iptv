@@ -9,7 +9,7 @@ use iptv_core::sports::profile::{
 use iptv_core::sports::{Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey};
 use iptv_library::SourceId;
 
-const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
+pub(super) const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
 
 type Pair<'a> = [&'a TeamKey; 2];
 type Kickoffs<'a> = Vec<(i64, &'a EventKey)>;
@@ -118,7 +118,7 @@ pub fn evaluate<'a>(
         if !covered.contains(kickoff) {
             continue;
         }
-        if schedule.window.contains(kickoff) && covered_tolerance(*covered, kickoff).is_some() {
+        if eligible_kickoff(schedule.window, *covered, kickoff) {
             eligible.insert(&fixture.key);
         }
         index
@@ -231,6 +231,19 @@ fn outcome<'a>(
         [] => Some(Outcome::Contradicted),
         _ => Some(Outcome::Ambiguous),
     }
+}
+
+#[cfg(feature = "native")]
+pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval) -> bool {
+    let [first, second] = event.participants.as_slice() else {
+        return false;
+    };
+    distinct_pair([&first.key, &second.key]).is_some()
+        && known_kickoff(event).is_some_and(|kickoff| eligible_kickoff(window, covered, kickoff))
+}
+
+fn eligible_kickoff(window: Interval, covered: Interval, kickoff: i64) -> bool {
+    window.contains(kickoff) && covered_tolerance(covered, kickoff).is_some()
 }
 
 fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {

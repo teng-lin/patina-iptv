@@ -1,0 +1,571 @@
+//! Aggregate local guide coverage using the same resolution and Watch projection as Sports.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io;
+use std::path::Path;
+
+use iptv_core::live::Identity;
+use iptv_core::sports::leagues::{EventShape, LEAGUES};
+use iptv_core::sports::profile::{
+    AiringClaim, AiringFlags, AiringInput, BoundProfile, ChannelInput, ValidatedProfile,
+};
+use iptv_core::sports::{AiringKind, Event, EventKey, Interval, LeagueKey, TeamKey, WatchStatus};
+use iptv_import::CancelToken;
+use iptv_library::SourceId;
+use iptv_store_sqlite::{DatabaseKey, InspectionAccess, Store, StoreError};
+
+use super::backtest::{self, BacktestClaim, BacktestSchedule, KICKOFF_TOLERANCE_SECS};
+use super::fixtures::{
+    FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
+};
+use super::retrieval::{Match, NameEvidence, Retrieval};
+use super::{SportsSnapshot, broadcasters, directory, guide_evidence, local, source_query};
+use crate::inspection::{SourceScope, SportsAiring};
+use crate::{Ports, Runtime};
+
+const FOUR_DAYS: i64 = 4 * 86_400;
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Counts {
+    scheduled: u32,
+    explained: u32,
+    confirmed: u32,
+    possible: u32,
+    none: u32,
+    unresolved: u32,
+}
+
+struct Row {
+    source: SourceId,
+    league: Option<LeagueKey>,
+    schedule: Option<FixtureCoverage>,
+    guide_complete: bool,
+    watch_complete: bool,
+    counts: Counts,
+}
+
+#[derive(Default)]
+struct Schedule {
+    windows: BTreeMap<LeagueKey, Option<FixtureBatch>>,
+    displayed: BTreeSet<LeagueKey>,
+}
+
+impl Schedule {
+    fn watch_observations(&self, window: Interval) -> Observations {
+        let mut observed = Observations::default();
+        for (league, batch) in &self.windows {
+            if let Some(batch) = batch
+                && super::league_enabled(&league.0)
+            {
+                observed.coverage.insert(league.clone(), batch.coverage);
+                observed.records.extend(
+                    batch
+                        .records
+                        .iter()
+                        .filter(|record| {
+                            record
+                                .event
+                                .interval
+                                .is_none_or(|interval| interval.overlaps(window))
+                        })
+                        .cloned(),
+                );
+            }
+        }
+        observed
+    }
+}
+
+/// Scores the existing encrypted guide against public schedule observations for the next four days.
+/// Only the public fixture service is contacted. The catalog is opened read-only.
+///
+/// # Errors
+///
+/// Returns an error for an unavailable catalog, an unsupported league or an unreadable guide.
+pub async fn report(
+    directory: &Path,
+    key: &DatabaseKey,
+    leagues: &[String],
+) -> std::io::Result<String> {
+    let (available, displayed) = report_leagues(leagues)?;
+    let access = locked_access(directory)?;
+    let store = Store::open_encrypted_reader(&directory.join("iptv.sqlite"), key)
+        .map_err(|_| std::io::Error::other("cannot read the existing profile catalog"))?;
+    let key = key.clone();
+    let owner = Runtime::new(Ports::new(directory.to_owned(), move |_| Ok(key.clone())));
+    let provider = super::fixtures::espn::Espn::new(owner.network().as_ref(), owner.services())
+        .map_err(|_| std::io::Error::other("cannot initialize the public fixture client"))?
+        .for_coverage();
+    let now = crate::time::now_unix();
+    let end = now + FOUR_DAYS;
+    let window = Interval::new(now, end).expect("four days is a positive interval");
+    let padded = Interval::new(now - KICKOFF_TOLERANCE_SECS, end + KICKOFF_TOLERANCE_SECS)
+        .expect("schedule includes the entire four-day window");
+
+    let mut schedule = Schedule {
+        displayed,
+        ..Schedule::default()
+    };
+    for league in available {
+        let scope = FixtureWindow::new(league.clone(), padded).expect("bounded canonical league");
+        let batch = provider.fixtures(scope, CancelToken::default()).await.ok();
+        schedule.windows.insert(league, batch);
+    }
+    let rows = read_profile(&store, &schedule, window, padded, now, access)
+        .map_err(|_| std::io::Error::other("cannot score the cached guide"))?;
+    Ok(format_report(window, &rows))
+}
+
+fn report_leagues(requested: &[String]) -> io::Result<(BTreeSet<LeagueKey>, BTreeSet<LeagueKey>)> {
+    let available: BTreeSet<_> = LEAGUES
+        .iter()
+        .filter(|item| {
+            item.shape == EventShape::TeamMatch && super::fixtures::espn_league(item.key).is_some()
+        })
+        .map(|item| LeagueKey(item.key.into()))
+        .collect();
+    let displayed: BTreeSet<_> = requested.iter().cloned().map(LeagueKey).collect();
+    if !displayed.is_subset(&available) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "use league keys from: {}",
+                available
+                    .iter()
+                    .map(|key| key.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    // A fixture in an unprinted league can make a generic guide title ambiguous.
+    let displayed = if displayed.is_empty() {
+        available.clone()
+    } else {
+        displayed
+    };
+    Ok((available, displayed))
+}
+
+fn locked_access(directory: &Path) -> io::Result<InspectionAccess> {
+    let settings = match std::fs::read_to_string(directory.join(crate::settings::FILE)) {
+        Ok(text) => {
+            iptv_settings::Settings::from_json(&text)
+                .map_err(|_| io::Error::other("cannot decode profile settings"))?
+                .0
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => iptv_settings::Settings::new(),
+        Err(_) => return Err(io::Error::other("cannot read profile settings")),
+    };
+    Ok(InspectionAccess {
+        unrestricted: !crate::settings::flag(&settings, iptv_settings::keys::PARENTAL_LIVE_ENABLED),
+        grants: Vec::new(),
+    })
+}
+
+fn read_profile(
+    store: &Store,
+    schedule: &Schedule,
+    window: Interval,
+    padded: Interval,
+    now: i64,
+    access: InspectionAccess,
+) -> iptv_store_sqlite::Result<Vec<Row>> {
+    store.inspection_with_access(access, |store| {
+        let observed = schedule.watch_observations(window);
+        let retrieval = Retrieval::new(observed.fresh_records());
+        let evidence = guide_evidence(store, &source_query(), window, now, &retrieval)?
+            .map_err(inspection_failed)?;
+        let (mut snapshot, hints) = super::project_guide(
+            store,
+            evidence,
+            window,
+            now,
+            &retrieval,
+            broadcasters::games(&observed, now),
+            !observed.coverage.is_empty(),
+        )?;
+        snapshot.window = Some(window);
+        super::finish_snapshot(&mut snapshot, observed, hints, now);
+        report_rows(store, schedule, window, padded, now, &snapshot)
+    })
+}
+
+fn inspection_failed(_: crate::inspection::InspectionError) -> StoreError {
+    StoreError::Unavailable("could not read the Sports guide")
+}
+
+fn report_rows(
+    store: &Store,
+    schedule: &Schedule,
+    window: Interval,
+    padded: Interval,
+    now: i64,
+    snapshot: &SportsSnapshot,
+) -> iptv_store_sqlite::Result<Vec<Row>> {
+    let retrieval = Retrieval::new(
+        schedule
+            .windows
+            .values()
+            .flatten()
+            .flat_map(|batch| &batch.records),
+    );
+    let mut rows = Vec::new();
+    for source in store.sources()? {
+        if !store.source_policy(source.id)?.enabled {
+            continue;
+        }
+        let incarnation = store.source_incarnation(source.id)?;
+        let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
+            .and_then(|profile| profile.bind(source.id.0, &incarnation))
+            .map_err(|_| StoreError::Unavailable("could not bind the Sports report source"))?;
+        let query = crate::inspection::Query {
+            scope: SourceScope::Source(source.id),
+            ..source_query()
+        };
+        let evidence =
+            guide_evidence(store, &query, window, now, &retrieval)?.map_err(inspection_failed)?;
+        let mut claims: BTreeMap<Option<LeagueKey>, Vec<Claim>> = BTreeMap::new();
+        for airing in &evidence.airings {
+            if window.contains(airing.from)
+                && airing.fresh_until.is_some_and(|until| now < until)
+                && let Some(claim) = claim_for(&profile, airing, &retrieval)
+            {
+                claims.entry(claim.league.clone()).or_default().push(claim);
+            }
+        }
+
+        let choices = choice_statuses(snapshot, source.id, &incarnation);
+        let watch_complete = snapshot.coverage == super::GuideCoverage::Complete;
+        for league in &schedule.displayed {
+            let batch = &schedule.windows[league];
+            let listings = claims.remove(&Some(league.clone())).unwrap_or_default();
+            let counts = batch.as_ref().map_or_else(Counts::default, |batch| {
+                league_counts(
+                    &profile,
+                    batch,
+                    BacktestSchedule {
+                        window,
+                        covered: &BTreeMap::from([(league.clone(), padded)]),
+                        fixtures: &[],
+                    },
+                    &listings,
+                    &choices,
+                    snapshot,
+                )
+            });
+            rows.push(Row {
+                source: source.id,
+                league: Some(league.clone()),
+                schedule: batch.as_ref().map(|batch| batch.coverage),
+                guide_complete: evidence.complete,
+                watch_complete,
+                counts,
+            });
+        }
+        let unattributed = claims.remove(&None).unwrap_or_default();
+        if !unattributed.is_empty() {
+            let score = backtest::evaluate(
+                &profile,
+                BacktestSchedule {
+                    window,
+                    covered: &BTreeMap::new(),
+                    fixtures: &[],
+                },
+                unattributed.iter().map(Claim::as_backtest),
+            );
+            rows.push(Row {
+                source: source.id,
+                league: None,
+                schedule: None,
+                guide_complete: evidence.complete,
+                watch_complete,
+                counts: Counts {
+                    unresolved: score.unresolved_airings,
+                    ..Counts::default()
+                },
+            });
+        }
+    }
+    Ok(rows)
+}
+
+struct Claim {
+    channel: Identity,
+    listed_start: i64,
+    claim: AiringClaim,
+    league: Option<LeagueKey>,
+    participants: Option<[TeamKey; 2]>,
+}
+
+impl Claim {
+    fn as_backtest(&self) -> BacktestClaim<'_> {
+        BacktestClaim {
+            channel: &self.channel,
+            listed_start: self.listed_start,
+            claim: &self.claim,
+            league: self.league.as_ref(),
+            participants: self
+                .participants
+                .as_ref()
+                .map(|[first, second]| [first, second]),
+            channel_team: None,
+        }
+    }
+}
+
+fn claim_for(
+    profile: &BoundProfile,
+    airing: &SportsAiring,
+    retrieval: &Retrieval<'_>,
+) -> Option<Claim> {
+    let matched = retrieval.find(
+        &airing.title,
+        airing.sub_title.as_deref(),
+        &airing.category,
+        airing.station_name.as_deref().unwrap_or_default(),
+        airing.description.as_deref(),
+        airing.from,
+    );
+    let (league_key, participants, names) = match matched {
+        Match::Unique(record, names) => {
+            let participants = match record.event.participants.as_slice() {
+                [first, second] => Some([first.key.clone(), second.key.clone()]),
+                _ => None,
+            };
+            (Some(record.event.league.clone()), participants, names)
+        }
+        Match::Unknown | Match::Abstain => {
+            let league_key = directory::parse(&airing.title, &airing.category, airing.broadcast)
+                .map(|listing| listing.league)
+                .filter(|key| {
+                    super::fixtures::espn_league(&key.0)
+                        .is_some_and(|item| item.shape == EventShape::TeamMatch)
+                });
+            (league_key, None, NameEvidence::Title)
+        }
+    };
+    let kind = local::fixture_airing_kind(airing, names);
+    let channel = Identity {
+        source: airing.channel.source.0,
+        incarnation: airing.source_incarnation.clone(),
+        channel: airing.channel.content.as_str().into(),
+    };
+    let claim = profile
+        .for_channel(ChannelInput {
+            identity: &channel,
+            name: &airing.channel_name,
+            groups: &[],
+            guide_id: None,
+        })?
+        .interpret(AiringInput {
+            title: &airing.title,
+            description: airing.description.as_deref(),
+            flags: AiringFlags {
+                live: airing.broadcast == iptv_epg::Broadcast::Live,
+                new: airing.broadcast == iptv_epg::Broadcast::New,
+                replay: kind == AiringKind::Replay,
+                filler: matches!(kind, AiringKind::Studio | AiringKind::Placeholder),
+            },
+            // The advertised start is the claim. Using the resolved game's kickoff
+            // here would incorrectly explain shifted listings.
+            kickoff: Some(airing.from),
+        });
+    Some(Claim {
+        channel,
+        listed_start: airing.from,
+        claim,
+        league: league_key,
+        participants,
+    })
+}
+
+fn league_counts(
+    profile: &BoundProfile,
+    batch: &FixtureBatch,
+    schedule: BacktestSchedule<'_>,
+    listings: &[Claim],
+    choices: &BTreeMap<&EventKey, WatchStatus>,
+    snapshot: &SportsSnapshot,
+) -> Counts {
+    let fixtures: Vec<Event> = batch
+        .records
+        .iter()
+        .map(|record| record.event.clone())
+        .collect();
+    let score = backtest::evaluate(
+        profile,
+        BacktestSchedule {
+            fixtures: &fixtures,
+            ..schedule
+        },
+        listings.iter().map(Claim::as_backtest),
+    );
+    let eligible: BTreeSet<_> = fixtures
+        .iter()
+        .filter(|event| {
+            schedule
+                .covered
+                .get(&event.league)
+                .is_some_and(|&covered| backtest::eligible_event(event, schedule.window, covered))
+        })
+        .map(|event| &event.key)
+        .collect();
+    let mut counts = Counts {
+        scheduled: score.coverage.eligible,
+        explained: score.coverage.explained,
+        unresolved: score.unresolved_airings,
+        ..Counts::default()
+    };
+    for event in eligible {
+        let canonical = snapshot.links.canonical(event).unwrap_or(event);
+        match choices.get(canonical) {
+            Some(WatchStatus::Confirmed) => counts.confirmed += 1,
+            Some(WatchStatus::Possible) => counts.possible += 1,
+            _ => counts.none += 1,
+        }
+    }
+    counts
+}
+
+fn choice_statuses<'a>(
+    snapshot: &'a SportsSnapshot,
+    source: SourceId,
+    incarnation: &str,
+) -> BTreeMap<&'a EventKey, WatchStatus> {
+    let mut selected = BTreeMap::new();
+    for choice in &snapshot.options {
+        let option = &choice.option;
+        if option.channel.source != source.0 || option.channel.incarnation != incarnation {
+            continue;
+        }
+        if !matches!(
+            option.status,
+            WatchStatus::Confirmed | WatchStatus::Possible
+        ) {
+            continue;
+        }
+        let fixture = choice
+            .proof
+            .as_ref()
+            .and_then(|proof| proof.fixture.as_ref());
+        let event = fixture.map_or(&option.event, |proof| &proof.event);
+        let key = snapshot.links.canonical(event).unwrap_or(event);
+        let status = selected.entry(key).or_insert(WatchStatus::Possible);
+        if option.status == WatchStatus::Confirmed {
+            *status = option.status;
+        }
+    }
+    selected
+}
+
+fn format_report(window: Interval, rows: &[Row]) -> String {
+    let mut out = format!(
+        "Window (Unix UTC): {} to {}\n",
+        window.start(),
+        window.end()
+    );
+    out.push_str("source\tleague\tguide\twatch_input\tschedule\tscheduled\texplained\tconfirmed\tpossible_only\tnone\tunresolved\n");
+    for row in rows {
+        let key = row
+            .league
+            .as_ref()
+            .map_or("unattributed", |league| league.0.as_str());
+        let guide = if row.guide_complete {
+            "complete"
+        } else {
+            "partial"
+        };
+        let watch = if row.watch_complete {
+            "complete"
+        } else {
+            "partial"
+        };
+        let schedule = match row.schedule {
+            Some(FixtureCoverage::Complete) => "complete",
+            Some(FixtureCoverage::Partial) => "observed",
+            _ => "-",
+        };
+        let counts = &row.counts;
+        let mut metrics = "-\t-\t-\t-\t-\t-".to_owned();
+        if row.schedule.is_some() {
+            metrics = format!(
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                counts.scheduled,
+                counts.explained,
+                counts.confirmed,
+                counts.possible,
+                counts.none,
+                counts.unresolved
+            );
+        } else if row.league.is_none() {
+            metrics = format!("-\t-\t-\t-\t-\t{}", counts.unresolved);
+        }
+        let _ = writeln!(
+            out,
+            "{}\t{key}\t{guide}\t{watch}\t{schedule}\t{metrics}",
+            row.source.0
+        );
+    }
+    out
+}
+
+/// Runs the report against generated fixture batches and an isolated test catalog.
+///
+/// # Errors
+///
+/// Returns a storage error if the test guide cannot be read.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn report_fixture_batches(
+    store: &Store,
+    window: Interval,
+    padded: Interval,
+    now: i64,
+    batches: impl IntoIterator<Item = (LeagueKey, FixtureBatch)>,
+) -> iptv_store_sqlite::Result<String> {
+    let windows: BTreeMap<_, _> = batches
+        .into_iter()
+        .map(|(key, batch)| (key, Some(batch)))
+        .collect();
+    let schedule = Schedule {
+        displayed: windows.keys().cloned().collect(),
+        windows,
+    };
+    let access = InspectionAccess {
+        unrestricted: true,
+        grants: Vec::new(),
+    };
+    let rows = read_profile(store, &schedule, window, padded, now, access)?;
+    Ok(format_report(window, &rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn league_selection_only_filters_output() {
+        let (full_schedule, full_display) = report_leagues(&[]).unwrap();
+        let (schedule, display) = report_leagues(&["nhl".into()]).unwrap();
+        assert_eq!(schedule, full_schedule);
+        assert_eq!(full_display, full_schedule);
+        assert_eq!(display, [LeagueKey("nhl".into())].into());
+    }
+
+    #[test]
+    fn profile_coverage_uses_saved_live_protection_without_grants() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(locked_access(directory.path()).unwrap().unrestricted);
+        let mut settings = iptv_settings::Settings::new();
+        settings
+            .set("parental.live_enabled", iptv_settings::Value::Bool(true))
+            .unwrap();
+        let encoded = settings.to_json_string();
+        std::fs::write(directory.path().join(crate::settings::FILE), encoded).unwrap();
+        let access = locked_access(directory.path()).unwrap();
+        assert!(!access.unrestricted);
+        assert!(access.grants.is_empty());
+    }
+}

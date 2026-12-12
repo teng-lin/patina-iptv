@@ -270,7 +270,7 @@ fn is_placeholder(airing: &SportsAiring) -> bool {
     same_title(&airing.channel_name) || airing.station_name.as_deref().is_some_and(same_title)
 }
 
-fn fixture_airing_kind(airing: &SportsAiring, names: NameEvidence) -> AiringKind {
+pub(super) fn fixture_airing_kind(airing: &SportsAiring, names: NameEvidence) -> AiringKind {
     let title = directory::fold_matchup(&airing.title);
     let category = iptv_search::fold(&airing.category);
     let kind = directory::listing_kind(&title, &category, airing.broadcast);

@@ -2,6 +2,8 @@
 #![warn(missing_docs)]
 
 pub mod backtest;
+#[cfg(feature = "native")]
+pub mod coverage;
 mod directory;
 pub(crate) mod fence;
 mod fixture_links;
@@ -408,6 +410,80 @@ fn source_query() -> Query {
     }
 }
 
+fn guide_evidence(
+    store: &iptv_store_sqlite::Store,
+    query: &Query,
+    window: Interval,
+    now: i64,
+    retrieval: &retrieval::Retrieval<'_>,
+) -> iptv_store_sqlite::Result<InspectionResult<crate::inspection::SportsEvidence>> {
+    store.sports_evidence_with_descriptions(
+        query,
+        TimeWindow {
+            from: window.start(),
+            to: window.end(),
+        },
+        now,
+        None,
+        |title, subtitle, category, start| {
+            retrieval.needs_description(title, subtitle, category, start)
+        },
+        |title, subtitle, category, description, start| {
+            directory::is_sports_listing(title, category)
+                || retrieval.may_retain(title, subtitle, category, description, start)
+        },
+    )
+}
+
+fn project_guide(
+    store: &iptv_store_sqlite::Store,
+    evidence: crate::inspection::SportsEvidence,
+    window: Interval,
+    now: i64,
+    retrieval: &retrieval::Retrieval<'_>,
+    broadcasts: Vec<broadcasters::Game>,
+    include_fixtures: bool,
+) -> iptv_store_sqlite::Result<(SportsSnapshot, Vec<broadcasters::Suggestions>)> {
+    let (mut snapshot, channels, paused_choices) = local::project_with_fixtures(
+        evidence,
+        window,
+        now,
+        retrieval,
+        league_enabled,
+        |dismissal| store.sports_dismissed(dismissal),
+    )?;
+    let hints = broadcasters::collect(
+        broadcasts,
+        &channels,
+        snapshot.options.iter().chain(&paused_choices),
+    );
+    if include_fixtures {
+        snapshot.fixture_approvals = store.sports_fixture_approvals()?;
+    }
+    Ok((snapshot, hints))
+}
+
+fn finish_snapshot(
+    snapshot: &mut SportsSnapshot,
+    observed: fixtures::Observations,
+    hints: Vec<broadcasters::Suggestions>,
+    now: i64,
+) {
+    let retrieval = retrieval::Retrieval::new(observed.fresh_records());
+    snapshot.options.retain(|choice| {
+        choice.proof.as_ref().is_none_or(|proof| {
+            (proof.fixture.is_none() && !proof.initially_confirmed)
+                || fixture_current(proof, &retrieval)
+        })
+    });
+    let broadcast_hints = broadcasters::current(hints, &observed, now);
+    fixture_links::project(snapshot, observed, now);
+    broadcasters::attach(snapshot, broadcast_hints);
+    snapshot.events.sort_by(|a, b| {
+        (a.interval.is_none(), a.interval, &a.key).cmp(&(b.interval.is_none(), b.interval, &b.key))
+    });
+}
+
 impl Runtime {
     /// Queries enabled sources without changing the shown lineup or opening a connection.
     pub fn query_sports(
@@ -430,44 +506,21 @@ impl Runtime {
             control,
             authorization,
             move |store| {
-                let window_bounds = TimeWindow {
-                    from: window.start(),
-                    to: window.end(),
-                };
                 let retrieval = retrieval::Retrieval::new(initial.fresh_records());
-                let evidence = match store.sports_evidence_with_descriptions(
-                    &source_query(),
-                    window_bounds,
-                    now,
-                    None,
-                    |title, sub_title, category, start| {
-                        retrieval.needs_description(title, sub_title, category, start)
-                    },
-                    |title, sub_title, category, description, start| {
-                        directory::is_sports_listing(title, category)
-                            || retrieval.may_retain(title, sub_title, category, description, start)
-                    },
-                )? {
-                    Ok(evidence) => evidence,
-                    Err(error) => return Ok(Err(error)),
-                };
-                let (mut snapshot, channels, paused_choices) = local::project_with_fixtures(
+                let evidence =
+                    match guide_evidence(store, &source_query(), window, now, &retrieval)? {
+                        Ok(evidence) => evidence,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                Ok(Ok(project_guide(
+                    store,
                     evidence,
                     window,
                     now,
                     &retrieval,
-                    league_enabled,
-                    |dismissal| store.sports_dismissed(dismissal),
-                )?;
-                let hints = broadcasters::collect(
                     broadcasts,
-                    &channels,
-                    snapshot.options.iter().chain(&paused_choices),
-                );
-                if include_fixtures {
-                    snapshot.fixture_approvals = store.sports_fixture_approvals()?;
-                }
-                Ok(Ok((snapshot, hints)))
+                    include_fixtures,
+                )?))
             },
             |(snapshot, hints)| {
                 let mut channels: Vec<ChannelRef> = snapshot
@@ -549,23 +602,7 @@ impl Runtime {
                     return Err(InspectionError::PermissionDenied);
                 }
             }
-            let retrieval = retrieval::Retrieval::new(observed.fresh_records());
-            snapshot.options.retain(|choice| {
-                choice.proof.as_ref().is_none_or(|proof| {
-                    (proof.fixture.is_none() && !proof.initially_confirmed)
-                        || fixture_current(proof, &retrieval)
-                })
-            });
-            let broadcast_hints = broadcasters::current(hints, &observed, now);
-            fixture_links::project(&mut snapshot, observed, now);
-            broadcasters::attach(&mut snapshot, broadcast_hints);
-            snapshot.events.sort_by(|a, b| {
-                (a.interval.is_none(), a.interval, &a.key).cmp(&(
-                    b.interval.is_none(),
-                    b.interval,
-                    &b.key,
-                ))
-            });
+            finish_snapshot(&mut snapshot, observed, hints, now);
             Ok(snapshot)
         }
     }
