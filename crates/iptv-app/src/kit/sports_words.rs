@@ -1,6 +1,6 @@
 //! Score-safe wording shared by Sports, Search and notifications.
 
-use iptv_core::sports::leagues;
+use iptv_core::sports::leagues::{self, FinishedLabel, GameNoun};
 use iptv_core::sports::{
     Event, EventStatus, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
 };
@@ -186,10 +186,18 @@ impl SpokenMatchup {
 }
 
 pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
+    event_time_with_finish(event, scores, FinishedLabel::default())
+}
+
+pub(crate) fn event_time_for_league(event: &Event, scores: Scores) -> String {
+    event_time_with_finish(event, scores, FinishedLabel::for_league(&event.league.0))
+}
+
+fn event_time_with_finish(event: &Event, scores: Scores, finish: FinishedLabel) -> String {
     let status = match event.status {
         EventStatus::Scheduled => tr("Upcoming"),
         EventStatus::Live => tr("Live"),
-        EventStatus::Final => tr("Final"),
+        EventStatus::Final => finished_word(finish),
         EventStatus::Postponed => tr("Postponed"),
         EventStatus::Canceled => tr("Canceled"),
         EventStatus::Unknown => tr("Time to be announced"),
@@ -281,6 +289,14 @@ pub(crate) fn group_label(group: &iptv_presentation::sports::GroupKey) -> String
 
 /// A short, local state line for the fixed game heading.
 pub(crate) fn panel_state(event: &Event, now: i64) -> String {
+    panel_state_with_finish(event, now, FinishedLabel::default())
+}
+
+pub(crate) fn panel_state_for_league(event: &Event, now: i64) -> String {
+    panel_state_with_finish(event, now, FinishedLabel::for_league(&event.league.0))
+}
+
+fn panel_state_with_finish(event: &Event, now: i64, finish: FinishedLabel) -> String {
     use crate::kit::clock::{date_only, time_only};
     let start = event.interval.map(|interval| interval.start());
     match (event.status, start) {
@@ -289,7 +305,7 @@ pub(crate) fn panel_state(event: &Event, now: i64) -> String {
             &[("time", time_only(start).as_str().into())],
         ),
         (EventStatus::Live, None) => tr("Live").to_owned(),
-        (EventStatus::Final, _) => tr("Final").to_owned(),
+        (EventStatus::Final, _) => finished_word(finish).to_owned(),
         (EventStatus::Postponed, _) => tr("Postponed").to_owned(),
         (EventStatus::Canceled, _) => tr("Canceled").to_owned(),
         (_, Some(start)) if date_only(start) == date_only(now) => trf(
@@ -322,7 +338,10 @@ pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
     let game = sport_title(event);
     let time = crate::kit::clock::time_only(at);
     trf(
-        "Looking for {game} · kickoff {time} · Back: return to the game",
+        match GameNoun::for_league(&event.league.0) {
+            GameNoun::Game => "Looking for {game} · kickoff {time} · Back: return to the game",
+            GameNoun::Match => "Looking for {game} · kickoff {time} · Back: return to the match",
+        },
         &[
             ("game", game.as_str().into()),
             ("time", time.as_str().into()),
@@ -552,14 +571,14 @@ mod tests {
 }
 
 /// Localized status for a finished fixture.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "The wording sweep wires this into the UI")
-)]
-pub(crate) fn finished_label(league: &LeagueKey) -> &'static str {
-    use leagues::FinishedLabel;
+pub(crate) fn finished_label(league: Option<&LeagueKey>) -> &'static str {
+    finished_word(league.map_or_else(FinishedLabel::default, |league| {
+        FinishedLabel::for_league(&league.0)
+    }))
+}
 
-    tr(match FinishedLabel::for_league(&league.0) {
+fn finished_word(label: FinishedLabel) -> &'static str {
+    tr(match label {
         FinishedLabel::Final => "Final",
         FinishedLabel::FullTime => "Full time",
     })
@@ -629,9 +648,61 @@ mod league_wording_tests {
                 ("premier-league", "Full time"),
                 ("generated-league", "Final"),
             ] {
-                assert_eq!(finished_label(&LeagueKey(key.into())), label, "{key}");
+                assert_eq!(finished_label(Some(&LeagueKey(key.into()))), label, "{key}");
             }
         });
+    }
+
+    #[test]
+    fn finished_search_and_panel_text_follow_the_league_in_english_and_french() {
+        use iptv_core::sports::EventKey;
+
+        let mut event = Event {
+            key: EventKey("generated-final".into()),
+            league: LeagueKey("generated-league".into()),
+            participants: Vec::new(),
+            interval: None,
+            status: EventStatus::Final,
+            scores: Some([3, 1]),
+        };
+        for (locale, league, label, generic, when) in [
+            (
+                "en",
+                "premier-league",
+                "Full time",
+                "Final",
+                "Time to be announced",
+            ),
+            ("en", "nba", "Final", "Final", "Time to be announced"),
+            (
+                "fr",
+                "premier-league",
+                "Fin du match",
+                "Terminé",
+                "Horaire à confirmer",
+            ),
+            ("fr", "nba", "Terminé", "Terminé", "Horaire à confirmer"),
+        ] {
+            event.league = LeagueKey(league.into());
+            in_language(locale, || {
+                assert_eq!(
+                    event_time_for_league(&event, Scores::Hidden),
+                    format!("{label} · {when}"),
+                    "{locale}/{league}"
+                );
+                assert_eq!(
+                    panel_state_for_league(&event, 0),
+                    label,
+                    "{locale}/{league}"
+                );
+                assert_eq!(
+                    event_time(&event, Scores::Hidden),
+                    format!("{generic} · {when}"),
+                    "{locale}/{league}"
+                );
+                assert_eq!(panel_state(&event, 0), generic, "{locale}/{league}");
+            });
+        }
     }
 
     #[test]

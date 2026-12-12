@@ -497,7 +497,7 @@ fn result_row(
                 format!(
                     "{} · {}",
                     crate::kit::sports_words::league_name(&hit.event.league),
-                    crate::kit::sports_words::event_time(
+                    crate::kit::sports_words::event_time_for_league(
                         &hit.event,
                         iptv_presentation::sports::Scores::Hidden
                     )

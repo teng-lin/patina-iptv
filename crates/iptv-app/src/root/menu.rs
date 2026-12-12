@@ -28,7 +28,18 @@ pub(crate) fn build_menu_store(
     let catalog = Rc::clone(&rt);
     let hooks = MenuHooks {
         sports_rows: Rc::new(move |panel| {
-            crate::root::sports::store(ui).and_then(|store| store.panel_rows(panel))
+            let store = crate::root::sports::store(ui)?;
+            let mut rows = store.panel_rows(panel)?;
+            if let iptv_presentation::sports::Panel::Game { event, .. } = panel
+                && let Some(event) = store.event(event)
+                && event.status == iptv_core::sports::EventStatus::Final
+            {
+                rows.state = Some(crate::kit::sports_words::panel_state_for_league(
+                    &event,
+                    store.now(),
+                ));
+            }
+            Some(rows)
         }),
         sports_closed: Rc::new(move || {
             if let Some(store) = crate::root::sports::store(ui) {

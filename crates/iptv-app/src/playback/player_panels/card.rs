@@ -8,6 +8,7 @@
 //! channel and how sure Patina is that it shows the game.
 
 use iptv_core::guide::{Airing, Program};
+use iptv_core::sports::leagues::GameNoun;
 use iptv_presentation::panels::Line;
 use iptv_presentation::player_info::{StreamFormat, badges, minutes_left, rates};
 use nsh_core::prelude::*;
@@ -18,12 +19,12 @@ use crate::kit::content_image::no_logo;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::kit::i18n::trf;
-use crate::stores::panels::PanelsStore;
+use crate::stores::panels::{PanelGame, PanelsStore};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
 use iptv_presentation::sports::{
     looks_scored,
-    watching::{GameOnScreen, GameState, Sure},
+    watching::{GameState, Sure},
 };
 
 const LOGO_W: f32 = 112.0;
@@ -198,7 +199,7 @@ fn panel_replay(store: PanelsStore) -> Option<crate::kit::listing_labels::Replay
     (hooks.replay_labels)()
 }
 
-fn panel_game(store: PanelsStore) -> Option<GameOnScreen> {
+fn panel_game(store: PanelsStore) -> Option<PanelGame> {
     let hooks = store.hooks();
     if let Some(pending) = (hooks.pending_channel)()
         && (hooks.playing_channel)() != Some(pending)
@@ -274,7 +275,7 @@ pub(super) fn info_card(
                                     replay.with(|replay| {
                                         let label = game
                                             .as_ref()
-                                            .map(|game| game.channel.as_str())
+                                            .map(|game| game.fixture.channel.as_str())
                                             .or_else(|| {
                                                 replay
                                                     .as_ref()
@@ -294,7 +295,7 @@ pub(super) fn info_card(
                 .child(
                     text(move || {
                         if let Some(game) = game_title() {
-                            return game.title;
+                            return game.fixture.title;
                         }
                         recorded_title().map(|(title, _)| title).unwrap_or_else(|| {
                             let title = crate::kit::listing_labels::listing(
@@ -478,10 +479,10 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
 }
 
 /// The game's state now: Live, Final, or still to come. Scores never show.
-fn state_word(game: &GameOnScreen) -> &'static str {
-    match game.state {
+fn state_word(game: &PanelGame) -> &'static str {
+    match game.fixture.state {
         GameState::Live => crate::kit::i18n::tr("Live"),
-        GameState::Final => crate::kit::i18n::tr("Final"),
+        GameState::Final => crate::kit::sports_words::finished_label(game.league.as_ref()),
         GameState::Upcoming => crate::kit::i18n::tr("Upcoming"),
         GameState::Postponed => crate::kit::i18n::tr("Postponed"),
         GameState::Canceled => crate::kit::i18n::tr("Canceled"),
@@ -489,13 +490,13 @@ fn state_word(game: &GameOnScreen) -> &'static str {
 }
 
 /// "Local B · On your channels": the channel and how sure Patina is.
-fn where_line(game: &GameOnScreen) -> String {
-    let sure = match game.sure {
+fn where_line(game: &PanelGame) -> String {
+    let sure = match game.fixture.sure {
         Sure::Verified => crate::kit::i18n::tr("On your channels"),
         Sure::Confirmed => crate::kit::sports_words::channel_confirmed(),
         Sure::Unsure => crate::kit::i18n::tr("Not verified"),
     };
-    format!("{} · {} · {sure}", state_word(game), game.channel)
+    format!("{} · {} · {sure}", state_word(game), game.fixture.channel)
 }
 
 fn live_games_hint(live_games_hold: bool) -> &'static str {
@@ -507,12 +508,20 @@ fn live_games_hint(live_games_hold: bool) -> &'static str {
 }
 
 /// The remote's shortcut to Live games and, after a switch, the previous game.
-fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
-    if game.can_verify {
-        return crate::kit::i18n::tr("OK: Is this the game?").to_owned();
+fn hint(game: &PanelGame, live_games_hold: bool) -> String {
+    if game.fixture.can_verify {
+        let noun = game
+            .league
+            .as_ref()
+            .map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0));
+        return crate::kit::i18n::tr(match noun {
+            GameNoun::Game => "OK: Is this the game?",
+            GameNoun::Match => "OK: Is this the match?",
+        })
+        .to_owned();
     }
     let ok = live_games_hint(live_games_hold);
-    match &game.back_to {
+    match &game.fixture.back_to {
         Some(back) => format!(
             "{ok} · {}",
             crate::kit::i18n::trf("Right: back to {game}", &[("game", back.into())])
@@ -538,17 +547,17 @@ fn game_view(
     store: PanelsStore,
     kit: Kit,
     panel: impl Fn() -> Rgba + Copy + 'static,
-    game: Memo<Option<GameOnScreen>>,
+    game: Memo<Option<PanelGame>>,
     keys_shown: std::rc::Rc<dyn Fn() -> bool>,
 ) -> View {
-    let read = move |f: fn(&GameOnScreen) -> String| {
+    let read = move |f: fn(&PanelGame) -> String| {
         move || game.with(|g| g.as_ref().map(f).unwrap_or_default())
     };
     view()
         .test_id("player-banner")
         .accessible(true)
         .label(read(|game| {
-            format!("{} · {}", game.title, where_line(game))
+            format!("{} · {}", game.fixture.title, where_line(game))
         }))
         .gap(px(4.0))
         .px(px(20.0))
@@ -556,7 +565,7 @@ fn game_view(
         .rounded(px(RADIUS_LARGE))
         .bg(panel)
         .child(
-            text(read(|game| game.title.clone()))
+            text(read(|game| game.fixture.title.clone()))
                 .test_id("player-banner-game")
                 .number_of_lines(1)
                 .text_size(px(OSD_TEXT))
@@ -682,5 +691,50 @@ mod tests {
         assert_eq!(logo_in(&all, 4), None);
         assert_eq!(logo_in(&all, 5), None);
         assert_eq!(logo_in(&all, 99), None);
+    }
+
+    #[test]
+    fn playback_status_and_verification_shortcut_use_the_fixture_league() {
+        use iptv_core::sports::{EventKey, LeagueKey};
+        use iptv_presentation::sports::watching::GameOnScreen;
+
+        use super::{GameState, PanelGame, Sure, hint, state_word, where_line};
+        use crate::kit::i18n::in_language;
+
+        let mut game = PanelGame {
+            fixture: GameOnScreen {
+                event: EventKey("generated-fixture".into()),
+                state: GameState::Final,
+                title: "Generated Bayview – Red Valley".into(),
+                channel: "Local B".into(),
+                sure: Sure::Unsure,
+                back_to: None,
+                can_verify: true,
+            },
+            league: None,
+        };
+        for (locale, league, status, shortcut) in [
+            (
+                "en",
+                "premier-league",
+                "Full time",
+                "OK: Is this the match?",
+            ),
+            ("en", "nfl", "Final", "OK: Is this the game?"),
+            (
+                "fr",
+                "premier-league",
+                "Fin du match",
+                "OK : Est-ce le match ?",
+            ),
+            ("fr", "nfl", "Terminé", "OK : Est-ce le match ?"),
+        ] {
+            game.league = Some(LeagueKey(league.into()));
+            in_language(locale, || {
+                assert_eq!(state_word(&game), status, "{locale}/{league}");
+                assert_eq!(hint(&game, false), shortcut, "{locale}/{league}");
+                assert!(where_line(&game).starts_with(&format!("{status} · Local B · ")));
+            });
+        }
     }
 }
