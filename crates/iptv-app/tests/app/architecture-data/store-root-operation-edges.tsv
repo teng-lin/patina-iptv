@@ -770,6 +770,8 @@ root/panels.rs	root::shared::guide_data
 root/panels.rs	root::shared::now_ms
 root/panels.rs	root::shared::settings_version
 root/panels.rs	root::sports_watch::on_screen
+root/panels.rs	root::sports_watch::pending_live_ticket
+root/panels.rs	root::sports_watch::playing
 root/panels.rs	root::sports_watch::replay_labels
 root/panels.rs	root::sports_watch::unverified_badge
 root/panels.rs	stores::panels::MainHealthFact
@@ -1032,6 +1034,7 @@ root/sports_tune.rs	root::sports::store
 root/sports_tune.rs	root::sports_watch::reused
 root/sports_tune.rs	stores::window::WindowSet
 root/sports_tune.rs	stores::window::WindowSet.parental
+root/sports_watch.rs	root::channels_list::is_open_untracked
 root/sports_watch.rs	root::chrome::ChromeCommand
 root/sports_watch.rs	root::chrome::apply
 root/sports_watch.rs	root::chrome::mode
@@ -1040,9 +1043,12 @@ root/sports_watch.rs	root::guide::focus_now
 root/sports_watch.rs	root::live_tune::LiveTuneEpoch
 root/sports_watch.rs	root::live_tune::live_target
 root/sports_watch.rs	root::live_tune::tune
+root/sports_watch.rs	root::panels::PanelCommand
 root/sports_watch.rs	root::panels::channel_number_active
+root/sports_watch.rs	root::panels::command
 root/sports_watch.rs	root::panels::show_playing
 root/sports_watch.rs	root::panels::shown
+root/sports_watch.rs	root::panels::shown_untracked
 root/sports_watch.rs	root::play_bar::hide
 root/sports_watch.rs	root::play_bar::open_live_games
 root/sports_watch.rs	root::play_bar::shows

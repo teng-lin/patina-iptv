@@ -244,17 +244,23 @@ pub(crate) fn snapshot_untracked(owner: Owner) -> Panels {
 }
 
 pub(crate) fn command(owner: Owner, cmd: PanelCommand) {
-    // A tune can finish after the list has opened and retired the last banner.
+    let Some(s) = store(owner) else { return };
+    // A game can finish tuning after the list has retired the last banner.
     if matches!(
         cmd,
         PanelCommand::ShowBanner | PanelCommand::HideAndShowBanner
     ) && crate::root::channels_list::is_open_untracked(owner)
+        && untracked(|| {
+            crate::root::sports_watch::playing(owner)
+                || crate::root::sports_watch::pending_live_ticket(owner).is_some()
+        })
     {
+        if s.shown_untracked() == Shown::Banner {
+            s.command(PanelCommand::Hide);
+        }
         return;
     }
-    if let Some(s) = store(owner) {
-        s.command(cmd);
-    }
+    s.command(cmd);
 }
 
 pub(crate) fn select(owner: Owner) -> Pick {

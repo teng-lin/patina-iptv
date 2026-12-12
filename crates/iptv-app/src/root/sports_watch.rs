@@ -223,7 +223,15 @@ pub(crate) fn provide(ui: Owner) {
                 );
             }
             announce_for_accessibility(said);
-            if !asking && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH) {
+            if crate::root::channels_list::is_open_untracked(ui) {
+                // An ordinary zap can show its banner before the remembered game is recognized.
+                if crate::root::panels::shown_untracked(ui)
+                    == iptv_presentation::panels::Shown::Banner
+                {
+                    crate::root::panels::command(ui, crate::root::panels::PanelCommand::Hide);
+                }
+            } else if !asking && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
+            {
                 crate::root::panels::show_playing(ui);
             }
         });
