@@ -749,6 +749,24 @@ impl SportsStore {
         })
     }
 
+    pub(crate) fn live_listing_has_ended(self, key: &EventKey) -> bool {
+        let now = self.now();
+        self.snapshot.with(|snapshot| {
+            let key = snapshot.canonical(key);
+            let mut airings = snapshot
+                .options
+                .iter()
+                .filter(|choice| {
+                    &choice.option.event == key
+                        && choice.option.status != WatchStatus::Restricted
+                        && choice.listing.is_some()
+                })
+                .map(|choice| choice.option.airing);
+            airings.clone().any(|airing| airing.end() <= now)
+                && !airings.any(|airing| airing.contains(now))
+        })
+    }
+
     pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
         self.snapshot.with(|snapshot| {
             let key = snapshot.canonical(key);

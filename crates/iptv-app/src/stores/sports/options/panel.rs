@@ -605,10 +605,16 @@ impl SportsStore {
         })
     }
 
-    /// The channel a game's preview names first (verified first), with its
-    /// status: what the panel's Where to watch lists first.
+    /// The channel a game's preview names first, with its availability.
     pub(crate) fn first_channel(self, key: &EventKey) -> Option<(String, WatchStatus)> {
-        let choice = self.panel_channels(key).into_iter().next()?;
+        let live = self
+            .event(key)
+            .is_some_and(|event| event.status == EventStatus::Live);
+        let now = self.now();
+        let choice = self
+            .panel_channels(key)
+            .into_iter()
+            .find(|choice| !live || choice.option.airing.contains(now))?;
         Some((self.channel_label(&choice.option), choice.option.status))
     }
 

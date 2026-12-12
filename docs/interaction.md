@@ -340,6 +340,8 @@ use the guide's context menu.
   empty-row panel focuses the reminder for the next game when available. A
   game no channel lists says "None of your channels lists this game. Your
   provider may not carry it."
+- **Now:** a game that is still live after its guide listing ends shows **Live**
+  and **The guide listing has ended** when there is no other current listing.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,

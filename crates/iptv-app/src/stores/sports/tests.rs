@@ -1496,3 +1496,27 @@ fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
         assert_eq!(store.focus().event, Some(game.key));
     });
 }
+
+#[test]
+fn hub_preview_skips_ended_listings_for_live_games() {
+    with_store(Hooks::default(), |store| {
+        let game = event("overrunning-match", -1_800, EventStatus::Live);
+        let mut expired = choice(&game, "Crown Sports Football");
+        expired.option.airing = interval(-1_800, 0);
+        let mut snapshot = Snapshot {
+            events: vec![game.clone()],
+            options: vec![expired],
+            ..Snapshot::default()
+        };
+
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.first_channel(&game.key), None);
+
+        snapshot.options.push(choice(&game, "Meridian Sport 1"));
+        store.publish(Some(snapshot));
+        assert_eq!(
+            store.first_channel(&game.key),
+            Some(("Meridian Sport 1".into(), WatchStatus::Confirmed)),
+        );
+    });
+}

@@ -303,6 +303,12 @@ fn preview_card(
     )
 }
 
+fn ended_listing(store: SportsStore, event: &iptv_core::sports::Event) -> Option<&'static str> {
+    (event.status == iptv_core::sports::EventStatus::Live
+        && store.live_listing_has_ended(&event.key))
+    .then(|| tr("The guide listing has ended"))
+}
+
 fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> View {
     let focused = computed(move || store.focus().event.and_then(|key| store.event(&key)));
     view()
@@ -347,6 +353,9 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             secondary(size, move || {
                 focused.with(|event| {
                     event.as_ref().map_or_else(String::new, |event| {
+                        if let Some(label) = ended_listing(store, event) {
+                            return label.to_owned();
+                        }
                         store.first_channel(&event.key).map_or_else(
                             || tr("Not on your channels").to_owned(),
                             |(channel, status)| format!("{channel} · {}", watch_label(status)),

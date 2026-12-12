@@ -2636,3 +2636,82 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
     assert!(!output.contains("https://"));
     print!("{output}");
 }
+
+fn publish_status_fixture(app: &App, status: iptv_core::sports::EventStatus, now: i64) {
+    use iptv_core::sports::{Event, EventKey, FixtureRef, Team, VenueRole};
+    use iptv_runtime::sports::fixtures::{
+        FixtureConsent, FixtureCoverage, FixtureRecord, FixtureWindow, SyntheticProvider,
+    };
+
+    let league = LeagueKey("nba".into());
+    let fixture = FixtureRecord {
+        identity: FixtureRef {
+            provider: "espn".into(),
+            sport: "basketball".into(),
+            league: league.0.clone(),
+            event: "generated-status-fixture".into(),
+        },
+        event: Event {
+            key: EventKey("generated-status-fixture".into()),
+            league: league.clone(),
+            participants: [
+                ("generated-lake-city", "Lake City"),
+                ("generated-northport", "Northport"),
+            ]
+            .into_iter()
+            .map(|(key, name)| Team {
+                key: TeamKey(key.into()),
+                name: name.into(),
+                initials: String::new(),
+            })
+            .collect(),
+            interval: Interval::new(NOW, NOW + 2 * HOUR),
+            status,
+            scores: None,
+        },
+        matchup_names: Vec::new(),
+        matchup_abbreviations: Vec::new(),
+        event_label: None,
+        roles: vec![VenueRole::Away, VenueRole::Home],
+        season: None,
+        edition: None,
+        broadcasts: Vec::new(),
+        logos: Vec::new(),
+        directory_logos: Vec::new(),
+    };
+    app.owner
+        .set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+            vec![fixture],
+            FixtureCoverage::Partial,
+        ))));
+    app.owner
+        .set_sports_fixture_consent(FixtureConsent::OptedIn);
+    app.owner.set_sports_fixtures_visible(true);
+    let scope = FixtureWindow::new(league, Interval::new(NOW, NOW + 2 * HOUR).unwrap()).unwrap();
+    block_on(app.owner.refresh_sports_fixtures(scope, now)).unwrap();
+}
+
+#[test]
+fn a_live_fixture_outlasts_its_guide_listing() {
+    use iptv_core::sports::EventStatus;
+
+    let mut app = App::new();
+    let end = NOW + HOUR;
+    app.publish(
+        &[(ARENA[0], NOW, Some(end), FIRST)],
+        [MatchKind::TvgId; 2],
+        NOW,
+    );
+    let now = end + 60;
+    publish_status_fixture(&app, EventStatus::Live, now);
+    let snapshot = app.query(now);
+    let statuses: Vec<_> = snapshot.events.iter().map(|event| event.status).collect();
+    assert_eq!(statuses, [EventStatus::Live], "publish one live game");
+    assert!(
+        snapshot
+            .options
+            .iter()
+            .all(|choice| !choice.option.airing.contains(now)),
+        "the expired listing must not be offered as a current channel",
+    );
+}
