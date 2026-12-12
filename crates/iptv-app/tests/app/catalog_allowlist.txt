@@ -73,6 +73,8 @@ iptv-core/src/sports/leagues.rs	league 2
 iptv-core/src/sports/leagues.rs	league cup
 iptv-core/src/sports/leagues.rs	league one
 iptv-core/src/sports/leagues.rs	league two
+# Folded guide phrase used to abstain on round-ups.
+iptv-runtime/src/sports/retrieval.rs	matches include
 # Folded guide prefixes used to abstain on placeholders.
 # Fixture JSON field used to learn team aliases.
 iptv-runtime/src/sports/fixtures/scoreboard.rs	location

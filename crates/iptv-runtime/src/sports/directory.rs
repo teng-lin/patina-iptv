@@ -754,7 +754,7 @@ pub(super) fn subtitle_exclusion(raw: &str, grammar: &GuideGrammar) -> Option<Ai
     }
 }
 
-fn has_phrase(title: &str, phrase: &str) -> bool {
+pub(super) fn has_phrase(title: &str, phrase: &str) -> bool {
     title.match_indices(phrase).any(|(start, _)| {
         let end = start + phrase.len();
         (start == 0 || title.as_bytes()[start - 1] == b' ')

@@ -132,7 +132,7 @@ fn sports_evidence_fetches_only_requested_descriptions_using_the_unshifted_start
             },
             NOW,
             None,
-            |_, _, _, from| from == NOW + offset || from == NOW + offset + 2 * H,
+            |listing| listing.start == NOW + offset || listing.start == NOW + offset + 2 * H,
             |title, _, _, description, _| {
                 title != "Generated fallback" || description == Some("The fallback evidence")
             },

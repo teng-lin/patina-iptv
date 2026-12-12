@@ -299,9 +299,14 @@ pub(super) fn fixture_airing_kind(
         excluded
     } else if matches!(kind, AiringKind::Unknown | AiringKind::FirstRun) {
         let multiple_games = |text: &str| text.contains(['•', '∙', '·']);
-        if multiple_games(&airing.title)
+        let first_run = match names {
+            NameEvidence::Title | NameEvidence::Subtitle => true,
+            NameEvidence::Description => airing.broadcast == iptv_epg::Broadcast::Live,
+            NameEvidence::ScopedDescription => kind == AiringKind::FirstRun,
+        };
+        if !first_run
+            || multiple_games(&airing.title)
             || airing.sub_title.as_deref().is_some_and(multiple_games)
-            || names == NameEvidence::Description && airing.broadcast != iptv_epg::Broadcast::Live
         {
             AiringKind::Unknown
         } else {
@@ -444,7 +449,7 @@ fn station_trusted(airing: &SportsAiring, grammar: &GuideGrammar) -> bool {
             .is_some_and(|name| !name.trim().is_empty() && !shifted_edition(name, grammar))
 }
 
-fn shifted_edition(name: &str, grammar: &GuideGrammar) -> bool {
+pub(super) fn shifted_edition(name: &str, grammar: &GuideGrammar) -> bool {
     let words = iptv_search::tokens(name);
     words
         .windows(2)
@@ -506,8 +511,7 @@ pub(super) fn recheck(
             && airing.title == proof.title
             && airing.sub_title == proof.sub_title
             && proof.fixture.as_ref().is_none_or(|fixture| {
-                fixture.names != NameEvidence::Description
-                    || airing.description == proof.description
+                !fixture.names.uses_description() || airing.description == proof.description
             })
     }) else {
         return Err(InspectionError::StaleEvidence);

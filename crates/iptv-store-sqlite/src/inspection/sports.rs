@@ -2,7 +2,8 @@
 use super::{Result, digest, scope};
 use crate::epg::{PROGRAM_EXPLICIT_END, program_broadcast};
 use crate::{Store, StoreError};
-use iptv_epg::FeedId;
+use iptv_core::sports::Interval;
+use iptv_epg::{Broadcast, FeedId};
 use iptv_library::SourceId;
 use iptv_library::inspection::{
     CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel, SportsDismissal,
@@ -29,6 +30,21 @@ struct SelectedChannel {
     epg_name: Option<String>,
 }
 
+/// Evidence available before fetching a Sports listing's description.
+#[derive(Clone, Copy, Debug)]
+pub struct SportsDescriptionInput<'a> {
+    pub title: &'a str,
+    pub sub_title: Option<&'a str>,
+    pub category: &'a str,
+    pub broadcast: Broadcast,
+    /// Effective start after applying the station offset.
+    pub start: i64,
+    /// The effective interval when the guide supplied its end.
+    pub published_interval: Option<Interval>,
+    /// Present when the guide binding verifies this station.
+    pub verified_station: Option<&'a str>,
+}
+
 impl Store {
     /// Reads Sports candidates with bounded descriptions in one database snapshot.
     pub fn sports_evidence(
@@ -44,13 +60,13 @@ impl Store {
             window,
             now,
             channel,
-            |_, _, _, _| true,
+            |_| true,
             |title, _, category, description, start| retain(title, category, description, start),
         )
     }
 
     /// Reads Sports candidates in one database snapshot on the analysis lane.
-    /// `wants_description` selects listings whose title, subtitle and category need a description lookup.
+    /// `wants_description` selects listings that need a description lookup.
     /// The start passed to both predicates includes the effective guide offset.
     pub fn sports_evidence_with_descriptions(
         &self,
@@ -58,7 +74,7 @@ impl Store {
         window: TimeWindow,
         now: i64,
         channel: Option<&ChannelRef>,
-        wants_description: impl Fn(&str, Option<&str>, &str, i64) -> bool,
+        wants_description: impl Fn(&SportsDescriptionInput<'_>) -> bool,
         retain: impl Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool,
     ) -> Result<SportsEvidence> {
         if !window.valid()
@@ -345,7 +361,7 @@ impl Store {
 
 type FeedEvidence = (Option<String>, Option<i64>);
 type AiringFilter<'a> = dyn Fn(&str, Option<&str>, &str, Option<&str>, i64) -> bool + 'a;
-type DescriptionFilter<'a> = dyn Fn(&str, Option<&str>, &str, i64) -> bool + 'a;
+type DescriptionFilter<'a> = dyn Fn(&SportsDescriptionInput<'_>) -> bool + 'a;
 struct Collect<'a> {
     store: &'a Store,
     window: TimeWindow,
@@ -569,12 +585,22 @@ impl Collect<'_> {
             }
             let sub_title: Option<String> = row.get(7)?;
             let sub_title = sub_title.filter(|value| !value.trim().is_empty());
-            let description =
-                if (self.wants_description)(&title, sub_title.as_deref(), &category, from) {
-                    self.store.sports_description_at(row.get(6)?, start)?
-                } else {
-                    None
-                };
+            let description = if (self.wants_description)(&SportsDescriptionInput {
+                title: &title,
+                sub_title: sub_title.as_deref(),
+                category: &category,
+                broadcast,
+                start: from,
+                published_interval: Interval::new(from, to).filter(|_| explicit_end),
+                verified_station: selected
+                    .station_name
+                    .as_deref()
+                    .filter(|_| binding.verified),
+            }) {
+                self.store.sports_description_at(row.get(6)?, start)?
+            } else {
+                None
+            };
             if !(self.retain)(
                 &title,
                 sub_title.as_deref(),

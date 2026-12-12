@@ -484,9 +484,7 @@ impl Runtime {
                     &source_query(),
                     window,
                     now,
-                    |title, subtitle, category, start| {
-                        retrieval.needs_description(title, subtitle, category, start)
-                    },
+                    |listing| retrieval.wants_description(listing),
                     |title, subtitle, category, description, start| {
                         retrieval.retains_listing(title, subtitle, category, description, start)
                     },
@@ -808,7 +806,7 @@ impl Runtime {
             let description_at = proof
                 .fixture
                 .as_ref()
-                .filter(|fixture| fixture.names == retrieval::NameEvidence::Description)
+                .filter(|fixture| fixture.names.uses_description())
                 .map(|_| window.from);
             let read = recheck_sports_airing(
                 self,

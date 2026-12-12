@@ -184,9 +184,7 @@ fn guide_evidence(
         query,
         window,
         now,
-        |title, subtitle, category, start| {
-            retrieval.needs_description(title, subtitle, category, start)
-        },
+        |listing| retrieval.wants_description(listing),
         |title, subtitle, category, description, start| {
             retrieval.retains_listing(title, subtitle, category, description, start)
         },

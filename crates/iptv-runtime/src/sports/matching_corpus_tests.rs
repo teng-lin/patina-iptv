@@ -780,3 +780,171 @@ fn premier_league_rival_competition_blocks_live_confirmation() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+#[test]
+fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
+    use iptv_store_sqlite::SportsDescriptionInput;
+
+    let case = Case {
+        title: "Live Premier League Football",
+        description: "Thornwick United v Calderby Rovers. Kick-off 3:00pm.",
+        xmltv_mark: "none",
+        ..premier_league_case("scoped-description")
+    };
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let (target, observations) = case.fixtures(window);
+    let retrieval = super::retrieval::Retrieval::new(observations.fresh_records());
+    let input = SportsDescriptionInput {
+        title: case.title,
+        sub_title: None,
+        category: "",
+        broadcast: iptv_epg::Broadcast::Unknown,
+        start: KICKOFF,
+        published_interval: Interval::new(KICKOFF, KICKOFF + PROGRAM_DURATION),
+        verified_station: Some(case.channel),
+    };
+    assert!(retrieval.wants_description(&input));
+
+    let plain = SportsDescriptionInput {
+        title: "Premier League Football",
+        ..input
+    };
+    assert!(retrieval.wants_description(&SportsDescriptionInput {
+        broadcast: iptv_epg::Broadcast::Live,
+        ..plain
+    }));
+    for input in [
+        plain,
+        SportsDescriptionInput {
+            broadcast: iptv_epg::Broadcast::PreviouslyShown,
+            ..input
+        },
+        SportsDescriptionInput {
+            title: "Live Football",
+            category: "Premier League",
+            ..input
+        },
+        SportsDescriptionInput {
+            category: "Sport FA Cup",
+            ..input
+        },
+        SportsDescriptionInput {
+            title: "Live Premier League Preview",
+            ..input
+        },
+        SportsDescriptionInput {
+            sub_title: Some("Replay"),
+            ..input
+        },
+        SportsDescriptionInput {
+            sub_title: Some("FA Cup"),
+            ..input
+        },
+        SportsDescriptionInput {
+            verified_station: Some("Crown Sports Football +1"),
+            ..input
+        },
+        SportsDescriptionInput {
+            verified_station: None,
+            ..input
+        },
+        SportsDescriptionInput {
+            published_interval: None,
+            ..input
+        },
+        SportsDescriptionInput {
+            start: KICKOFF + DAY,
+            ..input
+        },
+        SportsDescriptionInput {
+            title: "Premier League: Thornwick United v Calderby Rovers",
+            ..input
+        },
+    ] {
+        assert!(
+            !retrieval.wants_description(&input),
+            "{} {:?}",
+            input.title,
+            input.broadcast
+        );
+    }
+
+    let (snapshot, _, _) = local::project_with_fixtures(
+        case.evidence(now),
+        window,
+        now,
+        &retrieval,
+        |_| true,
+        |_| Ok::<_, Infallible>(false),
+    )
+    .unwrap();
+    let [option] = snapshot.options.as_slice() else {
+        panic!("expected one option");
+    };
+    assert_eq!(option.option.event, target);
+    assert_eq!(option.option.status, WatchStatus::Confirmed);
+    let proof = option.proof().unwrap();
+    assert!(super::fixture_current(proof, &retrieval));
+    assert!(local::recheck(case.evidence(now), proof, now, false).is_ok());
+    let mut edited = case.evidence(now);
+    edited.airings[0].description = Some("Thornwick United".into());
+    assert!(local::recheck(edited, proof, now, false).is_err());
+}
+
+#[test]
+fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
+    use super::retrieval::{Match, NameEvidence, Retrieval};
+
+    let case = premier_league_case("scoped-description-ambiguity");
+    let window = Interval::new(KICKOFF - DAY, KICKOFF + DAY).unwrap();
+    let (_, observations) = case.fixtures(window);
+    let existing = &observations.records[0];
+    let simultaneous = fixture_record(
+        case.league,
+        "secondary",
+        KICKOFF,
+        "Wrenfield Wanderers|Wrens",
+        "Eastmere Athletic|Eastmere",
+        window,
+    );
+    let title = "Live Premier League Football";
+    let pair = "Thornwick United v Calderby Rovers. Kick-off 3:00pm.";
+    let search = Retrieval::new([existing]);
+    assert!(matches!(
+        search.find(title, None, "", case.channel, Some(pair), KICKOFF),
+        Match::Unique(_, NameEvidence::ScopedDescription)
+    ));
+    for description in [
+        "Thornwick United. Kick-off 3:00pm.",
+        "Matches include Thornwick United v Calderby Rovers.",
+        "Thornwick United v Calderby Rovers, plus Eastmere v Wrens.",
+    ] {
+        assert!(
+            !matches!(
+                search.find(title, None, "", case.channel, Some(description), KICKOFF),
+                Match::Unique(..)
+            ),
+            "{description}"
+        );
+    }
+    let search = Retrieval::new([existing, &simultaneous]);
+    assert!(!matches!(
+        search.find(title, None, "", case.channel, Some(pair), KICKOFF),
+        Match::Unique(..)
+    ));
+    let later = fixture_record(
+        case.league,
+        "later",
+        KICKOFF + 180 * MINUTE,
+        "Wrenfield Wanderers|Wrens",
+        "Eastmere Athletic|Eastmere",
+        window,
+    );
+    let search = Retrieval::new([existing, &later]);
+    let roundup = "Thornwick United at Calderby Rovers, followed by Wrens at Eastmere";
+    assert!(!matches!(
+        search.find(title, None, "", case.channel, Some(roundup), KICKOFF),
+        Match::Unique(..)
+    ));
+}
