@@ -227,6 +227,10 @@ pub struct MatchupProfile {
     /// Folded competition prefixes, in priority order.
     pub prefixes: &'static [&'static str],
     pub names: NameDecorations,
+    /// Require the competition to be named before using directory-supplied aliases.
+    pub scoped_roster_aliases: bool,
+    /// Keep schedule-backed events under their established provider event keys.
+    pub retain_provider_event: bool,
 }
 
 impl MatchupProfile {
@@ -237,6 +241,8 @@ impl MatchupProfile {
             timing: COMPATIBILITY_TIMING,
             prefixes,
             names: NameDecorations::PLAIN,
+            scoped_roster_aliases: false,
+            retain_provider_event: false,
         }
     }
 }

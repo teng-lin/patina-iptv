@@ -148,12 +148,12 @@ fn launch_inner(
         },
         |_| {},
     );
-    // The guide has published. Some scenarios rename one of these listings.
-    step(
-        fixture
-            .app
-            .wait_for_within("text:/Northport vs (Lake City|Summit)/", WAIT),
-    );
+    // Each scenario leaves at least one of these current programs in the
+    // guide. A later game's cell can be outside the visible time range.
+    step(fixture.app.wait_for_within(
+        "id:guide-row >> text:/Generated live|Northport vs Lake City/",
+        WAIT,
+    ));
     fixture
 }
 

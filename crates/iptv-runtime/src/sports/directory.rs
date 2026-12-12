@@ -18,11 +18,14 @@ pub(super) fn nominal_interval(league_key: &LeagueKey, kickoff: i64) -> Option<I
 #[cfg(any(test, feature = "test-support"))]
 macro_rules! team {
     ($key:literal, $name:literal, $initials:literal) => {
+        team!($key, $name, $initials, "")
+    };
+    ($key:literal, $name:literal, $initials:literal, $aliases:literal) => {
         TeamEntry {
             key: $key,
             name: $name,
             initials: $initials,
-            aliases: "",
+            aliases: $aliases,
             group: None,
             subgroup: None,
             first_season: None,
@@ -65,6 +68,60 @@ const SYNTHETIC_MLB_TEAMS: &[TeamEntry] = &[
     team!("pine-island", "Pine Island", "PI"),
 ];
 
+#[cfg(any(test, feature = "test-support"))]
+const SYNTHETIC_NCAAF_TEAMS: &[TeamEntry] = &[
+    team!(
+        "990001",
+        "Briarport (Coast) Glimmers",
+        "BCG",
+        "briarport coast"
+    ),
+    team!(
+        "990002",
+        "Briarport (Vale) Thrumwings",
+        "BVT",
+        "briarport vale"
+    ),
+    team!(
+        "990003",
+        "Quillgate State Rimebirds",
+        "QSR",
+        "quillgate state|quillgate st"
+    ),
+    team!("990004", "Quillgate Sunweavers", "QSU"),
+    team!(
+        "990005",
+        "Driftmere A&M Gales",
+        "DMA",
+        "driftmere a and m|driftmere am"
+    ),
+    team!(
+        "990006",
+        "Fablewick A&M Lanterns",
+        "FWA",
+        "fablewick a and m|fablewick am"
+    ),
+    team!(
+        "990007",
+        "Thistlewick Glimmers",
+        "TWG",
+        "thistlewick|thistlewick university"
+    ),
+    team!(
+        "990008",
+        "Rimebrook Thrumwings",
+        "RBT",
+        "rimebrook|rimebrook university"
+    ),
+    team!("990010", "Emberwick Blazes", "EWB", "emberwick"),
+    team!(
+        "990011",
+        "Emberwick State Gliders",
+        "ESG",
+        "emberwick state|emberwick st"
+    ),
+];
+
 pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
     let entries = league
         .roster
@@ -81,6 +138,7 @@ fn synthetic_teams(league: &League) -> &'static [TeamEntry] {
         "nba" => SYNTHETIC_NBA_TEAMS,
         "nfl" => SYNTHETIC_NFL_TEAMS,
         "mlb" => SYNTHETIC_MLB_TEAMS,
+        "ncaaf" => SYNTHETIC_NCAAF_TEAMS,
         _ => &[],
     }
 }
@@ -324,7 +382,9 @@ pub(super) fn channel_listing(name: &str) -> Option<Listing> {
     }
     let mut matches = LEAGUES
         .iter()
-        .filter(|league| league.supports_exact_team_identity())
+        .filter(|league| {
+            league.supports_exact_team_identity() && !league.matchup.scoped_roster_aliases
+        })
         .filter_map(|league| known_pair(folded.as_str(), league.key));
     let listing = matches.next()?;
     matches.next().is_none().then_some(listing)
@@ -889,6 +949,16 @@ mod tests {
     }
 
     #[test]
+    fn college_channel_aliases_require_explicit_scope() {
+        let unscoped = "Briarport Coast at Quillgate St";
+        assert!(channel_listing(unscoped).is_none());
+        let marked = format!("NCAAF: {unscoped}");
+        let listing = channel_listing(&marked).unwrap();
+        assert_eq!(listing.league.0, "ncaaf");
+        assert_eq!(listing.teams.len(), 2);
+    }
+
+    #[test]
     fn the_nfl_directory_lists_32_teams_in_eight_divisions_of_four() {
         let roster = league("nfl").unwrap().roster.unwrap();
         let mut divisions = BTreeMap::<_, usize>::new();
@@ -914,7 +984,17 @@ mod tests {
         let nba = LeagueKey("nba".into());
         let listed = listed_teams(&nfl, Schedule::for_league(&nfl.0).empty_rows);
         assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
-        assert!(listed_teams(&nba, Schedule::for_league(&nba.0).empty_rows).is_empty());
+        assert_eq!(
+            Schedule::for_league(&nba.0).empty_rows,
+            EmptyRows::FollowedTeams
+        );
+        let nba_candidates = listed_teams(&nba, EmptyRows::FollowedTeams);
+        assert!(!nba_candidates.is_empty());
+        assert!(
+            nba_candidates
+                .iter()
+                .all(|team| team.key.0.starts_with("nba:"))
+        );
     }
 
     #[test]

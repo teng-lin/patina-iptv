@@ -779,11 +779,21 @@ fn absence_cell(
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
     let words = move || absence.with(|absence| store.absence_text(absence));
+    let label = move || {
+        let words = words();
+        absence.with(|absence| {
+            if absence.league.0 == "nba" {
+                format!("{} · {words}", absence.team.name)
+            } else {
+                words
+            }
+        })
+    };
     let inset = move || px(cell_inset(size));
     view()
         .test_id(test_id)
         .role(AccessibilityRole::Button)
-        .label(words)
+        .label(label)
         .accessibility_state(move || AccessibilityState {
             selected: focused.get(),
             ..Default::default()

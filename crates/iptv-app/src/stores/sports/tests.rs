@@ -1277,17 +1277,14 @@ fn the_next_game_of_a_team_on_a_bye_puts_its_reminder_first() {
 }
 
 #[test]
-fn a_covered_nba_empty_row_uses_the_generic_label() {
-    use iptv_core::sports::leagues::{EmptyRows, Schedule};
+fn a_covered_nba_empty_row_only_keeps_the_followed_team() {
+    use iptv_core::sports::leagues::EmptyRows;
     use iptv_presentation::sports::AbsenceReason;
 
     with_store(Hooks::default(), |store| {
         let nba = LeagueKey("nba".into());
-        let schedule = Schedule {
-            empty_rows: EmptyRows::FollowedTeams,
-            ..Schedule::for_league(&nba.0)
-        };
-        let roster = iptv_runtime::sports::listed_teams(&nba, schedule.empty_rows);
+        let roster = iptv_runtime::sports::listed_teams(&nba, EmptyRows::FollowedTeams);
+        assert!(roster.len() > 1);
         let followed = roster
             .iter()
             .find(|team| team.key.0 == "nba:northport")
@@ -1306,23 +1303,29 @@ fn a_covered_nba_empty_row_uses_the_generic_label() {
             },
             ..Snapshot::default()
         }));
-        let group = GroupKey::League(nba.clone());
-        assert!(
-            store.absences(&group).is_empty(),
-            "NBA defaults to scheduled rows"
-        );
-        let absences = store.league_absences(&group, &nba, schedule);
+        let league_absences = store.absences(&GroupKey::League(nba));
+        assert_eq!(league_absences.len(), 1);
+        assert_eq!(league_absences[0].team, followed);
+
+        let absences = store.absences(&GroupKey::Today);
         let rows = store.rows(&[], &absences);
         assert_eq!(rows.len(), 1);
         let absence = rows[0].absence.unwrap();
         assert_eq!(absence.team, followed);
         assert_eq!(absence.reason, AbsenceReason::NoGame);
+        assert_eq!(store.absence_text(absence), "No game tonight");
+        let panel = Panel::Absence(absence.clone());
         assert_eq!(
-            store.absence_text(absence),
-            "No games scheduled in this window"
+            store.panel_rows(&panel).unwrap().kicker,
+            "NBA · No game tonight"
         );
-        let panel = store.panel_rows(&Panel::Absence(absence.clone())).unwrap();
-        assert_eq!(panel.kicker, "NBA · No games scheduled in this window");
+
+        store.update_follows(SportsFollows::default());
+        assert!(store.absences(&GroupKey::Today).is_empty());
+        assert!(
+            store.panel_rows(&panel).is_none(),
+            "unfollowing retires the off-night panel"
+        );
     });
 }
 
