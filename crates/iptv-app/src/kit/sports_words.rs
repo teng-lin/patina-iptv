@@ -20,6 +20,18 @@ pub(crate) fn score_safe_channel(name: &str, number: impl FnOnce() -> Option<u32
     )
 }
 
+pub(crate) fn label_with_lock(option: &iptv_core::sports::WatchOption, label: String) -> String {
+    if crate::wiring::runtime_owner::has_runtime()
+        && !crate::wiring::runtime_owner::runtime().parental_allowed(
+            &iptv_core::parental::Target::live(option.channel.source, &option.channel.channel),
+        )
+    {
+        format!("🔒 {label}")
+    } else {
+        label
+    }
+}
+
 pub(crate) fn channel_confirmed() -> &'static str {
     if crate::kit::scale::tv() {
         tr("Confirmed on this TV")
@@ -210,6 +222,36 @@ pub(crate) fn event_time(event: &Event, scores: Scores) -> String {
     }
 }
 
+pub(crate) fn past_watch_question_grace(kickoff: i64, now: i64) -> bool {
+    now.saturating_sub(kickoff) >= 10 * 60
+}
+
+pub(crate) fn watch_from_start_label(event: Option<Event>) -> &'static str {
+    event.map_or_else(
+        || tr("Watch from kickoff"),
+        |event| StartWording::for_league(&event.league).replay(),
+    )
+}
+
+pub(crate) fn candidate_status(count: usize) -> String {
+    format!(
+        "{} · {}",
+        tr("Not sure which channel"),
+        trf(
+            "{count, plural, one {# might be showing it} other {# might be showing it}}",
+            &[("count", count.into())],
+        ),
+    )
+}
+
+pub(crate) fn with_candidate_status(time: String, count: usize) -> String {
+    if count == 0 {
+        time
+    } else {
+        format!("{time} · {}", candidate_status(count))
+    }
+}
+
 pub(crate) fn watch_label(status: WatchStatus) -> &'static str {
     match status {
         WatchStatus::Confirmed => tr("On your channels"),
@@ -274,6 +316,24 @@ fn sport_name(event: &Event) -> &str {
     }
 }
 
+pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
+    if leagues::matchup_for(&event.league.0)
+        .guide_candidate_suffixes
+        .is_empty()
+    {
+        return sport_title(event);
+    }
+    let game = sport_title(event);
+    let time = crate::kit::clock::time_only(at);
+    trf(
+        "Looking for {game} · kickoff {time} · Back: return to the game",
+        &[
+            ("game", game.as_str().into()),
+            ("time", time.as_str().into()),
+        ],
+    )
+}
+
 pub(crate) fn game_guide_fallback(event: &Event, at: i64) -> String {
     let time = crate::kit::clock::time_only(at);
     trf(
@@ -293,15 +353,22 @@ pub(crate) fn game_guide_empty(at: i64) -> String {
     )
 }
 
+pub(crate) fn look_for_game_at(event: &Event, now: i64) -> Option<i64> {
+    if event.status == EventStatus::Live
+        && leagues::matchup_for(&event.league.0)
+            .guide_candidate_suffixes
+            .is_empty()
+    {
+        Some(now)
+    } else {
+        event.interval.map(|interval| interval.start())
+    }
+}
+
 pub(crate) fn look_for_game(event: &Event, now: i64) -> String {
-    event.interval.map_or_else(
+    look_for_game_at(event, now).map_or_else(
         || tr("Open Live TV guide").to_owned(),
-        |interval| {
-            let at = if event.status == EventStatus::Live {
-                now
-            } else {
-                interval.start()
-            };
+        |at| {
             let time = crate::kit::clock::time_only(at);
             trf(
                 "Look for it: {sport} on your channels at {time}",

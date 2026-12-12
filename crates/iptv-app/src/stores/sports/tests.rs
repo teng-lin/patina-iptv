@@ -432,6 +432,30 @@ fn reminder_deep_link_reaches_a_game_outside_today_and_uses_the_saved_key() {
 }
 
 #[test]
+fn watch_question_uses_ten_minutes_since_the_fixture_start() {
+    with_store(Hooks::default(), |store| {
+        for (elapsed, has_archive, asks) in
+            [(599, true, false), (600, true, true), (601, false, false)]
+        {
+            let live = event("live", -elapsed, EventStatus::Live);
+            let mut airing = choice(&live, "Arena C");
+            airing.option.airing = Interval::new(NOW - 3600, NOW + 3600).unwrap();
+            airing.start_over = has_archive;
+            store.publish(Some(Snapshot {
+                events: vec![live],
+                options: vec![airing.clone()],
+                ..Snapshot::default()
+            }));
+            assert_eq!(
+                store.offers_watch_question(&airing),
+                asks,
+                "elapsed {elapsed}s"
+            );
+        }
+    });
+}
+
+#[test]
 fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
     let plays = Rc::new(RefCell::new(Vec::new()));
     let played = Rc::clone(&plays);
@@ -449,7 +473,7 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             ..Hooks::default()
         },
         |store| {
-            let live = event("live", -120, EventStatus::Live);
+            let live = event("live", -600, EventStatus::Live);
             let mut airing = choice(&live, "Arena C");
             airing.start_over = true;
             store.publish(Some(Snapshot {
@@ -487,13 +511,13 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             store.key(Action::Select);
             assert_eq!(
                 store.pane(),
-                Pane::StartOver(airing.option.clone(), 0, false)
+                Pane::StartOver(airing.option.clone(), 1, false)
             );
-            store.key(Action::MoveRight);
             store.key(Action::Select);
             assert_eq!(store.pane(), Pane::Grid);
 
             store.key(Action::Select);
+            store.key(Action::MoveLeft);
             store.key(Action::Select);
             assert_eq!(
                 *plays.borrow(),
@@ -1206,7 +1230,12 @@ fn score_like_channel_names_stay_hidden_with_the_score() {
             options: vec![feed.clone()],
             ..Snapshot::default()
         }));
-        let first = || store.first_channel(&live.key).map(|(channel, _)| channel);
+        let first = || {
+            store
+                .channel_facts(&live.key, ChoiceOrder::PANEL)
+                .first
+                .map(|(channel, _)| channel)
+        };
         assert_eq!(first().as_deref(), Some("Channel 7"));
         let rows = store.panel_rows(&game(&live)).expect("rows");
         assert!(

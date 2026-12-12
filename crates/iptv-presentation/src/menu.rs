@@ -111,6 +111,7 @@ pub enum SportsItem {
     /// Shows or hides this game's score only.
     Score,
     Guide,
+    LiveGames,
     AddPlaylist,
     /// Answers the question before removing a favorite.
     KeepFavorite,

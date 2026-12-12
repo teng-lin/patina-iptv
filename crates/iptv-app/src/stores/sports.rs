@@ -39,6 +39,12 @@ pub(crate) struct Choice {
     pub listing: Option<String>,
 }
 
+pub(crate) struct ChannelFacts {
+    pub candidates: usize,
+    pub schedule_only: bool,
+    pub first: Option<(String, &'static str)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChoiceOrder(bool);
 
@@ -417,8 +423,7 @@ impl SportsStore {
         self.search_origin.set(None);
         self.panel.set(Pane::Grid);
         // Scores stay shown only until the viewer leaves Sports.
-        self.scores.set(Scores::Hidden);
-        self.revealed.set(BTreeSet::new());
+        self.clear_score_reveals();
         self.failed_game.set(None);
     }
 
@@ -765,7 +770,7 @@ impl SportsStore {
         })
     }
 
-    pub(crate) fn schedule_only(self, key: &EventKey) -> bool {
+    fn schedule_only(self, key: &EventKey) -> bool {
         self.snapshot.with(|snapshot| {
             let key = snapshot.canonical(key);
             snapshot.fixture_events.contains(key)
@@ -1014,12 +1019,11 @@ impl SportsStore {
             self.open_absence();
             return;
         };
+        if self.open_finished_replay_panel(&event) {
+            return;
+        }
         let snapshot = self.snapshot();
-        let now = self.now.get_untracked();
-        let live = snapshot
-            .options
-            .iter()
-            .find(|candidate| candidate.in_schedule && candidate.option.confirms_live(&event, now));
+        let live = self.preferred_live_choice(&event);
         if let Some((choice, action)) = snapshot
             .options
             .iter()
@@ -1032,7 +1036,7 @@ impl SportsStore {
         {
             self.play(choice.option.clone(), action, false);
         } else if let Some(choice) = live {
-            self.choose_live(choice, false);
+            self.choose_live(&choice, false);
         } else {
             self.show_details(event, false);
         }
@@ -1447,14 +1451,53 @@ impl SportsStore {
         watch(option, intent);
     }
 
+    /// The verified live choice used by the match's OK action and hint.
+    fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
+        let event = self.event(key)?;
+        let order = if iptv_core::sports::leagues::matchup_for(&event.league.0)
+            .guide_candidate_suffixes
+            .is_empty()
+        {
+            ChoiceOrder::SNAPSHOT
+        } else {
+            ChoiceOrder::PANEL
+        };
+        let now = self.now();
+        self.choices(key, order)
+            .into_iter()
+            .find(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
+    }
+
     fn choose_live(self, choice: &Choice, details: bool) {
-        if choice.start_over && self.scores() == Scores::Hidden {
+        if self.offers_watch_question(choice) {
             self.hooks.with(|hooks| (hooks.cancel_play)());
             self.panel
-                .set(Pane::StartOver(choice.option.clone(), 0, details));
+                .set(Pane::StartOver(choice.option.clone(), 1, details));
         } else {
             self.play(choice.option.clone(), PlaybackIntent::Live, false);
         }
+    }
+
+    /// The same decision used by OK and its hint in the hub.
+    fn offers_watch_question(self, choice: &Choice) -> bool {
+        let kickoff = self
+            .event(&choice.option.event)
+            .and_then(|event| event.interval)
+            .map_or(choice.option.airing.start(), Interval::start);
+        choice.start_over
+            && crate::kit::sports_words::past_watch_question_grace(kickoff, self.now())
+    }
+
+    fn open_finished_replay_panel(self, key: &EventKey) -> bool {
+        let replays_only = self.event(key).is_some_and(|event| {
+            event.status == EventStatus::Final
+                && iptv_core::sports::leagues::ReplayProfile::for_league(&event.league.0)
+                    .only_after_final
+        });
+        if replays_only {
+            self.show_details(key.clone(), false);
+        }
+        replays_only
     }
 
     fn fullscreen(self) {

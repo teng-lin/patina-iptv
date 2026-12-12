@@ -323,12 +323,14 @@ followed team with a live game, a next game or a covered empty schedule gets
 focus. A kickoff outside Today opens in Favorites. Game and empty-row panels
 use the guide's context menu.
 
-- **Now:** OK on a live game you can watch previews it first, and a second OK
-  goes full screen, as in the guide. If OK opens the late-join choice,
-  **Watch live** and **Start from beginning** go full screen when their feed
-  opens. The playing panel appears when the feed is ready. Back closes the
-  playing panel, and a second Back returns to the game in the hub while playback
-  continues. OK on an unsure, unavailable, upcoming or finished game opens
+- **Now:** OK on a live game previews it, and a second OK goes full
+  screen, as in the guide. Starting ten minutes after the fixture starts,
+  a live game with catch-up opens **How would you like to watch?** instead.
+  **Watch live** is focused in every league, including the NFL. Move Left
+  to **Watch from kickoff** (**Watch from tip-off** for NBA). Either named
+  choice goes full screen when its feed opens. Back returns to the game
+  in the hub while playback continues. OK on an unsure, unavailable,
+  upcoming or finished game opens
   its panel. OK on a covered empty row opens its panel too. Menu, Hold OK,
   right-click, long press and **⋯** open the panel on any game. Back closes
   the game panel. Touch and pointer get a visible **‹ Back**, and a remote
@@ -373,11 +375,22 @@ use the guide's context menu.
   The runtime also makes first-run cup listings naming followed clubs
   available to the hub as guide-only entries. These sit outside the league
   schedule and carry no scores.
+- A finished Premier League game's **Where to watch** contains replays.
+  The first verified replay is focused. A candidate replay shows its channel
+  and time, asks **Is this…?**, and keeps the guide title hidden. **Show the
+  score** stays last and puts the revealed home and away scores on their own
+  line. **Score not available** means the source reported no score. Leaving
+  Sports, including opening full-screen playback, clears either score reveal.
+- A Premier League replay requests the fixture start within the archive.
+  If that time is outside the programme, it starts at the programme's start.
+  The playback banner identifies the replay and says scores are hidden.
+  At the end the player shows **The replay has ended** and stays on the
+  archive until the viewer leaves.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
-- **Now:** a channel locked by parental controls never appears in the hub,
-  so no panel row offers it; elsewhere, playing a locked channel asks for the
-  PIN as Live TV does.
+- Fresh Sports results omit channels locked by parental controls. When a
+  cached channel needs a PIN, its label shows a lock and its guide title is
+  withheld. Starting playback uses the same PIN as Live TV.
 - **Now:** a score shown for one game, and **Show scores** in the header,
   stay on only until the fan leaves Sports.
 - **Now:** rows run the fan's teams first, then live games, then by kickoff,
@@ -622,9 +635,8 @@ each kind of game, and each asks for the PIN the same way:
 - A channel nobody verified plays as any channel does (`live_tune`, with its
   PIN), full screen, and asks **Is this <game>?**.
 
-A game on a locked channel is in neither the hub nor Live games until the
-channel is unlocked. Live games also removes cached options when the channel
-locks again.
+Sports inspection reads guide evidence for locked channels after an unlock.
+Live games rechecks parental access before offering cached options.
 
 The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming, Postponed or Canceled), the channel and how sure Patina is: **On your channels** (verified),
@@ -702,6 +714,23 @@ The game panel's headings are read as text and taking focus skips them.
   it isn't** explains that the provider may not carry the game. The toast's
   **Live games** button opens the strip for touch and pointer. It never takes
   TV focus.
+
+When a Premier League live feed fails, **Try <channel>** on the standard
+playback error card tries the highest-ranked other verified airing available
+on the current guide. The choice goes through the same admission as the
+original feed.
+
+Premier League candidate rows show the possible-channel count, the guide
+title and its start time before the game ends. **Look for it** is focused
+when there is no verified channel and opens the guide at the fixture start.
+The verification card explains an early listing or a league-only title.
+**No, try <channel>** tries the remaining candidate channels, ranking channels
+that currently require a PIN last. Choosing one uses the guide's PIN path.
+The last **No** opens the shared menu with **Look for it** focused and
+**Live games** alongside it. **Not sure yet** keeps the game name in the
+verification tag. On the remote, OK shows the banner's verification shortcut
+and the next OK brings the card back. After **Yes**, the toast names the
+channel and how to forget the answer.
 
 The answers live in the runtime (`Runtime::confirm_sports_channel`,
 `unconfirm_sports_channel`, `sports_channel_confirmed`), for this session; the

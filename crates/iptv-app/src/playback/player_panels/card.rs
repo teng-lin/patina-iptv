@@ -17,6 +17,7 @@ use crate::kit::clock::{clock, hms};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
+use crate::kit::i18n::trf;
 use crate::stores::panels::PanelsStore;
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
@@ -455,6 +456,10 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                             catalog().listing(channel(), program(store).1),
                         );
                         replay.with(|replay| match replay {
+                            Some(replay) if replay.from_fixture_start => trf(
+                                "Watching from kickoff · {game} · scores hidden",
+                                &[("game", replay.title.as_str().into())],
+                            ),
                             Some(replay) => replay.listing(title),
                             None => title,
                         })
@@ -503,6 +508,9 @@ fn live_games_hint(live_games_hold: bool) -> &'static str {
 
 /// The remote's shortcut to Live games and, after a switch, the previous game.
 fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
+    if game.can_verify {
+        return crate::kit::i18n::tr("OK: Is this the game?").to_owned();
+    }
     let ok = live_games_hint(live_games_hold);
     match &game.back_to {
         Some(back) => format!(

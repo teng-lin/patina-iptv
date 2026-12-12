@@ -450,8 +450,12 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         )
 }
 
-fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
-    if !store.schedule_only(event) {
+fn watch_state(store: SportsStore, event: &EventKey) -> Option<String> {
+    let facts = store.channel_facts(event, ChoiceOrder::SNAPSHOT);
+    if facts.candidates > 0 {
+        return Some(crate::kit::sports_words::candidate_status(facts.candidates));
+    }
+    if !facts.schedule_only {
         return None;
     }
     let now = store.now();
@@ -463,11 +467,14 @@ fn watch_state(store: SportsStore, event: &EventKey) -> Option<&'static str> {
                 && choice.option.status == WatchStatus::Possible
                 && choice.option.airing.contains(now)
         });
-    Some(if possible {
-        watch_label(WatchStatus::Possible)
-    } else {
-        tr("Not on your channels")
-    })
+    Some(
+        if possible {
+            watch_label(WatchStatus::Possible)
+        } else {
+            tr("Not on your channels")
+        }
+        .to_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -538,7 +545,10 @@ mod tests {
                 ..Snapshot::default()
             };
             store.publish(Some(snapshot.clone()));
-            assert_eq!(watch_state(store, &event), Some("Not on your channels"));
+            assert_eq!(
+                watch_state(store, &event).as_deref(),
+                Some("Not on your channels")
+            );
 
             snapshot.options.push(Choice {
                 option: WatchOption {
@@ -561,7 +571,10 @@ mod tests {
                 listing: None,
             });
             store.publish(Some(snapshot));
-            assert_eq!(watch_state(store, &event), Some("Not sure which channel"));
+            assert_eq!(
+                watch_state(store, &event).as_deref(),
+                Some("Not sure which channel")
+            );
         });
         owner.dispose();
     }

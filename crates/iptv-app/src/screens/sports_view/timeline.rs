@@ -992,7 +992,15 @@ fn game(
     let details = computed(move || {
         let scores = store.scores();
         (
-            event_time(&cell.event, scores),
+            crate::kit::sports_words::with_candidate_status(
+                event_time(&cell.event, scores),
+                store
+                    .channel_facts(
+                        &cell.event.key,
+                        crate::stores::sports::ChoiceOrder::SNAPSHOT,
+                    )
+                    .candidates,
+            ),
             scores.for_event(&cell.event),
         )
     });

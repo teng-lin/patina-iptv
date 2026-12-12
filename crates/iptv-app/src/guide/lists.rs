@@ -219,12 +219,8 @@ fn project_game_guide(
     snapshot: Option<&iptv_runtime::sports::SportsSnapshot>,
     now: i64,
 ) -> Option<Rc<crate::stores::guide::GameGuide>> {
-    use iptv_core::sports::{EventStatus, Interval};
-    let at = if event.status == EventStatus::Live {
-        now
-    } else {
-        event.interval?.start()
-    };
+    use iptv_core::sports::Interval;
+    let at = crate::kit::sports_words::look_for_game_at(&event, now)?;
     let runtime = crate::wiring::runtime_owner::runtime();
     let schedule = runtime.schedule();
     let window = Interval::new(at, at.saturating_add(1))?;
@@ -262,7 +258,7 @@ fn project_game_guide(
         .map(|candidate| candidate.option)
         .collect();
     Some(Rc::new(crate::stores::guide::GameGuide {
-        title: crate::kit::sports_words::sport_title(&event),
+        title: crate::kit::sports_words::game_guide_title(&event, at),
         event,
         at,
         notice,

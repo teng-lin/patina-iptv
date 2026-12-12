@@ -15,7 +15,7 @@ use crate::kit::i18n::tr;
 use crate::kit::layout::{COLUMN_GAP, GuideHeader, PREVIEW_MARGIN};
 use crate::kit::list_rows::{self, Mark};
 use crate::kit::scale::Scale;
-use crate::kit::sports_words::{event_time, league_name, watch_label};
+use crate::kit::sports_words::{event_time, league_name};
 use crate::kit::ui_kit::{self, TOUCH, round_back};
 use crate::stores::sports::{
     FixtureCoverage, GuideCoverage, Pane, PlaybackIntent, SportsControl, SportsStore,
@@ -352,9 +352,14 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
             secondary(size, move || {
                 focused.with(|event| {
                     event.as_ref().map_or_else(String::new, |event| {
-                        store.first_channel(&event.key).map_or_else(
+                        let channels = store
+                            .channel_facts(&event.key, crate::stores::sports::ChoiceOrder::PANEL);
+                        if channels.candidates > 0 {
+                            return crate::kit::sports_words::candidate_status(channels.candidates);
+                        }
+                        channels.first.map_or_else(
                             || tr("Not on your channels").to_owned(),
-                            |(channel, status)| format!("{channel} · {}", watch_label(status)),
+                            |(channel, status)| format!("{channel} · {status}"),
                         )
                     })
                 })
@@ -508,6 +513,7 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
             Pane::StartOver(option, at, _) => {
                 let live = option.clone();
                 let key = option.event.clone();
+                let from_start = key.clone();
                 Some(
                     ui_kit::dialog_card_kit(kit, size, 540.0)
                         .test_id("sports-details")
@@ -533,7 +539,12 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                 .child(control(
                                     size,
                                     touch,
-                                    || tr("Start from beginning").to_owned(),
+                                    move || {
+                                        crate::kit::sports_words::watch_from_start_label(
+                                            store.event(&from_start),
+                                        )
+                                        .to_owned()
+                                    },
                                     move || at == 0,
                                     move || {
                                         store.play(option.clone(), PlaybackIntent::StartOver, true)

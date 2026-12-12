@@ -1157,6 +1157,7 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
             now,
             false,
             retrieval.timing(case.league),
+            false,
         );
 
         let [away, home] = fixture.event.participants.as_slice() else {
@@ -1412,13 +1413,24 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
             proof,
             now,
             false,
-            retrieval.timing(case.league)
+            retrieval.timing(case.league),
+            false,
         )
         .is_ok()
     );
     let mut edited = case.evidence(now);
     edited.airings[0].description = Some("Thornwick United".into());
-    assert!(local::recheck(edited, proof, now, false, retrieval.timing(case.league)).is_err());
+    assert!(
+        local::recheck(
+            edited,
+            proof,
+            now,
+            false,
+            retrieval.timing(case.league),
+            false
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1795,6 +1807,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
                             now,
                             false,
                             retrieval.timing(root.league),
+                            false,
                         )
                         .is_ok()
                 })

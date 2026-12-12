@@ -75,6 +75,7 @@ pub(crate) enum MainHealthFact {
         attempts: u32,
         retrying: bool,
         account_limit: Option<u32>,
+        try_channel: Option<String>,
         startup_channel: Option<String>,
     },
     Over,
