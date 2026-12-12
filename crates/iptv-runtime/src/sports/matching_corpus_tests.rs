@@ -1814,7 +1814,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             padded,
             league_timing(root.league)
         ));
-        let clipped = Interval::new(KICKOFF - 60 * MINUTE + 1, padded.end()).unwrap();
+        let clipped = Interval::new(KICKOFF - 75 * MINUTE + 1, padded.end()).unwrap();
         assert!(!eligible_event(
             &fixture.event,
             window,
@@ -1823,7 +1823,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
         ));
     }
     assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
-    assert_eq!(padded.end(), window.end() + 60 * MINUTE);
+    assert_eq!(padded.end(), window.end() + 75 * MINUTE);
 }
 
 #[test]

@@ -241,7 +241,7 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
     with_store(
         Hooks {
             reminder_delivery: Rc::new(|| Delivery::Foreground),
-            play: Rc::new(|_, _| panic!("retired airing reached playback")),
+            play: Rc::new(|_, _, _| panic!("retired airing reached playback")),
             ..Hooks::default()
         },
         |store| {
@@ -250,13 +250,16 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             let mut airing = choice(&live, "Arena A");
             airing.start_over = true;
             let watch = DetailsAction::Watch(airing.option.clone());
+            let mut possible = choice(&live, "Arena B");
+            possible.option.status = WatchStatus::Possible;
+            let watch_possible = DetailsAction::Watch(possible.option.clone());
             let remind = DetailsAction::Reminder(ReminderEdit::Add(
                 next.key.clone(),
                 next.interval.expect("scheduled kickoff"),
             ));
             let snapshot = Snapshot {
                 events: vec![live.clone(), next.clone()],
-                options: vec![airing],
+                options: vec![airing, possible],
                 guide: GuideCoverage::Complete,
                 fixture_status: FixtureCoverage::Complete,
                 complete_fixture_windows: [(live.league.clone(), store.window())].into(),
@@ -266,6 +269,11 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             };
             store.publish(Some(snapshot.clone()));
             assert!(store.details_actions(&live.key, None).contains(&watch));
+            assert!(
+                store
+                    .details_actions(&live.key, None)
+                    .contains(&watch_possible)
+            );
             assert!(store.details_actions(&next.key, None).contains(&remind));
             store.querying();
             assert_eq!(store.load_state(), (true, false));
@@ -277,11 +285,14 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             assert_eq!(store.snapshot().guide, GuideCoverage::Stale);
             assert_eq!(store.snapshot().fixture_status, FixtureCoverage::Stale);
             assert!(store.snapshot().complete_fixture_windows.is_empty());
-            assert_eq!(
-                store.choices(&live.key, ChoiceOrder::SNAPSHOT)[0]
-                    .option
-                    .status,
-                WatchStatus::Stale
+            assert!(
+                store
+                    .choices(&live.key, ChoiceOrder::SNAPSHOT)
+                    .iter()
+                    .all(|choice| {
+                        choice.option.status == WatchStatus::Stale && !choice.start_over
+                    }),
+                "both confirmed and possible airings lose their authority"
             );
             assert!(
                 !store
@@ -292,10 +303,16 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             );
             assert!(!store.details_actions(&next.key, None).contains(&remind));
             store.details_action(watch.clone());
+            store.details_action(watch_possible.clone());
 
             store.publish(Some(snapshot));
             assert_eq!(store.load_state(), (false, false));
             assert!(store.details_actions(&live.key, None).contains(&watch));
+            assert!(
+                store
+                    .details_actions(&live.key, None)
+                    .contains(&watch_possible)
+            );
             assert!(store.details_actions(&next.key, None).contains(&remind));
         },
     );
@@ -424,7 +441,9 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
     let shown = Rc::clone(&panels);
     with_store(
         Hooks {
-            play: Rc::new(move |option, intent| played.borrow_mut().push((option, intent))),
+            play: Rc::new(move |option, intent, fullscreen| {
+                played.borrow_mut().push((option, intent, fullscreen))
+            }),
             open_search: Rc::new(move || opened.set(opened.get() + 1)),
             open_panel: Rc::new(move |panel| shown.borrow_mut().push(panel)),
             ..Hooks::default()
@@ -479,8 +498,8 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             assert_eq!(
                 *plays.borrow(),
                 [
-                    (airing.option.clone(), PlaybackIntent::Live),
-                    (airing.option, PlaybackIntent::StartOver)
+                    (airing.option.clone(), PlaybackIntent::Live, true),
+                    (airing.option, PlaybackIntent::StartOver, true)
                 ]
             );
             store.control(SportsControl::Scores);
@@ -540,7 +559,9 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
     let recorded = Rc::clone(&plays);
     with_store(
         Hooks {
-            play: Rc::new(move |option, intent| recorded.borrow_mut().push((option, intent))),
+            play: Rc::new(move |option, intent, fullscreen| {
+                recorded.borrow_mut().push((option, intent, fullscreen))
+            }),
             ..Hooks::default()
         },
         |store| {
@@ -559,7 +580,7 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
             store.activate_team(&game.participants[0].key);
             assert_eq!(
                 *plays.borrow(),
-                [(first.option, PlaybackIntent::Live)],
+                [(first.option, PlaybackIntent::Live, false)],
                 "use the ranked, verified local feed without opening a chooser"
             );
             let team = Panel::Team {
@@ -1097,6 +1118,81 @@ fn removing_a_favorite_asks_first_and_names_who_it_affects() {
             );
         },
     );
+}
+
+#[test]
+fn removing_favorites_from_team_and_league_options_asks_first() {
+    use iptv_presentation::sports::Follow;
+
+    let tasks = Rc::new(Tasks::default());
+    with_store(
+        Hooks {
+            spawn: tasks.spawn(),
+            ..Hooks::default()
+        },
+        |store| {
+            let mut next = event("generated-next", 600, EventStatus::Scheduled);
+            next.league = LeagueKey("nba".into());
+            let league = next.league.clone();
+            let team = next.participants[0].key.clone();
+            store.publish(Some(Snapshot {
+                events: vec![next],
+                follows: SportsFollows {
+                    teams: [team.clone()].into(),
+                    leagues: [league.clone()].into(),
+                },
+                ..Snapshot::default()
+            }));
+            for (panel, chosen, follow) in [
+                (
+                    Panel::Team {
+                        team: team.clone(),
+                        game: None,
+                    },
+                    "Remove Juniper from Favorites",
+                    Follow::Team(team),
+                ),
+                (
+                    Panel::Group(GroupKey::League(league.clone())),
+                    "Remove NBA from Favorites",
+                    Follow::League(league),
+                ),
+            ] {
+                assert_eq!(
+                    choose(store, &panel, chosen),
+                    PanelOutcome::Open(Panel::Unfollow(follow)),
+                );
+                assert!(tasks.0.borrow().is_empty());
+            }
+        },
+    );
+}
+
+#[test]
+fn bye_panels_use_the_directory_when_no_listing_names_the_team() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("nfl".into());
+        let team = Team {
+            key: TeamKey("nfl/generated-harbor".into()),
+            name: "Harbor City".into(),
+            initials: "HC".into(),
+        };
+        store.publish(Some(Snapshot {
+            complete_fixture_windows: [(league.clone(), store.window())].into(),
+            directory: [(league, vec![team.clone()])].into(),
+            follows: SportsFollows {
+                teams: [team.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        }));
+        let absence = store.absences(&GroupKey::Today).pop().unwrap();
+        let panel = Panel::Absence(absence);
+        let rows = store.panel_rows(&panel).unwrap();
+        assert_eq!(rows.title, "Harbor City");
+        assert_eq!(rows.rows[0].1.well.as_deref(), Some("HC"));
+        assert!(actions(store, &panel).contains(&"Remove Harbor City from Favorites".into()));
+    });
 }
 
 #[test]

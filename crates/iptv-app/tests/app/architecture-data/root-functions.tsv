@@ -445,6 +445,7 @@ root/sports.rs	restore_preview	builder-or-workflow	-
 root/sports.rs	search_matches	forwarder	-
 root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	builder-or-workflow	-
+root/sports.rs	verified_live_listing	builder-or-workflow	-
 root/sports.rs	visible	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::configured	builder-or-workflow	-
 root/sports/artwork.rs	Artwork::retire	builder-or-workflow	-
@@ -465,6 +466,7 @@ root/sports_tune.rs	select	forwarder	-
 root/sports_tune.rs	select_multiview	forwarder	-
 root/sports_tune.rs	select_now	forwarder	-
 root/sports_tune.rs	staged_on_main	feature-operation	-
+root/sports_watch.rs	admitted	builder-or-workflow	-
 root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_button	feature-operation	-
 root/sports_watch.rs	answer_label	builder-or-workflow	-

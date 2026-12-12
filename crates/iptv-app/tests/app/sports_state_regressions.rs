@@ -17,6 +17,140 @@ fn open_recent_strip(app: &mut Headless) {
     step(app.wait_for("id:recent-strip-guide"));
 }
 
+const GUIDE_BANNER_HINT: &str = "id:player-banner-hint";
+
+fn watch_from_guide(app: &mut Headless, channel: &str) {
+    let opens = iptv_app::player_opens(0);
+    step(app.press(&format!("id:guide-row >> label:{channel}")));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.press("id:guide-preview"));
+    step(app.wait_for(&format!("id:player-banner >> text:/{channel}/")));
+    assert!(!app.screen().matches("id:player-banner-game").unwrap());
+}
+
+fn wait_guide_banner_hint(app: &mut Headless) {
+    wait_text(app, "player-banner-hint", "Hold OK for Live games");
+    assert!(!app.screen().matches("id:player-banner-game").unwrap());
+}
+
+fn leave_banner_for_guide(app: &mut Headless) {
+    step(app.back());
+    step(app.wait_for_gone("id:player-banner", WAIT));
+    step(app.back());
+}
+
+#[test]
+fn live_tv_banner_hints_on_the_verified_airing_and_hold_ok_opens_sports() {
+    let Some(home) = sports_home!() else { return };
+    iptv_app::use_remote_key_phases();
+    let server = streams();
+    let xml = two_live_games(crate::support::now(), false);
+    let listing_start = xml.find("<programme channel=\"a\"").unwrap();
+    let end_tag = "</programme>";
+    let listing_end = listing_start + xml[listing_start..].find(end_tag).unwrap() + end_tag.len();
+    let guide = format!("{}{}", &xml[..listing_start], &xml[listing_end..]);
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app = &mut fixture.app;
+
+    // Enter directly through Live TV. The Sports hub has never opened.
+    watch_from_guide(app, "Local B");
+    wait_guide_banner_hint(app);
+    open_recent_strip(app);
+    step(app.wait_for("id:recent-strip-hub"));
+    step(app.wait_for("id:recent-strip >> label:/Northport versus Lake City, Live, Local B/"));
+    step(app.back());
+    step(app.wait_for_gone("id:recent-strip", WAIT));
+
+    // Local C has a possible airing. Local A has no current listing.
+    for (channel, listing) in [
+        ("Local C", "Red Valley vs Summit"),
+        ("Local A", "No information"),
+    ] {
+        let opens = iptv_app::player_opens(0);
+        step(app.remote_tap(RemoteKey::ChannelUp));
+        step(app.run_for(DELAY));
+        wait_open(app, opens);
+        step(app.wait_for(&format!("id:player-banner >> text:/{channel}/")));
+        step(app.wait_for(&format!("id:player-banner >> text:{listing}")));
+        step(app.wait_for("id:player-banner >> id:player-time-line"));
+        assert!(!app.screen().matches(GUIDE_BANNER_HINT).unwrap());
+    }
+}
+
+#[test]
+fn live_tv_banner_hint_follows_the_sports_setting() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), false),
+        |database, _| {
+            let file = database.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+                    .unwrap();
+            settings
+                .set("sports.enabled", iptv_settings::Value::Bool(true))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    watch_from_guide(app, "Local B");
+    wait_guide_banner_hint(app);
+    leave_banner_for_guide(app);
+
+    open_rail_item(app, "Settings");
+    step(app.press("id:settings-content >> role:tab[Sports]"));
+    let control = "id:settings-content >> role:switch[/^Sports Hub/]";
+    step(app.press(control));
+    step(app.wait_until("Sports is off", WAIT, |screen| {
+        screen
+            .accessibility_state(control)
+            .is_ok_and(|state| state.checked == Some(nsh_core::Checked::False))
+    }));
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone("id:settings-screen", WAIT));
+
+    // Reenter the channel with a verified snapshot already published earlier.
+    step(app.press("id:guide-preview"));
+    step(app.wait_for("id:player-banner >> text:Northport vs Lake City"));
+    assert!(!app.screen().matches(GUIDE_BANNER_HINT).unwrap());
+}
+
+#[test]
+fn touch_only_live_tv_banner_has_no_hint_on_a_verified_airing() {
+    use nsh_core::{Size, platform::Idiom, prelude::px};
+
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        false,
+        two_live_games(crate::support::now(), false),
+        |_, _| {},
+        |config| {
+            config.environment.idiom = Idiom::Pad;
+            config.viewport = Size::new(px(800.0), px(1280.0));
+        },
+    );
+    let app = &mut fixture.app;
+    watch_from_guide(app, "Local B");
+    step(app.wait_for("id:player-banner >> text:Northport vs Lake City"));
+    assert!(!app.screen().matches(GUIDE_BANNER_HINT).unwrap());
+    leave_banner_for_guide(app);
+
+    // On the same verified listing, a TV sees the shortcut.
+    step(app.set_environment("TV input", |env| env.idiom = Idiom::Tv));
+    step(app.press("id:guide-preview"));
+    wait_guide_banner_hint(app);
+}
+
 #[test]
 fn unverified_game_waits_for_its_native_session_and_retires_on_failure() {
     let Some(home) = sports_home!() else { return };
@@ -474,6 +608,41 @@ fn switching_playlists_does_not_reuse_a_game_on_a_matching_local_key() {
     assert!(!app.screen().matches("id:player-banner-game").unwrap());
 }
 
+fn launch_with_public_fixtures(
+    home: crate::isolated::Home,
+    server: &Server,
+    guide: String,
+    enabled: bool,
+) -> Fixture {
+    launch_prepared(
+        home,
+        server,
+        false,
+        guide,
+        move |path, _| {
+            let file = path.parent().unwrap().join("settings.json");
+            let (mut settings, _) =
+                iptv_settings::Settings::from_json(&std::fs::read_to_string(&file).unwrap())
+                    .unwrap();
+            settings
+                .set("guide.espn_fixtures", iptv_settings::Value::Bool(enabled))
+                .unwrap();
+            std::fs::write(file, settings.to_json_string()).unwrap();
+        },
+        |_| {},
+    )
+}
+
+fn open_strip_on_local_a(app: &mut Headless) {
+    let opens = iptv_app::player_opens(0);
+    step(app.press("id:guide-ui >> label:/Local A/"));
+    step(app.run_for(DELAY));
+    wait_open(app, opens);
+    step(app.press("id:guide-preview"));
+    step(app.wait_for("id:player-banner >> text:/Local A/"));
+    open_recent_strip(app);
+}
+
 #[test]
 fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
     fn here() {}
@@ -513,19 +682,91 @@ fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
     step(app.wait_for("id:sports-screen >> text:Northport – Lake City"));
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
-    let opens = iptv_app::player_opens(0);
-    step(app.press("id:guide-ui >> label:/Local A/"));
-    step(app.run_for(DELAY));
-    wait_open(app, opens);
-    step(app.press("id:guide-preview"));
-    step(app.wait_for("id:player-banner >> text:/Local A/"));
-    open_recent_strip(app);
+    open_strip_on_local_a(app);
     wait_text(
         app,
         "recent-strip-games-summary",
         "Live games, then recently watched · 1 more live game isn't on your channels",
     );
     assert!(!app.screen().matches("id:recent-strip-game").unwrap());
+}
+
+#[test]
+fn the_strip_fetches_live_fixtures_without_opening_the_hub() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let guide = two_live_games(crate::support::now(), true)
+        .replace("Northport vs Lake City", "Generated bulletin");
+    let mut fixture = launch_with_public_fixtures(home, &server, guide, true);
+    let app = &mut fixture.app;
+    open_strip_on_local_a(app);
+
+    // The guide carries one live game. The other game comes only from the
+    // fixture provider and can appear once the strip requests that data.
+    step(app.wait_for("id:recent-strip-game >> text:Local C"));
+    wait_text(
+        app,
+        "recent-strip-games-summary",
+        "Live games, then recently watched · 1 more live game isn't on your channels",
+    );
+}
+
+#[test]
+fn the_strip_fetches_live_fixtures_after_visiting_another_league() {
+    use nsh_core::Checked;
+
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "1"),
+        ],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let guide = two_live_games(crate::support::now(), true).replace(
+        "<title>Northport vs Lake City</title><category>NBA</category>",
+        "<title>Ridgefield vs High Plains</title><category>NFL</category>",
+    );
+    let mut fixture = launch_with_public_fixtures(home, &server, guide, false);
+    let app: &mut Headless = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    step(app.press("id:sports-groups >> role:tab[NFL]"));
+    wait_text(app, "sports-focused-event", "Ridgefield – High Plains");
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    // Enable fresh fixture data after leaving the hub, so the NBA game
+    // cannot already be cached when the strip chooses its request scope.
+    open_rail_item(app, "Settings");
+    step(app.press("id:settings-content >> role:tab[Sports]"));
+    let setting = "id:settings-content >> role:switch[/^Fixture data/]";
+    step(app.press(setting));
+    step(app.wait_until("fixture data enabled", WAIT, |screen| {
+        screen
+            .accessibility_state(setting)
+            .is_ok_and(|state| state.checked == Some(Checked::True))
+    }));
+    step(app.press("id:settings-content >> role:button[Close]"));
+    step(app.wait_for_gone("id:settings-screen", WAIT));
+
+    open_strip_on_local_a(app);
+    wait_text(
+        app,
+        "recent-strip-games-summary",
+        "Live games, then recently watched · 1 more live game isn't on your channels",
+    );
 }
 
 #[test]

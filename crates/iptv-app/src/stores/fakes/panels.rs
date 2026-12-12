@@ -52,6 +52,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         mode: Rc::new(|| ViewMode::Fullscreen),
         keys_shown: Rc::new(|| false),
         live_games_hold: Rc::new(|| false),
+        verified_live_listing: Rc::new(|| false),
         any_overlay_open: Rc::new(|| false),
         seek_keys_choice: Rc::new(|| "seek"),
         multiview_open: Rc::new(|| false),
@@ -95,6 +96,7 @@ pub(crate) fn hooks() -> PanelsHooks {
         touch_zap_apply: Rc::new(|_, _| {}),
         game: Rc::new(|| None),
         replay_labels: Rc::new(|| None),
+        replay_kickoff: Rc::new(|| None),
     }
 }
 

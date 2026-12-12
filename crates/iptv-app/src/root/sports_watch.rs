@@ -38,7 +38,7 @@ const REMEMBERED: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum From {
     /// The Sports hub: Back from full screen returns there.
-    Hub,
+    Hub { fullscreen: bool },
     /// Over the video (the strip, the previous channel, "No, try…"): it
     /// returns where the game it replaced would have.
     Player,
@@ -78,6 +78,7 @@ struct Asking {
     /// The playlist channel the card asks about.
     channel: Identity,
     focus: Answer,
+    announced: bool,
 }
 
 /// What the "Is this…?" card shows.
@@ -92,6 +93,12 @@ pub(crate) struct Question {
     pub focus: Answer,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fullscreen {
+    Direct,
+    WithPlayingPanel,
+}
+
 /// A game start not yet playing: its channel takes the game only once it
 /// plays through the tune this start made, so a start refused (PIN
 /// canceled, no capacity) or overtaken (a newer tune, a cancel) leaves
@@ -102,7 +109,7 @@ struct Pending {
     /// Asks "Is this…?" once it plays.
     ask: bool,
     /// Goes full screen once it plays.
-    fullscreen: bool,
+    fullscreen: Option<Fullscreen>,
     /// A replay (from kickoff): it plays from the archive, so it only goes
     /// full screen; the game over video is a live one.
     replay: bool,
@@ -172,37 +179,69 @@ pub(crate) fn provide(ui: Owner) {
         }
     });
     let on_screen = computed(move || {
-        on_screen_game(ui).map(|(_, game)| {
-            let channel = channel_name(ui, &game.option);
-            let unsure = sure(ui, &game) == Sure::Unsure;
-            let title = game
-                .speech
-                .as_ref()
-                .map_or(game.title, SpokenMatchup::label);
-            (game.option.channel, game.event, title, (channel, unsure))
-        })
+        checking_game(ui)
+            .filter(|(_, game)| {
+                replay_start(ui).is_none()
+                    || watch.asking.with(|asking| {
+                        asking
+                            .as_ref()
+                            .is_some_and(|asking| asking.channel == game.option.channel)
+                    })
+            })
+            .map(|(_, game)| {
+                let channel = channel_name(ui, &game.option);
+                let unsure = sure(ui, &game) == Sure::Unsure;
+                let title = game
+                    .speech
+                    .as_ref()
+                    .map_or(game.title, SpokenMatchup::label);
+                (game.option.channel, game.event, title, (channel, unsure))
+            })
     });
+    let question_visible = computed(move || question(ui).is_some());
     effect(move || {
         let now = on_screen.get();
+        let mode = crate::root::chrome::mode(ui);
+        let question_visible = question_visible.get();
+        let asking = watch.asking.get();
         untracked(|| {
+            if now.is_some() && mode != ViewMode::Fullscreen {
+                return;
+            }
             let seen = now
                 .as_ref()
                 .map(|(key, event, _, _)| (key.clone(), event.clone()));
-            if watch.shown.with(|shown| *shown == seen) {
-                return;
-            }
-            watch.shown.with(|shown| *shown = seen);
+            let new_game = watch.shown.with(|shown| {
+                let changed = *shown != seen;
+                *shown = seen;
+                changed
+            });
             let Some((key, _, game, (channel, unsure))) = now else {
                 return;
             };
-            let mode = crate::root::chrome::mode_untracked(ui);
-            log::info!("iptv sports: game on screen ({mode:?})");
-            if mode != ViewMode::Fullscreen {
+            let asking = asking.filter(|asking| asking.channel == key);
+            let question = asking
+                .as_ref()
+                .filter(|asking| question_visible && !asking.announced)
+                .map(|asking| {
+                    watch.asking.update(|current| {
+                        if let Some(current) = current {
+                            current.announced = true;
+                        }
+                    });
+                    format!(
+                        "{} {}",
+                        trf("Is this {game}?", &[("game", (&game).into())]),
+                        answer_label(ui, asking.focus),
+                    )
+                });
+            if !new_game {
+                if let Some(question) = question {
+                    announce_for_accessibility(question);
+                }
                 return;
             }
-            let asking = watch
-                .asking
-                .with_untracked(|asking| asking.as_ref().is_some_and(|a| a.channel == key));
+            log::info!("iptv sports: game on screen ({mode:?})");
             // How sure, and the card's question with its focused answer,
             // in the same announcement as the switch.
             let mut said = trf(
@@ -212,15 +251,13 @@ pub(crate) fn provide(ui: Owner) {
             if unsure {
                 said = format!("{said}, {}", tr("Not verified"));
             }
-            if asking {
-                said = format!(
-                    "{said}. {} {}",
-                    trf("Is this {game}?", &[("game", (&game).into())]),
-                    answer_label(ui, Answer::Later),
-                );
+            if let Some(question) = question {
+                said = format!("{said}. {question}");
             }
             announce_for_accessibility(said);
-            if !asking && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH) {
+            if asking.is_none()
+                && crate::wiring::settings::flag(iptv_settings::keys::INFO_ON_SWITCH)
+            {
                 crate::root::panels::show_playing(ui);
             }
         });
@@ -311,6 +348,24 @@ fn settle_ordinary_channel(ui: Owner, watch: Watch, channel: &Identity) {
     });
 }
 
+/// Give an explicit late-join choice its full-screen layout as soon as
+/// its admitted source is published. Ready still commits the game and
+/// shows the playing panel.
+pub(crate) fn admitted(ui: Owner, option: &WatchOption, ticket: u64) {
+    let Some(watch) = state(ui) else { return };
+    let fullscreen = watch.pending.with(|slot| {
+        slot.as_ref().is_some_and(|pending| {
+            pending.ticket == ticket
+                && pending.game.option == *option
+                && pending.fullscreen == Some(Fullscreen::WithPlayingPanel)
+                && current(ui, pending)
+        })
+    });
+    if fullscreen {
+        enter_fullscreen(ui);
+    }
+}
+
 /// The verified admission accepted the existing native session for this
 /// airing, so there is no new playback state event to settle the start.
 pub(crate) fn reused(ui: Owner, option: &WatchOption, ticket: u64) {
@@ -361,6 +416,7 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
             watch.asking.set(Some(Asking {
                 channel,
                 focus: Answer::Later,
+                announced: false,
             }));
         } else if watch
             .asking
@@ -369,9 +425,13 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
             watch.asking.set(None);
         }
     }
-    if fullscreen {
-        enter_fullscreen(ui);
-        crate::root::play_bar::hide(ui);
+    match fullscreen {
+        Some(Fullscreen::Direct) => {
+            enter_fullscreen(ui);
+            crate::root::play_bar::hide(ui);
+        }
+        Some(Fullscreen::WithPlayingPanel) => crate::root::sports_tune::fullscreen(ui),
+        None => {}
     }
 }
 
@@ -584,13 +644,35 @@ fn event(ui: Owner, key: &EventKey) -> Option<Event> {
 }
 
 fn game_state(ui: Owner, game: &Game) -> GameState {
-    let now = now();
-    match event(ui, &game.event).map(|event| event.status) {
+    game_state_at(
+        event(ui, &game.event).map(|event| event.status),
+        game.option.airing.start(),
+        now(),
+    )
+}
+
+fn game_state_at(status: Option<EventStatus>, start: i64, now: i64) -> GameState {
+    match status {
         Some(EventStatus::Final) => GameState::Final,
         Some(EventStatus::Live) => GameState::Live,
-        _ if now < game.option.airing.start() => GameState::Upcoming,
+        Some(EventStatus::Postponed) => GameState::Postponed,
+        Some(EventStatus::Canceled) => GameState::Canceled,
+        _ if now < start => GameState::Upcoming,
         _ => GameState::Live,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn postponed_and_canceled_games_keep_their_status_after_the_listing_starts() {
+    assert_eq!(
+        game_state_at(Some(EventStatus::Postponed), 10, 20),
+        GameState::Postponed
+    );
+    assert_eq!(
+        game_state_at(Some(EventStatus::Canceled), 10, 20),
+        GameState::Canceled
+    );
 }
 
 /// The game on screen over the video, for the card, banner and play bar
@@ -699,7 +781,7 @@ fn remember(ui: Owner, watch: Watch, game: Game) {
 
 fn from_hub(ui: Owner, from: From) -> bool {
     match from {
-        From::Hub => true,
+        From::Hub { .. } => true,
         From::Kickoff => false,
         From::Panel if untracked(|| crate::root::chrome::mode(ui)) != ViewMode::Fullscreen => true,
         From::Player | From::Panel => {
@@ -768,7 +850,7 @@ pub(crate) fn watch(
     let tune = {
         let choice = choice.clone();
         move || {
-            if from == From::Hub {
+            if matches!(from, From::Hub { .. }) {
                 crate::root::sports_tune::select(ui, choice, action, rejected);
             } else {
                 crate::root::sports_tune::select_now(ui, choice, action, rejected);
@@ -786,7 +868,10 @@ pub(crate) fn watch(
             from_hub: from_hub(ui, from),
         },
         ask: false,
-        fullscreen: from != From::Hub,
+        fullscreen: match from {
+            From::Hub { fullscreen } => fullscreen.then_some(Fullscreen::WithPlayingPanel),
+            _ => Some(Fullscreen::Direct),
+        },
         replay: action == SportsPlaybackAction::StartOver,
         ticket: 0,
         prior_session: None,
@@ -830,7 +915,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             from_hub: from_hub(ui, from),
         },
         ask: !answered,
-        fullscreen: true,
+        fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
         prior_session: None,
@@ -862,7 +947,7 @@ pub(crate) fn watch_guide_listing(
             from_hub: false,
         },
         ask: !answered,
-        fullscreen: true,
+        fullscreen: Some(Fullscreen::Direct),
         replay: archive.is_some(),
         ticket: 0,
         prior_session: None,
@@ -926,7 +1011,7 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
         let pending = Pending {
             game,
             ask: false,
-            fullscreen: false,
+            fullscreen: None,
             replay: false,
             ticket: 0,
             prior_session: None,
@@ -1027,6 +1112,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     // buttons take priority over the pointer's play bar.
     if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
         || crate::shell::overlays::any_overlay_open(ui)
+        || crate::root::multiview::is_open(ui)
         || crate::root::play_bar::captures(ui)
         || crate::root::play_bar::strip_open(ui)
         || matches!(
@@ -1330,7 +1416,11 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
             },
         ));
     }
-    if games.is_empty() && elsewhere == 0 && playing.is_none() {
+    if games.is_empty()
+        && elsewhere == 0
+        && playing.is_none()
+        && !crate::root::sports::verified_live_listing(ui)
+    {
         return None;
     }
     games.sort_by(|(a_start, a), (b_start, b)| {
@@ -1458,7 +1548,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event, roles: [Ven
             from_hub: from_hub(ui, From::Kickoff),
         },
         ask: false,
-        fullscreen: true,
+        fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
         prior_session: None,
