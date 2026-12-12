@@ -449,6 +449,18 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     open_rail_item(app, "Sports hub");
     let final_row = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*Replay until/]";
     selected(app, final_row);
+    let timeline = app
+        .screen()
+        .accessibility(Some(final_row))
+        .unwrap()
+        .unwrap()
+        .name;
+    let retention = timeline
+        .split(" · ")
+        .find(|part| part.starts_with("Replay until "))
+        .expect("the saved final's replay retention");
+    wait_watch_state(app, retention);
+    crate::sports_ui::wait_text(app, "sports-ok-hint", "OK: see the replay");
     assert_finished_score_hidden(app);
     step(app.press_key("enter"));
     let replay =
@@ -465,6 +477,8 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
     step(app.fast_forward(Duration::from_secs((DAY - 3 * 3_600) as u64)));
     let expired = "id:sports-team-row >> nth=0 >> role:cell[/Abbotsleigh – Kestrel Park Rangers.*Full time.*No replay kept/]";
     selected(app, expired);
+    wait_watch_state(app, "No replay kept");
+    crate::sports_ui::wait_text(app, "sports-ok-hint", "OK: see the channels");
     assert_finished_score_hidden(app);
     step(app.back());
     step(app.wait_for_gone("id:sports-screen", WAIT));
@@ -476,6 +490,19 @@ fn finished_club_stays_first_without_a_score_after_replay_expiry() {
         "Abbotsleigh – Riverhall Borough",
     );
     step(app.wait_for_gone(expired, WAIT));
+}
+
+fn wait_watch_state(app: &mut Headless, words: &str) {
+    step(app.wait_until(words, WAIT, |screen| {
+        screen.layout_nodes().iter().any(|node| {
+            !node.hidden
+                && node.test_id.as_deref() == Some("sports-watch-state")
+                && node
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text.text.contains(words))
+        })
+    }));
 }
 
 fn assert_finished_score_hidden(app: &Headless) {
