@@ -2522,3 +2522,40 @@ fn a_failed_saved_club_stays_focused_with_retry_in_mixed_today() {
         assert_ne!(store.refresh_id(), before);
     });
 }
+
+#[test]
+fn hub_ok_keeps_snapshot_order_for_live_only_feeds_in_every_league() {
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&played);
+    for league in ["nfl", "nba", "ncaaf", "ncaab", "premier-league"] {
+        let log = Rc::clone(&log);
+        with_store(
+            Hooks {
+                favorite_channel: Rc::new(|option| option.name == "Generated Beta"),
+                play: Rc::new(move |option, intent, fullscreen| {
+                    log.borrow_mut().push((option.name, intent, fullscreen));
+                }),
+                ..Hooks::default()
+            },
+            |store| {
+                let mut game = event("generated-live", -1_800, EventStatus::Live);
+                game.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![game.clone()],
+                    options: vec![
+                        choice(&game, "Generated Alpha"),
+                        choice(&game, "Generated Beta"),
+                    ],
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &game.key));
+                store.activate_focused();
+                assert_eq!(
+                    played.borrow_mut().pop(),
+                    Some(("Generated Alpha".into(), PlaybackIntent::Live, false)),
+                    "{league}"
+                );
+            },
+        );
+    }
+}

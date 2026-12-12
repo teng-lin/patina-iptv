@@ -2212,10 +2212,19 @@ impl SportsStore {
     fn preferred_live_choice(self, key: &EventKey) -> Option<Choice> {
         let event = self.event(key)?;
         let now = self.now();
-        self.choices(key, ChoiceOrder::PANEL)
-            .into_iter()
-            .filter(|choice| choice.in_schedule && choice.option.confirms_live(&event.key, now))
-            .min_by_key(|choice| !self.offers_watch_question(choice))
+        let live =
+            |choice: &Choice| choice.in_schedule && choice.option.confirms_live(&event.key, now);
+        let mut ranked = self.choices(key, ChoiceOrder::PANEL);
+        ranked.retain(live);
+        if ranked.iter().any(|choice| choice.start_over) {
+            ranked
+                .into_iter()
+                .min_by_key(|choice| !self.offers_watch_question(choice))
+        } else {
+            self.choices(key, ChoiceOrder::SNAPSHOT)
+                .into_iter()
+                .find(live)
+        }
     }
 
     fn choose_live(self, choice: &Choice, details: bool) {
