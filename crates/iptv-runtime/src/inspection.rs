@@ -170,6 +170,7 @@ where
     })
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn sports_guide_evidence(
     store: &iptv_store_sqlite::Store,
     query: &Query,
