@@ -27,6 +27,9 @@ pub(crate) mod test_support;
 /// Synthetic guide shared by the native walkthrough and headless Sports tests.
 #[cfg(feature = "test-support")]
 pub use test_support::sports_fixture::generated_sports_guide;
+/// Synthetic dense NBA lineup and guide for native app scenarios.
+#[cfg(feature = "test-support")]
+pub use test_support::sports_nba_fixture::generated_nba_lineup;
 
 pub mod theme;
 mod ui;

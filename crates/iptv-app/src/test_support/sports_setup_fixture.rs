@@ -18,6 +18,19 @@ pub(crate) fn install(runtime: &Runtime) {
             )));
             return;
         }
+        "nba-journey" | "nba-journey-partial" => {
+            let coverage = if fixtures == "nba-journey" {
+                FixtureCoverage::Complete
+            } else {
+                FixtureCoverage::Partial
+            };
+            let now = crate::kit::clock::wall_unix();
+            runtime.set_synthetic_sports_provider(Some(Arc::new(SyntheticProvider::new(
+                super::sports_nba_fixture::records(now),
+                coverage,
+            ))));
+            return;
+        }
         "1" | "postponed" => {}
         _ => return,
     }

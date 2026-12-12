@@ -59,7 +59,7 @@ fn option(channel: &str, event: Event) -> SportsOption {
                 revision: option.revision.clone(),
             },
             prior_dismissal: None,
-            prior_matchup: false,
+            prior_matchup: None,
             category: String::new(),
             description: None,
             station: String::new(),
@@ -597,6 +597,7 @@ fn a_display_order_change_does_not_invalidate_a_fixture_airing() {
         ],
         names: NameEvidence::Title,
         direct: true,
+        guide_event: None,
     });
     let refreshed = fixtures::FixtureRecord {
         identity: reference,

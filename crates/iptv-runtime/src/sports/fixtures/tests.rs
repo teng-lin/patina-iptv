@@ -100,6 +100,43 @@ fn scoreboard_requires_positive_complete_coverage_and_preserves_zero_scores() {
 }
 
 #[test]
+fn college_football_keeps_saved_espn_team_ids_when_names_match() {
+    let league = iptv_core::sports::leagues::league("ncaaf").unwrap();
+    let renamed_team = json!({
+        "id": "990009",
+        "displayName": "Briarport (Coast) Glimmers",
+        "shortDisplayName": "Briarport Coast",
+    });
+    let data = json!({"sports": [{"leagues": [{"teams": [{"team": renamed_team}]}]}]});
+    let teams = scoreboard::parse_teams_for(data.to_string().as_bytes(), "espn", league).unwrap();
+    assert_eq!(
+        teams[0].team.key.0,
+        "fixture:espn:football:college-football:990009"
+    );
+
+    let scope = FixtureWindow::new(LeagueKey(league.key.into()), window().interval()).unwrap();
+    let game = |away_id| {
+        let mut game = fixture("generated-college-game", NOW + 1, Some(1));
+        game["competitions"][0]["competitors"] = json!([
+            {"homeAway": "home", "team": {"id": "990003", "displayName": "Quillgate State Rimebirds"}},
+            {"homeAway": "away", "team": {"id": away_id, "displayName": "Briarport (Coast) Glimmers"}}
+        ]);
+        scoreboard::parse_scoreboard_for(&json_board(vec![game], false), &scope, "espn", false)
+            .unwrap()
+            .records
+            .remove(0)
+    };
+    let expected = game("990001");
+    let mut guide = expected.event.clone();
+    guide.participants = ["Briarport Coast", "Quillgate State"]
+        .map(|name| super::super::directory::team_from_name("ncaaf", name).unwrap())
+        .into();
+    let same_pair = super::super::fixture_links::automatic::same_pair;
+    assert!(same_pair(&guide, &expected));
+    assert!(!same_pair(&guide, &game("990009")));
+}
+
+#[test]
 fn generated_home_first_finals_keep_scores_and_teams_aligned() {
     let scope =
         FixtureWindow::new(LeagueKey("premier-league".into()), window().interval()).unwrap();
@@ -1108,7 +1145,7 @@ fn espn_discovers_by_day_and_shares_only_same_league_days_and_team_directory() {
         assert_eq!(event.league, league);
         assert_ne!(event.key, record.event.key);
         assert!(event.participants.iter().all(|team| {
-            team.key.0.starts_with("fixture:espn:") && team.key.0.contains(&league.0)
+            team.key.0.starts_with("fixture:espn:") && team.key.league() == Some(&league.0)
         }));
     }
 

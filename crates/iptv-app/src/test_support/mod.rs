@@ -11,4 +11,6 @@ pub(crate) mod playback;
 #[cfg(feature = "test-support")]
 pub(crate) mod sports_fixture;
 #[cfg(feature = "test-support")]
+pub(crate) mod sports_nba_fixture;
+#[cfg(feature = "test-support")]
 pub(crate) mod sports_setup_fixture;
