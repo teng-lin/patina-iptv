@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use iptv_core::live::Identity;
 use iptv_core::sports::leagues::{EventShape, LEAGUES};
@@ -87,24 +87,26 @@ impl Schedule {
 ///
 /// Returns an error for an unavailable catalog, an unsupported league or an unreadable guide.
 pub async fn report(
-    directory: &Path,
-    key: &DatabaseKey,
     leagues: &[String],
-) -> std::io::Result<String> {
+    profile: impl FnOnce() -> io::Result<(PathBuf, DatabaseKey)>,
+) -> io::Result<String> {
     let (available, displayed) = report_leagues(leagues)?;
-    let unrestricted = unrestricted_live(directory)?;
-    let store = SportsReportCatalog::open(&directory.join("iptv.sqlite"), key)
+    let (directory, key) = profile()?;
+    let unrestricted = unrestricted_live(&directory)?;
+    let store = SportsReportCatalog::open(&directory.join("iptv.sqlite"), &key)
         .map_err(|_| std::io::Error::other("cannot read the existing profile catalog"))?;
-    let key = key.clone();
-    let owner = Runtime::new(Ports::new(directory.to_owned(), move |_| Ok(key.clone())));
+    let owner = Runtime::new(Ports::new(directory, move |_| Ok(key.clone())));
     let provider = super::fixtures::espn::Espn::new(owner.network().as_ref(), owner.services())
         .map_err(|_| std::io::Error::other("cannot initialize the public fixture client"))?
         .for_coverage();
     let now = crate::time::now_unix();
     let end = now + FOUR_DAYS;
     let window = Interval::new(now, end).expect("four days is a positive interval");
-    let padded = Interval::new(now - KICKOFF_TOLERANCE_SECS, end + KICKOFF_TOLERANCE_SECS)
-        .expect("schedule includes the entire four-day window");
+    let padded = Interval::new(
+        now - 2 * KICKOFF_TOLERANCE_SECS,
+        end + KICKOFF_TOLERANCE_SECS,
+    )
+    .expect("schedule includes the entire four-day window");
 
     let mut schedule = Schedule {
         displayed,
@@ -230,7 +232,8 @@ fn report_rows(
             .values()
             .flatten()
             .flat_map(|batch| &batch.records),
-    );
+    )
+    .with_report_links(&snapshot.links);
     let mut rows = Vec::new();
     for (source, incarnation) in store.sources()? {
         let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
@@ -243,7 +246,7 @@ fn report_rows(
         let evidence = guide_evidence(store, &query, window, now, &retrieval)?;
         let mut claims: BTreeMap<Option<LeagueKey>, Vec<Claim>> = BTreeMap::new();
         for airing in &evidence.airings {
-            if window.contains(airing.from)
+            if airing.from >= window.start().saturating_sub(KICKOFF_TOLERANCE_SECS)
                 && airing.fresh_until.is_some_and(|until| now < until)
                 && let Some(claim) = claim_for(&profile, airing, &retrieval)
             {
@@ -290,6 +293,9 @@ fn report_rows(
                 },
                 unattributed.iter().map(Claim::as_backtest),
             );
+            if score.unresolved_airings == 0 {
+                continue;
+            }
             rows.push(Row {
                 source,
                 league: None,
@@ -409,13 +415,14 @@ fn league_counts(
         .iter()
         .map(|record| record.event.clone())
         .collect();
-    let score = backtest::evaluate(
+    let score = backtest::evaluate_report(
         profile,
         BacktestSchedule {
             fixtures: &fixtures,
             ..schedule
         },
         listings.iter().map(Claim::as_backtest),
+        &snapshot.links,
     );
     let eligible: BTreeSet<_> = fixtures
         .iter()
@@ -425,7 +432,7 @@ fn league_counts(
                 .get(&event.league)
                 .is_some_and(|&covered| backtest::eligible_event(event, schedule.window, covered))
         })
-        .map(|event| &event.key)
+        .map(|event| snapshot.links.canonical(&event.key).unwrap_or(&event.key))
         .collect();
     let mut counts = Counts {
         scheduled: score.coverage.eligible,
@@ -434,8 +441,7 @@ fn league_counts(
         ..Counts::default()
     };
     for event in eligible {
-        let canonical = snapshot.links.canonical(event).unwrap_or(event);
-        match choices.get(canonical) {
+        match choices.get(event) {
             Some(WatchStatus::Confirmed) => counts.confirmed += 1,
             Some(WatchStatus::Possible) => counts.possible += 1,
             _ => counts.none += 1,
@@ -557,6 +563,129 @@ pub fn report_fixture_batches(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_league_is_rejected_before_profile_access() {
+        let problem = report(&["generated-invalid-league".into()], || {
+            panic!("invalid league cannot reach profile access");
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(problem.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn verified_fixture_aliases_supply_names_while_counting_one_game() {
+        use super::super::fixtures::parse_scoreboard;
+        use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
+
+        let league = LeagueKey("nba".into());
+        let window = Interval::new(1_900_000_000, 1_900_010_000).unwrap();
+        let padded = Interval::new(window.start() - 1_800, window.end() + 900).unwrap();
+        let scope = FixtureWindow::new(league, padded).unwrap();
+        let date = chrono::DateTime::from_timestamp(window.start() + 60, 0)
+            .unwrap()
+            .to_rfc3339();
+        let document = serde_json::json!({
+            "events": [{
+                "id": "generated-first",
+                "date": date,
+                "status": {"type": {"state": "pre"}},
+                "competitions": [{
+                    "id": "generated-first",
+                    "competitors": [
+                        {"homeAway": "away", "team": {"id": "generated-a", "displayName": "Copperville"}},
+                        {"homeAway": "home", "team": {"id": "generated-b", "displayName": "Brine County"}}
+                    ]
+                }]
+            }]
+        });
+        let mut batch = parse_scoreboard(document.to_string().as_bytes(), &scope).unwrap();
+        let eligible = batch.records[0].clone();
+        let mut alias = eligible.clone();
+        alias.event.key = EventKey("generated-alias".into());
+        alias.identity.event = "generated-alias".into();
+        alias.event.interval = Interval::new(window.start() - 60, window.start() + 600);
+        alias.event.participants[0].name = "Lake City".into();
+        alias.event.participants[1].name = "Mossbridge".into();
+        let verified = VerifiedLink {
+            first: alias.event.key.clone(),
+            second: eligible.event.key.clone(),
+            authority: LinkAuthority::Fixture(eligible.identity.clone()),
+            revision: "generated-review".into(),
+        };
+        let links = EventLinks::from_verified(
+            &[
+                EventRecord {
+                    key: verified.first.clone(),
+                    persisted_at: Some(1),
+                },
+                EventRecord {
+                    key: verified.second.clone(),
+                    persisted_at: None,
+                },
+            ],
+            &[verified],
+        );
+        batch.records.insert(0, alias);
+        let snapshot = SportsSnapshot {
+            links,
+            ..SportsSnapshot::default()
+        };
+        let retrieval = Retrieval::new(&batch.records).with_report_links(&snapshot.links);
+        let Match::Unique(observation, _) = retrieval.find(
+            "NBA: Lake City vs Mossbridge",
+            None,
+            "",
+            "",
+            None,
+            window.start(),
+        ) else {
+            panic!("the alias's names should explain its verified game");
+        };
+        assert_eq!(observation.event.key.0, "generated-alias");
+        let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
+            .unwrap()
+            .bind(1, "generated-incarnation")
+            .unwrap();
+        let listing = Claim {
+            channel: Identity {
+                source: 1,
+                incarnation: "generated-incarnation".into(),
+                channel: "generated-channel".into(),
+            },
+            listed_start: window.start(),
+            claim: AiringClaim {
+                kickoff: Some(window.start()),
+                ..Default::default()
+            },
+            league: Some(observation.event.league.clone()),
+            participants: Some(std::array::from_fn(|i| {
+                observation.event.participants[i].key.clone()
+            })),
+        };
+        let counts = league_counts(
+            &profile,
+            &batch,
+            BacktestSchedule {
+                window,
+                covered: &BTreeMap::from([(observation.event.league.clone(), padded)]),
+                fixtures: &[],
+            },
+            &[listing],
+            &BTreeMap::new(),
+            &snapshot,
+        );
+        assert_eq!(
+            counts,
+            Counts {
+                scheduled: 1,
+                explained: 1,
+                none: 1,
+                ..Counts::default()
+            }
+        );
+    }
 
     #[test]
     fn league_selection_only_filters_output() {

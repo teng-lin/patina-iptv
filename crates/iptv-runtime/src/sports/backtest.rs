@@ -6,7 +6,9 @@ use iptv_core::live::Identity;
 use iptv_core::sports::profile::{
     AiringClaim, BacktestReport, BoundProfile, ChannelClass, FixtureCoverage, RuleBacktest,
 };
-use iptv_core::sports::{Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey};
+use iptv_core::sports::{
+    Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey, identity::EventLinks,
+};
 use iptv_library::SourceId;
 
 pub(super) const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
@@ -102,6 +104,26 @@ pub fn evaluate<'a>(
     schedule: BacktestSchedule<'_>,
     claims: impl IntoIterator<Item = BacktestClaim<'a>>,
 ) -> SourceBacktest {
+    evaluate_scope(profile, schedule, claims, None)
+}
+
+// A report counts a short lead-in only if it explains an in-window fixture.
+#[cfg(feature = "native")]
+pub(super) fn evaluate_report<'a>(
+    profile: &BoundProfile,
+    schedule: BacktestSchedule<'_>,
+    claims: impl IntoIterator<Item = BacktestClaim<'a>>,
+    links: &EventLinks,
+) -> SourceBacktest {
+    evaluate_scope(profile, schedule, claims, Some(links))
+}
+
+fn evaluate_scope<'a>(
+    profile: &BoundProfile,
+    schedule: BacktestSchedule<'_>,
+    claims: impl IntoIterator<Item = BacktestClaim<'a>>,
+    report_links: Option<&EventLinks>,
+) -> SourceBacktest {
     let mut eligible = BTreeSet::new();
     let mut index = BTreeMap::<(&LeagueKey, Pair<'_>), Kickoffs<'_>>::new();
     for fixture in schedule.fixtures {
@@ -118,13 +140,16 @@ pub fn evaluate<'a>(
         if !covered.contains(kickoff) {
             continue;
         }
+        let key = report_links
+            .and_then(|links| links.canonical(&fixture.key))
+            .unwrap_or(&fixture.key);
         if eligible_kickoff(schedule.window, *covered, kickoff) {
-            eligible.insert(&fixture.key);
+            eligible.insert(key);
         }
         index
             .entry((&fixture.league, pair))
             .or_default()
-            .push((kickoff, &fixture.key));
+            .push((kickoff, key));
     }
     for kickoffs in index.values_mut() {
         kickoffs.sort_unstable();
@@ -140,23 +165,31 @@ pub fn evaluate<'a>(
     let mut found = BTreeSet::new();
     let mut unresolved_airings = 0u32;
     for listing in claims {
+        let in_window = schedule.window.contains(listing.listed_start);
+        let in_lead = report_links.is_some()
+            && (schedule
+                .window
+                .start()
+                .saturating_sub(KICKOFF_TOLERANCE_SECS)..schedule.window.start())
+                .contains(&listing.listed_start);
         if !profile.contains_channel(listing.channel)
-            || !schedule.window.contains(listing.listed_start)
+            || !(in_window || in_lead)
             || listing.claim.flags.filler
             || listing.claim.flags.replay
         {
             continue;
         }
-        let outcome = outcome(listing, &schedule, &index);
+        let outcome = outcome(listing, &schedule, &index, report_links.is_some());
         match &outcome {
             Some(Outcome::Explained(event)) => {
                 if eligible.contains(event) {
                     found.insert(*event);
                 }
             }
-            _ => unresolved_airings = unresolved_airings.saturating_add(1),
+            _ if in_window => unresolved_airings = unresolved_airings.saturating_add(1),
+            _ => {}
         }
-        let Some(outcome) = outcome else {
+        let Some(outcome) = outcome.filter(|_| in_window) else {
             continue;
         };
         let contributing: BTreeSet<_> = listing
@@ -209,6 +242,7 @@ fn outcome<'a>(
     listing: BacktestClaim<'_>,
     schedule: &BacktestSchedule<'_>,
     index: &BTreeMap<(&LeagueKey, Pair<'_>), Kickoffs<'a>>,
+    merge_verified: bool,
 ) -> Option<Outcome<'a>> {
     let kickoff = listing.claim.kickoff?;
     let league = listing.league?;
@@ -229,6 +263,11 @@ fn outcome<'a>(
     match &kickoffs[start..end] {
         [(_, event)] => Some(Outcome::Explained(event)),
         [] => Some(Outcome::Contradicted),
+        [(_, event), other @ ..]
+            if merge_verified && other.iter().all(|(_, key)| *key == *event) =>
+        {
+            Some(Outcome::Explained(event))
+        }
         _ => Some(Outcome::Ambiguous),
     }
 }

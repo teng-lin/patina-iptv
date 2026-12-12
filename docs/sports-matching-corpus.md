@@ -46,7 +46,9 @@ have stale, missing or bounded listings, so zero explained games in that row
 does not establish that the source carried zero games. A `partial` Watch
 input means the all-source Sports projection could omit options, for example
 when a playlist exhausts its global read budget. Explanations and unresolved
-listings are relative to the observed schedule sample.
+listings are relative to the observed schedule sample. An in-window game can
+be explained by a matching listing that starts up to 15 minutes before the
+window. Unresolved listings are counted by their in-window starts.
 
 To run the report against generated inputs:
 

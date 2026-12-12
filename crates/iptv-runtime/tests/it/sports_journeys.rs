@@ -2081,7 +2081,7 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
     app.catalog.channels[1].name = "Generated Arena Delayed".into();
     common::replace(&mut app.store, app.source, &app.catalog);
     let window = Interval::new(NOW, NOW + 2 * HOUR).unwrap();
-    let padded = Interval::new(NOW - 900, window.end() + 900).unwrap();
+    let padded = Interval::new(NOW - 1_800, window.end() + 900).unwrap();
     let first = NOW + 600;
     let second = NOW + HOUR;
     let third = NOW + HOUR + 600;
@@ -2118,9 +2118,8 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
 
     app.publish(
         &[
-            (ARENA[0], NOW, Some(first), "Soccer"),
-            (ARENA[0], first, Some(second), FIRST),
-            (ARENA[1], first, Some(second), FIRST),
+            (ARENA[0], NOW - 300, Some(second), FIRST),
+            (ARENA[1], NOW - 300, Some(second), FIRST),
             (
                 ARENA[1],
                 second,
@@ -2133,6 +2132,7 @@ fn coverage_report_counts_games_without_changing_the_sports_snapshot() {
                 Some(window.end()),
                 "NBA: Clay Hills vs Redwood Harbor",
             ),
+            (ARENA[1], third, Some(window.end()), "Soccer"),
         ],
         [MatchKind::TvgId; 2],
         NOW,

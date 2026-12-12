@@ -32,6 +32,7 @@ impl Scheduled<'_> {
 }
 
 pub(super) struct Retrieval<'a> {
+    report_links: Option<&'a iptv_core::sports::identity::EventLinks>,
     schedule: Vec<Scheduled<'a>>,
     by_name: BTreeMap<String, Vec<usize>>,
     title_side_names: BTreeSet<String>,
@@ -134,12 +135,33 @@ impl<'a> Retrieval<'a> {
         kickoffs.sort_unstable();
         kickoffs.dedup();
         Self {
+            report_links: None,
             schedule,
             by_name,
             title_side_names,
             by_free_name,
             kickoffs,
         }
+    }
+
+    // Reporting recognizes verified aliases without dropping the names each supplies.
+    #[cfg(feature = "native")]
+    pub(super) fn with_report_links(
+        mut self,
+        links: &'a iptv_core::sports::identity::EventLinks,
+    ) -> Self {
+        self.report_links = Some(links);
+        self
+    }
+
+    fn same_game(&self, first: &FixtureRecord, second: &FixtureRecord) -> bool {
+        first.identity == second.identity
+            || self.report_links.is_some_and(|links| {
+                first.event.league == second.event.league
+                    && links
+                        .canonical(&first.event.key)
+                        .is_some_and(|key| links.canonical(&second.event.key) == Some(key))
+            })
     }
 
     pub(super) fn retains_listing(
@@ -283,7 +305,7 @@ impl<'a> Retrieval<'a> {
                     title_games.retain(|title_game| {
                         games
                             .iter()
-                            .any(|game| game.record.identity == title_game.record.identity)
+                            .any(|game| self.same_game(game.record, title_game.record))
                     });
                     if title_games.is_empty() {
                         return Match::Abstain;
@@ -309,9 +331,18 @@ impl<'a> Retrieval<'a> {
                 game.record.event.status,
                 EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
             ) || matching
-                .is_some_and(|prior: &FixtureRecord| prior.identity != game.record.identity)
+                .is_some_and(|prior: &FixtureRecord| !self.same_game(prior, game.record))
             {
                 return Match::Abstain;
+            }
+            if self.report_links.is_some()
+                && matching.is_some_and(|prior| {
+                    prior.event.interval.is_some_and(|interval| {
+                        interval.start().abs_diff(start) <= game.kickoff.abs_diff(start)
+                    })
+                })
+            {
+                continue;
             }
             matching = Some(game.record);
         }
