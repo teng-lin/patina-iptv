@@ -363,26 +363,15 @@ fn refused(ui: Owner, key: &str, event: &EventKey) {
     }
 }
 
-/// The channel's own name, unless scores are hidden and the name carries
-/// one (a lineup's free-form name): then its number, as the game panel
-/// shows it.
+/// Score-free Sports channel label for playback and notifications.
 pub(crate) fn channel_name(ui: Owner, option: &WatchOption) -> String {
-    use iptv_presentation::sports::Scores;
-    let Some(store) = crate::root::sports::store(ui) else {
-        return option.name.clone();
-    };
-    if store.scores() == Scores::Visible || !iptv_presentation::sports::looks_scored(&option.name) {
-        return option.name.clone();
-    }
-    store
-        .choices(&option.event)
-        .into_iter()
-        .find(|choice| &choice.option == option)
-        .and_then(|choice| choice.number)
-        .map_or_else(
-            || tr("Channel").to_owned(),
-            |number| trf("Channel {number}", &[("number", number.into())]),
-        )
+    crate::kit::sports_words::score_safe_channel(&option.name, || {
+        crate::root::sports::store(ui)?
+            .choices(&option.event)
+            .into_iter()
+            .find(|choice| &choice.option == option)
+            .and_then(|choice| choice.number)
+    })
 }
 
 /// "Northport versus Lake City" for a screen reader, from the matchup.
@@ -752,8 +741,8 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
     // a menu) covers the card: it steps aside, keys and screen reader
     // included, and comes back when that closes.
     // The TV's play bar, the strip, the player's panels and a channel
-    // number being typed own the keys the same way. (A pointer's bar on a
-    // desktop does not: the card's buttons take clicks under it.)
+    // number being typed own the keys the same way. On desktop, the card's
+    // buttons take priority over the pointer's play bar.
     if crate::root::chrome::mode(ui) != ViewMode::Fullscreen
         || crate::shell::overlays::any_overlay_open(ui)
         || crate::root::play_bar::captures(ui)
@@ -780,12 +769,7 @@ pub(crate) fn question(ui: Owner) -> Option<Question> {
             _ => None,
         }
     });
-    // A listing that carries the score shows only once scores do.
-    let listing = listing.filter(|title| {
-        !iptv_presentation::sports::looks_scored(title)
-            || crate::root::sports::store(ui)
-                .is_some_and(|store| store.scores() == iptv_presentation::sports::Scores::Visible)
-    });
+    let listing = listing.filter(|title| !iptv_presentation::sports::looks_scored(title));
     Some(Question {
         next: next_candidate(ui, &game).map(|(_, option)| channel_name(ui, &option)),
         channel: channel_name(ui, &game.option),

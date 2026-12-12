@@ -36,7 +36,7 @@ pub struct GameOnScreen {
     pub title: String,
     /// The teams' names, in the matchup's order.
     pub teams: Vec<String>,
-    /// The channel's own name.
+    /// The channel's name or its score-free channel label.
     pub channel: String,
     /// How sure Patina is that the channel shows it.
     pub sure: Sure,
@@ -80,7 +80,7 @@ pub struct LiveGames {
 /// Whether free-form text carries something like a score ("21-17").
 pub fn looks_scored(text: &str) -> bool {
     text.char_indices()
-        .filter(|&(_, dash)| matches!(dash, '-' | '–'))
+        .filter(|&(_, dash)| matches!(dash, '-' | '–' | '—'))
         .any(|(at, dash)| {
             let before = text[..at].trim_end();
             let after = text[at + dash.len_utf8()..].trim_start();
@@ -88,4 +88,17 @@ pub fn looks_scored(text: &str) -> bool {
             let digits_after = after.bytes().take_while(u8::is_ascii_digit).count();
             (1..=3).contains(&digits_before) && (1..=3).contains(&digits_after)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_scored;
+
+    #[test]
+    fn recognizes_score_separators_with_optional_spaces() {
+        for score in ["24-17", "24–17", "24 — 17"] {
+            assert!(looks_scored(&format!("Local Sports {score}")), "{score}");
+        }
+        assert!(!looks_scored("Local Sports 24 — After the game"));
+    }
 }

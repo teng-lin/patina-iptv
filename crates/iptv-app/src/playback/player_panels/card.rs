@@ -20,7 +20,10 @@ use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
 use crate::stores::panels::PanelsStore;
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
-use iptv_presentation::sports::watching::{GameOnScreen, GameState, Sure};
+use iptv_presentation::sports::{
+    looks_scored,
+    watching::{GameOnScreen, GameState, Sure},
+};
 
 const LOGO_W: f32 = 112.0;
 const LOGO_H: f32 = 63.0;
@@ -173,15 +176,16 @@ pub(super) fn time_line(store: PanelsStore, kit: Kit) -> View {
         )
 }
 
-fn number_and_name(store: PanelsStore, channel: usize) -> String {
+fn number_and_name(store: PanelsStore, channel: usize, game_channel: Option<&str>) -> String {
     let hooks = store.hooks();
     if let Some((_, ch_name)) = (hooks.recorded_info)() {
         return ch_name;
     }
     // As in the guide: its place in the list on screen.
-    crate::kit::listing_labels::numbered(
+    crate::kit::listing_labels::playback_channel(
         (hooks.channel_number)(channel),
         &(hooks.channel_name)(channel),
+        game_channel,
     )
 }
 
@@ -244,11 +248,19 @@ pub(super) fn info_card(
                         .items_center()
                         .gap(px(8.0))
                         .child(
-                            text(move || number_and_name(store, channel()))
-                                .flex_1()
-                                .number_of_lines(1)
-                                .text_size(px(OSD_DETAIL))
-                                .text_color(secondary()),
+                            text(move || {
+                                game_line.with(|game| {
+                                    number_and_name(
+                                        store,
+                                        channel(),
+                                        game.as_ref().map(|game| game.channel.as_str()),
+                                    )
+                                })
+                            })
+                            .flex_1()
+                            .number_of_lines(1)
+                            .text_size(px(OSD_DETAIL))
+                            .text_color(secondary()),
                         )
                         .children((0..3).map(move |i| badge(store, format.clone(), i))),
                 )
@@ -287,17 +299,17 @@ pub(super) fn info_card(
                             return String::new();
                         }
                         let p = next();
+                        let title = crate::kit::listing_labels::listing(
+                            catalog_next_listing().listing(channel(), p),
+                        );
+                        if game_line.with(Option::is_some) && looks_scored(&title) {
+                            return String::new();
+                        }
                         crate::kit::i18n::trf(
                             "Next  {time}  {title}",
                             &[
                                 ("time", (&clock(p.start)).into()),
-                                (
-                                    "title",
-                                    (&crate::kit::listing_labels::listing(
-                                        catalog_next_listing().listing(channel(), p),
-                                    ))
-                                        .into(),
-                                ),
+                                ("title", (&title).into()),
                             ],
                         )
                     })
@@ -369,7 +381,7 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                 .items_center()
                 .gap(px(14.0))
                 .child(
-                    text(move || number_and_name(store, channel()))
+                    text(move || number_and_name(store, channel(), None))
                         .number_of_lines(1)
                         .text_size(px(OSD_TEXT))
                         .font_weight(FontWeight::BOLD)

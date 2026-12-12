@@ -574,11 +574,15 @@ channel is unlocked: Sports reads a locked channel's guide only then.
 
 The banner and the info card show the matchup, then its state (Live, Final,
 Upcoming), the channel and how sure Patina is: **On your channels** (verified),
-**Confirmed on this TV** (the viewer said so) or **Not verified**. Scores never
-show. On a remote the banner adds **OK: play bar, with Live games**, and after
+**Confirmed on this TV** (the viewer said so) or **Not verified**. Sports
+playback and announcements keep scores hidden even when the hub shows them.
+A channel name containing a score uses a channel label, and the info card and
+play bar skip a score-bearing Next listing. On a remote the banner adds
+**OK: play bar, with Live games**, and after
 a switch from another game **Right: back to <game>**. Right is the previous
 channel, unchanged; a game it played comes back as that game, through its own
-path. Info pressed again still opens the program's details.
+path. Info pressed again opens the program's details, and a third press closes
+them. A key assigned to Program details toggles the panel directly.
 
 Back from full screen over a game started from the hub (or switched to from
 one) returns to the hub, focused on the game playing, with the video carrying
@@ -599,8 +603,10 @@ lands on Not sure yet and saves nothing.
 | Other keys (Ch±, Info, Menu, numbers) | As over any video | – |
 
 Anything that opens above the video (a PIN, "Keep this picture mode?", a menu,
-the play bar or the strip, a channel number being typed) covers the card: it steps aside, keys and screen reader included, and comes
-back when that closes. A screen reader hears the question with the switch
+the TV play bar or the strip, a channel number being typed) covers the card: it
+steps aside, keys and screen reader included, and comes back when that closes.
+On desktop the play bar stays hidden while the question's buttons are visible.
+A screen reader hears the question with the switch
 ("Now playing … , Not verified. Is this …? Not sure yet") and each answer the
 arrows move to.
 
@@ -613,7 +619,12 @@ arrows move to.
   an **Undo** button for touch and pointer. The video keeps playing.
 - **Program details** (Info again, or ⓘ) opens the game's panel, where the
   channel reads **Confirmed on this TV** and **Not this game on <channel>**
-  takes the answer back.
+  takes the answer back. **Record now** starts a verified current airing when
+  recording is available, with the same airing and PIN checks as in the hub.
+  A verified channel on another playlist can offer **Switch playlist**. Its
+  label follows the score setting for that game. When the channel name is
+  masked and no channel number is available, the row can show the playlist
+  name to identify the destination.
 - **No** tries the next candidate channel, skipping channels gone from the
   guide or needing a PIN not entered, and asks again. After the last: "None of
   these channels is showing this game. Your provider may not carry it. Live

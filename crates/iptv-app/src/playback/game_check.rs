@@ -15,7 +15,8 @@ use crate::root::sports_watch::{Answer, Question, answer, question, unverified_t
 use crate::theme::{LIST_TEXT, RADIUS};
 use crate::tint;
 
-/// The card and the tag, over the video and under the play bar.
+/// The card and tag over the video. The desktop play bar steps aside while
+/// the question is visible so the answer row stays reachable by pointer.
 pub(crate) fn layer(ui: Owner, kit: Kit, touch: TouchHook) -> impl IntoElement {
     let question = computed(move || question(ui));
     let tag = computed(move || unverified_tag(ui));

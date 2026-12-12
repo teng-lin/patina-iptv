@@ -227,10 +227,21 @@ pub(crate) fn bind(owner: Owner, store: MenuStore) {
 }
 
 /// Opens a Sports panel as this window's context menu.
-pub(crate) fn open_sports(owner: Owner, panel: iptv_presentation::sports::Panel) {
-    if let Some(s) = store(owner) {
-        s.open_sports(panel);
-    }
+pub(crate) fn open_sports(
+    owner: Owner,
+    panel: iptv_presentation::sports::Panel,
+    playing_context: bool,
+) -> bool {
+    store(owner).is_some_and(|s| s.open_sports(panel, playing_context))
+}
+
+pub(crate) fn is_sports_program_details(owner: Owner) -> bool {
+    use iptv_presentation::sports::Panel;
+
+    matches!(
+        untracked(|| store(owner).and_then(|s| s.sports_panel())),
+        Some((Panel::Game { .. }, true))
+    )
 }
 
 /// Closes the context menu if it shows a Sports panel.

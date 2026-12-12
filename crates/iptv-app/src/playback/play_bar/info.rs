@@ -14,7 +14,10 @@ use crate::kit::i18n::tr;
 use crate::stores::play_bar::PlayBarStore;
 use crate::theme::{RADIUS, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
-use iptv_presentation::sports::watching::Sure;
+use iptv_presentation::sports::{
+    looks_scored,
+    watching::{GameOnScreen, Sure},
+};
 
 use super::{WHITE, progress};
 
@@ -33,7 +36,7 @@ struct ProgramInfo {
     next: Option<(String, String)>,
 }
 
-fn program_info(store: PlayBarStore) -> Option<ProgramInfo> {
+fn program_info(store: PlayBarStore, game: Option<&GameOnScreen>) -> Option<ProgramInfo> {
     let hooks = store.hooks();
     if (hooks.on_demand_active)() || (hooks.playing_channel)().is_none() {
         return None;
@@ -44,7 +47,9 @@ fn program_info(store: PlayBarStore) -> Option<ProgramInfo> {
         let next = catalog.program_at(channel, program.end);
         match catalog.listing(channel, next) {
             Some(Listing::Title(title) | Listing::Live(title))
-                if next.start >= program.end && !title.trim().is_empty() =>
+                if next.start >= program.end
+                    && !title.trim().is_empty()
+                    && (game.is_none() || !looks_scored(&title)) =>
             {
                 Some((clock(next.start), title))
             }
@@ -54,22 +59,26 @@ fn program_info(store: PlayBarStore) -> Option<ProgramInfo> {
         None
     };
     Some(ProgramInfo {
-        channel: crate::kit::listing_labels::numbered(
+        channel: crate::kit::listing_labels::playback_channel(
             (hooks.channel_number)(channel),
             &(hooks.channel_name)(channel),
+            game.map(|game| game.channel.as_str()),
         ),
-        title: crate::kit::listing_labels::listing(catalog.listing(channel, program)),
+        title: game.map_or_else(
+            || crate::kit::listing_labels::listing(catalog.listing(channel, program)),
+            |game| game.title.clone(),
+        ),
         next,
     })
 }
 
 pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
     let hooks = store.hooks();
-    let program = computed(move || program_info(store));
     // A game (Sports): the matchup is the title, and a channel nobody
     // verified shows a grey NOT VERIFIED in LIVE's place.
     let game_hook = hooks.game.clone();
     let game = computed(move || game_hook());
+    let program = computed(move || game.with(|game| program_info(store, game.as_ref())));
     let unsure = move || game.with(|g| g.as_ref().is_some_and(|g| g.sure == Sure::Unsure));
     let next = computed(move || program.with(|p| p.as_ref().and_then(|p| p.next.clone())));
     let video_size_a = hooks.video_size.clone();
@@ -147,8 +156,7 @@ pub(super) fn header(store: PlayBarStore) -> impl IntoElement {
                 ))
                 .child(
                     text(move || {
-                        game.with(|g| g.as_ref().map(|g| g.title.clone()))
-                            .or_else(on_demand_title_b.as_ref())
+                        on_demand_title_b()
                             .or_else(|| program.with(|p| p.as_ref().map(|p| p.title.clone())))
                             .filter(|title| !title.trim().is_empty())
                             .or_else(|| {

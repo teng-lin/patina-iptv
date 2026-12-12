@@ -853,10 +853,17 @@ fn hiding_and_restoring_a_team_updates_the_saved_sports_layout() {
 #[test]
 fn recording_a_verified_game_uses_its_current_airing_and_leaves_playback_alone() {
     fn here() {}
-    let Some(home) = crate::isolated::run_with_env(
-        std::any::type_name_of_val(&here),
-        &[("PATINA_SPORTS_HUB", "1")],
-    ) else {
+    record_verified_game(std::any::type_name_of_val(&here), false);
+}
+
+#[test]
+fn full_screen_program_details_record_the_verified_game() {
+    fn here() {}
+    record_verified_game(std::any::type_name_of_val(&here), true);
+}
+
+fn record_verified_game(test: &str, fullscreen: bool) {
+    let Some(home) = crate::isolated::run_with_env(test, &[("PATINA_SPORTS_HUB", "1")]) else {
         return;
     };
     let server = streams();
@@ -874,13 +881,25 @@ fn recording_a_verified_game_uses_its_current_airing_and_leaves_playback_alone()
     let app = &mut fixture.app;
     let player = crate::vod_library::player(app);
     let before = iptv_app::player_opens(0);
-    step(app.press_key("right"));
-    select(app);
-    wait_open(app, before);
+    if fullscreen {
+        open_rail_item(app, "Sports hub");
+        wait_text(app, "sports-focused-event", CURRENT_GAME);
+        select(app);
+        wait_open(app, before);
+        step(app.press("id:sports-preview"));
+        step(app.wait_for_gone("id:sports-screen", WAIT));
+        step(app.press_key("i"));
+        wait_text(app, "player-card-game", "Live · Local B · On your channels");
+        step(app.press_key("i"));
+    } else {
+        step(app.press_key("right"));
+        select(app);
+        wait_open(app, before);
+        open_rail_item(app, "Sports hub");
+        wait_text(app, "sports-focused-event", CURRENT_GAME);
+        step(app.press_key("m"));
+    }
     let opens = iptv_app::player_opens(0);
-    open_rail_item(app, "Sports hub");
-    wait_text(app, "sports-focused-event", CURRENT_GAME);
-    step(app.press_key("m"));
     step(app.press("id:menu-panel >> role:menuitem[Record now on Local B]"));
 
     let jobs = || {

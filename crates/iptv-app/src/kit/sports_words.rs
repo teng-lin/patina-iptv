@@ -2,9 +2,21 @@
 
 use iptv_core::sports::leagues;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus};
-use iptv_presentation::sports::{Scores, event_title};
+use iptv_presentation::sports::{Scores, event_title, looks_scored};
 
-use crate::kit::i18n::tr;
+use crate::kit::i18n::{tr, trf};
+
+/// A lineup's free-form name can expose a score. Use its channel number
+/// when a score-free channel label is needed.
+pub(crate) fn score_safe_channel(name: &str, number: impl FnOnce() -> Option<u32>) -> String {
+    if !looks_scored(name) {
+        return name.to_owned();
+    }
+    number().map_or_else(
+        || tr("Channel").to_owned(),
+        |number| trf("Channel {number}", &[("number", number.into())]),
+    )
+}
 
 pub(crate) fn sport_title(event: &Event) -> String {
     let title = event_title(event);

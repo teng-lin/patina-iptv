@@ -59,7 +59,9 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         },
     );
     let hooks = Hooks {
-        open_panel: Rc::new(move |panel| menu.open_sports(panel)),
+        open_panel: Rc::new(move |panel| {
+            menu.open_sports(panel, false);
+        }),
         close_panel: Rc::new(move || {
             if menu.sports_panel().is_some() {
                 menu.close_silent();

@@ -1148,16 +1148,19 @@ impl MenuStore {
 
     /// Opens a Sports panel (a game, a bye week, a team's or a group's
     /// options) as the context menu, focused on its first action.
-    pub(crate) fn open_sports(&self, panel: Panel) {
+    pub(crate) fn open_sports(&self, panel: Panel, playing_context: bool) -> bool {
         let Some(rows) = (self.hooks().sports_rows)(&panel) else {
-            return;
+            return false;
         };
         self.description.set(None);
-        self.show_menu(Menu::new(
+        let mut menu = Menu::new(
             rows.rows.into_iter().map(|(row, _)| row).collect(),
             Target::Sports(panel),
             ListId::All,
-        ));
+        );
+        menu.playing_context = playing_context;
+        self.show_menu(menu);
+        true
     }
 
     /// Subscribes the caller to the open Sports panel's rows, so a change
@@ -1174,11 +1177,14 @@ impl MenuStore {
         }
     }
 
-    /// The Sports panel the menu shows, if any.
-    pub(crate) fn sports_panel(&self) -> Option<Panel> {
-        self.menu.with(|menu| match &menu.as_ref()?.target {
-            Target::Sports(panel) => Some(panel.clone()),
-            _ => None,
+    /// The open Sports panel and whether it came from full-screen video.
+    pub(crate) fn sports_panel(&self) -> Option<(Panel, bool)> {
+        self.menu.with(|menu| {
+            let menu = menu.as_ref()?;
+            match &menu.target {
+                Target::Sports(panel) => Some((panel.clone(), menu.playing_context)),
+                _ => None,
+            }
         })
     }
 
@@ -1305,6 +1311,11 @@ impl MenuStore {
             }
             Action::Back => self.back(),
             Action::ShowMenu => self.close(),
+            Action::ShowInfo | Action::ShowDetails
+                if matches!(self.sports_panel(), Some((Panel::Game { .. }, true))) =>
+            {
+                self.close();
+            }
             _ => {}
         }
     }
@@ -1633,7 +1644,7 @@ impl MenuStore {
 
     pub(crate) fn perform(&self, item: MenuItem) {
         self.sync_rows();
-        if let Some(panel) = self.sports_panel() {
+        if let Some((panel, _)) = self.sports_panel() {
             self.perform_sports(panel, item);
             return;
         }

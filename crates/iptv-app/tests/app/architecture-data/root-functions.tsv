@@ -184,6 +184,7 @@ root/menu.rs	is_description_open	entry-point	-
 root/menu.rs	is_description_open_untracked	entry-point	Both windows build and bind the play bar, and closed windows can deliver late events.
 root/menu.rs	is_menu_open	entry-point	-
 root/menu.rs	is_playlist_popup_open	entry-point	-
+root/menu.rs	is_sports_program_details	builder-or-workflow	-
 root/menu.rs	key_description	entry-point	-
 root/menu.rs	key_menu	entry-point	-
 root/menu.rs	offer_external_player_reset	feature-operation	-
@@ -460,7 +461,7 @@ root/sports_tune.rs	staged_on_main	feature-operation	-
 root/sports_watch.rs	answer	builder-or-workflow	-
 root/sports_watch.rs	answer_label	forwarder	-
 root/sports_watch.rs	asking	forwarder	-
-root/sports_watch.rs	channel_name	builder-or-workflow	-
+root/sports_watch.rs	channel_name	feature-operation	-
 root/sports_watch.rs	confirm	forwarder	-
 root/sports_watch.rs	hide	forwarder	-
 root/sports_watch.rs	is_confirmed	builder-or-workflow	-

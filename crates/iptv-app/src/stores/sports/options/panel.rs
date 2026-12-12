@@ -8,7 +8,7 @@ use iptv_presentation::sports::Follow;
 
 use super::*;
 use crate::kit::i18n::{tr, trf};
-use crate::kit::sports_words::{event_time, league_name, sport_title};
+use crate::kit::sports_words::{event_time, league_name, score_safe_channel, sport_title};
 use iptv_presentation::sports::{PanelLine, PanelOutcome, PanelRows, PanelTag, looks_scored};
 
 /// A stable number for a row's channel, team or league.
@@ -181,14 +181,29 @@ impl SportsStore {
                 if self.watchable(choice) {
                     rows.action(SportsItem::Watch(channel_id(&choice.option)), line);
                 } else if !choice.in_schedule && choice.option.confirms_live(&key, now) {
+                    let mut subtitle = line.subtitle;
+                    // An off-playlist channel can lack a guide number. Keep
+                    // its destination identifiable when the title is masked.
+                    if scores == Scores::Hidden
+                        && choice.number.is_none()
+                        && looks_scored(&choice.option.name)
+                        && !choice.source.trim().is_empty()
+                        && !looks_scored(&choice.source)
+                    {
+                        subtitle = if subtitle.is_empty() {
+                            choice.source.clone()
+                        } else {
+                            format!("{} · {subtitle}", choice.source)
+                        };
+                    }
                     rows.action(
                         SportsItem::Switch(channel_id(&choice.option)),
                         PanelLine {
                             title: trf(
                                 "Switch playlist for {channel}",
-                                &[("channel", choice.option.name.as_str().into())],
+                                &[("channel", line.title.as_str().into())],
                             ),
-                            subtitle: line.subtitle,
+                            subtitle,
                             well: line.well,
                             tag: line.tag,
                             ..PanelLine::default()
@@ -226,18 +241,15 @@ impl SportsStore {
     /// The channel's own name. A lineup's free-form name can carry a score:
     /// while this game's score is hidden, such a name shows its number.
     fn channel_label(self, option: &WatchOption) -> String {
-        if self.scores_for(&option.event) == Scores::Visible || !looks_scored(&option.name) {
+        if self.scores_for(&option.event) == Scores::Visible {
             return option.name.clone();
         }
-        let number = self
-            .choices(&option.event)
-            .into_iter()
-            .find(|choice| &choice.option == option)
-            .and_then(|choice| choice.number);
-        number.map_or_else(
-            || tr("Channel").to_owned(),
-            |number| trf("Channel {number}", &[("number", number.into())]),
-        )
+        score_safe_channel(&option.name, || {
+            self.choices(&option.event)
+                .into_iter()
+                .find(|choice| &choice.option == option)
+                .and_then(|choice| choice.number)
+        })
     }
 
     fn channel_line(self, choice: &Choice, upcoming: bool) -> PanelLine {

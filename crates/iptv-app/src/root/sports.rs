@@ -483,7 +483,9 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         watch: Rc::new(move |option, action| {
             watch_now(ui, owner, index, watch_enabled, option, action);
         }),
-        open_panel: Rc::new(move |panel| crate::root::menu::open_sports(ui, panel)),
+        open_panel: Rc::new(move |panel| {
+            crate::root::menu::open_sports(ui, panel, false);
+        }),
         close_panel: Rc::new(move || crate::root::menu::close_sports(ui)),
         fullscreen: Rc::new(move || {
             if untracked(|| crate::root::player::can_return(ui)) {
@@ -976,8 +978,8 @@ pub(crate) fn open_game_panel(ui: Owner, event: &EventKey) -> bool {
             event: event.clone(),
             team: None,
         },
-    );
-    crate::root::menu::is_menu_open(ui)
+        true,
+    )
 }
 
 fn find_choice(

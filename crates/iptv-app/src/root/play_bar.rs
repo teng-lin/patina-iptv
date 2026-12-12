@@ -236,6 +236,9 @@ impl PlayBarCoord {
     }
 
     fn show(self, cmd: PlayBarCommand) {
+        if desktop_game_question(self.0) {
+            return;
+        }
         if self.panels().shown != iptv_presentation::panels::Shown::Hidden {
             crate::root::panels::command(self.0, crate::root::panels::PanelCommand::Hide);
         }
@@ -436,12 +439,17 @@ impl PlayBarCoord {
     }
 }
 
+fn desktop_game_question(owner: Owner) -> bool {
+    idiom() == Idiom::Desktop && crate::root::sports_watch::asking(owner)
+}
+
 pub(crate) fn shows(owner: Owner) -> bool {
     crate::root::chrome::mode(owner) == ViewMode::Fullscreen
         && (idiom() == Idiom::Tv || !crate::root::chrome::keys_shown(owner))
         && shown(owner)
         && !crate::playback::multiview::is_open(owner)
         && available()
+        && !desktop_game_question(owner)
         && (crate::kit::viewport::size().height.0 - safe_area().top.0 - safe_area().bottom.0
             >= 400.0
             || !(crate::root::chooser::is_any_open(owner)

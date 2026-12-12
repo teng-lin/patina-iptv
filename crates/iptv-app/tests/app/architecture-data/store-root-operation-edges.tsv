@@ -841,6 +841,7 @@ root/play_bar.rs	root::shared::favorites_contains
 root/play_bar.rs	root::shared::guide_data
 root/play_bar.rs	root::shared::list_version
 root/play_bar.rs	root::sports::open_game_panel
+root/play_bar.rs	root::sports_watch::asking
 root/play_bar.rs	root::sports_watch::live_games
 root/play_bar.rs	root::sports_watch::on_screen
 root/play_bar.rs	root::sports_watch::open_hub
@@ -894,10 +895,12 @@ root/recordings.rs	root::chrome::apply
 root/recordings.rs	root::chrome::mode_untracked
 root/recordings.rs	root::guide::focus_untracked
 root/recordings.rs	root::menu::close_description
+root/recordings.rs	root::menu::is_sports_program_details
 root/recordings.rs	root::play_bar::tapped
 root/recordings.rs	root::player::playback
 root/recordings.rs	root::player::playing
 root/recordings.rs	root::player::surface
+root/recordings.rs	root::sports::store
 root/recordings.rs	root::sports::visible
 root/recordings.rs	stores::recordings::RecordingsHooks
 root/recordings.rs	stores::recordings::RecordingsStore
@@ -961,7 +964,6 @@ root/sports.rs	root::chrome::mode
 root/sports.rs	root::guide::focus_now
 root/sports.rs	root::live_tune::play_recent
 root/sports.rs	root::menu::close_sports
-root/sports.rs	root::menu::is_menu_open
 root/sports.rs	root::menu::open_sports
 root/sports.rs	root::play_bar::strip_open
 root/sports.rs	root::player::can_return
@@ -1326,6 +1328,7 @@ shell/input.rs	root::guide::visible_rows
 shell/input.rs	root::media::step_volume
 shell/input.rs	root::media::toggle_mute
 shell/input.rs	root::menu::has_horizontal_stepper
+shell/input.rs	root::menu::is_sports_program_details
 shell/input.rs	root::menu::open_group_options
 shell/input.rs	root::panels::PanelCommand
 shell/input.rs	root::panels::captures_input

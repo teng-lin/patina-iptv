@@ -897,13 +897,12 @@ fn act_and_consume(
     repeat: bool,
     held: bool,
 ) {
-    let details =
-        || untracked(|| crate::wiring::navigation::top_overlay(ui)) == Some(Overlay::Description);
-    let before = details();
+    let before = details_on_top(ui);
     act(ui, key, press, action, repeat);
     if held
         && crate::root::chrome::is_alive(ui)
-        && (before != details() || matches!(action, Action::ShowDetails | Action::ShowRecent))
+        && (before != details_on_top(ui)
+            || matches!(action, Action::ShowDetails | Action::ShowRecent))
     {
         nav.borrow().consume(key);
     }
@@ -1005,11 +1004,19 @@ fn closes_details(
     press: Press,
 ) -> bool {
     ctx == Context::Menu
-        && untracked(|| crate::wiring::navigation::top_overlay(ui)) == Some(Overlay::Description)
+        && details_on_top(ui)
         && untracked(|| crate::root::chrome::mode(ui)) == ViewMode::Fullscreen
         && [Context::Player, Context::Controls]
             .into_iter()
             .any(|over| keymap.resolve(over, key, press) == Some(Action::ShowDetails))
+}
+
+fn details_on_top(ui: nsh_core::prelude::Owner) -> bool {
+    match untracked(|| crate::wiring::navigation::top_overlay(ui)) {
+        Some(Overlay::Description) => true,
+        Some(Overlay::Menu) => crate::root::menu::is_sports_program_details(ui),
+        _ => false,
+    }
 }
 
 /// A key going down counts as use of the panels and the play bar on

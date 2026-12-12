@@ -771,6 +771,57 @@ fn a_live_games_panel_lists_its_channels_verified_first_and_the_score_last() {
 }
 
 #[test]
+fn the_playlist_switch_label_obeys_the_games_score_setting() {
+    use iptv_presentation::menu::{MenuItem, Row, SportsItem};
+
+    with_store(Hooks::default(), |store| {
+        let live = event("live", -120, EventStatus::Live);
+        let elsewhere = |name, source, playlist: &str| {
+            let mut choice = choice(&live, name);
+            choice.option.channel.source = source;
+            choice.source = playlist.to_owned();
+            choice.in_schedule = false;
+            choice.number = None;
+            choice
+        };
+        store.publish(Some(Snapshot {
+            events: vec![live.clone()],
+            options: vec![
+                elsewhere("Local Sports 24-17", 2, "Generated East"),
+                elsewhere("Local Sports 28-17", 3, "Generated West"),
+            ],
+            ..Snapshot::default()
+        }));
+        let panel = game(&live);
+        let switches = || {
+            store
+                .panel_rows(&panel)
+                .unwrap()
+                .rows
+                .into_iter()
+                .filter_map(|(row, line)| match row {
+                    Row::Action {
+                        item: MenuItem::Sports(SportsItem::Switch(_)),
+                        ..
+                    } => Some((line.title, line.subtitle)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let hidden = switches();
+        assert_eq!(hidden.len(), 2);
+        assert_eq!(hidden[0].0, "Switch playlist for Channel");
+        assert_eq!(hidden[1].0, "Switch playlist for Channel");
+        assert!(hidden[0].1.starts_with("Generated East"));
+        assert!(hidden[1].1.starts_with("Generated West"));
+        choose(store, &panel, "Show the score");
+        let shown = switches();
+        assert_eq!(shown[0].0, "Switch playlist for Local Sports 24-17");
+        assert_eq!(shown[1].0, "Switch playlist for Local Sports 28-17");
+    });
+}
+
+#[test]
 fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
     with_store(
         Hooks {
