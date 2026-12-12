@@ -18,6 +18,7 @@ link to it instead of repeating it.
 | CI selection and required checks | [Validation tiers](ci.md) |
 | Publishing, signing, updates, store submission and privacy disclosures | [Release runbook](release.md) |
 | Encryption, backups and trust boundaries | [Security model](security.md), [vulnerability reporting](../SECURITY.md) |
+| WireGuard experiment and rollout requirements | [clash-rs probe](../experiments/clash-rs/README.md) |
 | Interface languages and translation | [Localization](localization.md) |
 
 Subsystem ownership means responsibility for its contract and regression
