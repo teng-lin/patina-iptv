@@ -637,7 +637,6 @@ fn play_late_join_choice(test: &str, replay: bool) {
         step(app.press_key("enter"));
     }
     step(app.run_for(DELAY));
-    wait_open(app, opens);
     let published = source.wait(app, "selected feed reaches the player", WAIT, |lifetime| {
         !lifetime.sources.is_empty()
     });
@@ -647,9 +646,20 @@ fn play_late_join_choice(test: &str, replay: bool) {
     } else {
         assert_eq!(published.sources[0], live_url);
     }
+    // The admitted source must fill the screen while the player is loading.
+    // Ready adds the playing panel rather than triggering the layout change.
     step(app.wait_for_gone("id:sports-screen", WAIT));
+    wait_open(app, opens);
     if replay {
         step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+        step(app.wait_for("id:player-card >> text:/^Start time · /"));
+        let title = app
+            .screen()
+            .layout_nodes()
+            .into_iter()
+            .find(|node| node.test_id.as_deref() == Some("player-card-title"))
+            .expect("the replay title");
+        assert_eq!(title.text.expect("title text").text.max_lines, 2);
     } else {
         wait_text(app, "player-banner-game", CURRENT_GAME);
     }

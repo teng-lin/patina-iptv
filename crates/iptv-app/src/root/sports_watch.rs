@@ -294,6 +294,24 @@ fn settle_ordinary_channel(ui: Owner, watch: Watch, channel: &Identity) {
     });
 }
 
+/// Give an explicit late-join choice its full-screen layout as soon as
+/// its admitted source is published. Ready still commits the game and
+/// shows the playing panel.
+pub(crate) fn admitted(ui: Owner, option: &WatchOption, ticket: u64) {
+    let Some(watch) = state(ui) else { return };
+    let fullscreen = watch.pending.with(|slot| {
+        slot.as_ref().is_some_and(|pending| {
+            pending.ticket == ticket
+                && pending.game.option == *option
+                && pending.fullscreen == Some(Fullscreen::WithPlayingPanel)
+                && current(ui, pending)
+        })
+    });
+    if fullscreen {
+        enter_fullscreen(ui);
+    }
+}
+
 /// The verified admission accepted the existing native session for this
 /// airing, so there is no new playback state event to settle the start.
 pub(crate) fn reused(ui: Owner, option: &WatchOption, ticket: u64) {

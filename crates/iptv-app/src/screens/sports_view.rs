@@ -513,6 +513,7 @@ fn confirmation(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -> 
                                     |event| display_title(store, &event),
                                 )
                             })
+                            .number_of_lines(3)
                             .test_id("sports-details-title"),
                         )
                         .child(secondary(size, || {
