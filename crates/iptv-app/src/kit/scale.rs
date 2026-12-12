@@ -116,7 +116,7 @@ impl Scale {
 
     /// Text size, independent of geometry and responsive window scaling.
     pub fn text_px(self, size: f32) -> Points {
-        px(self.of(size) * crate::wiring::settings::font_factor())
+        font_px(self.of(size))
     }
 
     /// Modal/card height scaled with the user's text factor when enlarged.
@@ -146,6 +146,11 @@ impl Default for Scale {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Text size for controls whose geometry does not follow the guide scale.
+pub(crate) fn font_px(size: f32) -> Points {
+    px(size * crate::wiring::settings::font_factor())
 }
 
 /// `size` (points) grown with the text factor while text draws larger

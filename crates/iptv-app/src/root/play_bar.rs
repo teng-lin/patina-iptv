@@ -383,7 +383,28 @@ impl PlayBarCoord {
             crate::wiring::capabilities::record_now() == RecordNow::Secondary,
             crate::root::cast::is_remote(self.0),
         );
-        order::arrange(&offered, &priority, measures(), available)
+        let icon_row = order::arrange(&offered, &priority, measures(false), available);
+        if !icon_row.row.contains(&LiveGames) {
+            return icon_row;
+        }
+        use iptv_core::capabilities::FormFactor;
+        let measured = measures(true);
+        let labelled = if crate::kit::scale::tv() {
+            measured.row(&[PlayPause, LiveGames, More]) <= available
+        } else if crate::wiring::device::reported_android_form()
+            .map_or(idiom() == Idiom::Pad, |form| form == FormFactor::Tablet)
+        {
+            measured.row(&icon_row.row) <= available
+        } else {
+            false
+        };
+        if labelled {
+            let row = order::arrange(&offered, &priority, measured, available);
+            if row.label_live_games {
+                return row;
+            }
+        }
+        icon_row
     }
 
     fn seek_timeline(self, forward: bool) {

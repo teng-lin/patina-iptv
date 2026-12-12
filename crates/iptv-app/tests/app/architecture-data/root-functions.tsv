@@ -435,7 +435,7 @@ root/sports.rs	exploring	entry-point	-
 root/sports.rs	fixture_explore_offered	builder-or-workflow	-
 root/sports.rs	install	builder-or-workflow	-
 root/sports.rs	offered	builder-or-workflow	-
-root/sports.rs	open	builder-or-workflow	-
+root/sports.rs	open	feature-operation	-
 root/sports.rs	open_event	builder-or-workflow	-
 root/sports.rs	open_game_panel	builder-or-workflow	-
 root/sports.rs	open_reminder	builder-or-workflow	-

@@ -86,6 +86,7 @@ pub(crate) enum MainHealthFact {
 pub(crate) struct PanelsHooks {
     pub(crate) mode: Rc<dyn Fn() -> ViewMode>,
     pub(crate) keys_shown: Rc<dyn Fn() -> bool>,
+    pub(crate) live_games_hold: Rc<dyn Fn() -> bool>,
     pub(crate) any_overlay_open: Rc<dyn Fn() -> bool>,
     pub(crate) seek_keys_choice: Rc<dyn Fn() -> &'static str>,
     pub(crate) multiview_open: Rc<dyn Fn() -> bool>,
@@ -379,6 +380,7 @@ mod tests {
         PanelsHooks {
             mode: Rc::new(|| ViewMode::Fullscreen),
             keys_shown: Rc::new(|| false),
+            live_games_hold: Rc::new(|| false),
             any_overlay_open: Rc::new(|| false),
             seek_keys_choice: Rc::new(|| ""),
             multiview_open: Rc::new(|| false),

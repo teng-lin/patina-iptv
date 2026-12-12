@@ -71,10 +71,101 @@ fn with_store(hooks: Hooks, exercise: impl FnOnce(SportsStore)) {
     let _entered = runtime.enter();
     let (owner, ()) = create_root(|| {
         let store = SportsStore::new(hooks, NOW, interval(-600, 7_200), interval(-600, 21_600));
-        store.show();
+        store.show(true);
         exercise(store);
     });
     owner.dispose();
+}
+
+#[test]
+fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
+    with_store(Hooks::default(), |store| {
+        let live = event("generated-live", -300, EventStatus::Live);
+        let mut finished = event("generated-final", -3_800, EventStatus::Final);
+        let team = Team {
+            key: TeamKey("generated-cedar".into()),
+            name: "Cedar".into(),
+            initials: "CE".into(),
+        };
+        let followed_row = super::RowKey::Team(team.key.clone());
+        let league = live.league.clone();
+        let mut snapshot = Snapshot {
+            events: vec![live.clone()],
+            complete_fixture_leagues: [league.clone()].into(),
+            directory: [(league, vec![team.clone()])].into(),
+            follows: SportsFollows {
+                teams: [team.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        };
+        store.publish(Some(snapshot.clone()));
+        assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
+        assert!(store.focus().event.is_none());
+
+        // When the same team has a game tomorrow, enter its row in Following.
+        finished.participants = vec![team.clone()];
+        let mut next = event("generated-next", 8_000, EventStatus::Scheduled);
+        next.participants = vec![team.clone()];
+        snapshot.events.extend([finished, next.clone()]);
+        store.close();
+        store.publish(Some(snapshot.clone()));
+        store.show(true);
+        assert_eq!(store.focus().group, GroupKey::Following);
+        assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
+        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+        assert_eq!(store.pan_reset().1, Some(NOW + 8_000));
+
+        // A live game on that row takes precedence over the next kickoff.
+        let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);
+        followed_live.participants = vec![team];
+        snapshot.events.push(followed_live.clone());
+        store.close();
+        store.publish(Some(snapshot));
+        store.show(true);
+        assert_eq!(store.focus().group, GroupKey::Today);
+        assert_eq!(store.focus().row.as_ref(), Some(&followed_row));
+        assert_eq!(store.focus().event.as_ref(), Some(&followed_live.key));
+
+        // Time can move while Sports is closed and the schedule is still cached.
+        store.close();
+        store.set_time(NOW + 3_800, interval(-600, 7_200), interval(-600, 21_600));
+        store.show(true);
+        assert_eq!(store.focus().event.as_ref(), Some(&next.key));
+    });
+}
+
+#[test]
+fn fresh_entry_waits_for_saved_team_order() {
+    let hooks = Hooks {
+        organization: None,
+        ..Hooks::default()
+    };
+    with_store(hooks, |store| {
+        let first = event("generated-juniper-live", -600, EventStatus::Live);
+        let first_team = first.participants[0].key.clone();
+        let second_team = TeamKey("generated-birch".into());
+        let mut second = event("generated-birch-live", -300, EventStatus::Live);
+        second.participants = vec![Team {
+            key: second_team.clone(),
+            name: "Birch".into(),
+            initials: "BI".into(),
+        }];
+        store.publish(Some(Snapshot {
+            events: vec![first.clone(), second.clone()],
+            follows: SportsFollows {
+                teams: [first_team.clone(), second_team.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        }));
+        assert_eq!(store.focus().event.as_ref(), Some(&first.key));
+        store.restore_organization(Some(BrowsePreferences {
+            team_order: vec![second_team, first_team],
+            ..BrowsePreferences::default()
+        }));
+        assert_eq!(store.focus().event.as_ref(), Some(&second.key));
+    });
 }
 
 #[test]
@@ -906,7 +997,7 @@ fn showing_one_score_reveals_that_game_only_until_the_viewer_leaves_sports() {
         store.control(SportsControl::Scores);
         assert_eq!(store.scores_for(&second.key), Scores::Visible);
         store.close();
-        store.show();
+        store.show(true);
         assert_eq!(store.scores(), Scores::Hidden, "every score hides again");
         assert_eq!(store.scores_for(&first.key), Scores::Hidden);
     });

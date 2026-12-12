@@ -276,17 +276,18 @@ pub(super) fn grid(
         let (generation, target) = store.pan_reset();
         let at = (focus.group.clone(), generation);
         let (group_changed, reset) = previous.with(|last| {
-            last.replace(at).map_or((true, false), |(group, prior)| {
-                (group != focus.group, prior != generation)
-            })
+            last.replace(at)
+                .map_or((true, target == Some(focus.anchor)), |(group, prior)| {
+                    (group != focus.group, prior != generation)
+                })
         });
         untracked(|| {
             let now = projection.with(|p| p.offset(store.now()));
-            let anchor = if group_changed {
-                now.or(position)
-            } else if reset {
+            let anchor = if reset {
                 let target = target.and_then(|at| projection.with(|p| p.offset(at)));
                 target.or(now).or(position)
+            } else if group_changed {
+                now.or(position)
             } else {
                 position.or(now)
             };

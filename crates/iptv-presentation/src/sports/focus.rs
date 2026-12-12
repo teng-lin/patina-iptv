@@ -1,5 +1,6 @@
 use iptv_core::sports::identity::EventLinks;
-use iptv_core::sports::{Event, EventKey, Interval};
+use iptv_core::sports::{Event, EventKey, EventStatus, Interval, TeamKey};
+use std::collections::BTreeSet;
 
 use crate::guide::Move;
 
@@ -45,6 +46,42 @@ impl Focus {
                 self.anchor = interval.start();
             }
         }
+    }
+
+    /// On entry, select the first eligible followed row in display order.
+    pub fn select_followed(
+        &mut self,
+        rows: &[Row<'_>],
+        followed: &BTreeSet<TeamKey>,
+        now: i64,
+    ) -> bool {
+        for row in rows {
+            if !matches!(&row.key, RowKey::Team(team) if followed.contains(team)) {
+                continue;
+            }
+            let playable_times = row.events.iter().copied().filter_map(|event| {
+                if matches!(
+                    event.status,
+                    EventStatus::Final | EventStatus::Postponed | EventStatus::Canceled
+                ) {
+                    return None;
+                }
+                Some((event, event.interval?))
+            });
+            let live_or_next = playable_times
+                .filter(|(_, interval)| interval.end() > now)
+                .min_by_key(|(_, interval)| interval.start());
+            if let Some((event, interval)) = live_or_next {
+                self.select(row, event);
+                self.anchor = now.max(interval.start());
+                return true;
+            }
+            if row.is_bye() {
+                self.select_row(row);
+                return true;
+            }
+        }
+        false
     }
 
     /// Retains the event in its original row when possible. If the event disappears,

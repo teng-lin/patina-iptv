@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use iptv_core::tracks::Kind as Track;
+use iptv_nav::{Action, Press, RemoteKey};
 use iptv_presentation::panels::{CONTROLS, Control, Panels, Pick, Shown};
 use iptv_presentation::playback_health::Phase;
 use iptv_presentation::player_info::StreamFormat;
@@ -32,6 +33,17 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
         PanelsHooks {
             mode: Rc::new(move || crate::root::chrome::mode(owner)),
             keys_shown: Rc::new(move || crate::root::chrome::keys_shown(owner)),
+            live_games_hold: Rc::new(move || {
+                crate::root::shared::settings_version(owner);
+                crate::root::player::playback(owner) == Playback::Live
+                    && crate::root::player::playing(owner).is_some()
+                    && crate::shell::keymap::strip_offered()
+                    && crate::shell::keymap::keymap().resolve(
+                        crate::shell::input::context(&owner),
+                        RemoteKey::Ok,
+                        Press::Long,
+                    ) == Some(Action::ShowRecent)
+            }),
             any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
             seek_keys_choice: Rc::new(move || {
                 crate::root::shared::settings_version(owner);

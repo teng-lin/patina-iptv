@@ -421,10 +421,13 @@ fn where_line(game: &GameOnScreen) -> String {
     format!("{} · {} · {sure}", state_word(game), game.channel)
 }
 
-/// The remote's hint under a game's banner: OK opens the play bar with
-/// Live games; after a switch, Right returns to the game before.
-fn hint(game: &GameOnScreen) -> String {
-    let ok = crate::kit::i18n::tr("OK: play bar, with Live games");
+/// The remote's shortcut to Live games and, after a switch, the previous game.
+fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
+    let ok = if live_games_hold {
+        crate::kit::i18n::tr("Hold OK for Live games")
+    } else {
+        crate::kit::i18n::tr("OK: play bar, with Live games")
+    };
     match &game.back_to {
         Some(back) => format!(
             "{ok} · {}",
@@ -472,14 +475,21 @@ fn game_view(
         )
         .child(time_line(store, kit))
         .child(when(
-            move || keys_shown(),
+            move || crate::kit::scale::tv() || keys_shown(),
             move || {
-                text(read(hint))
-                    .test_id("player-banner-hint")
-                    .number_of_lines(1)
-                    // Hints read from across the room: 16 points at least.
-                    .text_size(px(OSD_TEXT))
-                    .text_color(secondary())
+                let live_games_hold = store.hooks().live_games_hold;
+                text(move || {
+                    game.with(|g| {
+                        g.as_ref()
+                            .map(|g| hint(g, live_games_hold()))
+                            .unwrap_or_default()
+                    })
+                })
+                .test_id("player-banner-hint")
+                .number_of_lines(1)
+                // Hints read from across the room: 16 points at least.
+                .text_size(px(OSD_TEXT))
+                .text_color(secondary())
             },
         ))
 }

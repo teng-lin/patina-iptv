@@ -222,7 +222,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
         snapshot.follows.teams = [harbor.key].into();
     }
     store.publish(Some(snapshot));
-    store.show();
+    store.show(true);
     if matches!(state, State::SportsScores) {
         store.control(SportsControl::Scores);
     }

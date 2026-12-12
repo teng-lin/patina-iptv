@@ -530,10 +530,7 @@ mod tests {
             layer_accessibility_hidden: Rc::new(|| false),
             back_destination: Rc::new(|| BackDestination::Guide),
             hide_panels: Rc::new(|| {}),
-            layout: Rc::new(|| Layout {
-                row: Vec::new(),
-                more: Vec::new(),
-            }),
+            layout: Rc::new(Layout::default),
             show_timeline: Rc::new(|| false),
             control_shown: Rc::new(|_| false),
             control_enabled: Rc::new(|_| false),

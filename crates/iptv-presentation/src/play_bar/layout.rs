@@ -216,6 +216,8 @@ impl Input {
 pub struct Measures {
     /// A button's side.
     pub button: f32,
+    /// Extra width for the written Live games label.
+    pub live_games_extra: f32,
     /// The volume slider's width.
     pub volume: f32,
     /// The gap between buttons of one group.
@@ -225,11 +227,11 @@ pub struct Measures {
 }
 
 impl Measures {
-    fn control(&self, control: Control) -> f32 {
-        if control == Control::Volume {
-            self.volume
-        } else {
-            self.button
+    pub fn control(&self, control: Control) -> f32 {
+        match control {
+            Control::Volume => self.volume,
+            Control::LiveGames => self.button + self.live_games_extra,
+            _ => self.button,
         }
     }
 
@@ -319,6 +321,8 @@ impl Measures {
 pub struct Arrangement {
     pub row: Vec<Control>,
     pub more: Vec<Control>,
+    /// Whether Live games in the row has a written label.
+    pub label_live_games: bool,
 }
 
 fn in_bar_order(mut controls: Vec<Control>) -> Vec<Control> {
@@ -366,6 +370,8 @@ pub fn arrange(
     );
     if measures.row(&offered) <= available {
         return Arrangement {
+            label_live_games: measures.live_games_extra > 0.0
+                && offered.contains(&Control::LiveGames),
             row: offered,
             more: Vec::new(),
         };
@@ -417,6 +423,7 @@ pub fn arrange(
         .filter(|c| !row.contains(c) && *c != Control::AirPlay)
         .collect();
     Arrangement {
+        label_live_games: measures.live_games_extra > 0.0 && row.contains(&Control::LiveGames),
         row: in_bar_order(row),
         more,
     }
@@ -429,6 +436,7 @@ mod tests {
 
     const TOUCH: Measures = Measures {
         button: 44.0,
+        live_games_extra: 0.0,
         volume: 96.0,
         button_gap: 2.0,
         group_gap: 6.0,
