@@ -361,7 +361,14 @@ impl SportsSnapshot {
             })
             .collect();
         keys.extend(self.events.iter().filter_map(|event| {
-            (self.complete_fixture_leagues().contains(&event.league)
+            (self
+                .complete_fixture_windows()
+                .get(&event.league)
+                .is_some_and(|covered| {
+                    event
+                        .interval
+                        .is_some_and(|game| covered.contains(game.start()))
+                })
                 && self.fixture_event_keys().contains(&event.key))
             .then_some(&event.key)
         }));

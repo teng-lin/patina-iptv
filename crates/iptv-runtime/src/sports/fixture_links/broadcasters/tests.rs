@@ -51,6 +51,7 @@ fn observed(records: Vec<fixtures::FixtureRecord>) -> fixtures::Observations {
         fixtures::FixtureSnapshot {
             records,
             coverage: fixtures::FixtureCoverage::Partial,
+            covered_interval: None,
             observed_at: Some(1_000),
         },
     )])

@@ -2,7 +2,7 @@
 
 use iptv_core::sports::{EventKey, LeagueKey, TeamKey};
 
-use super::GroupKey;
+use super::{Absence, GroupKey};
 use crate::menu::Row;
 
 /// The subject of a Sports panel. The Sports hub supplies its rows; the
@@ -14,8 +14,8 @@ pub enum Panel {
         event: EventKey,
         team: Option<TeamKey>,
     },
-    /// A team without a game this week.
-    Bye(TeamKey),
+    /// A team with a certified absence in the displayed window.
+    Absence(Absence),
     /// The question before removing a team or a league from Favorites.
     Unfollow(Follow),
     /// A group's options in the groups column.

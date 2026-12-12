@@ -6,6 +6,7 @@ mod reminder_permission;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use futures_util::{StreamExt, stream};
+use iptv_core::sports::leagues::Schedule;
 use iptv_core::sports::reminders::Reminder;
 use iptv_core::sports::{EventKey, Interval, WatchOption, WatchStatus};
 use iptv_import::CancelToken;
@@ -125,7 +126,7 @@ fn open_hub(ui: Owner, focus_followed: bool) {
 
 fn sync_entry_time(store: SportsStore, now: i64) {
     if !store.is_open()
-        && let Some((today, window)) = crate::kit::clock::sports_windows(now)
+        && let Some((today, window)) = crate::kit::clock::sports_windows(now, Schedule::overview())
     {
         batch(|| store.set_time(now, today, window));
     }
@@ -180,7 +181,7 @@ pub(crate) fn open_reminder(ui: Owner, snapshot: SportsSnapshot, event: &EventKe
         return;
     };
     let now = crate::kit::clock::wall_unix();
-    let Some((today, window)) = crate::kit::clock::sports_windows(now) else {
+    let Some((today, window)) = crate::kit::clock::sports_windows(now, Schedule::overview()) else {
         return;
     };
     store.set_time(now, today, window);
@@ -288,7 +289,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let reminder_revision = stored(0_u64);
     let cancel = Rc::new(RefCell::new(None::<CancelToken>));
     let now = now_unix();
-    let (today, window) = crate::kit::clock::sports_windows(now)?;
+    let (today, window) = crate::kit::clock::sports_windows(now, Schedule::overview())?;
     let follows_runtime = Rc::clone(&runtime);
     let organization_runtime = Rc::clone(&runtime);
     let guide_runtime = Rc::clone(&runtime);
@@ -702,7 +703,10 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
         } else {
             now_unix()
         };
-        let Some((today, window)) = crate::kit::clock::sports_windows(now) else {
+        // Keep the request envelope shared with reminder revalidation. The store
+        // applies each league's display and next-game horizons within it.
+        let Some((today, window)) = crate::kit::clock::sports_windows(now, Schedule::overview())
+        else {
             return;
         };
         let token = CancelToken::new();
@@ -836,7 +840,7 @@ fn publish_snapshot(
         links: snapshot.links.clone(),
         options,
         guide: snapshot.coverage,
-        complete_fixture_leagues: snapshot.complete_fixture_leagues().clone(),
+        complete_fixture_windows: snapshot.complete_fixture_windows().clone(),
         fixture_leagues: runtime
             .sports_fixture_windows(window)
             .into_iter()
@@ -861,11 +865,11 @@ fn publish_snapshot(
         follows: snapshot.follows.clone(),
         directory: iptv_core::sports::leagues::LEAGUES
             .iter()
-            .map(|league| iptv_core::sports::LeagueKey(league.key.to_owned()))
-            .filter(|league| iptv_runtime::sports::league_enabled(&league.0))
+            .filter(|league| iptv_runtime::sports::league_enabled(league.key))
             .map(|league| {
-                let teams = iptv_runtime::sports::listed_teams(&league);
-                (league, teams)
+                let key = iptv_core::sports::LeagueKey(league.key.to_owned());
+                let teams = iptv_runtime::sports::listed_teams(&key, league.schedule.empty_rows);
+                (key, teams)
             })
             .filter(|(_, teams)| !teams.is_empty())
             .collect(),

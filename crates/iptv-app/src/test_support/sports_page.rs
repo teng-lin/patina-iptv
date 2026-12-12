@@ -33,8 +33,11 @@ const NOW: i64 = 1_796_857_200;
 pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl IntoElement {
     use super::State;
 
-    let league = LeagueKey("nba".to_owned());
-    let window = interval(NOW - 90 * 60, NOW + 3 * DAY + 4 * HOUR);
+    let bye = matches!(state, State::SportsBye);
+    let league = LeagueKey(if bye { "nfl" } else { "nba" }.to_owned());
+    let team = |value| team(&league, value);
+    let days = if bye { 9 } else { 3 };
+    let window = interval(NOW - 90 * 60, NOW + days * DAY + 4 * HOUR);
     let today = interval(NOW - HOUR, NOW + 6 * HOUR);
     let owner = Owner::current();
     let sports = stored(None::<SportsStore>);
@@ -121,7 +124,7 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     ];
     let mut snapshot = Snapshot {
         guide: GuideCoverage::Complete,
-        complete_fixture_leagues: [league.clone()].into(),
+        complete_fixture_windows: [(league.clone(), window)].into(),
         ..Snapshot::default()
     };
     let rematch = matches!(state, State::SportsOverlap).then_some((
@@ -179,11 +182,11 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
             status: EventStatus::Live,
         }));
     }
-    if matches!(state, State::SportsBye) {
+    if bye {
         // A saved team with no game this week, and its next game after it.
         let harbor = team(("Harbor City", "HC"));
         let key = EventKey("harbor-bayview".to_owned());
-        let kickoff = interval(NOW + 5 * DAY, NOW + 5 * DAY + 3 * HOUR);
+        let kickoff = interval(NOW + 8 * DAY, NOW + 8 * DAY + 3 * HOUR);
         snapshot.events.push(Event {
             key: key.clone(),
             league: league.clone(),
@@ -226,9 +229,10 @@ pub(super) fn mount(kit: Kit, touch: TouchHook, state: super::State) -> impl Int
     if matches!(state, State::SportsScores) {
         store.control(SportsControl::Scores);
     }
+    let northport = team(("Northport", "NP"));
     store.select_group(GroupKey::League(league));
     store.focus_event(
-        Some(&RowKey::Team(TeamKey("nba/northport".to_owned()))),
+        Some(&RowKey::Team(northport.key)),
         &EventKey("northport-lake".to_owned()),
     );
     if matches!(state, State::SportsDetails) {
@@ -324,9 +328,15 @@ fn interval(start: i64, end: i64) -> Interval {
     Interval::new(start, end).expect("fixed fixture schedule is ordered")
 }
 
-fn team((name, initials): (&str, &str)) -> Team {
+fn team(league: &LeagueKey, (name, initials): (&str, &str)) -> Team {
+    let name_key = name.to_lowercase();
+    let key = if league.0 == "nfl" {
+        format!("nfl:{}", name_key.replace(' ', "-"))
+    } else {
+        format!("{}/{name_key}", league.0)
+    };
     Team {
-        key: TeamKey(format!("nba/{}", name.to_lowercase())),
+        key: TeamKey(key),
         name: name.to_owned(),
         initials: initials.to_owned(),
     }

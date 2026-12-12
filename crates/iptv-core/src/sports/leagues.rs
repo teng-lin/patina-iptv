@@ -187,6 +187,61 @@ impl TeamRoster {
     }
 }
 
+/// Roster scope for rows without a game in the displayed range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyRows {
+    /// Keep covered empty rows for the whole roster in the league tab.
+    AllTeams,
+    /// Keep covered empty rows for followed teams.
+    FollowedTeams,
+    /// Show rows only for teams with a game.
+    ScheduledTeams,
+}
+
+/// Local-day horizons and empty-row policy for Sports browsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    /// Fixed 24-hour days to display after the end of local today.
+    pub displayed_days_after_today: u16,
+    /// The local midnight ending the request, in days from today's start.
+    pub look_ahead_days_from_today: u16,
+    /// Teams eligible for a certified empty row.
+    pub empty_rows: EmptyRows,
+}
+
+impl Schedule {
+    /// Compatibility horizons for league discovery and unknown league keys.
+    pub const DEFAULT: Self = Self {
+        displayed_days_after_today: 6,
+        look_ahead_days_from_today: 13,
+        empty_rows: EmptyRows::ScheduledTeams,
+    };
+
+    /// The league's browsing policy, with shared horizons for unknown leagues.
+    pub fn for_league(key: &str) -> Self {
+        league(key).map_or(Self::DEFAULT, |league| league.schedule)
+    }
+
+    /// The shared envelope for groups that can show multiple hub leagues.
+    pub fn overview() -> Self {
+        LEAGUES
+            .iter()
+            .filter(|league| league.hub != HubScope::Disabled)
+            .fold(Self::DEFAULT, |envelope, league| Self {
+                displayed_days_after_today: envelope
+                    .displayed_days_after_today
+                    .max(league.schedule.displayed_days_after_today),
+                look_ahead_days_from_today: envelope
+                    .look_ahead_days_from_today
+                    .max(league.schedule.look_ahead_days_from_today),
+                ..envelope
+            })
+    }
+
+    /// The technical ceiling shared by the request builder and fixture cache.
+    pub const MAX_QUERY_SECONDS: i64 = 14 * 86_400;
+}
+
 /// Stable league metadata. Display surfaces translate league names separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct League {
@@ -200,6 +255,8 @@ pub struct League {
     pub espn: Option<EspnLeague>,
     /// Whether the hub admits this league and discovers it in an overview.
     pub hub: HubScope,
+    /// Display, fixture look-ahead and roster-row settings.
+    pub schedule: Schedule,
     /// Scheduled extent when no more specific extent can be presented.
     pub typical_minutes: i64,
     /// Expected schedule structure.
@@ -251,6 +308,7 @@ pub const LEAGUES: &[League] = &[
             ..espn("basketball", "nba", true)
         }),
         hub: HubScope::DefaultOverview,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 135,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
@@ -273,6 +331,10 @@ pub const LEAGUES: &[League] = &[
             ..espn("football", "nfl", true)
         }),
         hub: HubScope::DefaultOverview,
+        schedule: Schedule {
+            empty_rows: EmptyRows::AllTeams,
+            ..Schedule::DEFAULT
+        },
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
@@ -295,6 +357,7 @@ pub const LEAGUES: &[League] = &[
         }),
         espn: Some(espn("baseball", "mlb", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["mlb", "major league baseball"]),
@@ -308,6 +371,7 @@ pub const LEAGUES: &[League] = &[
             ..espn("football", "college-football", true)
         }),
         hub: HubScope::OnDemand,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 180,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -334,6 +398,7 @@ pub const LEAGUES: &[League] = &[
         }),
         espn: Some(espn("hockey", "nhl", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["nhl", "national hockey league"]),
@@ -344,6 +409,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "eng.1", true)),
         hub: HubScope::OnDemand,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -358,6 +424,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "uefa.champions", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -371,6 +438,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "fifa.world", false)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -389,6 +457,7 @@ pub const LEAGUES: &[League] = &[
             ..espn("basketball", "mens-college-basketball", true)
         }),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -413,6 +482,7 @@ pub const LEAGUES: &[League] = &[
             ..espn("basketball", "womens-college-basketball", true)
         }),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -432,6 +502,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "uefa.europa", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -445,6 +516,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "uefa.europa.conf", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -462,6 +534,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("hockey", "mens-college-hockey", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 150,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -481,6 +554,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "eng.2", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -498,6 +572,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "esp.1", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -511,6 +586,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "fra.1", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -524,6 +600,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "ger.1", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -537,6 +614,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("soccer", "ita.1", true)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
@@ -550,6 +628,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: None,
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&["soccer", "association football"]),
@@ -560,6 +639,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("golf", "pga", false)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 240,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["pga tour", "pga golf", "pga"]),
@@ -570,6 +650,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("racing", "f1", false)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::Race,
         matchup: MatchupProfile::compatibility(&["formula 1", "formula one", "f1"]),
@@ -580,6 +661,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("tennis", "atp", false)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["atp tour", "atp tennis", "atp"]),
@@ -590,6 +672,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: Some(espn("tennis", "wta", false)),
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::Draw,
         matchup: MatchupProfile::compatibility(&["wta tour", "wta tennis", "wta"]),
@@ -600,6 +683,7 @@ pub const LEAGUES: &[League] = &[
         roster: None,
         espn: None,
         hub: HubScope::Disabled,
+        schedule: Schedule::DEFAULT,
         typical_minutes: 120,
         shape: EventShape::Tournament,
         matchup: MatchupProfile::compatibility(&["olympic games", "olympics"]),

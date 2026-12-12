@@ -80,7 +80,8 @@ fn with_store(hooks: Hooks, exercise: impl FnOnce(SportsStore)) {
 #[test]
 fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
     with_store(Hooks::default(), |store| {
-        let live = event("generated-live", -300, EventStatus::Live);
+        let mut live = event("generated-live", -300, EventStatus::Live);
+        live.league = LeagueKey("nfl".into());
         let mut finished = event("generated-final", -3_800, EventStatus::Final);
         let team = Team {
             key: TeamKey("generated-cedar".into()),
@@ -91,7 +92,7 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         let league = live.league.clone();
         let mut snapshot = Snapshot {
             events: vec![live.clone()],
-            complete_fixture_leagues: [league.clone()].into(),
+            complete_fixture_windows: [(league.clone(), store.window())].into(),
             directory: [(league, vec![team.clone()])].into(),
             follows: SportsFollows {
                 teams: [team.key.clone()].into(),
@@ -104,8 +105,10 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
         assert!(store.focus().event.is_none());
 
         // When the same team has a game tomorrow, enter its row in Following.
+        finished.league = live.league.clone();
         finished.participants = vec![team.clone()];
         let mut next = event("generated-next", 8_000, EventStatus::Scheduled);
+        next.league = live.league.clone();
         next.participants = vec![team.clone()];
         snapshot.events.extend([finished, next.clone()]);
         store.close();
@@ -118,6 +121,7 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
 
         // A live game on that row takes precedence over the next kickoff.
         let mut followed_live = event("generated-followed-live", -450, EventStatus::Live);
+        followed_live.league = live.league;
         followed_live.participants = vec![team];
         snapshot.events.push(followed_live.clone());
         store.close();
@@ -255,7 +259,7 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
                 options: vec![airing],
                 guide: GuideCoverage::Complete,
                 fixture_status: FixtureCoverage::Complete,
-                complete_fixture_leagues: BTreeSet::from([live.league.clone()]),
+                complete_fixture_windows: [(live.league.clone(), store.window())].into(),
                 fixture_events: BTreeSet::from([live.key.clone(), next.key.clone()]),
                 reminder_events: BTreeSet::from([next.key.clone()]),
                 ..Snapshot::default()
@@ -272,7 +276,7 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             assert!(store.schedule_only(&live.key));
             assert_eq!(store.snapshot().guide, GuideCoverage::Stale);
             assert_eq!(store.snapshot().fixture_status, FixtureCoverage::Stale);
-            assert!(store.snapshot().complete_fixture_leagues.is_empty());
+            assert!(store.snapshot().complete_fixture_windows.is_empty());
             assert_eq!(
                 store.choices(&live.key)[0].option.status,
                 WatchStatus::Stale
@@ -1109,12 +1113,13 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
             ..Hooks::default()
         },
         |store| {
-            let league = LeagueKey("generated-league".into());
-            let next = event("next", 4_000, EventStatus::Scheduled);
+            let league = LeagueKey("nfl".into());
+            let mut next = event("next", 4_000, EventStatus::Scheduled);
+            next.league = league.clone();
             let birch = team("birch", "Birch");
             store.publish(Some(Snapshot {
                 events: vec![next.clone()],
-                complete_fixture_leagues: [league.clone()].into(),
+                complete_fixture_windows: [(league.clone(), store.window())].into(),
                 directory: [(
                     league.clone(),
                     vec![team("juniper", "Juniper"), birch.clone()],
@@ -1123,9 +1128,12 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
                 ..Snapshot::default()
             }));
             let group = GroupKey::League(league.clone());
-            assert_eq!(store.byes(&group), std::slice::from_ref(&birch));
+            let absences = store.absences(&group);
+            assert_eq!(absences.len(), 1);
+            assert_eq!(absences[0].team, birch);
+            let panel = Panel::Absence(absences[0].clone());
             assert!(
-                store.byes(&GroupKey::Today).is_empty(),
+                store.absences(&GroupKey::Today).is_empty(),
                 "Today lists only the fan's own teams on a bye"
             );
             store.select_group(group.clone());
@@ -1137,8 +1145,8 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
             );
             assert_eq!(store.focus().event, None);
             store.key(Action::Select);
-            assert_eq!(*panels.borrow(), [Panel::Bye(birch.key.clone())]);
-            let lines = panel_lines(store, &Panel::Bye(birch.key.clone()));
+            assert_eq!(panels.borrow().as_slice(), std::slice::from_ref(&panel));
+            let lines = panel_lines(store, &panel);
             assert!(
                 lines
                     .iter()
@@ -1149,7 +1157,7 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
             // The fan's own team on a bye keeps its row in Today too, first.
             store.publish(Some(Snapshot {
                 events: vec![next.clone()],
-                complete_fixture_leagues: [league.clone()].into(),
+                complete_fixture_windows: [(league.clone(), store.window())].into(),
                 directory: [(
                     league.clone(),
                     vec![team("juniper", "Juniper"), birch.clone()],
@@ -1161,10 +1169,10 @@ fn a_directory_team_with_no_game_this_week_keeps_a_bye_row_last_that_opens_its_p
                 },
                 ..Snapshot::default()
             }));
-            assert_eq!(store.byes(&GroupKey::Today), std::slice::from_ref(&birch));
+            assert_eq!(store.absences(&GroupKey::Today), absences);
             let events = store.group_events(&GroupKey::Today);
-            let byes = store.byes(&GroupKey::Today);
-            let rows = store.rows(&events, &byes);
+            let absences = store.absences(&GroupKey::Today);
+            let rows = store.rows(&events, &absences);
             assert_eq!(
                 rows.first().map(|row| row.key.clone()),
                 Some(iptv_presentation::sports::RowKey::Team(birch.key.clone())),
@@ -1188,7 +1196,7 @@ fn bye_rows_use_scoped_roster_keys_for_fixture_participants() {
         basketball.participants = vec![team("nba:northport", "Northport")];
         store.publish(Some(Snapshot {
             events: vec![football, basketball],
-            complete_fixture_leagues: [league.clone()].into(),
+            complete_fixture_windows: [(league.clone(), store.window())].into(),
             directory: [(league, vec![ridgefield.clone(), northport.clone()])].into(),
             follows: SportsFollows {
                 teams: [ridgefield.key.clone(), northport.key.clone()].into(),
@@ -1196,7 +1204,12 @@ fn bye_rows_use_scoped_roster_keys_for_fixture_participants() {
             },
             ..Snapshot::default()
         }));
-        assert_eq!(store.byes(&GroupKey::Today), [northport]);
+        let teams: Vec<_> = store
+            .absences(&GroupKey::Today)
+            .into_iter()
+            .map(|absence| absence.team)
+            .collect();
+        assert_eq!(teams, [northport]);
     });
 }
 
@@ -1208,15 +1221,21 @@ fn the_next_game_of_a_team_on_a_bye_puts_its_reminder_first() {
             ..Hooks::default()
         },
         |store| {
-            let next = event("next", 4_000, EventStatus::Scheduled);
+            let league = LeagueKey("nfl".into());
+            let mut next = event("next", 8 * 86_400, EventStatus::Scheduled);
+            next.league = league.clone();
+            let window = interval(-600, 10 * 86_400);
+            store.set_time(NOW, interval(-600, 7_200), window);
             store.publish(Some(Snapshot {
                 events: vec![next.clone()],
                 options: vec![choice(&next, "Generated Local 7")],
                 reminder_events: BTreeSet::from([next.key.clone()]),
+                complete_fixture_windows: [(league.clone(), window)].into(),
+                directory: [(league.clone(), next.participants.clone())].into(),
                 ..Snapshot::default()
             }));
-            let juniper = TeamKey("juniper".into());
-            let lines = panel_lines(store, &Panel::Bye(juniper));
+            let absence = store.absences(&GroupKey::League(league)).remove(0);
+            let lines = panel_lines(store, &Panel::Absence(absence));
             assert_eq!(first_action(&lines), "Remind me 10 minutes before kickoff");
             assert!(
                 lines
@@ -1227,4 +1246,174 @@ fn the_next_game_of_a_team_on_a_bye_puts_its_reminder_first() {
             );
         },
     );
+}
+
+#[test]
+fn a_covered_nba_empty_row_uses_the_generic_label() {
+    use iptv_core::sports::leagues::{EmptyRows, Schedule};
+    use iptv_presentation::sports::AbsenceReason;
+
+    with_store(Hooks::default(), |store| {
+        let nba = LeagueKey("nba".into());
+        let schedule = Schedule {
+            empty_rows: EmptyRows::FollowedTeams,
+            ..Schedule::for_league(&nba.0)
+        };
+        let roster = iptv_runtime::sports::listed_teams(&nba, schedule.empty_rows);
+        let followed = roster
+            .iter()
+            .find(|team| team.key.0 == "nba:northport")
+            .unwrap()
+            .clone();
+        let mut unrelated = event("other-league-game", 4_000, EventStatus::Scheduled);
+        unrelated.league = LeagueKey("nfl".into());
+        unrelated.participants = vec![team("nfl:northport", "Northport")];
+        store.publish(Some(Snapshot {
+            events: vec![unrelated],
+            complete_fixture_windows: [(nba.clone(), store.window())].into(),
+            directory: [(nba.clone(), roster)].into(),
+            follows: SportsFollows {
+                teams: [followed.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        }));
+        let group = GroupKey::League(nba.clone());
+        assert!(
+            store.absences(&group).is_empty(),
+            "NBA defaults to scheduled rows"
+        );
+        let absences = store.league_absences(&group, &nba, schedule);
+        let rows = store.rows(&[], &absences);
+        assert_eq!(rows.len(), 1);
+        let absence = rows[0].absence.unwrap();
+        assert_eq!(absence.team, followed);
+        assert_eq!(absence.reason, AbsenceReason::NoGame);
+        assert_eq!(
+            store.absence_text(absence),
+            "No games scheduled in this window"
+        );
+        let panel = store.panel_rows(&Panel::Absence(absence.clone())).unwrap();
+        assert_eq!(panel.kicker, "NBA · No games scheduled in this window");
+    });
+}
+
+#[test]
+fn a_partial_or_short_schedule_window_makes_no_absence_claim() {
+    with_store(Hooks::default(), |store| {
+        let nfl = LeagueKey("nfl".into());
+        let group = GroupKey::League(nfl.clone());
+        let mut snapshot = Snapshot {
+            fixture_status: FixtureCoverage::Partial,
+            directory: [(nfl.clone(), vec![team("nfl:juniper", "Juniper")])].into(),
+            ..Snapshot::default()
+        };
+        store.publish(Some(snapshot.clone()));
+        assert!(store.absences(&group).is_empty(), "partial");
+
+        snapshot
+            .complete_fixture_windows
+            .insert(nfl.clone(), interval(-600, 21_599));
+        store.publish(Some(snapshot.clone()));
+        assert!(
+            store.absences(&group).is_empty(),
+            "complete for a shorter interval"
+        );
+
+        snapshot
+            .complete_fixture_windows
+            .insert(nfl.clone(), store.window());
+        store.publish(Some(snapshot.clone()));
+        let absence = store.absences(&group).remove(0);
+        let panel = Panel::Absence(absence.clone());
+        assert!(store.panel_rows(&panel).is_some());
+
+        for status in [
+            EventStatus::Final,
+            EventStatus::Postponed,
+            EventStatus::Scheduled,
+        ] {
+            let mut game = event("observed-game", 4_000, status);
+            game.league = nfl.clone();
+            game.participants = vec![absence.team.clone()];
+            if status == EventStatus::Scheduled {
+                game.interval = None;
+            }
+            store.publish(Some(Snapshot {
+                events: vec![game],
+                ..snapshot.clone()
+            }));
+            assert!(store.absences(&group).is_empty(), "{status:?}");
+            assert!(store.panel_rows(&panel).is_none(), "{status:?}");
+        }
+
+        snapshot.complete_fixture_windows.clear();
+        store.publish(Some(snapshot));
+        assert!(store.panel_rows(&panel).is_none(), "coverage was withdrawn");
+    });
+}
+
+#[test]
+fn next_game_look_ahead_excludes_its_end_and_other_leagues() {
+    use iptv_core::sports::leagues::Schedule;
+
+    with_store(Hooks::default(), |store| {
+        let nfl = LeagueKey("nfl".into());
+        let group = GroupKey::League(nfl.clone());
+        let northport = team("nfl:northport", "Northport");
+        let schedule = Schedule::for_league(&nfl.0);
+        let (today, request) = crate::kit::clock::sports_windows(NOW, schedule).unwrap();
+        let end = request.end() - NOW;
+        let wider = Interval::new(request.start(), request.end() + 86_400).unwrap();
+        store.set_time(NOW, today, wider);
+        let game = |id, league, opponent, start| {
+            let mut game = event(id, start, EventStatus::Scheduled);
+            game.league = league;
+            game.participants = vec![northport.clone(), team(opponent, opponent)];
+            game
+        };
+        let mut near = game("near", nfl.clone(), "Cedar", 8 * 86_400);
+        near.participants[0] = team("fixture:espn:football:nfl:generated", "Northport");
+        let at_end = game("at-bound", nfl.clone(), "Birch", end);
+        let different_league = game("other-league", LeagueKey("nba".into()), "Willow", 3_600);
+        assert!(store.displayed_window(schedule).end() < near.interval.unwrap().start());
+        let mut snapshot = Snapshot {
+            events: vec![near, different_league, at_end],
+            complete_fixture_windows: [(nfl.clone(), request)].into(),
+            directory: [(nfl, vec![northport])].into(),
+            ..Snapshot::default()
+        };
+        store.publish(Some(snapshot.clone()));
+        let absence = store.absences(&group).remove(0);
+        assert!(store.absence_text(&absence).ends_with("vs Cedar"));
+        snapshot.events.remove(0);
+        store.publish(Some(snapshot));
+        assert_eq!(
+            store.absence_text(&absence),
+            "Bye week",
+            "the lookup stops at its bound"
+        );
+    });
+}
+
+#[test]
+fn a_failed_refresh_retires_focused_absence_and_restores_game_focus() {
+    with_store(Hooks::default(), |store| {
+        let nfl = LeagueKey("nfl".into());
+        let birch = team("nfl:birch", "Birch");
+        let mut game = event("visible-game", 4_000, EventStatus::Scheduled);
+        game.league = nfl.clone();
+        store.publish(Some(Snapshot {
+            events: vec![game.clone()],
+            complete_fixture_windows: [(nfl.clone(), store.window())].into(),
+            directory: [(nfl.clone(), vec![birch.clone()])].into(),
+            ..Snapshot::default()
+        }));
+        store.select_group(GroupKey::League(nfl));
+        store.key(Action::MoveDown);
+        assert_eq!(store.focus().row, Some(super::RowKey::Team(birch.key)));
+        assert_eq!(store.focus().event, None);
+        store.publish(None);
+        assert_eq!(store.focus().event, Some(game.key));
+    });
 }

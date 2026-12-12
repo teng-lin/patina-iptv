@@ -23,13 +23,12 @@ pub use scoreboard::{ProviderTeam, ScoreboardMock, parse_scoreboard, parse_teams
 use super::SportsFollows;
 use crate::Runtime;
 use crate::network::NetFuture;
-use iptv_core::sports::leagues::{HubScope, league};
+use iptv_core::sports::leagues::{HubScope, Schedule, league};
 use iptv_core::sports::{BroadcastOffer, Event, FixtureRef, Interval, LeagueKey, TeamKey};
 use iptv_import::CancelToken;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-const MAX_WINDOW: i64 = 14 * 86_400;
 const MAX_RECORDS: usize = 512;
 const MAX_LEAGUES: usize = 18;
 pub(super) fn espn_league(key: &str) -> Option<&'static iptv_core::sports::leagues::League> {
@@ -60,7 +59,8 @@ impl FixtureWindow {
                 .0
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte));
-        (valid && interval.duration() <= MAX_WINDOW).then_some(Self { league, interval })
+        (valid && interval.duration() <= Schedule::MAX_QUERY_SECONDS)
+            .then_some(Self { league, interval })
     }
 
     /// The league whose independently normalized fixtures are requested.
@@ -214,6 +214,8 @@ pub struct FixtureSnapshot {
     pub records: Vec<FixtureRecord>,
     /// Coverage for this exact range.
     pub coverage: FixtureCoverage,
+    /// Exact request interval when fresh coverage has a trusted completeness witness.
+    pub covered_interval: Option<Interval>,
     /// Unix seconds of the most recent valid response.
     pub observed_at: Option<i64>,
 }
@@ -223,6 +225,7 @@ pub struct FixtureSnapshot {
 pub(super) struct Observations {
     pub records: Vec<FixtureRecord>,
     pub coverage: BTreeMap<LeagueKey, FixtureCoverage>,
+    pub complete_windows: BTreeMap<LeagueKey, Interval>,
     // Owner-validated proof can outlast display freshness, and a partial response
     // does not renew retained rows.
     pub fresh_authority: Option<BTreeSet<FixtureRef>>,
@@ -234,6 +237,14 @@ impl Observations {
     pub(super) fn collect(windows: impl IntoIterator<Item = (LeagueKey, FixtureSnapshot)>) -> Self {
         let mut observations = Self::default();
         for (league, snapshot) in windows {
+            if let Some(interval) = snapshot
+                .covered_interval
+                .filter(|_| snapshot.coverage == FixtureCoverage::Complete)
+            {
+                observations
+                    .complete_windows
+                    .insert(league.clone(), interval);
+            }
             observations.coverage.insert(league, snapshot.coverage);
             observations.records.extend(snapshot.records);
         }

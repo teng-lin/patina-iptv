@@ -1,7 +1,7 @@
 //! All rows use the same timeline coordinates and common guide chrome.
 
 use iptv_core::sports::{Event, EventKey, Interval, TeamKey};
-use iptv_presentation::sports::{Coverage, RowKey, Timeline};
+use iptv_presentation::sports::{Absence, AbsenceReason, Coverage, RowKey, Timeline};
 use nsh_core::prelude::*;
 
 use crate::kit::facts::{Kit, TouchHook};
@@ -38,8 +38,7 @@ struct TeamRow {
     initials: Option<String>,
     cells: Vec<Cell>,
     lanes: usize,
-    /// A team with no game in view: its bye week.
-    bye: bool,
+    absence: Option<Absence>,
     /// The nearest game before and after the visible hours (or too narrow
     /// to read), shown as a chip at that edge.
     chips: [Option<Event>; 2],
@@ -51,7 +50,7 @@ impl TeamRow {
     fn build(
         store: SportsStore,
         events: &[Event],
-        byes: &[iptv_core::sports::Team],
+        absences: &[Absence],
         shown: impl Fn(&Event) -> bool,
         middle: i64,
         viewport: Viewport,
@@ -59,10 +58,9 @@ impl TeamRow {
     ) -> Vec<Self> {
         let touch = crate::kit::ui_kit::touch_surface();
         store
-            .rows(events, byes)
+            .rows(events, absences)
             .into_iter()
             .map(|row| {
-                let bye = row.is_bye();
                 let (visible, hidden): (Vec<&Event>, Vec<&Event>) =
                     row.events.iter().copied().partition(|event| shown(event));
                 let before = hidden
@@ -111,7 +109,7 @@ impl TeamRow {
                     initials: row.team.map(|team| team.initials.clone()),
                     cells,
                     lanes,
-                    bye,
+                    absence: row.absence.cloned(),
                     chips: [before, after],
                 }
             })
@@ -228,7 +226,7 @@ pub(super) fn grid(
         })
     });
     let viewport = Viewport::new(projection, size);
-    let byes = computed(move || group.with(|group| store.byes(group)));
+    let absences = computed(move || group.with(|group| store.absences(group)));
     let rows = computed(move || {
         let width = viewport.width.get();
         let gap = size.of(look::CELL_GAP);
@@ -252,7 +250,7 @@ pub(super) fn grid(
                     seen > 0.0 && seen + 1.0 >= readable.min(whole)
                 })
         };
-        byes.with(|byes| TeamRow::build(store, &events, byes, shown, middle, viewport, size))
+        absences.with(|rows| TeamRow::build(store, &events, rows, shown, middle, viewport, size))
     });
     let list_ref = element_ref();
     let previous = stored(None);
@@ -573,11 +571,7 @@ fn team_row(
 ) -> View {
     let key = row.key.clone();
     let selected = computed(move || store.focus().row.as_ref() == Some(&key));
-    let (bye, chips, chip_row) = (row.bye, row.chips.clone(), row.key.clone());
-    let bye_team = match &row.key {
-        RowKey::Team(team) => Some(team.clone()),
-        _ => None,
-    };
+    let (chips, chip_row) = (row.chips.clone(), row.key.clone());
     let name = row.name;
     let team = stored(match &row.key {
         RowKey::Team(team) => Some(team.clone()),
@@ -682,7 +676,10 @@ fn team_row(
                         cell,
                     )
                 }))
-                .child(bye.then(|| bye_cell(store, kit, touch, size, selected, bye_team.clone())))
+                .child(
+                    row.absence
+                        .map(|absence| absence_cell(store, kit, touch, size, selected, absence)),
+                )
                 .child(has_chips.then(|| {
                     // On touch, chips occupy a separate lane when the row has games.
                     let [before, after] = chips;
@@ -737,29 +734,27 @@ fn cell_inset(size: Scale) -> f32 {
     ((lane_height(size) - cell_height(size)) / 2.0).floor()
 }
 
-/// A bye week's row: a transparent cell with an ink-alt outline saying
-/// so, and when the team plays next.
-fn bye_cell(
+/// An empty schedule cell with the reason and the next known game.
+fn absence_cell(
     store: SportsStore,
     kit: Kit,
     touch: TouchHook,
     size: Scale,
     row_selected: Memo<bool>,
-    team: Option<TeamKey>,
+    absence: Absence,
 ) -> View {
-    let team = stored(team);
+    let test_id = match absence.reason {
+        AbsenceReason::CertifiedBye => "sports-bye",
+        AbsenceReason::NoGame => "sports-absence",
+    };
+    let absence = stored(absence);
     let focused = computed(move || {
         row_selected.get() && store.focus().event.is_none() && matches!(store.pane(), Pane::Grid)
     });
-    let words = move || {
-        team.with(|team| {
-            team.as_ref()
-                .map_or_else(|| tr("Bye week").to_owned(), |team| store.bye_text(team))
-        })
-    };
+    let words = move || absence.with(|absence| store.absence_text(absence));
     let inset = move || px(cell_inset(size));
     view()
-        .test_id("sports-bye")
+        .test_id(test_id)
         .role(AccessibilityRole::Button)
         .label(words)
         .accessibility_state(move || AccessibilityState {
@@ -791,9 +786,8 @@ fn bye_cell(
         })
         .on_press(move || {
             touch.notify();
-            if let Some(team) = team.with(|team| team.clone()) {
-                store.activate_team(&team);
-            }
+            let team = absence.with(|absence| absence.team.key.clone());
+            store.activate_team(&team);
         })
         .child(
             text(words)

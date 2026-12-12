@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use iptv_core::sports::identity::EventLinks;
+use iptv_core::sports::leagues::{EmptyRows, Schedule};
 use iptv_core::sports::reminders::{Delivery, Reminder, ReminderKey};
 use iptv_core::sports::{
     BrowsePreferences, Event, EventKey, EventStatus, Interval, LeagueKey, Team, TeamKey,
@@ -15,7 +16,7 @@ use iptv_nav::Action;
 use iptv_presentation::{
     browse::RailItem,
     guide::Move,
-    sports::{self, Focus, GroupKey, Panel, RowKey, Scores},
+    sports::{self, Absence, AbsenceReason, Focus, GroupKey, Panel, RowKey, Scores},
 };
 use iptv_runtime::sports::SportsFollows;
 pub(crate) use iptv_runtime::sports::fixtures::FixtureCoverage;
@@ -44,14 +45,14 @@ pub(crate) struct Snapshot {
     pub links: EventLinks,
     pub options: Vec<Choice>,
     pub guide: GuideCoverage,
-    pub complete_fixture_leagues: BTreeSet<LeagueKey>,
+    pub complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     pub fixture_leagues: BTreeSet<LeagueKey>,
     pub fixture_status: FixtureCoverage,
     pub reminder_events: std::collections::BTreeSet<EventKey>,
     pub fixture_events: BTreeSet<EventKey>,
     pub fixture_labels: BTreeMap<EventKey, String>,
     pub follows: SportsFollows,
-    /// Every team of a league whose rows list each one (the NFL's 32).
+    /// Known roster teams for leagues that can display empty rows.
     pub directory: BTreeMap<LeagueKey, Vec<Team>>,
 }
 
@@ -62,7 +63,7 @@ impl Default for Snapshot {
             links: EventLinks::default(),
             options: Vec::new(),
             guide: GuideCoverage::Unknown,
-            complete_fixture_leagues: BTreeSet::new(),
+            complete_fixture_windows: BTreeMap::new(),
             fixture_leagues: BTreeSet::new(),
             fixture_status: FixtureCoverage::Unsupported,
             reminder_events: Default::default(),
@@ -586,11 +587,19 @@ impl SportsStore {
         });
     }
 
-    /// The hours the guide shows: yesterday through a week ahead. The
-    /// fetched window runs a week further so a bye week can name the next game.
+    /// The displayed interval for the active Sports group.
     pub(crate) fn window(self) -> Interval {
+        let schedule = match self.focus().group {
+            GroupKey::League(league) => Schedule::for_league(&league.0),
+            _ => Schedule::overview(),
+        };
+        self.displayed_window(schedule)
+    }
+
+    fn displayed_window(self, schedule: Schedule) -> Interval {
         let window = self.window.get();
-        let shown = self.today.get().end().saturating_add(6 * 86_400);
+        let days = i64::from(schedule.displayed_days_after_today);
+        let shown = self.today.get().end().saturating_add(days * 86_400);
         Interval::new(window.start(), window.end().min(shown)).unwrap_or(window)
     }
 
@@ -619,31 +628,31 @@ impl SportsStore {
     }
 
     pub(crate) fn publish(self, snapshot: Option<Snapshot>) {
-        self.loading.set(false);
-        self.failed.set(snapshot.is_none());
-        if let Some(snapshot) = snapshot {
-            batch(|| {
+        batch(|| {
+            self.loading.set(false);
+            self.failed.set(snapshot.is_none());
+            if let Some(snapshot) = snapshot {
                 self.snapshot.set(Rc::new(snapshot));
-                self.reconcile();
-            });
-        } else {
-            // Keep the last schedule visible while its choices lose authority.
-            self.snapshot.update(|current| {
-                let current = Rc::make_mut(current);
-                current.guide = GuideCoverage::Stale;
-                current.complete_fixture_leagues.clear();
-                current.reminder_events.clear();
-                if current.fixture_status == FixtureCoverage::Complete {
-                    current.fixture_status = FixtureCoverage::Stale;
-                }
-                for choice in &mut current.options {
-                    choice.start_over = false;
-                    if choice.option.status == WatchStatus::Confirmed {
-                        choice.option.status = WatchStatus::Stale;
+            } else {
+                // Keep the last schedule visible while its choices lose authority.
+                self.snapshot.update(|current| {
+                    let current = Rc::make_mut(current);
+                    current.guide = GuideCoverage::Stale;
+                    current.complete_fixture_windows.clear();
+                    current.reminder_events.clear();
+                    if current.fixture_status == FixtureCoverage::Complete {
+                        current.fixture_status = FixtureCoverage::Stale;
                     }
-                }
-            });
-        }
+                    for choice in &mut current.options {
+                        choice.start_over = false;
+                        if choice.option.status == WatchStatus::Confirmed {
+                            choice.option.status = WatchStatus::Stale;
+                        }
+                    }
+                });
+            }
+            self.reconcile();
+        });
     }
 
     pub(crate) fn snapshot(self) -> Rc<Snapshot> {
@@ -684,13 +693,15 @@ impl SportsStore {
         let today = self.today.get();
         let preferences = self.organization.get();
         let agenda = self.agenda.get();
-        let shown = self.window();
         snapshot
             .guide_events()
             .filter(|event| {
-                event
-                    .interval
-                    .is_none_or(|interval| interval.start() < shown.end())
+                event.interval.is_none_or(|interval| {
+                    interval.start()
+                        < self
+                            .displayed_window(Schedule::for_league(&event.league.0))
+                            .end()
+                })
             })
             .filter(|event| {
                 preferences.as_ref().is_none_or(|preferences| {
@@ -780,8 +791,8 @@ impl SportsStore {
             }
         }
         let focus = self.focus();
-        let byes = self.byes(&focus.group);
-        let mut containing = self.rows(&events, &byes).into_iter().filter(|row| {
+        let absences = self.absences(&focus.group);
+        let mut containing = self.rows(&events, &absences).into_iter().filter(|row| {
             row.events
                 .iter()
                 .any(|candidate| candidate.key == event.key)
@@ -816,9 +827,9 @@ impl SportsStore {
 
     fn focus_group(self, group: GroupKey, events: &[Event], anchor: i64) {
         self.entry_focus_pending.replace(false);
-        let byes = self.byes(&group);
+        let absences = self.absences(&group);
         let mut focus = Focus::new(group, anchor);
-        focus.reconcile(&self.rows(events, &byes));
+        focus.reconcile(&self.rows(events, &absences));
         self.focus.set(focus);
         self.panel.set(Pane::Grid);
     }
@@ -834,9 +845,9 @@ impl SportsStore {
                 .is_some_and(|event| self.select_event(&event, false));
         };
         let group = self.focus.get_untracked().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
+        let (events, absences) = (self.group_events(&group), self.absences(&group));
         if let Some(row) = self
-            .rows(&events, &byes)
+            .rows(&events, &absences)
             .into_iter()
             .find(|r| &r.key == row)
             && let Some(event) = row.events.iter().find(|event| &event.key == key)
@@ -861,9 +872,9 @@ impl SportsStore {
         let now = self.now.get_untracked();
         let group = GroupKey::Following;
         let events = self.group_events(&group);
-        let byes = self.byes(&group);
+        let absences = self.absences(&group);
         let mut focus = Focus::new(group, now);
-        if !focus.select_followed(&self.rows(&events, &byes), &snapshot.follows.teams, now) {
+        if !focus.select_followed(&self.rows(&events, &absences), &snapshot.follows.teams, now) {
             return false;
         }
         let today = self.today.get_untracked();
@@ -899,8 +910,8 @@ impl SportsStore {
             focus.anchor = group_anchor(&focus.group, &events, self.now.get_untracked());
         }
         let snapshot = self.snapshot();
-        let byes = self.byes(&focus.group);
-        focus.reconcile_with_links(&self.rows(&events, &byes), &snapshot.links);
+        let absences = self.absences(&focus.group);
+        focus.reconcile_with_links(&self.rows(&events, &absences), &snapshot.links);
         batch(|| {
             if reveal && focus.event.is_some() {
                 self.request_pan(None);
@@ -911,8 +922,8 @@ impl SportsStore {
 
     fn move_game(self, direction: Move) {
         let mut focus = self.focus.get_untracked();
-        let (events, byes) = (self.group_events(&focus.group), self.byes(&focus.group));
-        if focus.step(&self.rows(&events, &byes), direction) {
+        let (events, absences) = (self.group_events(&focus.group), self.absences(&focus.group));
+        if focus.step(&self.rows(&events, &absences), direction) {
             self.focus.set(focus);
         } else if direction == Move::Up {
             if let Some(control) = self.controls().into_iter().next() {
@@ -976,7 +987,7 @@ impl SportsStore {
 
     pub(crate) fn activate_focused(self) {
         let Some(event) = self.focus.get_untracked().event else {
-            self.open_bye();
+            self.open_absence();
             return;
         };
         let snapshot = self.snapshot();
@@ -1022,93 +1033,123 @@ impl SportsStore {
         open(Panel::Game { event, team });
     }
 
-    /// Opens the focused bye week's panel: the team's next game, with its
-    /// reminder first.
-    fn open_bye(self) {
-        let Some(RowKey::Team(team)) = self.focus.get_untracked().row else {
+    fn open_absence(self) {
+        let focus = self.focus.get_untracked();
+        let Some(RowKey::Team(team)) = focus.row else {
             return;
         };
-        let group = self.focus.get_untracked().group;
-        if !self.byes(&group).iter().any(|bye| bye.key == team) {
-            return;
+        if let Some(absence) = self
+            .absences(&focus.group)
+            .into_iter()
+            .find(|absence| absence.team.key == team)
+        {
+            self.hooks.with(|hooks| (hooks.cancel_play)());
+            let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
+            open(Panel::Absence(absence));
         }
-        self.hooks.with(|hooks| (hooks.cancel_play)());
-        let open = self.hooks.with(|hooks| Rc::clone(&hooks.open_panel));
-        open(Panel::Bye(team));
     }
 
-    /// A press on a bye week's row: focuses it and opens its panel.
-    fn press_bye(self, team: &TeamKey) {
+    fn press_absence(self, team: &TeamKey) {
         let group = self.focus.get_untracked().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
-        let key = RowKey::Team(team.clone());
-        if let Some(row) = self
-            .rows(&events, &byes)
-            .into_iter()
-            .find(|row| row.key == key)
-            && row.is_bye()
-        {
+        let events = self.group_events(&group);
+        let absences = self.absences(&group);
+        if let Some(row) = self.rows(&events, &absences).into_iter().find(|row| {
+            matches!(&row.key, RowKey::Team(key) if key == team) && row.absence.is_some()
+        }) {
             self.entry_focus_pending.replace(false);
             self.focus.update(|focus| focus.select_row(&row));
-            self.open_bye();
+            self.open_absence();
         }
     }
 
-    /// The teams of a group with no game this week, shown as bye weeks: a
-    /// league's whole directory, or (in Today and Favorites) the fan's own
-    /// teams, once that league's fixtures are complete, so a missing game
-    /// is a bye, not missing data.
-    pub(crate) fn byes(self, group: &GroupKey) -> Vec<Team> {
+    pub(crate) fn absences(self, group: &GroupKey) -> Vec<Absence> {
+        let snapshot = self.snapshot();
+        snapshot
+            .directory
+            .keys()
+            .flat_map(|league| self.league_absences(group, league, Schedule::for_league(&league.0)))
+            .collect()
+    }
+
+    fn league_absences(
+        self,
+        group: &GroupKey,
+        league: &LeagueKey,
+        schedule: Schedule,
+    ) -> Vec<Absence> {
+        let follows_only = match (group, schedule.empty_rows) {
+            (GroupKey::League(selected), EmptyRows::AllTeams) if selected == league => false,
+            (GroupKey::League(selected), EmptyRows::FollowedTeams) if selected == league => true,
+            (
+                GroupKey::Today | GroupKey::Following,
+                EmptyRows::AllTeams | EmptyRows::FollowedTeams,
+            ) => true,
+            _ => return Vec::new(),
+        };
+        // Today keeps followed teams with no game in the wider displayed schedule.
+        let interval = self.displayed_window(schedule);
         let snapshot = self.snapshot();
         let preferences = self.organization.get();
-        let shown = |league: &LeagueKey| {
-            snapshot.complete_fixture_leagues.contains(league)
-                && preferences
-                    .as_ref()
-                    .is_none_or(|preferences| !preferences.hidden_leagues.contains(league))
-        };
-        let candidates: Vec<&Team> = match group {
-            GroupKey::League(league) if shown(league) => snapshot
-                .directory
-                .get(league)
-                .map(|teams| teams.iter().collect())
-                .unwrap_or_default(),
-            GroupKey::Following | GroupKey::Today => snapshot
-                .directory
-                .iter()
-                .filter(|(league, _)| shown(league))
-                .flat_map(|(_, teams)| teams)
-                .filter(|team| snapshot.follows.teams.contains(&team.key))
-                .collect(),
-            _ => Vec::new(),
-        };
-        if candidates.is_empty() {
+        if !covers(snapshot.complete_fixture_windows.get(league), interval)
+            || preferences
+                .as_ref()
+                .is_some_and(|preferences| preferences.hidden_leagues.contains(league))
+        {
             return Vec::new();
         }
-        // Not playing anywhere in the week shown (not only today): a bye.
-        let events = match group {
-            GroupKey::Today => self.group_events(&GroupKey::Following),
-            _ => self.group_events(group),
+        let Some(roster) = snapshot.directory.get(league) else {
+            return Vec::new();
         };
-        let playing: BTreeSet<TeamKey> = events
-            .iter()
-            .flat_map(|event| {
-                event.participants.iter().map(|team| {
-                    iptv_runtime::sports::roster_team_key(&event.league, team)
-                        .unwrap_or_else(|| team.key.clone())
-                })
-            })
+        let playing: BTreeSet<_> = snapshot
+            .guide_events()
+            .filter(|event| in_schedule(event, league, interval))
+            .flat_map(|event| &event.participants)
+            .map(|team| schedule_team_key(league, team))
             .collect();
-        candidates
-            .into_iter()
+        let reason = if league.0 == "nfl" {
+            AbsenceReason::CertifiedBye
+        } else {
+            AbsenceReason::NoGame
+        };
+        roster
+            .iter()
             .filter(|team| {
-                !playing.contains(&team.key)
+                (!follows_only || snapshot.follows.teams.contains(&team.key))
                     && preferences
                         .as_ref()
                         .is_none_or(|preferences| !preferences.hidden_teams.contains_key(&team.key))
+                    && !playing.contains(&team.key)
             })
-            .cloned()
+            .map(|team| Absence {
+                team: team.clone(),
+                league: league.clone(),
+                interval,
+                reason,
+            })
             .collect()
+    }
+
+    fn absence_is_current(self, absence: &Absence) -> bool {
+        let schedule = Schedule::for_league(&absence.league.0);
+        if self.displayed_window(schedule) != absence.interval {
+            return false;
+        }
+        self.snapshot.with(|snapshot| {
+            covers(
+                snapshot.complete_fixture_windows.get(&absence.league),
+                absence.interval,
+            ) && snapshot
+                .directory
+                .get(&absence.league)
+                .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
+                && !snapshot.guide_events().any(|event| {
+                    in_schedule(event, &absence.league, absence.interval)
+                        && event
+                            .participants
+                            .iter()
+                            .any(|team| schedule_team_key(&event.league, team) == absence.team.key)
+                })
+        })
     }
 
     /// A game's title: the fixture's own label, else its teams.
@@ -1443,7 +1484,7 @@ impl SportsStore {
                     if let Some(event) = self.focus.get_untracked().event {
                         self.show_details(event, false);
                     } else {
-                        self.open_bye();
+                        self.open_absence();
                     }
                 }
                 Action::Select => self.activate_focused(),
@@ -1569,6 +1610,21 @@ fn neighbor(at: usize, count: usize, forward: bool) -> usize {
     } else {
         at.saturating_sub(1).min(last)
     }
+}
+
+fn covers(covered: Option<&Interval>, interval: Interval) -> bool {
+    covered.is_some_and(|covered| {
+        covered.start() <= interval.start() && covered.end() >= interval.end()
+    })
+}
+
+fn in_schedule(event: &Event, league: &LeagueKey, interval: Interval) -> bool {
+    // Keep an unresolved date or a postponed game from becoming a bye claim.
+    &event.league == league && event.interval.is_none_or(|game| game.overlaps(interval))
+}
+
+fn schedule_team_key(league: &LeagueKey, team: &Team) -> TeamKey {
+    iptv_runtime::sports::roster_team_key(league, team).unwrap_or_else(|| team.key.clone())
 }
 
 fn is_upcoming(event: &Event, now: i64) -> bool {

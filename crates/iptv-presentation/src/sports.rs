@@ -12,7 +12,7 @@ pub use watching::looks_scored;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use iptv_core::sports::{Event, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{Event, Interval, LeagueKey, Team, TeamKey};
 
 pub use focus::Focus;
 pub use panel::{Follow, Panel, PanelLine, PanelOutcome, PanelRows, PanelTag};
@@ -42,6 +42,24 @@ pub enum RowKey {
     Unscheduled,
 }
 
+/// What a complete schedule establishes about an empty team row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbsenceReason {
+    /// A covered NFL browsing window without a game for this team.
+    CertifiedBye,
+    /// No game in this covered window, with no established reason.
+    NoGame,
+}
+
+/// A roster team's absence in one league and exact displayed interval.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Absence {
+    pub team: Team,
+    pub league: LeagueKey,
+    pub interval: Interval,
+    pub reason: AbsenceReason,
+}
+
 /// Games arranged under a shared team in a particular group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row<'a> {
@@ -51,27 +69,19 @@ pub struct Row<'a> {
     pub team: Option<&'a Team>,
     /// Read-only games from the owning snapshot, sorted by time then identity.
     pub events: Vec<&'a Event>,
+    /// Certified absence, when there is no game on the row.
+    pub absence: Option<&'a Absence>,
 }
 
 /// Projects the selected group's events into keyed rows, sharing each timed fixture
 /// across all of its participating teams and putting TBD events on one strip.
 pub fn rows(events: &[Event]) -> Vec<Row<'_>> {
-    rows_with_byes(events, &[])
+    rows_with_absences(events, &[])
 }
 
-/// [`rows`], plus an empty row for each of `byes` that plays no game here:
-/// a team on its bye week.
-pub fn rows_with_byes<'a>(events: &'a [Event], byes: &'a [Team]) -> Vec<Row<'a>> {
+/// Projects games and certified team absences onto the same focusable rows.
+pub fn rows_with_absences<'a>(events: &'a [Event], absences: &'a [Absence]) -> Vec<Row<'a>> {
     let mut by_key = BTreeMap::new();
-    for team in byes {
-        by_key
-            .entry(RowKey::Team(team.key.clone()))
-            .or_insert_with(|| Row {
-                key: RowKey::Team(team.key.clone()),
-                team: Some(team),
-                events: Vec::new(),
-            });
-    }
     for event in events {
         if event.interval.is_none() {
             push(&mut by_key, RowKey::Unscheduled, None, event);
@@ -87,6 +97,17 @@ pub fn rows_with_byes<'a>(events: &'a [Event], byes: &'a [Team]) -> Vec<Row<'a>>
                 );
             }
         }
+    }
+    for absence in absences {
+        let team = &absence.team;
+        by_key
+            .entry(RowKey::Team(team.key.clone()))
+            .or_insert_with(|| Row {
+                key: RowKey::Team(team.key.clone()),
+                team: Some(team),
+                events: Vec::new(),
+                absence: Some(absence),
+            });
     }
 
     let mut rows: Vec<_> = by_key.into_values().collect();
@@ -104,16 +125,9 @@ pub fn rows_with_byes<'a>(events: &'a [Event], byes: &'a [Team]) -> Vec<Row<'a>>
     rows
 }
 
-impl Row<'_> {
-    /// A team with no game in view: its bye week.
-    pub fn is_bye(&self) -> bool {
-        self.team.is_some() && self.events.is_empty()
-    }
-}
-
 /// How the hub orders a group's rows: the fan's teams first, then teams
-/// playing now, then by kickoff, then teams with no game left (bye weeks
-/// last). Teams of the same standing keep their order. Two saved teams
+/// playing now, then by kickoff, then teams with no game in view.
+/// Teams of the same standing keep their order. Two saved teams
 /// both playing keep kickoff order between them.
 pub fn order_rows(rows: &mut [Row<'_>], favorites: &BTreeSet<TeamKey>, now: i64) {
     rows.sort_by_cached_key(|row| {
@@ -152,6 +166,7 @@ fn push<'a>(
             key,
             team,
             events: Vec::new(),
+            absence: None,
         })
         .events
         .push(event);

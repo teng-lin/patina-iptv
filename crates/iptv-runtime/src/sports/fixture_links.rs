@@ -105,11 +105,9 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
     };
 
     snapshot.fixture_coverage = fixtures.summary();
-    snapshot.complete_fixture_leagues = fixtures
-        .coverage
-        .iter()
-        .filter_map(|(key, status)| (*status == Complete).then_some(key.clone()))
-        .collect();
+    snapshot
+        .complete_fixture_windows
+        .clone_from(&fixtures.complete_windows);
     let candidates = automatic_candidates(snapshot, &fixtures, now);
     let hints = automatic::name_hints(fixtures.fresh_records(), &snapshot.options);
     let mut originals: BTreeMap<_, _> = snapshot
