@@ -713,7 +713,7 @@ fn desktop_pointer_can_answer_a_game_question_without_raising_the_play_bar() {
     app.settle();
     assert!(!app.screen().matches("id:play-bar-layer").unwrap());
     step(app.press("id:game-check-yes"));
-    step(app.wait_for("id:app-notice >> text:/^Saved on this TV:/"));
+    step(app.wait_for("id:app-notice >> text:/^Saved on this device:/"));
     step(app.wait_for_gone("id:game-check", WAIT));
     step(app.run_for(std::time::Duration::from_millis(300)));
     step(app.hover("label:Video"));
