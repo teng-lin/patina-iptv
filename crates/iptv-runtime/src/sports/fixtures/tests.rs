@@ -1742,39 +1742,31 @@ fn fixture_only_reminder_requires_coverage_at_the_kickoff() {
 }
 
 #[test]
-fn startup_fixture_scope_only_warms_opted_in_on_demand_clubs() {
+fn startup_fixture_scope_includes_each_opted_in_saved_team_league() {
     let (_directory, owner, _executor) = runtime();
     let league = |key: &str| LeagueKey(key.into());
-    let competition = league("premier-league");
     let interval = window().interval();
-    let provider = SyntheticProvider::new(Vec::new(), FixtureCoverage::Complete).with_leagues([
-        competition.clone(),
-        league("nba"),
-        league("ncaaf"),
-        league("nfl"),
-    ]);
+    let keys = ["nba", "ncaaf", "nfl", "premier-league"];
+    let provider = SyntheticProvider::new(Vec::new(), FixtureCoverage::Complete)
+        .with_leagues(keys.map(league));
     allow(&owner, provider);
 
-    let mut follows = crate::sports::SportsFollows {
-        leagues: [competition.clone(), league("ncaaf")].into(),
-        teams: [TeamKey("nba/northport".into())].into(),
-    };
-    assert!(
-        owner
-            .sports_fixture_windows_for(interval, FixtureScope::Startup(&follows))
-            .is_empty()
-    );
-    follows
-        .teams
-        .insert(TeamKey("premier-league/991001".into()));
-    assert_eq!(
-        owner.sports_fixture_windows_for(interval, FixtureScope::Startup(&follows)),
-        [FixtureWindow::new(competition, interval).unwrap()],
-    );
-    owner.set_sports_fixture_consent(FixtureConsent::Disabled);
-    assert!(
-        owner
-            .sports_fixture_windows_for(interval, FixtureScope::Startup(&follows))
-            .is_empty()
-    );
+    for key in keys {
+        let follows = crate::sports::SportsFollows {
+            leagues: keys.map(league).into(),
+            teams: [TeamKey(format!("{key}/generated-town"))].into(),
+        };
+        assert_eq!(
+            owner.sports_fixture_windows_for(interval, FixtureScope::Startup(&follows)),
+            [FixtureWindow::new(league(key), interval).unwrap()],
+            "{key}"
+        );
+        owner.set_sports_fixture_consent(FixtureConsent::Disabled);
+        assert!(
+            owner
+                .sports_fixture_windows_for(interval, FixtureScope::Startup(&follows))
+                .is_empty()
+        );
+        owner.set_sports_fixture_consent(FixtureConsent::OptedIn);
+    }
 }
