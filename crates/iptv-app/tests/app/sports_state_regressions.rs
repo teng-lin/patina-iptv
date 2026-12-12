@@ -490,8 +490,9 @@ fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
     };
     let server = streams();
     let guide = iptv_app::generated_sports_guide(crate::support::now())
-        .replace("Northport vs Lake City", "Generated bulletin");
-    let mut fixture = launch_prepared(
+        .replace("Northport vs Lake City", "Generated bulletin")
+        .replace("Northport vs Summit", "Generated upcoming");
+    let mut fixture = crate::sports_playback::launch_prepared_waiting_for(
         home,
         &server,
         false,
@@ -507,6 +508,7 @@ fn the_strip_shows_the_count_when_the_live_game_has_no_channel() {
             std::fs::write(file, settings.to_json_string()).unwrap();
         },
         |_| {},
+        "id:guide-ui >> text:/Generated bulletin/",
     );
     let app: &mut Headless = &mut fixture.app;
     open_rail_item(app, "Sports hub");

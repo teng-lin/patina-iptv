@@ -2,12 +2,11 @@
 use super::{Result, digest, scope};
 use crate::epg::{PROGRAM_EXPLICIT_END, program_broadcast};
 use crate::{Store, StoreError};
-use iptv_core::sports::Interval;
-use iptv_epg::{Broadcast, FeedId};
+use iptv_epg::FeedId;
 use iptv_library::SourceId;
 use iptv_library::inspection::{
-    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel, SportsDismissal,
-    SportsEvidence, SportsPreference, TimeWindow,
+    CandidateRef, ChannelRef, InspectionError, Query, SportsAiring, SportsChannel,
+    SportsDescriptionInput, SportsDismissal, SportsEvidence, SportsPreference, TimeWindow,
 };
 use iptv_providers::ContentId;
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
@@ -28,21 +27,6 @@ struct SelectedChannel {
     station_name: Option<String>,
     epg_id: Option<String>,
     epg_name: Option<String>,
-}
-
-/// Evidence available before fetching a Sports listing's description.
-#[derive(Clone, Copy, Debug)]
-pub struct SportsDescriptionInput<'a> {
-    pub title: &'a str,
-    pub sub_title: Option<&'a str>,
-    pub category: &'a str,
-    pub broadcast: Broadcast,
-    /// Effective start after applying the station offset.
-    pub start: i64,
-    /// The effective interval when the guide supplied its end.
-    pub published_interval: Option<Interval>,
-    /// Present when the guide binding verifies this station.
-    pub verified_station: Option<&'a str>,
 }
 
 impl Store {
@@ -591,7 +575,7 @@ impl Collect<'_> {
                 category: &category,
                 broadcast,
                 start: from,
-                published_interval: Interval::new(from, to).filter(|_| explicit_end),
+                published_end: explicit_end.then_some(to),
                 verified_station: selected
                     .station_name
                     .as_deref()

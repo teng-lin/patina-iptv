@@ -4,12 +4,12 @@ use super::{
     directory::{self, GuideLeague},
     fixtures::{FixtureRecord, Role},
 };
+use crate::inspection::SportsDescriptionInput;
 use iptv_core::sports::{
-    AiringKind, EventStatus,
+    AiringKind, EventStatus, Interval,
     leagues::{LEAGUES, league, matchup_for},
     profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, KickoffTiming, MatchupOrder},
 };
-use iptv_store_sqlite::SportsDescriptionInput;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EARLY_SECONDS: i64 = 90 * 60;
@@ -53,6 +53,7 @@ fn start_window(kickoff: i64, early: i64, late: i64) -> std::ops::RangeInclusive
 
 pub(super) struct Retrieval<'a> {
     grammar_for: fn(&str) -> &'static GuideGrammar,
+    timing_for: fn(&str) -> KickoffTiming,
     report_links: Option<&'a iptv_core::sports::identity::EventLinks>,
     schedule: Vec<Scheduled<'a>>,
     by_name: BTreeMap<String, Vec<usize>>,
@@ -93,6 +94,13 @@ impl NameEvidence {
 
 impl<'a> Retrieval<'a> {
     pub(super) fn new(records: impl IntoIterator<Item = &'a FixtureRecord>) -> Self {
+        Self::with_timing(records, super::league_timing)
+    }
+
+    pub(super) fn with_timing(
+        records: impl IntoIterator<Item = &'a FixtureRecord>,
+        timing_for: fn(&str) -> KickoffTiming,
+    ) -> Self {
         let mut schedule = Vec::new();
         let mut by_name = BTreeMap::<String, Vec<usize>>::new();
         let mut title_side_names = BTreeSet::new();
@@ -110,7 +118,7 @@ impl<'a> Retrieval<'a> {
                 continue;
             }
             let scope = record.event.league.0.as_str();
-            let (early, late) = search_padding(super::timing_for(scope));
+            let (early, late) = search_padding(timing_for(scope));
             padding = (padding.0.max(early), padding.1.max(late));
             let owners = roster_aliases.entry(scope).or_insert_with(|| {
                 let entries = league(scope).into_iter().flat_map(directory::teams);
@@ -196,6 +204,7 @@ impl<'a> Retrieval<'a> {
         kickoffs.dedup();
         Self {
             grammar_for: |key| matchup_for(key).grammar,
+            timing_for,
             report_links: None,
             schedule,
             by_name,
@@ -205,6 +214,10 @@ impl<'a> Retrieval<'a> {
             kickoffs,
             search_padding: padding,
         }
+    }
+
+    pub(super) fn timing(&self, key: &str) -> KickoffTiming {
+        (self.timing_for)(key)
     }
 
     // Reporting recognizes verified aliases without dropping the names each supplies.
@@ -321,21 +334,26 @@ impl<'a> Retrieval<'a> {
                 && listing.verified_station.is_some_and(|name| {
                     !name.trim().is_empty() && !super::local::shifted_edition(name, matchup.grammar)
                 })
-                && listing.published_interval.is_some_and(|interval| {
-                    self.description_games(scope, listing.start).any(|game| {
-                        !matches!(
-                            game.record.event.status,
-                            EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
-                        ) && game.record.event.interval.is_some_and(|fixture| {
-                            fixture.overlaps(interval)
-                                && super::timing_for(scope).aligns_airing(
-                                    game.kickoff,
-                                    interval.start(),
-                                    Some(interval),
-                                )
-                        }) && self.unique_description_slot(scope, game)
-                    })
-                });
+                && listing
+                    .published_end
+                    .and_then(|end| Interval::new(listing.start, end))
+                    .is_some_and(|interval| {
+                        self.description_games(scope, listing.start).any(|game| {
+                            !matches!(
+                                game.record.event.status,
+                                EventStatus::Canceled
+                                    | EventStatus::Postponed
+                                    | EventStatus::Unknown
+                            ) && game.record.event.interval.is_some_and(|fixture| {
+                                fixture.overlaps(interval)
+                                    && self.timing(scope).aligns_airing(
+                                        game.kickoff,
+                                        interval.start(),
+                                        Some(interval),
+                                    )
+                            }) && self.unique_description_slot(scope, game)
+                        })
+                    });
         }
         has_delimiter
             && matches!(self.title_search(&matchup, listing.start, &allows), TitleSearch::Missing(hints)
@@ -360,7 +378,7 @@ impl<'a> Retrieval<'a> {
             category,
             broadcast: iptv_epg::Broadcast::Unknown,
             start,
-            published_interval: None,
+            published_end: None,
             verified_station: None,
         })
     }

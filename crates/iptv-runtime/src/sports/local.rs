@@ -14,7 +14,7 @@ use iptv_core::sports::{
     StationTrust, TimingTrust, WatchOption, WatchStatus, classify,
     classify_fixture_airing_with_timing,
     leagues::{league, matchup_for},
-    profile::GuideGrammar,
+    profile::{GuideGrammar, KickoffTiming},
 };
 use std::collections::BTreeMap;
 
@@ -157,7 +157,8 @@ pub(super) fn project_with_fixtures<E>(
             fresh_until: airing.fresh_until,
             initially_confirmed: false,
         };
-        let option = option(kind, airing, proof, now, &mut dismissed)?;
+        let timing = retrieval.timing(&proof.event.league.0);
+        let option = option(kind, airing, proof, now, timing, &mut dismissed)?;
         if enabled {
             snapshot.options.push(option);
         } else if matches!(
@@ -398,7 +399,7 @@ fn decision(
     window: Interval,
     access: Access,
     now: i64,
-    classify: fn(&Event, &Evidence, i64) -> WatchStatus,
+    timing: Option<KickoffTiming>,
 ) -> WatchOption {
     let identity = match event.participants.as_slice() {
         [first, second] => AiringIdentity::Participants {
@@ -435,7 +436,10 @@ fn decision(
         fresh_until: airing.fresh_until,
         access,
     };
-    evidence.option.status = classify(event, &evidence, now);
+    evidence.option.status = match timing {
+        Some(timing) => classify_fixture_airing_with_timing(event, &evidence, now, timing),
+        None => classify(event, &evidence, now),
+    };
     evidence.option
 }
 
@@ -457,22 +461,19 @@ pub(super) fn shifted_edition(name: &str, grammar: &GuideGrammar) -> bool {
             .any(|word| grammar.shifted_station_words.contains(&word.as_str()))
 }
 
-fn classify_scheduled(event: &Event, evidence: &Evidence, now: i64) -> WatchStatus {
-    classify_fixture_airing_with_timing(event, evidence, now, super::timing_for(&event.league.0))
-}
-
 fn option<E>(
     kind: AiringKind,
     airing: SportsAiring,
     mut proof: LocalProof,
     now: i64,
+    timing: KickoffTiming,
     mut dismissed: impl FnMut(&SportsDismissal) -> Result<bool, E>,
 ) -> Result<SportsOption, E> {
-    let classify = if proof.fixture.as_ref().is_some_and(|fixture| fixture.direct) {
-        classify_scheduled
-    } else {
-        classify
-    };
+    let timing = proof
+        .fixture
+        .as_ref()
+        .is_some_and(|fixture| fixture.direct)
+        .then_some(timing);
     let mut option = decision(
         &proof.event,
         kind,
@@ -480,7 +481,7 @@ fn option<E>(
         proof.airing,
         Access::Eligible,
         now,
-        classify,
+        timing,
     );
     proof.initially_confirmed = option.status == WatchStatus::Confirmed;
     for identity in proof.dismissals() {
@@ -502,6 +503,7 @@ pub(super) fn recheck(
     proof: &LocalProof,
     now: i64,
     dismissed: bool,
+    timing: KickoffTiming,
 ) -> InspectionResult<i64> {
     let subject = &proof.dismissal.channel;
     let Some(airing) = evidence.airings.into_iter().find(|airing| {
@@ -532,7 +534,7 @@ pub(super) fn recheck(
             proof.airing,
             access,
             now,
-            classify_scheduled,
+            Some(timing),
         )
     } else {
         let Some((event, kind)) = from_guide(&airing, proof.airing, now)
@@ -540,7 +542,7 @@ pub(super) fn recheck(
         else {
             return Err(InspectionError::StaleEvidence);
         };
-        decision(&event, kind, &airing, proof.airing, access, now, classify)
+        decision(&event, kind, &airing, proof.airing, access, now, None)
     };
     if value.status == WatchStatus::Confirmed
         && let Some(until) = airing.fresh_until

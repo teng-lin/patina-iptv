@@ -334,11 +334,7 @@ impl SportsAdmission {
 }
 
 // Fixture evidence and reporting use the same league policy.
-fn timing_for(key: &str) -> KickoffTiming {
-    #[cfg(test)]
-    if let Some(timing) = matching_corpus_tests::timing_override(key) {
-        return timing;
-    }
+fn league_timing(key: &str) -> KickoffTiming {
     matchup_for(key).timing
 }
 
@@ -378,7 +374,7 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    timing_for(&record.event.league.0).aligns_airing(
+                    retrieval.timing(&record.event.league.0).aligns_airing(
                         kickoff.start(),
                         proof.airing.start(),
                         Some(proof.airing),
@@ -425,7 +421,7 @@ fn fixture_recheck_candidate(record: &fixtures::FixtureRecord, proof: &LocalProo
                 || proof.fixture.is_none()
                     && fixture_links::automatic::same_pair(&proof.event, record))
             || retrieval::near_start(
-                timing_for(&record.event.league.0),
+                league_timing(&record.event.league.0),
                 interval.start(),
                 proof.airing.start(),
             )
@@ -840,7 +836,10 @@ impl Runtime {
                 window,
                 now,
                 description_at,
-                move |evidence, dismissed| local::recheck(evidence, &proof, now, dismissed),
+                move |evidence, dismissed| {
+                    let timing = league_timing(&proof.event.league.0);
+                    local::recheck(evidence, &proof, now, dismissed, timing)
+                },
             );
             (read, fences)
         });

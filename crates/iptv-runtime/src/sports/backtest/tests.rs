@@ -356,7 +356,13 @@ fn report_lead_in_can_explain_a_game_without_counting_other_early_airings() {
         channel_team: None,
     });
     assert_eq!(evaluate(&profile, schedule, listings).coverage.explained, 0);
-    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    let report = evaluate_report(
+        &profile,
+        schedule,
+        listings,
+        &EventLinks::default(),
+        crate::sports::league_timing,
+    );
     assert_eq!(
         report.coverage,
         FixtureCoverage {
@@ -407,7 +413,13 @@ fn report_lead_in_reaches_back_a_half_hour() {
         participants: Some([&north, &lake]),
         channel_team: None,
     }];
-    let report = evaluate_report(&profile, schedule, listings, &EventLinks::default());
+    let report = evaluate_report(
+        &profile,
+        schedule,
+        listings,
+        &EventLinks::default(),
+        crate::sports::league_timing,
+    );
     assert_eq!(
         report.coverage,
         FixtureCoverage {

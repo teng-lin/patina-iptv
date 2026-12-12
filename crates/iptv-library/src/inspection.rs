@@ -22,6 +22,21 @@ pub struct ChannelRef {
     pub content: ContentId,
 }
 
+/// Evidence available before fetching a Sports listing's description.
+#[derive(Clone, Copy, Debug)]
+pub struct SportsDescriptionInput<'a> {
+    pub title: &'a str,
+    pub sub_title: Option<&'a str>,
+    pub category: &'a str,
+    pub broadcast: Broadcast,
+    /// Effective start after applying the station offset.
+    pub start: i64,
+    /// Effective end after applying the station offset, if the guide supplied it.
+    pub published_end: Option<i64>,
+    /// Present when the guide binding verifies this station.
+    pub verified_station: Option<&'a str>,
+}
+
 /// One admitted guide observation. Times include the effective group offset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SportsAiring {

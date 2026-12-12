@@ -380,14 +380,14 @@ struct Score {
     missed: Vec<String>,
 }
 
-fn description_input(airing: &SportsAiring) -> iptv_store_sqlite::SportsDescriptionInput<'_> {
-    iptv_store_sqlite::SportsDescriptionInput {
+fn description_input(airing: &SportsAiring) -> crate::inspection::SportsDescriptionInput<'_> {
+    crate::inspection::SportsDescriptionInput {
         title: &airing.title,
         sub_title: airing.sub_title.as_deref(),
         category: &airing.category,
         broadcast: airing.broadcast,
         start: airing.from,
-        published_interval: Interval::new(airing.from, airing.to).filter(|_| airing.explicit_end),
+        published_end: airing.explicit_end.then_some(airing.to),
         verified_station: airing
             .station_name
             .as_deref()
@@ -415,7 +415,12 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         "{}: every scheduled fixture must be fresh",
         case.id
     );
-    let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
+    let timing = if case.early_profile {
+        early_profile
+    } else {
+        super::league_timing
+    };
+    let retrieval = super::retrieval::Retrieval::with_timing(observed.fresh_records(), timing);
     let mut evidence = case.evidence(now);
     for airing in &mut evidence.airings {
         if airing.description.is_some() && !retrieval.wants_description(&description_input(airing))
@@ -593,11 +598,7 @@ fn title_grammar_matches_labels_or_documents_gaps() {
     let mut score = Score::default();
     let mut wrong_outcomes = Vec::new();
     for case in cases(GRAMMAR) {
-        let outcome = if case.early_profile {
-            with_early_profile(|| score_case(&case, &mut score))
-        } else {
-            score_case(&case, &mut score)
-        };
+        let outcome = score_case(&case, &mut score);
         if outcome != case.known_failure {
             wrong_outcomes.push(format!(
                 "{}: expected {:?}, got {outcome:?}",
@@ -735,7 +736,13 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
         };
         let guide_only = project(&Retrieval::new([]));
         let recheck = super::fixture_current(guide_only.options[0].proof().unwrap(), &retrieval);
-        let direct_recheck = local::recheck(evidence(), option.proof().unwrap(), now, false);
+        let direct_recheck = local::recheck(
+            evidence(),
+            option.proof().unwrap(),
+            now,
+            false,
+            retrieval.timing(case.league),
+        );
 
         let [away, home] = fixture.event.participants.as_slice() else {
             panic!("expected two fixture participants");
@@ -871,7 +878,7 @@ fn premier_league_rival_competition_blocks_live_confirmation() {
 
 #[test]
 fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
-    use iptv_store_sqlite::SportsDescriptionInput;
+    use crate::inspection::SportsDescriptionInput;
 
     let case = Case {
         title: "Live Premier League Football",
@@ -889,7 +896,7 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
         category: "",
         broadcast: iptv_epg::Broadcast::Unknown,
         start: KICKOFF,
-        published_interval: Interval::new(KICKOFF, KICKOFF + PROGRAM_DURATION),
+        published_end: Some(KICKOFF + PROGRAM_DURATION),
         verified_station: Some(case.channel),
     };
     assert!(retrieval.wants_description(&input));
@@ -946,7 +953,7 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
             ..input
         },
         SportsDescriptionInput {
-            published_interval: None,
+            published_end: None,
             ..input
         },
         SportsDescriptionInput {
@@ -982,10 +989,19 @@ fn premier_league_scoped_description_is_lazy_and_requires_first_run() {
     assert_eq!(option.option.status, WatchStatus::Confirmed);
     let proof = option.proof().unwrap();
     assert!(super::fixture_current(proof, &retrieval));
-    assert!(local::recheck(case.evidence(now), proof, now, false).is_ok());
+    assert!(
+        local::recheck(
+            case.evidence(now),
+            proof,
+            now,
+            false,
+            retrieval.timing(case.league)
+        )
+        .is_ok()
+    );
     let mut edited = case.evidence(now);
     edited.airings[0].description = Some("Thornwick United".into());
-    assert!(local::recheck(edited, proof, now, false).is_err());
+    assert!(local::recheck(edited, proof, now, false, retrieval.timing(case.league)).is_err());
 }
 
 #[test]
@@ -1074,28 +1090,12 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
     ));
 }
 
-std::thread_local! {
-    static EARLY_PROFILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(super) fn timing_override(league: &str) -> Option<iptv_core::sports::profile::KickoffTiming> {
-    use iptv_core::sports::profile::{COMPATIBILITY_TIMING, KickoffTiming};
-
-    (league == "premier-league" && EARLY_PROFILE.get()).then_some(KickoffTiming {
-        early_allowance: std::num::NonZeroU32::new(60 * 60),
-        ..COMPATIBILITY_TIMING
-    })
-}
-
-fn with_early_profile<T>(run: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            EARLY_PROFILE.set(self.0);
-        }
+fn early_profile(league: &str) -> iptv_core::sports::profile::KickoffTiming {
+    let mut timing = super::league_timing(league);
+    if league == "premier-league" {
+        timing.early_allowance = std::num::NonZeroU32::new(60 * 60);
     }
-    let _restore = Restore(EARLY_PROFILE.replace(true));
-    run()
+    timing
 }
 
 #[cfg(feature = "native")]
@@ -1111,7 +1111,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
     let window = Interval::new(KICKOFF, KICKOFF + 120 * MINUTE).unwrap();
     let league = LeagueKey(root.league.into());
     let leagues = BTreeSet::from([league.clone()]);
-    let padded = with_early_profile(|| report_schedule_window(window, &leagues));
+    let padded = report_schedule_window(window, &leagues, early_profile);
     assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
     assert_eq!(padded.end(), window.end() + 60 * MINUTE);
     let covered = BTreeMap::from([(league, padded)]);
@@ -1127,8 +1127,8 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
     };
     let now = KICKOFF + MINUTE;
 
-    with_early_profile(|| {
-        let retrieval = Retrieval::new([&fixture]);
+    {
+        let retrieval = Retrieval::with_timing([&fixture], early_profile);
         let mut mismatches = Vec::new();
         for (case, stop, category, expected) in [
             (
@@ -1300,7 +1300,14 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             let rechecked = snapshot.options.iter().any(|option| {
                 option.proof().is_ok_and(|proof| {
                     super::fixture_current(proof, &retrieval)
-                        && local::recheck(evidence(), proof, now, false).is_ok()
+                        && local::recheck(
+                            evidence(),
+                            proof,
+                            now,
+                            false,
+                            retrieval.timing(root.league),
+                        )
+                        .is_ok()
                 })
             });
             let explained = backtest_airing(&profile, schedule, &evidence().airings[0], &retrieval)
@@ -1312,11 +1319,21 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             }
         }
         assert!(mismatches.is_empty(), "{mismatches:?}");
-        assert!(eligible_event(&fixture.event, window, padded));
+        assert!(eligible_event(
+            &fixture.event,
+            window,
+            padded,
+            early_profile(root.league)
+        ));
         let clipped = Interval::new(KICKOFF - 60 * MINUTE + 1, padded.end()).unwrap();
-        assert!(!eligible_event(&fixture.event, window, clipped));
-    });
-    assert!(super::timing_for(root.league).early_allowance.is_none());
+        assert!(!eligible_event(
+            &fixture.event,
+            window,
+            clipped,
+            early_profile(root.league)
+        ));
+    }
+    assert!(super::league_timing(root.league).early_allowance.is_none());
 }
 
 #[test]

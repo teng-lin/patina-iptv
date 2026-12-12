@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use iptv_core::live::Identity;
 use iptv_core::sports::leagues::{EventShape, LEAGUES, matchup_for};
 use iptv_core::sports::profile::{
-    AiringClaim, AiringFlags, AiringInput, BoundProfile, ChannelInput, ValidatedProfile,
+    AiringClaim, AiringFlags, AiringInput, BoundProfile, ChannelInput, KickoffTiming,
+    ValidatedProfile,
 };
 use iptv_core::sports::{AiringKind, Event, EventKey, Interval, LeagueKey, TeamKey, WatchStatus};
 use iptv_import::CancelToken;
@@ -19,7 +20,7 @@ use super::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
 };
 use super::retrieval::{Match, NameEvidence, Retrieval};
-use super::{SportsSnapshot, broadcasters, directory, local, source_query, timing_for};
+use super::{SportsSnapshot, broadcasters, directory, league_timing, local, source_query};
 use crate::inspection::{
     InspectionError, InspectionResult, Query, SourceScope, SportsAiring, SportsEvidence,
     SportsReportCatalog, SportsReportRead,
@@ -102,7 +103,7 @@ pub async fn report(
     let now = crate::time::now_unix();
     let end = now + FOUR_DAYS;
     let window = Interval::new(now, end).expect("four days is a positive interval");
-    let padded = report_schedule_window(window, &available);
+    let padded = report_schedule_window(window, &available, league_timing);
 
     let mut schedule = Schedule {
         displayed,
@@ -118,7 +119,11 @@ pub async fn report(
     Ok(format_report(window, &rows))
 }
 
-pub(super) fn report_schedule_window(window: Interval, leagues: &BTreeSet<LeagueKey>) -> Interval {
+pub(super) fn report_schedule_window(
+    window: Interval,
+    leagues: &BTreeSet<LeagueKey>,
+    timing_for: impl Fn(&str) -> KickoffTiming,
+) -> Interval {
     let (before, after) = leagues.iter().fold((0, 0), |(before, after), key| {
         let timing = timing_for(&key.0);
         let lead = timing.lead_padding();
@@ -440,6 +445,7 @@ pub(super) fn backtest_airing(
         schedule,
         claim.iter().map(Claim::as_backtest),
         &Default::default(),
+        |key| retrieval.timing(key),
     )
 }
 
@@ -464,14 +470,19 @@ fn league_counts(
         },
         listings.iter().map(Claim::as_backtest),
         &snapshot.links,
+        league_timing,
     );
     let eligible: BTreeSet<_> = fixtures
         .iter()
         .filter(|event| {
-            schedule
-                .covered
-                .get(&event.league)
-                .is_some_and(|&covered| backtest::eligible_event(event, schedule.window, covered))
+            schedule.covered.get(&event.league).is_some_and(|&covered| {
+                backtest::eligible_event(
+                    event,
+                    schedule.window,
+                    covered,
+                    league_timing(&event.league.0),
+                )
+            })
         })
         .map(|event| snapshot.links.canonical(&event.key).unwrap_or(&event.key))
         .collect();
