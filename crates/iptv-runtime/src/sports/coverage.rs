@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use iptv_core::live::Identity;
-use iptv_core::sports::leagues::{EventShape, LEAGUES};
+use iptv_core::sports::leagues::{EventShape, LEAGUES, matchup_for};
 use iptv_core::sports::profile::{
     AiringClaim, AiringFlags, AiringInput, BoundProfile, ChannelInput, ValidatedProfile,
 };
@@ -14,9 +14,7 @@ use iptv_core::sports::{AiringKind, Event, EventKey, Interval, LeagueKey, TeamKe
 use iptv_import::CancelToken;
 use iptv_library::SourceId;
 
-use super::backtest::{
-    self, BacktestClaim, BacktestSchedule, HALF_HOUR_SECS, KICKOFF_TOLERANCE_SECS,
-};
+use super::backtest::{self, BacktestClaim, BacktestSchedule};
 use super::fixtures::{
     FixtureBatch, FixtureCoverage, FixtureProvider, FixtureWindow, Observations,
 };
@@ -104,11 +102,15 @@ pub async fn report(
     let now = crate::time::now_unix();
     let end = now + FOUR_DAYS;
     let window = Interval::new(now, end).expect("four days is a positive interval");
-    let padded = Interval::new(
-        now - 2 * KICKOFF_TOLERANCE_SECS,
-        end + KICKOFF_TOLERANCE_SECS,
-    )
-    .expect("schedule includes the entire four-day window");
+    let (lead, late) = available.iter().fold((0, 0), |(lead, late), key| {
+        let timing = matchup_for(&key.0).timing;
+        (
+            lead.max(timing.lead_padding()),
+            late.max(i64::from(timing.tolerance)),
+        )
+    });
+    let padded = Interval::new(now - lead, end + late)
+        .expect("schedule includes the entire four-day window");
 
     let mut schedule = Schedule {
         displayed,
@@ -248,7 +250,7 @@ fn report_rows(
         let evidence = guide_evidence(store, &query, window, now, &retrieval)?;
         let mut claims: BTreeMap<Option<LeagueKey>, Vec<Claim>> = BTreeMap::new();
         for airing in &evidence.airings {
-            if airing.from >= window.start().saturating_sub(HALF_HOUR_SECS)
+            if airing.from >= padded.start()
                 && airing.fresh_until.is_some_and(|until| now < until)
                 && let Some(claim) = claim_for(&profile, airing, &retrieval)
             {
@@ -369,7 +371,8 @@ fn claim_for(
             (league_key, None, NameEvidence::Title)
         }
     };
-    let kind = local::fixture_airing_kind(airing, names);
+    let kind =
+        local::fixture_airing_kind(airing, names, league_key.as_ref().map(|key| key.0.as_str()));
     let channel = Identity {
         source: airing.channel.source.0,
         incarnation: airing.source_incarnation.clone(),

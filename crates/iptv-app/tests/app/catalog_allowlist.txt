@@ -63,27 +63,33 @@ iptv-core/src/sports/leagues.rs	serie a
 # Folded guide prefixes used to abstain on placeholders.
 # Fixture JSON field used to learn team aliases.
 iptv-runtime/src/sports/fixtures/scoreboard.rs	location
-# Folded guide terms are input patterns rather than app wording.
-iptv-runtime/src/sports/directory.rs	college basketball
-iptv-runtime/src/sports/directory.rs	ncaa basketball
-iptv-runtime/src/sports/directory.rs	next event
-iptv-runtime/src/sports/directory.rs	next game
-iptv-runtime/src/sports/directory.rs	no event
-iptv-runtime/src/sports/directory.rs	no game
-iptv-runtime/src/sports/directory.rs	no information
-iptv-runtime/src/sports/directory.rs	no program
-iptv-runtime/src/sports/directory.rs	off air
-iptv-runtime/src/sports/directory.rs	signing off
-iptv-runtime/src/sports/directory.rs	to be announced
-iptv-runtime/src/sports/directory.rs	today s event has ended
-iptv-runtime/src/sports/directory.rs	todays event has ended
-iptv-runtime/src/sports/directory.rs	pre match
-iptv-runtime/src/sports/directory.rs	post match
-iptv-runtime/src/sports/directory.rs	in game
-iptv-runtime/src/sports/directory.rs	goals show
-iptv-runtime/src/sports/directory.rs	press conference
-iptv-runtime/src/sports/directory.rs	watch along
-iptv-runtime/src/sports/directory.rs	warm up
+# Folded guide terms used only to match input listings.
+iptv-core/src/sports/profile/grammar.rs	american football
+iptv-core/src/sports/profile/grammar.rs	association football
+iptv-core/src/sports/profile/grammar.rs	college basketball
+iptv-core/src/sports/profile/grammar.rs	goals show
+iptv-core/src/sports/profile/grammar.rs	ice hockey
+iptv-core/src/sports/profile/grammar.rs	in game
+iptv-core/src/sports/profile/grammar.rs	ncaa basketball
+iptv-core/src/sports/profile/grammar.rs	next event
+iptv-core/src/sports/profile/grammar.rs	next game
+iptv-core/src/sports/profile/grammar.rs	no event
+iptv-core/src/sports/profile/grammar.rs	no game
+iptv-core/src/sports/profile/grammar.rs	no information
+iptv-core/src/sports/profile/grammar.rs	no program
+iptv-core/src/sports/profile/grammar.rs	off air
+iptv-core/src/sports/profile/grammar.rs	post game
+iptv-core/src/sports/profile/grammar.rs	post match
+iptv-core/src/sports/profile/grammar.rs	pre game
+iptv-core/src/sports/profile/grammar.rs	pre match
+iptv-core/src/sports/profile/grammar.rs	press conference
+iptv-core/src/sports/profile/grammar.rs	signing off
+iptv-core/src/sports/profile/grammar.rs	sporting event
+iptv-core/src/sports/profile/grammar.rs	to be announced
+iptv-core/src/sports/profile/grammar.rs	today s event has ended
+iptv-core/src/sports/profile/grammar.rs	todays event has ended
+iptv-core/src/sports/profile/grammar.rs	warm up
+iptv-core/src/sports/profile/grammar.rs	watch along
 # Internal diagnostics for profile validation before any settings UI is connected.
 iptv-core/src/sports/profile/validate.rs	action.pattern captures
 iptv-core/src/sports/profile/validate.rs	invalid local source incarnation
@@ -515,9 +521,6 @@ iptv-runtime/src/model.rs	SyncRequest
 # Sports classifier inputs, protocol keys, and diagnostics. The Sports screen
 # uses cataloged availability and recovery labels. Team names are roster data.
 iptv-runtime/src/sports.rs	SportsAdmission
-iptv-runtime/src/sports/directory.rs	post game
-iptv-runtime/src/sports/directory.rs	pre game
-iptv-runtime/src/sports/directory.rs	sporting event
 iptv-runtime/src/sports/fixtures.rs	fixture request canceled
 iptv-runtime/src/sports/fixtures.rs	fixture request failed
 iptv-runtime/src/sports/fixtures.rs	fixture requests at capacity
@@ -546,7 +549,6 @@ iptv-runtime/src/sports/fixtures/scoreboard.rs	shortName
 iptv-runtime/src/sports/fixtures/scoreboard.rs	slug
 iptv-runtime/src/sports/fixtures/scoreboard.rs	type
 iptv-runtime/src/sports/reminders.rs	could not assign Sports reminder identity
-iptv-runtime/src/sports/retrieval.rs	sporting event
 
 # Standalone coverage diagnostic output and failures, never used in the app UI.
 iptv-app/src/host/native/credential_key.rs	the provisioned database key could not be read

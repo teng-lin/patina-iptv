@@ -21,7 +21,7 @@ use crate::inspection::{
 use crate::{Error, Runtime};
 use fixture_links::broadcasters;
 use iptv_core::guide::{Schedule, unix_of};
-use iptv_core::sports::leagues::{HubScope, league};
+use iptv_core::sports::leagues::{HubScope, league, matchup_for};
 use iptv_core::sports::{
     Event, EventKey, Interval, LeagueKey, TeamKey, WatchOption, WatchStatus, identity::EventLinks,
 };
@@ -374,7 +374,9 @@ fn fixture_current(proof: &LocalProof, retrieval: &retrieval::Retrieval<'_>) -> 
             record.event.league == proof.event.league
                 && fixture_links::automatic::same_pair(&proof.event, record)
                 && record.event.interval.is_some_and(|kickoff| {
-                    fixture_links::automatic::kickoff_matches(kickoff.start(), proof.airing.start())
+                    matchup_for(&record.event.league.0)
+                        .timing
+                        .aligns(kickoff.start(), proof.airing.start())
                         && kickoff.overlaps(proof.airing)
                 })
         }

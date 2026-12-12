@@ -1,7 +1,7 @@
 //! Reversible fixture linkage over exact approved provider and airing identities.
 use super::{SportsOption, SportsSnapshot, directory, fixtures};
 use iptv_core::sports::identity::{EventLinks, EventRecord, LinkAuthority, VerifiedLink};
-use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey};
+use iptv_core::sports::{EventStatus, FixtureRef, Team, TeamKey, leagues::matchup_for};
 use iptv_library::inspection::{SportsDismissal, SportsFixtureApproval};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -401,7 +401,9 @@ fn verified_mapping<'a>(
     let proof = option.proof().ok()?;
     let kickoff = record.event.interval?.start();
     let aligned = if approval.review_revision == automatic::REVISION {
-        automatic::kickoff_matches(kickoff, proof.airing.start())
+        matchup_for(&record.event.league.0)
+            .timing
+            .aligns(kickoff, proof.airing.start())
     } else {
         kickoff == proof.airing.start()
     };

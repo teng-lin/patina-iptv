@@ -1,7 +1,7 @@
 //! Positive ESPN observations matched against independently verified local airings.
 
 use super::{SportsFixtureApproval, SportsOption, directory, fixtures};
-use iptv_core::sports::{Event, EventKey, EventStatus, TeamKey, WatchStatus};
+use iptv_core::sports::{Event, EventKey, EventStatus, TeamKey, WatchStatus, leagues::matchup_for};
 use iptv_library::inspection::SportsFixtureRef;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,12 +23,6 @@ pub(in crate::sports) fn applies(record: &fixtures::FixtureRecord) -> bool {
             EventStatus::Canceled | EventStatus::Postponed | EventStatus::Unknown
         )
         && record.event.interval.is_some()
-}
-
-/// Whether a listing starting at `listing` fits a fixture's `kickoff`
-/// (see [`iptv_core::sports::kickoff_aligned`]).
-pub(in crate::sports) fn kickoff_matches(kickoff: i64, listing: i64) -> bool {
-    iptv_core::sports::kickoff_aligned(kickoff, listing)
 }
 
 pub(in crate::sports) fn local_pair(event: &Event) -> Option<Pair> {
@@ -104,7 +98,9 @@ pub(super) fn approvals<'a>(
             .iter()
             .copied()
             .filter(|option| {
-                kickoff_matches(kickoff, option.option.airing.start())
+                matchup_for(&record.event.league.0)
+                    .timing
+                    .aligns(kickoff, option.option.airing.start())
                     && record
                         .event
                         .interval
@@ -200,7 +196,11 @@ pub(super) fn name_hints<'a>(
 
 #[cfg(test)]
 mod kickoff_tests {
-    use super::kickoff_matches;
+    use super::matchup_for;
+
+    fn kickoff_matches(kickoff: i64, listing: i64) -> bool {
+        matchup_for("nfl").timing.aligns(kickoff, listing)
+    }
 
     /// The fixture's kickoff comes first, the listing's start second: a
     /// 1:25 kickoff fits a listing at 1:00, but a listing at 1:25 does not

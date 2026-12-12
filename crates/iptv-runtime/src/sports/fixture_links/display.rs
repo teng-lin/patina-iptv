@@ -2,7 +2,7 @@
 
 use super::{SportsSnapshot, automatic, fixtures};
 use iptv_core::sports::{
-    EventKey, Interval, LeagueKey, TeamKey, WatchStatus, identity::EventLinks,
+    EventKey, Interval, LeagueKey, TeamKey, WatchStatus, identity::EventLinks, leagues::matchup_for,
 };
 use std::collections::BTreeMap;
 
@@ -73,7 +73,7 @@ pub(super) fn collapse_duplicates(snapshot: &mut SportsSnapshot, fixtures: &Fixt
         let target = if unverified {
             fixtures
                 .get(matchup)
-                .and_then(|candidates| unique_fixture(candidates, *interval))
+                .and_then(|candidates| unique_fixture(&matchup.0, candidates, *interval))
                 .unwrap_or(exact_key)
         } else {
             exact_key
@@ -102,9 +102,14 @@ pub(super) fn collapse_duplicates(snapshot: &mut SportsSnapshot, fixtures: &Fixt
     }
 }
 
-fn unique_fixture(candidates: &[(EventKey, Interval)], listing: Interval) -> Option<&EventKey> {
+fn unique_fixture<'a>(
+    league: &LeagueKey,
+    candidates: &'a [(EventKey, Interval)],
+    listing: Interval,
+) -> Option<&'a EventKey> {
+    let timing = matchup_for(&league.0).timing;
     let mut aligned = candidates.iter().filter(|(_, fixture)| {
-        automatic::kickoff_matches(fixture.start(), listing.start()) && fixture.overlaps(listing)
+        timing.aligns(fixture.start(), listing.start()) && fixture.overlaps(listing)
     });
     let (key, _) = aligned.next()?;
     aligned.all(|(other, _)| other == key).then_some(key)

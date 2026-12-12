@@ -8,13 +8,9 @@ use iptv_core::sports::profile::{
 };
 use iptv_core::sports::{
     Event, EventKey, EventStatus, Interval, LeagueKey, TeamKey, identity::EventLinks,
+    leagues::matchup_for,
 };
 use iptv_library::SourceId;
-
-pub(super) const KICKOFF_TOLERANCE_SECS: i64 = 15 * 60;
-/// A listing on the half hour can fit a kickoff up to 29 minutes later, so
-/// lead-ins reach back a half hour.
-pub(super) const HALF_HOUR_SECS: i64 = 30 * 60;
 
 type Pair<'a> = [&'a TeamKey; 2];
 type Kickoffs<'a> = Vec<(i64, &'a EventKey)>;
@@ -146,7 +142,7 @@ fn evaluate_scope<'a>(
         let key = report_links
             .and_then(|links| links.canonical(&fixture.key))
             .unwrap_or(&fixture.key);
-        if eligible_kickoff(schedule.window, *covered, kickoff) {
+        if eligible_kickoff(&fixture.league, schedule.window, *covered, kickoff) {
             eligible.insert(key);
         }
         index
@@ -170,8 +166,11 @@ fn evaluate_scope<'a>(
     for listing in claims {
         let in_window = schedule.window.contains(listing.listed_start);
         let in_lead = report_links.is_some()
-            && (schedule.window.start().saturating_sub(HALF_HOUR_SECS)..schedule.window.start())
-                .contains(&listing.listed_start);
+            && listing.league.is_some_and(|league| {
+                let start = schedule.window.start();
+                let padding = matchup_for(&league.0).timing.lead_padding();
+                (start.saturating_sub(padding)..start).contains(&listing.listed_start)
+            });
         if !profile.contains_channel(listing.channel)
             || !(in_window || in_lead)
             || listing.claim.flags.filler
@@ -247,7 +246,12 @@ fn outcome<'a>(
     let kickoff = listing.claim.kickoff?;
     let league = listing.league?;
     let pair = distinct_pair(listing.participants?)?;
-    let (earliest, latest) = covered_tolerance(*schedule.covered.get(league)?, kickoff)?;
+    let covered = schedule.covered.get(league)?;
+    let (earliest, latest) = matchup_for(&league.0).timing.kickoff_bounds(kickoff)?;
+    // A clipped horizon cannot establish uniqueness or absence at the edge.
+    if !covered.contains(earliest) || !covered.contains(latest) {
+        return None;
+    }
     if listing.claim.channel_class == ChannelClass::Team
         && listing
             .channel_team
@@ -278,40 +282,16 @@ pub(super) fn eligible_event(event: &Event, window: Interval, covered: Interval)
         return false;
     };
     distinct_pair([&first.key, &second.key]).is_some()
-        && known_kickoff(event).is_some_and(|kickoff| eligible_kickoff(window, covered, kickoff))
+        && known_kickoff(event)
+            .is_some_and(|kickoff| eligible_kickoff(&event.league, window, covered, kickoff))
 }
 
-fn eligible_kickoff(window: Interval, covered: Interval, kickoff: i64) -> bool {
-    window.contains(kickoff) && listings_covered(covered, kickoff)
-}
-
-fn covered_tolerance(covered: Interval, kickoff: i64) -> Option<(i64, i64)> {
-    let earliest = kickoff.checked_sub(KICKOFF_TOLERANCE_SECS)?;
-    // A listing on the half hour also fits a kickoff later in that half
-    // hour (`iptv_core::sports::evidence::kickoff_aligned`).
-    let late = if kickoff.rem_euclid(HALF_HOUR_SECS) == 0 {
-        HALF_HOUR_SECS - 1
-    } else {
-        KICKOFF_TOLERANCE_SECS
-    };
-    let latest = kickoff.checked_add(late)?;
-    // A clipped horizon cannot establish uniqueness or absence at the edge.
-    (covered.contains(earliest) && covered.contains(latest)).then_some((earliest, latest))
-}
-
-/// Whether every listing that could fit a fixture's `kickoff` lies in
-/// `covered`: from 15 minutes before it, or the half hour it falls in if
-/// earlier, to 15 minutes after (the reverse of [`covered_tolerance`]).
-fn listings_covered(covered: Interval, kickoff: i64) -> bool {
-    let half_hour = kickoff.checked_sub(kickoff.rem_euclid(HALF_HOUR_SECS));
-    let earliest = kickoff
-        .checked_sub(KICKOFF_TOLERANCE_SECS)
-        .zip(half_hour)
-        .map(|(early, half_hour)| early.min(half_hour));
-    let latest = kickoff.checked_add(KICKOFF_TOLERANCE_SECS);
-    earliest
-        .zip(latest)
-        .is_some_and(|(earliest, latest)| covered.contains(earliest) && covered.contains(latest))
+fn eligible_kickoff(league: &LeagueKey, window: Interval, covered: Interval, kickoff: i64) -> bool {
+    window.contains(kickoff)
+        && matchup_for(&league.0)
+            .timing
+            .listing_bounds(kickoff)
+            .is_some_and(|(first, last)| covered.contains(first) && covered.contains(last))
 }
 
 fn known_kickoff(fixture: &Event) -> Option<i64> {

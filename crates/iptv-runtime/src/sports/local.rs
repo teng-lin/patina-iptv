@@ -12,7 +12,8 @@ use iptv_core::live::Identity;
 use iptv_core::sports::{
     Access, AiringIdentity, AiringKind, Event, EventKey, EventStatus, Evidence, Interval,
     StationTrust, TimingTrust, WatchOption, WatchStatus, classify, classify_fixture_airing,
-    leagues::league,
+    leagues::{league, matchup_for},
+    profile::GuideGrammar,
 };
 use std::collections::BTreeMap;
 
@@ -56,7 +57,7 @@ pub(super) fn project_with_fixtures<E>(
         );
         let (event, kind, fixture) = match found {
             Match::Unique(record, names) => {
-                let kind = fixture_airing_kind(&airing, names);
+                let kind = fixture_airing_kind(&airing, names, Some(&record.event.league.0));
                 if matches!(
                     kind,
                     AiringKind::Replay | AiringKind::Studio | AiringKind::Placeholder
@@ -73,7 +74,9 @@ pub(super) fn project_with_fixtures<E>(
                         && *local_kind == AiringKind::FirstRun
                         && kind == AiringKind::FirstRun
                         && automatic::applies(record)
-                        && automatic::kickoff_matches(kickoff.start(), airing.from)
+                        && matchup_for(&record.event.league.0)
+                            .timing
+                            .aligns(kickoff.start(), airing.from)
                         && automatic::same_pair(event, record)
                 });
                 let proof = FixtureProof {
@@ -270,16 +273,25 @@ fn is_placeholder(airing: &SportsAiring) -> bool {
     same_title(&airing.channel_name) || airing.station_name.as_deref().is_some_and(same_title)
 }
 
-pub(super) fn fixture_airing_kind(airing: &SportsAiring, names: NameEvidence) -> AiringKind {
-    let title = directory::fold_matchup(&airing.title);
+pub(super) fn fixture_airing_kind(
+    airing: &SportsAiring,
+    names: NameEvidence,
+    league: Option<&str>,
+) -> AiringKind {
     let category = iptv_search::fold(&airing.category);
-    let kind = directory::listing_kind(&title, &category, airing.broadcast);
+    let (title, grammar) = if let Some(league) = league {
+        let grammar = matchup_for(league).grammar;
+        (directory::fold_matchup(&airing.title, grammar), grammar)
+    } else {
+        directory::scoped_title(&airing.title, &category)
+    };
+    let kind = directory::listing_kind(&title, &category, airing.broadcast, grammar);
     if is_placeholder(airing) {
         AiringKind::Placeholder
     } else if let Some(excluded) = airing
         .sub_title
         .as_deref()
-        .and_then(directory::subtitle_exclusion)
+        .and_then(|subtitle| directory::subtitle_exclusion(subtitle, grammar))
     {
         excluded
     } else if matches!(kind, AiringKind::Unknown | AiringKind::FirstRun) {
@@ -298,15 +310,16 @@ pub(super) fn fixture_airing_kind(airing: &SportsAiring, names: NameEvidence) ->
 }
 
 fn from_guide(airing: &SportsAiring, interval: Interval, now: i64) -> Option<(Event, AiringKind)> {
+    let listing = directory::parse(&airing.title, &airing.category, airing.broadcast)?;
+    let grammar = matchup_for(&listing.league.0).grammar;
     if airing
         .sub_title
         .as_deref()
-        .and_then(directory::subtitle_exclusion)
+        .and_then(|subtitle| directory::subtitle_exclusion(subtitle, grammar))
         .is_some()
     {
         return None;
     }
-    let listing = directory::parse(&airing.title, &airing.category, airing.broadcast)?;
     if matches!(
         listing.kind,
         AiringKind::Replay | AiringKind::Studio | AiringKind::Placeholder
@@ -349,7 +362,7 @@ fn event_key(
 ) -> EventKey {
     let start = interval.start().to_string();
     let digest = if kind == AiringKind::FirstRun
-        && station_trusted(airing)
+        && station_trusted(airing, matchup_for(&listing.league.0).grammar)
         && airing.explicit_end
         && league(&listing.league.0).is_some_and(|league| league.supports_exact_team_identity())
         && let [left, right] = listing.teams.as_slice()
@@ -401,7 +414,7 @@ fn decision(
             name: airing.channel_name.clone(),
             status: WatchStatus::Possible,
         },
-        station: if station_trusted(airing) {
+        station: if station_trusted(airing, matchup_for(&event.league.0).grammar) {
             StationTrust::Verified
         } else {
             StationTrust::Uncertain
@@ -420,22 +433,22 @@ fn decision(
     evidence.option
 }
 
-fn station_trusted(airing: &SportsAiring) -> bool {
+fn station_trusted(airing: &SportsAiring, grammar: &GuideGrammar) -> bool {
     airing.station_verified
         && airing
             .station_name
             .as_deref()
-            .is_some_and(|name| !name.trim().is_empty() && !shifted_edition(name))
+            .is_some_and(|name| !name.trim().is_empty() && !shifted_edition(name, grammar))
 }
 
-fn shifted_edition(name: &str) -> bool {
+fn shifted_edition(name: &str, grammar: &GuideGrammar) -> bool {
     let words = iptv_search::tokens(name);
     words
         .windows(2)
-        .any(|pair| pair[0] == "plus" && pair[1].parse::<u8>().is_ok())
+        .any(|pair| pair[0] == grammar.numbered_shift_marker && pair[1].parse::<u8>().is_ok())
         || words
             .iter()
-            .any(|word| matches!(word.as_str(), "timeshift" | "delayed" | "encore"))
+            .any(|word| grammar.shifted_station_words.contains(&word.as_str()))
 }
 
 fn option<E>(
@@ -502,7 +515,7 @@ pub(super) fn recheck(
         Access::Eligible
     };
     let value = if let Some(fixture) = proof.fixture.as_ref().filter(|fixture| fixture.direct) {
-        let kind = fixture_airing_kind(&airing, fixture.names);
+        let kind = fixture_airing_kind(&airing, fixture.names, Some(&proof.event.league.0));
         decision(
             &proof.event,
             kind,
