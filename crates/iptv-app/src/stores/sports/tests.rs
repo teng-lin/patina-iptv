@@ -2636,6 +2636,67 @@ fn a_finished_game_without_archive_has_no_guide_route() {
 }
 
 #[test]
+fn a_cup_listing_keeps_partial_coverage_uncertainty_and_certified_words() {
+    with_store(Hooks::default(), |store| {
+        let league = LeagueKey("premier-league".into());
+        let club = matchday_club(&league);
+        let cup = iptv_runtime::sports::GuideCupAiring {
+            competition: "County Shield",
+            title: "County Shield: Thornwick United v Pennyford Town".into(),
+            channel: Identity {
+                source: 1,
+                incarnation: "generated-lineup".into(),
+                channel: "generated-cup".into(),
+            },
+            channel_name: "Generated Cup".into(),
+            airing: interval(-300, 3_600),
+        };
+        let mut snapshot = Snapshot {
+            fixture_leagues: [league.clone()].into(),
+            fixture_status: FixtureCoverage::Partial,
+            directory: [(league.clone(), vec![club.clone()])].into(),
+            follows: SportsFollows {
+                teams: [club.key.clone()].into(),
+                ..SportsFollows::default()
+            },
+            ..Snapshot::default()
+        };
+        store.configure_fixtures(true, true);
+        let partial = "Fixture coverage is incomplete or out of date";
+        for (certified, listing, words) in [
+            (false, false, partial),
+            (false, true, partial),
+            (true, false, "No match in the next two weeks"),
+            (true, true, "No league match this week"),
+        ] {
+            if certified {
+                snapshot.fixture_status = FixtureCoverage::Complete;
+                snapshot
+                    .complete_fixture_windows
+                    .insert(league.clone(), interval(-600, 15 * 86_400));
+            }
+            snapshot.cup_airings.clear();
+            if listing {
+                snapshot
+                    .cup_airings
+                    .insert(club.key.clone(), vec![cup.clone()]);
+            }
+            store.publish(Some(snapshot.clone()));
+            let absence = store.absences(&GroupKey::Today).remove(0);
+            let row = store.absence_text(&absence);
+            assert_eq!(row.title, words, "certified={certified}, cup={listing}");
+            assert_eq!(row.cup.is_some_and(|(_, playable)| playable), listing);
+            let panel = panel_lines(store, &Panel::Absence(absence));
+            assert!(
+                panel
+                    .iter()
+                    .any(|(item, line)| item.is_none() && line == words)
+            );
+        }
+    });
+}
+
+#[test]
 fn a_cached_cup_listing_is_rechecked_after_its_channel_is_locked() {
     let locked = Rc::new(Cell::new(false));
     let allowed = Rc::clone(&locked);

@@ -1169,17 +1169,17 @@ impl SportsStore {
             return (loading_fixtures(noun).to_owned(), None);
         }
         let next = next.map(|event| self.next_game_text(absence, event));
-        if !Schedule::for_league(&absence.league.0).next_fixture_for_idle_club {
+        let schedule = Schedule::for_league(&absence.league.0);
+        if !schedule.next_fixture_for_idle_club {
             return (absence_status(absence.reason, noun).to_owned(), next);
         }
-        if next.is_none() && self.club_fixture_postponed(absence) {
-            return (
-                crate::kit::sports_words::postponed_pending().to_owned(),
-                None,
-            );
-        }
-        let status = if next.is_none() && self.cup_airing(absence).is_none() {
-            let schedule = Schedule::for_league(&absence.league.0);
+        if next.is_none() {
+            if self.club_fixture_postponed(absence) {
+                return (
+                    crate::kit::sports_words::postponed_pending().to_owned(),
+                    None,
+                );
+            }
             let certified = self.club_look_ahead(schedule).is_some_and(|horizon| {
                 self.snapshot.with(|snapshot| {
                     covers(
@@ -1188,15 +1188,24 @@ impl SportsStore {
                     )
                 })
             });
-            if certified {
-                tr(match noun {
-                    GameNoun::Game => "No game in the next two weeks",
-                    GameNoun::Match => "No match in the next two weeks",
-                })
-            } else {
-                tr("Fixture coverage is incomplete or out of date")
+            if !certified {
+                return (
+                    tr("Fixture coverage is incomplete or out of date").to_owned(),
+                    None,
+                );
             }
-        } else if self.certified_club_week(absence) {
+            if self.cup_airing(absence).is_none() {
+                return (
+                    tr(match noun {
+                        GameNoun::Game => "No game in the next two weeks",
+                        GameNoun::Match => "No match in the next two weeks",
+                    })
+                    .to_owned(),
+                    None,
+                );
+            }
+        }
+        let status = if self.certified_club_week(absence) {
             tr(match noun {
                 GameNoun::Game => "No league game this week",
                 GameNoun::Match => "No league match this week",

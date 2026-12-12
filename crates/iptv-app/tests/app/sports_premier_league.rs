@@ -646,6 +646,52 @@ fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listin
 }
 
 #[test]
+fn premier_league_cup_listing_preserves_uncertainty_about_the_next_league_match() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartialMissing;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |guide, now| {
+        let start = iptv_epg::format_xmltv_time(now - 30 * 60);
+        let stop = iptv_epg::format_xmltv_time(now + 90 * 60);
+        let cup = format!(
+            "<programme channel=\"meridian-3\" start=\"{start}\" stop=\"{stop}\">\
+             <title>FA Cup: Thornwick United v Pennyford Town</title>\
+             <category>FA Cup</category><live/></programme>"
+        );
+        guide.replace("</tv>", &format!("{cup}</tv>"))
+    });
+    let app = &mut fixture.app;
+    open_hub(app, "Thornwick United");
+    step(app.press("id:sports-groups >> role:tab[Premier League]"));
+    step(app.wait_for("role:cell[/Thornwick City.*Saltmarsh Town/]"));
+    let cup = "id:sports-club-cup";
+    step(app.wait_for(cup));
+    let words = "Fixture coverage is incomplete or out of date";
+    let row = "id:sports-absence";
+    let result = app.wait_for_within(&format!("{row} >> text:{words}"), WAIT);
+    assert!(
+        result.is_ok(),
+        "expected {words:?} alongside the cup action in the timeline, got {:?}",
+        app.screen().accessibility(Some(row))
+    );
+    step(app.press(row));
+    wait_panel_title(app, "Thornwick United");
+    let panel = format!("id:menu-panel >> text:{words}");
+    step(app.wait_for(&panel));
+    step(app.back());
+    step(app.wait_for_gone(&panel, WAIT));
+    wait_text(app, "sports-focused-event", "Thornwick United");
+    wait_text(app, "sports-event-time", words);
+
+    step(app.set_environment("portrait touch", |env| env.idiom = Idiom::Pad));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{words}")));
+    step(app.wait_for(&format!("id:sports-agenda-events >> {cup}")));
+}
+
+#[test]
 fn premier_league_finished_candidate_plays_its_archive_without_quoting_the_guide() {
     fn here() {}
     let scenario = PremierLeagueScenario::Playing;
