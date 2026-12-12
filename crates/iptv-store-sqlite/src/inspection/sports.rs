@@ -215,6 +215,8 @@ impl Store {
 
     /// Reads the profile's Sports organization preferences.
     pub fn sports_browse_preferences(&self) -> crate::Result<iptv_core::sports::BrowsePreferences> {
+        use iptv_core::sports::{BrowsePreferences, TeamKey};
+        use std::collections::BTreeSet;
         let json: Option<String> = self
             .conn
             .query_row(
@@ -223,10 +225,23 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(json
+        let mut preferences: BrowsePreferences = json
             .map(|value| serde_json::from_str(&value))
             .transpose()?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        preferences.team_order = preferences
+            .team_order
+            .into_iter()
+            .map(TeamKey::into_canonical)
+            .filter(|team| seen.insert(team.clone()))
+            .collect();
+        preferences.hidden_teams = preferences
+            .hidden_teams
+            .into_iter()
+            .map(|(team, label)| (team.into_canonical(), label))
+            .collect();
+        Ok(preferences)
     }
 
     /// Replaces the Sports organization preferences in one write.
@@ -250,7 +265,7 @@ impl Store {
             Ok(if row.get_ref(0)?.as_str()? == "league" {
                 SportsPreference::League(key)
             } else {
-                SportsPreference::Team(key)
+                SportsPreference::Team(iptv_core::sports::TeamKey(key).into_canonical().0)
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -263,9 +278,15 @@ impl Store {
         enabled: bool,
     ) -> crate::Result<Vec<SportsPreference>> {
         let (kind, key) = match follow {
-            SportsPreference::League(key) => ("league", key),
-            SportsPreference::Team(key) => ("team", key),
+            SportsPreference::League(key) => ("league", key.clone()),
+            SportsPreference::Team(key) => (
+                "team",
+                iptv_core::sports::TeamKey(key.clone()).into_canonical().0,
+            ),
         };
+        let legacy_team = (kind == "team")
+            .then(|| iptv_core::sports::TeamKey(key.clone()).legacy_college_football())
+            .flatten();
         if key.is_empty()
             || key.len() > 160
             || key
@@ -275,6 +296,12 @@ impl Store {
             return Err(StoreError::InvalidData("invalid sports follow key".into()));
         }
         let tx = self.conn.transaction()?;
+        if let Some(legacy) = legacy_team {
+            tx.execute(
+                "DELETE FROM sports_follows WHERE kind='team' AND follow_key=?1",
+                [legacy],
+            )?;
+        }
         if enabled {
             let count: u32 =
                 tx.query_row("SELECT COUNT(*) FROM sports_follows", [], |row| row.get(0))?;

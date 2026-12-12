@@ -1094,8 +1094,7 @@ impl SportsStore {
             ) => true,
             _ => return Vec::new(),
         };
-        // Today keeps followed teams with no game in the wider displayed schedule.
-        let interval = self.displayed_window(schedule);
+        let interval = self.absence_window(group, league, schedule);
         let snapshot = self.snapshot();
         let preferences = self.organization.get();
         if !covers(snapshot.complete_fixture_windows.get(league), interval)
@@ -1137,19 +1136,34 @@ impl SportsStore {
             .collect()
     }
 
+    fn absence_window(self, group: &GroupKey, league: &LeagueKey, schedule: Schedule) -> Interval {
+        // NBA off nights use the local day in Today. Other groups keep their
+        // browsing range, and the NFL keeps its week even in Today.
+        if league.0 == "nba" && *group == GroupKey::Today {
+            self.today.get()
+        } else {
+            self.displayed_window(schedule)
+        }
+    }
+
     fn absence_is_current(self, absence: &Absence) -> bool {
         let schedule = Schedule::for_league(&absence.league.0);
-        if self.displayed_window(schedule) != absence.interval {
+        if self.absence_window(&self.focus.get().group, &absence.league, schedule)
+            != absence.interval
+        {
             return false;
         }
         self.snapshot.with(|snapshot| {
-            covers(
-                snapshot.complete_fixture_windows.get(&absence.league),
-                absence.interval,
-            ) && snapshot
-                .directory
-                .get(&absence.league)
-                .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
+            (schedule.empty_rows != EmptyRows::FollowedTeams
+                || snapshot.follows.teams.contains(&absence.team.key))
+                && covers(
+                    snapshot.complete_fixture_windows.get(&absence.league),
+                    absence.interval,
+                )
+                && snapshot
+                    .directory
+                    .get(&absence.league)
+                    .is_some_and(|roster| roster.iter().any(|team| team.key == absence.team.key))
                 && !snapshot.absence_evidence().any(|event| {
                     in_schedule(event, &absence.league, absence.interval)
                         && event

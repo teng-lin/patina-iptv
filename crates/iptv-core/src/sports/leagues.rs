@@ -308,7 +308,10 @@ pub const LEAGUES: &[League] = &[
             ..espn("basketball", "nba", true)
         }),
         hub: HubScope::DefaultOverview,
-        schedule: Schedule::DEFAULT,
+        schedule: Schedule {
+            empty_rows: EmptyRows::FollowedTeams,
+            ..Schedule::DEFAULT
+        },
         typical_minutes: 135,
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile::compatibility(&[
@@ -365,7 +368,15 @@ pub const LEAGUES: &[League] = &[
     League {
         key: "ncaaf",
         name: key("College football"),
-        roster: None,
+        roster: Some(TeamRoster {
+            tsv: include_str!("ncaaf-teams-v1.tsv"),
+            namespace: TeamKeyNamespace::ProviderId {
+                provider: "espn",
+                sport: "football",
+            },
+            season: Some(2026),
+            expected_teams: 138,
+        }),
         espn: Some(EspnLeague {
             scoreboard_group: Some(80),
             ..espn("football", "college-football", true)
@@ -376,6 +387,8 @@ pub const LEAGUES: &[League] = &[
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             names: NameDecorations::COLLEGE,
+            scoped_roster_aliases: true,
+            retain_provider_event: true,
             ..MatchupProfile::compatibility(&[
                 "ncaa college football",
                 "ncaa football",
@@ -912,13 +925,27 @@ mod tests {
     }
 
     #[test]
+    fn ncaaf_roster_lists_numeric_ids_and_conferences() {
+        let roster = league("ncaaf").unwrap().roster.unwrap();
+        assert_eq!(roster.season, Some(2026));
+        let mut conferences = std::collections::BTreeMap::new();
+        for entry in roster.active_entries() {
+            assert!(entry.key.parse::<u32>().is_ok_and(|id| id > 0));
+            *conferences.entry(entry.group.unwrap()).or_insert(0) += 1;
+        }
+        assert_eq!(roster.expected_teams, 138);
+        assert_eq!(conferences.len(), 11);
+        assert_eq!(conferences["Independent"], 2);
+    }
+
+    #[test]
     fn only_leagues_with_team_directories_support_exact_team_identity() {
         let exact: Vec<_> = LEAGUES
             .iter()
             .filter(|entry| entry.supports_exact_team_identity())
             .map(|entry| entry.key)
             .collect();
-        assert_eq!(exact, ["nba", "nfl", "mlb", "nhl"]);
+        assert_eq!(exact, ["nba", "nfl", "mlb", "ncaaf", "nhl"]);
         for key in exact {
             let roster = league(key).and_then(|entry| entry.roster);
             let teams = roster.expect("team roster").active_entries().count();

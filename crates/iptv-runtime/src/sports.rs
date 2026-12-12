@@ -96,7 +96,7 @@ impl From<Vec<SportsPreference>> for SportsFollows {
                     }
                 }
                 SportsPreference::Team(key) => {
-                    let team = TeamKey(key);
+                    let team = TeamKey(key).into_canonical();
                     if team_enabled(&team) {
                         follows.teams.insert(team);
                     }
@@ -243,13 +243,14 @@ struct FixtureProof {
     teams: [TeamKey; 2],
     names: retrieval::NameEvidence,
     direct: bool,
+    guide_event: Option<EventKey>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LocalProof {
     dismissal: SportsDismissal,
     prior_dismissal: Option<SportsDismissal>,
-    prior_matchup: bool,
+    prior_matchup: Option<EventKey>,
     title: String,
     sub_title: Option<String>,
     category: String,
