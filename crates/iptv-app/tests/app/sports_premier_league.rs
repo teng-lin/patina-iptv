@@ -637,7 +637,7 @@ fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listin
         return;
     };
     let game = "Fenwick & Holme Albion – Saltmarsh Town";
-    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "FHA", |guide, now| {
+    let (mut fixture, now, _server) = launch_with_guide(home, scenario, "FHA", |guide, now| {
         let slot = scenario.kickoff(now);
         let kickoff = iptv_epg::format_xmltv_time(slot - 150 * 60);
         let early = iptv_epg::format_xmltv_time(slot - 225 * 60);
@@ -662,9 +662,42 @@ fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listin
     });
     let app = &mut fixture.app;
     open_hub(app, game);
+    let until = scenario.kickoff(now) - 150 * 60 + 2 * 86_400;
+    let style = iptv_presentation::clock::Style::new(
+        iptv_presentation::i18n::resolve("en-US", None),
+        iptv_presentation::clock::HourCycle::H12,
+    );
+    let date = iptv_presentation::clock::date(until, 0, style);
+    let deadline = format!("Replay until {date}, 12:30 PM");
+    let header_line = format!("Meridian Sport 3 · {deadline} · Not verified");
+    step(app.wait_until(
+        "the replay deadline reaches the wide header",
+        WAIT,
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                !node.hidden
+                    && node.test_id.as_deref() == Some("sports-watch-state")
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|text| text.text.text.contains(&deadline))
+            })
+        },
+    ));
+    let shown = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| !node.hidden && node.test_id.as_deref() == Some("sports-watch-state"))
+        .and_then(|node| node.text.map(|text| text.text.text.clone()));
+    assert_eq!(shown.as_deref(), Some(header_line.as_str()));
+    wait_text(app, "sports-ok-hint", "OK: see the replay");
+    let timeline = format!("id:sports-team-row >> role:cell[/^Fenwick.*Full time.*{deadline}/]");
+    step(app.wait_for(&timeline));
     step(app.press_key("enter"));
     wait_panel_title(app, game);
-    let replay = "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3/]";
+    let replay =
+        "id:menu-panel >> role:menuitem[/^Watch from kick-off on Meridian Sport 3.*Not verified/]";
     step(app.wait_until("the replay is focused", WAIT, |screen| {
         screen
             .accessibility_state(replay)
@@ -680,6 +713,58 @@ fn premier_league_final_focuses_the_archive_despite_an_overrunning_linear_listin
             .matches("id:menu-panel >> role:menuitem[/^Watch live/]")
             .unwrap()
     );
+    step(app.back());
+    step(app.wait_for_gone(replay, WAIT));
+    step(app.set_viewport(Size::new(px(580.0), px(2200.0))));
+    step(app.wait_for(&format!(
+        "id:sports-agenda-events >> role:button[{game}] >> text:Full time · {deadline}"
+    )));
+}
+
+#[test]
+fn premier_league_cup_listing_preserves_uncertainty_about_the_next_league_match() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::BreakPartialMissing;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _, _server) = launch_with_guide(home, scenario, "THU", |guide, now| {
+        let start = iptv_epg::format_xmltv_time(now - 30 * 60);
+        let stop = iptv_epg::format_xmltv_time(now + 90 * 60);
+        let cup = format!(
+            "<programme channel=\"meridian-3\" start=\"{start}\" stop=\"{stop}\">\
+             <title>FA Cup: Thornwick United v Pennyford Town</title>\
+             <category>FA Cup</category><live/></programme>"
+        );
+        guide.replace("</tv>", &format!("{cup}</tv>"))
+    });
+    let app = &mut fixture.app;
+    open_hub(app, "Thornwick United");
+    step(app.press("id:sports-groups >> role:tab[Premier League]"));
+    step(app.wait_for("role:cell[/Thornwick City.*Saltmarsh Town/]"));
+    let cup = "id:sports-club-cup";
+    step(app.wait_for(cup));
+    let words = "Fixture coverage is incomplete or out of date";
+    let row = "id:sports-absence";
+    let result = app.wait_for_within(&format!("{row} >> text:{words}"), WAIT);
+    assert!(
+        result.is_ok(),
+        "expected {words:?} alongside the cup action in the timeline, got {:?}",
+        app.screen().accessibility(Some(row))
+    );
+    step(app.press(row));
+    wait_panel_title(app, "Thornwick United");
+    let panel = format!("id:menu-panel >> text:{words}");
+    step(app.wait_for(&panel));
+    step(app.back());
+    step(app.wait_for_gone(&panel, WAIT));
+    wait_text(app, "sports-focused-event", "Thornwick United");
+    wait_text(app, "sports-event-time", words);
+
+    step(app.set_environment("portrait touch", |env| env.idiom = Idiom::Pad));
+    step(app.set_viewport(Size::new(px(540.0), px(880.0))));
+    step(app.wait_for(&format!("id:sports-agenda-absence >> text:{words}")));
+    step(app.wait_for(&format!("id:sports-agenda-events >> {cup}")));
 }
 
 #[test]
