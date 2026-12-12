@@ -1054,6 +1054,7 @@ root/sports_watch.rs	root::sports::open
 root/sports_watch.rs	root::sports::restore_preview
 root/sports_watch.rs	root::sports::store
 root/sports_watch.rs	root::sports_tune::SportsPlaybackAction
+root/sports_watch.rs	root::sports_tune::fullscreen
 root/sports_watch.rs	root::sports_tune::now
 root/sports_watch.rs	root::sports_tune::select
 root/sports_watch.rs	root::sports_tune::select_now

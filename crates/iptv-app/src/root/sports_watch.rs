@@ -33,7 +33,7 @@ const REMEMBERED: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum From {
     /// The Sports hub: Back from full screen returns there.
-    Hub,
+    Hub { fullscreen: bool },
     /// Over the video (the strip, the previous channel, "No, try…"): it
     /// returns where the game it replaced would have.
     Player,
@@ -87,6 +87,12 @@ pub(crate) struct Question {
     pub focus: Answer,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fullscreen {
+    Direct,
+    WithPlayingPanel,
+}
+
 /// A game start not yet playing: its channel takes the game only once it
 /// plays through the tune this start made, so a start refused (PIN
 /// canceled, no capacity) or overtaken (a newer tune, a cancel) leaves
@@ -97,7 +103,7 @@ struct Pending {
     /// Asks "Is this…?" once it plays.
     ask: bool,
     /// Goes full screen once it plays.
-    fullscreen: bool,
+    fullscreen: Option<Fullscreen>,
     /// A replay (from kickoff): it plays from the archive, so it only goes
     /// full screen; the game over video is a live one.
     replay: bool,
@@ -338,9 +344,13 @@ fn commit(ui: Owner, watch: Watch, pending: Pending) {
             watch.asking.set(None);
         }
     }
-    if fullscreen {
-        enter_fullscreen(ui);
-        crate::root::play_bar::hide(ui);
+    match fullscreen {
+        Some(Fullscreen::Direct) => {
+            enter_fullscreen(ui);
+            crate::root::play_bar::hide(ui);
+        }
+        Some(Fullscreen::WithPlayingPanel) => crate::root::sports_tune::fullscreen(ui),
+        None => {}
     }
 }
 
@@ -644,7 +654,7 @@ fn remember(ui: Owner, watch: Watch, game: Game) {
 
 fn from_hub(ui: Owner, from: From) -> bool {
     match from {
-        From::Hub => true,
+        From::Hub { .. } => true,
         From::Kickoff => false,
         From::Panel if untracked(|| crate::root::chrome::mode(ui)) != ViewMode::Fullscreen => true,
         From::Player | From::Panel => {
@@ -701,7 +711,7 @@ pub(crate) fn watch(
     let tune = {
         let choice = choice.clone();
         move || {
-            if from == From::Hub {
+            if matches!(from, From::Hub { .. }) {
                 crate::root::sports_tune::select(ui, choice, action, rejected);
             } else {
                 crate::root::sports_tune::select_now(ui, choice, action, rejected);
@@ -719,7 +729,10 @@ pub(crate) fn watch(
             from_hub: from_hub(ui, from),
         },
         ask: false,
-        fullscreen: from != From::Hub,
+        fullscreen: match from {
+            From::Hub { fullscreen } => fullscreen.then_some(Fullscreen::WithPlayingPanel),
+            _ => Some(Fullscreen::Direct),
+        },
         replay: action == SportsPlaybackAction::StartOver,
         ticket: 0,
         prior_session: None,
@@ -763,7 +776,7 @@ pub(crate) fn watch_unsure(ui: Owner, candidates: Vec<WatchOption>, at: usize, f
             from_hub: from_hub(ui, from),
         },
         ask: !answered,
-        fullscreen: true,
+        fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
         prior_session: None,
@@ -794,7 +807,7 @@ pub(crate) fn previous(ui: Owner, key: &str) -> bool {
         let pending = Pending {
             game,
             ask: false,
-            fullscreen: false,
+            fullscreen: None,
             replay: false,
             ticket: 0,
             prior_session: None,
@@ -1287,7 +1300,7 @@ pub(crate) fn kickoff(ui: Owner, choice: SportsOption, event: Event) {
             from_hub: from_hub(ui, From::Kickoff),
         },
         ask: false,
-        fullscreen: true,
+        fullscreen: Some(Fullscreen::Direct),
         replay: false,
         ticket: 0,
         prior_session: None,

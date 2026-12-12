@@ -237,7 +237,7 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
     with_store(
         Hooks {
             reminder_delivery: Rc::new(|| Delivery::Foreground),
-            play: Rc::new(|_, _| panic!("retired airing reached playback")),
+            play: Rc::new(|_, _, _| panic!("retired airing reached playback")),
             ..Hooks::default()
         },
         |store| {
@@ -484,7 +484,9 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
     let shown = Rc::clone(&panels);
     with_store(
         Hooks {
-            play: Rc::new(move |option, intent| played.borrow_mut().push((option, intent))),
+            play: Rc::new(move |option, intent, fullscreen| {
+                played.borrow_mut().push((option, intent, fullscreen))
+            }),
             open_search: Rc::new(move || opened.set(opened.get() + 1)),
             open_panel: Rc::new(move |panel| shown.borrow_mut().push(panel)),
             ..Hooks::default()
@@ -538,8 +540,8 @@ fn remote_moves_between_groups_controls_and_both_live_viewing_choices() {
             assert_eq!(
                 *plays.borrow(),
                 [
-                    (airing.option.clone(), PlaybackIntent::Live),
-                    (airing.option, PlaybackIntent::StartOver)
+                    (airing.option.clone(), PlaybackIntent::Live, true),
+                    (airing.option, PlaybackIntent::StartOver, true)
                 ]
             );
             store.control(SportsControl::Scores);
@@ -599,7 +601,9 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
     let recorded = Rc::clone(&plays);
     with_store(
         Hooks {
-            play: Rc::new(move |option, intent| recorded.borrow_mut().push((option, intent))),
+            play: Rc::new(move |option, intent, fullscreen| {
+                recorded.borrow_mut().push((option, intent, fullscreen))
+            }),
             ..Hooks::default()
         },
         |store| {
@@ -618,7 +622,7 @@ fn team_activation_uses_the_first_verified_feed_on_the_current_lineup() {
             store.activate_team(&game.participants[0].key);
             assert_eq!(
                 *plays.borrow(),
-                [(first.option, PlaybackIntent::Live)],
+                [(first.option, PlaybackIntent::Live, false)],
                 "use the ranked, verified local feed without opening a chooser"
             );
             let team = Panel::Team {

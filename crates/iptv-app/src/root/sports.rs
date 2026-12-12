@@ -304,7 +304,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             Rc::new(move |team, dark| artwork.source(SearchIndex(index), team, dark)) as Rc<_>
         }),
         spawn: Rc::new(crate::wiring::tasks::spawn_in_app),
-        play: Rc::new(move |option, action| {
+        play: Rc::new(move |option, action, fullscreen| {
             let rejected_key = option.event.clone();
             let origin = owner.with(|store| store.map(SportsStore::focus));
             let rejected = move || {
@@ -325,7 +325,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                         PlaybackIntent::Live => SportsPlaybackAction::WatchLive,
                         PlaybackIntent::StartOver => SportsPlaybackAction::StartOver,
                     },
-                    crate::root::sports_watch::From::Hub,
+                    crate::root::sports_watch::From::Hub { fullscreen },
                     rejected,
                 );
             } else {
