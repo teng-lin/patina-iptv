@@ -176,6 +176,95 @@ pub struct Event {
     pub scores: Option<[u16; 2]>,
 }
 
+impl Event {
+    /// Views the published participant order and any available venue metadata.
+    pub fn matchup<'a>(&'a self, roles: &'a [VenueRole]) -> Matchup<'a> {
+        Matchup { event: self, roles }
+    }
+}
+
+/// A team's venue assignment, independent of its listing position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum VenueRole {
+    /// The home team.
+    Home,
+    /// The away team.
+    Away,
+    /// The source identifies a neutral venue.
+    Neutral,
+    /// The source has no reliable venue assignment.
+    #[default]
+    Unspecified,
+}
+
+/// A participant and its result in the matchup's display order.
+#[derive(Clone, Copy)]
+pub struct MatchupSide<'a> {
+    /// The participant's identity and display labels.
+    pub team: &'a Team,
+    /// The observed venue role.
+    pub role: VenueRole,
+    /// The participant's score from a complete result, if supplied.
+    pub score: Option<u16>,
+}
+
+/// An ordered matchup over the compatible event and source role fields.
+/// All positional metadata belongs to the team in the same slot.
+#[derive(Clone, Copy)]
+pub struct Matchup<'a> {
+    event: &'a Event,
+    roles: &'a [VenueRole],
+}
+
+impl<'a> Matchup<'a> {
+    /// The teams in display order, also used for team marks and artwork.
+    pub fn teams(self) -> &'a [Team] {
+        &self.event.participants
+    }
+
+    /// The complete score in display order, including zero and equal pairs.
+    pub fn scores(self) -> Option<[u16; 2]> {
+        self.event.scores
+    }
+
+    /// The two team identities, venue roles and scores for a team match.
+    pub fn pair(self) -> Option<[MatchupSide<'a>; 2]> {
+        let [first, second] = self.teams() else {
+            return None;
+        };
+        let roles = self.roles.try_into().unwrap_or([VenueRole::Unspecified; 2]);
+        Some([0, 1].map(|index| MatchupSide {
+            team: [first, second][index],
+            role: roles[index],
+            score: self.scores().map(|scores| scores[index]),
+        }))
+    }
+
+    /// Whether the source establishes both venue roles in the displayed pair.
+    pub fn venue_order(self) -> Option<profile::MatchupOrder> {
+        venue_order(self.pair()?.map(|side| side.role))
+    }
+
+    /// Whether a provider pair needs to switch slots for the league's display order.
+    /// The canonical keys break ties when the source supplies no usable venue order.
+    pub fn reverse_for_display(
+        preferred: profile::MatchupOrder,
+        teams: [&TeamKey; 2],
+        roles: [VenueRole; 2],
+    ) -> bool {
+        venue_order(roles).map_or(teams[0] > teams[1], |order| order != preferred)
+    }
+}
+
+fn venue_order(roles: [VenueRole; 2]) -> Option<profile::MatchupOrder> {
+    use profile::MatchupOrder;
+    match roles {
+        [VenueRole::Home, VenueRole::Away] => Some(MatchupOrder::HomeFirst),
+        [VenueRole::Away, VenueRole::Home] => Some(MatchupOrder::AwayFirst),
+        _ => None,
+    }
+}
+
 /// Provider-local event identity, including sport and league namespaces.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,

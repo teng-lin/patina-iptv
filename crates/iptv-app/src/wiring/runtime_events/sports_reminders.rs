@@ -163,7 +163,15 @@ fn foreground(ui: Owner) -> bool {
 }
 
 /// Shows the verified Watch notice synchronously with the runtime's final delivery check.
-pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
+pub(super) fn kickoff(
+    ui: Owner,
+    Kickoff {
+        key,
+        event,
+        roles,
+        choice,
+    }: Kickoff,
+) {
     // The wall clock can be corrected while the runtime's timer is waiting.
     let now = crate::kit::clock::wall_unix();
     if !foreground(ui)
@@ -189,7 +197,7 @@ pub(super) fn kickoff(ui: Owner, Kickoff { key, event, choice }: Kickoff) {
             crate::kit::i18n::tr("Watch"),
             move || {
                 if foreground(ui) {
-                    crate::root::sports_watch::kickoff(ui, choice, event);
+                    crate::root::sports_watch::kickoff(ui, choice, event, roles);
                 }
             },
         );

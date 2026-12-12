@@ -2,7 +2,7 @@
 
 use super::{
     directory::{self, GuideLeague},
-    fixtures::{FixtureRecord, Role},
+    fixtures::FixtureRecord,
 };
 use crate::inspection::SportsDescriptionInput;
 use iptv_core::sports::{
@@ -11,6 +11,9 @@ use iptv_core::sports::{
     profile::{COMPATIBILITY_GRAMMAR, GuideGrammar, KickoffTiming, MatchupOrder},
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(test)]
+use super::fixtures::Role;
 
 const EARLY_SECONDS: i64 = 90 * 60;
 const LATE_SECONDS: i64 = 30 * 60;
@@ -108,7 +111,7 @@ impl<'a> Retrieval<'a> {
         let mut roster_aliases = BTreeMap::new();
         let mut padding = (EARLY_SECONDS, LATE_SECONDS);
         for record in records {
-            let [first, second] = record.event.participants.as_slice() else {
+            let [first, second] = record.matchup().teams() else {
                 continue;
             };
             let Some(interval) = record.event.interval else {
@@ -971,7 +974,7 @@ fn narrow_by_venue(games: &mut Vec<&Scheduled<'_>>, title: &Matchup, subtitle: &
         let Some(order) = fixture_order(game.record) else {
             return;
         };
-        let [first, second] = game.record.event.participants.as_slice() else {
+        let [first, second] = game.record.matchup().teams() else {
             return;
         };
         let mut keys = [&first.key, &second.key];
@@ -1005,11 +1008,7 @@ fn narrow_by_venue(games: &mut Vec<&Scheduled<'_>>, title: &Matchup, subtitle: &
 }
 
 fn fixture_order(record: &FixtureRecord) -> Option<MatchupOrder> {
-    match record.roles.as_slice() {
-        [Role::Away, Role::Home] => Some(MatchupOrder::AwayFirst),
-        [Role::Home, Role::Away] => Some(MatchupOrder::HomeFirst),
-        _ => None,
-    }
+    record.matchup().venue_order()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
