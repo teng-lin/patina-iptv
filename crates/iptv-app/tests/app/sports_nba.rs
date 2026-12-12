@@ -252,7 +252,7 @@ fn a_covered_nba_off_night_opens_the_next_games_reminder() {
     step(app.press(&absence));
     wait_text(app, "menu-title", "Bayview");
     step(app.wait_for(&format!(
-        "{MENU} >> role:menuitem[Remind me 10 minutes before kickoff]"
+        "{MENU} >> role:menuitem[Remind me 10 minutes before tip-off]"
     )));
     // OK uses the row focused on entry. The persisted game proves which action ran.
     step(app.press_key("enter"));
