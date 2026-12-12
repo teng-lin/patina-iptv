@@ -48,7 +48,12 @@ pub(super) fn project_with_fixtures<E>(
         };
         let local = from_guide(&airing, airing_interval, now);
         let guide_dismissal_key = local.as_ref().map(|(event, _, _)| {
-            if matchup_for(&event.league.0).retain_provider_event {
+            if event.participants.len() == 2
+                && league(&event.league.0)
+                    .and_then(|league| league.roster)
+                    .is_some_and(|roster| roster.legacy_guide_dismissals)
+            {
+                // Keep the airing key used before the league had an exact team pair.
                 listing_key(&airing, airing_interval)
             } else {
                 event.key.clone()
@@ -112,7 +117,11 @@ pub(super) fn project_with_fixtures<E>(
                             == WatchStatus::Confirmed
                     })
                     .map(|(event, _, _)| event.key.clone());
-                let use_guide = independent.is_some() && !profile.retain_provider_event;
+                let seasonal_provider = league(&record.event.league.0)
+                    .and_then(|league| league.roster)
+                    .is_some_and(|roster| roster.has_seasonal_provider_ids());
+                let use_guide =
+                    independent.is_some() && !profile.retain_provider_event && !seasonal_provider;
                 let proof = FixtureProof {
                     identity: record.identity.clone(),
                     event: record.event.key.clone(),
@@ -178,9 +187,9 @@ pub(super) fn project_with_fixtures<E>(
             revision: airing.revision.clone(),
         };
         let prior_dismissal = guide_dismissal_key
-            .filter(|local_key| *local_key != event.key)
-            .map(|local_key| SportsDismissal {
-                event: local_key.0,
+            .filter(|guide_key| *guide_key != event.key)
+            .map(|guide_key| SportsDismissal {
+                event: guide_key.0,
                 ..dismissal.clone()
             });
         let proof = LocalProof {
@@ -452,12 +461,13 @@ fn event_key(
             right_legacy.as_deref().unwrap_or(&right.key.0),
         ];
         teams.sort_unstable();
+        let start = interval.start().to_string();
         EventKey(sports_observation_key([
             "fixture-v1",
             &listing.league.0,
             teams[0],
             teams[1],
-            &interval.start().to_string(),
+            &start,
         ]))
     } else {
         listing_key(airing, interval)

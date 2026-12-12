@@ -12,8 +12,8 @@ mod timing;
 mod validate;
 
 pub use grammar::{
-    COMPATIBILITY_GRAMMAR, GuideGrammar, MatchSeparator, MatchupOrder, MatchupProfile,
-    NameDecorations,
+    COMPATIBILITY_GRAMMAR, GuideGrammar, GuideLeagueScope, MatchSeparator, MatchupOrder,
+    MatchupProfile, NameDecorations,
 };
 pub use interpret::{AiringInput, AliasMatch, BoundProfile, ChannelInput, ChannelProfile};
 pub use timing::{COMPATIBILITY_TIMING, KickoffTiming};

@@ -32,6 +32,11 @@ ncaaf-reused-provider-name	abstain	ordinary	ncaaf	Briarport (Coast) Glimmers|Bri
 away-at-sign	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State @ Cinder Bay		0	live	-
 separator-x	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State x Cinder Bay		0	live	missed
 separator-v-reversed	confirmed	ordinary	ncaaf	Bracken State	Cinder Bay	Generated Grammar Feed	Cinder Bay v Bracken State		0	live	-
+premier-league-home-v-away	confirmed	ordinary	premier-league	Quillhaven United	Mossgate City	Generated Grammar Feed	Premier League: Mossgate v Quillhaven Utd		0	live	-
+premier-league-home-v-away-unscoped	confirmed	ordinary	premier-league	Quillhaven United	Mossgate City	Generated Grammar Feed	Mossgate v Quillhaven Utd		0	live	-
+premier-league-home-vs-away-level	confirmed	live-draw	premier-league	Quillhaven United	Mossgate City	Generated Grammar Feed	EPL: Mossgate City vs Quillhaven United		0	live	-
+premier-league-final-draw	confirmed	final-draw	premier-league	Quillhaven United	Mossgate City	Generated Grammar Feed	EPL: Mossgate City v Quillhaven United		0	live	-
+premier-league-draw-show	abstain	ordinary	premier-league	Quillhaven United	Mossgate City	Generated Grammar Feed	Premier League: Fixture Draw		0	live	-
 away-at-with-reverse	confirmed	reverse-fixture	nhl	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State at Cinder Bay		0	live	missed
 vs-with-reverse-no-venue	abstain	reverse-fixture	nhl	Bracken State	Cinder Bay	Generated Grammar Feed	Bracken State vs Cinder Bay		0	live	-
 hyphenated-club	confirmed	ordinary	championship	Bracken-on-Rye	Cinder Bay	Generated Grammar Feed	Bracken-on-Rye - Cinder Bay		0	live	-

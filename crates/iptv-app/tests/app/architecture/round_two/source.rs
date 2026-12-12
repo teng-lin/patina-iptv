@@ -38,7 +38,7 @@ pub(super) fn is_coordinator(file: &str) -> bool {
     file.starts_with("root/") || matches!(file, "wiring/runtime_events.rs" | "wiring/navigation.rs")
 }
 
-pub(super) fn test_only(attrs: &[Attribute]) -> bool {
+pub(in super::super) fn test_only(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("test")
             || (attr.path().is_ident("cfg")

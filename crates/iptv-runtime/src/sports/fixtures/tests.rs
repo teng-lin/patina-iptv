@@ -100,6 +100,57 @@ fn scoreboard_requires_positive_complete_coverage_and_preserves_zero_scores() {
 }
 
 #[test]
+fn premier_league_team_directory_preserves_saved_follows_and_provider_ids() {
+    let league = iptv_core::sports::leagues::league("premier-league").unwrap();
+    let data = json!({"sports": [{"leagues": [{"teams": [{"team": {
+        "id": "990003",
+        "displayName": "Quillhaven United",
+        "shortDisplayName": "Quillhaven Utd",
+        "abbreviation": "QHU"
+    }}]}]}]});
+    let teams = scoreboard::parse_teams_for(data.to_string().as_bytes(), "espn", league).unwrap();
+    let [team] = teams.as_slice() else {
+        panic!("expected one synthetic team");
+    };
+    // If a club's name is reused, its ESPN ID still controls the saved follow.
+    assert_eq!(team.team.key.0, "fixture:espn:soccer:premier-league:990003");
+
+    let scope = FixtureWindow::new(LeagueKey(league.key.into()), window().interval()).unwrap();
+    let fixture = |away_id| {
+        let mut game = fixture("generated-match", NOW + 1, Some(1));
+        game["competitions"][0]["competitors"] = json!([
+            {"homeAway": "home", "team": {"id": "990002", "displayName": "Mossgate City"}},
+            {"homeAway": "away", "team": {"id": away_id, "displayName": "Quillhaven United"}}
+        ]);
+        scoreboard::parse_scoreboard_for(&json_board(vec![game], false), &scope, "espn", false)
+            .unwrap()
+            .records
+            .remove(0)
+    };
+    let same_pair = super::super::fixture_links::automatic::same_pair;
+    let expected = fixture("990001");
+    let mut guide = expected.event.clone();
+    guide.participants = super::super::listed_teams(&guide.league, league.schedule.empty_rows)
+        .into_iter()
+        .filter(|team| matches!(team.name.as_str(), "Quillhaven United" | "Mossgate City"))
+        .collect();
+    let follows =
+        super::super::SportsFollows::from(vec![iptv_library::inspection::SportsPreference::Team(
+            "fixture:espn:soccer:premier-league:990001".into(),
+        )]);
+    for event in [&expected.event, &guide] {
+        assert!(
+            event
+                .participants
+                .iter()
+                .any(|team| follows.teams.contains(&team.key))
+        );
+    }
+    assert!(same_pair(&guide, &expected));
+    assert!(!same_pair(&guide, &fixture("990003")));
+}
+
+#[test]
 fn college_football_keeps_saved_espn_team_ids_when_names_match() {
     let league = iptv_core::sports::leagues::league("ncaaf").unwrap();
     let renamed_team = json!({
