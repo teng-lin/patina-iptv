@@ -176,6 +176,13 @@ pub(crate) enum SearchOrigin {
     Sports,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoadState {
+    pub loading: bool,
+    pub failed: bool,
+    pub empty_favorites: bool,
+}
+
 pub(crate) struct FixtureFacts {
     pub espn: bool,
     pub enabled: bool,
@@ -490,7 +497,17 @@ impl SportsStore {
         self.reload();
     }
 
+    fn empty_favorites(self) -> bool {
+        self.focus().group == GroupKey::Following
+            && self.snapshot.with(|snapshot| {
+                snapshot.follows.teams.is_empty() && snapshot.follows.leagues.is_empty()
+            })
+    }
+
     pub(crate) fn controls(self) -> Vec<SportsControl> {
+        if self.empty_favorites() {
+            return vec![SportsControl::Search];
+        }
         let focus = self.focus();
         let mut controls = vec![
             SportsControl::Now,
@@ -667,8 +684,12 @@ impl SportsStore {
         self.snapshot.get()
     }
 
-    pub(crate) fn load_state(self) -> (bool, bool) {
-        (self.loading.get(), self.failed.get())
+    pub(crate) fn load_state(self) -> LoadState {
+        LoadState {
+            loading: self.loading.get(),
+            failed: self.failed.get(),
+            empty_favorites: self.empty_favorites(),
+        }
     }
 
     fn league_keys(self) -> Vec<LeagueKey> {

@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 
 use super::hub_event_time;
 use super::{
-    Preview, control, control_label, display_title, empty, group_label, preview_card, secondary,
+    Preview, control, display_title, empty, group_label, preview_card, secondary,
     timeline::team_logo,
 };
 use crate::kit::facts::{Kit, TouchHook};
@@ -118,7 +118,13 @@ pub(super) fn content(
                     move || navigation(store, kit, touch, size),
                 ))
                 .child(groups(store, touch, size))
-                .child(actions(store, touch, size))
+                .child(
+                    view()
+                        .test_id("sports-agenda-actions")
+                        .flex_shrink_0()
+                        .px(px(PREVIEW_MARGIN))
+                        .child(super::actions(store, touch, size)),
+                )
                 .child(
                     when(
                         move || entries.with(Vec::is_empty),
@@ -235,24 +241,6 @@ fn groups(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement
                 .role(AccessibilityRole::Tab)
                 .on_long_press(options.clone())
                 .on_context_menu(move |_: &nsh_core::ContextMenuEvent| options())
-                .flex_shrink_0()
-            }))
-        }))
-}
-
-fn actions(store: SportsStore, touch: TouchHook, size: Scale) -> impl IntoElement {
-    strip(size)
-        .test_id("sports-agenda-actions")
-        .child(dynamic(move || {
-            row(size).children(store.controls().into_iter().map(move |action| {
-                let label = action.clone();
-                control(
-                    size,
-                    touch,
-                    move || control_label(&label, store),
-                    || false,
-                    move || store.control(action.clone()),
-                )
                 .flex_shrink_0()
             }))
         }))

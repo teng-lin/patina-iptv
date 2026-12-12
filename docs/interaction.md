@@ -346,6 +346,12 @@ use the guide's context menu.
   **Postponed · New date pending**, with the old kickoff labeled **Originally**
   and no channel availability. A replacement airing belongs to the fixture
   at its new kickoff.
+- **Now:** with no followed teams or leagues, Favorites offers **Find a team
+  or league**. It opens Sports Search, where a game's options let you add a
+  team or league to Favorites. Coverage notices appear here when there are
+  follows and their schedule coverage is incomplete or unavailable.
+- **Now:** in Explore Sports, the idle preview stays compact and actions wrap
+  as needed. **Add a playlist** is available in Today and the league views.
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,

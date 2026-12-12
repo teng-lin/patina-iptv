@@ -1,6 +1,6 @@
 use super::{
     AgendaAction, Choice, DetailsAction, FixtureCoverage, FollowState, GroupKey, GuideCoverage,
-    Hooks, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
+    Hooks, LoadState, OpenEventFrom, Pane, Panel, PlaybackIntent, ReminderEdit, Scores, Snapshot,
     SportsControl, SportsFollow, SportsFollows, SportsStore,
 };
 use crate::stores::ports::BoxFuture;
@@ -268,9 +268,23 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             assert!(store.details_actions(&live.key).contains(&watch));
             assert!(store.details_actions(&next.key).contains(&remind));
             store.querying();
-            assert_eq!(store.load_state(), (true, false));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: true,
+                    failed: false,
+                    empty_favorites: false,
+                },
+            );
             store.publish(None);
-            assert_eq!(store.load_state(), (false, true));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: false,
+                    failed: true,
+                    empty_favorites: false,
+                },
+            );
             assert_eq!(store.event(&live.key), Some(live.clone()));
             assert_eq!(store.event(&next.key), Some(next.clone()));
             assert!(store.schedule_only(&live.key));
@@ -292,7 +306,14 @@ fn failed_refresh_keeps_the_schedule_but_retires_its_play_and_reminder_actions()
             store.details_action(watch.clone());
 
             store.publish(Some(snapshot));
-            assert_eq!(store.load_state(), (false, false));
+            assert_eq!(
+                store.load_state(),
+                LoadState {
+                    loading: false,
+                    failed: false,
+                    empty_favorites: false,
+                },
+            );
             assert!(store.details_actions(&live.key).contains(&watch));
             assert!(store.details_actions(&next.key).contains(&remind));
         },
