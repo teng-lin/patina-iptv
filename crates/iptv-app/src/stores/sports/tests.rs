@@ -36,6 +36,7 @@ fn event(id: &str, start: i64, status: EventStatus) -> Event {
             key: TeamKey("juniper".into()),
             name: "Juniper".into(),
             initials: "JU".into(),
+            short_name: None,
         }],
         interval: Some(interval(start, start + 3_600)),
         status,
@@ -87,6 +88,7 @@ fn sports_entry_focuses_followed_byes_and_games_as_the_schedule_arrives() {
             key: TeamKey("generated-cedar".into()),
             name: "Cedar".into(),
             initials: "CE".into(),
+            short_name: None,
         };
         let followed_row = super::RowKey::Team(team.key.clone());
         let league = live.league.clone();
@@ -154,6 +156,7 @@ fn fresh_entry_waits_for_saved_team_order() {
             key: second_team.clone(),
             name: "Birch".into(),
             initials: "BI".into(),
+            short_name: None,
         }];
         store.publish(Some(Snapshot {
             events: vec![first.clone(), second.clone()],
@@ -1169,6 +1172,7 @@ fn team(key: &str, name: &str) -> Team {
         key: TeamKey(key.into()),
         name: name.into(),
         initials: name[..2].to_uppercase(),
+        short_name: None,
     }
 }
 

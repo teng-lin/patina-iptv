@@ -1100,6 +1100,7 @@ fn espn_broadcasters_suggest_eligible_lineup_feeds_without_watch_authority() {
                     key: TeamKey(format!("nba:{id}")),
                     name: name.into(),
                     initials: String::new(),
+                    short_name: None,
                 })
                 .into(),
             interval: Interval::new(kickoff, NOW + 2 * HOUR),
@@ -1319,6 +1320,7 @@ fn verify_partial_espn_fixture(
                     key: TeamKey(key.into()),
                     name: name.into(),
                     initials: name.into(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(NOW + offset, NOW + 2 * HOUR + offset),
@@ -1587,11 +1589,13 @@ fn reviewed_fixture_link_is_reversible_and_never_transfers_a_local_dismissal() {
                     key: remote_teams[1].clone(),
                     name: "Generated Overseas Name".into(),
                     initials: "GO".into(),
+                    short_name: None,
                 },
                 Team {
                     key: remote_teams[0].clone(),
                     name: "Generated Regional Name".into(),
                     initials: "GR".into(),
+                    short_name: None,
                 },
             ]
             .into(),

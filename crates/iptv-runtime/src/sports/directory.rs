@@ -157,6 +157,15 @@ fn team_value(league: &League, entry: TeamEntry) -> Team {
         key: namespace.key(league.key, entry.key),
         name: entry.name.to_owned(),
         initials: entry.initials.to_owned(),
+        short_name: entry
+            .name
+            .match_indices(' ')
+            .map(|(space, _)| &entry.name[space + 1..])
+            .find(|suffix| {
+                let folded = iptv_search::fold(suffix);
+                entry.aliases.split('|').any(|alias| alias == folded)
+            })
+            .map(str::to_owned),
     }
 }
 

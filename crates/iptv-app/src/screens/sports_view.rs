@@ -668,8 +668,12 @@ pub(super) fn group_label(group: &GroupKey) -> String {
 
 fn display_title(store: SportsStore, event: &Event) -> String {
     let snapshot = store.snapshot();
+    let roles = snapshot
+        .venue_roles
+        .get(&event.key)
+        .map_or(&[][..], |r| &r[..]);
     let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
-    crate::kit::sports_words::fixture_title(event, label)
+    crate::kit::sports_fit::full_title(event, roles, label)
 }
 
 fn control_label(control: &SportsControl, store: SportsStore) -> String {

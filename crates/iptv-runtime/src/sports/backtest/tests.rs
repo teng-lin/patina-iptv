@@ -24,6 +24,7 @@ fn fixture(league: &LeagueKey, id: &str, kickoff: i64, teams: [&TeamKey; 2]) -> 
                 key: key.clone(),
                 name: key.0.clone(),
                 initials: String::new(),
+                short_name: None,
             })
             .collect(),
         interval: Interval::new(kickoff, kickoff + 3_600),

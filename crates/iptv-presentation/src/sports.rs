@@ -12,7 +12,7 @@ pub use watching::looks_scored;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use iptv_core::sports::{Event, Interval, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{Event, Interval, LeagueKey, Matchup, Team, TeamKey};
 
 pub use focus::Focus;
 pub use panel::{Follow, Panel, PanelLine, PanelOutcome, PanelRows, PanelTag};
@@ -199,12 +199,112 @@ pub fn event_title(event: &Event) -> String {
 }
 
 /// Formats the published team order independently of score visibility.
-pub fn matchup_title(matchup: iptv_core::sports::Matchup<'_>) -> String {
+pub fn matchup_title(matchup: Matchup<'_>) -> String {
+    fit_matchup(matchup, false, |_| true)
+}
+
+/// Fits a complete pair in league display order, using the caller's text metrics.
+/// If even the smallest pair needs more room, the caller receives both sides intact.
+pub fn fit_matchup(matchup: Matchup<'_>, two_lines: bool, fits: impl Fn(&str) -> bool) -> String {
+    if let Some(pair) = matchup.display_pair() {
+        let teams = pair.map(|side| side.team);
+        let full = teams.map(|team| team.name.trim());
+        let short = teams.map(|team| {
+            team.short_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| team.name.trim())
+        });
+        let codes = teams.map(team_code);
+        let codes = [0, 1].map(|i| codes[i].as_deref().unwrap_or(short[i]));
+        let mut smallest = String::new();
+        for names in [full, short, codes] {
+            let [first, second] = names;
+            if first.is_empty() || second.is_empty() || (names != full && first == second) {
+                continue;
+            }
+            smallest = format!("{first} – {second}");
+            if fits(&smallest) {
+                return smallest;
+            }
+            if two_lines {
+                smallest = format!("{first}\n{second}");
+                if fits(&smallest) {
+                    return smallest;
+                }
+            }
+        }
+        if !smallest.is_empty() {
+            return smallest;
+        }
+    }
     matchup
         .teams()
         .iter()
-        .map(|team| team.name.as_str())
+        .map(|team| team.name.trim())
         .filter(|name| !name.is_empty())
         .collect::<Vec<_>>()
         .join(" – ")
+}
+
+/// A badge uses a complete, normalized code from the roster or fixture provider.
+pub fn team_code(team: &Team) -> Option<String> {
+    let code = team.initials.trim().to_uppercase();
+    ((2..=5).contains(&code.chars().count()) && code.chars().all(char::is_alphanumeric))
+        .then_some(code)
+}
+
+#[cfg(test)]
+mod matchup_tests {
+    use super::*;
+    use iptv_core::sports::{EventKey, EventStatus, VenueRole};
+
+    #[test]
+    fn both_sides_survive_fit_in_the_leagues_order() {
+        let team = |name: &str, short: &str, code: &str| Team {
+            key: TeamKey(code.into()),
+            name: name.into(),
+            initials: code.into(),
+            short_name: Some(short.into()),
+        };
+        let event = Event {
+            key: EventKey("generated".into()),
+            league: LeagueKey("premier-league".into()),
+            participants: vec![
+                team(
+                    "Northern Cascades Metropolitan Thunderbirds",
+                    "Thunderbirds",
+                    "nCMT",
+                ),
+                team(
+                    "Southwestern Copper Valley Mountaineers",
+                    "Mountaineers",
+                    "SCVM",
+                ),
+            ],
+            interval: None,
+            status: EventStatus::Scheduled,
+            scores: None,
+        };
+        let matchup = event.matchup(&[VenueRole::Away, VenueRole::Home]);
+        let fit = |length| {
+            move |caption: &str| caption.lines().all(|line| line.chars().count() <= length)
+        };
+        assert_eq!(
+            matchup_title(matchup),
+            "Southwestern Copper Valley Mountaineers – Northern Cascades Metropolitan Thunderbirds",
+        );
+        assert_eq!(
+            fit_matchup(matchup, false, fit(30)),
+            "Mountaineers – Thunderbirds"
+        );
+        assert_eq!(
+            fit_matchup(matchup, true, fit(14)),
+            "Mountaineers\nThunderbirds"
+        );
+        assert_eq!(fit_matchup(matchup, false, fit(12)), "SCVM – NCMT");
+        assert_eq!(fit_matchup(matchup, true, fit(4)), "SCVM\nNCMT");
+        assert_eq!(team_code(&event.participants[0]).as_deref(), Some("NCMT"));
+    }
 }

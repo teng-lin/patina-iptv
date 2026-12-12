@@ -78,6 +78,7 @@ fn corpus_case(line: &str) -> (&str, Event, Evidence, WatchStatus) {
                 key: TeamKey(team.into()),
                 name: team.into(),
                 initials: String::new(),
+                short_name: None,
             })
             .to_vec(),
         interval: Interval::new(start, start + TWO_HOURS),

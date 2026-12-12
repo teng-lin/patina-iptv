@@ -339,5 +339,6 @@ fn team(league: &LeagueKey, (name, initials): (&str, &str)) -> Team {
         key: TeamKey(key),
         name: name.to_owned(),
         initials: initials.to_owned(),
+        short_name: None,
     }
 }

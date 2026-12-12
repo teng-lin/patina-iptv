@@ -1168,11 +1168,14 @@ impl SportsStore {
         })
     }
 
-    /// A game's title: the fixture's own label, else its teams.
     fn display_title(self, event: &Event) -> String {
         self.snapshot.with(|snapshot| {
+            let roles = snapshot
+                .venue_roles
+                .get(&event.key)
+                .map_or(&[][..], |r| &r[..]);
             let label = snapshot.fixture_labels.get(&event.key).map(String::as_str);
-            crate::kit::sports_words::fixture_title(event, label)
+            crate::kit::sports_fit::full_title(event, roles, label)
         })
     }
 

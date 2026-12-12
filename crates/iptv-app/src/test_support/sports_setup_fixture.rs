@@ -31,7 +31,7 @@ pub(crate) fn install(runtime: &Runtime) {
             ))));
             return;
         }
-        "1" => {}
+        "1" | "matchup-fit" => {}
         _ => return,
     }
     let now = crate::kit::clock::wall_unix();
@@ -39,7 +39,25 @@ pub(crate) fn install(runtime: &Runtime) {
         ("Northport", "NP", "northport"),
         ("Lake City", "LC", "lake-city"),
     ];
-    let basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    let mut basketball = fixture("basketball", "nba", teams, now - 120, EventStatus::Live);
+    if fixtures == "matchup-fit" {
+        for (team, (full, code, short)) in basketball.event.participants.iter_mut().zip([
+            (
+                "Southwestern Copper Valley Mountaineers",
+                "SCVM",
+                "Mountaineers",
+            ),
+            (
+                "Northern Cascades Metropolitan Thunderbirds",
+                "NCMT",
+                "Thunderbirds",
+            ),
+        ]) {
+            team.name = full.to_owned();
+            team.initials = code.to_owned();
+            team.short_name = Some(short.to_owned());
+        }
+    }
     let football = fixture(
         "football",
         "nfl",
@@ -89,6 +107,7 @@ fn fixture(
                     key: TeamKey(format!("{league}/{slug}")),
                     name: name.to_owned(),
                     initials: initials.to_owned(),
+                    short_name: None,
                 })
                 .collect(),
             interval: Interval::new(start, start + 2 * 3600),
@@ -98,7 +117,7 @@ fn fixture(
         matchup_names: Vec::new(),
         matchup_abbreviations: Vec::new(),
         event_label: None,
-        roles: vec![Role::Home, Role::Away],
+        roles: vec![Role::Away, Role::Home],
         season: None,
         edition: None,
         broadcasts: Vec::new(),

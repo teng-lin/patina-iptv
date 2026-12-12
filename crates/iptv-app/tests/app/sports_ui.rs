@@ -107,6 +107,17 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         .bounds;
     assert!(name.size.width >= px(175.0));
     assert!(name.origin.x + name.size.width <= programs.origin.x);
+    let layout = |screen: &nsh_testing::Screen, team: &str| {
+        screen.layout_nodes().into_iter().find_map(|node| {
+            let text = node.text?;
+            (node.test_id.as_deref() == Some("sports-team-name") && text.text.text == team)
+                .then_some((text.text.max_lines, text.text.ellipsize))
+        })
+    };
+    assert_eq!(
+        layout(screen, team),
+        Some((1, nsh_core::EllipsizeMode::Head))
+    );
     // Rows run live games first, then by kickoff: Summit's later game is last.
     for _ in 0..8 {
         if has_text(app.screen(), "sports-focused-event", "Northport – Summit") {
@@ -123,6 +134,34 @@ fn timeline_gives_team_names_room_and_hides_unidentified_airings() {
         "East Bay – Milltown City Mariners",
     );
     wait_text(&mut app, "sports-team-name", "Milltown City Mariners");
+    step(
+        app.wait_until("focused header wraps", Duration::from_secs(3), |screen| {
+            [team, "East Bay"]
+                .iter()
+                .any(|team| matches!(layout(screen, team), Some((0, _))))
+        }),
+    );
+}
+
+#[test]
+fn timeline_draws_the_now_rule_behind_game_text() {
+    let Some(_home) = isolated!() else { return };
+    let app = open_state(Idiom::Desktop, "sports-guide");
+    let nodes = app.screen().layout_nodes();
+    let index = |id| {
+        nodes
+            .iter()
+            .position(|node| node.test_id.as_deref() == Some(id))
+    };
+    assert!(index("sports-now-rule").unwrap() < index("sports-game").unwrap());
+    assert!(nodes.iter().any(|node| {
+        node.test_id.as_deref() == Some("sports-game-title")
+            && node.text.as_ref().is_some_and(|title| {
+                title.text.max_lines == 2
+                    && title.text.text.contains("Northport")
+                    && title.text.text.contains("Lake City")
+            })
+    }));
 }
 
 #[test]
@@ -601,6 +640,78 @@ fn fixture_only_setup_recovers_when_the_first_response_is_unavailable() {
 }
 
 #[test]
+fn long_matchups_fit_the_timeline_and_search_at_large_text() {
+    fn here() {}
+    let Some(_home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[
+            ("PATINA_SPORTS_HUB", "1"),
+            ("PATINA_TEST_SPORTS_FIXTURES", "matchup-fit"),
+        ],
+    ) else {
+        return;
+    };
+    let mut config = EngineConfig {
+        viewport: Size::new(px(880.0), px(620.0)),
+        ..EngineConfig::new(nsh_core::element::Root::of::<iptv_app::App>())
+    };
+    config.environment.idiom = Idiom::Tv;
+    config.environment.os = Os::Android;
+    config.environment.font_scale = 1.3;
+    let mut app = Headless::start_controlled(config).unwrap();
+    step(app.press("id:wizard-welcome-sports"));
+    let compact = |text: &str| {
+        (text.contains("Mountaineers")
+            && text.contains("Thunderbirds")
+            && !text.contains("Southwestern")
+            && !text.contains("Northern"))
+            || (text.contains("SCVM") && text.contains("NCMT"))
+    };
+    step(app.wait_until(
+        "both opponents in a short timeline title",
+        Duration::from_secs(5),
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("sports-game-title")
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|title| compact(&title.text.text))
+            })
+        },
+    ));
+
+    step(app.set_viewport(Size::new(px(500.0), px(1000.0))));
+    step(app.set_environment("portrait tablet", |env| env.idiom = Idiom::Pad));
+    step(app.press("id:sports-screen >> role:button[Search]"));
+    step(app.type_text("id:search-field", "Copper Valley"));
+    step(app.run_for(Duration::from_millis(200)));
+    step(app.wait_until(
+        "both opponents in the Sports result title",
+        Duration::from_secs(5),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            nodes
+                .iter()
+                .filter(|node| node.test_id.as_deref() == Some("search-result"))
+                .any(|row| {
+                    nodes
+                        .iter()
+                        .filter(|node| node.parent == row.id)
+                        .any(|column| {
+                            nodes.iter().any(|node| {
+                                node.parent == column.id
+                                    && node.text.as_ref().is_some_and(|title| {
+                                        title.text.max_lines == 2 && compact(&title.text.text)
+                                    })
+                            })
+                        })
+                })
+        },
+    ));
+}
+
+#[test]
 fn fixture_search_opens_the_same_game_and_restores_its_result() {
     fn here() {}
     let Some(_home) = crate::isolated::run_with_env(
@@ -637,6 +748,29 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     step(app.wait_for(result));
     assert!(!app.screen().matches("role:tab[/Programs/]").unwrap());
     assert!(!app.screen().matches("text:/29–24/").unwrap());
+    let nodes = app.screen().layout_nodes();
+    let (title, column_id) = nodes
+        .iter()
+        .filter(|node| node.test_id.as_deref() == Some("search-result"))
+        .flat_map(|row| nodes.iter().filter(move |node| node.parent == row.id))
+        .find_map(|column| {
+            nodes.iter().find_map(|node| {
+                (node.parent == column.id
+                    && node.text.as_ref().is_some_and(|text| {
+                        text.text.text == "Northport – Lake City" && text.text.max_lines == 2
+                    }))
+                .then_some((node, column.id))
+            })
+        })
+        .expect("Sports result title can wrap");
+    assert!(nodes.iter().any(|node| {
+        node.parent == column_id
+            && node
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text.text.starts_with("Not on your channels · NBA"))
+            && node.bounds.origin.y > title.bounds.origin.y
+    }));
     step(app.press(result));
     wait_text(&mut app, "menu-title", "Northport – Lake City");
 
@@ -646,7 +780,28 @@ fn fixture_search_opens_the_same_game_and_restores_its_result() {
     assert!(app.screen().accessibility_state(result).unwrap().selected);
 
     step(app.set_viewport(Size::new(px(680.0), px(1000.0))));
+    step(app.set_environment("tablet keyboard", |env| {
+        env.idiom = Idiom::Pad;
+        env.os = Os::Android;
+        env.font_scale = 1.3;
+        env.keyboard_height = px(430.0);
+    }));
+    step(app.wait_until(
+        "Sports results above the keyboard",
+        Duration::from_secs(3),
+        |screen| {
+            let nodes = screen.layout_nodes();
+            ["search-screen", "search-result"].iter().all(|id| {
+                nodes.iter().any(|node| {
+                    !node.hidden
+                        && node.test_id.as_deref() == Some(*id)
+                        && node.bounds.origin.y + node.bounds.size.height <= px(570.0)
+                })
+            })
+        },
+    ));
     assert!(app.screen().accessibility_state(result).unwrap().selected);
+    step(app.set_environment("keyboard hidden", |env| env.keyboard_height = px(0.0)));
     step(app.press("id:search-screen >> role:button[Close]"));
     step(app.wait_for_gone("id:search-screen", Duration::from_secs(3)));
     let game = "id:sports-agenda-events >> role:button[Northport – Lake City]";

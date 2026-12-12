@@ -293,6 +293,11 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
                     if roles != [VenueRole::Unspecified; 2] {
                         snapshot.venue_roles.insert(canonical.clone(), roles);
                     }
+                    for (team, side) in local.participants.iter_mut().zip([left, right]) {
+                        if team.short_name.is_none() {
+                            team.short_name.clone_from(&side.team.short_name);
+                        }
+                    }
                 }
                 if let Some(observation) = artwork_observation {
                     publish_team_logos(
@@ -365,17 +370,19 @@ pub(super) fn project(snapshot: &mut SportsSnapshot, fixtures: fixtures::Observa
             continue;
         }
         // Local proof keeps the original listing order for existing approvals.
-        // Only the published home-first view may change the order of those slots.
+        // Change only the published slots, keeping each team's score and role with it.
         let order = matchup_for(&event.league.0).display_order;
-        if order == MatchupOrder::HomeFirst
-            && local_events.contains(&key)
-            && let [left, right] = event.matchup(&[]).teams()
-            && Matchup::reverse_for_display(
-                order,
-                [&left.key, &right.key],
-                snapshot.venue_roles.get(&key).copied().unwrap_or_default(),
-            )
-        {
+        let roles = snapshot.venue_roles.get(&key).copied().unwrap_or_default();
+        let matchup = event.matchup(&roles);
+        let reverse = matchup.venue_order().map_or_else(
+            || {
+                order == MatchupOrder::HomeFirst
+                    && local_events.contains(&key)
+                    && matches!(matchup.teams(), [left, right] if left.key > right.key)
+            },
+            |observed| observed != order,
+        );
+        if reverse {
             event.participants.swap(0, 1);
             if let Some(scores) = &mut event.scores {
                 scores.swap(0, 1);

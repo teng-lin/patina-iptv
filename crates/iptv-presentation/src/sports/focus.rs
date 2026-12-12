@@ -282,6 +282,7 @@ mod tests {
                 key: TeamKey("generated-team".into()),
                 name: "Generated Team".into(),
                 initials: "GT".into(),
+                short_name: None,
             }],
             interval,
             status: EventStatus::Scheduled,
@@ -301,6 +302,7 @@ mod tests {
             key: opponent.clone(),
             name: "Synthetic Opponent".into(),
             initials: "SO".into(),
+            short_name: None,
         });
         let mut focus = Focus::new(GroupKey::Today, 140);
         assert!(focus.step(&rows(&events), Move::Down));
@@ -383,6 +385,7 @@ mod tests {
             key: TeamKey(key.into()),
             name: key.into(),
             initials: key[..2].to_uppercase(),
+            short_name: None,
         }
     }
 

@@ -112,6 +112,9 @@ pub struct Team {
     pub name: String,
     /// Text mark used when approved artwork is unavailable.
     pub initials: String,
+    /// Short display name supplied by the roster or fixture provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<String>,
 }
 
 /// A valid, non-empty half-open interval of Unix seconds.
@@ -271,6 +274,16 @@ impl<'a> Matchup<'a> {
     /// Whether the source establishes both venue roles in the displayed pair.
     pub fn venue_order(self) -> Option<profile::MatchupOrder> {
         venue_order(self.pair()?.map(|side| side.role))
+    }
+
+    /// Both sides in league display order, retaining published order when roles are unknown.
+    pub fn display_pair(self) -> Option<[MatchupSide<'a>; 2]> {
+        let mut pair = self.pair()?;
+        let preferred = leagues::matchup_for(&self.event.league.0).display_order;
+        if venue_order(pair.map(|side| side.role)).is_some_and(|order| order != preferred) {
+            pair.swap(0, 1);
+        }
+        Some(pair)
     }
 
     /// Whether a provider pair needs to switch slots for the league's display order.
