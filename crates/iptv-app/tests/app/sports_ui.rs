@@ -459,7 +459,7 @@ fn late_join_choice_keeps_scores_hidden_and_focuses_live() {
     let mut app = open(Idiom::Desktop);
     assert!(!app.screen().matches("text:/68–64/").unwrap());
     step(app.press_key("enter"));
-    let start_over = "id:sports-start-over >> role:button[Watch from tip-off]";
+    let start_over = "id:sports-start-over >> role:button[Start from beginning]";
     step(app.wait_for(start_over));
     step(app.wait_for("id:sports-start-over >> role:button[Watch live]"));
     assert!(

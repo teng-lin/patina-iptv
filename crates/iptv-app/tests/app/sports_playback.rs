@@ -233,7 +233,7 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     let before = iptv_app::player_opens(0);
     step(app.press_key("enter"));
-    let start = "id:sports-start-over >> role:button[Watch from tip-off]";
+    let start = "id:sports-start-over >> role:button[Start from beginning]";
     step(app.wait_for(start));
     step(app.press(start));
     step(app.run_for(DELAY));
@@ -264,6 +264,48 @@ fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
             .matches("id:play-bar-layer >> text:/Local B 2:1/")
             .unwrap()
     );
+}
+
+#[test]
+fn an_ordinary_guide_replay_returns_to_the_guide_after_the_same_sports_replay() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let mut fixture = launch(home, &server, true);
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+    step(app.back());
+    step(app.back());
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    step(app.back());
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    // Open the very same airing through Live TV's programme menu.
+    step(app.press_key("home"));
+    let listing = "id:guide-row >> role:cell[/Northport vs Lake City/]";
+    step(app.wait_for(listing));
+    step(app.long_press(listing));
+    step(app.press("role:menuitem[More options]"));
+    step(app.press("role:menuitem[Play from the beginning]"));
+    wait_open(app, before + 1);
+    step(app.wait_for("id:player-card >> text:Northport vs Lake City"));
+    step(app.back());
+    step(app.wait_for_gone("id:player-card", WAIT));
+    step(app.back());
+    step(app.wait_for(listing));
+    assert!(!app.screen().matches("id:sports-screen").unwrap());
 }
 
 #[test]
@@ -683,7 +725,7 @@ fn first_ok_on_a_live_game_with_catchup_requires_an_explicit_viewing_choice() {
         .find(|node| node.test_id.as_deref() == Some("sports-details-title"))
         .unwrap();
     assert_eq!(heading.text.unwrap().text.max_lines, 4);
-    step(app.wait_for("id:sports-start-over >> role:button[Watch from tip-off]"));
+    step(app.wait_for("id:sports-start-over >> role:button[Start from beginning]"));
     assert_eq!(iptv_app::main_tune_requests(), requests);
     assert_eq!(iptv_app::player_opens(0), opens);
     step(app.back());
@@ -722,7 +764,7 @@ fn play_late_join_choice(test: &str, replay: bool) {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press_key("enter"));
     if replay {
-        step(app.press("id:sports-start-over >> role:button[Watch from tip-off]"));
+        step(app.press("id:sports-start-over >> role:button[Start from beginning]"));
     } else {
         let watch_live = "id:sports-start-over >> role:button[Watch live]";
         step(app.wait_for(watch_live));

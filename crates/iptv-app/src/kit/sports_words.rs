@@ -2,7 +2,7 @@
 
 use iptv_core::sports::leagues::{self, FinishedLabel, GameNoun};
 use iptv_core::sports::{
-    Event, EventStatus, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
+    Event, EventStatus, Interval, LeagueKey, Matchup, WatchStatus, profile::MatchupOrder,
 };
 use iptv_presentation::sports::{Scores, event_title, looks_scored, matchup_title};
 
@@ -51,6 +51,7 @@ pub(crate) enum StartWording {
     MatchKickoff,
     TipOff,
     Generic,
+    Programme,
 }
 
 impl StartWording {
@@ -64,12 +65,12 @@ impl StartWording {
     }
 
     pub(crate) fn header_time(self, time: String) -> String {
-        if self == Self::Generic {
+        if matches!(self, Self::Generic | Self::Programme) {
             return time;
         }
         trf(
             match self {
-                Self::Kickoff | Self::Generic => "Kickoff {time}",
+                Self::Kickoff | Self::Generic | Self::Programme => "Kickoff {time}",
                 Self::MatchKickoff => "Kick-off {time}",
                 Self::TipOff => "Tip-off {time}",
             },
@@ -82,8 +83,20 @@ impl StartWording {
             Self::Kickoff => "OK: watch live or from kickoff",
             Self::MatchKickoff => "OK: watch live or from kick-off",
             Self::TipOff => "OK: watch live or from tip-off",
-            Self::Generic => "OK: watch live or from the start",
+            Self::Generic | Self::Programme => "OK: watch live or from the start",
         })
+    }
+
+    pub(crate) fn for_replay(event: Option<&Event>, airing: Interval, now: i64) -> Self {
+        event
+            .filter(|event| leagues::ReplayProfile::for_league(&event.league.0).from_fixture_start)
+            .filter(|event| {
+                event.interval.is_some_and(|interval| {
+                    let kickoff = interval.start();
+                    kickoff <= now && airing.contains(kickoff)
+                })
+            })
+            .map_or(Self::Programme, |event| Self::for_league(&event.league))
     }
 
     pub(crate) fn remind_me(self, minutes: u32) -> String {
@@ -101,7 +114,8 @@ impl StartWording {
         tr(match self {
             Self::TipOff => "Watch from tip-off",
             Self::MatchKickoff => "Watch from kick-off",
-            _ => "Watch from kickoff",
+            Self::Kickoff | Self::Generic => "Watch from kickoff",
+            Self::Programme => "Start from beginning",
         })
     }
 
@@ -110,9 +124,21 @@ impl StartWording {
             match self {
                 Self::TipOff => "Watch from tip-off on {channel}",
                 Self::MatchKickoff => "Watch from kick-off on {channel}",
-                _ => "Watch from kickoff on {channel}",
+                Self::Kickoff | Self::Generic => "Watch from kickoff on {channel}",
+                Self::Programme => "Start from beginning on {channel}",
             },
             &[("channel", channel.into())],
+        )
+    }
+
+    pub(crate) fn watching_replay(self, game: &str) -> String {
+        trf(
+            match self {
+                Self::MatchKickoff => "Watching from kick-off · {game} · scores hidden",
+                Self::Programme => "Watching from the start · {game} · scores hidden",
+                _ => "Watching from kickoff · {game} · scores hidden",
+            },
+            &[("game", game.into())],
         )
     }
 
@@ -122,7 +148,7 @@ impl StartWording {
                 Self::Kickoff => "Kickoff — {game} has started on {channel}",
                 Self::MatchKickoff => "Kick-off — {game} has started on {channel}",
                 Self::TipOff => "Tip-off — {game} has started on {channel}",
-                Self::Generic => "{game} has started on {channel}",
+                Self::Generic | Self::Programme => "{game} has started on {channel}",
             },
             &[("game", game.into()), ("channel", channel.into())],
         )
@@ -236,13 +262,6 @@ pub(crate) fn event_time_for_league(event: &Event, scores: Scores) -> String {
     }
 }
 
-pub(crate) fn watch_from_start_label(event: Option<Event>) -> &'static str {
-    event.map_or_else(
-        || tr("Watch from kickoff"),
-        |event| StartWording::for_league(&event.league).replay(),
-    )
-}
-
 pub(crate) fn candidate_status(count: usize) -> String {
     format!(
         "{} · {}",
@@ -342,27 +361,30 @@ fn sport_name(event: &Event) -> &str {
     }
 }
 
-pub(crate) fn game_guide_title(event: &Event) -> String {
+pub(crate) fn game_guide_title(event: &Event, at: i64) -> String {
     let game = sport_title(event);
-    let Some(kickoff) = event
-        .interval
-        .filter(|_| leagues::matchup_for(&event.league.0).show_match_guide_context)
-    else {
+    if !leagues::matchup_for(&event.league.0).show_match_guide_context {
         return game;
+    }
+    let wording = if event.status == EventStatus::Live {
+        StartWording::Generic
+    } else {
+        StartWording::for_league(&event.league)
     };
-    let time = crate::kit::clock::time_only(kickoff.start());
+    let time = crate::kit::clock::time_only(at);
     trf(
-        match (
-            StartWording::for_league(&event.league),
-            GameNoun::for_league(&event.league.0),
-        ) {
+        match (wording, fixture_noun(Some(&event.league))) {
             (StartWording::MatchKickoff, _) => {
                 "Looking for {game} · kick-off {time} · Back: return to the match"
             }
-            (_, GameNoun::Game) => "Looking for {game} · kickoff {time} · Back: return to the game",
-            (_, GameNoun::Match) => {
+            (StartWording::Kickoff, GameNoun::Game) => {
+                "Looking for {game} · kickoff {time} · Back: return to the game"
+            }
+            (StartWording::Kickoff, GameNoun::Match) => {
                 "Looking for {game} · kickoff {time} · Back: return to the match"
             }
+            (_, GameNoun::Game) => "Looking for {game} · {time} · Back: return to the game",
+            (_, GameNoun::Match) => "Looking for {game} · {time} · Back: return to the match",
         },
         &[
             ("game", game.as_str().into()),

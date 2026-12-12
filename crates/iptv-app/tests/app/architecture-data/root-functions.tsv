@@ -442,6 +442,7 @@ root/sports.rs	open_event	builder-or-workflow	-
 root/sports.rs	open_game_panel	builder-or-workflow	-
 root/sports.rs	open_reminder	builder-or-workflow	-
 root/sports.rs	restore_preview	builder-or-workflow	-
+root/sports.rs	return_from_game_guide	builder-or-workflow	-
 root/sports.rs	search_matches	builder-or-workflow	-
 root/sports.rs	search_offered	builder-or-workflow	-
 root/sports.rs	store	feature-operation	-
@@ -493,6 +494,8 @@ root/sports_watch.rs	question	builder-or-workflow	-
 root/sports_watch.rs	replay_labels	builder-or-workflow	-
 root/sports_watch.rs	returns_to_hub	builder-or-workflow	-
 root/sports_watch.rs	reused	builder-or-workflow	-
+root/sports_watch.rs	seek_replay	builder-or-workflow	-
+root/sports_watch.rs	stop_rejected_candidate	builder-or-workflow	-
 root/sports_watch.rs	unconfirm	builder-or-workflow	-
 root/sports_watch.rs	unverified_badge	builder-or-workflow	-
 root/sports_watch.rs	verification_shortcut	builder-or-workflow	-

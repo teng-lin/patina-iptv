@@ -18,7 +18,6 @@ use crate::kit::clock::{clock, hms};
 use crate::kit::content_image::no_logo;
 use crate::kit::facts::Kit;
 use crate::kit::fonts::{OSD_BADGE, OSD_DETAIL, OSD_TEXT, OSD_TITLE};
-use crate::kit::i18n::trf;
 use crate::stores::panels::{PanelGame, PanelsStore};
 use crate::theme::{RADIUS, RADIUS_LARGE, RESTING_ALPHA, TEXT_SECONDARY_ALPHA};
 use crate::{Playback, tint};
@@ -460,6 +459,9 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
     let verified_live_listing = hooks.verified_live_listing.clone();
     let live_games_hold = hooks.live_games_hold.clone();
     let replay = computed(move || panel_replay(store));
+    let verification = computed(move || {
+        replay.with(|replay| replay.as_ref().and_then(|replay| replay.verification_hint))
+    });
     let channel = move || program(store).0;
     view()
         .test_id("player-banner")
@@ -493,20 +495,20 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                         let title = crate::kit::listing_labels::listing(
                             catalog().listing(channel(), program(store).1),
                         );
-                        replay.with(|replay| match replay {
-                            Some(replay) if replay.from_fixture_start => trf(
-                                if replay.league.as_ref().is_some_and(|league| {
-                                    crate::kit::sports_words::StartWording::for_league(league)
-                                        == crate::kit::sports_words::StartWording::MatchKickoff
-                                }) {
-                                    "Watching from kick-off · {game} · scores hidden"
-                                } else {
-                                    "Watching from kickoff · {game} · scores hidden"
-                                },
-                                &[("game", replay.title.as_str().into())],
-                            ),
-                            Some(replay) => replay.listing(title),
-                            None => title,
+                        use crate::kit::listing_labels::FixtureReplayStart;
+                        use crate::kit::sports_words::StartWording;
+
+                        replay.with(|replay| {
+                            let Some(replay) = replay else { return title };
+                            let wording = match replay.fixture_replay {
+                                Some(FixtureReplayStart::Kickoff) => replay
+                                    .league
+                                    .as_ref()
+                                    .map_or(StartWording::Generic, StartWording::for_league),
+                                Some(FixtureReplayStart::Programme) => StartWording::Programme,
+                                None => return replay.listing(title),
+                            };
+                            wording.watching_replay(&replay.title)
                         })
                     })
                     .flex_1()
@@ -517,8 +519,19 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
         )
         .child(time_line(store, kit))
         .child(when(
-            move || shows_game_hint(&*keys_shown) && live_games_hold() && verified_live_listing(),
-            move || game_hint_line(|| live_games_hint(true).to_owned()),
+            move || {
+                shows_game_hint(&*keys_shown)
+                    && (verification.get().is_some()
+                        || live_games_hold() && verified_live_listing())
+            },
+            move || {
+                game_hint_line(move || {
+                    verification
+                        .get()
+                        .map_or_else(|| live_games_hint(true), verification_hint)
+                        .to_owned()
+                })
+            },
         ))
 }
 
@@ -564,18 +577,18 @@ fn live_games_hint(live_games_hold: bool) -> &'static str {
     }
 }
 
+fn verification_hint(noun: GameNoun) -> &'static str {
+    crate::kit::i18n::tr(match noun {
+        GameNoun::Game => "OK: Is this the game?",
+        GameNoun::Match => "OK: Is this the match?",
+    })
+}
+
 /// The remote's shortcut to Live games and, after a switch, the previous game.
 fn hint(game: &PanelGame, live_games_hold: bool) -> String {
     if game.fixture.can_verify {
-        let noun = game
-            .league
-            .as_ref()
-            .map_or_else(GameNoun::default, |league| GameNoun::for_league(&league.0));
-        return crate::kit::i18n::tr(match noun {
-            GameNoun::Game => "OK: Is this the game?",
-            GameNoun::Match => "OK: Is this the match?",
-        })
-        .to_owned();
+        let noun = crate::kit::sports_words::fixture_noun(game.league.as_ref());
+        return verification_hint(noun).to_owned();
     }
     let ok = live_games_hint(live_games_hold);
     match &game.fixture.back_to {
