@@ -860,6 +860,7 @@ struct Matchup {
     folded_title: String,
     title_gender: Option<directory::Gender>,
     category_gender: Option<directory::Gender>,
+    category: String,
     bodies: Vec<String>,
     league: LeagueHint,
     sports_listing: bool,
@@ -905,6 +906,7 @@ impl Matchup {
             grammar,
             title_gender: directory::gender(title, &folded_title),
             category_gender: directory::gender(category, context),
+            category: context.to_owned(),
             folded_title,
             bodies,
             league,
@@ -927,7 +929,14 @@ impl Matchup {
     }
 
     fn allows(&self, key: &str, station: Option<directory::Gender>) -> bool {
-        self.league.accepts(key) && self.gender_cues(station).all(|cue| cue.allows_league(key))
+        self.league.accepts(key)
+            && self.gender_cues(station).all(|cue| cue.allows_league(key))
+            && !directory::excludes_competition(
+                key,
+                &self.folded_title,
+                &self.category,
+                self.grammar,
+            )
     }
 
     fn allows_with(

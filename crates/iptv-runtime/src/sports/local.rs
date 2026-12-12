@@ -285,6 +285,9 @@ pub(super) fn fixture_airing_kind(
     } else {
         directory::scoped_title(&airing.title, &category)
     };
+    if league.is_some_and(|key| directory::excludes_competition(key, &title, &category, grammar)) {
+        return AiringKind::Unknown;
+    }
     let kind = directory::listing_kind(&title, &category, airing.broadcast, grammar);
     if is_placeholder(airing) {
         AiringKind::Placeholder

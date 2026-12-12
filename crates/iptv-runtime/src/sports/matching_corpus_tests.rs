@@ -697,3 +697,86 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
         );
     }
 }
+
+fn premier_league_case(id: &str) -> Case<'_> {
+    Case {
+        id,
+        eligible: false,
+        scenario: "ordinary",
+        league: "premier-league",
+        away: "Calderby Rovers|Calderby",
+        home: "Thornwick United|Thorn Utd",
+        channel: "Crown Sports Main Event",
+        title: "Premier League: Thornwick United v Calderby Rovers",
+        description: "",
+        offset: 0,
+        xmltv_mark: "live",
+        known_failure: "",
+    }
+}
+
+#[test]
+fn premier_league_replay_words_block_live_confirmation() {
+    let mut score = Score::default();
+    for word in ["Classics", "Archive", "Replays"] {
+        let title = format!("Premier League {word}: Thornwick United v Calderby Rovers");
+        score_case(
+            &Case {
+                title: &title,
+                ..premier_league_case(word)
+            },
+            &mut score,
+        );
+    }
+    assert!(
+        score.wrong_confirmed.is_empty(),
+        "{:?}",
+        score.wrong_confirmed
+    );
+}
+
+#[test]
+fn premier_league_rival_competition_blocks_live_confirmation() {
+    let now = KICKOFF + MINUTE;
+    let window = Interval::new(now - DAY, now + DAY).unwrap();
+    let case = premier_league_case("rival-competition");
+    let (target, observations) = case.fixtures(window);
+    let retrieval = super::retrieval::Retrieval::new(observations.fresh_records());
+    let mut wrong = Vec::new();
+    for cue in [
+        "FA Cup",
+        "League Cup",
+        "EFL",
+        "EFL Championship",
+        "League One",
+        "League Two",
+        "Champions League",
+        "UEFA Europa League",
+        "Conference League",
+    ] {
+        let title = format!("Live: {cue}: Thornwick United v Calderby Rovers");
+        for (title, category) in [
+            (title.as_str(), None),
+            (case.title, Some(cue)),
+            ("Thornwick United v Calderby Rovers", Some(cue)),
+        ] {
+            let case = Case { title, ..case };
+            let snapshot = local::project_with_fixtures(
+                case.evidence_with_category(now, category),
+                window,
+                now,
+                &retrieval,
+                |_| true,
+                |_| Ok::<_, Infallible>(false),
+            )
+            .unwrap()
+            .0;
+            if snapshot.options.iter().any(|choice| {
+                choice.option.event == target && choice.option.status == WatchStatus::Confirmed
+            }) {
+                wrong.push((title.to_owned(), category));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

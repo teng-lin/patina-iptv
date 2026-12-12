@@ -491,6 +491,22 @@ fn league_and_body<'a>(title: &'a str, category: &str) -> Option<(&'static str, 
         })
 }
 
+pub(super) fn excludes_competition(
+    key: &str,
+    title: &str,
+    category: &str,
+    grammar: &GuideGrammar,
+) -> bool {
+    let title = strip_title_markers(title, grammar);
+    let title = strip_leading_word(title, grammar.new).unwrap_or(title);
+    matchup_for(key).competition_exclusions.iter().any(|label| {
+        title
+            .strip_prefix(label)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            || has_phrase(category, label)
+    })
+}
+
 pub(super) fn is_sports_listing(title: &str, category: &str) -> bool {
     let title = iptv_search::fold(title);
     let title = strip_title_markers(&title, &COMPATIBILITY_GRAMMAR);
@@ -603,6 +619,9 @@ fn parse_folded(
     } else {
         league
     };
+    if excludes_competition(league, title, category, grammar) {
+        return None;
+    }
     let kind = listing_kind(title, category, broadcast, grammar);
     let body = strip_title_markers(body, grammar);
     let identify_pair = |body: &str| {
