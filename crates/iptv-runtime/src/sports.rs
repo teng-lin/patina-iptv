@@ -27,7 +27,7 @@ use iptv_core::sports::{
 };
 use iptv_library::SourceId;
 use iptv_search::ChannelId;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -143,7 +143,7 @@ pub struct SportsSnapshot {
     window: Option<Interval>,
     guide_read_error: Option<InspectionError>,
     fixture_events: BTreeSet<EventKey>,
-    complete_fixture_leagues: BTreeSet<LeagueKey>,
+    complete_fixture_windows: BTreeMap<LeagueKey, Interval>,
     fixture_event_labels: HashMap<EventKey, String>,
     fixture_approvals: Vec<iptv_library::inspection::SportsFixtureApproval>,
     team_logos: HashMap<TeamKey, Vec<fixtures::TeamLogo>>,
@@ -155,9 +155,9 @@ impl SportsSnapshot {
         &self.fixture_events
     }
 
-    /// Leagues with complete, current fixture coverage for their exact queried windows.
-    pub fn complete_fixture_leagues(&self) -> &BTreeSet<LeagueKey> {
-        &self.complete_fixture_leagues
+    /// Exact intervals with complete, current fixture coverage, by league.
+    pub fn complete_fixture_windows(&self) -> &BTreeMap<LeagueKey, Interval> {
+        &self.complete_fixture_windows
     }
 
     /// A provider's bounded display title for a non-team event.

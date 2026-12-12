@@ -404,6 +404,8 @@ impl State {
             } else {
                 entry.coverage
             },
+            covered_interval: (!delayed && entry.coverage == FixtureCoverage::Complete)
+                .then_some(window.interval()),
             observed_at: Some(entry.fetched_at),
         }
     }

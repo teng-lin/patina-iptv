@@ -227,6 +227,8 @@ fn non_team_observations_keep_titles_and_do_not_expand_other_leagues_coverage() 
             FixtureSnapshot {
                 records: data.records,
                 coverage: data.coverage,
+                covered_interval: (data.coverage == FixtureCoverage::Complete)
+                    .then_some(scope.interval()),
                 observed_at: Some(NOW),
             },
         )
@@ -243,8 +245,8 @@ fn non_team_observations_keep_titles_and_do_not_expand_other_leagues_coverage() 
     );
     assert_eq!(snapshot.fixture_coverage, FixtureCoverage::Partial);
     assert_eq!(
-        snapshot.complete_fixture_leagues(),
-        &BTreeSet::from([pga.league().clone()])
+        snapshot.complete_fixture_windows(),
+        &BTreeMap::from([(pga.league().clone(), pga.interval())])
     );
     let tournament = snapshot.search("Invitational")[0];
     assert_eq!(
@@ -1524,5 +1526,75 @@ fn espn_enforces_per_league_query_and_response_budgets_over_loopback() {
             expected.sort();
             assert_eq!(actual, expected, "{league}");
         });
+    }
+}
+
+#[test]
+fn only_current_complete_cache_entries_project_their_exact_interval() {
+    use crate::inspection::InspectionControl;
+
+    let (_directory, owner, executor) = runtime();
+    let scope = window();
+    let query = |interval, now| {
+        block_on_ui(owner.query_sports(interval, now, InspectionControl::default())).unwrap()
+    };
+    for coverage in [FixtureCoverage::Partial, FixtureCoverage::Complete] {
+        allow(
+            &owner,
+            SyntheticProvider::new(Vec::new(), coverage).with_leagues([scope.league().clone()]),
+        );
+        executor
+            .block_on(owner.refresh_sports_fixtures(scope.clone(), NOW))
+            .unwrap();
+        let expected = if coverage == FixtureCoverage::Complete {
+            BTreeMap::from([(scope.league().clone(), scope.interval())])
+        } else {
+            BTreeMap::new()
+        };
+        assert_eq!(
+            query(scope.interval(), NOW).complete_fixture_windows(),
+            &expected
+        );
+        let shifted = Interval::new(scope.interval().start() + 1, scope.interval().end()).unwrap();
+        assert!(query(shifted, NOW).complete_fixture_windows().is_empty());
+        assert!(
+            query(scope.interval(), NOW + ONE_DAY)
+                .complete_fixture_windows()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn fixture_only_reminder_requires_coverage_at_the_kickoff() {
+    use crate::inspection::InspectionControl;
+
+    let (_directory, owner, executor) = runtime();
+    let span = window();
+    let records = parse_scoreboard(
+        &json_board(vec![fixture("boundary", NOW + 1, None)], true),
+        &span,
+    )
+    .unwrap()
+    .records;
+    let starts_after_kickoff = FixtureWindow::new(
+        span.league().clone(),
+        Interval::new(NOW + 2, span.interval().end()).unwrap(),
+    )
+    .unwrap();
+    let key = records[0].event.key.clone();
+    allow(
+        &owner,
+        SyntheticProvider::new(records, FixtureCoverage::Complete),
+    );
+    for (scope, authorized) in [(starts_after_kickoff, false), (span, true)] {
+        executor
+            .block_on(owner.refresh_sports_fixtures(scope.clone(), NOW))
+            .unwrap();
+        let snapshot =
+            block_on_ui(owner.query_sports(scope.interval(), NOW, InspectionControl::default()))
+                .unwrap();
+        assert!(snapshot.fixture_event_keys().contains(&key));
+        assert_eq!(snapshot.reminder_event_keys().contains(&key), authorized);
     }
 }

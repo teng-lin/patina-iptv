@@ -1,4 +1,4 @@
-use iptv_core::sports::{BrowsePreferences, LeagueKey, Team, TeamKey};
+use iptv_core::sports::{BrowsePreferences, LeagueKey, TeamKey};
 use iptv_runtime::sports::{league_enabled, team_enabled};
 
 use super::*;
@@ -34,9 +34,13 @@ impl SportsStore {
     }
 
     /// A group's rows: the fan's teams, then live games, then by kickoff,
-    /// then bye weeks, with the viewer's own team order over that.
-    pub(crate) fn rows<'a>(self, events: &'a [Event], byes: &'a [Team]) -> Vec<sports::Row<'a>> {
-        let mut rows = sports::rows_with_byes(events, byes);
+    /// then certified empty rows, with the viewer's own team order over that.
+    pub(crate) fn rows<'a>(
+        self,
+        events: &'a [Event],
+        absences: &'a [sports::Absence],
+    ) -> Vec<sports::Row<'a>> {
+        let mut rows = sports::rows_with_absences(events, absences);
         let favorites = self
             .snapshot
             .with(|snapshot| snapshot.follows.teams.clone());
@@ -94,12 +98,12 @@ impl SportsStore {
         })
     }
 
-    /// A press on a team: plays or opens its game, or a bye week's panel.
+    /// A press on a team: plays or opens its game, or its empty-row panel.
     pub(crate) fn activate_team(self, team: &TeamKey) {
         if self.focus_team(team).is_some() {
             self.activate_focused();
         } else {
-            self.press_bye(team);
+            self.press_absence(team);
         }
     }
 
@@ -202,11 +206,12 @@ impl SportsStore {
                 ));
                 if editable {
                     if self.agenda.get() {
-                        let focused = self.focus();
+                        let group = self.focus().group;
                         if self
-                            .group_events(&focused.group)
+                            .group_events(&group)
                             .iter()
                             .any(|event| event.participants.iter().any(|team| &team.key == key))
+                            || self.absences(&group).iter().any(|row| &row.team.key == key)
                         {
                             actions.push(Hide);
                         }
@@ -235,7 +240,7 @@ impl SportsStore {
                     actions.push(ManageHidden);
                 }
             }
-            Panel::Game { .. } | Panel::Bye(_) | Panel::Unfollow(_) => {}
+            Panel::Game { .. } | Panel::Absence(_) | Panel::Unfollow(_) => {}
         }
         actions
     }
@@ -339,8 +344,8 @@ impl SportsStore {
 
     fn team_keys(self) -> Vec<TeamKey> {
         let group = self.focus().group;
-        let (events, byes) = (self.group_events(&group), self.byes(&group));
-        self.rows(&events, &byes)
+        let (events, absences) = (self.group_events(&group), self.absences(&group));
+        self.rows(&events, &absences)
             .into_iter()
             .filter_map(|row| match row.key {
                 RowKey::Team(team) => Some(team),

@@ -1,7 +1,10 @@
-//! A single scrollable list of fixtures for narrow windows and handheld devices.
+//! A single scrollable schedule for narrow windows and handheld devices.
 
 use iptv_core::sports::Event;
-use iptv_presentation::browse::RailItem;
+use iptv_presentation::{
+    browse::RailItem,
+    sports::{Absence, Row, RowKey},
+};
 use nsh_core::prelude::*;
 
 use super::{
@@ -18,6 +21,29 @@ use crate::kit::ui_kit;
 use crate::stores::sports::{AgendaAction, OpenEventFrom, Pane, SportsStore};
 use crate::theme::{BRIGHT_TEXT, RADIUS};
 
+#[derive(Clone, PartialEq, Eq)]
+enum Entry {
+    Game(Event),
+    Absence(Absence),
+}
+
+fn agenda_entries(store: SportsStore) -> Vec<Entry> {
+    let group = store.focus().group;
+    let events = store.group_events(&group);
+    let absences = store.absences(&group);
+    if absences.is_empty() {
+        return events.into_iter().map(Entry::Game).collect();
+    }
+    let mut rows = store.rows(&events, &absences).into_iter();
+    let absence_card = |row: Row<'_>| row.absence.cloned().map(Entry::Absence);
+    // Retain the agenda's game order and use the same order as remote focus for empty rows.
+    let mut entries: Vec<_> = rows.by_ref().map_while(absence_card).collect();
+    let remaining_absences: Vec<_> = rows.filter_map(absence_card).collect();
+    entries.extend(events.into_iter().map(Entry::Game));
+    entries.extend(remaining_absences);
+    entries
+}
+
 pub(super) fn content(
     store: SportsStore,
     kit: Kit,
@@ -30,20 +56,36 @@ pub(super) fn content(
     >,
 ) -> View {
     let layout = preview.layout;
-    let events = computed(move || store.group_events(&store.focus().group));
+    let entries = computed(move || agenda_entries(store));
     let list_ref = element_ref();
     let last_pan = stored(store.pan_reset().0);
+    let last_empty_row = stored(None);
     effect(move || {
         let (generation, _) = store.pan_reset();
-        if last_pan.with(|last| std::mem::replace(last, generation)) == generation {
+        let focus = store.focus();
+        let empty_row = focus
+            .row
+            .as_ref()
+            .filter(|_| focus.event.is_none())
+            .cloned();
+        let panned = last_pan.with(|last| std::mem::replace(last, generation) != generation);
+        let changed_row = last_empty_row.with(|last| {
+            let changed = *last != empty_row;
+            *last = empty_row;
+            changed
+        });
+        if !panned && !changed_row {
             return;
         }
         untracked(|| {
-            let selected = store.focus().event;
-            if let Some(index) = events.with(|events| {
-                events
-                    .iter()
-                    .position(|event| Some(&event.key) == selected.as_ref())
+            if let Some(index) = entries.with(|entries| {
+                entries.iter().position(|entry| match entry {
+                    Entry::Game(event) => focus.event.as_ref() == Some(&event.key),
+                    Entry::Absence(absence) => {
+                        focus.event.is_none()
+                            && matches!(&focus.row, Some(RowKey::Team(team)) if team == &absence.team.key)
+                    }
+                })
             }) {
                 list_ref.scroll_to_index(index as u32, percentage(0.0), px(0.0), false);
             }
@@ -79,20 +121,23 @@ pub(super) fn content(
                 .child(actions(store, touch, size))
                 .child(
                     when(
-                        move || events.with(Vec::is_empty),
+                        move || entries.with(Vec::is_empty),
                         move || empty(store, size),
                     )
                     .otherwise(move || {
                         list(
-                            move || events.with(Vec::len),
+                            move || entries.with(Vec::len),
                             move |at| {
-                                let event = computed(move || {
-                                    events.with(|events| events.get(at.index()).cloned())
+                                let entry = computed(move || {
+                                    entries.with(|entries| entries.get(at.index()).cloned())
                                 });
                                 dynamic(move || {
-                                    event
-                                        .get()
-                                        .map(|event| card(store, kit, touch, size, event))
+                                    entry.get().map(|entry| match entry {
+                                        Entry::Game(event) => card(store, kit, touch, size, event),
+                                        Entry::Absence(absence) => {
+                                            absence_card(store, kit, touch, size, absence)
+                                        }
+                                    })
                                 })
                             },
                         )
@@ -228,6 +273,59 @@ fn row(size: Scale) -> View {
         .gap(move || size.px(6.0))
 }
 
+fn absence_card(
+    store: SportsStore,
+    kit: Kit,
+    touch: TouchHook,
+    size: Scale,
+    absence: Absence,
+) -> View {
+    let row = RowKey::Team(absence.team.key.clone());
+    let selected = computed(move || {
+        let focus = store.focus();
+        focus.event.is_none() && focus.row.as_ref() == Some(&row)
+    });
+    let absence = stored(absence);
+    let words = move || absence.with(|absence| store.absence_text(absence));
+    let name = move || absence.with(|absence| absence.team.name.clone());
+    view().px(px(PREVIEW_MARGIN)).py(px(3.0)).child(
+        view()
+            .test_id("sports-agenda-absence")
+            .role(AccessibilityRole::Button)
+            .label(name)
+            .hint(words)
+            .accessibility_state(move || AccessibilityState {
+                selected: selected.get(),
+                ..Default::default()
+            })
+            .focusable(true)
+            .min_h(px(66.0))
+            .p(move || size.px(12.0))
+            .gap(move || size.px(3.0))
+            .rounded(px(RADIUS))
+            .bg(move || rgb(kit.with_theme(|theme| theme.guide().cell)))
+            .on_press(move || {
+                touch.notify();
+                let team = absence.with(|absence| absence.team.key.clone());
+                store.activate_team(&team);
+            })
+            .child(
+                text(name)
+                    .font_family(SANS)
+                    .font_weight(MEDIUM)
+                    .text_size(move || size.text_px(LIST_ITEM))
+                    .text_color(move || {
+                        rgb(if selected.get() {
+                            kit.with_theme(|theme| theme.accent.light)
+                        } else {
+                            BRIGHT_TEXT
+                        })
+                    }),
+            )
+            .child(secondary(size, words)),
+    )
+}
+
 fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Event) -> View {
     let selected_key = event.key.clone();
     let selected = computed(move || store.focus().event.as_ref() == Some(&selected_key));
@@ -344,4 +442,59 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
             .flex_shrink_0()
             .ml(px(4.0)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_core::sports::{Interval, LeagueKey, Team, TeamKey};
+    use iptv_nav::Action;
+    use iptv_presentation::sports::GroupKey;
+    use nsh_core::element::{Runtime, create_root};
+
+    use crate::stores::sports::{Hooks, Snapshot};
+
+    #[test]
+    fn empty_agenda_cards_follow_remote_row_order() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let window = Interval::new(0, 200).unwrap();
+            let nfl = LeagueKey("nfl".into());
+            let store = SportsStore::new(Hooks::default(), 100, window, window);
+            store.show(false);
+            let roster: Vec<_> = ["Oak", "Birch"]
+                .into_iter()
+                .map(|name| Team {
+                    key: TeamKey(format!("nfl:{}", name.to_lowercase())),
+                    name: name.into(),
+                    initials: name[..2].to_uppercase(),
+                })
+                .collect();
+            store.publish(Some(Snapshot {
+                complete_fixture_windows: [(nfl.clone(), window)].into(),
+                directory: [(nfl.clone(), roster)].into(),
+                ..Snapshot::default()
+            }));
+            store.select_group(GroupKey::League(nfl));
+            let names: Vec<_> = agenda_entries(store)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Absence(absence) => Some(absence.team.name),
+                    Entry::Game(_) => None,
+                })
+                .collect();
+            assert_eq!(names, ["Birch", "Oak"]);
+            assert_eq!(
+                store.focus().row,
+                Some(RowKey::Team(TeamKey("nfl:birch".into())))
+            );
+            store.key(Action::MoveDown);
+            assert_eq!(
+                store.focus().row,
+                Some(RowKey::Team(TeamKey("nfl:oak".into())))
+            );
+        });
+        owner.dispose();
+    }
 }

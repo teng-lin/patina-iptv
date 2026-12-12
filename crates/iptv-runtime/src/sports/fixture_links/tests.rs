@@ -131,6 +131,7 @@ fn reversed_local_feeds_keep_scores_bound_to_team_identity() {
                 fixtures::FixtureSnapshot {
                     records: vec![fixture.clone()],
                     coverage,
+                    covered_interval: None,
                     observed_at: Some(11_000),
                 },
             )]),
@@ -254,6 +255,7 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
             fixtures::FixtureSnapshot {
                 records: vec![earlier.clone(), later.clone()],
                 coverage: fixtures::FixtureCoverage::Partial,
+                covered_interval: None,
                 observed_at: Some(11_000),
             },
         )]),
@@ -293,6 +295,7 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
             fixtures::FixtureSnapshot {
                 records: stale_records.to_vec(),
                 coverage: fixtures::FixtureCoverage::Stale,
+                covered_interval: None,
                 observed_at: Some(11_000),
             },
         )]),
@@ -327,6 +330,7 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
                 fixtures::FixtureSnapshot {
                     records: stale_records.into(),
                     coverage: fixtures::FixtureCoverage::Stale,
+                    covered_interval: None,
                     observed_at: Some(11_000),
                 },
             ),
@@ -335,6 +339,7 @@ fn team_artwork_prefers_the_scoreboard_and_usable_variants_across_records() {
                 fixtures::FixtureSnapshot {
                     records: vec![current],
                     coverage: fixtures::FixtureCoverage::Complete,
+                    covered_interval: None,
                     observed_at: Some(12_000),
                 },
             ),

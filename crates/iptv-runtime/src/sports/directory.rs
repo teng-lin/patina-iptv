@@ -1,4 +1,5 @@
 //! Guide and fixture identities from versioned league rosters.
+use iptv_core::sports::leagues::EmptyRows;
 use iptv_core::sports::{
     AiringKind, Interval, LeagueKey, Team, TeamKey,
     leagues::{LEAGUES, League, TeamEntry, TeamKeyNamespace, league, matchup_for},
@@ -70,17 +71,18 @@ pub(super) fn teams(league: &League) -> impl Iterator<Item = TeamEntry> {
         .into_iter()
         .flat_map(|roster| roster.active_entries());
     #[cfg(any(test, feature = "test-support"))]
-    let entries = entries.chain(
-        match league.key {
-            "nba" => SYNTHETIC_NBA_TEAMS,
-            "nfl" => SYNTHETIC_NFL_TEAMS,
-            "mlb" => SYNTHETIC_MLB_TEAMS,
-            _ => &[],
-        }
-        .iter()
-        .copied(),
-    );
+    let entries = entries.chain(synthetic_teams(league).iter().copied());
     entries
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn synthetic_teams(league: &League) -> &'static [TeamEntry] {
+    match league.key {
+        "nba" => SYNTHETIC_NBA_TEAMS,
+        "nfl" => SYNTHETIC_NFL_TEAMS,
+        "mlb" => SYNTHETIC_MLB_TEAMS,
+        _ => &[],
+    }
 }
 
 pub(super) fn exact_names(entry: TeamEntry) -> impl Iterator<Item = &'static str> {
@@ -164,15 +166,16 @@ fn team(key: &str, folded_name: &str) -> Option<Team> {
     Some(team_value(scope, exact_entry(scope, folded_name)?))
 }
 
-/// Every team of a league whose hub rows list each one, bye weeks
-/// included: the NFL's directory. Test builds list the synthetic teams.
-pub fn listed_teams(league_key: &LeagueKey) -> Vec<Team> {
-    if league_key.0 != "nfl" {
+/// Roster candidates for a league whose schedule policy can show empty rows.
+pub fn listed_teams(league_key: &LeagueKey, empty_rows: EmptyRows) -> Vec<Team> {
+    if empty_rows == EmptyRows::ScheduledTeams {
         return Vec::new();
     }
-    let league = league(&league_key.0).expect("built-in NFL league");
+    let Some(league) = league(&league_key.0) else {
+        return Vec::new();
+    };
     #[cfg(any(test, feature = "test-support"))]
-    let entries = SYNTHETIC_NFL_TEAMS.iter().copied();
+    let entries = synthetic_teams(league).iter().copied();
     #[cfg(not(any(test, feature = "test-support")))]
     let entries = teams(league);
     entries.map(|entry| team_value(league, entry)).collect()
@@ -858,9 +861,12 @@ mod tests {
         assert_eq!(roster.active_entries().count(), 32);
         assert_eq!(divisions.len(), 8);
         assert!(divisions.values().all(|teams| *teams == 4));
-        let listed = listed_teams(&LeagueKey("nfl".into()));
+        use iptv_core::sports::leagues::Schedule;
+        let nfl = LeagueKey("nfl".into());
+        let nba = LeagueKey("nba".into());
+        let listed = listed_teams(&nfl, Schedule::for_league(&nfl.0).empty_rows);
         assert!(listed.iter().all(|team| team.key.0.starts_with("nfl:")));
-        assert!(listed_teams(&LeagueKey("nba".into())).is_empty());
+        assert!(listed_teams(&nba, Schedule::for_league(&nba.0).empty_rows).is_empty());
     }
 
     #[test]

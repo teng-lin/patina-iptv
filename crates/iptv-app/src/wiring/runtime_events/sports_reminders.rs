@@ -6,6 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use iptv_core::sports::{
     Event, Interval,
+    leagues::Schedule,
     reminders::{Alarm, Delivery, ReminderKey},
 };
 use iptv_import::CancelToken;
@@ -32,7 +33,7 @@ impl Notice {
 }
 
 fn window(now: i64) -> Option<Interval> {
-    crate::kit::clock::sports_windows(now).map(|(_, window)| window)
+    crate::kit::clock::sports_windows(now, Schedule::overview()).map(|(_, window)| window)
 }
 
 /// Hooks the owning window's lifecycle, guide publication and notification taps.

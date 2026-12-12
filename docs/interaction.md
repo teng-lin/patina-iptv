@@ -319,25 +319,27 @@ visible entry point for touch and pointer users.
 ### Sports hub
 
 The **Sports hub** rail entry opens the hub. On a fresh visit the first
-followed team with a live game, a next game or a bye week gets focus. A
-kickoff outside Today opens in Favorites. The game panel is the guide's
-context menu with game rows, not a separate surface.
+followed team with a live game, a next game or a covered empty schedule gets
+focus. A kickoff outside Today opens in Favorites. Game and empty-row panels
+use the guide's context menu.
 
 - **Now:** OK on a live game you can watch previews it first, and a second OK
   goes full screen, as in the guide. OK on a game that can't play straight away
-  opens its panel instead: unsure channel, not on your channels, upcoming,
-  finished, or a bye week. Menu, Hold OK, right-click, long press and **⋯**
-  open the panel on any game. Back closes it like any menu; touch and pointer
-  get a visible **‹ Back**, and a remote gets a one-line hint that says what OK
-  does (`stores::sports::options::panel`, `shell/menu_view.rs`).
+  opens its panel instead: unsure channel, not on your channels, upcoming or
+  finished. OK on a covered empty row opens its panel. Menu, Hold OK,
+  right-click, long press and **⋯** open the panel on any game. Back closes it
+  like any menu. Touch and pointer get a visible **‹ Back**, and a remote gets
+  a one-line hint that says what OK does (`stores::sports::options::panel`,
+  `shell/menu_view.rs`).
 - **Now:** the panel's rows: a heading band, the teams, the state, then
   **Where to watch** with each channel's number in a well, the channel's own
   name, **Guide says “…”** and a **Verified** or **Not verified** tag. Unsure
   channels sit under **Not sure which channel**. Then **More**: Favorites and
   **Show the score** for this game only, always last. Rows act at once. An
-  upcoming game puts its reminder first, a finished game its replay, and a bye
-  week's panel focuses the reminder for the next game. A game no channel lists
-  says "None of your channels lists this game. Your provider may not carry it."
+  upcoming game puts its reminder first, a finished game its replay, and an
+  empty-row panel focuses the reminder for the next game when available. A
+  game no channel lists says "None of your channels lists this game. Your
+  provider may not carry it."
 - **Now:** removing a team or league from Favorites asks first, and says
   "The hub order and reminders change for everyone who uses this TV."
 - **Now:** a channel locked by parental controls never appears in the hub,
@@ -346,13 +348,17 @@ context menu with game rows, not a separate surface.
 - **Now:** a score shown for one game, and **Show scores** in the header,
   stay on only until the fan leaves Sports.
 - **Now:** rows run the fan's teams first, then live games, then by kickoff,
-  then teams on a bye. Two saved teams live both come first, in kickoff order
-  (`iptv_presentation::sports::order_rows`). Each NFL team keeps a row from the
-  built-in team list, and a team without a game this week shows **Bye week ·
-  Next game …** in a transparent cell with an outline. OK on it opens the bye
-  week's panel. If the loaded schedule has no upcoming game for that team,
-  the panel says **No games scheduled in this window**. The fan's own team on
-  a bye keeps its row in Today and Favorites.
+  then covered empty rows. Two saved teams live both come first, in kickoff
+  order (`iptv_presentation::sports::order_rows`). With complete schedule
+  coverage, each NFL team keeps a row from the built-in team list. A team
+  without a game this week shows **Bye week** in an outlined cell, with
+  **Next game …** when known. The fan's own team on a bye keeps its row in
+  Today and Favorites.
+  Other leagues use **No games scheduled in this window** where their row
+  policy and complete coverage permit an empty row. The compact agenda also
+  shows these rows. OK or a press opens the same panel. It can show the next game
+  beyond the displayed range, up to the league's look-ahead bound. Partial
+  coverage leaves a team's absence unknown.
 - **Now:** a game outside the visible hours, or clipped narrower than about
   150 points, becomes an edge chip such as **Sun 13 Dec 4:05 PM ›**; choosing
   it jumps to the game. The focused game always stays a cell.
