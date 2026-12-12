@@ -139,7 +139,7 @@ impl SportsStore {
         let now = self.now();
         let scores = self.scores_for(&key);
         let mut rows = Rows::default();
-        for team in &event.participants {
+        for team in event.matchup(&[]).teams() {
             rows.info(PanelLine {
                 title: team.name.clone(),
                 well: Some(team.initials.clone()),

@@ -26,7 +26,7 @@ pub(in crate::sports) fn applies(record: &fixtures::FixtureRecord) -> bool {
 }
 
 pub(in crate::sports) fn local_pair(event: &Event) -> Option<Pair> {
-    let [first, second] = event.participants.as_slice() else {
+    let [first, second] = event.matchup(&[]).teams() else {
         return None;
     };
     (fixtures::espn_league(&event.league.0).is_some() && first.key != second.key)
@@ -39,7 +39,7 @@ fn sorted(mut keys: Pair) -> Pair {
 }
 
 pub(in crate::sports) fn canonical_teams(record: &fixtures::FixtureRecord) -> Option<Pair> {
-    let [first, second] = record.event.participants.as_slice() else {
+    let [first, second] = record.matchup().teams() else {
         return None;
     };
     let canonical = |team| directory::roster_team_key(&record.event.league, team);

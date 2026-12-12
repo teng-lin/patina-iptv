@@ -432,14 +432,11 @@ fn game_tile(
 /// A game tile for a screen reader: "Northport versus Lake City, Live,
 /// Local B, Playing".
 fn game_label(game: &LiveGame) -> String {
-    let matchup = match game.teams.as_slice() {
-        [home, away] => trf(
-            "{home} versus {away}",
-            &[("home", home.into()), ("away", away.into())],
-        ),
-        _ => game.title.clone(),
-    };
-    let mut facts = vec![matchup, tr("Live").to_owned(), game.channel.clone()];
+    let mut facts = vec![
+        game.spoken_title.clone(),
+        tr("Live").to_owned(),
+        game.channel.clone(),
+    ];
     match game.sure {
         Sure::Verified => {}
         Sure::Confirmed => facts.push(crate::kit::sports_words::channel_confirmed().to_owned()),

@@ -3,7 +3,7 @@ use super::{SportsOption, SportsSnapshot};
 use crate::inspection::{InspectionControl, InspectionError, InspectionResult};
 use crate::{Error, Runtime, RuntimeEvent};
 use iptv_core::sports::{
-    Event, EventKey, Interval, WatchStatus,
+    Event, EventKey, Interval, VenueRole, WatchStatus,
     identity::EventLinks,
     reminders::{Alarm, Delivery, Reminder, ReminderKey},
 };
@@ -33,6 +33,8 @@ pub struct Kickoff {
     pub key: ReminderKey,
     /// The fixture facts from the kickoff lookup.
     pub event: Event,
+    /// Venue roles for the fixture's displayed teams.
+    pub roles: [VenueRole; 2],
     /// The current verified channel choice.
     pub choice: SportsOption,
 }
@@ -566,6 +568,10 @@ async fn run_alarms(
                     active.emit(RuntimeEvent::SportsReminderKickoff(Box::new(Kickoff {
                         key: alarm.key.clone(),
                         event: current.clone(),
+                        roles: snapshot
+                            .venue_roles(&current.key)
+                            .try_into()
+                            .unwrap_or_default(),
                         choice,
                     })));
                 }

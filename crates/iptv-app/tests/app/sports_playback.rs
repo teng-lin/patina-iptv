@@ -172,6 +172,74 @@ pub(super) fn wait_open(app: &mut Headless, before: u64) {
 }
 
 #[test]
+fn a_sports_replay_keeps_channel_scores_out_of_playback_labels() {
+    fn here() {}
+    let Some(home) = crate::isolated::run_with_env(
+        std::any::type_name_of_val(&here),
+        &[("PATINA_SPORTS_HUB", "1")],
+    ) else {
+        return;
+    };
+    let server = streams();
+    let playlist = home.path().join("synthetic.m3u");
+    let guide = iptv_app::generated_sports_guide(crate::support::now());
+    let mut fixture = launch_prepared(
+        home,
+        &server,
+        true,
+        guide,
+        |path, source| {
+            let channels =
+                iptv_providers::m3u::parse_m3u(&std::fs::read_to_string(playlist).unwrap());
+            open_database(path)
+                .unwrap()
+                .rename_channel(source, &channels.channels.items[1].id, Some("Local B 2:1"))
+                .unwrap();
+        },
+        |_| {},
+    );
+    let app = &mut fixture.app;
+    open_rail_item(app, "Sports hub");
+    wait_text(app, "sports-focused-event", CURRENT_GAME);
+    let before = iptv_app::player_opens(0);
+    step(app.press_key("enter"));
+    let start = "id:sports-start-over >> role:button[Start from beginning]";
+    step(app.wait_for(start));
+    step(app.press(start));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+
+    step(app.press_key("i"));
+    step(app.wait_for("id:player-card >> text:/Channel [0-9]+/"));
+    assert!(
+        !app.screen()
+            .matches("id:player-card >> text:/Local B 2:1/")
+            .unwrap()
+    );
+    let before_seek = iptv_app::player_opens(0);
+    step(app.press_key("right"));
+    step(app.wait_for("id:player-time-line >> text:/^⇢/"));
+    step(app.press_key("enter"));
+    wait_open(app, before_seek);
+    assert!(
+        !app.screen()
+            .matches("id:player-card >> text:/Local B 2:1/")
+            .unwrap()
+    );
+    step(app.back());
+    step(app.wait_for_gone("id:player-card", WAIT));
+    step(app.press_key("enter"));
+    step(app.wait_for("id:play-bar-layer >> text:/Channel [0-9]+/"));
+    assert!(
+        !app.screen()
+            .matches("id:play-bar-layer >> text:/Local B 2:1/")
+            .unwrap()
+    );
+}
+
+#[test]
 fn portrait_tap_plays_a_game_and_more_options_leaves_the_preview_in_place() {
     fn here() {}
     let Some(home) = crate::isolated::run_with_env(

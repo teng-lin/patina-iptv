@@ -244,8 +244,8 @@ fn check_nfl_strip(home: crate::isolated::Home, idiom: nsh_core::platform::Idiom
     };
     let initial_cards = cards(app);
     step(app.press_key(direction));
-    wait_text(app, TITLE, "Northport at Lake City");
-    check_matchup_bounds(app, TITLE, "Northport at Lake City");
+    wait_text(app, TITLE, "Northport – Lake City");
+    check_matchup_bounds(app, TITLE, "Northport – Lake City");
     assert!(texts(app, TITLE).iter().any(|name| name == "NH · HP"));
     assert_eq!(cards(app), initial_cards);
 }

@@ -26,6 +26,23 @@ pub(crate) fn playback_channel(
     }
 }
 
+/// Safe fallbacks for a replay entered from Sports.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ReplayLabels {
+    pub(crate) title: String,
+    pub(crate) channel: String,
+}
+
+impl ReplayLabels {
+    pub(crate) fn listing(&self, title: String) -> String {
+        if iptv_presentation::sports::looks_scored(&title) {
+            self.title.clone()
+        } else {
+            title
+        }
+    }
+}
+
 pub fn group(name: GroupName) -> String {
     crate::kit::i18n::group_label(name)
 }

@@ -98,6 +98,7 @@ pub(crate) fn hooks() -> PlayBarHooks {
         recent_channels: Rc::new(Vec::new),
         live_games: Rc::new(|| None),
         game: Rc::new(|| None),
+        replay_labels: Rc::new(|| None),
         strip_picked: Rc::new(|_| {}),
     }
 }
