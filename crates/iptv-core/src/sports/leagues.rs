@@ -1,8 +1,11 @@
 //! Portable league metadata shared by guide classification and fixture adapters.
 
 use super::TeamKey;
-use super::profile::{MatchupOrder, MatchupProfile, NameDecorations};
+use super::profile::{
+    COMPATIBILITY_TIMING, KickoffTiming, MatchupOrder, MatchupProfile, NameDecorations,
+};
 use crate::message::key;
+use std::num::NonZeroU32;
 
 /// The expected shape of a fixture in a league's schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +417,12 @@ pub const LEAGUES: &[League] = &[
         shape: EventShape::TeamMatch,
         matchup: MatchupProfile {
             display_order: MatchupOrder::HomeFirst,
+            timing: KickoffTiming {
+                // A lead beyond the usual tolerance requires a published stop after kickoff.
+                earlier_rounding: None,
+                early_allowance: NonZeroU32::new(60 * 60),
+                ..COMPATIBILITY_TIMING
+            },
             competition_exclusions: &[
                 "fa cup",
                 "football association cup",
@@ -850,7 +859,7 @@ mod tests {
 
     #[test]
     fn matchup_defaults_keep_the_shipped_grammar_and_timing() {
-        use crate::sports::profile::{COMPATIBILITY_GRAMMAR, COMPATIBILITY_TIMING};
+        use crate::sports::profile::COMPATIBILITY_GRAMMAR;
 
         for entry in LEAGUES {
             assert_eq!(
@@ -858,7 +867,16 @@ mod tests {
                 "{}",
                 entry.key
             );
-            assert_eq!(entry.matchup.timing, COMPATIBILITY_TIMING, "{}", entry.key);
+            let timing = if entry.key == "premier-league" {
+                KickoffTiming {
+                    earlier_rounding: None,
+                    early_allowance: NonZeroU32::new(60 * 60),
+                    ..COMPATIBILITY_TIMING
+                }
+            } else {
+                COMPATIBILITY_TIMING
+            };
+            assert_eq!(entry.matchup.timing, timing, "{}", entry.key);
             let display = if entry.key == "premier-league" {
                 MatchupOrder::HomeFirst
             } else {

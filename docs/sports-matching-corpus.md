@@ -54,12 +54,16 @@ Unresolved listings are counted by their in-window starts.
 ## Matchup profiles
 
 The league catalog selects the built-in guide grammar and kickoff timing.
-Every shipped league uses the compatibility grammar and the same timing policy.
-A listing can start within 15 minutes of kickoff in either direction. A listing
-that starts on the preceding half-hour boundary can also be up to 29 minutes
-and 59 seconds early. The projection, recheck and backtest test covers both
-rules against the same generated fixtures. Backtest uses the profile's bounds
-to check whether the schedule and listing windows cover each case.
+Every shipped league uses the compatibility grammar. Under compatibility timing,
+a listing can start within 15 minutes of kickoff in either direction, or up to 29
+minutes and 59 seconds early on the preceding half-hour boundary. Premier League
+keeps the 15-minute late tolerance and can verify a first-run listing up to an
+hour early when both clubs identify one fixture and the published interval
+contains kickoff. For listings more than 15 minutes early, Premier League
+requires that interval even on the half-hour boundary.
+Tests cover projection, recheck and backtest against the same generated fixtures.
+Backtest uses the profile's bounds to check whether the schedule and listing
+windows cover each case.
 
 The compatibility grammar retains away-first local participant order, the
 existing league prefixes, name decorations, and replay, studio and time-shift

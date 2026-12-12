@@ -40,7 +40,6 @@ struct Case<'a> {
     category: &'a str,
     kickoff: i64,
     stop_offset: Option<i64>,
-    early_profile: bool,
 }
 
 impl<'a> Case<'a> {
@@ -75,11 +74,6 @@ impl<'a> Case<'a> {
             .next()
             .filter(|field| *field != "-")
             .map(|offset| offset.parse().expect("stop offset in minutes"));
-        let early_profile = match fields.next() {
-            None | Some("-") => false,
-            Some("early-60") => true,
-            _ => panic!("unknown timing profile for {id}"),
-        };
         assert!(fields.next().is_none(), "extra fields in {id}");
         let eligible = match target {
             "confirmed" => true,
@@ -102,7 +96,6 @@ impl<'a> Case<'a> {
             category,
             kickoff,
             stop_offset,
-            early_profile,
         }
     }
 
@@ -415,12 +408,7 @@ fn score_case(case: &Case<'_>, score: &mut Score) -> &'static str {
         "{}: every scheduled fixture must be fresh",
         case.id
     );
-    let timing = if case.early_profile {
-        early_profile
-    } else {
-        super::league_timing
-    };
-    let retrieval = super::retrieval::Retrieval::with_timing(observed.fresh_records(), timing);
+    let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
     let mut evidence = case.evidence(now);
     for airing in &mut evidence.airings {
         if airing.description.is_some() && !retrieval.wants_description(&description_input(airing))
@@ -631,7 +619,6 @@ fn xmltv_category_refines_fixture_scope_without_overriding_a_conflict() {
         category: "",
         kickoff: KICKOFF,
         stop_offset: None,
-        early_profile: false,
     };
     let (target, observed) = case.fixtures(window);
     let retrieval = super::retrieval::Retrieval::new(observed.fresh_records());
@@ -688,7 +675,6 @@ fn fixture_projection_recheck_and_backtest_agree_at_kickoff_boundaries() {
         category: "",
         kickoff: KICKOFF,
         stop_offset: None,
-        early_profile: false,
     };
     let half_hour = KICKOFF - KICKOFF.rem_euclid(1_800);
     let window = Interval::new(half_hour - 3_600, half_hour + 7_200).unwrap();
@@ -802,7 +788,6 @@ fn premier_league_case(id: &str) -> Case<'_> {
         category: "",
         kickoff: KICKOFF,
         stop_offset: None,
-        early_profile: false,
     }
 }
 
@@ -1090,12 +1075,19 @@ fn premier_league_scoped_description_abstains_on_ambiguous_pairs() {
     ));
 }
 
-fn early_profile(league: &str) -> iptv_core::sports::profile::KickoffTiming {
-    let mut timing = super::league_timing(league);
-    if league == "premier-league" {
-        timing.early_allowance = std::num::NonZeroU32::new(60 * 60);
-    }
-    timing
+#[test]
+fn only_premier_league_ships_an_early_allowance() {
+    use iptv_core::sports::leagues::LEAGUES;
+
+    let allowances: Vec<_> = LEAGUES
+        .iter()
+        .filter_map(|league| {
+            super::league_timing(league.key)
+                .early_allowance
+                .map(|seconds| (league.key, seconds.get()))
+        })
+        .collect();
+    assert_eq!(allowances, [("premier-league", 60 * 60)]);
 }
 
 #[cfg(feature = "native")]
@@ -1103,17 +1095,19 @@ fn early_profile(league: &str) -> iptv_core::sports::profile::KickoffTiming {
 fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
     use super::backtest::{BacktestSchedule, eligible_event};
     use super::coverage::{backtest_airing, report_schedule_window};
+    use super::league_timing;
     use super::retrieval::Retrieval;
     use iptv_core::sports::profile::ValidatedProfile;
     use std::collections::BTreeMap;
 
-    let root = premier_league_case("early-timing");
+    let root = Case {
+        xmltv_mark: "none",
+        ..premier_league_case("early-timing")
+    };
     let window = Interval::new(KICKOFF, KICKOFF + 120 * MINUTE).unwrap();
     let league = LeagueKey(root.league.into());
     let leagues = BTreeSet::from([league.clone()]);
-    let padded = report_schedule_window(window, &leagues, early_profile);
-    assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
-    assert_eq!(padded.end(), window.end() + 60 * MINUTE);
+    let padded = report_schedule_window(window, &leagues, league_timing);
     let covered = BTreeMap::from([(league, padded)]);
     let fixture = fixture_record(root.league, root.id, KICKOFF, root.away, root.home, padded);
     let profile = ValidatedProfile::from_json(br#"{"schema":0,"rules":[]}"#)
@@ -1128,7 +1122,7 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
     let now = KICKOFF + MINUTE;
 
     {
-        let retrieval = Retrieval::with_timing([&fixture], early_profile);
+        let retrieval = Retrieval::new([&fixture]);
         let mut mismatches = Vec::new();
         for (case, stop, category, expected) in [
             (
@@ -1155,6 +1149,16 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
                 Case {
                     id: "interval-stop-exclusive",
                     offset: -60,
+                    ..root
+                },
+                KICKOFF,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "half-hour-stop-at-kickoff",
+                    offset: -17,
                     ..root
                 },
                 KICKOFF,
@@ -1216,6 +1220,28 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             ),
             (
                 Case {
+                    id: "repeat-early",
+                    title: "Premier League Repeat: Thornwick United v Calderby Rovers",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
+                    id: "highlights-early",
+                    title: "Premier League Highlights: Thornwick United v Calderby Rovers",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
+                false,
+            ),
+            (
+                Case {
                     id: "replay-xmltv",
                     xmltv_mark: "replay",
                     offset: -60,
@@ -1244,6 +1270,27 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
                 },
                 KICKOFF + 60 * MINUTE,
                 Some("EFL"),
+                false,
+            ),
+            (
+                Case {
+                    id: "european-category",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                Some("UEFA Europa League"),
+                false,
+            ),
+            (
+                Case {
+                    id: "only-one-club",
+                    title: "Premier League: Thornwick United",
+                    offset: -60,
+                    ..root
+                },
+                KICKOFF + 60 * MINUTE,
+                None,
                 false,
             ),
             (
@@ -1323,17 +1370,18 @@ fn premier_league_early_airings_agree_in_projection_recheck_and_backtest() {
             &fixture.event,
             window,
             padded,
-            early_profile(root.league)
+            league_timing(root.league)
         ));
         let clipped = Interval::new(KICKOFF - 60 * MINUTE + 1, padded.end()).unwrap();
         assert!(!eligible_event(
             &fixture.event,
             window,
             clipped,
-            early_profile(root.league)
+            league_timing(root.league)
         ));
     }
-    assert!(super::league_timing(root.league).early_allowance.is_none());
+    assert_eq!(padded.start(), KICKOFF - 75 * MINUTE);
+    assert_eq!(padded.end(), window.end() + 60 * MINUTE);
 }
 
 #[test]

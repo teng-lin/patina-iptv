@@ -150,81 +150,80 @@ tennis-court-is-not-player-draw	abstain	ordinary	wta	Tala Fen	Nella Orr	Generate
 tennis-cross-tour	abstain	ordinary	wta	Tala Fen	Nella Orr	Generated Grammar Feed	[ATP] Tala Fen vs Nella Orr		0	live	-
 tennis-ambiguous-main-feed	abstain	ordinary	atp	Ivo Maren	Etan Vell	Generated Grammar Feed	ATP Tennis HD		0	live	-
 # Premier League probe controls and positive cases. Optional suffix fields are
-# category, kickoff UTC clock, stop minutes from kickoff, and timing profile.
-# The early-60 profile is test-only. A dash selects the corpus default.
-timing-1230--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	12:30	120	early-60
-timing-1230--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	12:30	120	early-60
-timing-1230--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	12:30	120	early-60
-timing-1230--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	12:30	120	early-60
-timing-1230--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	12:30	120	early-60
-timing-1230--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	12:30	120	early-60
-timing-1230--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	12:30	120	early-60
-timing-1230--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	12:30	120	early-60
-timing-1230-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	12:30	120	early-60
-timing-1230-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	12:30	120	early-60
-timing-1230-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	12:30	120	early-60
-timing-1500--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	15:00	120	early-60
-timing-1500--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	15:00	120	early-60
-timing-1500--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	15:00	120	early-60
-timing-1500--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	15:00	120	early-60
-timing-1500--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	15:00	120	early-60
-timing-1500--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	15:00	120	early-60
-timing-1500--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	15:00	120	early-60
-timing-1500--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	15:00	120	early-60
-timing-1500-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	120	early-60
-timing-1500-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	15:00	120	early-60
-timing-1500-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	15:00	120	early-60
-timing-1730--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	17:30	120	early-60
-timing-1730--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	17:30	120	early-60
-timing-1730--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	17:30	120	early-60
-timing-1730--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	17:30	120	early-60
-timing-1730--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	17:30	120	early-60
-timing-1730--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	17:30	120	early-60
-timing-1730--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	17:30	120	early-60
-timing-1730--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	17:30	120	early-60
-timing-1730-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	17:30	120	early-60
-timing-1730-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	17:30	120	early-60
-timing-1730-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	17:30	120	early-60
-timing-2015--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	20:15	120	early-60
-timing-2015--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	20:15	120	early-60
-timing-2015--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	20:15	120	early-60
-timing-2015--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	20:15	120	early-60
-timing-2015--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	20:15	120	early-60
-timing-2015--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	20:15	120	early-60
-timing-2015--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	20:15	120	early-60
-timing-2015--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	20:15	120	early-60
-timing-2015-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	20:15	120	early-60
-timing-2015-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	20:15	120	early-60
-timing-2015-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	20:15	120	early-60
-cup-west-halden	abstain	ordinary	premier-league	West Halden United|West Halden	Fenwick & Holme Albion	Meridian Sport 2	FA Cup: West Halden United v Pennyford Town		-12960	none	-	-	15:00	-12810	early-60
-cup-same-pair-3d	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	FA Cup: Thornwick United v Calderby Rovers		-4320	none	-	-	15:00	-4170	early-60
-cup-same-pair-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	FA Cup: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150	early-60
-cup-same-pair-category	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Thornwick United v Calderby Rovers		0	none	-	FA Cup	15:00	150	early-60
-efl-like-name	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	EFL: Thorn Utd v Calderby		0	none	-	-	15:00	150	early-60
-efl-full-scope	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	EFL Championship: Thorn Utd v Calderby		0	none	-	-	15:00	150	early-60
-shift-plus-one	abstain	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Crown Sports Football +1	Live: Saltmarsh Town v Thornwick City		30	none	-	Premier League	15:00	180	early-60
-shift-plus-one-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Football +1	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150	early-60
-replay-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150	early-60
-replay-later	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		180	none	-	-	15:00	330	early-60
-replay-early	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		-30	none	-	-	15:00	120	early-60
-replay-xmltv	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League: Thornwick United v Calderby Rovers		0	replay	-	-	15:00	150	early-60
-highlights	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Matchday Highlights		125	none	-	-	15:00	275	early-60
-preview	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Football	Premier League Preview		-30	none	-	-	15:00	120	early-60
-classics	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Classics		0	none	-	-	15:00	150	early-60
-classics-pair	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Classics: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150	early-60
-generic-live	abstain	ordinary	premier-league	Northaven City|Northaven	Dunmoor Forest|D'moor Forest	Matchday Extra 2	Live Premier League Football		0	none	-	-	15:00	150	early-60
-overflow-1	confirmed	ordinary	premier-league	Wrenfield Wanderers|Wrens	Eastmere Athletic|Eastmere	Matchday Extra 1	Premier League: Eastmere v Wrens		0	none	-	-	15:00	150	early-60
-overflow-2	confirmed	ordinary	premier-league	Northaven City|Northaven	Dunmoor Forest|D'moor Forest	Matchday Extra 2	Premier League: Dunmoor Forest v Northaven City		0	none	-	-	15:00	150	early-60
-overflow-3	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Matchday Extra 3	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150	early-60
-overflow-4	confirmed	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Matchday Extra 4	Premier League: Saltmarsh Town v Thornwick City		0	none	-	-	15:00	150	early-60
-prefix-category-league	confirmed	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Crown Sports Football	Live: Saltmarsh Town v Thornwick City		-30	none	-	Premier League	15:00	120	early-60
-desc-live-one	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150	-
-desc-live-two	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150	-
-desc-live-preview	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers, plus Eastmere v Wrens	0	none	-	-	15:00	150	-
-desc-plain-one	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150	-
-desc-plain-two	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150	-
-desc-plain-preview	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers, plus Eastmere v Wrens	0	none	-	-	15:00	150	-
-desc-live-xmltv	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	live	-	-	15:00	150	-
-interval-long-two-clubs	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-120	none	-	-	15:00	60	early-60
-interval-stop-exclusive	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-120	none	-	-	15:00	0	early-60
-interval-90-without-overlap	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	15:00	-45	early-60
+# category, kickoff UTC clock, and stop minutes from kickoff.
+timing-1230--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	12:30	120
+timing-1230--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	12:30	120
+timing-1230--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	12:30	120
+timing-1230--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	12:30	120
+timing-1230--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	12:30	120
+timing-1230--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	12:30	120
+timing-1230--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	12:30	120
+timing-1230--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	12:30	120
+timing-1230-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	12:30	120
+timing-1230-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	12:30	120
+timing-1230-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	12:30	120
+timing-1500--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	15:00	120
+timing-1500--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	15:00	120
+timing-1500--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	15:00	120
+timing-1500--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	15:00	120
+timing-1500--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	15:00	120
+timing-1500--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	15:00	120
+timing-1500--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	15:00	120
+timing-1500--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	15:00	120
+timing-1500-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	120
+timing-1500-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	15:00	120
+timing-1500-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	15:00	120
+timing-1730--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	17:30	120
+timing-1730--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	17:30	120
+timing-1730--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	17:30	120
+timing-1730--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	17:30	120
+timing-1730--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	17:30	120
+timing-1730--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	17:30	120
+timing-1730--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	17:30	120
+timing-1730--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	17:30	120
+timing-1730-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	17:30	120
+timing-1730-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	17:30	120
+timing-1730-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	17:30	120
+timing-2015--90	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	20:15	120
+timing-2015--60	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-60	none	-	-	20:15	120
+timing-2015--45	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-45	none	-	-	20:15	120
+timing-2015--31	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-31	none	-	-	20:15	120
+timing-2015--30	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-30	none	-	-	20:15	120
+timing-2015--29	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-29	none	-	-	20:15	120
+timing-2015--16	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-16	none	-	-	20:15	120
+timing-2015--15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-15	none	-	-	20:15	120
+timing-2015-+0	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	20:15	120
+timing-2015-+15	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		15	none	-	-	20:15	120
+timing-2015-+16	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		16	none	-	-	20:15	120
+cup-west-halden	abstain	ordinary	premier-league	West Halden United|West Halden	Fenwick & Holme Albion	Meridian Sport 2	FA Cup: West Halden United v Pennyford Town		-12960	none	-	-	15:00	-12810
+cup-same-pair-3d	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	FA Cup: Thornwick United v Calderby Rovers		-4320	none	-	-	15:00	-4170
+cup-same-pair-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	FA Cup: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150
+cup-same-pair-category	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Thornwick United v Calderby Rovers		0	none	-	FA Cup	15:00	150
+efl-like-name	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	EFL: Thorn Utd v Calderby		0	none	-	-	15:00	150
+efl-full-scope	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	EFL Championship: Thorn Utd v Calderby		0	none	-	-	15:00	150
+shift-plus-one	abstain	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Crown Sports Football +1	Live: Saltmarsh Town v Thornwick City		30	none	-	Premier League	15:00	180
+shift-plus-one-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Football +1	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150
+replay-aligned	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150
+replay-later	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		180	none	-	-	15:00	330
+replay-early	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Replay: Thornwick United v Calderby Rovers		-30	none	-	-	15:00	120
+replay-xmltv	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League: Thornwick United v Calderby Rovers		0	replay	-	-	15:00	150
+highlights	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Matchday Highlights		125	none	-	-	15:00	275
+preview	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Football	Premier League Preview		-30	none	-	-	15:00	120
+classics	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Classics		0	none	-	-	15:00	150
+classics-pair	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Meridian Sport 2	Premier League Classics: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150
+generic-live	abstain	ordinary	premier-league	Northaven City|Northaven	Dunmoor Forest|D'moor Forest	Matchday Extra 2	Live Premier League Football		0	none	-	-	15:00	150
+overflow-1	confirmed	ordinary	premier-league	Wrenfield Wanderers|Wrens	Eastmere Athletic|Eastmere	Matchday Extra 1	Premier League: Eastmere v Wrens		0	none	-	-	15:00	150
+overflow-2	confirmed	ordinary	premier-league	Northaven City|Northaven	Dunmoor Forest|D'moor Forest	Matchday Extra 2	Premier League: Dunmoor Forest v Northaven City		0	none	-	-	15:00	150
+overflow-3	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Matchday Extra 3	Premier League: Thornwick United v Calderby Rovers		0	none	-	-	15:00	150
+overflow-4	confirmed	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Matchday Extra 4	Premier League: Saltmarsh Town v Thornwick City		0	none	-	-	15:00	150
+prefix-category-league	confirmed	ordinary	premier-league	Thornwick City|Thorn City	Saltmarsh Town|Saltmarsh	Crown Sports Football	Live: Saltmarsh Town v Thornwick City		-30	none	-	Premier League	15:00	120
+desc-live-one	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150
+desc-live-two	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150
+desc-live-preview	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Live Premier League Football	Thornwick United v Calderby Rovers, plus Eastmere v Wrens	0	none	-	-	15:00	150
+desc-plain-one	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150
+desc-plain-two	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	none	-	-	15:00	150
+desc-plain-preview	abstain	simultaneous-description	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers, plus Eastmere v Wrens	0	none	-	-	15:00	150
+desc-live-xmltv	confirmed	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League Football	Thornwick United v Calderby Rovers. Kick-off 3:00pm.	0	live	-	-	15:00	150
+interval-long-two-clubs	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-120	none	-	-	15:00	60
+interval-stop-exclusive	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-120	none	-	-	15:00	0
+interval-90-without-overlap	abstain	ordinary	premier-league	Calderby Rovers|Calderby	Thornwick United|Thorn Utd	Crown Sports Main Event	Premier League: Thornwick United v Calderby Rovers		-90	none	-	-	15:00	-45
