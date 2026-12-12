@@ -634,6 +634,8 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
     wait_text(app, "sports-focused-event", CURRENT_GAME);
     step(app.press("role:button[Show scores]"));
     step(app.wait_for("role:button[Hide scores]"));
+    step(app.press("role:button[Hide scores]"));
+    step(app.wait_for("role:button[Show scores]"));
     select(app);
     wait_open(app, before);
     step(app.press("id:sports-preview"));
@@ -680,6 +682,127 @@ fn sports_playback_keeps_provider_scores_out_of_labels_and_announcements() {
         (true, true, true, true, true),
         "score-safe labels in the tile, banner, speech, Info card and play bar",
     );
+}
+
+#[test]
+fn following_results_are_hidden_in_sports_playback_until_show_scores() {
+    let Some(home) = sports_home!() else { return };
+    let server = streams();
+    let now = crate::support::now().div_euclid(60) * 60;
+    let start = iptv_epg::format_xmltv_time(now + 3_600);
+    let stop = iptv_epg::format_xmltv_time(now + 7_200);
+    let forms = [
+        (
+            "b",
+            CURRENT_GAME,
+            "Thornwick United 2 Calderby Rovers 1 (FT)",
+        ),
+        ("c", OTHER_GAME, "Thornwick United wins on penalties"),
+    ];
+    let mut guide = two_live_games(now, true);
+    for (channel, _, result) in forms {
+        guide.insert_str(
+            guide.len() - "</tv>".len(),
+            &format!(
+                "<programme channel=\"{channel}\" start=\"{start}\" stop=\"{stop}\">\
+                 <title>{result}</title></programme>"
+            ),
+        );
+    }
+    let mut fixture = launch_prepared(home, &server, false, guide, |_, _| {}, |_| {});
+    let app = &mut fixture.app;
+    step(app.set_viewport(nsh_core::Size::new(
+        nsh_core::prelude::px(1920.0),
+        nsh_core::prelude::px(1080.0),
+    )));
+
+    watch_from_the_hub(app);
+    let mut hidden = Vec::new();
+    for (channel, game, result) in forms {
+        if channel == "c" {
+            switch_result_test_game(app, game);
+        }
+        hidden.push((
+            result,
+            next_result_on_player_surfaces(app, game, result, false),
+        ));
+    }
+    assert!(
+        hidden.iter().all(|(_, surfaces)| *surfaces == [false; 4]),
+        "result leaked in card text, card accessibility, bar text or bar accessibility: {hidden:?}"
+    );
+
+    step(app.back());
+    step(app.wait_for("role:button[Show scores]"));
+    step(app.press("role:button[Show scores]"));
+    step(app.wait_for("role:button[Hide scores]"));
+    step(app.press("id:sports-preview"));
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    for (channel, game, result) in forms.into_iter().rev() {
+        if channel == "b" {
+            switch_result_test_game(app, game);
+        }
+        let surfaces = next_result_on_player_surfaces(app, game, result, true);
+        assert_eq!(
+            surfaces, [true; 4],
+            "revealed result missing from Next for {game}"
+        );
+    }
+}
+
+fn switch_result_test_game(app: &mut Headless, game: &str) {
+    let before = iptv_app::player_opens(0);
+    open_live_games(app);
+    step(app.press_key("enter"));
+    wait_open(app, before);
+    wait_text(app, "player-banner-game", game);
+}
+
+fn next_result_on_player_surfaces(
+    app: &mut Headless,
+    game: &str,
+    result: &str,
+    revealed: bool,
+) -> [bool; 4] {
+    fn contains_result(app: &Headless, scope: &str, result: &str) -> [bool; 2] {
+        let screen = app.screen();
+        let mut pending = vec![screen.accessibility(None).unwrap().expect("player tree")];
+        let mut accessible = false;
+        while let Some(node) = pending.pop() {
+            accessible |= [
+                Some(node.name.as_str()),
+                node.label.as_deref(),
+                node.description.as_deref(),
+                node.value.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|label| label.contains(result));
+            pending.extend(node.children);
+        }
+        let text = texts(app, scope)
+            .iter()
+            .any(|label| label.ends_with(result));
+        [text, accessible]
+    }
+
+    step(app.press_key("i"));
+    wait_text(app, "player-card-title", game);
+    if revealed {
+        step(app.wait_for("id:player-card-next"));
+    }
+    let [card, card_accessible] = contains_result(app, "player-card-next", result);
+    step(app.back());
+    step(app.wait_for_gone("id:player-card", WAIT));
+    step(app.press_key("enter"));
+    wait_text(app, "bar-title", game);
+    if revealed {
+        step(app.wait_for("id:bar-next"));
+    }
+    let [bar, bar_accessible] = contains_result(app, "bar-next", result);
+    step(app.back());
+    step(app.wait_for_gone("id:play-bar-layer", WAIT));
+    [card, card_accessible, bar, bar_accessible]
 }
 
 #[test]

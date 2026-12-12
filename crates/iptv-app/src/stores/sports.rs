@@ -539,7 +539,7 @@ impl SportsStore {
         self.schedule_day.set(None);
         self.panel.set(Pane::Grid);
         // Scores stay shown only until the viewer leaves Sports.
-        self.clear_score_reveals();
+        self.clear_score_reveals(Scores::Hidden);
         self.failed_game.set(None);
     }
 

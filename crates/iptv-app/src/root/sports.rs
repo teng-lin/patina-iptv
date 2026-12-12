@@ -744,6 +744,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     let store = SportsStore::new(hooks, now, today, window);
     owner.with(|value| *value = Some(store));
     provide_context(store);
+    crate::kit::listing_labels::provide_sports_scores(move || store.scores());
     // After the store: the games over video read it.
     crate::root::sports_watch::provide(ui);
     effect({
