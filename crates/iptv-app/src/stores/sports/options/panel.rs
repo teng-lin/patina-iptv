@@ -354,7 +354,7 @@ impl SportsStore {
             }),
             state: Some(state),
             score,
-            initial,
+            initial: initial.filter(|_| !upcoming || self.hub_hint(&event) != HubHint::Reminder),
             rows: rows.rows,
         })
     }

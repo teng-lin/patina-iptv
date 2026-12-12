@@ -1137,6 +1137,43 @@ fn equal_finals_are_visible_only_after_a_score_reveal() {
 }
 
 #[test]
+fn an_unlisted_upcoming_game_focuses_the_reminder_promised_by_the_hub() {
+    use iptv_presentation::menu::SportsItem;
+
+    with_store(
+        Hooks {
+            reminder_delivery: Rc::new(|| Delivery::Foreground),
+            ..Hooks::default()
+        },
+        |store| {
+            for league in ["premier-league", "nba"] {
+                let mut next = event("generated-upcoming", 4_000, EventStatus::Scheduled);
+                next.league = LeagueKey(league.into());
+                store.publish(Some(Snapshot {
+                    events: vec![next.clone()],
+                    fixture_events: [next.key.clone()].into(),
+                    reminder_events: [next.key.clone()].into(),
+                    official_reminder_times: [(next.key.clone(), next.interval.unwrap())].into(),
+                    ..Snapshot::default()
+                }));
+                assert!(store.focus_event(None, &next.key), "{league}");
+                assert_eq!(store.hub_header().hint, Some(HubHint::Reminder), "{league}");
+                let panel = game(&next);
+                let details = store.panel_rows(&panel).unwrap();
+                let first_action = panel_lines(store, &panel)
+                    .into_iter()
+                    .find_map(|(item, _)| item);
+                assert_eq!(
+                    details.initial.or(first_action),
+                    Some(SportsItem::Remind),
+                    "{league}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
 fn an_upcoming_games_panel_offers_the_reminder_first_and_the_channel_now() {
     with_store(
         Hooks {
