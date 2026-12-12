@@ -568,6 +568,40 @@ fn premier_league_search_reads_full_time_on_a_finished_match() {
     step(app.wait_for(&format!("{result} >> text:/^Premier League · Full time ·/")));
 }
 
+#[test]
+fn the_hub_names_the_channel_playing_for_the_focused_match() {
+    fn here() {}
+    let scenario = PremierLeagueScenario::Matchday;
+    let Some(home) = isolated(std::any::type_name_of_val(&here), scenario) else {
+        return;
+    };
+    let (mut fixture, _, _server) = launch_matchday(home, scenario, "THU");
+    let app = &mut fixture.app;
+    open_hub(app, MAIN);
+    wait_text(
+        app,
+        "sports-watch-state",
+        "Crown Sports Main Event · On your channels",
+    );
+    league_agenda(app);
+    open_panel(app, MAIN);
+    let before = iptv_app::player_opens(0);
+    step(app.press("id:menu-panel >> role:menuitem[/^Pinnacle Network/]"));
+    step(app.run_for(DELAY));
+    wait_open(app, before);
+    step(app.wait_for_gone("id:sports-screen", WAIT));
+    step(app.set_viewport(Size::new(px(1920.0), px(1080.0))));
+    wait_text(app, "player-banner-game", MAIN);
+    return_to_hub_from_live_games(app);
+    wait_text(app, "sports-focused-event", MAIN);
+    step(app.wait_for("id:sports-preview >> text:Preview · OK for full screen"));
+    wait_text(
+        app,
+        "sports-watch-state",
+        "Pinnacle Network · On your channels",
+    );
+}
+
 fn return_to_hub_from_live_games(app: &mut Headless) {
     step(app.press_key("enter"));
     step(app.press("id:play-bar-live-games"));

@@ -1301,13 +1301,31 @@ impl SportsStore {
         )
     }
 
-    /// The viewer-confirmed channel among the choices shown by the panel.
-    pub(crate) fn viewer_channel(self, key: &EventKey) -> Option<String> {
+    /// The playing channel or viewer-confirmed channel, with the panel's trust tag.
+    pub(crate) fn viewer_channel(
+        self,
+        key: &EventKey,
+        prefer_playing: bool,
+    ) -> Option<(String, PanelTag, WatchStatus)> {
         let event = self.event(key)?;
-        let choice = self.playing_channels(&event)
-            .into_iter()
-            .find(|choice| self.channel_tag(choice) == PanelTag::Confirmed)?;
-        Some(label_with_lock(&choice.option, self.channel_label(&choice.option)))
+        let choice = prefer_playing
+            .then(|| {
+                let playing = self.hooks.with(|hooks| Rc::clone(&hooks.playing));
+                self.choices(key, ChoiceOrder::SNAPSHOT)
+                    .into_iter()
+                    .find(|choice| {
+                        choice.option.status != WatchStatus::Restricted
+                            && playing(&choice.option).is_some()
+                    })
+            })
+            .flatten()
+            .or_else(|| {
+                self.playing_channels(&event)
+                    .into_iter()
+                    .find(|choice| self.channel_tag(choice) == PanelTag::Confirmed)
+            })?;
+        let name = label_with_lock(&choice.option, self.channel_label(&choice.option));
+        Some((name, self.channel_tag(&choice), choice.option.status))
     }
 }
 

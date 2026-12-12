@@ -6,7 +6,7 @@ mod timeline;
 use iptv_core::sports::leagues::GameNoun;
 use iptv_core::sports::{Event, EventStatus, LeagueKey, WatchStatus, leagues};
 use iptv_presentation::browse::RailItem;
-use iptv_presentation::sports::{GroupKey, Scores};
+use iptv_presentation::sports::{GroupKey, PanelTag, Scores};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -426,8 +426,21 @@ fn header_details(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale) -
                             if event.status == EventStatus::Postponed {
                                 return String::new();
                             }
-                            if let Some(channel) = store.viewer_channel(&event.key) {
-                                return format!("{channel} · {}", tr("Confirmed by you"));
+                            if let Some((channel, tag, status)) =
+                                store.viewer_channel(&event.key, true)
+                            {
+                                let detail = if tag == PanelTag::Confirmed {
+                                    tr("Confirmed by you").to_owned()
+                                } else if header.candidate_count > 0
+                                    && status == WatchStatus::Possible
+                                {
+                                    crate::kit::sports_words::candidate_status(
+                                        header.candidate_count,
+                                    )
+                                } else {
+                                    watch_label(status).to_owned()
+                                };
+                                return format!("{channel} · {detail}");
                             }
                             if header.channel_notice == Some(ChannelNotice::ListingEnded) {
                                 return channel_notice_text(ChannelNotice::ListingEnded).to_owned();

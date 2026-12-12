@@ -369,7 +369,7 @@ fn card(store: SportsStore, kit: Kit, touch: TouchHook, size: Scale, event: Even
         let event = event.clone();
         move || {
             if event.status != iptv_core::sports::EventStatus::Postponed
-                && store.viewer_channel(&event.key).is_some()
+                && store.viewer_channel(&event.key, false).is_some()
             {
                 return Some(tr("Confirmed by you").to_owned());
             }
