@@ -44,6 +44,9 @@ pub(crate) fn build_panels_store(epoch: Instant) -> PanelsStore {
                         Press::Long,
                     ) == Some(Action::ShowRecent)
             }),
+            verified_live_listing: Rc::new(move || {
+                crate::root::sports::verified_live_listing(owner)
+            }),
             any_overlay_open: Rc::new(move || crate::wiring::navigation::any_overlay_open(owner)),
             seek_keys_choice: Rc::new(move || {
                 crate::root::shared::settings_version(owner);

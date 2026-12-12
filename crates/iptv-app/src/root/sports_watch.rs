@@ -1250,7 +1250,11 @@ pub(crate) fn live_games(ui: Owner) -> Option<LiveGames> {
             },
         ));
     }
-    if games.is_empty() && elsewhere == 0 && playing.is_none() {
+    if games.is_empty()
+        && elsewhere == 0
+        && playing.is_none()
+        && !crate::root::sports::verified_live_listing(ui)
+    {
         return None;
     }
     games.sort_by(|(a_start, a), (b_start, b)| {

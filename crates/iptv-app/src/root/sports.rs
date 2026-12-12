@@ -35,6 +35,7 @@ struct SearchIndex(Signal<Option<Rc<SportsSnapshot>>>);
 #[derive(Clone, Copy)]
 struct SportsPreference {
     enabled: Signal<bool>,
+    watch_enabled: bool,
 }
 
 pub(crate) fn store(ui: Owner) -> Option<SportsStore> {
@@ -75,6 +76,45 @@ pub(crate) fn explore(ui: Owner) {
 
 pub(crate) fn search_offered(ui: Owner) -> bool {
     offered(ui) || exploring(ui)
+}
+
+fn live_banner_channel(ui: Owner) -> Option<usize> {
+    if crate::root::chrome::mode(ui) != crate::ViewMode::Fullscreen
+        || crate::root::player::playback(ui) != crate::Playback::Live
+        || crate::playback::on_demand::active(ui)
+    {
+        return None;
+    }
+    crate::root::player::playing(ui)
+}
+
+/// The ordinary player banner's current listing carries verified Sports evidence.
+pub(crate) fn verified_live_listing(ui: Owner) -> bool {
+    let (Some(preference), Some(channel), Some(SearchIndex(index))) = (
+        ui.run(use_context::<SportsPreference>),
+        live_banner_channel(ui),
+        ui.run(use_context::<SearchIndex>),
+    ) else {
+        return false;
+    };
+    if !preference.enabled.get()
+        || !preference.watch_enabled
+        || crate::playback::browse_playback::pending_channel(ui).is_some_and(|to| to != channel)
+    {
+        return false;
+    }
+    crate::root::shared::guide_data(ui);
+    let minute = crate::root::guide::focus_now(ui);
+    index.with(|snapshot| {
+        snapshot.as_ref().is_some_and(|snapshot| {
+            crate::wiring::runtime_owner::runtime().sports_has_verified_live_listing(
+                snapshot,
+                channel,
+                minute,
+                now_unix(),
+            )
+        })
+    })
 }
 
 pub(crate) fn visible(ui: Owner) -> bool {
@@ -278,6 +318,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     provide_context(SearchIndex(index));
     let preference = SportsPreference {
         enabled: signal(crate::host::sports_enabled(&runtime.settings())),
+        watch_enabled,
     };
     provide_context(preference);
     let refresh_search = move || crate::root::search::refresh_sports(ui);
@@ -682,6 +723,14 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
             || over_video.get();
         browsing && foreground.get() && search_offered(ui)
     });
+    // The TV banner needs the same listing evidence during ordinary live video.
+    let live_banner = computed(move || {
+        watch_enabled
+            && live_banner_channel(ui).is_some()
+            && crate::shell::keymap::strip_offered()
+            && foreground.get()
+            && offered(ui)
+    });
     effect({
         let runtime = Rc::clone(&runtime);
         move || {
@@ -714,10 +763,11 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
     });
     effect(move || {
         let is_active = active.get();
+        let needs_snapshot = live_banner.get() || is_active;
         if let Some(token) = cancel.borrow_mut().take() {
             token.cancel();
         }
-        if !is_active {
+        if !needs_snapshot {
             return;
         }
         let _ = (
@@ -768,7 +818,7 @@ pub(crate) fn install(ui: Owner, runtime: Rc<iptv_runtime::Runtime>) -> Option<S
                                 {
                                     snapshot.follows = store.snapshot().follows.clone();
                                 }
-                                if reminders.with(|prefs| !prefs.is_empty()) {
+                                if is_active && reminders.with(|prefs| !prefs.is_empty()) {
                                     runtime.schedule_sports_reminders(&snapshot, now);
                                 }
                                 publish_snapshot(

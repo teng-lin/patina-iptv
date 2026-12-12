@@ -389,6 +389,9 @@ pub(super) fn banner(
 fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy + 'static) -> View {
     let hooks = store.hooks();
     let catalog = hooks.catalog.clone();
+    let keys_shown = hooks.keys_shown.clone();
+    let verified_live_listing = hooks.verified_live_listing.clone();
+    let live_games_hold = hooks.live_games_hold.clone();
     let replay = computed(move || panel_replay(store));
     let channel = move || program(store).0;
     view()
@@ -435,6 +438,10 @@ fn channel_banner(store: PanelsStore, kit: Kit, panel: impl Fn() -> Rgba + Copy 
                 ),
         )
         .child(time_line(store, kit))
+        .child(when(
+            move || shows_game_hint(&*keys_shown) && live_games_hold() && verified_live_listing(),
+            move || game_hint_line(|| live_games_hint(true).to_owned()),
+        ))
 }
 
 /// The game's state now: Live, Final, or still to come. Scores never show.
@@ -456,13 +463,17 @@ fn where_line(game: &GameOnScreen) -> String {
     format!("{} · {} · {sure}", state_word(game), game.channel)
 }
 
-/// The remote's shortcut to Live games and, after a switch, the previous game.
-fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
-    let ok = if live_games_hold {
+fn live_games_hint(live_games_hold: bool) -> &'static str {
+    if live_games_hold {
         crate::kit::i18n::tr("Hold OK for Live games")
     } else {
         crate::kit::i18n::tr("OK: play bar, with Live games")
-    };
+    }
+}
+
+/// The remote's shortcut to Live games and, after a switch, the previous game.
+fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
+    let ok = live_games_hint(live_games_hold);
     match &game.back_to {
         Some(back) => format!(
             "{ok} · {}",
@@ -470,6 +481,19 @@ fn hint(game: &GameOnScreen, live_games_hold: bool) -> String {
         ),
         None => ok.to_owned(),
     }
+}
+
+fn shows_game_hint(keys_shown: &dyn Fn() -> bool) -> bool {
+    crate::kit::scale::tv() || keys_shown()
+}
+
+fn game_hint_line(words: impl Fn() -> String + 'static) -> impl IntoElement {
+    text(words)
+        .test_id("player-banner-hint")
+        .number_of_lines(1)
+        // Hints read from across the room: 16 points at least.
+        .text_size(px(OSD_TEXT))
+        .text_color(secondary())
 }
 
 fn game_view(
@@ -510,21 +534,16 @@ fn game_view(
         )
         .child(time_line(store, kit))
         .child(when(
-            move || crate::kit::scale::tv() || keys_shown(),
+            move || shows_game_hint(&*keys_shown),
             move || {
                 let live_games_hold = store.hooks().live_games_hold;
-                text(move || {
+                game_hint_line(move || {
                     game.with(|g| {
                         g.as_ref()
                             .map(|g| hint(g, live_games_hold()))
                             .unwrap_or_default()
                     })
                 })
-                .test_id("player-banner-hint")
-                .number_of_lines(1)
-                // Hints read from across the room: 16 points at least.
-                .text_size(px(OSD_TEXT))
-                .text_color(secondary())
             },
         ))
 }
